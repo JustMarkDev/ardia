@@ -3,7 +3,7 @@
 // with APFS copy-on-write clones instead of cold-compiling from an empty folder.
 //
 //   scripts/agent/warm-main --seed <target-dir> [--profile test|release|kani] [--worktree <dir>] [--no-align] [--json] [--quiet]
-//   scripts/agent/warm-main --sync [--profiles test,release,kani] [--app] [--no-fetch]
+//   scripts/agent/warm-main --sync [--profiles test,release,kani] [--app] [--no-fetch] [--min-free-gb <n>]
 //   scripts/agent/warm-main --app-path [--sha <sha-or-ref>]
 //   scripts/agent/warm-main --status [--json]
 //   scripts/agent/warm-main --install-launchd [--interval SECS] [--profiles ...] [--dry-run]
@@ -29,7 +29,11 @@
 //             metal` fails; GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it, as in scripts/lib/runtime-shaders.sh) cargo builds
 //             add --features <dep>/runtime_shaders and the release build --runtime-shaders, exactly as
 //             scripts/gpui-checks.sh does there, and .warm-main.json records runtimeShaders. cargo is looked up on PATH,
-//             in ~/.cargo/bin and in Homebrew's keg-only rustup (scripts/lib/cargo-path.sh).
+//             in ~/.cargo/bin and in Homebrew's keg-only rustup (scripts/lib/cargo-path.sh). It first removes
+//             staging folders (.<profile>.building-<pid>, .app-<pid>, <profile>.old-<pid>-*) that dead syncs left in
+//             ARDIA_WARM_ROOT, then skips with exit 0 before checking out or staging anything while the snapshots'
+//             volume has less than --min-free-gb GiB free (ARDIA_WARM_MIN_FREE_GB, default 35; 0 turns it off), and
+//             checks again before each profile.
 // --app-path  prints main.app and exits 0 when its stamp matches --sha (default origin/main), else exits 1.
 // --install-launchd  opt-in: installs the user LaunchAgent com.ardia.warm-main, which runs --sync --app every
 //             --interval seconds (default 1800) so the snapshots and main.app follow origin/main. Its PATH keeps the
@@ -86,7 +90,7 @@ export function runCli(argv = process.argv.slice(2)) {
   if (options.command === "sync") {
     const { root } = warmPaths();
     mkdirSync(root, { recursive: true });
-    withKernelLock(join(root, ".sync.lock"), () => syncWarm({ repo, profiles: options.profiles, app: options.app, fetch: options.fetch }), { waitSeconds: 0 });
+    withKernelLock(join(root, ".sync.lock"), () => syncWarm({ repo, profiles: options.profiles, app: options.app, fetch: options.fetch, minFreeGiB: options.minFreeGiB }), { waitSeconds: 0 });
     return 0;
   }
   if (options.command === "app-path") {

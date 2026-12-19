@@ -11,8 +11,11 @@ import {
   RELOCATED,
   SOURCES,
   UsageError,
+  DEFAULT_MIN_FREE_GIB,
   appStatus,
   cargoDirs,
+  freeBytesOn,
+  minFreeGiBFrom,
   installLaunchd,
   parseArgs,
   prepareWorktree,
@@ -20,6 +23,7 @@ import {
   cloneTree,
   moveTree,
   readMeta,
+  reapOrphans,
   runtimeShadersNeeded,
   seedTarget,
   syncWarm,
@@ -65,6 +69,7 @@ function envFor(base) {
     ARDIA_WARM_MAIN_APP: path.join(base, "warm-app", "main.app"),
     ARDIA_WARM_WORKTREE: path.join(base, "warm-worktree"),
     GPUI_CHECKS_RUNTIME_SHADERS: "0",
+    ARDIA_WARM_MIN_FREE_GB: "0",
   };
 }
 
@@ -767,4 +772,138 @@ test("scripts that put ~/.cargo/bin on PATH also look in Homebrew's keg-only rus
   }
   assert.deepEqual(offenders, [], "use scripts/lib/cargo-path.sh (ardia_cargo_on_path) or add /opt/homebrew/opt/rustup/bin and /usr/local/opt/rustup/bin");
   for (const name of known) assert.ok(fs.existsSync(path.join(scripts, name)), `${name} is gone; drop it from the baseline`);
+});
+
+const GIB = 1024 ** 3;
+
+function lowDiskSync(base, { freeBytes, minFreeGiB = null, envExtra = {}, alive = () => false, profiles = ["test"] }) {
+  const env = { ...envFor(base), ARDIA_WARM_SEED: "0", ...envExtra };
+  const { main } = makeCargoRepo(base);
+  const sha = git(main, "rev-parse", "origin/main");
+  makeSnapshot(env.ARDIA_WARM_ROOT, "test");
+  const builds = [];
+  const logs = [];
+  const result = syncWarm({
+    repo: main,
+    profiles,
+    fetch: false,
+    env,
+    home: base,
+    commandsFor: (profile) => [["build", profile]],
+    run: (command, options) => {
+      if (command[0] === "git") assert.equal(spawnSync(command[0], command.slice(1), { cwd: options.cwd, encoding: "utf8" }).status, 0);
+      else builds.push({ profile: command[1], target: options.env.CARGO_TARGET_DIR });
+    },
+    available: () => true,
+    shadersNeeded: () => false,
+    freeBytes,
+    minFreeGiB,
+    alive,
+    log: (line) => logs.push(line),
+  });
+  return { env, sha, result, builds, logs };
+}
+
+const stagingIn = (dir) => fs.readdirSync(dir).filter((name) => /\.building-|^\.app-|\.old-/.test(name));
+
+test("sync skips with exit 0 before checking out or staging anything when the snapshots' volume is below the free-space headroom", () => {
+  const base = fresh("low-disk");
+  const probed = [];
+  const { env, result, builds, logs } = lowDiskSync(base, {
+    envExtra: { ARDIA_WARM_MIN_FREE_GB: "" },
+    freeBytes: (dir) => {
+      probed.push(dir);
+      return 10 * GIB;
+    },
+  });
+  assert.equal(DEFAULT_MIN_FREE_GIB, 35);
+  assert.deepEqual(result.built, []);
+  assert.deepEqual(result.lowDisk, { profile: "test", freeBytes: 10 * GIB, minFreeGiB: 35 });
+  assert.deepEqual(builds, [], "no cargo build starts");
+  assert.deepEqual(probed, [env.ARDIA_WARM_ROOT]);
+  assert.deepEqual(stagingIn(env.ARDIA_WARM_ROOT), [], "no staging folder is created");
+  assert.equal(fs.existsSync(env.ARDIA_WARM_WORKTREE), false, "the warm worktree isn't checked out");
+  assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, "test")).sha, SHA, "the existing snapshot stays intact");
+  assert.equal(fs.readFileSync(path.join(env.ARDIA_WARM_ROOT, "test", "debug", "deps", "libgpui.rlib"), "utf8"), "x".repeat(4096));
+  assert.equal(logs.length, 1, logs.join("\n"));
+  assert.match(logs[0], /^warm-main: skipping test: 10\.0 GiB free on the volume of .+, below the 35 GiB headroom .+ARDIA_WARM_MIN_FREE_GB or --min-free-gb \(0 turns the check off\)$/);
+});
+
+test("sync checks headroom again before each profile and stops before the one that would not fit", () => {
+  const base = fresh("low-disk-later");
+  const free = [50 * GIB, 50 * GIB, 20 * GIB];
+  const { env, sha, result, builds, logs } = lowDiskSync(base, { minFreeGiB: 35, profiles: ["test", "release", "kani"], freeBytes: () => free.shift() });
+  assert.deepEqual(result.built, ["test"]);
+  assert.equal(result.lowDisk.profile, "release");
+  assert.deepEqual(builds.map((build) => build.profile), ["test"]);
+  assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, "test")).sha, sha);
+  assert.deepEqual(stagingIn(env.ARDIA_WARM_ROOT), []);
+  assert.ok(logs.some((line) => /skipping release and the rest: 20\.0 GiB free/.test(line)), logs.join("\n"));
+});
+
+test("sync builds when the volume has the headroom, and ARDIA_WARM_MIN_FREE_GB=0 turns the check off", () => {
+  const roomy = lowDiskSync(fresh("roomy"), { envExtra: { ARDIA_WARM_MIN_FREE_GB: "" }, freeBytes: () => 35 * GIB });
+  assert.deepEqual(roomy.result.built, ["test"]);
+  assert.equal(roomy.result.lowDisk, undefined);
+  assert.equal(readMeta(path.join(roomy.env.ARDIA_WARM_ROOT, "test")).sha, roomy.sha);
+  assert.match(path.basename(roomy.builds[0].target), /^\.test\.building-\d+$/);
+
+  const off = lowDiskSync(fresh("check-off"), {
+    envExtra: { ARDIA_WARM_MIN_FREE_GB: "0" },
+    freeBytes: () => {
+      throw new Error("the disk is never probed with the check off");
+    },
+  });
+  assert.deepEqual(off.result.built, ["test"]);
+
+  const flag = lowDiskSync(fresh("flag-wins"), { envExtra: { ARDIA_WARM_MIN_FREE_GB: "500" }, minFreeGiB: 1, freeBytes: () => 2 * GIB });
+  assert.deepEqual(flag.result.built, ["test"], "--min-free-gb wins over ARDIA_WARM_MIN_FREE_GB");
+
+  assert.equal(minFreeGiBFrom({}), 35);
+  assert.equal(minFreeGiBFrom({ ARDIA_WARM_MIN_FREE_GB: "12.5" }), 12.5);
+  assert.equal(minFreeGiBFrom({ ARDIA_WARM_MIN_FREE_GB: "12" }, 0), 0);
+  assert.throws(() => minFreeGiBFrom({ ARDIA_WARM_MIN_FREE_GB: "lots" }), /ARDIA_WARM_MIN_FREE_GB takes a number of GiB/);
+  assert.throws(() => parseArgs(["--sync", "--min-free-gb", "-3"]), /--min-free-gb takes a number of GiB, 0 or more/);
+  assert.throws(() => parseArgs(["--sync", "--min-free-gb", "x"]), UsageError);
+  assert.equal(parseArgs(["--sync", "--min-free-gb", "0"]).minFreeGiB, 0);
+  assert.equal(parseArgs(["--sync"]).minFreeGiB, null);
+  const real = freeBytesOn(path.join(root, "not", "made", "yet"));
+  assert.ok(Number.isFinite(real) && real > 0, `statfs reports ${real} free bytes`);
+});
+
+test("sync removes staging folders of dead syncs before it measures free space, and keeps live ones", () => {
+  const base = fresh("orphans");
+  const warm = path.join(base, "warm");
+  const dead = [".test.building-999991", ".release.building-999992", ".app-999993", "test.old-999994-0a1b2c3d"];
+  const live = [".kani.building-4242", ".app-4242"];
+  for (const name of [...dead, ...live]) write(path.join(warm, name, "debug", "deps", "big.rlib"), "x".repeat(1024));
+  write(path.join(warm, ".test.building-notapid", "keep"), "keep");
+  let seenAtProbe = null;
+  const { env, result, logs } = lowDiskSync(base, {
+    minFreeGiB: 35,
+    alive: (pid) => pid === 4242,
+    freeBytes: () => {
+      seenAtProbe = fs.readdirSync(warm).sort();
+      return 1 * GIB;
+    },
+  });
+  assert.equal(env.ARDIA_WARM_ROOT, warm);
+  assert.ok(result.lowDisk, "still too little room after the cleanup");
+  assert.deepEqual(seenAtProbe, [".app-4242", ".kani.building-4242", ".test.building-notapid", "test"], "dead syncs' folders are gone before free space is read");
+  assert.ok(logs[0].startsWith("warm-main: removed 4 leftover build folder(s) of dead syncs"), logs.join("\n"));
+  assert.deepEqual(reapOrphans({ root: path.join(base, "missing"), log: quiet }), []);
+  assert.deepEqual(reapOrphans({ root: warm, alive: () => false, self: 4242, log: quiet }), [], "a sync never removes its own folders");
+});
+
+test("--sync on a volume below --min-free-gb exits 0 with one reason line and stages nothing", { skip: !canLock && "needs lockf or flock" }, () => {
+  const base = fresh("cli-low-disk");
+  const env = { ...envFor(base), ARDIA_WARM_MIN_FREE_GB: "0" };
+  const { main } = makeCargoRepo(base);
+  makeSnapshot(env.ARDIA_WARM_ROOT, "test");
+  const run = spawnSync(process.execPath, [cli, "--sync", "--no-fetch", "--profiles", "test", "--min-free-gb", "1000000000"], { cwd: main, env, encoding: "utf8", timeout: 60_000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /warm-main: skipping test: [\d.]+ GiB free on the volume of .+, below the 1000000000 GiB headroom/);
+  assert.deepEqual(stagingIn(env.ARDIA_WARM_ROOT), []);
+  assert.equal(fs.existsSync(env.ARDIA_WARM_WORKTREE), false);
+  assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, "test")).sha, SHA);
 });

@@ -11,6 +11,8 @@ export const SOURCES = ".warm-main-sources.json";
 export const RELOCATED = ".warm-main-relocated.json";
 export const LAUNCHD_LABEL = "com.ardia.warm-main";
 export const DEFAULT_INTERVAL_SECONDS = 1800;
+export const DEFAULT_MIN_FREE_GIB = 35;
+const GIB = 1024 ** 3;
 const META_VERSION = 1;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -473,6 +475,57 @@ function swapInto(staging, final) {
   fs.rmSync(old, { recursive: true, force: true });
 }
 
+export function parseMinFreeGiB(value, source) {
+  const text = String(value).trim();
+  const number = Number(text);
+  if (text === "" || !Number.isFinite(number) || number < 0) throw new UsageError(`${source} takes a number of GiB, 0 or more (0 turns the disk check off), not ${JSON.stringify(String(value))}`);
+  return number;
+}
+
+export function minFreeGiBFrom(env = process.env, override = null) {
+  if (override !== null && override !== undefined) return parseMinFreeGiB(override, "--min-free-gb");
+  if (env.ARDIA_WARM_MIN_FREE_GB !== undefined && env.ARDIA_WARM_MIN_FREE_GB !== "") return parseMinFreeGiB(env.ARDIA_WARM_MIN_FREE_GB, "ARDIA_WARM_MIN_FREE_GB");
+  return DEFAULT_MIN_FREE_GIB;
+}
+
+export function freeBytesOn(dir) {
+  const stats = fs.statfsSync(nearestExisting(dir));
+  return Number(stats.bavail) * Number(stats.bsize);
+}
+
+export function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+const ORPHAN_PATTERNS = [/^\.(?:test|release|kani)\.building-(\d+)$/, /^\.app-(\d+)$/, /^(?:test|release|kani)\.old-(\d+)-[0-9a-f]+$/];
+
+export function reapOrphans({ root, alive = processAlive, self = process.pid, log = console.log }) {
+  let names = [];
+  try {
+    names = fs.readdirSync(root);
+  } catch {
+    return [];
+  }
+  const reaped = [];
+  for (const name of names) {
+    const pid = ORPHAN_PATTERNS.map((pattern) => name.match(pattern)).find(Boolean)?.slice(1).find(Boolean);
+    if (!pid || Number(pid) === self || alive(Number(pid))) continue;
+    fs.rmSync(path.join(root, name), { recursive: true, force: true });
+    reaped.push(name);
+  }
+  if (reaped.length) log(`warm-main: removed ${reaped.length} leftover build folder(s) of dead syncs from ${root}: ${reaped.join(", ")}`);
+  return reaped;
+}
+
+function formatGiB(bytes) {
+  return (bytes / GIB).toFixed(1);
+}
+
 function defaultRun(command, { cwd, env }) {
   const result = spawnSync(command[0], command.slice(1), { cwd, env, stdio: "inherit" });
   if (result.error) throw new Error(`${command.join(" ")} didn't start: ${result.error.message}`);
@@ -525,9 +578,14 @@ export function syncWarm({
   rename = fs.renameSync,
   now = () => Date.now(),
   log = console.log,
+  minFreeGiB = null,
+  freeBytes = freeBytesOn,
+  alive = processAlive,
 }) {
   const paths = warmPaths(env, home);
   if (!repo) throw new Error("couldn't find the main checkout to sync from");
+  const headroomGiB = minFreeGiBFrom(env, minFreeGiB);
+  reapOrphans({ root: paths.root, alive, log });
   const cargoEnv = withCargoPath(env);
   if (fetch) run(["git", "-C", repo, "fetch", "--quiet", "origin", "main"], { cwd: repo, env: cargoEnv });
   const sha = resolveSha("origin/main", { cwd: repo });
@@ -544,8 +602,17 @@ export function syncWarm({
     log(`warm-main: ${wanted.join(", ")} already match origin/main ${sha.slice(0, 12)}`);
     return { sha, built: done, upToDate: true };
   }
-  prepareWorktree({ repo, worktree: paths.worktree, sha, run });
   fs.mkdirSync(paths.root, { recursive: true });
+  const lowDisk = (profile) => {
+    if (headroomGiB <= 0) return null;
+    const free = freeBytes(paths.root);
+    if (free >= headroomGiB * GIB) return null;
+    log(`warm-main: skipping ${profile}${profile === fresh.at(-1) ? "" : " and the rest"}: ${formatGiB(free)} GiB free on the volume of ${paths.root}, below the ${headroomGiB} GiB headroom a snapshot build needs; free disk space, or set ARDIA_WARM_MIN_FREE_GB or --min-free-gb (0 turns the check off)`);
+    return { profile, freeBytes: free, minFreeGiB: headroomGiB };
+  };
+  const tooLow = lowDisk(fresh[0]);
+  if (tooLow) return { sha, built: done, upToDate: false, lowDisk: tooLow };
+  prepareWorktree({ repo, worktree: paths.worktree, sha, run });
   const buildEnv = { ...cargoEnv, ARDIA_WARM_SEED: "0", RUSTC_WRAPPER: "", GPUI_CHECKS_HERE: "1", GPUI_CHECKS_RUNTIME_SHADERS: runtimeShaders ? "1" : "0" };
   const shaderFlags = runtimeShaders ? shaderFlagsFor({ cwd: paths.worktree, env: buildEnv }) : [];
   if (runtimeShaders) log(`warm-main: this Mac has no Metal compiler, so the snapshots build GPUI's shaders at run time (${shaderFlags.join(" ") || "no runtime_shaders feature"})`);
@@ -554,6 +621,8 @@ export function syncWarm({
       log(`warm-main: skipping ${profile}: its toolchain isn't installed`);
       continue;
     }
+    const short = lowDisk(profile);
+    if (short) return { sha, built: done, upToDate: false, lowDisk: short };
     const final = path.join(paths.root, profile);
     const staging = path.join(paths.root, `.${profile}.building-${process.pid}`);
     fs.rmSync(staging, { recursive: true, force: true });
@@ -696,7 +765,7 @@ export function installLaunchd({
 }
 
 export function parseArgs(argv) {
-  const options = { command: null, profile: "test", profiles: ["test"], app: false, json: false, quiet: false, align: true, dryRun: false, interval: DEFAULT_INTERVAL_SECONDS, fetch: true };
+  const options = { command: null, profile: "test", profiles: ["test"], app: false, json: false, quiet: false, align: true, dryRun: false, interval: DEFAULT_INTERVAL_SECONDS, fetch: true, minFreeGiB: null };
   const setCommand = (command) => {
     if (options.command && options.command !== command) throw new UsageError(`--${options.command} and --${command} don't go together`);
     options.command = command;
@@ -723,6 +792,7 @@ export function parseArgs(argv) {
     else if (flag === "--worktree") options.worktree = value();
     else if (flag === "--sha") options.sha = value();
     else if (flag === "--interval") options.interval = Number(value());
+    else if (flag === "--min-free-gb") options.minFreeGiB = parseMinFreeGiB(value(), "--min-free-gb");
     else if (flag === "--app") options.app = true;
     else if (flag === "--no-fetch") options.fetch = false;
     else if (flag === "--no-align") options.align = false;
