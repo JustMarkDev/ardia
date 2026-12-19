@@ -158,11 +158,14 @@ records the engine as `match=exact` with `version=ci-pr-<n>-<run>` under this ch
     waiting for the private engines repo, the App or the age key (which only PR engines need). `ENGINE_CI_ENABLED` turns
     them on too, so stopping main's automatic builds means neither variable is `true`; a dispatch by hand still runs.
     Only `main-tree`, `main-mac` and `tables` hold `contents: write`, each in the main-only `engine-publish`
-    environment, and `publish.sh` refuses any ref but main and any HEAD not on `origin/main`.
-  - A rerun never replaces a published asset: when the key's release already holds its archive, `publish.sh` uploads
-    nothing and takes the table row from that asset's digest, after checking every companion file is there (and on the
-    Mac that the symbols name this build's crashes). A release it can't read stops the publish instead of re-uploading,
-    and an incomplete one stops with what to upload by hand.
+    environment. Before writing, `publish.sh` requires the main ref and a HEAD on `origin/main`.
+  - Main checks each missing table row on the free planner and again after acquiring the platform lock.
+    A published prerelease qualifies when the tag commit matches the engine key, the archive and all companions
+    finished uploading, and the final `<archive>.published.json` records the archive digest. The verified row goes
+    straight to `tables`. An incomplete upload may still be in progress during planning, so the locked check
+    decides whether to stop for inspection. Scheduled keepalive mounts still cover every live disk.
+  - On a fresh publish, the macOS and Linux publishers package once. Windows uploads the ZIP from `tree.sh package`.
+    The Mac framework uses xz preset 6 for releases and 1 for dry runs. `ARDIA_ENGINE_XZ_LEVEL` accepts 0 through 9.
 
 ## One-time setup
 

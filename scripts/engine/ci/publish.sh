@@ -22,9 +22,10 @@
 # names; any other state of an existing release stops the publish for a maintainer to look at. Only the row goes to
 # stdout; every publisher's own output goes to stderr.
 set -euo pipefail
-platform="" root="" dest=""
+platform="" root="" dest="" check=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --check-only) check=1; shift ;;
     --platform) platform=$2; shift 2 ;;
     --root) root=$2; shift 2 ;;
     --dest) dest=$2; shift 2 ;;
@@ -34,12 +35,15 @@ while [ $# -gt 0 ]; do
 done
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 . "$repo/scripts/lib/releases.sh"
-: "${GH_TOKEN:?}" "${root:?}" "${dest:?}"
+: "${GH_TOKEN:?}"
 [ "${GITHUB_REF:-}" = refs/heads/main ] || { echo "publish: only main publishes" >&2; exit 1; }
-git -C "$repo" fetch -q origin main
-git -C "$repo" merge-base --is-ancestor HEAD origin/main || { echo "publish: HEAD isn't on origin/main" >&2; exit 1; }
-export AC_CHROMIUM_BUILD=$root CHROMIUM_SRC=$root/chromium_git/chromium/src AC_LOCK_ROOT=$root/.locks
-mkdir -p "$dest" "$AC_LOCK_ROOT"
+if [ "$check" = 0 ]; then
+  : "${root:?}" "${dest:?}"
+  git -C "$repo" fetch -q origin main
+  git -C "$repo" merge-base --is-ancestor HEAD origin/main || { echo "publish: HEAD isn't on origin/main" >&2; exit 1; }
+  export AC_CHROMIUM_BUILD=$root CHROMIUM_SRC=$root/chromium_git/chromium/src AC_LOCK_ROOT=$root/.locks
+  mkdir -p "$dest" "$AC_LOCK_ROOT"
+fi
 gh_repo=${GITHUB_REPOSITORY:-ardia-browser/ardia}
 
 release_json() {
@@ -58,7 +62,7 @@ release_json() {
 }
 
 uploaded() {
-  jq -e --arg name "$2" 'any(.assets[]; .name == $name and .state == "uploaded" and .size > 0)' <<<"$1" >/dev/null
+  jq -e --arg name "$2" 'any(.assets[]; .name == $name and .state == "uploaded" and (.size | type) == "number" and .size > 0)' <<<"$1" >/dev/null
 }
 
 published_row() {
@@ -127,11 +131,6 @@ case "$platform" in
     awk -v k="$key" '$1 == k { found = 1 } END { exit !found }' "$table" && exit 0
     k=${key:0:12} tag=engine-${key:0:12} asset=ArdiaCore-${key:0:12}$suffix.tar.xz
     companions=("$asset.sha256" "ArdiaCore-$k$suffix-symbols.tar.xz" "ArdiaCore-$k$suffix-uuids.txt" "ArdiaCore-$k$suffix-source.tar.xz")
-    published_row "$key" "$tag" "$asset" "${companions[@]}" || true
-    before=$(wc -l <"$table")
-    "$repo/scripts/publish-engine.sh" --keep-assets --cpu "$cpu" --out "$dest/publish" "$CHROMIUM_SRC/out/Release_GN_$cpu/Chromium Framework.framework" >&2
-    row=$(tail -n +"$((before + 1))" "$table" | awk 'NR == 1')
-    git -C "$repo" checkout -- "$table"
     ;;
   linux-x64 | linux-arm64)
     cpu=${platform#linux-}
@@ -143,22 +142,35 @@ case "$platform" in
     awk -v k="$key" '$1 == k { found = 1 } END { exit !found }' "$table" && exit 0
     k=${key:0:12} tag=engine-${key:0:12} asset=ArdiaCore-${key:0:12}-linux-$cpu.tar.xz
     companions=("$asset.sha256" "ArdiaCore-$k-linux-$cpu-symbols.tar.xz" "ArdiaCore-$k-linux-$cpu-symbols.tar.xz.sha256")
-    published_row "$key" "$tag" "$asset" "${companions[@]}" || true
+    ;;
+  win-x64 | win-arm64)
+    cpu=${platform#win-}
+    key=$("$repo/engine/engine-key.sh" --platform win)
+    [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["key"])' "$repo/scripts/windows/engine/prebuilt.json")" != "$key" ] || exit 0
+    tag="windows-engine-${key:0:12}" asset=ardia-chromium-win-$cpu.zip
+    companions=("$asset.sha256")
+    ;;
+  *) echo "publish: unknown platform $platform" >&2; exit 64 ;;
+esac
+published_row "$key" "$tag" "$asset" "${companions[@]}" || true
+[ "$check" = 0 ] || exit 0
+
+case "$platform" in
+  mac-arm64 | mac-x64)
+    before=$(wc -l <"$table")
+    "$repo/scripts/publish-engine.sh" --keep-assets --cpu "$cpu" --out "$dest/publish" "$CHROMIUM_SRC/out/Release_GN_$cpu/Chromium Framework.framework" >&2
+    row=$(tail -n +"$((before + 1))" "$table" | awk 'NR == 1')
+    git -C "$repo" checkout -- "$table"
+    ;;
+  linux-x64 | linux-arm64)
     "$repo/scripts/linux/publish-engine.sh" --out "$CHROMIUM_SRC/out/Release_GN_linux_$cpu" --source "$repo" \
       --cpu "$cpu" --dest "$dest/publish" --repo "$gh_repo" --upload >"$dest/publish.log"
     row=$(tail -1 "$dest/publish.log")
     git -C "$repo" checkout -- "$table"
     ;;
   win-x64 | win-arm64)
-    cpu=${platform#win-}
-    key=$("$repo/engine/engine-key.sh" --platform win)
-    [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["key"])' "$repo/scripts/windows/engine/prebuilt.json")" != "$key" ] || exit 0
-    zip=$dest/ardia-chromium-win-$cpu.zip
+    zip=$dest/$asset
     [ -f "$zip" ] || { echo "publish: no $zip (tree.sh package first)" >&2; exit 1; }
-    tag="windows-engine-${key:0:12}" asset=$(basename "$zip")
-    companions=("$asset.sha256")
-    ! gh release view "$tag" -R "$gh_repo" >/dev/null 2>&1 || tag_has_key "$tag" "$key"
-    published_row "$key" "$tag" "$asset" "${companions[@]}" || true
     sha=$(shasum -a 256 "$zip" | awk '{ print $1 }')
     echo "$sha  $asset" >"$zip.sha256"
     gh release view "$tag" -R "$gh_repo" >/dev/null 2>&1 ||
@@ -170,7 +182,6 @@ case "$platform" in
     gh release upload "$tag" -R "$gh_repo" "$zip" "$zip.sha256" >&2
     row=$(printf '%s\t%s\t%s' "$key" "$tag" "$sha")
     ;;
-  *) echo "publish: unknown platform $platform" >&2; exit 64 ;;
 esac
 [[ "$row" =~ ^[0-9a-f]{40}$'\t' ]] || { echo "publish: the publisher printed no table row" >&2; exit 1; }
 mark_published "$tag" "$asset" "$(cut -f3 <<<"$row")" "${companions[@]}"

@@ -25,6 +25,7 @@ It fails when a key can't be computed where it should be, so no platform is sile
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -105,13 +106,32 @@ def generation(name, commit=None):
     return f"{match.group(1).decode()}-{digest.hexdigest()[:12]}"
 
 
-def published(name, k):
+def published(name, k, commit=None):
+    read = reader(commit)
     if name not in TABLES:
-        return json.loads((ROOT / "scripts/windows/engine/prebuilt.json").read_text()).get("key") == k
-    return any(line.split("\t", 1)[0] == k for line in (ROOT / TABLES[name]).read_text().splitlines() if not line.startswith("#"))
+        return json.loads(read("scripts/windows/engine/prebuilt.json")).get("key") == k
+    return any(line.split("\t", 1)[0] == k for line in read(TABLES[name]).decode().splitlines() if not line.startswith("#"))
 
 
-def wanted_platforms(pr, base, head, gens, only=""):
+def release_available(name, head_key, locked):
+    if locked:
+        git("fetch", "-q", "origin", "main")
+        if published(name, head_key, "origin/main"):
+            return True
+    result = subprocess.run([str(ROOT / "scripts/engine/ci/publish.sh"), "--check-only", "--platform", name],
+                            stdout=subprocess.PIPE, text=True)
+    if result.returncode and locked:
+        sys.exit(f"plan: cannot verify the release for {name} after acquiring the build lock")
+    if result.returncode or not result.stdout:
+        return False
+    row = result.stdout.rstrip("\n")
+    if not re.fullmatch(rf"row-{name}={head_key}\t[A-Za-z0-9._-]+\t[0-9a-f]{{64}}", row):
+        sys.exit(f"plan: invalid published row for {name}")
+    print(row)
+    return True
+
+
+def wanted_platforms(pr, base, head, gens, only="", check_releases=False):
     wanted, reseed = {}, []
     for name, platform in PLATFORMS:
         if only and name != only:
@@ -132,6 +152,8 @@ def wanted_platforms(pr, base, head, gens, only=""):
             if head_key is None:
                 sys.exit(f"plan: the {platform} engine key of main can't be computed (engine/engine-key.sh)")
             wanted[name] = not published(name, head_key)
+            if wanted[name] and check_releases:
+                wanted[name] = not release_available(name, head_key, bool(only))
     return wanted, reseed
 
 
@@ -162,7 +184,8 @@ def main():
         sys.exit("plan: a pull request needs --base")
     head = git("rev-parse", "HEAD")
     gens = {name: generation(name) for name, _ in PLATFORMS}
-    wanted, reseed = wanted_platforms(pr, a.base, head, gens, a.only)
+    main_ref = os.environ.get("GITHUB_REF") == "refs/heads/main"
+    wanted, reseed = wanted_platforms(pr, a.base, head, gens, a.only, main_ref)
     if a.only:
         print(f"needed={'true' if wanted.get(a.only) else 'false'}")
         return

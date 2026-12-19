@@ -33,11 +33,12 @@ def workflow_patterns(path):
 
 
 def covered(path, patterns):
-    for pattern in patterns:
+    for entry in reversed(patterns):
+        pattern = entry.removeprefix("!")
         if pattern.endswith("/**") and (path == pattern[:-3] or path.startswith(pattern[:-2])):
-            return True
+            return not entry.startswith("!")
         if fnmatch.fnmatchcase(path, pattern):
-            return True
+            return not entry.startswith("!")
     return False
 
 
@@ -50,7 +51,12 @@ def main():
     for platform in ("macos", "linux", "win"):
         out = subprocess.run([str(ROOT / "engine/engine-key.sh"), "--platform", platform, "--paths"],
                              capture_output=True, text=True, check=True, cwd=ROOT).stdout
-        for spec in out.splitlines():
+        specs = out.splitlines()
+        if platform == "win":
+            pin = "scripts/windows/engine/prebuilt.json"
+            if not covered(pin, patterns) and f":(exclude){pin}" not in specs:
+                missing.add(pin)
+        for spec in specs:
             if not spec or spec.startswith(":("):
                 continue
             if not covered(spec, patterns):

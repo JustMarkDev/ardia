@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+import argparse
+import os
+import signal
+import subprocess
+import sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument("-s", default="TERM")
+parser.add_argument("-k", type=float, default=5)
+parser.add_argument("seconds", type=float)
+parser.add_argument("command", nargs=argparse.REMAINDER)
+args = parser.parse_args()
+stop = getattr(signal, "SIG" + args.s)
+child = subprocess.Popen(args.command, start_new_session=True)
+terminating = False
+timeout_status = None
+
+
+def forward(sig, frame=None):
+    global terminating
+    if not terminating:
+        terminating = True
+        signal.setitimer(signal.ITIMER_REAL, max(args.k, 1e-6))
+    try:
+        os.killpg(child.pid, sig)
+    except ProcessLookupError:
+        pass
+
+
+def expire(sig, frame):
+    global timeout_status
+    if terminating:
+        timeout_status = 137
+        forward(signal.SIGKILL)
+    else:
+        timeout_status = 124
+        forward(stop)
+
+
+signal.signal(signal.SIGALRM, expire)
+signal.setitimer(signal.ITIMER_REAL, max(args.seconds, 1e-6))
+for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    signal.signal(sig, forward)
+status = child.wait()
+signal.setitimer(signal.ITIMER_REAL, 0)
+if timeout_status is not None:
+    sys.exit(timeout_status)
+sys.exit(status if status >= 0 else 128 - status)

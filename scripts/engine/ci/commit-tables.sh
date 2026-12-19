@@ -64,7 +64,9 @@ for attempt in $(seq 1 "$retries"); do
         windows="$tag"
         work=$(mktemp -d)
         gh api "repos/$gh_repo/releases/tags/$tag" >"$work/release.json"
-        gh api "repos/$gh_repo/commits/refs/tags/$tag" --jq .sha >"$work/source"
+        source=$(gh api "repos/$gh_repo/commits/refs/tags/$tag" --jq .sha)
+        [[ "$source" =~ ^[0-9a-f]{40}$ ]] || { echo "commit-tables: invalid tag commit" >&2; exit 1; }
+        git -C "$repo" cat-file -e "$source^{commit}" 2>/dev/null || git -C "$repo" fetch -q --no-tags --depth=1 origin "$source"
         for cpu in x64 arm64; do
           marker="ardia-chromium-win-$cpu.zip.published.json"
           : >"$work/release.json.$cpu"
@@ -73,7 +75,7 @@ for attempt in $(seq 1 "$retries"); do
           fi
         done
         pinned=$(python3 -I "$repo/scripts/engine/ci/windows_pin.py" --key "$key" --tag "$tag" --release-json "$work/release.json" \
-          --source "$(cat "$work/source")" --repo "$repo" --out "$repo/scripts/windows/engine/prebuilt.json")
+          --source "$source" --repo "$repo" --out "$repo/scripts/windows/engine/prebuilt.json")
         rm -rf "$work"
         if grep -qx 'written=true' <<<"$pinned"; then
           git -C "$repo" add scripts/windows/engine/prebuilt.json

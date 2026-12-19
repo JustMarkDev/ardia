@@ -11,6 +11,7 @@ on:
       - "apps/browser/assets/offline-game/**"
       - "apps/browser/assets/offline-game-pipeline/**"
       - "scripts/windows/engine/**"
+      - "!scripts/windows/engine/prebuilt.json"
       - "scripts/engine/ci/**"
       - "scripts/ci/metal-toolchain.sh"
       - "scripts/engine/fetch-ci-engine.sh"
@@ -168,6 +169,12 @@ jobs:
       generation-win-arm64: ${{ steps.plan.outputs.generation-win-arm64 }}
       generation-mac-x64: ${{ steps.plan.outputs.generation-mac-x64 }}
       generation-linux-arm64: ${{ steps.plan.outputs.generation-linux-arm64 }}
+      row-mac-arm64: ${{ steps.plan.outputs.row-mac-arm64 }}
+      row-mac-x64: ${{ steps.plan.outputs.row-mac-x64 }}
+      row-win-arm64: ${{ steps.plan.outputs.row-win-arm64 }}
+      row-linux-x64: ${{ steps.plan.outputs.row-linux-x64 }}
+      row-linux-arm64: ${{ steps.plan.outputs.row-linux-arm64 }}
+      row-win-x64: ${{ steps.plan.outputs.row-win-x64 }}
       sha: ${{ steps.plan.outputs.sha }}
     steps:
       - name: Parallel checkout
@@ -180,6 +187,7 @@ jobs:
           filter: blob:none
       - id: plan
         env:
+          GH_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || '' }}
           REF: ${{ github.ref }}
@@ -320,6 +328,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREFIX: ${{ steps.prefix.outputs.prefix }}
         run: |
+          env -u GH_TOKEN scripts/ci/metal-toolchain.sh &
+          metal=$!
+          trap 'kill "$metal" 2>/dev/null || true' EXIT
           if python3 -I scripts/engine/ci/artifact_store.py --help 2>&1 | grep -w fetch-tree >/dev/null; then
             python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --require-complete
           else
@@ -330,7 +341,9 @@ jobs:
             scripts/engine/ci/mac_tree.sh keys --parts "$MAC_PARTS" | grep -x 'complete=true' >/dev/null || { echo "::error::the tree's seed hasn't finished"; exit 1; }
             python3 -I scripts/engine/ci/artifact_store.py fetch-parts --index "$MAC_PARTS/index.json" --parts "$MAC_PARTS"
           fi
-      - run: scripts/engine/ci/mac_tree.sh unpack --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
+          env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
+          wait "$metal"
+          trap - EXIT
       - run: scripts/engine/ci/tree.sh build --platform mac-arm64 --root "$TREE_ROOT_MAC" --budget-minutes 90
       - run: scripts/engine/ci/tree.sh package --platform mac-arm64 --root "$TREE_ROOT_MAC" --dest "$RUNNER_TEMP/engine"
       - if: github.event_name == 'pull_request'
@@ -392,9 +405,9 @@ jobs:
     permissions:
       contents: write
     outputs:
-      row-linux-x64: ${{ steps.publish.outputs.row-linux-x64 }}
-      row-win-x64: ${{ steps.publish.outputs.row-win-x64 }}
-      row-linux-arm64: ${{ steps.publish.outputs.row-linux-arm64 }}
+      row-linux-x64: ${{ steps.publish.outputs.row-linux-x64 || steps.todo.outputs.row-linux-x64 }}
+      row-win-x64: ${{ steps.publish.outputs.row-win-x64 || steps.todo.outputs.row-win-x64 }}
+      row-linux-arm64: ${{ steps.publish.outputs.row-linux-arm64 || steps.todo.outputs.row-linux-arm64 }}
       verdict-linux-x64: ${{ steps.verdict.outputs.verdict-linux-x64 }}
       verdict-win-x64: ${{ steps.verdict.outputs.verdict-win-x64 }}
       verdict-linux-arm64: ${{ steps.verdict.outputs.verdict-linux-arm64 }}
@@ -408,8 +421,12 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - id: todo
-        run: python3 -I scripts/engine/ci/plan.py --event push --only "${{ matrix.platform }}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I scripts/engine/ci/plan.py --event push --only "${{ matrix.platform }}" >> "$GITHUB_OUTPUT"
       - uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+        if: steps.todo.outputs.needed == 'true'
         with:
           key: engine-tree-${{ matrix.platform }}-${{ needs.plan.outputs[format('generation-{0}', matrix.platform)] }}
           path: ${{ env.TREE_ROOT_LINUX }}
@@ -432,17 +449,17 @@ jobs:
             *) echo "result=failed" >> "$GITHUB_OUTPUT"; echo "::error::the build failed with exit $code; the tree keeps its work for the next main build" ;;
           esac
       - id: package
-        if: steps.build.outputs.result == 'built'
+        if: steps.build.outputs.result == 'built' && startsWith(matrix.platform, 'win-')
         continue-on-error: true
         run: scripts/engine/ci/tree.sh package --platform "${{ matrix.platform }}" --root "$TREE_ROOT_LINUX" --dest "$RUNNER_TEMP/engine"
       - id: publish
-        if: steps.package.outcome == 'success'
+        if: steps.build.outputs.result == 'built' && (!startsWith(matrix.platform, 'win-') || steps.package.outcome == 'success')
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/engine/ci/publish.sh --platform "${{ matrix.platform }}" --root "$TREE_ROOT_LINUX" --dest "$RUNNER_TEMP/engine" >> "$GITHUB_OUTPUT"
       - id: release
-        if: always()
+        if: always() && steps.todo.outputs.needed == 'true'
         run: scripts/engine/ci/tree.sh release --root "$TREE_ROOT_LINUX"
       - id: seal
         if: ${{ !cancelled() && steps.verify.outcome == 'success' && steps.release.outcome == 'success' && (steps.build.outputs.status == 'complete' || steps.build.outputs.status == 'stopped') }}
@@ -466,7 +483,7 @@ jobs:
           PACKAGE: ${{ steps.package.outcome }}
           PUBLISH: ${{ steps.publish.outcome }}
         run: |
-          if [ "$NEEDED" != true ] || { [ "$RESULT" = built ] && [ "$PACKAGE" = success ] && [ "$PUBLISH" = success ]; }; then
+          if [ "$NEEDED" = false ] || { [ "$RESULT" = built ] && [ "$PUBLISH" = success ]; }; then
             echo "verdict-$PLATFORM=ok" >> "$GITHUB_OUTPUT"
           else
             echo "verdict-$PLATFORM=build ${RESULT:-not run}, package ${PACKAGE:-not run}, publish ${PUBLISH:-not run}" >> "$GITHUB_OUTPUT"
@@ -516,9 +533,9 @@ jobs:
       contents: write
       actions: read
     outputs:
-      row-mac-arm64: ${{ steps.publish.outputs.row-mac-arm64 }}
-      row-win-arm64: ${{ steps.publish.outputs.row-win-arm64 }}
-      row-mac-x64: ${{ steps.publish.outputs.row-mac-x64 }}
+      row-mac-arm64: ${{ steps.publish.outputs.row-mac-arm64 || steps.todo.outputs.row-mac-arm64 }}
+      row-win-arm64: ${{ steps.publish.outputs.row-win-arm64 || steps.todo.outputs.row-win-arm64 }}
+      row-mac-x64: ${{ steps.publish.outputs.row-mac-x64 || steps.todo.outputs.row-mac-x64 }}
     env:
       TRIPWIRE_KEY: ${{ secrets.ENGINE_TRIPWIRE_KEY }}
     steps:
@@ -532,33 +549,9 @@ jobs:
           filter: blob:none
       - id: todo
         env:
-          PLATFORM: ${{ matrix.platform }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          git fetch -q origin main
-          python3 -I - <<'PY'
-          import json, os, pathlib, sys
-          sys.path.insert(0, str(pathlib.Path("scripts/engine/ci").resolve()))
-          import plan
-          name = os.environ["PLATFORM"]
-          platform = dict(plan.PLATFORMS)[name]
-          head = plan.git("rev-parse", "HEAD")
-          head_key = plan.key(platform, head)
-          if head_key is None:
-              sys.exit(f"plan: the {platform} engine key of main can't be computed (engine/engine-key.sh)")
-          def published_at(commit):
-              read = plan.reader(commit)
-              if name not in plan.TABLES:
-                  raw = read("scripts/windows/engine/prebuilt.json")
-                  return raw is not None and json.loads(raw.decode()).get("key") == head_key
-              raw = read(plan.TABLES[name])
-              return raw is not None and any(line.split("\t", 1)[0] == head_key for line in raw.decode().splitlines() if not line.startswith("#"))
-          already = plan.published(name, head_key) or published_at("origin/main")
-          if already:
-              print(f"::notice::Skipping {name}: engine key {head_key[:12]} is already published on origin/main")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"needed={'false' if already else 'true'}\n")
-          PY
+          python3 -I scripts/engine/ci/plan.py --event push --only "${{ matrix.platform }}" >> "$GITHUB_OUTPUT"
       - name: zstd before any cache step, so saves and restores agree on the cache version
         if: steps.todo.outputs.needed == 'true'
         run: command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q zstd
@@ -570,10 +563,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PREFIX: ${{ steps.prefix.outputs.prefix }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
+          if [[ "$PLATFORM" == mac-* ]]; then
+            env -u GH_TOKEN -u TRIPWIRE_KEY scripts/ci/metal-toolchain.sh &
+            metal=$!
+            trap 'kill "$metal" 2>/dev/null || true' EXIT
+          fi
           python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --check-signature --require-complete
-      - if: steps.todo.outputs.needed == 'true'
-        run: scripts/engine/ci/mac_tree.sh unpack --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
+          env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --platform "$PLATFORM" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
+          if [[ "$PLATFORM" == mac-* ]]; then
+            wait "$metal"
+            trap - EXIT
+          fi
       - id: build
         if: steps.todo.outputs.needed == 'true'
         run: |
@@ -585,11 +587,11 @@ jobs:
             *) echo "result=failed" >> "$GITHUB_OUTPUT"; echo "::error::the build failed with exit $code; the tree keeps its work for the next main build" ;;
           esac
       - id: package
-        if: steps.todo.outputs.needed == 'true' && steps.build.outputs.result == 'built'
+        if: steps.todo.outputs.needed == 'true' && steps.build.outputs.result == 'built' && startsWith(matrix.platform, 'win-')
         continue-on-error: true
         run: scripts/engine/ci/tree.sh package --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --dest "$RUNNER_TEMP/engine"
       - id: publish
-        if: steps.todo.outputs.needed == 'true' && steps.package.outcome == 'success'
+        if: steps.todo.outputs.needed == 'true' && steps.build.outputs.result == 'built' && (!startsWith(matrix.platform, 'win-') || steps.package.outcome == 'success')
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -622,11 +624,13 @@ jobs:
           RESULT: ${{ steps.build.outputs.result }}
           PACKAGE: ${{ steps.package.outcome }}
           PUBLISH: ${{ steps.publish.outcome }}
-        run: '[ "$NEEDED" = false ] || { [ "$NEEDED" = true ] && [ "$RESULT" = built ] && [ "$PACKAGE" = success ] && [ "$PUBLISH" = success ]; } || { echo "::error::build ${RESULT:-not run}, package ${PACKAGE:-not run}, publish ${PUBLISH:-not run}"; exit 1; }'
+        run: '[ "$NEEDED" = false ] || { [ "$NEEDED" = true ] && [ "$RESULT" = built ] && [ "$PUBLISH" = success ]; } || { echo "::error::build ${RESULT:-not run}, package ${PACKAGE:-not run}, publish ${PUBLISH:-not run}"; exit 1; }'
 
   tables:
-    needs: [main-tree, main-mac]
-    if: ${{ always() && github.event_name != 'pull_request' && contains(toJSON(needs.*.outputs), '"row-') }}
+    needs: [plan, main-tree, main-mac]
+    if: >-
+      ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      contains(toJSON(needs.*.outputs), '"row-') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: engine-publish
@@ -641,7 +645,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: main
-          fetch-depth: 0
+          fetch-depth: 1
       - env:
           GH_TOKEN: ${{ github.token }}
           ROWS: ${{ toJSON(needs.*.outputs) }}

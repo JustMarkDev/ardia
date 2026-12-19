@@ -647,7 +647,7 @@ class SnapshotIndexTest(Scratch):
         ))
         self.assertEqual(snapshot_index.listing(self.tmp / "does-not-exist", []), [])
 
-    def test_reconcile_skips_second_scan_when_nothing_removed_and_rescans_on_removals(self):
+    def test_reconcile_lists_once_even_when_removing_files_and_directories(self):
         from unittest import mock
         import snapshot_index
         root = self.tmp / "rec-root"
@@ -663,13 +663,13 @@ class SnapshotIndexTest(Scratch):
         write(root / "a/extra.txt", "extra")
         with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
             snapshot_index.reconcile(root, listing_file)
-        self.assertEqual(spy.call_count, 2)
+        self.assertEqual(spy.call_count, 1)
         self.assertFalse((root / "a/extra.txt").exists())
 
         (root / "empty_parent/empty_child").mkdir(parents=True)
         with mock.patch.object(snapshot_index, "listing", side_effect=real_listing) as spy:
             snapshot_index.reconcile(root, listing_file)
-        self.assertEqual(spy.call_count, 2)
+        self.assertEqual(spy.call_count, 1)
         self.assertFalse((root / "empty_parent").exists())
 
         os.utime(root / "a/f.txt", ns=(0, 1))
@@ -1168,6 +1168,64 @@ class PlanTest(Scratch):
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed")
         return plan, repo, git
 
+    def test_plan_and_locked_recheck_recover_only_finished_release_rows(self):
+        plan, repo, git = self.seed_repo()
+        for path in ("scripts/engine/series_base.py", "scripts/engine/ci/plan.py", "scripts/engine/ci/publish.sh",
+                     "scripts/lib/releases.sh"):
+            shutil.copy(plan.ROOT / path, write(repo / path, ""))
+        key, digest = "a" * 40, "b" * 64
+        write(repo / "engine/engine-key.sh", f"#!/bin/sh\necho {key}\n", 0o755)
+        for table in plan.TABLES.values():
+            write(repo / table, "")
+        write(repo / "scripts/windows/engine/prebuilt.json", '{"key":""}')
+        git("branch", "-M", "main")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "tables")
+        git("remote", "add", "origin", repo.as_uri())
+        write(self.tmp / "bin/gh", f"""#!/bin/bash
+case "$1 $2" in
+  'api -i') cat "{self.tmp}/release" ;;
+  'api repos/o/r/commits/refs/tags/'*) echo {git("rev-parse", "HEAD")} ;;
+  'release download') cat "{self.tmp}/marker" ;;
+  *) exit 9 ;;
+esac
+""", 0o755)
+        names = []
+        for platform, kind in plan.PLATFORMS:
+            suffix = "" if platform == "mac-arm64" else f"-{platform}"
+            stem = f"ArdiaCore-{key[:12]}{suffix}"
+            archive = f"ardia-chromium-{platform}.zip" if kind == "win" else f"{stem}.tar.xz"
+            names.extend([archive, archive + ".sha256", archive + ".published.json"])
+            if kind != "win":
+                names.append(stem + "-symbols.tar.xz")
+                if kind == "linux":
+                    names.append(stem + "-symbols.tar.xz.sha256")
+                else:
+                    names.extend([stem + "-uuids.txt", stem + "-source.tar.xz"])
+        assets = [{"name": n, "state": "uploaded", "size": 10, "digest": "sha256:" + digest} for n in names]
+        release = json.dumps({"prerelease": True, "draft": False, "assets": assets})
+        write(self.tmp / "release", "HTTP/2 200 OK\r\n\r\n" + release)
+        write(self.tmp / "marker", json.dumps({"sha256": digest}))
+        env = dict(PATH=f"{self.tmp}/bin:{os.environ['PATH']}", GITHUB_REPOSITORY="o/r",
+                   GITHUB_REF="refs/heads/main", GH_TOKEN="fixture")
+        args = [repo / "scripts/engine/ci/plan.py", "--event", "push"]
+        out = run(*args, env=env).stdout
+        self.assertIn("tree=[]", out)
+        self.assertIn("macrunner=[]", out)
+        for platform, kind in plan.PLATFORMS:
+            tag = ("windows-" if kind == "win" else "") + "engine-" + key[:12]
+            self.assertIn(f"row-{platform}={key}\t{tag}\t{digest}", out)
+        locked = [*args, "--only", "win-arm64"]
+        out = run(*locked, env=env).stdout
+        self.assertIn("row-win-arm64=", out)
+        self.assertIn("needed=false", out)
+        write(self.tmp / "marker", '{"sha256":"wrong"}')
+        bad = run(*locked, env=env, check=False)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertNotIn("row-", bad.stdout)
+        write(self.tmp / "release", "HTTP/2 404 Not Found\r\n\r\n{}")
+        self.assertEqual(run(*locked, env=env).stdout, "needed=true\n")
+
     def test_every_seed_only_input_moves_its_generation(self):
         plan, repo, git = self.seed_repo()
         original = plan.ROOT
@@ -1252,6 +1310,22 @@ class PlanTest(Scratch):
         self.assertIn("needs.plan.outputs.tree != '[]'", main_tree)
         self.assertIn("github.event_name != 'schedule'", main_tree)
 
+    def test_main_packages_only_windows_and_forwards_recovered_rows(self):
+        import plan
+        import paths_check
+        path = CI.parents[2] / ".github/workflows/engine-ci.yml"
+        self.assertFalse(paths_check.covered("scripts/windows/engine/prebuilt.json", paths_check.workflow_patterns(path)))
+        workflow = path.read_text()
+        self.assertIn("needs: [plan, main-tree, main-mac]", workflow)
+        for job, platforms in (("main-tree", plan.TREE_PLATFORMS), ("main-mac", plan.MAC_RUNNER_PLATFORMS)):
+            body = workflow.split(f"\n  {job}:\n", 1)[1].split("\n\n  ", 1)[0]
+            package, publish = body.split("- id: package", 1)[1].split("- id: publish", 1)
+            self.assertIn("&& startsWith(matrix.platform, 'win-')", package)
+            self.assertIn("!startsWith(matrix.platform, 'win-') || steps.package.outcome == 'success'", publish)
+            for platform in platforms:
+                self.assertIn(f"steps.plan.outputs.row-{platform}", workflow)
+                self.assertIn(f"steps.publish.outputs.row-{platform} || steps.todo.outputs.row-{platform}", body)
+
     def test_each_cpu_is_published_by_its_own_table(self):
         import plan
         root = self.tmp / "root"
@@ -1291,6 +1365,34 @@ class PlanTest(Scratch):
         out = run(CI / "sync_tree_win.py", "--src", "/nonexistent", "--build-root", "/nonexistent", "--dry-run").stdout.split()
         self.assertIn("components/neterror/resources/game/game.html", out)
         self.assertGreater(len(out), 100)
+
+
+class TimeoutTest(unittest.TestCase):
+    def test_external_term_starts_kill_after_before_the_build_budget_expires(self):
+        import runpy
+        import signal
+        from unittest import mock
+
+        helper = CI / "bin/timeout"
+        handlers = {}
+
+        def wait(timeout=None):
+            handlers[signal.SIGTERM](signal.SIGTERM, None)
+            killpg.assert_called_once_with(popen.return_value.pid, signal.SIGTERM)
+            timer.assert_called_with(signal.ITIMER_REAL, 600)
+            handlers[signal.SIGALRM](signal.SIGALRM, None)
+            killpg.assert_called_with(popen.return_value.pid, signal.SIGKILL)
+            return -signal.SIGKILL
+
+        with mock.patch.object(sys, "argv", [str(helper), "-s", "INT", "-k", "600", "9000", "build"]), \
+                mock.patch.object(signal, "signal", handlers.__setitem__), \
+                mock.patch.object(signal, "setitimer") as timer, \
+                mock.patch.object(os, "killpg") as killpg, \
+                mock.patch.object(subprocess, "Popen") as popen:
+            popen.return_value.wait.side_effect = wait
+            with self.assertRaises(SystemExit) as exit_status:
+                runpy.run_path(str(helper))
+            self.assertEqual(exit_status.exception.code, 137)
 
 
 class TreePlatformTest(Scratch):
@@ -1452,6 +1554,20 @@ class MacPublisherCpuTest(Scratch):
         self.assertNotEqual(symbols.returncode, 0)
         self.assertIn("--cpu takes arm64 or x64", symbols.stderr)
 
+    def test_xz_preset_for_publish_dry_run_and_override(self):
+        source = (CI.parents[2] / "scripts/publish-engine.sh").read_text()
+        options = source[source.index("die() {"):source.index('case "$cpu" in')]
+        pack = next(line for line in source.splitlines() if " | xz " in line)
+        script = options + 'tar() { :; }\nxz() { echo "$*"; }\n' + pack
+        archive = self.tmp / "archive"
+        for args, override, preset in (([], "", 6), (["--dry-run"], "", 1), (["--dry-run"], "4", 4), ([], "0", 0)):
+            env = dict(os.environ, archive=str(archive), work=str(self.tmp), ARDIA_ENGINE_XZ_LEVEL=override)
+            subprocess.run(["bash", "-ec", script, "publish", *args], env=env, check=True)
+            self.assertEqual(archive.read_text().strip(), f"-T0 -{preset}")
+        env["ARDIA_ENGINE_XZ_LEVEL"] = "10"
+        bad = subprocess.run(["bash", "-ec", script], env=env, capture_output=True)
+        self.assertNotEqual(bad.returncode, 0)
+
 
 class EngineTagTest(Scratch):
     GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com",
@@ -1483,6 +1599,41 @@ class EngineTagTest(Scratch):
         script = f'. "{self.tmp}/repo/scripts/lib/releases.sh"\nengine_tag_has_key "{self.tmp}/repo" o/r engine-x macos {key}\n'
         return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
                               env=dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", **self.GIT_ENV))
+
+    def test_shallow_tables_fetch_the_windows_tag_commit(self):
+        repo = self.tmp / "repo"
+        for name in ("commit-tables.sh", "windows_pin.py"):
+            shutil.copy(CI / name, write(repo / "scripts/engine/ci" / name, ""))
+        write(repo / "engine/engine-key.sh", '#!/bin/sh\ngit -C "$(dirname "$0")/.." show "${3:-HEAD}:key.txt"\n', 0o755)
+        write(repo / "scripts/windows/engine/helium-pins.ini", "[chromium]\nversion = 123.0.0.1\n")
+        write(repo / "scripts/windows/engine/prebuilt.json", '{"key":""}')
+        key, sha = "b" * 40, "c" * 64
+        tagged = self.commit(key)
+        write(repo / "other", "main moved")
+        self.commit(key)
+        clone = self.tmp / "tables"
+        subprocess.run(["git", "clone", "-q", "--depth=1", repo.as_uri(), clone], check=True)
+        assets = [{"name": f"ardia-chromium-win-{cpu}.zip{suffix}", "state": "uploaded", "size": 1, "digest": "sha256:" + sha}
+                  for cpu in ("arm64", "x64") for suffix in ("", ".sha256", ".published.json")]
+        write(self.tmp / "release", json.dumps({"prerelease": True, "draft": False, "assets": assets}))
+        write(self.tmp / "bin/gh", f"""#!/bin/bash
+case "$1 $2" in
+  'api repos/o/r/releases/'*) cat "{self.tmp}/release" ;;
+  'api repos/o/r/commits/'*) echo {tagged} ;;
+  'release download') echo '{{"sha256":"{sha}"}}' >"$9" ;;
+  'issue create'|'pr create') echo https://example.org/1 ;;
+  *) exit 9 ;;
+esac
+""", 0o755)
+        rows = [{"row-win-arm64": f"{key}\twindows-engine-{key[:12]}\t{sha}"}]
+        env = dict(os.environ, **self.GIT_ENV, PATH=f"{self.tmp}/bin:{os.environ['PATH']}",
+                   GITHUB_REPOSITORY="o/r", GH_TOKEN="fixture")
+        result = subprocess.run([clone / "scripts/engine/ci/commit-tables.sh", "--run", "1", "--rows-json", json.dumps(rows)],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("prebuilt.json waits", result.stdout)
+        pin = json.loads(self.git("show", "engine-tables/1:scripts/windows/engine/prebuilt.json"))
+        self.assertEqual(pin["source"], tagged)
 
     def test_the_tag_must_point_at_a_commit_of_the_engine_key(self):
         self.assertEqual(self.check(self.new).returncode, 0)

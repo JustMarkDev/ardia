@@ -75,13 +75,7 @@ case "$platform" in
 esac
 cpus=$(getconf _NPROCESSORS_ONLN)
 locked() { "$repo/scripts/agent/locked" chromium --wait 60 -- "$@"; }
-if ! command -v timeout >/dev/null; then
-  command -v gtimeout >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q coreutils >&2
-  mkdir -p "$root/.bin"
-  ln -sf "$(command -v gtimeout)" "$root/.bin/timeout"
-  export PATH="$root/.bin:$PATH"
-fi
-timeout_cmd=timeout
+command -v timeout >/dev/null || export PATH="$here/bin:$PATH"
 
 pin() {
   awk -F' *= *' -v s="[$2]" -v k="$3" '/^\[/ { c = $0 } c == s && $1 == k { print $2 }' "$1"
@@ -141,7 +135,7 @@ sync_series() {
 
 bounded() {
   local code=0
-  "$timeout_cmd" -s INT -k 600 "$((budget * 60))" "$@" || code=$?
+  timeout -s INT -k 600 "$((budget * 60))" "$@" || code=$?
   case "$code" in
     124) echo "status=stopped" >>"${GITHUB_OUTPUT:-/dev/null}"; echo "::warning::the build stopped at its ${budget}-minute budget"; exit 3 ;;
     137) echo "status=killed" >>"${GITHUB_OUTPUT:-/dev/null}"; echo "::error::siso didn't stop within 10 minutes of SIGINT and was killed"; exit 1 ;;
@@ -172,7 +166,7 @@ cross_binutils() {
   sudo apt-get update -qq
   sudo apt-get install -y -qq binutils-aarch64-linux-gnu >/dev/null
 }
-[ "$platform" != linux-arm64 ] || case "$cmd" in package) cross_binutils ;; esac
+[ "$platform" != linux-arm64 ] || case "$cmd" in build | package) cross_binutils ;; esac
 
 case "$cmd" in
   seed)

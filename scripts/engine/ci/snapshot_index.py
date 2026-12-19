@@ -104,19 +104,15 @@ def reconcile(root, listing_path):
     root = str(root)
     want = read(listing_path)
     have = {row[0]: tuple(row[1:]) for row in listing(root, [])}
-    removed = False
     for rel in sorted(set(have) - set(want), reverse=True):
         os.unlink(os.path.join(root, rel))
-        removed = True
+        have.pop(rel)
     for dirpath, _, _ in os.walk(root, topdown=False):
         if dirpath != root:
             with os.scandir(dirpath) as entries:
                 is_empty = next(entries, None) is None
             if is_empty:
                 os.rmdir(dirpath)
-                removed = True
-    if removed:
-        have = {row[0]: tuple(row[1:]) for row in listing(root, [])}
     missing = sorted(set(want) - set(have))
     differ = sorted(r for r in set(want) & set(have) if want[r] != have[r])
     if missing or differ:
