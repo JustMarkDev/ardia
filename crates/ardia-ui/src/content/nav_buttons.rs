@@ -224,8 +224,7 @@ fn breathing_stop(side: f32, color: Hsla, morph: Pose) -> impl IntoElement {
                         ))
                         .with_alpha(high_alpha))
                         .with_easing(gpui::Easing::EaseInOut)
-                        .alternate()
-                        .with_max_fps(30.0),
+                        .alternate(),
                 ),
         )
 }

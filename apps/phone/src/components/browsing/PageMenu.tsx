@@ -234,12 +234,12 @@ function DockedPageMenu({ tabId, tab, model, page, open, onHidden, onTranslate, 
       {searching ? <MaterialSearchResults key={session} scrollY={scrollY} /> : page === "siteSettings" ? (
         <>
           <MaterialSiteSettingsHeader onBack={closeMenuSubpage} />
-          <Animated.ScrollView key="siteSettings" testID="dockedPageMenuSiteSettings" onScroll={onScroll} scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockedMenuItems} bounces={false}>
+          <Animated.ScrollView key="siteSettings" testID="dockedPageMenuSiteSettings" onScroll={onScroll} scrollEventThrottle={1} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockedMenuItems} bounces={false}>
             <MaterialSiteSettingsContent />
           </Animated.ScrollView>
         </>
       ) : (
-        <Animated.ScrollView key="main" testID="dockedPageMenuList" onScroll={onScroll} scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockedMenuItems} bounces={false} onContentSizeChange={(_width, itemsHeight) => setMainItemsHeight(itemsHeight)}>
+        <Animated.ScrollView key="main" testID="dockedPageMenuList" onScroll={onScroll} scrollEventThrottle={1} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dockedMenuItems} bounces={false} onContentSizeChange={(_width, itemsHeight) => setMainItemsHeight(itemsHeight)}>
           <MaterialPageMenuItems tabId={tabId} model={model} onTranslate={onTranslate} onFind={showDockedFind} />
         </Animated.ScrollView>
       )}

@@ -1,5 +1,5 @@
 import { runOnJS } from "react-native-reanimated";
-import { interactionLine, lookTotalsBetween, slowFrameOffsets, summarizeFrames, type LookTotals } from "../../lib/framePerf";
+import { FRAME_BUDGET_MS, interactionLine, lookTotalsBetween, slowFrameOffsets, summarizeFrames, type LookTotals } from "../../lib/framePerf";
 import { isLabBuild, labLog, lookActivity, lookTotals } from "../../platform/lab";
 
 export type UiFrameRecorder = { start: () => void; stop: () => number[] };
@@ -93,7 +93,7 @@ export function finishInteraction(elapsedMs?: number) {
   if (done.timer) clearTimeout(done.timer);
   const ui = uiRecorder ? uiRecorder.stop() : null;
   const look = lookActivity();
-  report(interactionLine(done.name, typeof elapsedMs === "number" ? Math.min(elapsedMs, done.windowMs) : done.windowMs, summarizeFrames(done.js), ui ? summarizeFrames(ui) : null, done.renders, look ? { ...look, during: lookTotalsBetween(done.lookAtStart, lookTotals()) } : null));
-  if (ui) report(`PAGELAB perf ${done.name} ui slow at ${slowFrameOffsets(ui).join(" ") || "none"}`);
+  report(interactionLine(done.name, typeof elapsedMs === "number" ? Math.min(elapsedMs, done.windowMs) : done.windowMs, summarizeFrames(done.js, FRAME_BUDGET_MS.at120), ui ? summarizeFrames(ui, FRAME_BUDGET_MS.at120) : null, done.renders, look ? { ...look, during: lookTotalsBetween(done.lookAtStart, lookTotals()) } : null));
+  if (ui) report(`PAGELAB perf ${done.name} ui slow at ${slowFrameOffsets(ui, FRAME_BUDGET_MS.at120).join(" ") || "none"}`);
   if (done.releasedAt !== null) report(`PAGELAB perf ${done.name} released ${Math.round(done.releasedAt - done.startedAt)}`);
 }

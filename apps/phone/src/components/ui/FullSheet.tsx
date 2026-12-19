@@ -222,7 +222,7 @@ export function FullSheet<T extends string>({ sheet, progress, onDismiss, fullSc
       fullScreen,
       scrollTop,
       list: (refreshesOnPull) => ({
-        scrollEventThrottle: 16,
+        scrollEventThrottle: 1,
         onScroll: onListScroll,
         onLayout: (event) => {
           listTop.value = event.nativeEvent.layout.y;

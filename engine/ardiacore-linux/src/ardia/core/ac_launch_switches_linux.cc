@@ -555,6 +555,9 @@ void InitializeLinuxLaunchConfig() {
     command->AppendSwitchASCII(switches::kDiskCacheSize,
                                kProfileDiskCacheBytes);
   }
+  if (!command->HasSwitch("energy-saver-fps-limit")) {
+    command->AppendSwitchASCII("energy-saver-fps-limit", "9001");
+  }
   const bool isolated = command->HasSwitch(switches::kUserDataDir);
   ReadPackage(*environment, isolated);
   ReadCliEnvironment(*environment, isolated);

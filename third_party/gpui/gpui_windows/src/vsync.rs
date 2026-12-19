@@ -51,7 +51,8 @@ impl VSyncProvider {
         // but it shouldn't happen often.
         if !wait_succeeded || elapsed < VSYNC_INTERVAL_THRESHOLD {
             log::trace!("VSyncProvider::wait_for_vsync() took less time than expected");
-            std::thread::sleep(self.interval);
+            let interval = get_dwm_interval().unwrap_or(self.interval);
+            std::thread::sleep(interval);
             FrameRequestSource::LocalSchedule
         } else {
             FrameRequestSource::NativeCallback

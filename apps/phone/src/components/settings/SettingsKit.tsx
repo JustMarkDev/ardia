@@ -167,7 +167,7 @@ export function SettingsPage({ title, onBack, onClose, leading, trailing, childr
             sheetList?.onLayout(event);
             viewport.current = event.nativeEvent.layout.height;
           }}
-          scrollEventThrottle={16}
+          scrollEventThrottle={1}
           onScroll={onScroll}
         >
           {material && mediumAppBar ? <MaterialMediumTitle title={title} height={mediumTitleHeight} collapsed={collapsed} /> : null}

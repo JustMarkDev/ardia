@@ -3,6 +3,7 @@ package com.ardia.browser.android
 import android.content.Intent
 import android.content.IntentSender
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
@@ -47,6 +48,7 @@ class BrowserActivity : ReactActivity() {
         InsetsLab.watch(this)
         InsetHold.install(this)
         SystemBars.apply(window)
+        preferHighRefreshRate()
         PhoneSystemLinks.trustLinksSignedWith(LinkKey.of(this))
         PhoneSystemLinks.activityStarted(intent, restored = savedInstanceState != null)
         if (savedInstanceState == null) TalkLab.startIfAsked(this)
@@ -69,6 +71,7 @@ class BrowserActivity : ReactActivity() {
         HostTrips.returned()
         super.onResume()
         SystemBars.apply(window)
+        preferHighRefreshRate()
         PictureInPicture.resumed(this)
     }
 
@@ -129,5 +132,19 @@ class BrowserActivity : ReactActivity() {
     override fun invokeDefaultOnBackPressed() {
         if (ReactBack.leaveToTheBackground(this)) return
         reactBack.bypassed { super.invokeDefaultOnBackPressed() }
+    }
+
+    private fun preferHighRefreshRate() {
+        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else null
+        val current = activeDisplay?.mode ?: return
+        val best = activeDisplay.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+            ?: return
+        val params = window.attributes
+        if (params.preferredDisplayModeId == best.modeId && params.preferredRefreshRate == best.refreshRate) return
+        params.preferredDisplayModeId = best.modeId
+        params.preferredRefreshRate = best.refreshRate
+        window.attributes = params
     }
 }

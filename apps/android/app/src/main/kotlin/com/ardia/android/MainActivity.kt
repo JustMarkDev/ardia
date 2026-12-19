@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentSender
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
@@ -64,6 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        preferHighRefreshRate()
         if (savedInstanceState == null) app.pendingIntent.value = intent
         NativePictureInPicture.created(this)
         AppUpdates.noteLaunchIntent(this, intent)
@@ -280,6 +282,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        preferHighRefreshRate()
         HostTrips.returned()
         NativePictureInPicture.resumed(this)
         AppUpdates.cameToFront(this)
@@ -313,5 +316,19 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         browser?.detachActivity(this)
         super.onDestroy()
+    }
+
+    private fun preferHighRefreshRate() {
+        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else null
+        val current = activeDisplay?.mode ?: return
+        val best = activeDisplay.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+            ?: return
+        val params = window.attributes
+        if (params.preferredDisplayModeId == best.modeId && params.preferredRefreshRate == best.refreshRate) return
+        params.preferredDisplayModeId = best.modeId
+        params.preferredRefreshRate = best.refreshRate
+        window.attributes = params
     }
 }

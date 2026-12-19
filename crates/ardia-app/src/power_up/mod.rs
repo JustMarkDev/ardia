@@ -13,15 +13,15 @@ use parking_lot::{Condvar, Mutex};
 pub const PAGE_SCALE: f32 = 0.25;
 pub const HALO_SCALE: f32 = 2.0;
 pub const PAGE_BLUR_POINTS: f32 = 24.0;
-pub const FRAME_SECONDS: f32 = 1.0 / 60.0;
+pub const FRAME_SECONDS: f32 = 1.0 / 120.0;
 pub const HALO_DELAY: f32 = 0.18;
 pub const HALO_FADE_START: f32 = 1.0;
 pub const HALO_FADE_DURATION: f32 = 0.2;
 pub const PAGE_DELAY: f32 = 0.0;
 pub const PAGE_FADE_START: f32 = 1.0;
 pub const PAGE_FADE_DURATION: f32 = 2.0;
-const FRAME: Duration = Duration::from_nanos(16_666_667);
-const EARLY: Duration = Duration::from_micros(4_167);
+const FRAME: Duration = Duration::from_nanos(8_333_333);
+const EARLY: Duration = Duration::from_micros(2_083);
 
 pub fn shader_time(index: u32) -> f32 {
     index as f32 * FRAME_SECONDS

@@ -30,7 +30,7 @@ object LookRules {
     const val FADE_FRAME_MILLIS = 75L
     const val EVERY_FRAME = -1
     const val PACED = 0
-    private const val MIN_PACE_MILLIS = 16L
+    private const val MIN_PACE_MILLIS = 8L
     private const val MAX_PACE_MILLIS = 200L
 
     fun blobPaceMillis(width: Float, height: Float): Long {

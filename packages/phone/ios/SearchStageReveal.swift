@@ -29,6 +29,7 @@ extension SearchStageView {
       startIfLaidOut()
     }
     let link = CADisplayLink(target: self, selector: #selector(contentTick))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
     link.add(to: .main, forMode: .common)
     revealLink = link
   }

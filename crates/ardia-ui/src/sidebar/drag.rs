@@ -48,7 +48,7 @@ pub const EDGE_REACH: f32 = 32.0;
 pub const EDGE_SLOP: f32 = 10.0;
 pub const EDGE_HOLD_DEBOUNCE_MS: u64 = 320;
 pub const EDGE_GLOW_WIDTH: f32 = 36.0;
-const FRAME_TICK: Duration = Duration::from_millis(16);
+const FRAME_TICK: Duration = Duration::from_micros(8_333);
 pub const GHOST_OPACITY: f32 = ardia_theme::tokens::opacity::NEAR_OPAQUE;
 pub const GHOST_STEP_DEEPER: f64 = 0.07;
 pub const GHOST_STEP_LIGHTER: f64 = 0.015;
@@ -1399,8 +1399,12 @@ fn auto_scroll(window: &str, win: &mut Window, cx: &mut App) {
     }
     let key = window.to_owned();
     win.spawn(cx, async move |cx| {
+        let mut last = crate::sidebar::motion_clock::now();
         loop {
             cx.background_executor().timer(FRAME_TICK).await;
+            let now = crate::sidebar::motion_clock::now();
+            let scale = (now.saturating_duration_since(last).as_secs_f32() * 60.0).clamp(0.1, 4.0);
+            last = now;
             let more = cx
                 .update(|window, cx| {
                     let moved = with_drag(&key, |s| {
@@ -1412,7 +1416,7 @@ fn auto_scroll(window: &str, win: &mut Window, cx: &mut App) {
                         let handle = &s.scroll;
                         let offset = handle.offset();
                         let floor = -f32::from(handle.max_offset().y);
-                        let next = (f32::from(offset.y) - speed).clamp(floor.min(0.0), 0.0);
+                        let next = (f32::from(offset.y) - speed * scale).clamp(floor.min(0.0), 0.0);
                         if (next - f32::from(offset.y)).abs() < f32::EPSILON {
                             s.scrolling = false;
                             return None;

@@ -760,10 +760,10 @@ impl SwipeClaim {
 }
 
 const TEXT_DRAG_SLOP: f32 = 3.0;
-const EDGE_SCROLL_TICK: Duration = Duration::from_millis(16);
+const EDGE_SCROLL_TICK: Duration = Duration::from_micros(8_333);
 const PASTE_HOLDS_RETURN_FOR: Duration = Duration::from_secs(1);
 const MENU_WAITS_FOR_CLIPBOARD_AT_MOST: Duration = Duration::from_millis(300);
-const EDGE_SCROLL_MAX_STEP: f32 = 40.0;
+const EDGE_SCROLL_MAX_STEP: f32 = 20.0;
 
 fn edge_scroll_step(x: Pixels, left: Pixels, right: Pixels) -> Pixels {
     let outside = if x < left {
@@ -774,7 +774,7 @@ fn edge_scroll_step(x: Pixels, left: Pixels, right: Pixels) -> Pixels {
         return gpui::px(0.);
     };
     let points = f32::from(outside) / crate::scale::current();
-    let step = (points.abs() / 4.).ceil().clamp(1., EDGE_SCROLL_MAX_STEP);
+    let step = (points.abs() / 8.).clamp(0.5, EDGE_SCROLL_MAX_STEP);
     px(step.copysign(points))
 }
 
@@ -6090,7 +6090,7 @@ mod tests {
         assert_eq!(input.read_with(cx, |i, _| i.selection()), 0..4);
 
         hold_for_ticks(cx, 3);
-        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(30.));
+        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(15.));
         let reached = input.read_with(cx, |i, _| i.selection());
         assert!(reached.start == 0 && reached.end > 4, "{reached:?}");
 
@@ -6133,11 +6133,11 @@ mod tests {
         );
         cx.simulate_mouse_move(near, MouseButton::Left, none);
         hold_for_ticks(cx, 2);
-        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(4.));
+        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(2.));
 
         cx.simulate_mouse_move(far, MouseButton::Left, none);
         hold_for_ticks(cx, 2);
-        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(24.));
+        assert_eq!(input.read_with(cx, |i, _| i.viewport.y), px(12.));
 
         cx.simulate_mouse_up(far, MouseButton::Left, none);
         cx.run_until_parked();
@@ -6359,9 +6359,9 @@ mod tests {
         let (left, right) = (gpui::px(100.), gpui::px(300.));
         assert_eq!(edge_scroll_step(gpui::px(200.), left, right), gpui::px(0.));
         assert_eq!(edge_scroll_step(left, left, right), gpui::px(0.));
-        assert_eq!(edge_scroll_step(gpui::px(301.), left, right), gpui::px(1.));
-        assert_eq!(edge_scroll_step(gpui::px(340.), left, right), gpui::px(10.));
-        assert_eq!(edge_scroll_step(gpui::px(60.), left, right), gpui::px(-10.));
+        assert_eq!(edge_scroll_step(gpui::px(301.), left, right), gpui::px(0.5));
+        assert_eq!(edge_scroll_step(gpui::px(340.), left, right), gpui::px(5.));
+        assert_eq!(edge_scroll_step(gpui::px(60.), left, right), gpui::px(-5.));
         assert_eq!(
             edge_scroll_step(gpui::px(2_000.), left, right),
             gpui::px(EDGE_SCROLL_MAX_STEP)

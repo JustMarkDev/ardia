@@ -1739,7 +1739,7 @@ const TrayRows = memo(function TrayRows({ dismissDrag }: { dismissDrag: GestureT
           contentContainerStyle={styles.dockedRowsContent}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="none"
-          scrollEventThrottle={16}
+          scrollEventThrottle={1}
           onScroll={(event) => {
             const offsetY = event.nativeEvent.contentOffset.y;
             const view = event.nativeEvent.layoutMeasurement?.height ?? dockedFrame.current.view;

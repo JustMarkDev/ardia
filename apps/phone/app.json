@@ -12,7 +12,10 @@
     },
     "ios": {
       "bundleIdentifier": "com.ardia.browser.ios",
-      "supportsTablet": false
+      "supportsTablet": false,
+      "infoPlist": {
+        "CADisableMinimumFrameDurationOnPhone": true
+      }
     },
     "experiments": {
       "tsconfigPaths": false

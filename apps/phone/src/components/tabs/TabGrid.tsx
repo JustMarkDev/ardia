@@ -210,6 +210,7 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
     }
     autoScrollState.current = { x, inView: y - offset.value, speed };
     if (autoScroll.current !== null) return;
+    let lastTick = performance.now();
     autoScroll.current = setInterval(() => {
       const state = autoScrollState.current;
       const now = dragState.current;
@@ -217,8 +218,11 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
         stopAutoScroll();
         return;
       }
+      const tickNow = performance.now();
+      const scale = Math.min(Math.max((tickNow - lastTick) / (1000 / 60), 0.25), 3);
+      lastTick = tickNow;
       const maxOffset = Math.max(latest.current.content - latest.current.viewport, 0);
-      const nextOffset = Math.min(Math.max(offset.value + state.speed, 0), maxOffset);
+      const nextOffset = Math.min(Math.max(offset.value + state.speed * scale, 0), maxOffset);
       if (Math.abs(nextOffset - offset.value) < 0.5) return;
       runOnUI((next: number) => {
         "worklet";
@@ -369,7 +373,7 @@ export function TabGrid({ tabs, selectedId, geometry: g, reduceMotion, shown = t
           if (height > 0 && Math.abs(height - viewport) > 0.5) setViewport(height);
         }}
         onScroll={onScroll}
-        scrollEventThrottle={16}
+        scrollEventThrottle={1}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ height: content }}
@@ -707,7 +711,7 @@ const TILE_FLY = spring(TAB_GRID_SWIPE.flyResponse, 1);
 const TILE_RETURN = tabGridMotion.reflow;
 const DRAG_EDGE = 72;
 const DRAG_EDGE_STEP = 14;
-const DRAG_EDGE_MS = 16;
+const DRAG_EDGE_MS = 8;
 
 const styles = StyleSheet.create({
   viewport: { position: "absolute", left: 0, right: 0, bottom: 0 },

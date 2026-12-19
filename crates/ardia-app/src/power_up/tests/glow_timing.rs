@@ -102,8 +102,8 @@ fn the_intro_shows_every_old_app_frame_in_sixtieths_and_pauses_through_a_stall()
             );
         } else {
             assert_eq!(
-                refreshes, 2,
-                "at display tick {tick} frame {after} came {refreshes} refreshes after frame {before}; the old 60 fps view changes every other 120 Hz refresh"
+                refreshes, 1,
+                "at display tick {tick} frame {after} came {refreshes} refreshes after frame {before}; the 120 fps view changes every 120 Hz refresh"
             );
         }
     }

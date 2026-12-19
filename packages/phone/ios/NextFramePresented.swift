@@ -25,6 +25,7 @@ final class NextFramePresented: NSObject {
       }
       self.continuation = continuation
       let link = CADisplayLink(target: self, selector: #selector(self.presented))
+      link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
       link.add(to: .main, forMode: .common)
       self.link = link
     }

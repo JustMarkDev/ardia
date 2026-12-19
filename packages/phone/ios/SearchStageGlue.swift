@@ -52,6 +52,7 @@ extension SearchStageView {
     guard window != nil else { return }
     if PhoneTestBuild.isOn { NSLog("PAGELAB glue on travelling=%d early=%d", travelling ? 1 : 0, ledEarly ? 1 : 0) }
     let link = CADisplayLink(target: StageGlueProxy(owner: self), selector: #selector(StageGlueProxy.tick(_:)))
+    link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
     link.add(to: .main, forMode: .common)
     keyboardGlue = link
   }

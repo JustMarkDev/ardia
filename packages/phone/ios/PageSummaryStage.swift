@@ -184,6 +184,7 @@ final class PageFoldCard: UIView {
     guard link == nil, on, window != nil else { return }
     wobbleStart = CACurrentMediaTime()
     let made = CADisplayLink(target: self, selector: #selector(sway(_:)))
+    made.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
     made.add(to: .main, forMode: .common)
     link = made
   }

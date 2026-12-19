@@ -95,7 +95,7 @@ export function SheetScrollView({ children, onLayout, onContentSizeChange, scrol
       {...rest}
       ref={listRef}
       scrollEnabled={locked ? false : scrollEnabled}
-      scrollEventThrottle={16}
+      scrollEventThrottle={1}
       onScroll={onScroll}
       onLayout={(event) => {
         onLayout?.(event);

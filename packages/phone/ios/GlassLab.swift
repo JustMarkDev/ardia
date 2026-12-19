@@ -58,6 +58,7 @@ final class GlassLabScroll: NSObject {
     started = CACurrentMediaTime()
     WebTab.labScrollCountsAsTouch = true
     let made = CADisplayLink(target: self, selector: #selector(tick(_:)))
+    made.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
     made.add(to: .main, forMode: .common)
     link = made
     NSLog("PAGELAB glass scroll started for %.0f s", seconds)
