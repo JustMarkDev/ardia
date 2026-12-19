@@ -146,6 +146,15 @@ enum State {
     Pending,
     Tracking,
     Ignored,
+    Releasing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Tracked,
+    Rejected,
+    ReleasedUntracked,
+    TrackedAfterRelease,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -193,11 +202,58 @@ pub struct SwipeTracker {
     deltas: [f32; SAMPLES],
     samples: usize,
     momentum: Option<OwnedMomentum>,
+    released: f32,
+    outcome: Option<Outcome>,
 }
 
 impl SwipeTracker {
     pub fn tracking(&self) -> bool {
         self.state == State::Tracking
+    }
+
+    pub fn take_outcome(&mut self) -> Option<Outcome> {
+        self.outcome.take()
+    }
+
+    pub fn settle(&mut self, lookup: &mut impl SwipeLookup) -> Vec<(WindowId, PageSwipe)> {
+        if self.state != State::Releasing {
+            return Vec::new();
+        }
+        match self.should_track(lookup) {
+            Verdict::Wait => Vec::new(),
+            Verdict::Reject => {
+                self.state = State::Idle;
+                self.outcome = Some(Outcome::Rejected);
+                Vec::new()
+            }
+            Verdict::Track => {
+                self.state = State::Idle;
+                self.outcome = Some(Outcome::TrackedAfterRelease);
+                [
+                    self.emit(SwipePhase::Began, 0.0, lookup),
+                    self.emit(SwipePhase::Ended, self.released, lookup),
+                ]
+                .into_iter()
+                .flatten()
+                .collect()
+            }
+        }
+    }
+
+    fn tracks_once_the_page_answers(&self, lookup: &impl SwipeLookup) -> bool {
+        let Some(begin) = self.begin.as_ref() else {
+            return false;
+        };
+        if self.renderer.is_none() {
+            return false;
+        }
+        let ready = RendererState {
+            scroll: RendererScroll::FirstUpdateUnconsumed,
+            overscrolled: true,
+            overscroll_allowed: true,
+        };
+        let availability = lookup.availability(&begin.window, &begin.tab);
+        Self::verdict(self.dx, self.dy, Some(ready), availability).0 == Verdict::Track
     }
 
     pub fn renderer_acked(&mut self, view: u64, begin: bool, consumed: bool) {
@@ -217,6 +273,12 @@ impl SwipeTracker {
     }
 
     pub fn scroll(&mut self, input: ScrollInput, lookup: &mut impl SwipeLookup) -> Handled {
+        let same_flick_momentum = input.phase == ScrollPhase::None
+            && input.momentum != ScrollPhase::None
+            && input.precise;
+        if self.state == State::Releasing && !same_flick_momentum {
+            self.state = State::Idle;
+        }
         if input.phase == ScrollPhase::None && input.momentum == ScrollPhase::None {
             return Handled::pass();
         }
@@ -246,7 +308,16 @@ impl SwipeTracker {
         self.sample(input);
         if matches!(input.phase, ScrollPhase::Ended | ScrollPhase::Cancelled) {
             if self.state != State::Tracking {
-                self.state = State::Idle;
+                let releasing = input.phase == ScrollPhase::Ended
+                    && self.state == State::Pending
+                    && self.tracks_once_the_page_answers(lookup);
+                self.state = if releasing {
+                    self.released = self.release_velocity(input.time);
+                    self.outcome = Some(Outcome::ReleasedUntracked);
+                    State::Releasing
+                } else {
+                    State::Idle
+                };
                 return Handled::pass();
             }
             let phase = if input.phase == ScrollPhase::Ended {
@@ -273,10 +344,14 @@ impl SwipeTracker {
                 Verdict::Wait => return Handled::pass(),
                 Verdict::Reject => {
                     self.state = State::Ignored;
+                    if self.direction != 0 {
+                        self.outcome = Some(Outcome::Rejected);
+                    }
                     return Handled::pass();
                 }
             }
             self.state = State::Tracking;
+            self.outcome = Some(Outcome::Tracked);
             return Handled {
                 swallow: true,
                 emitted: self.emit(SwipePhase::Began, 0.0, lookup),
@@ -404,7 +479,7 @@ impl SwipeTracker {
             self.renderer.map(|(_, state)| state),
             availability,
         );
-        if verdict == Verdict::Track {
+        if verdict != Verdict::Wait {
             self.direction = direction;
         }
         verdict
@@ -845,5 +920,121 @@ mod tests {
             ..ScrollEvent::default()
         };
         assert!(!ScrollInput::of(&lines, 0.0).precise);
+    }
+
+    fn coalesced_flick(tracker: &mut SwipeTracker, lookup: &mut Lookup, dx: f32, dy: f32) {
+        let out: Vec<Handled> = [
+            step(ScrollPhase::MayBegin, 0.0, 0.0, 0.0),
+            step(ScrollPhase::Began, 0.0, 0.0, 0.001),
+            step(ScrollPhase::Changed, dx, dy, 0.002),
+            step(ScrollPhase::Ended, 0.0, 0.0, 0.003),
+        ]
+        .into_iter()
+        .map(|input| tracker.scroll(input, lookup))
+        .collect();
+        assert!(phases(&out).is_empty());
+        assert!(out.iter().all(|handled| !handled.swallow));
+    }
+
+    fn answer(tracker: &mut SwipeTracker, consumed: bool, allowed: bool) {
+        tracker.renderer_acked(7, true, false);
+        tracker.renderer_overscrolled(7, allowed);
+        tracker.renderer_acked(7, false, consumed);
+    }
+
+    #[test]
+    fn a_page_flick_that_lifts_before_the_page_answers_still_goes_back() {
+        let mut lookup = Lookup::page(Some(7));
+        let mut tracker = SwipeTracker::default();
+        coalesced_flick(&mut tracker, &mut lookup, 184.0, 1.0);
+        assert_eq!(tracker.take_outcome(), Some(Outcome::ReleasedUntracked));
+        assert!(tracker.settle(&mut lookup).is_empty());
+        answer(&mut tracker, false, true);
+        let settled = tracker.settle(&mut lookup);
+        let phases: Vec<SwipePhase> = settled.iter().map(|(_, swipe)| swipe.phase).collect();
+        assert_eq!(phases, vec![SwipePhase::Began, SwipePhase::Ended]);
+        assert!(settled.iter().all(|(window, swipe)| {
+            *window == WindowId::new("w")
+                && swipe.direction == HistoryDirection::Back
+                && swipe.distance == 184.0
+        }));
+        assert_eq!(tracker.take_outcome(), Some(Outcome::TrackedAfterRelease));
+        assert!(tracker.settle(&mut lookup).is_empty());
+    }
+
+    #[test]
+    fn a_flick_whose_page_answered_just_before_the_lift_goes_back_at_the_lift() {
+        let mut lookup = Lookup::page(Some(7));
+        let mut tracker = SwipeTracker::default();
+        tracker.scroll(step(ScrollPhase::MayBegin, 0.0, 0.0, 0.0), &mut lookup);
+        tracker.scroll(step(ScrollPhase::Began, 0.0, 0.0, 0.001), &mut lookup);
+        let coalesced = tracker.scroll(step(ScrollPhase::Changed, 184.0, 0.0, 0.002), &mut lookup);
+        assert_eq!(coalesced, Handled::pass());
+        answer(&mut tracker, false, true);
+        let lifted = tracker.scroll(step(ScrollPhase::Ended, 0.0, 0.0, 0.003), &mut lookup);
+        assert_eq!(lifted, Handled::pass());
+        let settled = tracker.settle(&mut lookup);
+        let phases: Vec<SwipePhase> = settled.iter().map(|(_, swipe)| swipe.phase).collect();
+        assert_eq!(phases, vec![SwipePhase::Began, SwipePhase::Ended]);
+        assert_eq!(settled[1].1.distance, 184.0);
+    }
+
+    #[test]
+    fn a_late_answer_that_keeps_the_flick_for_the_page_stays_with_the_page() {
+        for (consumed, allowed) in [(true, true), (false, false)] {
+            let mut lookup = Lookup::page(Some(7));
+            let mut tracker = SwipeTracker::default();
+            coalesced_flick(&mut tracker, &mut lookup, 184.0, 0.0);
+            answer(&mut tracker, consumed, allowed);
+            assert!(tracker.settle(&mut lookup).is_empty());
+            assert_eq!(tracker.take_outcome(), Some(Outcome::Rejected));
+        }
+    }
+
+    #[test]
+    fn only_a_sideways_page_flick_with_history_waits_past_the_lift() {
+        let mut vertical = Lookup::page(Some(7));
+        let mut tracker = SwipeTracker::default();
+        coalesced_flick(&mut tracker, &mut vertical, 2.0, -90.0);
+        answer(&mut tracker, false, true);
+        assert!(tracker.settle(&mut vertical).is_empty());
+
+        let mut no_history = Lookup::page(Some(7));
+        no_history.availability.back = false;
+        let mut tracker = SwipeTracker::default();
+        coalesced_flick(&mut tracker, &mut no_history, 184.0, 0.0);
+        answer(&mut tracker, false, true);
+        assert!(tracker.settle(&mut no_history).is_empty());
+
+        let mut gpui = Lookup::page(None);
+        let mut tracker = SwipeTracker::default();
+        tracker.scroll(step(ScrollPhase::Began, 0.0, 0.0, 0.0), &mut gpui);
+        tracker.scroll(step(ScrollPhase::Changed, 2.0, 0.0, 0.01), &mut gpui);
+        tracker.scroll(step(ScrollPhase::Ended, 0.0, 0.0, 0.02), &mut gpui);
+        assert!(tracker.settle(&mut gpui).is_empty());
+    }
+
+    #[test]
+    fn the_next_touch_or_wheel_tick_forgets_an_unanswered_flick() {
+        for next in [
+            step(ScrollPhase::MayBegin, 0.0, 0.0, 1.0),
+            ScrollInput {
+                precise: false,
+                ..step(ScrollPhase::None, 0.0, 3.0, 1.0)
+            },
+        ] {
+            let mut lookup = Lookup::page(Some(7));
+            let mut tracker = SwipeTracker::default();
+            coalesced_flick(&mut tracker, &mut lookup, 184.0, 0.0);
+            tracker.scroll(next, &mut lookup);
+            answer(&mut tracker, false, true);
+            assert!(tracker.settle(&mut lookup).is_empty());
+        }
+        let mut lookup = Lookup::page(Some(7));
+        let mut tracker = SwipeTracker::default();
+        coalesced_flick(&mut tracker, &mut lookup, 184.0, 0.0);
+        tracker.scroll(momentum(ScrollPhase::Began, 0.01), &mut lookup);
+        answer(&mut tracker, false, true);
+        assert_eq!(tracker.settle(&mut lookup).len(), 2);
     }
 }

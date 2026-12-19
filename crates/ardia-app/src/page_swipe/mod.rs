@@ -7,7 +7,7 @@ use ardia_state::{TabId, WindowId};
 use ardia_ui::host_data::HostTopics;
 use ardia_ui::window::swipe_overlay::PageSwipe;
 use ardia_ui::window::swipe_tracker::{
-    Availability, Handled, ScrollInput, SwipeBegin, SwipeLookup, SwipeTracker,
+    Availability, Handled, Outcome, ScrollInput, SwipeBegin, SwipeLookup, SwipeTracker,
 };
 use gpui::ScrollPhase;
 use parking_lot::Mutex;
@@ -88,6 +88,21 @@ pub fn swipe_availability(
 }
 
 pub const MAX_QUEUED: usize = 64;
+
+pub fn outcome_count(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Tracked => "page_swipe_tracks",
+        Outcome::Rejected => "page_swipe_rejects",
+        Outcome::ReleasedUntracked => "page_swipe_releases_untracked",
+        Outcome::TrackedAfterRelease => "page_swipe_tracks_after_release",
+    }
+}
+
+fn count_outcome(tracker: &mut SwipeTracker) {
+    if let Some(outcome) = tracker.take_outcome() {
+        ardia_telemetry::counts::count(outcome_count(outcome));
+    }
+}
 
 fn enqueue(queued: &mut HashMap<WindowId, Vec<PageSwipe>>, window: WindowId, swipe: PageSwipe) {
     let list = queued.entry(window).or_default();
@@ -199,6 +214,9 @@ impl AppCoordinator {
             begin,
         };
         let Handled { swallow, emitted } = tracker.scroll(input, &mut lookup);
+        count_outcome(tracker);
+        let settled = tracker.settle(&mut lookup);
+        count_outcome(tracker);
         log::debug!(
             "page swipe {source:?} {:?}/{:?} dx {} tracking {} swallow {swallow} emitted {:?}",
             input.phase,
@@ -210,8 +228,12 @@ impl AppCoordinator {
                 .map(|(_, swipe)| (swipe.phase, swipe.distance))
         );
         let emitted = emitted.map(|(window, swipe)| enqueue(queued, window, swipe));
+        let settled = settled.into_iter().fold(false, |_, (window, swipe)| {
+            enqueue(queued, window, swipe);
+            true
+        });
         drop(guard);
-        if emitted.is_some() {
+        if emitted.is_some() || settled {
             self.signal.emit(HostTopics::PAGE);
         }
         swallow
@@ -291,21 +313,41 @@ impl AppCoordinator {
     pub(crate) fn note_page_scroll_ack(&self, event: &EngineEvent) {
         log::debug!("page swipe renderer {event:?}");
         let mut guard = swipes().lock();
+        let PageSwipes {
+            tracker,
+            queued,
+            lists,
+            ..
+        } = &mut *guard;
         match event {
             EngineEvent::PageScroll {
                 view,
                 ack,
                 consumed,
-            } => guard
-                .tracker
-                .renderer_acked(view.get(), *ack == PageScrollAck::Begin, *consumed),
+            } => tracker.renderer_acked(view.get(), *ack == PageScrollAck::Begin, *consumed),
             EngineEvent::PageOverscroll {
                 view,
                 allows_horizontal,
-            } => guard
-                .tracker
-                .renderer_overscrolled(view.get(), *allows_horizontal),
+            } => tracker.renderer_overscrolled(view.get(), *allows_horizontal),
             _ => {}
+        }
+        let mut lookup = Lookup {
+            me: self,
+            lists,
+            begin: None,
+        };
+        let settled = tracker.settle(&mut lookup);
+        count_outcome(tracker);
+        let any = !settled.is_empty();
+        if any {
+            log::debug!("page swipe settled after release {settled:?}");
+        }
+        for (window, swipe) in settled {
+            enqueue(queued, window, swipe);
+        }
+        drop(guard);
+        if any {
+            self.signal.emit(HostTopics::PAGE);
         }
     }
 
@@ -376,6 +418,25 @@ mod tests {
         assert!(!full.back);
         let main = swipe_availability(Some(WindowKind::Main), false, false, true, true);
         assert!(!main.back && main.forward && main.allows_vertical);
+    }
+
+    #[test]
+    fn every_outcome_has_its_own_documented_count() {
+        let outcomes = [
+            Outcome::Tracked,
+            Outcome::Rejected,
+            Outcome::ReleasedUntracked,
+            Outcome::TrackedAfterRelease,
+        ];
+        let names: HashSet<&str> = outcomes.into_iter().map(outcome_count).collect();
+        assert_eq!(names.len(), outcomes.len());
+        let fields = include_str!("../../../ardia-telemetry/port-fields.json");
+        for name in names {
+            assert!(
+                fields.contains(&format!("\"usage_counts.{name}\"")),
+                "{name} needs a port-fields.json description"
+            );
+        }
     }
 
     #[test]

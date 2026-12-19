@@ -94,6 +94,28 @@ const production = (text) => {
   return result;
 };
 
+test("a page swipe still waiting on the page's answer survives the fingers lifting", () => {
+  const tracker = withoutComments(read("crates/ardia-ui/src/window/swipe_tracker.rs")).split("#[cfg(test)]")[0];
+  const release = tracker.slice(tracker.indexOf("if self.state != State::Tracking {"));
+  const untracked = release.slice(0, release.indexOf("return Handled::pass();"));
+  assert.match(untracked, /State::Releasing/, "an untracked release must keep a page gesture that only waits on the renderer");
+  assert.match(untracked, /tracks_once_the_page_answers\(/);
+  const feed = withoutComments(read("crates/ardia-app/src/page_swipe/mod.rs"));
+  const fed = feed.slice(feed.indexOf("fn feed_swipe("), feed.indexOf("fn page_scroll_from_gpui("));
+  assert.match(fed, /tracker\.scroll\([\s\S]*tracker\.settle\(/, "a scroll event must settle a flick whose page already answered");
+  const production = files("crates", (path) => path.endsWith(".rs"))
+    .map((path) => [path, withoutComments(read(path)).split("#[cfg(test)]")[0]])
+    .filter(([, text]) => /\.renderer_(acked|overscrolled)\(/.test(text));
+  assert.ok(production.length > 0, "the page renderer's scroll answers must reach the swipe tracker");
+  for (const [path, text] of production) {
+    for (const call of text.matchAll(/\.renderer_(acked|overscrolled)\(/g)) {
+      const start = text.lastIndexOf(" fn ", call.index);
+      const end = text.indexOf("\n    }\n", call.index);
+      assert.match(text.slice(start, end), /\.settle\(/, `${path}: a renderer answer must settle a released swipe in the same call`);
+    }
+  }
+});
+
 test("Stateright models keep their hot paths optimized under the GPUI test profile", () => {
   const profiles = read("Cargo.toml").split(/^\[/m);
   for (const name of ["ardia-state", "ardia-sync", "ardia-sync-merge"]) {

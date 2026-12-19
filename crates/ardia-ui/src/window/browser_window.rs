@@ -905,11 +905,15 @@ impl BrowserWindowView {
                 .swipe
                 .on_swipe(&swipe, self.swipe.pane_height(), items, now);
             let state = Arc::clone(&self.state);
+            let effects = crate::plugins::hooks::swipe(out, self.window_id.as_str(), cx);
+            if effects.commit.is_some() {
+                ardia_telemetry::counts::count("page_swipe_commits");
+            }
             for msg in crate::window::swipe_overlay::effects_msgs(
                 &state,
                 host.as_ref(),
                 &self.window_id,
-                crate::plugins::hooks::swipe(out, self.window_id.as_str(), cx),
+                effects,
             ) {
                 self.handle(msg, window, cx);
             }
