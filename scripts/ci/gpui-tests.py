@@ -1,7 +1,7 @@
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import filecmp
 import json
 import os
@@ -21,17 +21,52 @@ except ImportError:
 import xml.etree.ElementTree as ET
 
 
-def timeout_seconds(variable, default):
+def timeout_seconds(variable, default, maximum=1200):
     value = os.environ.get(variable) or str(default)
-    if not value.isdecimal() or not 1 <= int(value) <= 1200:
-        raise SystemExit(f"{variable} must be between 1 and 1200 seconds")
+    if not value.isdecimal() or not 1 <= int(value) <= maximum:
+        raise SystemExit(f"{variable} must be between 1 and {maximum} seconds")
     return int(value)
+
+
+class Deadline:
+    def __init__(self, seconds=None, clock=time.monotonic, elapsed=0):
+        self.seconds = seconds
+        self.clock = clock
+        self.end = None if seconds is None else clock() + seconds - max(0, elapsed)
+
+    def remaining(self, cap):
+        if self.end is None:
+            return cap
+        return max(0, min(cap, self.end - self.clock()))
+
+    def bound(self, timeout, label):
+        if self.end is None:
+            return timeout
+        remaining = self.end - self.clock()
+        if remaining <= 0:
+            print(f"DEADLINE: the {self.seconds}s test deadline passed before {label} started", flush=True)
+            raise subprocess.TimeoutExpired(label, 0)
+        return min(timeout, remaining)
+
+
+def deadline_from_env(variable="GPUI_TESTS_DEADLINE", started_variable="GPUI_TESTS_JOB_STARTED", wall=time.time):
+    if not os.environ.get(variable):
+        return Deadline()
+    seconds = timeout_seconds(variable, 1, maximum=7200)
+    started = os.environ.get(started_variable, "")
+    if started and not started.isdecimal():
+        raise SystemExit(f"{started_variable} must be the job's start time in Unix seconds")
+    return Deadline(seconds, elapsed=wall() - int(started) if started else 0)
 
 
 REPO = Path(__file__).resolve().parents[2]
 COMMAND_TIMEOUT = int(os.environ.get("GPUI_TESTS_COMMAND_TIMEOUT") or 2400)
 LIBTEST_CHUNK_TIMEOUT = timeout_seconds("GPUI_TESTS_CHUNK_TIMEOUT", 180)
 HARNESS_TIMEOUT = timeout_seconds("GPUI_TESTS_HARNESS_TIMEOUT", 600)
+HEARTBEAT_SECONDS = timeout_seconds("GPUI_TESTS_HEARTBEAT", 60)
+NEXTEST_SLOW_SECONDS = 60
+NEXTEST_SLOW_PERIODS = 5
+TEST_DEADLINE = deadline_from_env()
 CLIPPY_BESIDE_BUILD_MIN_CPUS = 6
 SUMMARY = re.compile(
     r"^test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored; "
@@ -177,6 +212,7 @@ LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 5
 LIBTEST_STARTED = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. ", re.MULTILINE)
 LIBTEST_OUTCOME = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. (ok|FAILED|ignored)\b", re.MULTILINE)
+LIBTEST_LATE_OUTCOME = re.compile(r"^(?:ok|FAILED|ignored)\b")
 UTF8_OUTPUT = {"encoding": "utf-8", "errors": "replace"}
 LIBTEST_LIST_SUMMARY = re.compile(r"^(\d+) tests?, \d+ benchmarks?$", re.MULTILINE)
 MACOS_ATTACHED_HARNESSES = frozenset({("gpui_platform", "attached_macos")})
@@ -224,13 +260,19 @@ def expected_macos_harnesses(packages, *, run_visual=False, run_attached=False, 
     return harnesses
 
 
+def bounded(timeout, label):
+    return TEST_DEADLINE.bound(timeout, label)
+
+
 def invoke(command):
     print("+", *(str(part) for part in command[:12]), flush=True)
-    subprocess.run(command, check=True, timeout=COMMAND_TIMEOUT)
+    subprocess.run(command, check=True, timeout=bounded(COMMAND_TIMEOUT, Path(str(command[0])).name))
 
 
 def capture(command, show=False, *, env=None):
-    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, timeout=COMMAND_TIMEOUT, env=env)
+    result = subprocess.run(
+        command, text=True, stdout=subprocess.PIPE, timeout=bounded(COMMAND_TIMEOUT, Path(str(command[0])).name), env=env,
+    )
     if show or result.returncode:
         print(result.stdout, end="", flush=True)
     result.check_returncode()
@@ -527,7 +569,9 @@ def prune_orphaned_build_units(profile, cutoff):
 def report_build_sizes(build):
     if not build.is_dir() or build.resolve() != build:
         return
-    result = subprocess.run(["du", "-k", "-d", "1", build], stdout=subprocess.PIPE, text=True, check=True)
+    result = subprocess.run(
+        ["du", "-k", "-d", "1", build], stdout=subprocess.PIPE, text=True, check=True, timeout=bounded(COMMAND_TIMEOUT, "du"),
+    )
     sizes = []
     for line in result.stdout.splitlines():
         size, _, path = line.partition("\t")
@@ -598,9 +642,9 @@ def prune_sticky(root, *, budget=20 * 2**30):
         evict_sticky_entries(root, profiles, budget)
         if shutil.disk_usage(root).used > budget:
             print("::warning::Sticky disk exceeds budget after Cargo eviction", flush=True)
-    subprocess.run(["df", "-h", root], check=True)
+    subprocess.run(["df", "-h", root], check=True, timeout=60)
     if profiles:
-        subprocess.run(["du", "-h", "-d", "1", *profiles], check=True)
+        subprocess.run(["du", "-h", "-d", "1", *profiles], check=True, timeout=bounded(COMMAND_TIMEOUT, "du"))
         report_build_sizes(root / "target/debug/build")
 
 
@@ -873,6 +917,92 @@ def kill_test_tree(process):
 
 ACTIVE_PROCESSES_LOCK = threading.Lock()
 ACTIVE_PROCESSES = set()
+RUNNING = {}
+WINDOWS_PROCESS_TABLE = (
+    "Get-CimInstance Win32_Process | ForEach-Object "
+    "{ \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.Name) $($_.CommandLine)\" }"
+)
+
+
+def process_table():
+    if os.name == "nt":
+        command, separator = ["powershell", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_PROCESS_TABLE], "\t"
+    else:
+        command, separator = ["ps", "-A", "-o", "pid=,ppid=,etime=,command="], None
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, **UTF8_OUTPUT)
+    rows = []
+    for line in result.stdout.splitlines():
+        parts = line.strip().split(separator, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows.append((int(parts[0]), int(parts[1]), parts[2].strip()))
+    return rows
+
+
+def process_tree_lines(rows, root):
+    described = {pid: text for pid, _, text in rows}
+    children = {}
+    for pid, parent, _ in rows:
+        if pid != parent:
+            children.setdefault(parent, []).append(pid)
+    lines, stack, seen = [], [(root, 0)], set()
+    while stack:
+        pid, depth = stack.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        lines.append(f"{'  ' * depth}{pid} {described.get(pid, '(not listed)')}")
+        stack.extend((child, depth + 1) for child in sorted(children.get(pid, ()), reverse=True))
+    return lines
+
+
+def describe_process_tree(pid):
+    try:
+        rows = process_table()
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"Could not list the processes under {pid}: {error}"
+    return "\n".join([f"Process tree under {pid}:", *process_tree_lines(rows, pid)])
+
+
+def unfinished_tests(output):
+    pending = []
+    for line in output.splitlines():
+        finished = LIBTEST_OUTCOME.match(line)
+        started = LIBTEST_STARTED.match(line)
+        if finished:
+            pending = [name for name in pending if name != finished.group(1)]
+        elif started:
+            pending.append(started.group(1))
+        elif pending and LIBTEST_LATE_OUTCOME.match(line):
+            pending.pop()
+    return list(dict.fromkeys(pending))
+
+
+def heartbeat_lines(running, now, interval):
+    return [
+        f"... still running after {now - started:.0f}s: {label}"
+        for label, started in sorted(running, key=lambda item: item[1])
+        if now - started >= interval
+    ]
+
+
+@contextmanager
+def heartbeat(interval=HEARTBEAT_SECONDS, clock=time.monotonic):
+    stop = threading.Event()
+
+    def beat():
+        while not stop.wait(interval):
+            with ACTIVE_PROCESSES_LOCK:
+                running = list(RUNNING.values())
+            for line in heartbeat_lines(running, clock(), interval):
+                print(line, flush=True)
+
+    thread = threading.Thread(target=beat, name="gpui-tests-heartbeat", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
 
 
 def stop_active_processes():
@@ -887,6 +1017,8 @@ def stop_active_processes():
 
 def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancelled=None):
     group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    limit = bounded(timeout, label)
+    print(f"==> start {label}", flush=True)
     with tempfile.TemporaryFile() if capture_output else nullcontext() as log:
         process = subprocess.Popen(
             command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT if capture_output else None, **group,
@@ -895,25 +1027,33 @@ def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancel
             stop = cancelled is not None and cancelled.is_set()
             if not stop:
                 ACTIVE_PROCESSES.add(process)
+                RUNNING[process] = (label, time.monotonic())
         if stop:
             kill_test_tree(process)
             return process.returncode, ""
         try:
-            code = process.wait(timeout=timeout)
+            code = process.wait(timeout=limit)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
             if isinstance(error, subprocess.TimeoutExpired):
-                print(f"TIMEOUT after {timeout}s: {label} ({process.pid}): {' '.join(command)}", flush=True)
+                cause = " (the test deadline)" if limit < timeout else ""
+                print(f"TIMEOUT after {limit:.0f}s{cause}: {label} ({process.pid}): {' '.join(command)}", flush=True)
+                print(describe_process_tree(process.pid), flush=True)
             try:
                 kill_test_tree(process)
             except (OSError, subprocess.SubprocessError) as cleanup_error:
                 print(f"Failed to stop {label}: {cleanup_error}", flush=True)
             if log is not None:
                 log.seek(0)
-                print(f"Output from {label} ({process.pid}):\n{log.read().decode(**UTF8_OUTPUT)}", flush=True)
+                output = log.read().decode(**UTF8_OUTPUT)
+                hung = unfinished_tests(output)
+                if hung and isinstance(error, subprocess.TimeoutExpired):
+                    print(f"TIMEOUT: {label} hung in {', '.join(hung)}", flush=True)
+                print(f"Output from {label} ({process.pid}):\n{output}", flush=True)
             raise
         finally:
             with ACTIVE_PROCESSES_LOCK:
                 ACTIVE_PROCESSES.discard(process)
+                RUNNING.pop(process, None)
         if log is None:
             return code, ""
         log.seek(0)
@@ -1414,7 +1554,11 @@ def nextest_serial_groups(serial_bundle_script):
 
 def nextest_config(junit, *, serial_bundle_script=False):
     serial = nextest_serial_groups(serial_bundle_script)
-    parts = [f"[profile.ci.junit]\npath = {json.dumps(str(junit))}\n"]
+    parts = [
+        f'[profile.ci]\nslow-timeout = {{ period = "{NEXTEST_SLOW_SECONDS}s", '
+        f"terminate-after = {NEXTEST_SLOW_PERIODS} }}\n",
+        f"[profile.ci.junit]\npath = {json.dumps(str(junit))}\n",
+    ]
     parts += [f"[test-groups.{group}]\nmax-threads = 1\n" for group in serial]
     parts += [
         f'[[profile.ci.overrides]]\nfilter = "test({pattern})"\ntest-group = {json.dumps(group)}\n'
@@ -1435,7 +1579,7 @@ def run_nextest(flags, identities, scratch, expr=None, *, serial_bundle_script=F
             "--config-file", str(config),
             "--profile", "ci",
             "--no-fail-fast",
-            "--status-level", "fail",
+            "--status-level", "slow",
             "--no-tests", "fail",
         ]
     else:
@@ -1444,7 +1588,7 @@ def run_nextest(flags, identities, scratch, expr=None, *, serial_bundle_script=F
             "--config-file", str(config),
             "--profile", "ci",
             "--no-fail-fast",
-            "--status-level", "fail",
+            "--status-level", "slow",
             "--no-tests", "fail",
         ]
     if expr:
@@ -1664,19 +1808,19 @@ def libtest_env(manifest_dir):
 
 
 def list_libtests(exe, manifest_dir, *, ignored=False):
-    command = [str(exe), "--list", *(["--ignored"] if ignored else [])]
-    result = subprocess.run(
-        command, cwd=manifest_dir, env=libtest_env(manifest_dir), **UTF8_OUTPUT,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600,
+    options = ["--list", *(["--ignored"] if ignored else [])]
+    returncode, output = run_logged(
+        [str(exe), *options], cwd=manifest_dir, env=libtest_env(manifest_dir),
+        timeout=LIBTEST_CHUNK_TIMEOUT, label=f"{exe.name} {' '.join(options)}",
     )
-    if result.returncode != 0:
-        raise ValueError(f"listing {exe.name} failed (exit {result.returncode}):\n{result.stdout}")
-    names = [line[:-len(": test")] for line in result.stdout.splitlines() if line.endswith(": test")]
-    summary = LIBTEST_LIST_SUMMARY.findall(result.stdout)
+    if returncode != 0:
+        raise ValueError(f"listing {exe.name} failed (exit {returncode}):\n{output}")
+    names = [line[:-len(": test")] for line in output.splitlines() if line.endswith(": test")]
+    summary = LIBTEST_LIST_SUMMARY.findall(output)
     if len(summary) != 1 or int(summary[0]) != len(names):
         raise ValueError(
             f"could not read the test list of {exe.name}: read {len(names)} name(s), "
-            f"libtest summary {summary or 'missing'}:\n{result.stdout}"
+            f"libtest summary {summary or 'missing'}:\n{output}"
         )
     return names
 
@@ -1788,7 +1932,7 @@ def run_libtest_job(job):
     command = [str(job.exe), "--exact", "--test-threads=1", *job.names]
     returncode, output = run_logged(
         command, cwd=job.manifest_dir, env=libtest_env(job.manifest_dir),
-        timeout=LIBTEST_CHUNK_TIMEOUT, label=f"libtest chunk {job.package}/{job.target}",
+        timeout=LIBTEST_CHUNK_TIMEOUT, label=f"libtest chunk {job.package}/{job.target}: {' '.join(job.names)}",
     )
     names = set(job.names)
     summaries = [tuple(map(int, row)) for row in SUMMARY.findall(output)]
@@ -2113,12 +2257,21 @@ def zstd_program():
 
 
 def pipe(producer, consumer, *, cwd):
+    label = f"{Path(producer[0]).name} | {Path(consumer[0]).name}"
     upstream = subprocess.Popen(producer, cwd=cwd, stdout=subprocess.PIPE)
     try:
-        downstream = subprocess.run(consumer, cwd=cwd, stdin=upstream.stdout, timeout=COMMAND_TIMEOUT)
+        downstream = subprocess.run(consumer, cwd=cwd, stdin=upstream.stdout, timeout=bounded(COMMAND_TIMEOUT, label))
+        upstream.stdout.close()
+        upstream.wait(timeout=TEST_DEADLINE.remaining(60))
+    except subprocess.TimeoutExpired:
+        print(f"TIMEOUT: {label} ({upstream.pid})", flush=True)
+        print(describe_process_tree(upstream.pid), flush=True)
+        raise
     finally:
         upstream.stdout.close()
-        upstream.wait(timeout=COMMAND_TIMEOUT)
+        if upstream.poll() is None:
+            upstream.kill()
+        upstream.wait(timeout=10)
     if upstream.returncode or downstream.returncode:
         raise ValueError(
             f"{producer[0]} exited {upstream.returncode} and {Path(consumer[0]).name} exited {downstream.returncode}"
@@ -2161,7 +2314,7 @@ def stage_stripped_files(files, root, stage, strip_bin):
             [strip_bin, "--strip-unneeded", "-o", str(dest), str(src)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            timeout=COMMAND_TIMEOUT,
+            timeout=bounded(COMMAND_TIMEOUT, "strip"),
         )
         if result.returncode != 0 or not dest.is_file():
             dest.unlink(missing_ok=True)
@@ -2610,7 +2763,7 @@ def finish_clippy(clippy, *, cancel=False):
     try:
         if cancel:
             raise KeyboardInterrupt
-        code = process.wait(timeout=COMMAND_TIMEOUT)
+        code = process.wait(timeout=bounded(COMMAND_TIMEOUT, "clippy"))
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
         previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
         try:
@@ -2618,7 +2771,7 @@ def finish_clippy(clippy, *, cancel=False):
                 os.killpg(process.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
-            process.wait()
+            process.wait(timeout=10)
         finally:
             signal.signal(signal.SIGINT, previous)
         raise
@@ -2871,7 +3024,7 @@ def verify(macos_path, linux_paths=()):
 
 
 def main():
-    sys.stdout.reconfigure(errors="replace")
+    sys.stdout.reconfigure(errors="replace", line_buffering=True)
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -2938,6 +3091,11 @@ def main():
 
     args = parser.parse_args()
     os.chdir(REPO)
+    with heartbeat():
+        dispatch(args)
+
+
+def dispatch(args):
     if args.command == "prune-lint":
         prune_stale_artifacts(set(), cutoff=time.time() - 86400)
     elif args.command == "prune-sticky":

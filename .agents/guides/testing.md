@@ -310,6 +310,14 @@ whenever `gpui_windows` is tested, and the last shard runs the attached harnesse
 fails when the build or any shard failed, and checks the shard reports: one report from every shard, one shared
 test inventory, and every listed test passed on exactly one shard. A chunk that takes a minute or more prints its
 test names.
+Every test process `gpui-tests.py` starts prints `==> start <label>` (the chunk's test names, or the harness)
+before it runs, and a heartbeat names each one still running every `GPUI_TESTS_HEARTBEAT` seconds (60). The
+Windows and Linux shard test steps and the macOS test step set `GPUI_TESTS_DEADLINE` well below their job's
+`timeout-minutes`. The budget counts from the job's first step (`GPUI_TESTS_JOB_STARTED`, set by the shared
+`job-clock` step), so setup time is included, and every child wait is capped by what remains of it. A hang therefore fails the step with
+`TIMEOUT ... hung in <test>`, the hung process tree, and the captured output, instead of a cancelled job whose
+log GitHub drops. nextest runs report slow tests by name and stop a test after five 60-second periods.
+`gpui-tests.test.py` checks that each GPUI test step keeps its deadline at least 5 minutes under the job limit.
 The planner compares the Windows and Linux crate sets for each run. In `focused` mode, Linux covers
 all portable crates and Windows runs native tests, including `gpui_windows`. In `mixed` mode, Windows
 also runs the full suite for the portable crates outside that run's Linux scope (`--portable-crates`).

@@ -23,6 +23,7 @@ gpui = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gpui)
 
 
+ET_EMPTY = SimpleNamespace(iter=lambda tag: [])
 MODULE = re.compile(r"\bmod\s+(\w+)\s*([;{])")
 INCLUDED_SOURCE = re.compile(r"\binclude!\s*\(\s*\"([^\"]+\.rs)\"\s*\)")
 
@@ -1354,13 +1355,6 @@ class RunnerTest(unittest.TestCase):
     def test_windows_libtest_output_decodes_as_utf8_whatever_the_locale(self):
         if gpui.os.name == "nt":
             self.skipTest("needs a POSIX shell")
-        real_run = gpui.subprocess.run
-        seen = []
-
-        def spy(*args, **kwargs):
-            seen.append((kwargs.get("encoding"), kwargs.get("errors"), kwargs.get("text")))
-            return real_run(*args, **kwargs)
-
         lister = self.utf8_program("lister", "caf\u00e9::\u2019quoted\u2019: test\n\n1 test, 0 benchmarks\n")
         panics = self.utf8_program(
             "panics",
@@ -1368,14 +1362,14 @@ class RunnerTest(unittest.TestCase):
             code=101,
         )
         job = gpui.LibtestJob("ardia-ui", "ardia_ui", panics, self.scratch, ["caf\u00e9::one"])
-        with patch.object(gpui.subprocess, "run", side_effect=spy):
+        with patch.dict(os.environ, PYTHONIOENCODING="latin-1", LC_ALL="C"), \
+                contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(gpui.list_libtests(lister, self.scratch), ["caf\u00e9::\u2019quoted\u2019"])
             with self.assertRaises(ValueError) as caught:
                 gpui.run_libtest_job(job)
         message = str(caught.exception)
         self.assertIn("exit 101", message)
         self.assertIn("\u201cexpected \u2713 got \u2717\u201d", message)
-        self.assertEqual(seen[0], ("utf-8", "replace", None))
 
     def test_chunk_and_harness_timeouts_are_independent_and_below_job_limits(self):
         for chunk, harness, expected in [("", "", (180, 600)), ("7", "29", (7, 29))]:
@@ -1405,6 +1399,8 @@ class RunnerTest(unittest.TestCase):
         popen = subprocess.Popen
 
         def launch(*args, **kwargs):
+            if args[0][0] == "ps":
+                return popen(*args, **kwargs)
             process = popen(*args, pass_fds=(writer,), **kwargs)
             os.close(writer)
             self.assertTrue(select.select([reader], [], [], 5)[0])
@@ -1445,6 +1441,219 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(process.wait.call_args_list[0].kwargs["timeout"], gpui.HARNESS_TIMEOUT)
                 self.assertEqual(process.wait.call_count, 2)
                 self.assertIn(f"TIMEOUT after {gpui.HARNESS_TIMEOUT}s: harness {exe.name}", progress.getvalue())
+
+    def test_deadline_caps_each_timeout_and_names_what_it_stopped(self):
+        now = [100.0]
+        deadline = gpui.Deadline(30, clock=lambda: now[0])
+        self.assertEqual(deadline.bound(180, "chunk a"), 30)
+        now[0] = 120.0
+        self.assertEqual(deadline.bound(5, "chunk b"), 5)
+        self.assertEqual(deadline.bound(180, "chunk c"), 10)
+        now[0] = 130.0
+        with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(subprocess.TimeoutExpired):
+            deadline.bound(180, "harness attached_windows")
+        self.assertIn("30s test deadline passed before harness attached_windows started", out.getvalue())
+        self.assertEqual(gpui.Deadline(clock=lambda: now[0]).bound(180, "anything"), 180)
+        for value, expected in (("", None), ("900", 900)):
+            with patch.dict(os.environ, GPUI_TESTS_DEADLINE=value):
+                self.assertEqual(gpui.deadline_from_env().seconds, expected)
+        for value in ("0", "7201", "soon"):
+            with patch.dict(os.environ, GPUI_TESTS_DEADLINE=value), self.assertRaisesRegex(SystemExit, "GPUI_TESTS_DEADLINE"):
+                gpui.deadline_from_env()
+
+    @unittest.skipIf(os.name == "nt", "needs a POSIX shebang")
+    def test_hung_libtest_child_is_named_dumped_and_stopped_at_the_test_deadline(self):
+        program = self.scratch / "hung-libtest"
+        program.write_text(
+            "#!/usr/bin/env python3\nimport time\n"
+            "print('running 2 tests', flush=True)\n"
+            "print('test window::open ... ok', flush=True)\n"
+            "print('test window::taskbar_flash ... ', end='', flush=True)\n"
+            "time.sleep(120)\n"
+        )
+        program.chmod(0o755)
+        job = gpui.LibtestJob("gpui_windows", "gpui_windows", program, self.scratch, ["window::open", "window::taskbar_flash"])
+        outcome = {}
+
+        def run():
+            try:
+                gpui.run_libtest_jobs([job], workers=1, race_limit=1)
+            except ValueError as error:
+                outcome["error"] = error
+
+        with patch.object(gpui, "TEST_DEADLINE", gpui.Deadline(1)), \
+                contextlib.redirect_stdout(io.StringIO()) as progress:
+            started = gpui.time.monotonic()
+            runner = threading.Thread(target=run, daemon=True)
+            runner.start()
+            runner.join(20)
+            hung = runner.is_alive()
+            if hung:
+                gpui.stop_active_processes()
+                runner.join(20)
+        self.assertFalse(hung, "a hung test ran past the test deadline")
+        self.assertLess(gpui.time.monotonic() - started, 15)
+        output = progress.getvalue()
+        self.assertIn("==> start libtest chunk gpui_windows/gpui_windows: window::open window::taskbar_flash", output)
+        self.assertLess(output.index("==> start libtest chunk"), output.index("TIMEOUT"))
+        self.assertIn("(the test deadline)", output)
+        self.assertIn("TIMEOUT: libtest chunk gpui_windows/gpui_windows: window::open window::taskbar_flash hung in window::taskbar_flash", output)
+        self.assertIn("Process tree under", output)
+        self.assertIn(program.name, output)
+        self.assertIn("FAILED gpui_windows/gpui_windows", output)
+        self.assertIn("timed out", str(outcome["error"]))
+        self.assertEqual(gpui.RUNNING, {})
+
+    def test_runner_output_is_line_buffered_so_a_cancelled_job_keeps_every_line(self):
+        stdout = unittest.mock.Mock()
+        with patch.object(gpui.sys, "stdout", stdout), patch.object(gpui.sys, "argv", ["gpui-tests.py", "verify-windows", "r.json"]), \
+                patch.object(gpui.os, "chdir"), patch.object(gpui, "dispatch") as dispatch:
+            gpui.main()
+        stdout.reconfigure.assert_called_once_with(errors="replace", line_buffering=True)
+        self.assertEqual(dispatch.call_args.args[0].command, "verify-windows")
+
+    def test_unfinished_tests_names_the_test_that_never_reported(self):
+        output = (
+            "running 3 tests\ntest a::one ... ok\ntest a::two ... FAILED\n"
+            "test a::three - should panic ... "
+        )
+        self.assertEqual(gpui.unfinished_tests(output), ["a::three"])
+        self.assertEqual(gpui.unfinished_tests("running 1 test\ntest a::one ... ok\n"), [])
+
+    def test_unfinished_tests_closes_a_test_whose_outcome_follows_its_child_output(self):
+        output = (
+            "running 3 tests\n"
+            "test sync::locked ... processed file: C:\\Temp\\Locked\n"
+            "\nSuccessfully processed 1 files; Failed processing 0 files\n\n"
+            "ok\n"
+            "test sync::refused ... ok\n"
+            "test window::taskbar_flash ... "
+        )
+        self.assertEqual(gpui.unfinished_tests(output), ["window::taskbar_flash"])
+        self.assertEqual(gpui.unfinished_tests(output.replace("\nok\n", "\nFAILED\n")), ["window::taskbar_flash"])
+        self.assertEqual(gpui.unfinished_tests(output.rsplit("test window", 1)[0]), [])
+
+    def test_process_tree_lines_walk_descendants_and_ignore_cycles(self):
+        rows = [(1, 0, "init"), (10, 1, "python gpui-tests.py"), (11, 10, "ardia_app.exe --exact"),
+                (12, 11, "msedgewebview2.exe"), (13, 10, "attached_windows.exe"), (20, 1, "unrelated"), (30, 30, "self")]
+        self.assertEqual(
+            gpui.process_tree_lines(rows, 10),
+            ["10 python gpui-tests.py", "  11 ardia_app.exe --exact", "    12 msedgewebview2.exe", "  13 attached_windows.exe"],
+        )
+        self.assertEqual(gpui.process_tree_lines(rows, 99), ["99 (not listed)"])
+        self.assertEqual(gpui.process_tree_lines(rows, 30), ["30 self"])
+
+    def test_process_tree_parses_ps_and_powershell_rows_and_survives_failures(self):
+        listings = {
+            "posix": (" 7  1   00:05 /bin/bash\n 8  7   12:00 libtest --exact a::b\nbad row\n", "posix"),
+            "nt": ("7\t1\tbash.exe C:\\bash.exe\r\n8\t7\tlibtest.exe libtest.exe --exact a::b\r\n", "nt"),
+        }
+        for name, (stdout, os_name) in listings.items():
+            with self.subTest(name), patch.object(gpui.os, "name", os_name), \
+                    patch.object(subprocess, "run", return_value=SimpleNamespace(stdout=stdout)) as run:
+                described = gpui.describe_process_tree(7)
+                self.assertIn("a::b", described.splitlines()[-1])
+                self.assertTrue(described.splitlines()[-1].startswith("  8 "))
+                self.assertEqual(run.call_args.kwargs["timeout"], 30)
+                self.assertEqual(run.call_args.args[0][0], "powershell" if os_name == "nt" else "ps")
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("ps", 30)):
+            self.assertIn("Could not list the processes under 7", gpui.describe_process_tree(7))
+
+    def test_heartbeat_names_long_running_children(self):
+        self.assertEqual(
+            gpui.heartbeat_lines([("harness b", 50.0), ("chunk a", 10.0), ("chunk new", 95.0)], 100.0, 30),
+            ["... still running after 90s: chunk a", "... still running after 50s: harness b"],
+        )
+        marker = object()
+        with gpui.ACTIVE_PROCESSES_LOCK:
+            gpui.RUNNING[marker] = ("harness attached_windows", 0.0)
+        self.addCleanup(gpui.RUNNING.pop, marker, None)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            with gpui.heartbeat(interval=0.01, clock=lambda: 600.0):
+                for _ in range(500):
+                    if "still running" in out.getvalue():
+                        break
+                    threading.Event().wait(0.01)
+        self.assertIn("... still running after 600s: harness attached_windows", out.getvalue())
+
+    def test_nextest_names_slow_tests_and_terminates_hung_ones(self):
+        config = gpui.nextest_config(Path("/tmp/junit.xml"))
+        self.assertTrue(config.startswith(
+            f'[profile.ci]\nslow-timeout = {{ period = "{gpui.NEXTEST_SLOW_SECONDS}s", '
+            f"terminate-after = {gpui.NEXTEST_SLOW_PERIODS} }}\n"
+        ))
+        self.assertLess(gpui.NEXTEST_SLOW_SECONDS * gpui.NEXTEST_SLOW_PERIODS, 900)
+        for archive in (None, self.scratch / "tests.tar.zst"):
+            with self.subTest(archive=archive), patch.object(gpui, "invoke") as invoke, \
+                    patch.object(gpui.ET, "parse", return_value=ET_EMPTY):
+                gpui.run_nextest([], {}, self.scratch, archive_file=archive)
+                command = invoke.call_args.args[0]
+                self.assertEqual(command[command.index("--status-level") + 1], "slow")
+
+    def test_every_gpui_test_step_fails_with_a_log_before_its_job_times_out(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/gpui.yml").read_text()
+        jobs = re.split(r"^  (?=[\w-]+:\n)", workflow.split("\njobs:\n", 1)[1], flags=re.MULTILINE)
+        checked = {}
+        for job in jobs:
+            name = job.split(":", 1)[0]
+            steps = re.split(r"^      - ", job, flags=re.MULTILINE)
+            running = [step for step in steps if re.search(r"args=\((windows|linux|macos) ", step)]
+            if not running:
+                continue
+            limit = int(re.search(r"^    timeout-minutes: (\d+)$", job, re.MULTILINE).group(1)) * 60
+            for step in running:
+                deadline = re.search(r"^          GPUI_TESTS_DEADLINE: (\d+)$", step, re.MULTILINE)
+                self.assertIsNotNone(deadline, f"{name} runs GPUI tests without GPUI_TESTS_DEADLINE")
+                self.assertLessEqual(int(deadline.group(1)), limit - 300, name)
+                self.assertGreater(int(deadline.group(1)), gpui.HARNESS_TIMEOUT, name)
+                checked[name] = int(deadline.group(1))
+            first = 2 if steps[1] == "*start-defender\n" else 1
+            self.assertRegex(steps[first], r"^[&*]job-clock\n", f"{name} must start the deadline clock first")
+        clock = re.search(r"^      - &job-clock\n((?:        .*\n)+)", workflow, re.MULTILINE).group(1)
+        self.assertIn('run: echo "GPUI_TESTS_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"', clock)
+        self.assertEqual(set(checked), {"linux-test", "macos", "windows"})
+
+    def test_deadline_counts_setup_time_since_the_job_started(self):
+        now = [5000.0]
+        deadline = gpui.Deadline(900, clock=lambda: now[0], elapsed=600)
+        self.assertEqual(deadline.bound(180, "chunk"), 180)
+        self.assertEqual(deadline.remaining(600), 300)
+        now[0] += 300
+        self.assertEqual(deadline.remaining(60), 0)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(subprocess.TimeoutExpired):
+            deadline.bound(180, "chunk")
+        self.assertEqual(gpui.Deadline(clock=lambda: now[0]).remaining(60), 60)
+        for started, remaining in (("1000", 500), ("", 900), ("2000", 900)):
+            with self.subTest(started=started), patch.dict(os.environ, GPUI_TESTS_DEADLINE="900", GPUI_TESTS_JOB_STARTED=started):
+                built = gpui.deadline_from_env(wall=lambda: 1400.0)
+                self.assertAlmostEqual(built.end - built.clock(), remaining, delta=1)
+        with patch.dict(os.environ, GPUI_TESTS_DEADLINE="900", GPUI_TESTS_JOB_STARTED="yesterday"), \
+                self.assertRaisesRegex(SystemExit, "GPUI_TESTS_JOB_STARTED"):
+            gpui.deadline_from_env()
+
+    def test_pipe_bounds_the_producer_wait_by_the_deadline_and_reaps_it_on_timeout(self):
+        for hangs in (False, True):
+            with self.subTest(hangs=hangs), contextlib.ExitStack() as stack:
+                out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                stack.enter_context(patch.object(gpui, "TEST_DEADLINE", gpui.Deadline(7)))
+                stack.enter_context(patch.object(gpui, "describe_process_tree", return_value="Process tree under 41:"))
+                stack.enter_context(patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0)))
+                upstream = stack.enter_context(patch.object(subprocess, "Popen")).return_value
+                upstream.pid, upstream.returncode = 41, 0
+                upstream.poll.return_value = None if hangs else 0
+                upstream.wait.side_effect = [subprocess.TimeoutExpired("zstd", 7), -9] if hangs else [0, 0]
+                if hangs:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        gpui.pipe(["zstd", "-d"], ["tar", "-xf", "-"], cwd=self.scratch)
+                else:
+                    gpui.pipe(["zstd", "-d"], ["tar", "-xf", "-"], cwd=self.scratch)
+                first = upstream.wait.call_args_list[0].kwargs["timeout"]
+                self.assertLessEqual(first, 7)
+                self.assertGreater(first, 0)
+                self.assertEqual(upstream.wait.call_args_list[-1].kwargs["timeout"], 10)
+                self.assertEqual(upstream.kill.call_count, int(hangs))
+                self.assertEqual("TIMEOUT: zstd | tar (41)" in out.getvalue(), hangs)
+                self.assertEqual("Process tree under 41:" in out.getvalue(), hangs)
 
     def test_chunk_timeout_stops_the_queue_and_wakes_workers_waiting_for_race_slots(self):
         jobs = [gpui.LibtestJob("p", "t", Path("x"), self.scratch, [str(i)], race=True) for i in range(5)]
@@ -2391,7 +2600,7 @@ class RunnerTest(unittest.TestCase):
                 with self.assertRaises(KeyboardInterrupt):
                     gpui.finish_clippy((process, log), cancel=True)
             kill.assert_called_once_with(456, gpui.signal.SIGKILL)
-            process.wait.assert_called_once_with()
+            process.wait.assert_called_once_with(timeout=10)
             self.assertEqual(out.getvalue(), "clippy output\n")
             self.assertTrue(log.closed)
             self.assertEqual(signals.call_args_list, [
@@ -2410,7 +2619,7 @@ class RunnerTest(unittest.TestCase):
             stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=ValueError("serial boom")))
             with self.assertRaisesRegex(ValueError, "serial boom"):
                 gpui.run_macos(["ardia-app"], self.scratch / "macos-eperm.json", macos_clippy=True)
-        process.wait.assert_called_once_with()
+        process.wait.assert_called_once_with(timeout=10)
 
     def test_macos_clippy_failure_fails_the_run_after_the_build(self):
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):

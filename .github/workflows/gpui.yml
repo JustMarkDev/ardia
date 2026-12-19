@@ -499,6 +499,9 @@ jobs:
     env:
       GPUI_CRATES: ${{ needs.plan.outputs.linux_crates_csv }}
     steps:
+      - &job-clock
+        name: Start the test deadline clock
+        run: echo "GPUI_TESTS_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -616,6 +619,7 @@ jobs:
           key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${{ steps.apt-meta.outputs.hash }}-${{ steps.apt-meta.outputs.period }}
       - name: Portable tests and harnesses
         env:
+          GPUI_TESTS_DEADLINE: 900
           REFUSAL_DIALOG_SHOT: ${{ runner.temp }}/refusal-dialog.png
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           REPORT: ${{ runner.temp }}/linux-${{ matrix.shard }}.json
@@ -705,6 +709,7 @@ jobs:
       CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: -C link-arg=-Wl,-no_deduplicate
       GPUI_CRATES: ${{ needs.plan.outputs.macos_crates_csv }}
     steps:
+      - *job-clock
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - &macos-checkout
@@ -834,6 +839,7 @@ jobs:
           fi
       - name: Native tests
         env:
+          GPUI_TESTS_DEADLINE: 2400
           GPUI_MACOS_WARM: ${{ steps.env.outputs.main_lock_hit }}
           ALL_TESTS: ${{ needs.plan.outputs.macos_all_tests == 'true' && '--all-tests' || '' }}
           VISUAL: ${{ needs.plan.outputs.macos_visual == 'true' && '--visual' || '' }}
@@ -1407,6 +1413,7 @@ jobs:
         shell: bash
     steps:
       - *start-defender
+      - *job-clock
       - *windows-git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
@@ -1471,6 +1478,7 @@ jobs:
           }
       - name: Tests and harnesses
         env:
+          GPUI_TESTS_DEADLINE: 900
           GPUI_ATTACHED_CAPTURE_DIR: ${{ runner.temp }}/gpui-attached-captures
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           REPORT: ${{ runner.temp }}/windows-${{ matrix.shard }}.json
