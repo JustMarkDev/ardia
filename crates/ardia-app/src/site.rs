@@ -128,6 +128,19 @@ pub fn external_app_ask(request: &Value) -> Option<ExternalAppAsk> {
     })
 }
 
+pub const EXTERNAL_APP_ICON_POINTS: f32 = 32.0;
+
+fn external_app_ask_with_icon(
+    request: &Value,
+    app_icon: impl FnOnce(&str) -> Option<Arc<gpui::Image>>,
+) -> Option<ExternalAppAsk> {
+    let mut ask = external_app_ask(request)?;
+    if ask.icon.is_none() {
+        ask.icon = optional_text(request, "appPath").and_then(|path| app_icon(&path));
+    }
+    Some(ask)
+}
+
 pub fn autofill_ask(prompt: &ardia_engine::AutofillPrompt) -> AutofillAsk {
     let line = |value: &Value| match value {
         Value::String(text) => Some(text.clone()),
@@ -273,6 +286,14 @@ pub fn parse_selection(json: &str) -> Option<PageSelection> {
 
 impl AppCoordinator {
     pub(crate) fn site_page_for(&self, tab: &TabId) -> Option<SitePage> {
+        self.site_page_drawn_by(tab, crate::native_ui::file_icon_png)
+    }
+
+    pub(crate) fn site_page_drawn_by(
+        &self,
+        tab: &TabId,
+        draw_app_icon: crate::library_actions::DrawFileIcon,
+    ) -> Option<SitePage> {
         let (entries, popups, device) = {
             let bridge = self.bridge.lock();
             let device = bridge.tabs.by_left(tab).and_then(|page| {
@@ -306,7 +327,9 @@ impl AppCoordinator {
                     })
                 }
                 PromptEntry::ExternalApp { request, .. } => {
-                    page.external_app = external_app_ask(&request)
+                    page.external_app = external_app_ask_with_icon(&request, |path| {
+                        self.file_icon_drawn_by(path, EXTERNAL_APP_ICON_POINTS, draw_app_icon)
+                    })
                 }
                 PromptEntry::Password { prompt, .. } => page.password = Some(password_ask(&prompt)),
                 PromptEntry::Autofill { prompt, .. } => page.autofill = Some(autofill_ask(&prompt)),
@@ -1702,6 +1725,53 @@ mod tests {
     }
 
     #[test]
+    fn an_external_app_prompt_takes_its_icon_from_the_app_path_only_when_none_was_sent() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let drawn = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1]));
+        let look = |path: &str| {
+            asked.borrow_mut().push(path.to_owned());
+            Some(Arc::clone(&drawn))
+        };
+        let from_path = external_app_ask_with_icon(
+            &json!({"id": "wk-external-1", "app": "Zoom", "appPath": "/Applications/zoom.us.app"}),
+            look,
+        )
+        .expect("an app");
+        assert!(
+            from_path
+                .icon
+                .is_some_and(|icon| Arc::ptr_eq(&icon, &drawn))
+        );
+        assert_eq!(
+            *asked.borrow(),
+            vec!["/Applications/zoom.us.app".to_owned()]
+        );
+        let sent = external_app_ask_with_icon(
+            &json!({"id": "x", "app": "Zoom", "appPath": "/Applications/zoom.us.app", "icon": "data:image/png;base64,iVBORw0KGgo="}),
+            |_| panic!("a sent icon is never looked up again"),
+        )
+        .expect("an app");
+        assert!(sent.icon.is_some_and(|icon| !Arc::ptr_eq(&icon, &drawn)));
+        let pathless = external_app_ask_with_icon(&json!({"id": "x", "app": "Zoom"}), |_| {
+            panic!("no app path means no lookup")
+        })
+        .expect("an app");
+        assert!(pathless.icon.is_none());
+        let failed = external_app_ask_with_icon(
+            &json!({"id": "x", "app": "Zoom", "appPath": "/Missing.app"}),
+            |_| None,
+        )
+        .expect("an app");
+        assert!(failed.icon.is_none(), "a failed lookup keeps the app glyph");
+        assert!(
+            external_app_ask_with_icon(&json!({"id": "x", "appPath": "/A.app"}), |_| {
+                panic!("an ask without an app is never drawn")
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
     fn engine_prompts_map_to_site_page_asks() {
         let chooser: DeviceChooser = serde_json::from_value(json!({
             "id": 3, "open": true, "title": "Pick a device", "canRefresh": true,
@@ -1718,6 +1788,7 @@ mod tests {
         )
         .expect("an app");
         assert_eq!(external.remember.as_deref(), Some("Always"));
+        assert!(external.icon.is_none());
         let password = password_ask(&ardia_engine::PasswordPrompt {
             state: "update".into(),
             origin: "https://a".into(),

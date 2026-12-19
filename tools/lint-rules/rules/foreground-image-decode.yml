@@ -17,9 +17,13 @@ rule:
         - kind: call_expression
           has:
             field: function
-            regex: '(^|::)(image::(open|load_from_memory(_with_format)?)|image_from_png|decode_png|picture_fitted|encoded_data_uri|parse_list|with_action_states|NSImage::initWithData|downscale_png|render_preview|(active_)?theme_preview_png|bundle_icon_png|data_uri_raster|decode_logos|image_of|preview|running_(app_)?icon|file_icon_png|browser_app_path|app_path_for_bundle|app_path|app_icons::bundle_id)$'
+            regex: '(^|::)(image::(open|load_from_memory(_with_format)?)|image_from_png|decode_png|picture_fitted|encoded_data_uri|parse_list|with_action_states|NSImage::initWithData|downscale_png|render_preview|(active_)?theme_preview_png|bundle_icon_png|data_uri_raster|decode_logos|image_of|preview|running_(app_)?icon|file_icon_png|browser_app_path|app_path_for_bundle|app_path|app_icons::bundle_id|icon_data_url)$'
+        - kind: call_expression
+          has:
+            field: function
+            regex: '\.(iconForFile|TIFFRepresentation)$'
         - kind: macro_invocation
-          regex: 'msg_send!\[[^]]*initWithData:'
+          regex: 'msg_send!\[[^]]*(initWithData:|iconForFile:|TIFFRepresentation)'
     - inside:
         stopBy: end
         any:
@@ -28,7 +32,7 @@ rule:
             any:
               - has:
                   field: name
-                  regex: '^(show|draw_tinted|set_app_icon|image_from_png|sync_app_icon_theme|switch_(profile|tab)|profile_switched|tab_switched|on_swipe|rebuild_snapshot|build_extension_list|tab_action_states|prepare_action_icons|menu_image|popup|install_prompt_for|install_icon|choices|app_icons|app_icon_count|app_icon_for_pid|file_icon|browser_icon|card_glyph)$'
+                  regex: '^(show|draw_tinted|set_app_icon|image_from_png|sync_app_icon_theme|switch_(profile|tab)|profile_switched|tab_switched|on_swipe|rebuild_snapshot|build_extension_list|tab_action_states|prepare_action_icons|menu_image|popup|install_prompt_for|install_icon|choices|app_icons|app_icon_count|app_icon_for_pid|file_icon|browser_icon|card_glyph|external_request|site_page(_for|_drawn_by)?|external_app_ask(_with_icon)?)$'
               - has:
                   kind: function_modifiers
                   regex: '\basync\b'

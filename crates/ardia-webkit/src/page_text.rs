@@ -789,7 +789,6 @@ pub struct ExternalApp<'a> {
     pub origin: Option<&'a str>,
     pub app: Option<&'a str>,
     pub app_path: Option<&'a str>,
-    pub icon: Option<&'a str>,
     pub rememberable: bool,
 }
 
@@ -822,7 +821,6 @@ pub fn external_app_request(request: &ExternalApp) -> Value {
         "origin": request.origin,
         "app": request.app,
         "appPath": request.app_path,
-        "icon": request.icon,
         "title": title,
         "message": message,
         "remember": remember,
@@ -994,7 +992,6 @@ mod tests {
             origin: Some("https://a.com"),
             app: Some("Mail"),
             app_path: Some("/System/Applications/Mail.app"),
-            icon: None,
             rememberable: true,
         });
         assert_eq!(request["title"], "Open “Mail”?");
@@ -1006,6 +1003,11 @@ mod tests {
             request["remember"],
             "Always allow https://a.com to open links of this type in Mail"
         );
+        assert_eq!(request["appPath"], "/System/Applications/Mail.app");
+        assert!(
+            request.get("icon").is_none(),
+            "the app draws the prompt icon from appPath on its icon worker"
+        );
         let none = external_app_request(&ExternalApp {
             id: "x",
             url: "zz:1",
@@ -1013,7 +1015,6 @@ mod tests {
             origin: None,
             app: None,
             app_path: None,
-            icon: None,
             rememberable: false,
         });
         assert_eq!(
