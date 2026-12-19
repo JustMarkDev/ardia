@@ -14,7 +14,8 @@
 #     slots (default 1) at a quarter of the cores, for fmt, clippy and test runs before a push, so they never queue behind
 #     an app build, and falls back to a free build slot. CARGO_BUILD_JOBS is set to the slot's jobs and RUSTC_WRAPPER
 #     to sccache when it is installed, found in ~/.cargo/bin, /opt/homebrew/bin or /usr/local/bin even when a bare
-#     SSH PATH lacks them. A missing or empty CARGO_TARGET_DIR (default: the checkout's target/) is first seeded
+#     SSH PATH lacks them; cargo itself is found in ~/.cargo/bin or Homebrew's keg-only rustup
+#     (/opt/homebrew/opt/rustup/bin, /usr/local/opt/rustup/bin) the same way (scripts/lib/cargo-path.sh). A missing or empty CARGO_TARGET_DIR (default: the checkout's target/) is first seeded
 #     from the warm origin/main snapshot with an APFS clone (scripts/agent/warm-main --seed; ARDIA_WARM_SEED=0 skips
 #     it, ARDIA_WARM_PROFILE picks test, release or kani), and a worktree without node_modules is linked
 #     (scripts/agent/worktree-setup --if-missing). A target seeded that way builds without sccache (RUSTC_WRAPPER is
@@ -324,7 +325,8 @@ if [[ $name == cargo ]]; then
   fi
   warm_seed_lib="$(dirname "$0")/../lib/warm-seed.sh"
   [[ -f "$warm_seed_lib" ]] && . "$warm_seed_lib" && ardia_warm_prepare
-  command -v cargo >/dev/null 2>&1 || { [[ -x "$HOME/.cargo/bin/cargo" ]] && export PATH="$HOME/.cargo/bin:$PATH"; }
+  cargo_path_lib="$(dirname "$0")/../lib/cargo-path.sh"
+  [[ -f "$cargo_path_lib" ]] && . "$cargo_path_lib" && ardia_cargo_on_path
   if [[ -z "${RUSTC_WRAPPER+set}" ]]; then
     wrapper=$(PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin"; command -v sccache 2>/dev/null || true)
     [[ -n "$wrapper" ]] && export RUSTC_WRAPPER=$wrapper AC_LOCKED_WRAPPER_AUTO=1

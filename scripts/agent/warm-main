@@ -25,10 +25,15 @@
 //             cargo test --no-run and clippy over the workspace; release: scripts/build-gpui-macos.sh --release;
 //             kani: cargo kani --only-codegen when cargo-kani is installed) into a clone of the previous snapshot,
 //             swapped in only when the build passes. --app also copies the release Ardia.app to main.app and stamps
-//             main.app.sha with the commit it was built from.
+//             main.app.sha with the commit it was built from. On a Mac without the Metal compiler (`xcrun -sdk macosx
+//             metal` fails; GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it, as in scripts/lib/runtime-shaders.sh) cargo builds
+//             add --features <dep>/runtime_shaders and the release build --runtime-shaders, exactly as
+//             scripts/gpui-checks.sh does there, and .warm-main.json records runtimeShaders. cargo is looked up on PATH,
+//             in ~/.cargo/bin and in Homebrew's keg-only rustup (scripts/lib/cargo-path.sh).
 // --app-path  prints main.app and exits 0 when its stamp matches --sha (default origin/main), else exits 1.
 // --install-launchd  opt-in: installs the user LaunchAgent com.ardia.warm-main, which runs --sync --app every
-//             --interval seconds (default 1800) so the snapshots and main.app follow origin/main.
+//             --interval seconds (default 1800) so the snapshots and main.app follow origin/main. Its PATH keeps the
+//             installing shell's cargo folder, ~/.cargo/bin and Homebrew's rustup folder when present.
 //
 // Paths: ARDIA_WARM_ROOT (default ~/ardia/target/warm-main/{test,release,kani}), ARDIA_WARM_MAIN_APP (default
 // ~/ardia-warm/main.app, stamped by main.app.sha), ARDIA_WARM_WORKTREE (default ~/ardia-warm/worktree).

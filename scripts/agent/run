@@ -413,7 +413,7 @@ remote_start() {
   : >"$run/err"
   cat >"$run/job" <<'JOB'
 cd "$run/tree" || exit 1
-export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" GPUI_CHECKS_HERE=1 ARDIA_WARM_SEED=0
+export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/usr/local/opt/rustup/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" GPUI_CHECKS_HERE=1 ARDIA_WARM_SEED=0
 lane=()
 [ "$check" = 1 ] && lane=(--check)
 eval "set -- $command_line"

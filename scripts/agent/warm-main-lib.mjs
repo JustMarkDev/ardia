@@ -15,6 +15,9 @@ const META_VERSION = 1;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const WARM_MAIN_SCRIPT = path.join(here, "warm-main");
+const CARGO_PATH_LIB = path.join(here, "..", "lib", "cargo-path.sh");
+const RUNTIME_SHADERS_LIB = path.join(here, "..", "lib", "runtime-shaders.sh");
+const SYSTEM_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
 export class UsageError extends Error {
   constructor(message) {
@@ -30,17 +33,38 @@ export function warmPaths(env = process.env, home = os.homedir()) {
   return { root, app, appSha: `${app}.sha`, worktree, log: path.join(path.dirname(app), "warm-main.log") };
 }
 
-export function profileCommands(profile, { appOut } = {}) {
+export function profileCommands(profile, { appOut, runtimeShaders = false, shaderFlags = [] } = {}) {
   const slot = ["scripts/agent/locked", "cargo", "--wait", "3600", "--"];
   if (profile === "test") {
     return [
-      [...slot, "cargo", "test", "--locked", "--workspace", "--no-run"],
-      [...slot, "cargo", "clippy", "--locked", "--workspace", "--all-targets", "--no-deps"],
+      [...slot, "cargo", "test", "--locked", "--workspace", ...shaderFlags, "--no-run"],
+      [...slot, "cargo", "clippy", "--locked", "--workspace", ...shaderFlags, "--all-targets", "--no-deps"],
     ];
   }
-  if (profile === "release") return [["scripts/build-gpui-macos.sh", "--release", "--out", appOut]];
-  if (profile === "kani") return [[...slot, "cargo", "kani", "--workspace", "--only-codegen"]];
+  if (profile === "release") return [["scripts/build-gpui-macos.sh", "--release", ...(runtimeShaders ? ["--runtime-shaders"] : []), "--out", appOut]];
+  if (profile === "kani") return [[...slot, "cargo", "kani", "--workspace", ...shaderFlags, "--only-codegen"]];
   throw new UsageError(`unknown profile ${profile}; use ${PROFILES.join(", ")}`);
+}
+
+export function cargoDirs(env = process.env) {
+  const result = spawnSync("/bin/bash", ["-c", '. "$1" && cargo_dirs', "bash", CARGO_PATH_LIB], { env, encoding: "utf8" });
+  return result.status === 0 ? result.stdout.split("\n").filter(Boolean) : [];
+}
+
+export function withCargoPath(env = process.env) {
+  const result = spawnSync("/bin/bash", ["-c", '. "$1" && ardia_cargo_on_path && printf %s "$PATH"', "bash", CARGO_PATH_LIB], { env, encoding: "utf8" });
+  return result.status === 0 && result.stdout && result.stdout !== env.PATH ? { ...env, PATH: result.stdout } : env;
+}
+
+export function runtimeShadersNeeded({ env = process.env } = {}) {
+  const result = spawnSync("/bin/bash", ["-c", '. "$1" && runtime_shaders_needed', "bash", RUNTIME_SHADERS_LIB], { env, encoding: "utf8" });
+  return result.status === 0;
+}
+
+export function runtimeShaderFlags({ cwd, env = process.env }) {
+  const result = spawnSync("/bin/bash", ["-c", '. "$1" && runtime_shader_features --workspace', "bash", RUNTIME_SHADERS_LIB], { cwd, env, encoding: "utf8" });
+  if (result.status !== 0) throw new Error(`cargo metadata failed in ${cwd}, so the workspace's runtime_shaders features are unknown: ${(result.stderr || "").trim()}`);
+  return result.stdout.trim().split(/\s+/).filter(Boolean);
 }
 
 function lstatOrNull(file) {
@@ -495,6 +519,8 @@ export function syncWarm({
   commandsFor = profileCommands,
   run = defaultRun,
   available = defaultAvailable,
+  shadersNeeded = runtimeShadersNeeded,
+  shaderFlagsFor = runtimeShaderFlags,
   clone = cloneTree,
   rename = fs.renameSync,
   now = () => Date.now(),
@@ -502,15 +528,17 @@ export function syncWarm({
 }) {
   const paths = warmPaths(env, home);
   if (!repo) throw new Error("couldn't find the main checkout to sync from");
-  if (fetch) run(["git", "-C", repo, "fetch", "--quiet", "origin", "main"], { cwd: repo, env });
+  const cargoEnv = withCargoPath(env);
+  if (fetch) run(["git", "-C", repo, "fetch", "--quiet", "origin", "main"], { cwd: repo, env: cargoEnv });
   const sha = resolveSha("origin/main", { cwd: repo });
   if (!sha) throw new Error(`${repo} has no origin/main`);
+  const runtimeShaders = shadersNeeded({ env: cargoEnv });
   const wanted = app && !profiles.includes("release") ? [...profiles, "release"] : profiles;
   const done = [];
   const fresh = wanted.filter((profile) => {
     const current = readMeta(path.join(paths.root, profile));
     const appFresh = !(app && profile === "release") || appStatus({ env, home, sha }).matches;
-    return current?.sha !== sha || !appFresh;
+    return current?.sha !== sha || Boolean(current.runtimeShaders) !== runtimeShaders || !appFresh;
   });
   if (!fresh.length) {
     log(`warm-main: ${wanted.join(", ")} already match origin/main ${sha.slice(0, 12)}`);
@@ -518,8 +546,10 @@ export function syncWarm({
   }
   prepareWorktree({ repo, worktree: paths.worktree, sha, run });
   fs.mkdirSync(paths.root, { recursive: true });
+  const buildEnv = { ...cargoEnv, ARDIA_WARM_SEED: "0", RUSTC_WRAPPER: "", GPUI_CHECKS_HERE: "1", GPUI_CHECKS_RUNTIME_SHADERS: runtimeShaders ? "1" : "0" };
+  const shaderFlags = runtimeShaders ? shaderFlagsFor({ cwd: paths.worktree, env: buildEnv }) : [];
+  if (runtimeShaders) log(`warm-main: this Mac has no Metal compiler, so the snapshots build GPUI's shaders at run time (${shaderFlags.join(" ") || "no runtime_shaders feature"})`);
   for (const profile of fresh) {
-    const buildEnv = { ...env, ARDIA_WARM_SEED: "0", RUSTC_WRAPPER: "", GPUI_CHECKS_HERE: "1" };
     if (!available(profile, { cwd: paths.worktree, env: buildEnv })) {
       log(`warm-main: skipping ${profile}: its toolchain isn't installed`);
       continue;
@@ -536,14 +566,14 @@ export function syncWarm({
     const appOut = path.join(paths.root, `.app-${process.pid}`);
     const startedMs = now();
     try {
-      for (const command of commandsFor(profile, { appOut })) {
+      for (const command of commandsFor(profile, { appOut, runtimeShaders, shaderFlags })) {
         log(`warm-main: ${profile}: ${command.join(" ")}`);
         run(command, { cwd: paths.worktree, env: { ...buildEnv, CARGO_TARGET_DIR: staging } });
       }
       const builtAtMs = now();
       writeMetaFiles(
         staging,
-        { version: META_VERSION, profile, sha, startedAtMs: startedMs, builtAtMs },
+        { version: META_VERSION, profile, sha, runtimeShaders, startedAtMs: startedMs, builtAtMs },
         recordSources(paths.worktree),
         relocatedSources({ target: staging, worktree: paths.worktree }),
       );
@@ -651,7 +681,7 @@ export function installLaunchd({
     log(`warm-main: removed ${plistPath}`);
     return { plistPath, removed: true };
   }
-  const searchPath = [path.join(home, ".cargo", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":");
+  const searchPath = [...new Set([...cargoDirs({ ...env, HOME: env.HOME ?? home }), path.join(home, ".cargo", "bin"), ...SYSTEM_PATH])].join(":");
   const environment = { ARDIA_WARM_ROOT: paths.root, ARDIA_WARM_MAIN_APP: paths.app, ARDIA_WARM_WORKTREE: paths.worktree };
   const plist = launchdPlist({ ...launchdScript(script), interval, log: paths.log, profiles, app, path: searchPath, environment });
   if (dryRun) return { plistPath, plist, dryRun: true };

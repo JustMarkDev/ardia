@@ -12,6 +12,7 @@ import {
   SOURCES,
   UsageError,
   appStatus,
+  cargoDirs,
   installLaunchd,
   parseArgs,
   prepareWorktree,
@@ -19,9 +20,11 @@ import {
   cloneTree,
   moveTree,
   readMeta,
+  runtimeShadersNeeded,
   seedTarget,
   syncWarm,
   warmPaths,
+  withCargoPath,
 } from "./warm-main-lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -61,7 +64,14 @@ function envFor(base) {
     ARDIA_WARM_ROOT: path.join(base, "warm"),
     ARDIA_WARM_MAIN_APP: path.join(base, "warm-app", "main.app"),
     ARDIA_WARM_WORKTREE: path.join(base, "warm-worktree"),
+    GPUI_CHECKS_RUNTIME_SHADERS: "0",
   };
+}
+
+function fakeTool(dir, name, body) {
+  write(path.join(dir, name), `#!/bin/bash\n${body}\n`);
+  fs.chmodSync(path.join(dir, name), 0o755);
+  return dir;
 }
 
 const listing = (dir) =>
@@ -655,4 +665,106 @@ test("the LaunchAgent keeps the warm paths --install-launchd resolved, XML-escap
   assert.doesNotMatch(plist, /R&D <warm>/);
   const defaults = installLaunchd({ env: {}, home: base, agentsDir: path.join(base, "agents"), launchctl: () => ({ status: 0 }), dryRun: true, log: quiet }).plist;
   assert.ok(defaults.includes(`<key>ARDIA_WARM_ROOT</key><string>${path.join(base, "ardia", "target", "warm-main")}</string>`));
+});
+
+test("the LaunchAgent PATH keeps the installing shell's cargo and Homebrew's keg-only rustup", () => {
+  const base = fresh("launchd-cargo");
+  const home = path.join(base, "home");
+  fs.mkdirSync(home, { recursive: true });
+  const shellCargo = fakeTool(path.join(base, "shell-bin"), "cargo", "echo shell-cargo");
+  const brew = path.join(base, "brew");
+  const rustup = fakeTool(path.join(brew, "opt", "rustup", "bin"), "cargo", "echo rustup-cargo");
+  const env = { ...envFor(base), HOME: home, HOMEBREW_PREFIX: brew, PATH: `${shellCargo}:/usr/bin:/bin` };
+  delete env.CARGO_HOME;
+  const { plist } = installLaunchd({ env, home, agentsDir: path.join(base, "agents"), launchctl: () => ({ status: 0 }), dryRun: true, log: quiet });
+  const searchPath = plist.match(/<key>PATH<\/key><string>([^<]*)<\/string>/)[1].split(":");
+  for (const dir of [shellCargo, rustup, path.join(home, ".cargo", "bin"), "/opt/homebrew/bin", "/usr/bin", "/bin"]) assert.ok(searchPath.includes(dir), `${dir} is on the LaunchAgent PATH ${searchPath.join(":")}`);
+  assert.equal(searchPath[0], shellCargo, "the installing shell's cargo wins");
+  assert.equal(new Set(searchPath).size, searchPath.length, "no folder repeats");
+
+  const bare = { ...env, PATH: "/usr/bin:/bin" };
+  assert.deepEqual(cargoDirs(bare).slice(0, 1), [rustup]);
+  const repaired = withCargoPath(bare);
+  assert.equal(repaired.PATH, `${rustup}:/usr/bin:/bin`);
+  assert.equal(spawnSync("cargo", [], { env: repaired, encoding: "utf8" }).stdout.trim(), "rustup-cargo");
+  assert.equal(withCargoPath(env), env, "a PATH that already finds cargo is left alone");
+});
+
+test("runtime shaders follow scripts/lib/runtime-shaders.sh: a failing xcrun metal turns them on, GPUI_CHECKS_RUNTIME_SHADERS forces either way", { skip: !onMac && "the Metal probe only runs on macOS" }, () => {
+  const base = fresh("metal");
+  const noMetal = fakeTool(path.join(base, "clt-only"), "xcrun", 'echo \'xcrun: error: unable to find utility "metal"\' >&2; exit 72');
+  const withMetal = fakeTool(path.join(base, "xcode"), "xcrun", "exit 0");
+  const envWith = (bin, extra = {}) => {
+    const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, ...extra };
+    delete env.CI;
+    delete env.GPUI_CHECKS_RUNTIME_SHADERS;
+    return { ...env, ...extra };
+  };
+  assert.equal(runtimeShadersNeeded({ env: envWith(noMetal) }), true);
+  assert.equal(runtimeShadersNeeded({ env: envWith(withMetal) }), false);
+  assert.equal(runtimeShadersNeeded({ env: envWith(noMetal, { GPUI_CHECKS_RUNTIME_SHADERS: "0" }) }), false);
+  assert.equal(runtimeShadersNeeded({ env: envWith(withMetal, { GPUI_CHECKS_RUNTIME_SHADERS: "1" }) }), true);
+  assert.equal(runtimeShadersNeeded({ env: envWith(noMetal, { CI: "1" }) }), false, "CI always builds precompiled shaders");
+});
+
+test("on a Mac without the Metal compiler, sync builds every snapshot with runtime_shaders and records it", { skip: !onMac && "APFS clones need macOS" }, () => {
+  const base = fresh("sync-shaders");
+  const env = { ...envFor(base), ARDIA_WARM_SEED: "0" };
+  const { main } = makeCargoRepo(base);
+  const sha = git(main, "rev-parse", "origin/main");
+  const sync = (needed) => {
+    const commands = [];
+    const result = syncWarm({
+      repo: main,
+      profiles: ["test", "release", "kani"],
+      fetch: false,
+      env,
+      home: base,
+      available: () => true,
+      shadersNeeded: () => needed,
+      shaderFlagsFor: ({ cwd, env: buildEnv }) => {
+        assert.equal(cwd, env.ARDIA_WARM_WORKTREE);
+        assert.equal(buildEnv.GPUI_CHECKS_RUNTIME_SHADERS, "1");
+        return ["--features", "gpui/runtime_shaders"];
+      },
+      run: (command, options) => {
+        if (command[0] === "git") assert.equal(spawnSync(command[0], command.slice(1), { cwd: options.cwd, encoding: "utf8" }).status, 0);
+        else commands.push({ line: command.join(" "), shaders: options.env.GPUI_CHECKS_RUNTIME_SHADERS });
+      },
+      log: quiet,
+    });
+    return { result, commands };
+  };
+  const cltOnly = sync(true);
+  assert.deepEqual(cltOnly.result.built, ["test", "release", "kani"]);
+  const lines = cltOnly.commands.map((command) => command.line);
+  assert.ok(lines.some((line) => /cargo test --locked --workspace --features gpui\/runtime_shaders --no-run$/.test(line)), lines.join("\n"));
+  assert.ok(lines.some((line) => /cargo clippy --locked --workspace --features gpui\/runtime_shaders /.test(line)), lines.join("\n"));
+  assert.ok(lines.some((line) => /cargo kani --workspace --features gpui\/runtime_shaders --only-codegen$/.test(line)), lines.join("\n"));
+  assert.ok(lines.some((line) => /^scripts\/build-gpui-macos\.sh --release --runtime-shaders --out /.test(line)), lines.join("\n"));
+  assert.ok(cltOnly.commands.every((command) => command.shaders === "1"), "gpui-checks and build-gpui-macos see the same choice");
+  for (const profile of ["test", "release", "kani"]) assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, profile)).runtimeShaders, true);
+  assert.equal(sync(true).result.upToDate, true);
+
+  const xcode = sync(false);
+  assert.equal(xcode.result.upToDate, false, "a snapshot built with runtime shaders is rebuilt once the Mac gets the Metal compiler");
+  assert.ok(xcode.commands.every((command) => !/runtime.shaders/.test(command.line) && command.shaders === "0"), xcode.commands.map((command) => command.line).join("\n"));
+  for (const profile of ["test", "release", "kani"]) assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, profile)).sha, sha);
+  assert.equal(readMeta(path.join(env.ARDIA_WARM_ROOT, "test")).runtimeShaders, false);
+});
+
+test("scripts that put ~/.cargo/bin on PATH also look in Homebrew's keg-only rustup", () => {
+  const scripts = path.join(here, "..");
+  const known = new Set(["ci/rustup.sh", "linux/update-verify.sh", "phonon/build-phonon-android"]);
+  const offenders = [];
+  for (const name of fs.readdirSync(scripts, { recursive: true }).map(String)) {
+    const file = path.join(scripts, name);
+    if (/\.test\.mjs$/.test(name) || !fs.statSync(file).isFile()) continue;
+    const text = fs.readFileSync(file, "utf8");
+    for (const line of text.split("\n")) {
+      if (/PATH="?[^"\n]*\.cargo\/bin/.test(line) && !/opt\/rustup\/bin|command -v sccache/.test(line) && !known.has(name)) offenders.push(`${name}: ${line.trim()}`);
+    }
+  }
+  assert.deepEqual(offenders, [], "use scripts/lib/cargo-path.sh (ardia_cargo_on_path) or add /opt/homebrew/opt/rustup/bin and /usr/local/opt/rustup/bin");
+  for (const name of known) assert.ok(fs.existsSync(path.join(scripts, name)), `${name} is gone; drop it from the baseline`);
 });
