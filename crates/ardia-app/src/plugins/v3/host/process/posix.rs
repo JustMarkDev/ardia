@@ -2,16 +2,16 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
-use super::{Launch, dup_file, last_error};
-pub(super) use crate::platform::process_parent::configure_pipes;
+pub(crate) use crate::platform::process_parent::configure_pipes;
 use crate::platform::process_parent::die_with_parent;
-pub(super) use crate::spawn::spawn as spawn_pty;
+use crate::plugins::v3::host::process::os::{Launch, dup_file, last_error};
+pub(crate) use crate::spawn::spawn as spawn_pty;
 
-pub(super) fn command(launch: &Launch<'_>) -> std::io::Result<Command> {
+pub(crate) fn command(launch: &Launch<'_>) -> std::io::Result<Command> {
     Ok(Command::new(launch.program))
 }
 
-pub(super) fn open_pair() -> Result<(OwnedFd, OwnedFd), String> {
+pub(crate) fn open_pair() -> Result<(OwnedFd, OwnedFd), String> {
     let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
     let master = unsafe { libc::posix_openpt(flags) };
     if master < 0 {
@@ -35,7 +35,7 @@ pub(super) fn open_pair() -> Result<(OwnedFd, OwnedFd), String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn configure_pty(command: &mut Command, slave: &OwnedFd) -> Result<(), String> {
+pub(crate) fn configure_pty(command: &mut Command, slave: &OwnedFd) -> Result<(), String> {
     command
         .stdout(Stdio::from(dup_file(slave)?))
         .stderr(Stdio::from(dup_file(slave)?));

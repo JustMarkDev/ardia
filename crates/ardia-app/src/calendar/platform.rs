@@ -1,12 +1,17 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use ardia_platform::OsKind;
+
 use super::{CalendarHub, CalendarSource, FixtureSource};
 use crate::coordinator::AppCoordinator;
 use crate::live::now_ms;
 
 pub(super) const HAS_SYSTEM_SOURCE: bool = false;
-const TRACKS_APP_ACTIVITY: bool = cfg!(any(target_os = "linux", windows));
+const TRACKS_APP_ACTIVITY: bool = matches!(
+    crate::platform::DESKTOP_OS,
+    Some(OsKind::Linux | OsKind::Windows)
+);
 
 pub(super) fn system_source() -> Arc<dyn CalendarSource> {
     Arc::new(FixtureSource::new(PathBuf::new(), now_ms()))

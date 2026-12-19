@@ -12,17 +12,13 @@ use futures::channel::mpsc::UnboundedReceiver;
 
 use crate::AppCoordinator;
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
-mod platform;
-
 #[cfg(test)]
 mod conformance;
 #[cfg(test)]
 mod fake;
 
-type MenuAnswer = Box<dyn FnOnce(Option<String>) + Send>;
-type MenuBounds = Option<gpui::Bounds<gpui::Pixels>>;
+pub(crate) type MenuAnswer = Box<dyn FnOnce(Option<String>) + Send>;
+pub(crate) type MenuBounds = Option<gpui::Bounds<gpui::Pixels>>;
 
 pub trait PopupHostBridge: PopupPolicy {
     fn observe_menus(&self) {}
@@ -346,7 +342,7 @@ impl AppCoordinator {
 }
 
 #[cfg(any(windows, test))]
-fn slot_distance(frame: Rect, point: (i32, i32), scale: f64) -> Option<f64> {
+pub(crate) fn slot_distance(frame: Rect, point: (i32, i32), scale: f64) -> Option<f64> {
     crate::page_overlays::distance_from_bottom(
         (f64::from(point.0), f64::from(point.1)),
         (frame.x, frame.y, frame.width, frame.height),

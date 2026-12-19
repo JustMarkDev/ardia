@@ -1,7 +1,7 @@
 use ardia_platform::HostWindowHandle;
 use ardia_state::shortcuts::Modifiers;
 
-use super::{NativePopupHostBridge, PopupHostBridge};
+use crate::popup_host::{NativePopupHostBridge, PopupHostBridge};
 
 impl PopupHostBridge for NativePopupHostBridge {
     fn page_surface(&self, window: &gpui::Window) -> Option<HostWindowHandle> {

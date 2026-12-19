@@ -2,13 +2,9 @@ pub use ardia_sync::keys::*;
 use std::path::{Path, PathBuf};
 
 #[cfg(any(target_os = "linux", windows, test))]
-mod adopting;
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
-mod backend;
+pub(crate) mod adopting;
 
-pub use backend::*;
+pub use crate::platform::sync_keys::*;
 
 #[cfg(all(test, not(windows)))]
 mod windows;

@@ -2,10 +2,10 @@ use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
-use super::{Launch, last_error};
-pub(super) use crate::spawn::pty::spawn as spawn_pty;
+use crate::plugins::v3::host::process::os::{Launch, last_error};
+pub(crate) use crate::spawn::pty::spawn as spawn_pty;
 
-pub(super) fn open_pair() -> Result<(OwnedFd, OwnedFd), String> {
+pub(crate) fn open_pair() -> Result<(OwnedFd, OwnedFd), String> {
     let mut master: libc::c_int = -1;
     let mut slave: libc::c_int = -1;
     let opened = unsafe {
@@ -23,7 +23,7 @@ pub(super) fn open_pair() -> Result<(OwnedFd, OwnedFd), String> {
     Ok(unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) })
 }
 
-pub(super) fn command(launch: &Launch<'_>) -> std::io::Result<Command> {
+pub(crate) fn command(launch: &Launch<'_>) -> std::io::Result<Command> {
     if launch.pty.is_some() {
         return crate::spawn::pty::command(launch.program);
     }
@@ -37,8 +37,8 @@ pub(super) fn command(launch: &Launch<'_>) -> std::io::Result<Command> {
     Ok(Command::new(launch.program))
 }
 
-pub(super) fn configure_pty(_command: &mut Command, _slave: &OwnedFd) -> Result<(), String> {
+pub(crate) fn configure_pty(_command: &mut Command, _slave: &OwnedFd) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn configure_pipes(_command: &mut Command) {}
+pub(crate) fn configure_pipes(_command: &mut Command) {}

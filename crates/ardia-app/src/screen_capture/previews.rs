@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use image::ImageEncoder;
 
-use super::{Flatness, MAX_CACHED_THUMBS, PREVIEW_REFRESH, THUMB_TTL};
+use crate::screen_capture::{Flatness, MAX_CACHED_THUMBS, PREVIEW_REFRESH, THUMB_TTL};
 
 #[derive(Default)]
 pub(super) struct Cache {

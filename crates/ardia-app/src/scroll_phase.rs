@@ -1,9 +1,6 @@
 use gpui::ScrollPhase;
 
-#[cfg_attr(target_os = "macos", path = "scroll_phase/macos/mod.rs")]
-mod platform;
-
-pub use platform::*;
+pub use crate::platform::scroll_phase::*;
 
 pub const POST_END_COOLDOWN_SECS: f64 = 0.2;
 pub const MOMENTUM_COOLDOWN_SECS: f64 = 1.0;
@@ -324,7 +321,7 @@ impl ScrollPhaseGuard {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn dispatch_cancel_events<E>(
+pub(crate) fn dispatch_cancel_events<E>(
     responds_to_short_circuit: bool,
     build_cancel: impl FnOnce() -> Option<E>,
     build_teardown: impl FnOnce() -> Option<E>,

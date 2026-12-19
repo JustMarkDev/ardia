@@ -1,11 +1,11 @@
-use super::linux_login::{
-    linux_autostart_dir, linux_escape_exec, linux_is_flatpak, linux_login_executable,
-    linux_parse_exec_executable,
-};
 use super::windows_login::{
     windows_run_command, windows_run_value_matches, windows_startup_approved_disabled,
 };
 use super::*;
+use crate::platform::linux_login::{
+    linux_autostart_dir, linux_escape_exec, linux_is_flatpak, linux_login_executable,
+    linux_parse_exec_executable,
+};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 
@@ -183,7 +183,7 @@ fn linux_parse_exec_executable_round_trips_and_rejects_malformed_values() {
 #[cfg(unix)]
 #[test]
 fn linux_autostart_round_trips_atomically_and_honors_hidden_and_disable() {
-    use super::linux_login::{
+    use crate::platform::linux_login::{
         LINUX_AUTOSTART_FILE, linux_login_item_in, linux_set_open_at_login_in,
     };
     use std::path::Path;

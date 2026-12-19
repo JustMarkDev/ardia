@@ -1,5 +1,7 @@
-use super::adopting::{AdoptingKeyStore, SecureKeyStore};
-use super::{FileKeyStore, KeyStore, hex_decode, hex_encode, plain_account, uses_keychain};
+use crate::sync_engine::keys::adopting::{AdoptingKeyStore, SecureKeyStore};
+use crate::sync_engine::keys::{
+    FileKeyStore, KeyStore, hex_decode, hex_encode, plain_account, uses_keychain,
+};
 use std::path::Path;
 use zeroize::Zeroizing;
 

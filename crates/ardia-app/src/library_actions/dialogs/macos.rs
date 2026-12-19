@@ -74,7 +74,7 @@ impl AppCoordinator {
         reply
     }
 
-    pub(super) fn prompt_attached(
+    pub(crate) fn prompt_attached(
         &self,
         window: &mut gpui::Window,
         _: &mut gpui::App,
@@ -83,7 +83,7 @@ impl AppCoordinator {
         self.ask_with_parent(crate::host_window::backend::sheet_parent(window), question)
     }
 
-    pub(super) fn prompt_in_window(
+    pub(crate) fn prompt_in_window(
         &self,
         window: &WindowId,
         question: Confirmation,
@@ -97,7 +97,7 @@ impl AppCoordinator {
         });
     }
 
-    pub(super) fn prompt_in_window_seen(
+    pub(crate) fn prompt_in_window_seen(
         &self,
         window: &WindowId,
         question: Confirmation,

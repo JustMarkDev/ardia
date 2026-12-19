@@ -1,4 +1,4 @@
-use super::{
+use crate::notifications::{
     IconPosted, NotificationResponse, Notifier, PostDone, PostFailure, PostReport, Responder,
     RichNotification, Silent,
 };

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::{
+use crate::import_readers::dia_tabs::{
     BUNDLE_ID, Consent, DIDNT_OPEN, DiaApp, DiaError, DiaTabsResult, NOT_INSTALLED, ScriptWindow,
     read, script_error,
 };

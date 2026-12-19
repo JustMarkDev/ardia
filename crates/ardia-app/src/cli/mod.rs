@@ -344,7 +344,7 @@ pub fn parse(
     let data_dir = named.unwrap_or(installed);
     let kept_engine_dir = kept_engine_dir_for(
         EngineFolderChoice {
-            linux: platform::KEEP_LINUX_WEBUI_PROFILE,
+            linux: matches!(crate::platform::DESKTOP_OS, Some(OsKind::Linux)),
             scratch,
             data_dir_from_env,
             named_engine_dir: named_engine.as_deref(),

@@ -159,7 +159,7 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::toast_frames::copying_again_keeps_the_shown_toast_", 320),
     ("shutdown_exit::a_", 300),
     ("shutdown_exit::stalled_sync_", 300),
-    ("notifications::platform::freedesktop::tests::an_unanswered_", 300),
+    ("platform::backend::notifications::freedesktop::tests::an_unanswered_", 300),
     ("store::harness::scenarios::migrating_each_legacy_shape_keeps_the_safety_invariants_at_every_crash_point", 300),
     ("model_check::bookmarks::bookmarks", 280),
     ("stateright_adapters::model::bookmark_peers", 260),

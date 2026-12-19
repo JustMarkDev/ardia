@@ -1,7 +1,8 @@
 use ardia_ui::window::swipe_overlay::SwipeHaptic;
+use ardia_ui::window::swipe_tracker::ScrollInput;
 use gpui::ScrollPhase;
 
-use super::{ScrollInput, on_discrete_swipe, on_scroll_event};
+use crate::page_swipe::{on_discrete_swipe, on_scroll_event};
 
 pub fn haptic(pattern: SwipeHaptic) {
     use objc2::msg_send;
@@ -27,7 +28,7 @@ pub fn haptic(pattern: SwipeHaptic) {
         unsafe { msg_send![performer, performFeedbackPattern: kind, performanceTime: time] };
 }
 
-pub(super) fn system_swipe_enabled() -> bool {
+pub(crate) fn system_swipe_enabled() -> bool {
     use objc2::{class, msg_send};
     unsafe { msg_send![class!(NSEvent), isSwipeTrackingFromScrollEventsEnabled] }
 }
@@ -56,7 +57,7 @@ pub fn phase_of(raw: usize) -> ScrollPhase {
     }
 }
 
-pub(super) fn install_monitor() {
+pub(crate) fn install_monitor() {
     use block2::RcBlock;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;

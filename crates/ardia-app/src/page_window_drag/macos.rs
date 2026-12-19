@@ -409,7 +409,7 @@ impl Input {
             .snapshot()
             .settings
             .drag_window_from_any_site;
-        let code = super::hit_test_code(point.x, point.y, any_site);
+        let code = crate::page_window_drag::hit_test_code(point.x, point.y, any_site);
         let input = self.clone();
         let app = app.clone();
         let engine = coordinator.engine();
@@ -554,8 +554,8 @@ mod tests {
 
     #[test]
     fn the_page_check_accepts_any_blank_element_only_when_any_site_is_on() {
-        let on = super::super::hit_test_code(0.5, 0.01, true);
-        let off = super::super::hit_test_code(0.5, 0.01, false);
+        let on = crate::page_window_drag::hit_test_code(0.5, 0.01, true);
+        let off = crate::page_window_drag::hit_test_code(0.5, 0.01, false);
         assert!(on.ends_with("(0.50000000, 0.01000000, true)\n"));
         assert!(off.ends_with("(0.50000000, 0.01000000, false)\n"));
     }

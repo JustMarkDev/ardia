@@ -1,5 +1,5 @@
-use super::LoginItem;
-pub use super::browser::{
+use crate::system_probe::LoginItem;
+pub use crate::system_probe::browser::{
     SETTINGS_CAN_CHANGE_SYSTEM, app_version, is_default_browser, make_default_browser,
 };
 

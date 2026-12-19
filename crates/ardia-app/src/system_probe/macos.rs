@@ -1,4 +1,4 @@
-use super::LoginItem;
+use crate::system_probe::LoginItem;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{class, msg_send};
@@ -104,7 +104,7 @@ pub fn app_version() -> Option<String> {
 }
 
 pub fn login_item() -> LoginItem {
-    if super::is_login_item_isolated() {
+    if crate::system_probe::is_login_item_isolated() {
         return LoginItem::NotRegistered;
     }
     let Some(service) = main_app_service() else {
@@ -115,7 +115,7 @@ pub fn login_item() -> LoginItem {
 }
 
 pub fn set_open_at_login(on: bool) -> bool {
-    if super::is_login_item_isolated() {
+    if crate::system_probe::is_login_item_isolated() {
         log::info!("open-at-login: refused in a scratch data-dir instance");
         return false;
     }

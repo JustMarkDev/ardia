@@ -3,7 +3,11 @@ use std::sync::Arc;
 
 use ardia_ui::media::share::DisplaySource;
 
-use super::Notify;
+use crate::screen_capture::Notify;
+
+#[cfg(test)]
+#[path = "previews.rs"]
+mod previews;
 
 pub fn screen_recording_allowed() -> bool {
     false

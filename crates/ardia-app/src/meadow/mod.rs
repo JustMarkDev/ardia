@@ -2,10 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 #[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-pub mod mac;
-#[cfg(target_os = "macos")]
-pub use mac::{Shown, shown};
+pub use crate::platform::meadow::{self as mac, Shown, shown};
 
 pub const PAGE: &str = include_str!("../../assets/meadow/index.html");
 pub const HANDLER: &str = "meadow";

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-pub(super) fn bundle_version(app: &Path) -> Option<String> {
+pub(crate) fn bundle_version(app: &Path) -> Option<String> {
     use objc2::rc::{Retained, autoreleasepool};
     use objc2::{class, msg_send};
     use objc2_foundation::NSString;

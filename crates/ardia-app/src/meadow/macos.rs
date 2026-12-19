@@ -6,6 +6,8 @@ use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, ClassBuilder, Sel};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSString, NSURL};
 
+use crate::meadow;
+
 pub struct Shown(pub Meadow);
 
 unsafe impl Send for Shown {}
@@ -58,7 +60,7 @@ unsafe extern "C-unwind" fn received(
         let text = std::ffi::CStr::from_ptr(utf8)
             .to_string_lossy()
             .into_owned();
-        super::said(&text);
+        meadow::said(&text);
     }
 }
 
@@ -111,7 +113,7 @@ impl Meadow {
 impl Drop for Meadow {
     fn drop(&mut self) {
         unsafe {
-            let name = NSString::from_str(super::HANDLER);
+            let name = NSString::from_str(meadow::HANDLER);
             let _: () = msg_send![self.controller, removeScriptMessageHandlerForName: &*name];
             let _: () = msg_send![self.view, stopLoading];
             let _: () = msg_send![self.view, release];
@@ -222,7 +224,7 @@ fn cover_now(shell: *mut AnyObject) -> bool {
     };
     unsafe {
         let _: () = msg_send![shell, setStyleMask: 0usize];
-        let _: () = msg_send![shell, setLevel: super::COVER_LEVEL];
+        let _: () = msg_send![shell, setLevel: meadow::COVER_LEVEL];
         let _: () = msg_send![shell, setHasShadow: false];
         let _: () = msg_send![shell, setFrame: frame, display: true];
     }
@@ -244,7 +246,7 @@ pub fn create(page: &Path, night: bool, creeper: bool) -> Option<Meadow> {
             None => std::ptr::null_mut(),
         };
         if !handler.is_null() {
-            let name = NSString::from_str(super::HANDLER);
+            let name = NSString::from_str(meadow::HANDLER);
             let _: () = msg_send![controller, addScriptMessageHandler: handler, name: &*name];
         }
         let allocated: *mut AnyObject = msg_send![web_class, alloc];
@@ -260,7 +262,7 @@ pub fn create(page: &Path, night: bool, creeper: bool) -> Option<Meadow> {
         let _: () = msg_send![view, setAlphaValue: 0.0f64];
         let page_url = NSURL::fileURLWithPath(&NSString::from_str(&page.to_string_lossy()));
         let opening = NSURL::URLWithString_relativeToURL(
-            &NSString::from_str(super::fragment(night, creeper)),
+            &NSString::from_str(meadow::fragment(night, creeper)),
             Some(&page_url),
         )
         .unwrap_or(page_url.clone());

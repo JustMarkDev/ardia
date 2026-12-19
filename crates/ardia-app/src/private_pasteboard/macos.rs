@@ -5,6 +5,8 @@ use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::{msg_send, sel};
 use objc2_foundation::NSString;
 
+use crate::private_pasteboard::{PRIVATE_NAME, private_name, redirected};
+
 type NamedBoard = unsafe extern "C-unwind" fn(&AnyClass, Sel, *mut AnyObject) -> *mut AnyObject;
 
 static ORIGINAL_NAMED: OnceLock<usize> = OnceLock::new();
@@ -25,7 +27,7 @@ fn named_board(class: &AnyClass, name: &str) -> *mut AnyObject {
 }
 
 extern "C-unwind" fn general_board(class: &AnyClass, _: Sel) -> *mut AnyObject {
-    match super::private_name() {
+    match private_name() {
         Some(name) => named_board(class, name),
         None => std::ptr::null_mut(),
     }
@@ -42,7 +44,7 @@ extern "C-unwind" fn board_with_name(
         let text: *mut NSString = name.cast();
         Some(unsafe { &*text }.to_string())
     };
-    match asked.as_deref().and_then(super::redirected) {
+    match asked.as_deref().and_then(redirected) {
         Some(private) => named_board(class, private),
         None => {
             let Some(original) = ORIGINAL_NAMED.get() else {
@@ -56,8 +58,8 @@ extern "C-unwind" fn board_with_name(
 }
 
 pub fn isolate(name: String) -> bool {
-    if super::PRIVATE_NAME.set(name).is_err() {
-        return super::private_name().is_some();
+    if PRIVATE_NAME.set(name).is_err() {
+        return private_name().is_some();
     }
     let Some(class) = AnyClass::get(c"NSPasteboard") else {
         return false;
@@ -90,5 +92,5 @@ pub fn isolate(name: String) -> bool {
         return false;
     }
     let name: *mut NSString = unsafe { msg_send![board, name] };
-    !name.is_null() && Some(unsafe { &*name }.to_string().as_str()) == super::private_name()
+    !name.is_null() && Some(unsafe { &*name }.to_string().as_str()) == private_name()
 }

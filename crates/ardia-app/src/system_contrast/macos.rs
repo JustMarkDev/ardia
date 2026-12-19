@@ -2,7 +2,7 @@ use std::sync::Weak;
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
 
-pub(super) fn display_options() -> ardia_ui::look::DisplayOptions {
+pub(crate) fn display_options() -> ardia_ui::look::DisplayOptions {
     ardia_ui::look::DisplayOptions {
         increase_contrast: increase_contrast(),
         reduce_transparency: reduce_transparency(),
@@ -21,14 +21,14 @@ fn reduce_transparency() -> bool {
     unsafe { objc2::msg_send![&*workspace, accessibilityDisplayShouldReduceTransparency] }
 }
 
-pub(super) fn reduce_motion() -> bool {
+pub(crate) fn reduce_motion() -> bool {
     use objc2::msg_send;
     use objc2_app_kit::NSWorkspace;
     let workspace = NSWorkspace::sharedWorkspace();
     unsafe { msg_send![&*workspace, accessibilityDisplayShouldReduceMotion] }
 }
 
-pub(super) fn observe(weak: Weak<AppCoordinator>) {
+pub(crate) fn observe(weak: Weak<AppCoordinator>) {
     use crate::note_center::{Center, Queue, observe_forever};
     let changed = move || {
         if let Some(coordinator) = weak.upgrade() {

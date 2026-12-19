@@ -1,6 +1,7 @@
-use super::{AppCoordinator, MENU_TITLE, RightPress};
+use crate::content_blocker::menu_pick::{MENU_TITLE, RightPress};
+use crate::coordinator::AppCoordinator;
 
-pub(super) fn pointer_in_view(
+pub(crate) fn pointer_in_view(
     view: ardia_engine::NativeViewHandle,
     press: Option<RightPress>,
 ) -> Option<([f64; 2], [f64; 2], bool)> {

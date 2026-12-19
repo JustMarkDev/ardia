@@ -12,8 +12,10 @@ use objc2_app_kit::{NSEvent, NSEventType, NSView};
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
-use super::{ActiveScroll, PhaseAction, ScrollEventKind, ScrollPhaseGuard, classify_phases};
 use crate::page_swipe::phase_of;
+use crate::scroll_phase::{
+    ActiveScroll, PhaseAction, ScrollEventKind, ScrollPhaseGuard, classify_phases,
+};
 
 mod events;
 
@@ -137,7 +139,7 @@ fn deliver_cancel(tracked: Rc<TrackedView>, counts_on_success: &[&'static str]) 
     let responds: Bool = unsafe { msg_send![&*view, respondsToSelector: short_circuit] };
     let (window_number, screen_point, window_top_left, screen_height) =
         window_event_geometry(&window, tracked.location.get());
-    super::dispatch_cancel_events(
+    crate::scroll_phase::dispatch_cancel_events(
         responds.as_bool(),
         || build_cancel_scroll_cgevent(window_number, screen_point, window_top_left, screen_height),
         || {

@@ -1,5 +1,5 @@
-use super::adopting::SecureKeyStore;
-use super::{KeyStore, plain_account};
+use crate::sync_engine::keys::adopting::SecureKeyStore;
+use crate::sync_engine::keys::{KeyStore, plain_account};
 use parking_lot::Mutex;
 use std::path::Path;
 use zeroize::Zeroizing;
@@ -90,7 +90,7 @@ impl SecureKeyStore for SealedKeyStore {
 
 #[cfg(windows)]
 pub fn store_for(data_dir: &Path, scratch: bool) -> Box<dyn KeyStore> {
-    use super::{adopting::AdoptingKeyStore, uses_keychain};
+    use crate::sync_engine::keys::{adopting::AdoptingKeyStore, uses_keychain};
 
     Box::new(AdoptingKeyStore::new(
         Box::new(SealedKeyStore::new(

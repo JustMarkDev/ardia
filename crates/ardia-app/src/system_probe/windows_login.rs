@@ -36,7 +36,7 @@ fn strip_windows_verbatim(path: &str) -> &str {
 
 const WINDOWS_RUN_COMMAND_MAX_UTF16: usize = 260;
 
-pub(super) fn windows_run_command(exe: &str) -> Option<String> {
+pub(crate) fn windows_run_command(exe: &str) -> Option<String> {
     if exe.is_empty()
         || !is_windows_absolute_path(exe)
         || exe.ends_with('\\')
@@ -71,7 +71,7 @@ fn windows_parse_run_executable(stored: &str) -> Option<&str> {
     }
 }
 
-pub(super) fn windows_run_value_matches(stored: &str, exe: &str) -> bool {
+pub(crate) fn windows_run_value_matches(stored: &str, exe: &str) -> bool {
     if stored.encode_utf16().count() > WINDOWS_RUN_COMMAND_MAX_UTF16 {
         return false;
     }
@@ -84,6 +84,6 @@ pub(super) fn windows_run_value_matches(stored: &str, exe: &str) -> bool {
     strip_windows_verbatim(parsed).eq_ignore_ascii_case(strip_windows_verbatim(exe))
 }
 
-pub(super) fn windows_startup_approved_disabled(bytes: &[u8]) -> bool {
+pub(crate) fn windows_startup_approved_disabled(bytes: &[u8]) -> bool {
     bytes.first().is_some_and(|first| (first & 1) != 0)
 }

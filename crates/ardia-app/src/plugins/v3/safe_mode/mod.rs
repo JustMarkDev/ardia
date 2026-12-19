@@ -2,11 +2,7 @@ use std::path::Path;
 
 use super::crash_guard::{self, Verdict};
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(windows, path = "windows.rs")]
-mod platform;
-
-pub use platform::shift_held_now;
+pub use crate::platform::safe_mode::shift_held_now;
 
 pub const SAFE_MODE_ON: &str =
     "Safe Mode is on. Turn it off in Settings › Plugins or the Plugin Inspector first.";

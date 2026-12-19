@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use ardia_ui::media::share::DisplaySource;
+use ardia_ui::media::share::{DisplaySource, SourceKind};
 use block2::RcBlock;
 use objc2::AnyThread;
 use objc2::rc::Retained;
@@ -14,11 +14,14 @@ use objc2_screen_capture_kit::{
 };
 use parking_lot::Mutex;
 
-use super::previews::{Cache as PreviewCache, FlatPreviews, Refresh, rgba_png};
-use super::{
-    Flatness, MAX_CAPTURE_SOURCES, Notify, SCREEN_RECORDING_SETTINGS, SOURCES_REFRESH, SourceKind,
-    background, flatness, screen_title, source_number,
+#[path = "previews.rs"]
+mod previews;
+
+use crate::screen_capture::{
+    Flatness, MAX_CAPTURE_SOURCES, Notify, SCREEN_RECORDING_SETTINGS, SOURCES_REFRESH, background,
+    flatness, screen_title, source_number,
 };
+use previews::{Cache as PreviewCache, FlatPreviews, Refresh, rgba_png};
 
 unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;

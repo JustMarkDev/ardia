@@ -5,8 +5,7 @@ use serde_json::{Value, json};
 
 use crate::coordinator::AppCoordinator;
 
-#[cfg_attr(target_os = "macos", path = "menu_pick/macos.rs")]
-mod platform;
+use crate::platform::menu_pick as platform;
 
 pub use platform::watch_menu_picks;
 

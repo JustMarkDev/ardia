@@ -30,7 +30,7 @@ fn desktop_access(readings: DesktopReadings) -> DesktopAccess {
 
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
-pub(super) mod portal;
+pub(crate) mod portal;
 
 #[cfg(test)]
 mod tests {

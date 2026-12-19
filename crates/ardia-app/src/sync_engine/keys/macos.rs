@@ -1,4 +1,4 @@
-use super::{FileKeyStore, KEYCHAIN_SERVICE, KeyStore, uses_keychain};
+use crate::sync_engine::keys::{FileKeyStore, KEYCHAIN_SERVICE, KeyStore, uses_keychain};
 use std::path::Path;
 use zeroize::Zeroizing;
 

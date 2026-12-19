@@ -3,8 +3,6 @@ use crate::coordinator::AppCoordinator;
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
 pub mod mac;
-#[cfg(not(target_os = "macos"))]
-mod stub;
 
 impl AppCoordinator {
     pub(crate) fn strip_is_empty(

@@ -1,5 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "offscreen/macos.rs")]
-mod host;
+use crate::platform::offscreen as host;
 
 use std::time::{Duration, Instant};
 

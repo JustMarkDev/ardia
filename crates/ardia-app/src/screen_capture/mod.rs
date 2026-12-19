@@ -3,12 +3,7 @@ use std::time::Duration;
 
 use ardia_ui::media::share::SourceKind;
 
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-#[cfg(any(test, target_os = "macos"))]
-mod previews;
-
-pub use platform::{
+pub use crate::platform::screen_capture::{
     clear_thumbs, request_screen_recording, screen_recording_allowed, sources_with, thumbnails,
 };
 

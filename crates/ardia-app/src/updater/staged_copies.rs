@@ -1,5 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "staged_copies/macos.rs")]
-mod plist;
+use crate::platform::staged_copies as plist;
 
 use std::path::{Path, PathBuf};
 

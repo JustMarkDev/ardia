@@ -1,8 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "system_contrast/macos.rs")]
-mod platform;
-
-#[cfg(any(test, target_os = "linux"))]
-mod desktop;
+use crate::platform::system_contrast as platform;
 
 use std::sync::Arc;
 

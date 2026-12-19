@@ -1,6 +1,3 @@
-#[cfg_attr(target_os = "macos", path = "dialogs/macos.rs")]
-mod platform;
-
 use ardia_state::WindowId;
 use ardia_ui::{Confirmation, NativeMenuItem};
 use futures::channel::oneshot;

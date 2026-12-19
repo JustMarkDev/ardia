@@ -2,17 +2,17 @@ use super::{FileKeyStore, KeyStore};
 use std::path::Path;
 use zeroize::Zeroizing;
 
-pub(super) trait SecureKeyStore: KeyStore {
+pub(crate) trait SecureKeyStore: KeyStore {
     fn lookup(&self, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>;
 }
 
-pub(super) struct AdoptingKeyStore {
+pub(crate) struct AdoptingKeyStore {
     secure: Box<dyn SecureKeyStore>,
     legacy: FileKeyStore,
 }
 
 impl AdoptingKeyStore {
-    pub(super) fn new(secure: Box<dyn SecureKeyStore>, legacy_directory: &Path) -> Self {
+    pub(crate) fn new(secure: Box<dyn SecureKeyStore>, legacy_directory: &Path) -> Self {
         AdoptingKeyStore {
             secure,
             legacy: FileKeyStore::new(legacy_directory),

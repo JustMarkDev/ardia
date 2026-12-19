@@ -1,7 +1,7 @@
-use super::windows_login::{
+use crate::system_probe::windows_login::{
     windows_run_command, windows_run_value_matches, windows_startup_approved_disabled,
 };
-use super::{LoginItem, is_login_item_isolated};
+use crate::system_probe::{LoginItem, is_login_item_isolated};
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_BINARY, REG_OPTION_NON_VOLATILE,
@@ -9,7 +9,7 @@ use windows_sys::Win32::System::Registry::{
     RegQueryValueExW, RegSetValueExW,
 };
 
-pub use super::browser::{
+pub use crate::system_probe::browser::{
     SETTINGS_CAN_CHANGE_SYSTEM, app_version, is_default_browser, make_default_browser,
 };
 

@@ -3,10 +3,10 @@ use ardia_ui::NativeMenuItem;
 use ardia_ui::native_popover::PopoverEvent;
 use futures::channel::mpsc::UnboundedReceiver;
 
-use super::{MenuAnswer, MenuBounds, NativePopupHostBridge, PopupHostBridge};
 use crate::AppCoordinator;
 use crate::menu_tracking::{note_begin, note_end};
 use crate::page_overlays::distance_from_bottom;
+use crate::popup_host::{MenuAnswer, MenuBounds, NativePopupHostBridge, PopupHostBridge};
 
 impl PopupHostBridge for NativePopupHostBridge {
     fn popup_menu(&self, items: &[NativeMenuItem], bounds: MenuBounds, answer: MenuAnswer) {

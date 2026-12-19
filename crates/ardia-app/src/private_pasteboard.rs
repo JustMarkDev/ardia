@@ -2,7 +2,7 @@ use std::sync::OnceLock;
 
 pub const GENERAL_NAME: &str = "Apple CFPasteboard general";
 
-static PRIVATE_NAME: OnceLock<String> = OnceLock::new();
+pub(crate) static PRIVATE_NAME: OnceLock<String> = OnceLock::new();
 
 pub fn name_for_hidden_launch(background: bool, pid: u32) -> Option<String> {
     background.then(|| format!("dev.ardia.hidden.{pid}"))
@@ -16,10 +16,7 @@ pub fn redirected(name: &str) -> Option<&'static str> {
     (name == GENERAL_NAME).then(private_name).flatten()
 }
 
-#[cfg_attr(target_os = "macos", path = "private_pasteboard/macos.rs")]
-mod platform;
-
-pub use platform::isolate;
+pub use crate::platform::private_pasteboard::isolate;
 
 #[cfg(test)]
 mod tests {

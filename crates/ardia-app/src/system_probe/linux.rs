@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use super::linux_login::{
+use crate::platform::linux_login::{
     linux_autostart_dir, linux_is_flatpak, linux_login_executable, linux_login_item_in,
     linux_set_open_at_login_in,
 };
-use super::{LoginItem, is_login_item_isolated};
+use crate::system_probe::{LoginItem, is_login_item_isolated};
 
-pub use super::browser::{
+pub use crate::system_probe::browser::{
     SETTINGS_CAN_CHANGE_SYSTEM, app_version, is_default_browser, make_default_browser,
 };
 

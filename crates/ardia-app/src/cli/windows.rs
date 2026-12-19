@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-pub(super) const KEEP_LINUX_WEBUI_PROFILE: bool = false;
-
 pub fn main_bundle_id() -> Option<String> {
     None
 }

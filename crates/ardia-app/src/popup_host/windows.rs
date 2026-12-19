@@ -8,7 +8,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
-use super::{NativePopupHostBridge, PopupHostBridge};
+use crate::popup_host::{NativePopupHostBridge, PopupHostBridge};
 use crate::{AppCoordinator, page_inert, page_keys};
 
 impl PopupHostBridge for NativePopupHostBridge {
@@ -75,6 +75,6 @@ impl PopupHostBridge for NativePopupHostBridge {
         if unsafe { GetCursorPos(&mut point) == 0 || ScreenToClient(hwnd, &mut point) == 0 } {
             return None;
         }
-        super::slot_distance(frame, (point.x, point.y), scale)
+        crate::popup_host::slot_distance(frame, (point.x, point.y), scale)
     }
 }

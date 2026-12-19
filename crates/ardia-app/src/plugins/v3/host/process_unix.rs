@@ -1,6 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "process/macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "process/posix.rs")]
-mod platform;
+use crate::platform::plugin_process as platform;
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -201,7 +199,7 @@ fn cloexec(fd: libc::c_int) {
     }
 }
 
-fn last_error(doing: &str) -> String {
+pub(crate) fn last_error(doing: &str) -> String {
     format!("couldn't {doing} ({})", std::io::Error::last_os_error())
 }
 
@@ -234,7 +232,7 @@ fn open_pty(cols: u16, rows: u16) -> Result<(OwnedFd, OwnedFd), String> {
     Ok((master, slave))
 }
 
-fn dup_file(fd: &OwnedFd) -> Result<File, String> {
+pub(crate) fn dup_file(fd: &OwnedFd) -> Result<File, String> {
     fd.try_clone()
         .map(File::from)
         .map_err(|error| format!("couldn't share the pty ({error})"))

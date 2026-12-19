@@ -315,9 +315,7 @@ pub fn script_error(stderr: &str) -> DiaError {
 }
 
 #[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-pub use macos::{SystemDia, read_from_dia};
+pub use crate::platform::dia_tabs::{SystemDia, read_from_dia};
 
 #[cfg(test)]
 mod tests {

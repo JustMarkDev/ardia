@@ -6,12 +6,20 @@ pub(crate) mod child_counters;
 pub(crate) mod child_cpu;
 #[path = "../import_readers/chromium_secrets/linux.rs"]
 pub(crate) mod chromium_secrets;
+#[path = "../system_contrast/desktop.rs"]
+pub(crate) mod desktop_contrast;
 #[path = "../library_actions/unix/linux.rs"]
 pub(crate) mod file_rename;
 #[path = "../hosted_desktop/linux.rs"]
 pub(crate) mod hosted_desktop;
+#[path = "../system_probe/linux_login.rs"]
+pub(crate) mod linux_login;
+#[path = "../notifications/linux.rs"]
+pub(crate) mod notifications;
 #[path = "../plugins/secrets/linux.rs"]
 pub(crate) mod plugin_secrets;
+#[path = "../popup_host/platform.rs"]
+mod popup_host;
 #[path = "../premain/linux.rs"]
 pub(crate) mod premain;
 #[path = "../plugins/v3/inspector/proc_stats/linux.rs"]
@@ -20,3 +28,11 @@ pub(crate) mod proc_stats;
 pub(crate) mod process_parent;
 #[path = "../plugins/programs/os/layout.rs"]
 pub(crate) mod program_layout;
+#[path = "../plugins/v3/safe_mode/platform.rs"]
+pub(crate) mod safe_mode;
+#[path = "../sync_engine/keys/linux.rs"]
+pub(crate) mod sync_keys;
+#[path = "../system_probe/linux.rs"]
+pub(crate) mod system_probe;
+
+pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platform::OsKind::Linux);

@@ -1162,7 +1162,7 @@ class RunnerTest(unittest.TestCase):
         ]
         app = [
             "extension_package::tests::missing_manifest_and_bad_locales_answer_the_old_errors",
-            "notifications::platform::freedesktop::tests::an_unanswered_fresh_portal_post_is_withdrawn_using_its_reserved_id",
+            "platform::backend::notifications::freedesktop::tests::an_unanswered_fresh_portal_post_is_withdrawn_using_its_reserved_id",
             "shutdown_exit::a_write_that_finishes_but_fails_still_lets_the_quit_end_with_exit_0",
         ]
         standard = [

@@ -1,7 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod platform;
-
-pub(crate) use platform::{install, press_now};
+pub(crate) use crate::platform::page_window_drag::{install, press_now};
 
 const HIT_TEST: &str = include_str!("../../assets/page-header-drag.js");
 

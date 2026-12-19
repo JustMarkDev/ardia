@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn this_process_reads_a_sane_sample_on_its_platform() {
         let sample = sample(Some(1));
-        if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
+        if crate::platform::DESKTOP_OS.is_some() {
             let sample = sample.expect("a start time on this platform");
             let start = process_start_ms().expect("a Unix process start on this platform");
             let now = ardia_telemetry::ids::now_ms();
