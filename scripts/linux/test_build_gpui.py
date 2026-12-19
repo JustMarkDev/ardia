@@ -30,7 +30,7 @@ class ZigbuildTests(unittest.TestCase):
         executable(self.cache / 'zig-0.14.1/zig', 'echo 0.14.1')
         executable(self.root / 'uname', 'if [ "$1" = -s ]; then echo Linux; else echo "$MACHINE"; fi')
         executable(self.root / 'cargo', 'exit 1')
-        executable(self.root / 'rustup', 'exit 0')
+        executable(self.root / 'rustup', 'if [ "$1" = which ]; then echo "${0%/*}/$2"; fi')
         executable(self.root / 'python3', 'exit 0')
         executable(self.root / 'mv', 'if [ "$1" = -T ]; then shift; fi; exec /bin/mv "$@"')
         executable(self.root / 'curl', '''

@@ -61,6 +61,7 @@ fi
 exec /bin/cp "$@"`);
   }
   if (build) {
+    writeTool("rustup", `[[ "$1" == which ]] && echo "${binDir}/$2"`);
     writeTool("cargo", `cd "$CARGO_TARGET_DIR"
 for dir in gpui-ubol-webkit gpui-hsts-preload gpui-ubo/ubo; do
   until [[ -d "$dir" ]]; do

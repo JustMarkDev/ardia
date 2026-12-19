@@ -40,6 +40,7 @@ on:
       - "scripts/ci/tune-runner.sh"
       - "scripts/gpui-checks.sh"
       - "scripts/lib/runtime-shaders.sh"
+      - "scripts/lib/cargo-path.sh"
       - "scripts/lib/current-copy.sh"
       - "scripts/lib/releases.sh"
       - "scripts/lint-patterns.sh"

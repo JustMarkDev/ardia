@@ -3198,23 +3198,24 @@ function cargoPathConsumers() {
 
 function sparseCheckoutsOf(name, text) {
   const { jobs = {} } = YAML.parse(text, { merge: true, maxAliasCount: -1 }) ?? {};
-  return Object.entries(jobs).flatMap(([job, { steps = [] }]) => steps.flatMap((step, index) =>
+  return Object.entries(jobs).flatMap(([job, body]) => (body.steps ?? []).flatMap((step, index) =>
     step?.uses?.startsWith("actions/checkout@") && step.with?.["sparse-checkout"]
-      ? [{ where: `${name} ${job} step ${index}`, rules: step.with["sparse-checkout"], cone: step.with["sparse-checkout-cone-mode"] !== false }]
+      ? [{ where: `${name} ${job} step ${index}`, rules: step.with["sparse-checkout"], cone: step.with["sparse-checkout-cone-mode"] !== false, job: JSON.stringify(body) }]
       : []));
 }
 
 function sparseCheckoutsMissingCargoPath(workflows, dir) {
   const consumers = cargoPathConsumers();
-  return Object.entries(workflows).flatMap(([name, text]) => sparseCheckoutsOf(name, text).flatMap(({ where, rules, cone }, index) => {
+  const insideFolder = (consumer) => `${posix.dirname(consumer)}/sparse-probe/file`;
+  return Object.entries(workflows).flatMap(([name, text]) => sparseCheckoutsOf(name, text).flatMap(({ where, rules, cone, job }, index) => {
     const file = join(dir, `${name}-${index}`);
     writeFileSync(file, rules);
     const result = spawnSync("git", ["sparse-checkout", "check-rules", cone ? "--cone" : "--no-cone", "--rules-file", file], {
-      cwd: REPO, input: [...consumers, CARGO_PATH].join("\n") + "\n", encoding: "utf8",
+      cwd: REPO, input: [...consumers, ...consumers.map(insideFolder), CARGO_PATH].join("\n") + "\n", encoding: "utf8",
     });
     assert.equal(result.status, 0, result.stderr);
     const kept = new Set(result.stdout.trim().split("\n"));
-    const sourcing = consumers.filter((consumer) => kept.has(consumer));
+    const sourcing = consumers.filter((consumer) => kept.has(consumer) && (!cone || kept.has(insideFolder(consumer)) || job.includes(consumer)));
     return sourcing.length && !kept.has(CARGO_PATH) ? [`${where} checks out ${sourcing.join(", ")} without ${CARGO_PATH}`] : [];
   }));
 }
@@ -3276,12 +3277,14 @@ test("the cargo-path checkout and filter checks catch a helper left out of a con
     "plain.yml": job("          sparse-checkout: scripts/linux\n"),
     "nocone.yml": job("          sparse-checkout-cone-mode: false\n          sparse-checkout: |\n            /scripts/phonon/build-phonon-android\n"),
     "anchored.yml": `x: &steps\n  - uses: actions/checkout@v4\n    with:\n      sparse-checkout: packages/core-rs\njobs:\n  build:\n    steps: *steps\n`,
+    "runs.yml": job("          sparse-checkout: |\n            scripts/ci\n      - run: scripts/build-gpui-macos.sh --print-framework\n"),
   };
-  assert.deepEqual(sparseCheckoutsMissingCargoPath(missing, dir).map((line) => line.split(" ")[0]), ["cone.yml", "plain.yml", "nocone.yml", "anchored.yml"]);
+  assert.deepEqual(sparseCheckoutsMissingCargoPath(missing, dir).map((line) => line.split(" ")[0]), ["cone.yml", "plain.yml", "nocone.yml", "anchored.yml", "runs.yml"]);
   const fixed = {
     "cone.yml": job("          sparse-checkout: |\n            scripts/mobile\n            scripts/lib\n"),
     "nocone.yml": job("          sparse-checkout-cone-mode: false\n          sparse-checkout: |\n            /scripts/phonon/build-phonon-android\n            /scripts/lib/cargo-path.sh\n"),
     "unrelated.yml": job("          sparse-checkout: |\n            apps/site\n"),
+    "parent-files.yml": job("          sparse-checkout: |\n            scripts/ci\n      - run: scripts/ci/select-root-tests.mjs\n"),
   };
   assert.deepEqual(sparseCheckoutsMissingCargoPath(fixed, dir), []);
   const filters = (extra) => `on:\n  pull_request:\n    paths:\n      - "scripts/mobile/build-core.sh"\n${extra}jobs:\n  changes:\n    steps:\n      - uses: dorny/paths-filter@v3\n        with:\n          filters: |\n            ios:\n              - "scripts/mobile/build-core.sh"\n${extra ? '              - "scripts/lib/**"\n' : ""}`;
