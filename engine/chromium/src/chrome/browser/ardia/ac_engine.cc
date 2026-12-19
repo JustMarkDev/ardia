@@ -8,10 +8,12 @@
 #include <utility>
 
 #include "base/files/file_path.h"
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/task/thread_pool.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
@@ -64,9 +66,32 @@ void Reply::Send(base::DictValue result) {
   if (!reply_) {
     return;
   }
+  SendJSON(ToJSON(result));
+}
+
+void Reply::SendLarge(base::DictValue result) {
+  BuildAndSend(base::BindOnce([](base::DictValue value) { return value; },
+                              std::move(result)));
+}
+
+void Reply::BuildAndSend(base::OnceCallback<base::DictValue()> build) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::TaskPriority::USER_VISIBLE},
+      std::move(build).Then(base::BindOnce(&ToJSON)),
+      base::BindOnce(
+          [](Reply reply, std::string json) { reply.SendJSON(std::move(json)); },
+          std::move(*this)));
+}
+
+void Reply::SendJSON(std::string json) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (!reply_) {
+    return;
+  }
   ac_engine_reply_t reply = std::exchange(reply_, nullptr);
   void* context = std::exchange(context_, nullptr);
-  reply(context, ToJSON(result).c_str());
+  reply(context, json.c_str());
 }
 
 void Reply::SendSecretJSON(std::string& json) {

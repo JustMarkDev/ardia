@@ -417,7 +417,7 @@ AC_PROFILE_CALL(ac_downloads_list) {
        ardia::StateFor<ardia::DownloadsState>(call.profile()).All()) {
     downloads.Append(ardia::Describe(item));
   }
-  call.TakeReply().Send(
+  call.TakeReply().SendLarge(
       base::DictValue().Set("downloads", std::move(downloads)));
 }
 

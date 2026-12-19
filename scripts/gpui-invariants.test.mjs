@@ -4094,3 +4094,52 @@ test("desktop restart follows the shared target and has no private launchers", (
       : read(path)), /shared restart waiter/);
   }
 });
+
+test("large engine library replies build and serialize away from the UI thread", () => {
+  const engine = (name) => withoutComments(read(`engine/chromium/src/chrome/browser/ardia/ac_${name}.cc`));
+  const query = block(engine("history"), /AC_PROFILE_CALL\(ac_history_query\) \{([\s\S]*?)\n\}/, "history query");
+  assert.match(query, /BuildAndSend\(base::BindOnce\(&ardia::HistoryEntries,/);
+  assert.doesNotMatch(query, /\b(?:for|while)\s*\(|\.Send\(|WriteJson|ToJSON/);
+  const reply = engine("engine");
+  const worker = block(reply, /void Reply::BuildAndSend\([^{]*\{([\s\S]*?)\n\}/, "reply worker");
+  assert.match(worker, /ThreadPool::PostTaskAndReplyWithResult\([\s\S]*std::move\(build\)\.Then\(base::BindOnce\(&ToJSON\)\)[\s\S]*reply\.SendJSON\(/);
+  assert.match(reply, /void Reply::SendLarge\([^{]*\{\s*BuildAndSend\(/);
+  for (const name of ["bookmarks_tree", "bookmarks_apply", "downloads_list"]) {
+    const body = block(engine(name.split("_")[0]), new RegExp(`AC_PROFILE_CALL\\(ac_${name}\\) \\{([\\s\\S]*?)\\n\\}`), name);
+    assert.match(body, /\.SendLarge\(/);
+    assert.doesNotMatch(body, /\.Send\(/);
+  }
+});
+
+test("history changes coalesce before publication and queries decode on workers", () => {
+  const sync = withoutComments(read("crates/ardia-app/src/history_sync.rs"));
+  const changes = block(sync, /fn engine_history_changed\([^{]*\{([\s\S]*?)\n    \}/, "history events");
+  assert.doesNotMatch(changes, /dispatch_quietly|\.dispatch\(/);
+  assert.match(changes, /\.dispatch_batch\(/);
+  assert.match(sync, /history_worker\(app, move \|\| prepare\(base.as_deref\(\)\)\)/);
+  for (const path of rust(app)) {
+    const source = production(read(path));
+    assert.doesNotMatch(source, /\.history\(\)\s*\.query\(/, path);
+    if (!path.endsWith("/history_sync.rs")) assert.doesNotMatch(source, /history_sync::merged_history\(/, path);
+  }
+  const search = production(read("crates/ardia-app/src/control_ops/history.rs"));
+  assert.match(search, /history_worker\([^{]*\{\s*ardia_engine::services::parse_service_reply/);
+  const adapter = production(read("crates/ardia-sync/src/adapters/history.rs"));
+  assert.doesNotMatch(adapter, /data_engine::edit_state\(/);
+  assert.match(adapter, /\.update_state\(\|state\|[\s\S]*?merged_state\(/);
+  assert.match(adapter, /plan\.add\.chunks\(ENGINE_BATCH\)/);
+  assert.match(adapter, /plan\.remove\.chunks\(ENGINE_BATCH\)/);
+  assert.ok(Number(adapter.match(/const ENGINE_BATCH: usize = (\d+)/)?.[1]) <= 128);
+  const watcher = read("engine/chromium/src/chrome/browser/ardia/ac_history.cc");
+  assert.ok(Number(watcher.match(/constexpr size_t kBatchMax = (\d+)/)?.[1]) <= 256);
+  assert.match(watcher, /pending_rows_ \+ count > kBatchMax/);
+  assert.match(watcher, /batch\.size\(\) < kBatchMax/);
+  assert.match(watcher, /AddRows\(info\.deleted_rows\(\),/);
+  assert.match(watcher, /AddRows\(changed,/);
+});
+
+test("product strings reuse the resource bundle result for unchanged text", () => {
+  const source = read("engine/ardiacore/src/ardia/core/ac_strings.cc");
+  const lookup = block(source, /bool GetLocalizedString\([^{]*\{([\s\S]*?)\n  \}/, "localized strings");
+  assert.match(lookup, /RenameProduct\(\*value\);\s*return true;/);
+});

@@ -419,9 +419,9 @@ AC_PROFILE_CALL(ac_bookmarks_tree) {
             if (!bar || !other) {
               return reply.Error("bookmarks nested too deep");
             }
-            reply.Send(base::DictValue()
-                           .Set("bar", std::move(*bar))
-                           .Set("other", std::move(*other)));
+            reply.SendLarge(base::DictValue()
+                                .Set("bar", std::move(*bar))
+                                .Set("other", std::move(*other)));
           },
           call.profile()->GetWeakPtr(), call.TakeReply()));
 }
@@ -472,10 +472,10 @@ AC_PROFILE_CALL(ac_bookmarks_apply) {
                         static_cast<int>(invalid.size());
             }
             watcher.set_applying(false);
-            reply.Send(base::DictValue()
-                           .Set("applied", applied)
-                           .Set("skipped", skipped)
-                           .Set("invalid", std::move(invalid)));
+            reply.SendLarge(base::DictValue()
+                                .Set("applied", applied)
+                                .Set("skipped", skipped)
+                                .Set("invalid", std::move(invalid)));
           },
           call.profile()->GetWeakPtr(), std::move(ops), call.TakeReply()));
 }

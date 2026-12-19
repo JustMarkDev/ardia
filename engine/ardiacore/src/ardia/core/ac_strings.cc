@@ -2,7 +2,6 @@
 
 #include <optional>
 #include <string_view>
-#include <utility>
 
 #include "base/auto_reset.h"
 #include "base/command_line.h"
@@ -59,15 +58,9 @@ class Strings : public ui::ResourceBundle::Delegate {
     if (mangled || reading || !ui::ResourceBundle::HasSharedInstance()) {
       return false;
     }
-    std::u16string text;
-    {
-      base::AutoReset<bool> inner(&reading, true);
-      text = ui::ResourceBundle::GetSharedInstance().GetLocalizedString(message_id);
-    }
-    if (!RenameProduct(text)) {
-      return false;
-    }
-    *value = std::move(text);
+    base::AutoReset<bool> inner(&reading, true);
+    *value = ui::ResourceBundle::GetSharedInstance().GetLocalizedString(message_id);
+    RenameProduct(*value);
     return true;
   }
 };

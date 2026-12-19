@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use ardia_engine::{DownloadItem, EngineTabId, Services, TabInfo};
 use ardia_state::actions::Action;
-use ardia_state::downloads::Download;
+use ardia_state::downloads::{Download, DownloadList};
 use ardia_state::windows::{Popover, WindowKind};
 use ardia_state::{BrowserState, WindowId};
 use serde_json::Value;
@@ -285,6 +285,12 @@ impl AppCoordinator {
             if scratch {
                 keep_downloads_in(engine.as_ref(), &dir, data_dir.as_deref()).await;
             }
+            let Some(before) = me
+                .upgrade()
+                .map(|app| app.store().snapshot().downloads.clone())
+            else {
+                return;
+            };
             let answer = Services::new(engine.as_ref(), &dir)
                 .downloads()
                 .list()
@@ -294,7 +300,13 @@ impl AppCoordinator {
             };
             match answer {
                 Ok(answer) => {
+                    let after = me.store().snapshot().downloads.clone();
                     for item in listed_items(&answer).into_iter().rev() {
+                        if !std::sync::Arc::ptr_eq(&before, &after)
+                            && changed_during_list(&before, &after, &item.id)
+                        {
+                            continue;
+                        }
                         if first || relisted_still_applies(&me.store().snapshot().downloads, &item)
                         {
                             me.engine_download_listed(Some(dir.clone()), item);
@@ -318,10 +330,13 @@ impl AppCoordinator {
     }
 }
 
-fn relisted_still_applies(
-    downloads: &ardia_state::downloads::DownloadList,
-    item: &DownloadItem,
-) -> bool {
+fn changed_during_list(before: &DownloadList, after: &DownloadList, id: &str) -> bool {
+    before.get(id) != after.get(id)
+        || before.was_removed(id) != after.was_removed(id)
+        || before.has_ended(id) != after.has_ended(id)
+}
+
+fn relisted_still_applies(downloads: &DownloadList, item: &DownloadItem) -> bool {
     let listed_active = ardia_state::downloads::DownloadState::from_key(&item.state)
         == Some(ardia_state::downloads::DownloadState::Downloading);
     match downloads.get(&item.id) {
@@ -541,6 +556,18 @@ mod tests {
             scratch_download_folder(true, None, Some(home), "/Users/someone/Downloads"),
             None
         );
+    }
+
+    #[test]
+    fn a_delayed_download_snapshot_cannot_undo_new_progress_or_completion() {
+        let mut before = DownloadList::default();
+        before.upsert(row("one", "", json!({})));
+        let mut after = before.clone();
+        after.upsert(row("one", "", json!({"received":1})));
+        after.end("two".into());
+        assert!(changed_during_list(&before, &after, "one"));
+        assert!(changed_during_list(&before, &after, "two"));
+        assert!(!changed_during_list(&before, &after, "three"));
     }
 
     #[test]

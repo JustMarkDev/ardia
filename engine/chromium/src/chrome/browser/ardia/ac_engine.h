@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/supports_user_data.h"
@@ -82,12 +83,16 @@ class Reply {
   ~Reply();
 
   void Send(base::DictValue result);
+  void SendLarge(base::DictValue result);
+  void BuildAndSend(base::OnceCallback<base::DictValue()> build);
   void SendSecretJSON(std::string& json);
   void SendSecret(base::DictValue result);
   void Ok();
   void Error(std::string_view message);
 
  private:
+  void SendJSON(std::string json);
+
   ac_engine_reply_t reply_;
   void* context_;
 };

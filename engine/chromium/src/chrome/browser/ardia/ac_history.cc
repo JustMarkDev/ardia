@@ -4,12 +4,14 @@
 #include <cmath>
 #include <map>
 #include <memory>
-#include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/numerics/safe_conversions.h"
 #include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
@@ -73,8 +75,43 @@ base::DictValue Row(const history::URLRow& row) {
       .Set("n", row.visit_count());
 }
 
+base::DictValue HistoryEntries(size_t max_urls,
+                               size_t max_visits,
+                               history::QueryResults results) {
+  struct Entry {
+    const history::URLResult* row;
+    std::vector<double> visits;
+  };
+  std::vector<Entry> entries;
+  std::map<std::string_view, size_t> index;
+  for (const auto& result : results) {
+    const std::string_view url = result.url().spec();
+    auto it = index.find(url);
+    if (it == index.end()) {
+      if (entries.size() >= max_urls) {
+        continue;
+      }
+      it = index.emplace(url, entries.size()).first;
+      entries.push_back({&result, {}});
+    }
+    auto& visits = entries[it->second].visits;
+    if (visits.size() < max_visits) {
+      visits.push_back(ardia::Ms(result.visit_time()));
+    }
+  }
+  base::ListValue list;
+  for (auto& entry : entries) {
+    base::ListValue visits;
+    for (auto t = entry.visits.rbegin(); t != entry.visits.rend(); ++t) {
+      visits.Append(*t);
+    }
+    list.Append(ardia::Row(*entry.row).Set("v", std::move(visits)));
+  }
+  return base::DictValue().Set("entries", std::move(list));
+}
+
 constexpr base::TimeDelta kBatchDelay = base::Milliseconds(20);
-constexpr size_t kBatchMax = 2000;
+constexpr size_t kBatchMax = 256;
 
 class Watcher : public ProfileState, public history::HistoryServiceObserver {
  public:
@@ -98,27 +135,19 @@ class Watcher : public ProfileState, public history::HistoryServiceObserver {
 
   void OnURLsModified(history::HistoryService*,
                       const history::URLRows& changed) override {
-    base::ListValue rows;
-    for (const auto& row : changed) {
-      rows.Append(Row(row));
-    }
-    Add(base::DictValue().Set("kind", "modified").Set("rows", std::move(rows)));
+    AddRows(changed, ChangeKind::kModified);
   }
 
   void OnHistoryDeletions(history::HistoryService*,
                           const history::DeletionInfo& info) override {
-    base::ListValue urls;
-    const bool whole_urls = !info.time_range().IsValid() &&
-                            !info.IsAllHistory();
-    if (whole_urls) {
-      for (const auto& row : info.deleted_rows()) {
-        urls.Append(row.url().spec());
-      }
+    if (info.time_range().IsValid() || info.IsAllHistory()) {
+      Add(base::DictValue()
+              .Set("kind", "deleted")
+              .Set("all", true)
+              .Set("urls", base::ListValue()));
+      return;
     }
-    Add(base::DictValue()
-            .Set("kind", "deleted")
-            .Set("all", !whole_urls)
-            .Set("urls", std::move(urls)));
+    AddRows(info.deleted_rows(), ChangeKind::kDeleted);
   }
 
   void HistoryServiceBeingDeleted(history::HistoryService*) override {
@@ -132,9 +161,43 @@ class Watcher : public ProfileState, public history::HistoryServiceObserver {
     observation_.Reset();
   }
 
-  void Add(base::DictValue change) {
+  enum class ChangeKind { kModified, kDeleted };
+
+  void AddRows(const history::URLRows& rows, ChangeKind kind) {
+    auto row = rows.begin();
+    while (row != rows.end()) {
+      base::ListValue batch;
+      while (row != rows.end() && batch.size() < kBatchMax) {
+        if (kind == ChangeKind::kDeleted) {
+          batch.Append(row->url().spec());
+        } else {
+          batch.Append(Row(*row));
+        }
+        ++row;
+      }
+      const size_t count = batch.size();
+      if (kind == ChangeKind::kDeleted) {
+        Add(base::DictValue()
+                .Set("kind", "deleted")
+                .Set("all", false)
+                .Set("urls", std::move(batch)),
+            count);
+      } else {
+        Add(base::DictValue()
+                .Set("kind", "modified")
+                .Set("rows", std::move(batch)),
+            count);
+      }
+    }
+  }
+
+  void Add(base::DictValue change, size_t count = 1) {
+    if (pending_rows_ + count > kBatchMax) {
+      Flush();
+    }
+    pending_rows_ += count;
     pending_.Append(std::move(change));
-    if (pending_.size() >= kBatchMax) {
+    if (pending_rows_ >= kBatchMax) {
       Flush();
     } else if (!flush_.IsRunning()) {
       flush_.Start(FROM_HERE, kBatchDelay,
@@ -147,12 +210,14 @@ class Watcher : public ProfileState, public history::HistoryServiceObserver {
     if (pending_.empty()) {
       return;
     }
+    pending_rows_ = 0;
     Emit("history.changed", profile(),
          base::DictValue().Set("kind", "batch").Set("changes",
                                                     std::move(pending_)));
     pending_ = base::ListValue();
   }
 
+  size_t pending_rows_ = 0;
   base::ListValue pending_;
   base::OneShotTimer flush_;
   base::ScopedObservation<history::HistoryService,
@@ -239,9 +304,9 @@ AC_PROFILE_CALL(ac_history_query) {
   if (!service) {
     return call.TakeReply().Error("no history");
   }
-  const size_t max_urls = static_cast<size_t>(
+  const size_t max_urls = base::saturated_cast<size_t>(
       call.Double("maxUrls", ardia::kDefaultMaxUrls));
-  const size_t max_visits = static_cast<size_t>(
+  const size_t max_visits = base::saturated_cast<size_t>(
       call.Double("maxVisits", ardia::kDefaultMaxVisits));
   history::QueryOptions options;
   options.duplicate_policy = history::QueryOptions::KEEP_ALL_DUPLICATES;
@@ -251,36 +316,8 @@ AC_PROFILE_CALL(ac_history_query) {
       base::BindOnce(
           [](Reply reply, size_t max_urls, size_t max_visits,
              history::QueryResults results) {
-            struct Entry {
-              const history::URLResult* row;
-              std::vector<double> visits;
-            };
-            std::vector<Entry> entries;
-            std::map<GURL, size_t> index;
-            for (const auto& result : results) {
-              auto [it, added] = index.try_emplace(result.url(), entries.size());
-              if (added) {
-                if (entries.size() >= max_urls) {
-                  index.erase(it);
-                  continue;
-                }
-                entries.push_back({&result, {}});
-              }
-              auto& visits = entries[it->second].visits;
-              if (visits.size() < max_visits) {
-                visits.push_back(ardia::Ms(result.visit_time()));
-              }
-            }
-            base::ListValue list;
-            for (auto& entry : entries) {
-              base::ListValue visits;
-              for (auto t = entry.visits.rbegin(); t != entry.visits.rend();
-                   ++t) {
-                visits.Append(*t);
-              }
-              list.Append(ardia::Row(*entry.row).Set("v", std::move(visits)));
-            }
-            reply.Send(base::DictValue().Set("entries", std::move(list)));
+            reply.BuildAndSend(base::BindOnce(&ardia::HistoryEntries, max_urls,
+                                               max_visits, std::move(results)));
           },
           call.TakeReply(), max_urls, max_visits),
       &ardia::Tracker());
