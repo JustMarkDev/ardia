@@ -2363,8 +2363,9 @@ impl MacWindow {
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
         this.renderer.set_composited_targets(composited.targets);
+        let uses_chrome_surfaces = this.renderer.uses_chrome_surfaces();
         let present = || self.present_and_place(this, drawable, scene, native_view_layout);
-        let drew = if chrome_transaction {
+        let drew = if uses_chrome_surfaces {
             liquid_glass::with_disabled_actions(present)
         } else {
             present()
@@ -5918,14 +5919,6 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
         gesture_present::present_if_due(window_state, &frames);
         return;
     }
-    if let FrameSource::Metal(frames) = &lock.frame_source
-        && frames.is_attached()
-        && frames.has_follow_up()
-        && !lock.native_window().inLiveResize()
-    {
-        lock.commit_request.hand_off_to_next_frame();
-        return;
-    }
     if let Some(mut callback) = lock.request_frame_callback.take() {
         let pending = lock.drawable_acquisition.is_pending();
         let requested = lock.commit_request.take_for_layer(pending);
@@ -6088,8 +6081,18 @@ extern "C" fn commit_display_before_waiting(
     let action = {
         let mut lock = state.lock();
         let closed = lock.closed.load(Ordering::Acquire);
-        lock.commit_request
-            .before_waiting(closed, std::time::Instant::now())
+        let now = std::time::Instant::now();
+        if !closed
+            && !lock.pending_material_motion
+            && let FrameSource::Metal(frames) = &lock.frame_source
+            && frames.is_attached()
+            && frames.has_follow_up()
+            && !lock.native_window().inLiveResize()
+        {
+            let interval = lock.cached_refresh_interval();
+            lock.commit_request.yield_to_link(now, interval);
+        }
+        lock.commit_request.before_waiting(closed, now)
     };
     use commit_request::BeforeWaiting;
     match action {
@@ -6097,6 +6100,7 @@ extern "C" fn commit_display_before_waiting(
         BeforeWaiting::Commit => present_commit_frame(&state),
         BeforeWaiting::AfterCallback | BeforeWaiting::YieldFor(_) => {
             let lock = state.lock();
+            let deadline = lock.commit_request.link_deadline();
             let background = lock.background_executor.clone();
             let weak = Rc::downgrade(&state);
             lock.foreground_executor
@@ -6105,7 +6109,9 @@ extern "C" fn commit_display_before_waiting(
                         background.timer(remaining).await;
                     }
                     layout_writes::after_callbacks().await;
-                    if let Some(state) = weak.upgrade() {
+                    if let Some(state) = weak.upgrade()
+                        && state.lock().commit_request.link_deadline() == deadline
+                    {
                         schedule_commit_display(&state);
                     }
                 })

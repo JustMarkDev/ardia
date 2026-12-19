@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use ardia_state::windows::CommandBarPlacementState;
-use ardia_state::{BrowserState, TabId, Topics};
-use gpui::{App, AppContext as _, Context, Entity, Window};
+use ardia_state::{BrowserState, Topics};
+use gpui::{AppContext as _, Context, Entity, Window};
 
 use super::BrowserWindowView;
 use crate::report::sheet::ReportSheetView;
@@ -181,15 +181,6 @@ impl BrowserWindowView {
                 self.sidebar_state = None;
                 cx.notify();
             }
-        }
-    }
-
-    pub(super) fn reveal_page_at_once(&self, tab: &TabId, window: &Window, cx: &App) {
-        let Some(view) = self.natives.view_of(tab, self.gpui_window, cx) else {
-            return;
-        };
-        if window.reveal_native_view_immediately(&view) {
-            ardia_telemetry::counts::count("tab_switch_pages_revealed_at_once");
         }
     }
 

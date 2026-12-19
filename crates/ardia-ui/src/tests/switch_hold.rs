@@ -602,6 +602,11 @@ fn switching_to_a_cold_page_wakes_it_behind_the_outgoing_page_before_draw(cx: &m
 
     browser.host.set_page_frame(first.clone(), drawn(44));
     browser.activate_tab(cx, &first);
+    assert_eq!(painted(&browser, cx), [(first_view, 1.0)]);
+    assert!(
+        cx.revealed_native_views(browser.handle.into()).is_empty(),
+        "page switches must wait for the same frame as the selected sidebar row"
+    );
     assert_eq!(
         cx.take_woken_native_views(browser.handle.into()),
         Vec::new(),

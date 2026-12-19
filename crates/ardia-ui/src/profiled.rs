@@ -122,8 +122,7 @@ fn watch_window_with(
                 return;
             };
             let work = (event.started_at..event.submitted_at, event.work);
-            let measured = displayed.is_none() || drawable.is_some();
-            let refresh = if measured && window.is_visible() {
+            let refresh = if window.is_visible() {
                 frame_budget(window.refresh_interval(cx), event.minimum_interval)
             } else {
                 None

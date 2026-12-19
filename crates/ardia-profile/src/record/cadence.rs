@@ -299,6 +299,7 @@ struct Stream {
     early: Option<EarlyDisplay>,
     len: usize,
     metal: bool,
+    last_submission: Option<(Duration, Demand)>,
     last_at: Duration,
     last: Option<Demand>,
     debt_ns: i64,
@@ -480,12 +481,6 @@ impl FrameCadence {
             *stream = Stream::default();
             return;
         };
-        if stream.metal != drawable.is_some() {
-            *stream = Stream {
-                metal: drawable.is_some(),
-                ..Stream::default()
-            };
-        }
         let Some((at_ns, period)) =
             Self::frame_start(work.start).filter(|_| work.end >= work.start)
         else {
@@ -515,6 +510,25 @@ impl FrameCadence {
         {
             stream.last_slow_report = Some((demand, stamp));
         }
+        let submitted = Duration::from_nanos(stamp);
+        let previous = stream.last_submission.replace((submitted, demand));
+        if stream.metal != drawable.is_some() {
+            stream.len = 0;
+            stream.early = None;
+            stream.metal = false;
+            if let Some((at, frame)) = previous {
+                stream.last_at = at;
+                stream.last = Some(frame);
+                self.observe(&mut stream, submitted, Some(demand));
+            }
+            if drawable.is_some() {
+                stream.last_at = Duration::ZERO;
+                stream.last = None;
+                stream.metal = true;
+            } else {
+                return;
+            }
+        }
         if let Some(id) = drawable {
             stream.queue(id, demand);
             if let Some(early) = stream.early.take() {
@@ -527,7 +541,7 @@ impl FrameCadence {
                 self.observe(&mut stream, early.at, frame);
             }
         } else {
-            self.observe(&mut stream, Duration::from_nanos(stamp), Some(demand));
+            self.observe(&mut stream, submitted, Some(demand));
         }
     }
 
@@ -924,6 +938,35 @@ mod tests {
         show(42, 24);
         let row = fps_totals()[FrameSlot::Main as usize].total;
         assert_eq!((row.intervals, row.missed, row.dips), (1, 0, 0));
+    }
+
+    #[test]
+    fn profile_swipes_measure_handoffs_on_the_submission_clock() {
+        let _guard = crate::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        record::reset_for_tests();
+        let clock = record::freeze_clock(1_000_000);
+        let cadence = FrameCadence::new(FrameSlot::Main);
+        let budget = Duration::from_nanos(8_333_333);
+        let submit = |id, ticks| {
+            clock.advance(budget * ticks);
+            cadence.submit(
+                Some(budget),
+                Some(FrameActivity::ProfileSwipe),
+                Duration::ZERO,
+                id,
+            );
+        };
+        submit(Some(1), 1);
+        cadence.displayed(1, Duration::from_secs(60));
+        submit(None, 2);
+        submit(Some(2), 2);
+        cadence.displayed(2, Duration::from_secs(60) + budget * 4);
+        submit(Some(3), 1);
+        cadence.displayed(3, Duration::from_secs(60) + budget * 5);
+        let row = fps_totals()[FrameSlot::Main as usize].total;
+        assert_eq!((row.intervals, row.missed, row.displayed), (3, 2, 1));
     }
 
     #[test]

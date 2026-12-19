@@ -34,6 +34,7 @@ impl Pending for DeferredPresent {
 pub(super) struct DeferredPresents<P, L> {
     pending: VecDeque<(P, L)>,
     carried: Option<L>,
+    requested_replacement: bool,
     presented: u64,
     superseded: u64,
 }
@@ -43,6 +44,7 @@ impl<P, L> Default for DeferredPresents<P, L> {
         Self {
             pending: VecDeque::new(),
             carried: None,
+            requested_replacement: false,
             presented: 0,
             superseded: 0,
         }
@@ -93,7 +95,14 @@ impl<P: Pending, L: Supersedes> DeferredPresents<P, L> {
         });
     }
 
+    fn needs_replacement(&mut self) -> bool {
+        self.pending.is_empty()
+            && self.carried.is_some()
+            && !mem::replace(&mut self.requested_replacement, true)
+    }
+
     fn with_carried(&mut self, layout: L) -> L {
+        self.requested_replacement = false;
         match self.carried.take() {
             Some(older) => layout.over(older),
             None => layout,
@@ -135,24 +144,14 @@ impl<P: Pending, L: Supersedes> DeferredPresents<P, L> {
     }
 
     pub(super) fn supersede_all(&mut self, layout: L) -> L {
-        let mut older: Option<L> = self.carried.take();
-        for (present, pending_layout) in self.pending.drain(..) {
-            drop(present);
-            older = Some(match older {
-                Some(older) => pending_layout.over(older),
-                None => pending_layout,
-            });
-            self.superseded += 1;
-        }
-        match older {
-            Some(older) => layout.over(older),
-            None => layout,
-        }
+        self.invalidate_geometry();
+        self.with_carried(layout)
     }
 
     pub(super) fn clear(&mut self) {
         self.pending.clear();
         self.carried = None;
+        self.requested_replacement = false;
     }
 }
 
@@ -250,6 +249,14 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
     }
     let mut lock = window_state.lock();
     let Some((present, mut layout)) = lock.deferred_presents.take_ready() else {
+        if lock.deferred_presents.needs_replacement()
+            && !lock.closed.load(std::sync::atomic::Ordering::Acquire)
+            && !lock.keeps_drawables_parked()
+            && lock.commit_request.request()
+        {
+            drop(lock);
+            super::schedule_commit_display(window_state);
+        }
         return;
     };
     if let Some(crate::DeferredInput {
@@ -484,6 +491,23 @@ mod tests {
         assert!(!queue.holds_layouts());
         assert_eq!(presented.take(), vec![2]);
         assert_eq!((queue.presented(), queue.superseded()), (1, 1));
+    }
+
+    #[test]
+    fn a_failed_last_frame_requests_one_replacement_until_a_frame_presents() {
+        let (frames, _, _) = frames(3);
+        let mut queue = DeferredPresents::default();
+        for (index, frame) in frames.into_iter().enumerate() {
+            frame.stale.set(true);
+            queue.push(frame, Placements(vec![]));
+            assert!(!queue.needs_replacement());
+            assert!(queue.take_ready().is_none());
+            assert_eq!(queue.needs_replacement(), index != 1);
+            assert!(!queue.needs_replacement());
+            if index == 1 {
+                queue.supersede_all(Placements(vec![]));
+            }
+        }
     }
 
     #[test]

@@ -39,14 +39,15 @@ use objc2_foundation::{NSRange, NSString};
 use objc2_metal::MTLCopyAllDevices;
 use objc2_metal::{
     MTLBlendFactor, MTLBlendOperation, MTLBuffer, MTLClearColor, MTLCommandBuffer,
-    MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable,
-    MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLPixelFormat, MTLPrimitiveType,
-    MTLRenderCommandEncoder, MTLRenderPassColorAttachmentDescriptor, MTLRenderPassDescriptor,
-    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLStorageMode,
-    MTLStoreAction, MTLTexture, MTLTextureDescriptor, MTLTextureUsage, MTLViewport,
+    MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLCreateSystemDefaultDevice,
+    MTLDevice, MTLDrawable, MTLGPUFamily, MTLLibrary, MTLLoadAction, MTLPixelFormat,
+    MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassColorAttachmentDescriptor,
+    MTLRenderPassDescriptor, MTLRenderPipelineDescriptor, MTLRenderPipelineState,
+    MTLResourceOptions, MTLStorageMode, MTLStoreAction, MTLTexture, MTLTextureDescriptor,
+    MTLTextureUsage, MTLViewport,
 };
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
-use objc2_metal::{MTLBlitCommandEncoder, MTLCommandBufferStatus, MTLOrigin, MTLRegion, MTLSize};
+use objc2_metal::{MTLBlitCommandEncoder, MTLOrigin, MTLRegion, MTLSize};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 use parking_lot::{Condvar, Mutex};
 use smallvec::SmallVec;
@@ -419,9 +420,10 @@ fn choose_transaction_schedule_wait(
 #[derive(Clone, Copy, PartialEq)]
 enum HandoffState {
     Waiting,
-    Scheduled,
+    Ready,
     HandedOff,
-    ScheduledAfterHandOff,
+    ReadyAfterHandOff,
+    Failed,
 }
 
 struct TransactionHandoff {
@@ -439,22 +441,31 @@ impl Default for TransactionHandoff {
 }
 
 impl TransactionHandoff {
-    fn mark_scheduled(&self) -> bool {
+    fn mark_ready(&self, status: MTLCommandBufferStatus) -> bool {
         let mut state = self.state.lock();
-        if *state == HandoffState::HandedOff {
-            *state = HandoffState::ScheduledAfterHandOff;
+        if status == MTLCommandBufferStatus::Error {
+            *state = HandoffState::Failed;
+            self.changed.notify_all();
             return true;
         }
-        *state = HandoffState::Scheduled;
+        if *state == HandoffState::HandedOff {
+            *state = HandoffState::ReadyAfterHandOff;
+            return true;
+        }
+        *state = HandoffState::Ready;
         self.changed.notify_all();
         false
     }
 
-    fn is_scheduled_after_hand_off(&self) -> bool {
-        *self.state.lock() == HandoffState::ScheduledAfterHandOff
+    fn failed(&self) -> bool {
+        *self.state.lock() == HandoffState::Failed
     }
 
-    fn wait_for_schedule(&self, timeout: Duration) -> bool {
+    fn is_ready_after_hand_off(&self) -> bool {
+        *self.state.lock() == HandoffState::ReadyAfterHandOff
+    }
+
+    fn wait_for_ready(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         let mut state = self.state.lock();
         while *state == HandoffState::Waiting {
@@ -462,12 +473,10 @@ impl TransactionHandoff {
                 break;
             }
         }
-        if *state == HandoffState::Scheduled {
-            true
-        } else {
+        if *state == HandoffState::Waiting {
             *state = HandoffState::HandedOff;
-            false
         }
+        *state == HandoffState::Ready
     }
 }
 
@@ -847,6 +856,10 @@ impl Drop for ChromeSurface {
 struct ChromeSurfaces(Rc<std::cell::RefCell<SmallVec<[ChromeSurface; 2]>>>);
 
 impl ChromeSurfaces {
+    fn is_bound(&self) -> bool {
+        !self.0.borrow().is_empty()
+    }
+
     fn restore_queues(&self) {
         drop(self.0.take());
     }
@@ -879,7 +892,6 @@ impl ChromeSurfaces {
     fn present_frame(&self, frame: TransactionFrame) {
         let images = match frame {
             TransactionFrame::Queued(drawable, composited) => {
-                self.restore_queues();
                 drawable.present();
                 for drawable in composited {
                     drawable.present();
@@ -940,12 +952,13 @@ impl DeferredPresent {
 
     #[allow(missing_docs)]
     pub fn is_ready(&self) -> bool {
-        self.handoff.is_scheduled_after_hand_off()
+        self.handoff.is_ready_after_hand_off()
     }
 
     #[allow(missing_docs)]
     pub fn is_stale(&self) -> bool {
-        self.current_format_generation.load(Ordering::Acquire) != self.format_generation
+        self.handoff.failed()
+            || self.current_format_generation.load(Ordering::Acquire) != self.format_generation
     }
 
     #[allow(missing_docs)]
@@ -1557,7 +1570,7 @@ impl MetalRenderer {
     }
 
     fn transaction_enabled(&self) -> bool {
-        self.presents_with_transaction || self.chrome_transaction
+        self.presents_with_transaction || self.chrome_transaction || self.chrome_surfaces.is_bound()
     }
 
     fn sync_transaction_mode(&self) {
@@ -1816,7 +1829,6 @@ impl MetalRenderer {
             self.present_in_transaction(&command_buffer, frame, layer, layer_opaque, format);
         } else {
             set_layer_opacity(&layer, layer_opaque);
-            self.chrome_surfaces.restore_queues();
             command_buffer.presentDrawable(ProtocolObject::from_ref(&*drawable));
             for drawable in &composited {
                 command_buffer.presentDrawable(ProtocolObject::from_ref(&**drawable));
@@ -1840,7 +1852,8 @@ impl MetalRenderer {
 
     #[allow(missing_docs)]
     pub fn uses_chrome_surfaces(&self) -> bool {
-        self.chrome_transaction && self.deferred_present_ready.is_some()
+        (self.chrome_transaction || self.chrome_surfaces.is_bound())
+            && self.deferred_present_ready.is_some()
     }
 
     fn observe_display_time(&self, drawable: &ProtocolObject<dyn CAMetalDrawable>) {
@@ -1869,16 +1882,19 @@ impl MetalRenderer {
             }
             _ => None,
         };
-        let scheduled = {
+        let on_ready = {
             let handoff = handoff.clone();
             RcBlock::new(
-                move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-                    if !handoff.mark_scheduled() {
+                move |buffer: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                    let status = unsafe { buffer.as_ref() }.status();
+                    if !handoff.mark_ready(status) {
                         return;
                     }
                     if let Some(ready) = &ready {
                         ready();
-                    } else if let Some((drawable, composited)) = &presents_itself {
+                    } else if status != MTLCommandBufferStatus::Error
+                        && let Some((drawable, composited)) = &presents_itself
+                    {
                         CATransaction::begin();
                         drawable.present();
                         for drawable in composited {
@@ -1890,17 +1906,18 @@ impl MetalRenderer {
             )
         };
         unsafe {
-            command_buffer.addScheduledHandler(RcBlock::as_ptr(&scheduled));
+            if self.uses_chrome_surfaces() {
+                command_buffer.addCompletedHandler(RcBlock::as_ptr(&on_ready));
+            } else {
+                command_buffer.addScheduledHandler(RcBlock::as_ptr(&on_ready));
+            }
         }
         command_buffer.commit();
         let wait = transaction_schedule_wait(
             self.deferred_present_ready.is_some(),
             self.display_refresh_interval,
         );
-        if handoff.wait_for_schedule(wait) {
-            if self.chrome_transaction {
-                command_buffer.waitUntilScheduled();
-            }
+        if handoff.wait_for_ready(wait) {
             set_layer_opacity(&layer, layer_opaque);
             self.chrome_surfaces.present_frame(frame);
         } else {
@@ -6053,6 +6070,20 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_render_releases_the_handoff_without_publishing_its_image() {
+        for deferred in [false, true] {
+            let handoff = TransactionHandoff::default();
+            if deferred {
+                assert!(!handoff.wait_for_ready(Duration::ZERO));
+            }
+            assert!(handoff.mark_ready(MTLCommandBufferStatus::Error));
+            assert!(!handoff.wait_for_ready(Duration::ZERO));
+            assert!(!handoff.is_ready_after_hand_off());
+            assert!(handoff.failed());
+        }
+    }
+
+    #[test]
     fn consecutive_chrome_frames_share_the_last_available_drawable() -> Result<()> {
         for deep_color in [false, true] {
             let mut renderer =
@@ -6113,8 +6144,22 @@ mod tests {
         renderer.set_drawable_size(full, false);
         assert!(showing(), "unparking exposed the old queue");
         renderer.set_chrome_transaction(false);
-        assert!(finished(renderer.draw(&Scene::default()))?);
-        assert!(submitted.take().is_some());
+        let stall = renderer.stall_gpu_queue()?;
+        let steady = renderer.draw(&Scene::default());
+        let held = showing();
+        stall.release();
+        assert!(
+            held,
+            "the queue was restored before its replacement rendered"
+        );
+        assert!(finished(steady)?);
+        let present = renderer.take_deferred_present().context("steady frame")?;
+        assert!(present.is_ready());
+        assert!(showing());
+        assert!(present.observable_drawable().is_none());
+        present.present();
+        assert!(submitted.take().is_none());
+        assert!(renderer.uses_chrome_surfaces());
         assert!(!showing());
         Ok(())
     }

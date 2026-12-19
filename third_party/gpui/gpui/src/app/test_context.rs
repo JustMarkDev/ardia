@@ -733,6 +733,11 @@ impl TestAppContext {
     }
 
     #[allow(missing_docs)]
+    pub fn revealed_native_views(&self, window: AnyWindowHandle) -> Vec<crate::NativeViewId> {
+        self.test_window(window).revealed_native_views()
+    }
+
+    #[allow(missing_docs)]
     pub fn set_refuses_native_view_wakes(&self, window: AnyWindowHandle, refuses: bool) {
         self.test_window(window)
             .set_refuses_native_view_wakes(refuses);

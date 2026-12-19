@@ -1061,17 +1061,11 @@ impl BrowserWindowView {
             if before != shown_now {
                 ardia_telemetry::counts::count("window_pages_shown_this_turn");
                 window.redraw_this_turn();
-                let one_page_swap = before.len() == 1 && shown_now.len() == 1;
                 self.switch_hold = self.begin_switch_hold(before, &shown_now, window, cx);
                 self.schedule_switch_redraw(window, cx);
                 let woken = self.wake_switch_hold_page(window, cx);
                 match &self.switch_hold {
-                    None => {
-                        if one_page_swap {
-                            self.reveal_page_at_once(&shown_now[0], window, cx);
-                        }
-                        self.finish_active_tab_switch();
-                    }
+                    None => self.finish_active_tab_switch(),
                     Some(hold) if hold.outgoing.is_none() => {
                         ardia_telemetry::counts::count("tab_switch_pages_held_over_no_page");
                         self.release_tab_switch();
@@ -4564,11 +4558,7 @@ impl BrowserWindowView {
         woken
     }
 
-    fn settle_switch_hold(
-        &mut self,
-        window: &mut Window,
-        cx: &App,
-    ) -> Option<(Option<TabId>, TabId)> {
+    fn settle_switch_hold(&mut self, window: &mut Window) -> Option<(Option<TabId>, TabId)> {
         use crate::window::switch_hold::Settled;
         let hold = self.switch_hold.as_ref()?;
         if self.shown_page_ids().as_slice() != [hold.incoming.clone()] {
@@ -4598,7 +4588,6 @@ impl BrowserWindowView {
                 return Some(held);
             }
             Settled::Drawn => {
-                self.reveal_page_at_once(&hold.incoming, window, cx);
                 ardia_telemetry::counts::count("tab_switch_pages_held_until_drawn");
                 ardia_telemetry::perf::sample(
                     "tab_switch_page_first_frame",
@@ -4826,7 +4815,7 @@ impl BrowserWindowView {
         self.natives.release_retired(self.gpui_window, cx);
         self.forget_page_watches_without_a_view();
         self.drop_switch_hold_that_lost_its_outgoing(cx);
-        let held = self.settle_switch_hold(window, cx);
+        let held = self.settle_switch_hold(window);
         let mut out = HashMap::new();
         let background = self.look.page_background();
         let radius = layout.frame.radius;

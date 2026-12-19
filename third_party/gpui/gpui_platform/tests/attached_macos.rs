@@ -3525,24 +3525,40 @@ mod macos {
         assert_eq!(renderer["deferred_presents_presented"], handed_off);
         assert_eq!(renderer["layouts_held_for_present"], 0);
         assert_eq!(renderer["deferred_presents_superseded"], 0);
+        let stall = gpui_macos::stall_gpu_queue(&*window).expect("stall the first steady frame");
         draw(9., true);
-        gpui_macos::wait_for_last_frame(&*window).expect("rendered steady chrome");
-        assert_ne!(
-            layer_contents(layer),
+        let during_handoff = layer_contents(layer);
+        stall.release();
+        assert_eq!(
+            during_handoff,
             previous_surface.get(),
-            "steady draw did not restore the Metal queue"
+            "the window switched to an unready Metal queue"
+        );
+        let held = capture(mirror_layer_tree(root));
+        assert!([96, 600 - 96].iter().any(|&row| {
+            let [r, g, b, _] = held.at(245, row);
+            r > 0.8 && g < 0.2 && b < 0.2
+        }));
+        gpui_macos::wait_for_last_frame(&*window).expect("rendered steady chrome");
+        assert!(run_main_queue_until(
+            || window.debug_state()["renderer"]["deferred_presents_pending"] == 0
+        ));
+        assert_ne!(
+            bound_surface(layer),
+            previous_surface.get(),
+            "steady draw did not replace the visible surface"
         );
         assert_eq!(
             modes(),
-            (false, true),
-            "steady frames resume direct presentation"
+            (true, true),
+            "steady frames must not expose the pre-motion Metal queue"
         );
         assert!(
             run_main_queue_until(|| {
                 let [r, g, b, _] = capture(mirror_layer_tree(root)).at(400, 300);
                 r > 0.8 && g < 0.2 && b < 0.2
             }),
-            "the first steady frame did not reach the restored queue"
+            "the first steady frame did not reach the screen"
         );
         let mut scene = sliding_fade(15, scale);
         scene.traffic_lights = Some((point(px(30.), px(26.)), 1.));
@@ -3558,6 +3574,17 @@ mod macos {
             .expect("Metal overlay");
         let overlay_layer = unsafe { msg_send![overlay, layer] };
         assert_ne!(bound_surface(layer), bound_surface(overlay_layer));
+        for x in [9., 9., -32., -32., 9., 9.] {
+            let previous = bound_surface(layer);
+            draw(x, true);
+            gpui_macos::wait_for_last_frame(&*window).expect("rendered after group retirement");
+            assert!(run_main_queue_until(
+                || window.debug_state()["renderer"]["deferred_presents_pending"] == 0
+            ));
+            assert_ne!(bound_surface(layer), previous);
+            let [r, g, b, _] = capture(mirror_layer_tree(root)).at(400, 300);
+            assert!(r > 0.8 && g < 0.2 && b < 0.2, "lost steady pixels at {x}");
+        }
     }
 
     fn own_window_presents_material_changes_with_the_transaction() {

@@ -6,6 +6,7 @@ pub(super) struct CommitRequest {
     pending: bool,
     observing: bool,
     yield_until: Option<Instant>,
+    link_deadline: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,9 +79,23 @@ impl CommitRequest {
     }
 
     pub(super) fn yield_until(&mut self, until: Instant) {
-        if self.require_presentation {
+        if self.require_presentation && self.link_deadline.is_none() {
             self.yield_until = Some(until);
         }
+    }
+
+    pub(super) fn link_deadline(&self) -> Option<Instant> {
+        self.link_deadline
+    }
+
+    pub(super) fn yield_to_link(&mut self, now: Instant, interval: f64) {
+        let refresh = if (0.001..=0.1).contains(&interval) {
+            interval
+        } else {
+            1. / 60.
+        };
+        self.link_deadline
+            .get_or_insert_with(|| now + Duration::from_secs_f64(refresh * 2.));
     }
 
     pub(super) fn retry_after_acquisition(&mut self, pending: bool, failures: u32) {
@@ -98,6 +113,7 @@ impl CommitRequest {
         if std::mem::take(&mut self.pending) {
             self.observing = false;
             self.yield_until = None;
+            self.link_deadline = None;
         }
         requested
     }
@@ -106,12 +122,13 @@ impl CommitRequest {
         if closed || !self.pending {
             self.observing = false;
             self.yield_until = None;
+            self.link_deadline = None;
             return BeforeWaiting::Idle;
         }
         if super::layout_writes::in_layout_or_display_callback() {
             return BeforeWaiting::AfterCallback;
         }
-        match self.yield_until {
+        match self.link_deadline.or(self.yield_until) {
             Some(until) if until > now => BeforeWaiting::YieldFor(until - now),
             _ => {
                 self.yield_until = None;
@@ -226,6 +243,31 @@ mod tests {
         assert!(!commit.display());
         assert!(commit.take());
         assert_eq!(commit.before_waiting(false, now), BeforeWaiting::Idle);
+    }
+
+    #[test]
+    fn an_animation_can_take_a_commit_but_cannot_postpone_it_forever() {
+        let now = Instant::now();
+        let mut commit = CommitRequest::default();
+        for _ in 0..120 {
+            assert!(commit.request());
+            commit.yield_to_link(now, 0.008);
+            assert_eq!(
+                commit.before_waiting(false, now),
+                BeforeWaiting::YieldFor(Duration::from_millis(16))
+            );
+            assert!(commit.take());
+            assert!(commit.link_deadline().is_none());
+            assert_eq!(commit.before_waiting(false, now), BeforeWaiting::Idle);
+        }
+        assert!(commit.request());
+        commit.yield_to_link(now, 0.008);
+        let late = now + Duration::from_millis(16);
+        commit.yield_to_link(late, 0.008);
+        commit.yield_until(late + YIELD);
+        assert_eq!(commit.before_waiting(false, late), BeforeWaiting::Commit);
+        assert!(commit.take());
+        assert!(!commit.take());
     }
 
     #[test]
