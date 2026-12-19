@@ -274,6 +274,27 @@ export const SCENARIOS = Object.freeze({
       { label: "scrolled", atSec: 0.85 },
     ],
   },
+  "settings-strip-modes": {
+    name: "settings-strip-modes",
+    description: "Open Settings Tabs with top tabs and watch the Simple and Genius strip previews loop",
+    route: "ardia://settings/tabs",
+    fps: DEFAULT_FPS,
+    window: "settings",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "top" },
+      env: {},
+    },
+    actions: [
+      { type: "rpc", method: "open_url", params: { url: "ardia://settings/tabs" }, label: "open-settings-tabs" },
+      { type: "wait", ms: 4200, label: "watch-previews" },
+    ],
+    keyframes: [
+      { label: "opened", atSec: 0.4 },
+      { label: "genius-folding", atSec: 1.6 },
+      { label: "genius-playing", atSec: 3.2 },
+    ],
+  },
   "split-view": {
     name: "split-view",
     description: "Open two tabs, join them in a horizontal split view, and resize panes",

@@ -851,10 +851,8 @@ impl OnboardingWindowView {
         ] {
             moving |= m.running(now);
         }
-        let flow_t = motion.flow_started.map(|at| {
-            (now.duration_since(at).as_secs_f32() * 1000.0 / IMPORT_FLOW_PERIOD_MS).fract()
-        });
-        if moving || flow_t.is_some() {
+        let flow_started = motion.flow_started;
+        if moving {
             window.request_animation_frame();
         }
         let row_y = motion.row_y.value(now);
@@ -970,12 +968,14 @@ impl OnboardingWindowView {
                 .into_any_element()
         });
         let glyph_flow = transfer::path(
-            self.host.as_ref(),
-            &ink,
+            transfer::Flow {
+                host: Arc::clone(&self.host),
+                ink,
+                opacity: path_opacity * reveal,
+                started: flow_started,
+                fade: flow_fade,
+            },
             destination_y,
-            path_opacity * reveal,
-            flow_t,
-            flow_fade,
         );
         let ardia = div()
             .absolute()
@@ -1115,6 +1115,29 @@ impl OnboardingWindowView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn the_import_flow_runs_alone_and_holds_through_gestures(cx: &mut gpui::TestAppContext) {
+        let host: Arc<dyn crate::host::UiHost> = crate::mock::MockUiHost::fresh();
+        let started = std::cell::OnceCell::new();
+        crate::tests::ambient_frames::an_isolated_loop_moves_alone_and_holds_through_gestures(
+            cx,
+            "transfer.rs",
+            move |_, _| {
+                transfer::path(
+                    transfer::Flow {
+                        host: Arc::clone(&host),
+                        ink: Ink::of(&crate::tests::ambient_frames::look()),
+                        opacity: 1.0,
+                        started: Some(*started.get_or_init(motion_clock::now)),
+                        fade: 1.0,
+                    },
+                    0.0,
+                )
+                .into_any_element()
+            },
+        );
+    }
 
     #[test]
     fn import_icons_use_the_matching_browser_when_no_app_is_installed() {

@@ -11,7 +11,7 @@ use gpui::{
 pub const BUTTON_HEIGHT: f32 = 36.;
 pub type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Colors {
     pub primary: Hsla,
     pub primary_hover: Hsla,

@@ -1,15 +1,12 @@
 use crate::primitives::tokens::typography::TextRole;
 use ardia_theme::motion::{duration, ease::lerp};
 use ardia_theme::tokens::opacity;
-use std::cell::Cell;
 use std::time::Duration;
 
-use gpui::{
-    Animation, AnimationExt, AnyElement, Hsla, IntoElement, ParentElement, Styled, canvas, div,
-    prelude::*,
-};
+use gpui::{AnyElement, Hsla, IntoElement, ParentElement, Styled, div, prelude::*};
 
 use crate::look::Palette;
+use crate::primitives::ambient;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::space;
 use crate::scale::px;
@@ -48,11 +45,7 @@ const GENIUS_TABS: [Kind; 7] = [
     Kind::Awake,
 ];
 
-thread_local! {
-    static STILL: Cell<bool> = const { Cell::new(false) };
-}
-
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Colors {
     bar: Hsla,
     accent: Hsla,
@@ -70,11 +63,6 @@ pub fn phase(t: f32, (from, to): (f32, f32)) -> f32 {
     } else {
         (1.0 - (t - RESET_AT) / (1.0 - RESET_AT)).clamp(0.0, 1.0)
     }
-}
-
-pub fn simple_active(t: f32) -> usize {
-    let steps = SIMPLE_TABS - 2;
-    1 + ((t * steps as f32) as usize).min(steps - 1)
 }
 
 fn capsule(width: f32, color: Hsla) -> gpui::Div {
@@ -196,14 +184,44 @@ fn classic_strip(colors: Colors) -> gpui::Div {
     strip(colors, tabs, None, 0.0)
 }
 
-fn still_probe() -> AnyElement {
-    canvas(
-        |_, _, cx| STILL.with(|s| s.set(cx.reduce_motion())),
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_0()
+#[derive(Clone, Copy, PartialEq)]
+enum Loop {
+    Genius,
+    Simple,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Playing {
+    colors: Colors,
+    kind: Loop,
+}
+
+pub fn simple_active_at(elapsed: Duration) -> usize {
+    let switches = elapsed.as_nanos() / SWITCH.as_nanos().max(1);
+    1 + usize::try_from(switches % (SIMPLE_TABS as u128 - 2)).unwrap_or(0)
+}
+
+fn draw_playing(playing: &Playing, window: &mut gpui::Window, cx: &mut gpui::App) -> AnyElement {
+    let body = div().size_full().px(px(INSET)).pt(px(TOP));
+    match playing.kind {
+        Loop::Genius => {
+            let elapsed = ambient::looping("strip-mode-genius", None, window, cx);
+            body.child(genius_strip(
+                playing.colors,
+                ambient::phase(elapsed, GENIUS_LOOP),
+            ))
+        }
+        Loop::Simple => {
+            let elapsed = ambient::stepping("strip-mode-simple", SWITCH, window, cx);
+            body.child(simple_strip(playing.colors, simple_active_at(elapsed)))
+        }
+    }
     .into_any_element()
+}
+
+fn playing(id: &'static str, colors: Colors, kind: Loop) -> AnyElement {
+    let style = gpui::StyleRefinement::default().absolute().size_full();
+    ambient::isolated(id, style, Playing { colors, kind }, draw_playing).into_any_element()
 }
 
 pub fn preview(p: &Palette, mode: &str) -> AnyElement {
@@ -214,33 +232,22 @@ pub fn preview(p: &Palette, mode: &str) -> AnyElement {
         faint: look.bar.opacity(opacity::DIMMED),
         ink: p.text_secondary,
     };
-    let still = STILL.with(Cell::get);
-    let body = div().absolute().size_full().px(px(INSET)).pt(px(TOP));
     let animated: AnyElement = match mode {
-        "genius" if !still => body
-            .with_animation(
-                "strip-mode-genius",
-                Animation::new(GENIUS_LOOP).repeat(),
-                move |this, t| this.child(genius_strip(colors, t)),
-            )
+        "genius" => playing("strip-mode-genius", colors, Loop::Genius),
+        "simple" => playing("strip-mode-simple", colors, Loop::Simple),
+        _ => div()
+            .absolute()
+            .size_full()
+            .px(px(INSET))
+            .pt(px(TOP))
+            .child(classic_strip(colors))
             .into_any_element(),
-        "genius" => body.child(genius_strip(colors, 0.0)).into_any_element(),
-        "simple" if !still => body
-            .with_animation(
-                "strip-mode-simple",
-                Animation::new(SWITCH * (SIMPLE_TABS as u32 - 2)).repeat(),
-                move |this, t| this.child(simple_strip(colors, simple_active(t))),
-            )
-            .into_any_element(),
-        "simple" => body.child(simple_strip(colors, 1)).into_any_element(),
-        _ => body.child(classic_strip(colors)).into_any_element(),
     };
     MiniWindow::new(Layout::Plain, look.plain(), LARGE)
         .overlay(
             div()
                 .absolute()
                 .size_full()
-                .child(still_probe())
                 .child(animated)
                 .into_any_element(),
         )
@@ -263,8 +270,14 @@ mod tests {
     }
 
     #[test]
-    fn simple_switches_tabs_without_reaching_the_faded_last_one() {
-        assert_eq!(simple_active(0.0), 1);
-        assert_eq!(simple_active(0.99), SIMPLE_TABS - 2);
+    fn simple_switches_one_tab_at_a_time_without_reaching_the_faded_last_one() {
+        let steps = SIMPLE_TABS as u32 - 2;
+        assert_eq!(simple_active_at(Duration::ZERO), 1);
+        assert_eq!(simple_active_at(SWITCH - Duration::from_millis(1)), 1);
+        for k in 0..steps * 3 {
+            let shown = simple_active_at(SWITCH * k + SWITCH / 2);
+            assert_eq!(shown, 1 + (k % steps) as usize, "switch {k}");
+            assert!(shown < SIMPLE_TABS - 1);
+        }
     }
 }

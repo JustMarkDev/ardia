@@ -30,25 +30,50 @@ fn dot_opacity(x: f32, badges: &[Badge]) -> f32 {
     })
 }
 
-pub(super) fn path(
-    host: &dyn crate::host::UiHost,
-    ink: &Ink,
-    y: f32,
-    opacity: f32,
-    time: Option<f32>,
-    fade: f32,
-) -> gpui::Div {
-    let moving = time.map(|t| badges(t, fade));
-    let badges = moving.as_ref().map_or(&[][..], |items| items.as_slice());
-    let step = (FLOW_PATH - space::XS * 2. - FLOW_DOT) / (FLOW_DOTS - 1) as f32;
-    div()
+#[derive(Clone)]
+pub(super) struct Flow {
+    pub host: Arc<dyn crate::host::UiHost>,
+    pub ink: Ink,
+    pub opacity: f32,
+    pub started: Option<Instant>,
+    pub fade: f32,
+}
+
+impl PartialEq for Flow {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.host, &other.host)
+            && self.ink == other.ink
+            && self.opacity == other.opacity
+            && self.started == other.started
+            && self.fade == other.fade
+    }
+}
+
+pub(super) fn path(flow: Flow, y: f32) -> impl IntoElement {
+    let style = gpui::StyleRefinement::default()
         .absolute()
         .left(px(FLOW_ICON + space::L))
         .top(px(y + (FLOW_ICON - FLOW_GLYPH) / 2.))
         .w(px(FLOW_PATH))
-        .h(px(FLOW_GLYPH))
+        .h(px(FLOW_GLYPH));
+    crate::primitives::ambient::isolated("onboarding-import-flow", style, flow, draw_path)
+}
+
+fn draw_path(flow: &Flow, window: &mut gpui::Window, cx: &mut gpui::App) -> AnyElement {
+    let time = flow.started.map(|at| {
+        crate::primitives::ambient::phase(
+            crate::primitives::ambient::looping("onboarding-import-flow", Some(at), window, cx),
+            Duration::from_millis(IMPORT_FLOW_PERIOD_MS as u64),
+        )
+    });
+    let ink = &flow.ink;
+    let moving = time.map(|t| badges(t, flow.fade));
+    let badges = moving.as_ref().map_or(&[][..], |items| items.as_slice());
+    let step = (FLOW_PATH - space::XS * 2. - FLOW_DOT) / (FLOW_DOTS - 1) as f32;
+    div()
+        .size_full()
         .opacity_group()
-        .opacity(opacity)
+        .opacity(flow.opacity)
         .children((0..FLOW_DOTS).map(|index| {
             let x = space::XS + index as f32 * step;
             div()
@@ -71,7 +96,7 @@ pub(super) fn path(
                 .items_center()
                 .justify_center()
                 .child(symbol(
-                    host,
+                    flow.host.as_ref(),
                     badge.name,
                     FLOW_GLYPH_SYMBOL,
                     FLOW_GLYPH / 2.,
@@ -79,6 +104,7 @@ pub(super) fn path(
                     ink.flow_glyph,
                 ))
         }))
+        .into_any_element()
 }
 
 #[cfg(test)]

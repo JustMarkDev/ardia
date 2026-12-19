@@ -12,6 +12,12 @@ use gpui::{
     Window, canvas, div, prelude::*,
 };
 
+mod ring;
+mod sprung;
+
+pub use ring::pulse_ring;
+use sprung::Sprung;
+
 use crate::msg::{Emit, Msg};
 use crate::primitives::controls::PillButton;
 use crate::scale::px;
@@ -22,11 +28,8 @@ pub const CARD_WIDTH: f32 = 296.0;
 pub const GAP: f32 = 14.0;
 pub const MARGIN: f32 = space::L;
 pub const SCRIM_REACH: f32 = 6000.0;
-pub const RING_OUT: f32 = 3.0;
-pub const RING_WIDTH: f32 = 1.5;
 pub const TOUR_IN: Duration = duration::SLOW;
 pub const TOUR_OUT: Duration = duration::BASE;
-pub const PULSE_PERIOD_MS: f32 = 1100.0;
 pub const SMOOTH: Spring = Spring::SMOOTH;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -154,21 +157,33 @@ fn to_rect(bounds: Bounds<Pixels>) -> Rect {
 
 pub fn probe(window: WindowId, anchor: Anchor) -> AnyElement {
     canvas(
-        move |bounds, _, _| {
+        move |bounds, drawn, cx| {
             let rect = to_rect(bounds);
-            ANCHORS.with(|map| {
+            let moved = ANCHORS.with(|map| {
+                let key = (window.clone(), anchor);
+                let mut map = map.borrow_mut();
                 if rect.w > 0.0 && rect.h > 0.0 {
-                    map.borrow_mut().insert((window.clone(), anchor), rect);
+                    map.insert(key, rect) != Some(rect)
                 } else {
-                    map.borrow_mut().remove(&(window.clone(), anchor));
+                    map.remove(&key).is_some()
                 }
             });
+            if moved && active_for(&window, cx) {
+                redraw_tour(drawn);
+            }
         },
         |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
     .into_any_element()
+}
+
+fn redraw_tour(window: &Window) {
+    if let Some(Some(root)) = window.root::<crate::BrowserWindowView>() {
+        let root = root.entity_id();
+        window.on_next_frame(move |_, cx| cx.notify(root));
+    }
 }
 
 pub fn forget(window: &WindowId) {
@@ -309,39 +324,6 @@ pub fn place_card(
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Sprung {
-    from: f32,
-    to: f32,
-    start: Instant,
-}
-
-impl Sprung {
-    fn at(value: f32, now: Instant) -> Sprung {
-        Sprung {
-            from: value,
-            to: value,
-            start: now,
-        }
-    }
-
-    fn value(&self, now: Instant) -> f32 {
-        let t = now.saturating_duration_since(self.start).as_secs_f64();
-        let progress = SMOOTH.value(t, 0.0) as f32;
-        self.from + (self.to - self.from) * progress
-    }
-
-    fn aim(&mut self, to: f32, now: Instant) {
-        if (self.to - to).abs() > 0.01 {
-            *self = Sprung {
-                from: self.value(now),
-                to,
-                start: now,
-            };
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct TourState {
     pub window: Option<WindowId>,
@@ -460,7 +442,11 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
         state.shown_at = Some(now);
         state.pulse_start = now;
     }
-    window.request_animation_frame();
+    let mut settling = match (state.shown_at, state.leaving) {
+        (_, Some(_)) => true,
+        (Some(at), None) => now.saturating_duration_since(at) < TOUR_IN,
+        (None, None) => false,
+    };
     let presence = match (state.shown_at, state.leaving) {
         (_, Some(at)) => {
             let t = now.saturating_duration_since(at).as_secs_f32() / TOUR_OUT.as_secs_f32();
@@ -496,20 +482,13 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
     for (spring, to) in springs.iter_mut().zip(goal) {
         spring.aim(to, now);
     }
+    settling |= springs.iter().any(|s| s.moving(now));
     let v: Vec<f32> = springs.iter().map(|s| s.value(now)).collect();
     let (hx, hy, hw, hh, hr, cx_, cy_) = (v[0], v[1], v[2], v[3], v[4].max(0.0), v[5], v[6]);
-    let pulse_t = (now
-        .saturating_duration_since(state.pulse_start)
-        .as_secs_f32()
-        * 1000.0
-        / PULSE_PERIOD_MS)
-        .rem_euclid(2.0);
-    let sine = |t: f32| -(std::f32::consts::PI * t).cos() / 2.0 + 0.5;
-    let pulse = if pulse_t < 1.0 {
-        sine(pulse_t)
-    } else {
-        1.0 - sine(pulse_t - 1.0)
-    };
+    let pulse_start = state.pulse_start;
+    if settling {
+        window.request_animation_frame();
+    }
     let count = state.stops.len();
     let index = state.index;
     let last = index + 1 == count;
@@ -518,12 +497,13 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
     let ring = super::parts::highlight(0.7);
     let height_probe = {
         canvas(
-            |bounds, _, cx: &mut App| {
+            |bounds, window, cx: &mut App| {
                 let h = f32::from(bounds.size.height) / crate::scale::current();
                 if let Some(state) = cx.try_global::<TourState>()
                     && (state.card_height - h).abs() > 0.5
                 {
                     cx.global_mut::<TourState>().card_height = h;
+                    window.request_animation_frame();
                 }
             },
             |_, _, _, _| {},
@@ -615,16 +595,17 @@ pub fn overlay(c: &Chrome, emit: &Emit, window: &mut Window, cx: &mut App) -> Op
         .rounded(px(hr + SCRIM_REACH))
         .border_color(scrim);
     let ring_el = stop.anchor.map(|_| {
-        div()
-            .absolute()
-            .left(px(hx - RING_OUT))
-            .top(px(hy - RING_OUT))
-            .w(px(hw + RING_OUT * 2.0))
-            .h(px(hh + RING_OUT * 2.0))
-            .rounded(px(hr + RING_OUT))
-            .border(px(RING_WIDTH))
-            .border_color(ring)
-            .opacity(0.45 + 0.55 * pulse)
+        pulse_ring(
+            Rect {
+                x: hx,
+                y: hy,
+                w: hw,
+                h: hh,
+            },
+            hr,
+            ring,
+            pulse_start,
+        )
     });
     Some(
         div()

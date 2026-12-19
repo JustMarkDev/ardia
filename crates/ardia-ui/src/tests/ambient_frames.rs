@@ -50,7 +50,7 @@ fn marquee_asked() -> bool {
         .any(|site| site.file().ends_with("marquee.rs"))
 }
 
-fn step(browser: &Browser, cx: &mut TestAppContext, by: Duration) {
+pub(crate) fn step(browser: &Browser, cx: &mut TestAppContext, by: Duration) {
     crate::sidebar::motion_clock::advance(by);
     cx.executor().advance_clock(by);
     cx.update_window(browser.handle.into(), |_, window, cx| {
@@ -285,4 +285,259 @@ fn a_pane_redrawn_on_its_own_still_renders_the_browser_window(cx: &mut TestAppCo
             "the window reads state its panes change without notifying it, so only an isolated view is spliced around"
         );
     }
+}
+
+type Draw = Box<dyn Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyElement>;
+
+struct Host {
+    draw: Draw,
+    renders: std::rc::Rc<std::cell::Cell<u64>>,
+}
+
+impl gpui::Render for Host {
+    fn render(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        use gpui::{ParentElement as _, Styled as _};
+        self.renders.set(self.renders.get() + 1);
+        gpui::div()
+            .relative()
+            .size(gpui::px(480.))
+            .flex()
+            .child((self.draw)(window, cx))
+    }
+}
+
+pub(crate) struct Hosted(gpui::WindowHandle<Host>, std::rc::Rc<std::cell::Cell<u64>>);
+
+impl Hosted {
+    pub(crate) fn open(
+        cx: &mut TestAppContext,
+        draw: impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyElement + 'static,
+    ) -> Hosted {
+        let renders = std::rc::Rc::default();
+        let counted = std::rc::Rc::clone(&renders);
+        let handle = cx.add_window(|_, _| Host {
+            draw: Box::new(draw),
+            renders: counted,
+        });
+        cx.run_until_parked();
+        Hosted(handle, renders)
+    }
+
+    pub(crate) fn renders(&self) -> u64 {
+        self.1.get()
+    }
+
+    pub(crate) fn step(&self, cx: &mut TestAppContext, gesturing: bool) {
+        if gesturing {
+            cx.update_window(self.0.into(), |_, window, _| {
+                window.hold_interactive_motion();
+            })
+            .expect("the window is open");
+        }
+        crate::sidebar::motion_clock::advance(FRAME);
+        cx.executor().advance_clock(FRAME);
+        cx.update_window(self.0.into(), |_, window, cx| {
+            window.simulate_next_frame(cx);
+        })
+        .expect("the window is open");
+        cx.run_until_parked();
+    }
+
+    pub(crate) fn views_built(&self, cx: &mut TestAppContext) -> u64 {
+        cx.update_window(self.0.into(), |_, window, _| {
+            let built = window.layout_stats().views_built;
+            window.reset_layout_stats();
+            built
+        })
+        .expect("the window is open")
+    }
+}
+
+pub(crate) fn asked_from(path: &str) -> bool {
+    gpui::take_frame_request_sites()
+        .iter()
+        .any(|site| site.file().contains(path))
+}
+
+pub(crate) fn an_isolated_loop_moves_alone_and_holds_through_gestures(
+    cx: &mut TestAppContext,
+    file: &str,
+    draw: impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyElement + 'static,
+) {
+    let _clock = SteppedClock::start();
+    let hosted = Hosted::open(cx, draw);
+    for _ in 0..SETTLE_FRAMES {
+        hosted.step(cx, false);
+    }
+    gpui::take_frame_request_sites();
+    let drawn = hosted.renders();
+    let mut asked = 0;
+    for _ in 0..FRAMES {
+        hosted.step(cx, false);
+        asked += usize::from(asked_from(file));
+    }
+    assert!(
+        asked >= FRAMES - 1,
+        "{file} keeps moving: {asked} of {FRAMES} frames asked"
+    );
+    assert_eq!(
+        hosted.renders(),
+        drawn,
+        "{file} redraws only its own view, never the view around it"
+    );
+    let mut asked_while_held = 0;
+    for _ in 0..FRAMES {
+        hosted.step(cx, true);
+        asked_while_held += usize::from(asked_from(file));
+    }
+    assert!(
+        asked_while_held <= 1,
+        "a gesture stops {file} from asking for frames: {asked_while_held}"
+    );
+    let mut resumed = false;
+    for _ in 0..30 {
+        hosted.step(cx, false);
+        resumed |= asked_from(file);
+    }
+    assert!(resumed, "{file} moves again once the gesture ends");
+    assert_eq!(
+        hosted.renders(),
+        drawn,
+        "neither the gesture nor the resume redraws the view around {file}"
+    );
+}
+
+pub(crate) fn look() -> crate::look::Look {
+    let theme = ardia_theme::Theme::preset(
+        ardia_theme::ThemeFamily::Preset(ardia_theme::ProfileColor::Blue),
+        false,
+    );
+    crate::look::Look::gallery(theme, None)
+}
+
+fn palette() -> crate::look::Palette {
+    look().p
+}
+
+#[gpui::test]
+fn the_live_folder_spinner_turns_without_redrawing_the_sidebar(cx: &mut TestAppContext) {
+    an_isolated_loop_moves_alone_and_holds_through_gestures(cx, "glyphs.rs", |_, _| {
+        crate::sidebar::live_folders::glyphs::refresh_arrow_spinner(palette().text_secondary)
+    });
+}
+
+#[gpui::test]
+fn the_ci_pending_pulse_breathes_without_redrawing_its_card(cx: &mut TestAppContext) {
+    an_isolated_loop_moves_alone_and_holds_through_gestures(cx, "live/card.rs", |_, _| {
+        use gpui::IntoElement as _;
+        crate::live::card::ci_pulse(crate::live::card::PendingPart {
+            count: 2,
+            color: palette().text_secondary,
+            first: true,
+            last: true,
+        })
+        .into_any_element()
+    });
+}
+
+#[gpui::test]
+fn the_calendar_refresh_pulse_breathes_without_redrawing_its_card(cx: &mut TestAppContext) {
+    an_isolated_loop_moves_alone_and_holds_through_gestures(cx, "live/views.rs", |_, _| {
+        use gpui::IntoElement as _;
+        crate::live::views::calendar_refresh(crate::live::views::CalendarRefresh {
+            p: palette(),
+            emit: crate::msg::Emit::inert(),
+            loading: true,
+        })
+        .into_any_element()
+    });
+}
+
+#[gpui::test]
+fn a_settled_calendar_refresh_asks_for_no_frames(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let emit = crate::msg::Emit::inert();
+    let hosted = Hosted::open(cx, move |_, _| {
+        use gpui::IntoElement as _;
+        crate::live::views::calendar_refresh(crate::live::views::CalendarRefresh {
+            p: palette(),
+            emit: emit.clone(),
+            loading: false,
+        })
+        .into_any_element()
+    });
+    gpui::take_frame_request_sites();
+    for _ in 0..FRAMES {
+        hosted.step(cx, false);
+        assert!(!asked_from("live/views.rs"), "an idle refresh button rests");
+    }
+}
+
+#[gpui::test]
+fn the_genius_strip_preview_plays_without_redrawing_settings(cx: &mut TestAppContext) {
+    an_isolated_loop_moves_alone_and_holds_through_gestures(
+        cx,
+        "strip_mode_previews.rs",
+        |_, _| crate::settings::strip_mode_previews::preview(&palette(), "genius"),
+    );
+}
+
+#[gpui::test]
+fn the_simple_strip_preview_wakes_only_to_switch_tabs(cx: &mut TestAppContext) {
+    use crate::settings::strip_mode_previews::SWITCH;
+    let _clock = SteppedClock::start();
+    let hosted = Hosted::open(cx, |_, _| {
+        crate::settings::strip_mode_previews::preview(&palette(), "simple")
+    });
+    let drawn = hosted.renders();
+    gpui::take_frame_request_sites();
+    hosted.views_built(cx);
+    let per_switch = (SWITCH.as_micros() / FRAME.as_micros()) as usize;
+    let mut built = 0;
+    for _ in 0..per_switch * 3 {
+        hosted.step(cx, false);
+        assert!(
+            !asked_from("strip_mode_previews.rs"),
+            "the simple preview never asks for a frame of its own"
+        );
+        built += hosted.views_built(cx);
+    }
+    assert!(
+        (2..=4).contains(&built),
+        "the preview draws once per tab switch: {built} views over 3 switches"
+    );
+    assert_eq!(
+        hosted.renders(),
+        drawn,
+        "switching the preview's tab leaves Settings undrawn"
+    );
+}
+
+#[gpui::test]
+fn the_tour_ring_pulses_alone_and_holds_through_gestures(cx: &mut TestAppContext) {
+    let origin = std::cell::OnceCell::new();
+    an_isolated_loop_moves_alone_and_holds_through_gestures(
+        cx,
+        "onboarding/tour/ring.rs",
+        move |_, _| {
+            use gpui::IntoElement as _;
+            let hole = crate::onboarding::tour::Rect {
+                x: 40.,
+                y: 40.,
+                w: 120.,
+                h: 32.,
+            };
+            crate::onboarding::tour::pulse_ring(
+                hole,
+                8.,
+                palette().text_secondary,
+                *origin.get_or_init(crate::sidebar::motion_clock::now),
+            )
+            .into_any_element()
+        },
+    );
 }

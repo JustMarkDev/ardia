@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use ardia_state::settings::SettingsPatch;
 use ardia_state::{Action, NewTab, TabId};
-use gpui::{Bounds, Pixels, TestAppContext};
+use gpui::{AppContext as _, Bounds, Pixels, TestAppContext};
 
 use super::support::{Browser, FRAME, SteppedClock, apply_settings_and_redraw as settings};
 use crate::UiHost as _;
@@ -347,4 +347,43 @@ fn the_last_stop_offers_the_video_tour_only_when_the_build_has_one(cx: &mut Test
         ),
         "and opens the video tour"
     );
+}
+
+#[gpui::test]
+fn a_resting_tour_asks_the_window_for_no_frames_through_a_gesture(cx: &mut TestAppContext) {
+    let (_clock, browser) = open(cx);
+    take_tour(&browser, cx);
+    for _ in 0..30 {
+        super::ambient_frames::step(&browser, cx, FRAME);
+    }
+    gpui::take_frame_request_sites();
+    let panes = browser.update(cx, |view, _, cx| view.pane_render_counts(cx));
+    let mut asked_while_held = 0;
+    for _ in 0..12 {
+        cx.update_window(browser.handle.into(), |_, window, _| {
+            window.hold_interactive_motion();
+        })
+        .expect("the window is open");
+        super::ambient_frames::step(&browser, cx, FRAME);
+        asked_while_held += usize::from(super::ambient_frames::asked_from("onboarding/tour"));
+    }
+    assert!(
+        asked_while_held <= 1,
+        "a resting tour asks for no frames during a gesture: {asked_while_held} of 12"
+    );
+    assert_eq!(
+        browser.update(cx, |view, _, cx| view.pane_render_counts(cx)),
+        panes,
+        "the tour leaves the sidebar, card and strip panes cached"
+    );
+    let mut pulsing = false;
+    for _ in 0..30 {
+        super::ambient_frames::step(&browser, cx, FRAME);
+        pulsing |= super::ambient_frames::asked_from("onboarding/tour/ring.rs");
+    }
+    assert!(
+        pulsing,
+        "the spotlight ring keeps pulsing once the gesture ends"
+    );
+    end(&browser, cx);
 }

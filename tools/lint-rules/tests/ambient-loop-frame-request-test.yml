@@ -4,6 +4,10 @@ valid:
   - "fn fade(window: &mut Window, running: bool) { if running { window.request_animation_frame(); } }"
   - "fn spin() -> Animation { Animation::new(PERIOD).repeat().with_max_fps(AMBIENT_FPS) }"
   - "fn once() -> Animation { Animation::new(PERIOD) }"
+  - "fn spin() -> Animation { Animation::new(PERIOD).with_max_fps(AMBIENT_FPS).repeat() }"
+  - "fn spin() -> Animation { Animation::new(PERIOD).with_easing(ease::linear).repeat().with_max_fps(AMBIENT_FPS) }"
+  - "fn spin() -> Animation { Animation::new(PERIOD).repeat().with_easing(ease::linear).with_max_fps(AMBIENT_FPS) }"
+  - "fn tiles(n: usize) -> Vec<Animation> { [Animation::new(PERIOD)].repeat(n) }"
   - "fn row(at: usize, count: usize) -> usize { (at + 1) % count }"
   - "#[cfg(test)] mod tests { fn pump(window: &mut Window, wake: Wake) { match wake { Wake::Frame => window.request_animation_frame(), _ => {} } } }"
 invalid:
@@ -12,3 +16,6 @@ invalid:
   - "fn pulse(window: &mut Window, ms: u64) -> u64 { window.request_animation_frame(); ms % PERIOD_MS }"
   - "fn spin() -> Animation { Animation::new(PERIOD).repeat() }"
   - "fn spin() -> Animation { gpui::Animation::new(Duration::from_millis(SPINNER_PERIOD_MS)).repeat() }"
+  - "fn spin() -> Animation { Animation::new(PERIOD).with_easing(ease::linear).repeat() }"
+  - "fn spin() -> Animation { Animation::new(PERIOD).repeat_synced() }"
+  - "fn spin() -> Animation { Animation::new(PERIOD).repeat_synced().with_steps(4) }"

@@ -7,14 +7,15 @@ use ardia_state::live::{
 };
 use ardia_state::{Action, NewTab, WindowId};
 use gpui::{
-    Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, ParentElement,
-    SharedString, Styled, div, prelude::*, rgba,
+    AnyElement, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled, div,
+    prelude::*, rgba,
 };
 
 use crate::host::UiHost;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
+use crate::primitives::ambient;
 use crate::primitives::controls::{ButtonKind, PushButton, action_chip, inline_action};
 use crate::primitives::shapes::Avatar;
 use crate::primitives::tokens::radius;
@@ -323,19 +324,52 @@ fn ci_bar(checks: &[PullRequestCheck], colors: &LiveColors) -> AnyElement {
             this.child(part(0, success, colors.success))
         })
         .when(pending > 0, |this| {
-            this.child(part(1, pending, colors.pending).with_animation(
-                "ci-pulse",
-                Animation::new(Duration::from_millis(CI_PULSE_PERIOD_MS)).repeat(),
-                |bar, t| {
-                    let wave = if t < 0.5 { t * 2.0 } else { 2.0 - t * 2.0 };
-                    let eased = ardia_theme::motion::ease_in_out_cubic(f64::from(wave)) as f32;
-                    bar.opacity(1.0 - opacity::MUTED * eased)
-                },
-            ))
+            this.child(ci_pulse(PendingPart {
+                count: pending,
+                color: colors.pending,
+                first: first == 1,
+                last: last == 1,
+            }))
         })
         .when(failure > 0, |this| {
             this.child(part(2, failure, colors.failure))
         })
+        .into_any_element()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PendingPart {
+    pub count: usize,
+    pub color: Hsla,
+    pub first: bool,
+    pub last: bool,
+}
+
+pub fn ci_pulse(part: PendingPart) -> impl IntoElement {
+    let style = gpui::StyleRefinement::default()
+        .flex_basis(px(0.))
+        .flex_grow(part.count as f32)
+        .h_full();
+    ambient::isolated("ci-pulse", style, part, draw_ci_pulse)
+}
+
+pub fn ci_pulse_opacity(t: f32) -> f32 {
+    let wave = if t < 0.5 { t * 2.0 } else { 2.0 - t * 2.0 };
+    let eased = ardia_theme::motion::ease_in_out_cubic(f64::from(wave)) as f32;
+    1.0 - opacity::MUTED * eased
+}
+
+fn draw_ci_pulse(part: &PendingPart, window: &mut gpui::Window, cx: &mut gpui::App) -> AnyElement {
+    let t = ambient::phase(
+        ambient::looping("ci-pulse", None, window, cx),
+        Duration::from_millis(CI_PULSE_PERIOD_MS),
+    );
+    div()
+        .size_full()
+        .bg(part.color)
+        .when(part.first, |d| d.rounded_l(px(CI_BAR / 2.)))
+        .when(part.last, |d| d.rounded_r(px(CI_BAR / 2.)))
+        .opacity(ci_pulse_opacity(t))
         .into_any_element()
 }
 

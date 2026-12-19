@@ -484,6 +484,12 @@ type Sink = Rc<dyn Fn(Msg, &mut Window, &mut App)>;
 #[derive(Clone)]
 pub struct Emit(Sink);
 
+impl PartialEq for Emit {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl Emit {
     pub fn new<V: 'static>(
         view: WeakEntity<V>,

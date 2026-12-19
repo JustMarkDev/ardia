@@ -1,10 +1,13 @@
 use std::time::Duration;
 
-use gpui::{Animation, AnimationExt, AnyElement, Hsla, IntoElement, ParentElement, Styled, div};
+use gpui::{
+    AnyElement, App, Hsla, IntoElement, ParentElement, StyleRefinement, Styled, Window, div,
+};
 
 use super::rows::{Completion, PrBadge};
 use super::{LiveColors, SPINNER_PERIOD_MS};
 use crate::icon_picker::symbols::SymbolWeight;
+use crate::primitives::ambient;
 use crate::primitives::icons::{Icon, symbol_icon};
 use crate::scale::px;
 
@@ -83,7 +86,16 @@ pub fn refresh_spinner(g: Glyph, weight: SymbolWeight, color: Hsla) -> AnyElemen
 }
 
 pub fn refresh_arrow_spinner(color: Hsla) -> AnyElement {
+    let style = StyleRefinement::default().flex_none().size(px(SPINNER_BOX));
+    ambient::isolated("live-refresh-spin", style, color, draw_arrow_spinner).into_any_element()
+}
+
+fn draw_arrow_spinner(color: &Hsla, window: &mut Window, cx: &mut App) -> AnyElement {
     let (dx, dy) = REFRESH_ARROW_RING_OFFSET;
+    let turn = ambient::phase(
+        ambient::looping("live-refresh-spin", None, window, cx),
+        Duration::from_millis(SPINNER_PERIOD_MS),
+    );
     div()
         .flex_none()
         .size(px(SPINNER_BOX))
@@ -100,14 +112,10 @@ pub fn refresh_arrow_spinner(color: Hsla) -> AnyElement {
                 .items_center()
                 .justify_center()
                 .child(
-                    symbol_icon("arrow.clockwise", Icon::Reload, SPINNER_GLYPH, color)
+                    symbol_icon("arrow.clockwise", Icon::Reload, SPINNER_GLYPH, *color)
                         .weight(SymbolWeight::Semibold),
                 ),
         )
-        .with_animation(
-            "live-refresh-spin",
-            Animation::new(Duration::from_millis(SPINNER_PERIOD_MS)).repeat(),
-            |this, t| this.rotate(gpui::radians(t * std::f32::consts::TAU)),
-        )
+        .rotate(gpui::radians(turn * std::f32::consts::TAU))
         .into_any_element()
 }

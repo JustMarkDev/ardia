@@ -54,6 +54,7 @@ const EXPECTED_SCENARIOS = [
   "page-overlays",
   "update-button",
   "media-marquee",
+  "settings-strip-modes",
 ];
 
 test("bundleShortVersion reads the version a filmed app reports", () => {

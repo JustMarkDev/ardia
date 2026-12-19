@@ -16,6 +16,7 @@ use crate::host::UiHost;
 use crate::icon_picker::symbols::{SymbolWeight, symbol};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
+use crate::primitives::ambient;
 use crate::primitives::controls::{
     Badge, BadgeTone, ButtonKind, CloseButton, IconButton, PushButton, action_chip,
 };
@@ -213,6 +214,58 @@ fn join_chip(
     .into_any_element()
 }
 
+#[derive(Clone, PartialEq)]
+pub struct CalendarRefresh {
+    pub p: Palette,
+    pub emit: Emit,
+    pub loading: bool,
+}
+
+pub fn calendar_refresh(refresh: CalendarRefresh) -> impl IntoElement {
+    let style = gpui::StyleRefinement::default()
+        .flex_none()
+        .size(px(ardia_theme::tokens::icon_button::S.box_size))
+        .mr(px(-space::S))
+        .my(px(-space::XS));
+    ambient::isolated(
+        "calendar-refresh-spin",
+        style,
+        refresh,
+        draw_calendar_refresh,
+    )
+}
+
+pub fn calendar_refresh_opacity(t: f32) -> f32 {
+    1.0 - opacity::DIMMED * t
+}
+
+fn draw_calendar_refresh(
+    refresh: &CalendarRefresh,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> AnyElement {
+    let shown = if refresh.loading {
+        calendar_refresh_opacity(ambient::phase(
+            ambient::looping("calendar-refresh-spin", None, window, cx),
+            Duration::from_millis(ardia_theme::motion::CALENDAR_REFRESH_PERIOD_MS),
+        ))
+    } else {
+        1.0
+    };
+    let p = &refresh.p;
+    div()
+        .size_full()
+        .opacity(shown)
+        .child(
+            IconButton::new("calendar-refresh", Icon::Reload, p)
+                .size(ardia_theme::tokens::icon_button::S)
+                .weight(SymbolWeight::Semibold)
+                .tooltip("Refresh", p)
+                .on_click(refresh.emit.click(Msg::Calendar(CalendarCommand::Refresh))),
+        )
+        .into_any_element()
+}
+
 pub fn calendar_preview(
     host: &dyn UiHost,
     p: &Palette,
@@ -243,27 +296,11 @@ pub fn calendar_preview(
         )
         .child(div().flex_1())
         .when(connected, |d| {
-            let refresh = div().mr(px(-space::S)).my(px(-space::XS)).child(
-                IconButton::new("calendar-refresh", Icon::Reload, p)
-                    .size(ardia_theme::tokens::icon_button::S)
-                    .weight(SymbolWeight::Semibold)
-                    .tooltip("Refresh", p)
-                    .on_click(emit.click(Msg::Calendar(CalendarCommand::Refresh))),
-            );
-            d.child(if view.loading {
-                refresh
-                    .with_animation(
-                        "calendar-refresh-spin",
-                        Animation::new(Duration::from_millis(
-                            ardia_theme::motion::CALENDAR_REFRESH_PERIOD_MS,
-                        ))
-                        .repeat(),
-                        |d, t| d.opacity(1.0 - opacity::DIMMED * t),
-                    )
-                    .into_any_element()
-            } else {
-                refresh.into_any_element()
-            })
+            d.child(calendar_refresh(CalendarRefresh {
+                p: *p,
+                emit: emit.clone(),
+                loading: view.loading,
+            }))
         });
     let note = |text: String| {
         TextRole::Supporting

@@ -1,8 +1,8 @@
 id: ambient-loop-frame-request
 language: rust
 severity: error
-message: "an ambient loop asks for every frame itself: request it through crate::primitives::ambient::frame, or cap a repeating Animation with with_max_fps"
-note: "A loop that never ends on its own (a scrolling title, a pulse, a load comet, a repeating Animation) asks for a frame from the view drawing it on every vsync. Inside the sidebar pane or the browser window that re-renders the whole view at 120 Hz and fights profile swipes (#11936: the media marquee cost 9.4 ms a frame beside 100+ tabs). Draw it in its own view with crate::primitives::ambient::isolated, ask for frames with crate::primitives::ambient::frame, which waits out gestures, or throttle the Animation with with_max_fps."
+message: "an ambient loop asks for every frame itself: request it through crate::primitives::ambient::frame, or cap a repeating Animation (repeat or repeat_synced) with with_max_fps"
+note: "A loop that never ends on its own (a scrolling title, a pulse, a load comet, a repeating Animation) asks for a frame from the view drawing it on every vsync. Inside the sidebar pane or the browser window that re-renders the whole view at 120 Hz and fights profile swipes (#11936: the media marquee cost 9.4 ms a frame beside 100+ tabs). Draw it in its own view with crate::primitives::ambient::isolated and drive it from crate::primitives::ambient::looping (or ambient::stepping for a loop that only changes at fixed steps), which asks for frames through ambient::frame and holds the loop still through gestures, or throttle the Animation with with_max_fps."
 files:
   - crates/ardia-ui/src/**/*.rs
 ignores:
@@ -36,18 +36,24 @@ rule:
                             field: operator
                             regex: '^%$'
         - all:
-            - pattern: $A.repeat()
+            - any:
+                - pattern: $A.repeat()
+                - pattern: $A.repeat_synced()
             - has:
                 field: function
                 has:
                   field: value
-                  kind: call_expression
+                  regex: '(^|[^A-Za-z0-9_])Animation::new\s*\('
+            - not:
+                has:
+                  field: function
                   has:
-                    field: function
-                    regex: '(^|::)Animation::new$'
+                    field: value
+                    regex: '\.with_max_fps\s*\('
             - not:
                 inside:
                   kind: field_expression
+                  stopBy: end
                   has:
                     field: field
                     regex: '^with_max_fps$'
