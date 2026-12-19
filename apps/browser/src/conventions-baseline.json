@@ -39,8 +39,7 @@
   },
   "bash-rc": {},
   "mkdir-lock": {
-    "scripts/agent/locked": 1,
-    "scripts/dev-hot": 1
+    "scripts/agent/locked": 1
   },
   "expiring-skip": {}
 }

@@ -125,20 +125,38 @@ running_pid() {
   pid_of_executable "$binary"
 }
 
-lock="$out/.dev-hot.lock"
-held_lock=0
+lock=""
 
 take_lock() {
-  local owner
+  local status=0 owner=""
   mkdir -p "$out"
-  if ! mkdir "$lock" 2>/dev/null; then
-    owner="$(cat "$lock/pid" 2>/dev/null || true)"
-    [[ -n "$owner" ]] || fail "another dev-hot is starting with $out; if none is running, remove $lock"
-    ! kill -0 "$owner" 2>/dev/null || fail "another dev-hot (pid $owner) is using $out; quit it first"
-    fail "dev-hot pid $owner stopped without releasing $lock; remove that folder if no dev-hot is running, then run again"
-  fi
-  held_lock=1
-  printf '%s\n' "$$" >"$lock/pid"
+  lock="$(cd "$target_dir" && pwd -P)/.dev-hot.lockf"
+  perl -MFcntl -e 'my $fh; sysopen($fh, $ARGV[0], O_RDWR | O_CREAT | O_NOFOLLOW, 0600) && -f $fh or exit 2' "$lock" ||
+    fail "$lock isn't a regular file dev-hot can lock; remove it if no dev-hot is running, then run again"
+  exec 7<>"$lock" || fail "couldn't open the dev-hot lock $lock"
+  perl -MFcntl=:DEFAULT,:flock,:mode -MTime::HiRes=time -e '
+    my ($path, $pid) = @ARGV;
+    open(my $held, "+<&=", 7) or exit 2;
+    my @opened = stat($held);
+    my @named = lstat($path);
+    exit 2 unless @opened && @named && S_ISREG($named[2]) && $opened[0] == $named[0] && $opened[1] == $named[1];
+    my $deadline = time + 2;
+    until (flock($held, LOCK_EX | LOCK_NB)) {
+      exit 75 if time >= $deadline;
+      select(undef, undef, undef, 0.02);
+    }
+    truncate($held, 0) && defined(sysseek($held, 0, 0)) && syswrite($held, "$pid\n") or exit 2;
+  ' "$lock" "$$" || status=$?
+  case "$status" in
+    0) ;;
+    75)
+      read -r owner <&7 || true
+      [[ "$owner" =~ ^[0-9]+$ ]] && kill -0 "$owner" 2>/dev/null || owner=""
+      fail "another dev-hot${owner:+ (pid $owner)} is using $out; quit it first"
+      ;;
+    2) fail "$lock changed while dev-hot opened it; remove it if no dev-hot is running, then run again" ;;
+    *) fail "couldn't take the dev-hot lock $lock (perl exit $status)" ;;
+  esac
 }
 
 quit_app() {
@@ -181,7 +199,6 @@ cleanup() {
   stop_app_watch
   stop_watcher
   quit_app
-  [[ $held_lock -eq 0 ]] || rm -rf "$lock"
   [[ -z "$session" ]] || rm -rf "$session"
   [[ -t 0 ]] && stty sane 2>/dev/null || true
 }
@@ -190,7 +207,7 @@ trap 'exit 130' INT TERM
 
 build_hotpatch() {
   say "building ardia-hotpatch"
-  ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" cargo build -p ardia-hotpatch --manifest-path "$repo/Cargo.toml"
+  ${slot[@]+"${slot[@]}"} env CARGO_TARGET_DIR="$target_dir" cargo build -p ardia-hotpatch --manifest-path "$repo/Cargo.toml" 7<&-
 }
 
 captured() {
@@ -205,7 +222,7 @@ build_app() {
   done
   say "building the dev-hot Ardia.app"
   RUSTC_WRAPPER="$hotpatch" ARDIA_HOTPATCH_CAPTURE="$cache" CARGO_TARGET_DIR="$target_dir" \
-    bash "$repo/scripts/dev-run.sh" --hot-reload --no-dylib --out "$out" --no-launch
+    bash "$repo/scripts/dev-run.sh" --hot-reload --no-dylib --out "$out" --no-launch 7<&-
 }
 
 launch_app() {
@@ -214,7 +231,7 @@ launch_app() {
   flags+=(--env "ARDIA_DATA_DIR=$data_dir" --env ARDIA_HOT_RELOAD=1 --env "ARDIA_HOT_TOKENS_FILE=$tokens")
   [[ $tokens_only -eq 1 ]] || flags+=(--env "ARDIA_HOT_RELOAD_SOCKET=$socket")
   [[ -z "${ARDIA_FRAME_TAP:-}" ]] || flags+=(--env "ARDIA_FRAME_TAP=$ARDIA_FRAME_TAP")
-  open "${flags[@]}" "$app" || return 1
+  open "${flags[@]}" "$app" 7<&- || return 1
   while [[ -z "$app_pid" ]] && ((waited < 200)); do
     app_pid="$(running_pid)"
     [[ -n "$app_pid" ]] || sleep 0.05
@@ -263,7 +280,7 @@ while true; do
     --invocations "$cache" \
     --incremental "$target_dir/dev-hot/incremental" \
     --work-root "$work_root" \
-    ${watch_flags[@]+"${watch_flags[@]}"} <&0 &
+    ${watch_flags[@]+"${watch_flags[@]}"} <&0 7<&- &
   watcher=$!
   if ! wait_for_watcher; then
     stop_watcher
@@ -273,7 +290,7 @@ while true; do
     stop_watcher
     fail "couldn't launch $app"
   fi
-  end_watcher_when_app_exits "$app_pid" "$watcher" &
+  end_watcher_when_app_exits "$app_pid" "$watcher" 7<&- &
   app_watch=$!
   wait "$watcher" 2>/dev/null || status=$?
   watcher=""
