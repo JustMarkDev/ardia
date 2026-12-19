@@ -1,6 +1,8 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+
+use oo7::zbus;
 
 use super::Trashed;
 
@@ -228,23 +230,14 @@ pub(super) fn trash_with(
     }
 }
 
-fn xdg_open(path: &Path) -> bool {
+fn xdg_open(path: &Path) -> Option<Child> {
     let Some(opener) = tool("xdg-open") else {
         log::info!("xdg-open isn't installed, so a file couldn't be opened");
-        return false;
+        return None;
     };
-    let mut command = quiet(&opener);
-    command.arg(path);
-    match crate::spawn::spawn(&mut command) {
-        Ok(child) => {
-            super::helpers::reap_later("open-file", child);
-            true
-        }
-        Err(problem) => {
-            log::warn!("couldn't open a file: {problem}");
-            false
-        }
-    }
+    crate::spawn::spawn(quiet(&opener).arg(path))
+        .inspect_err(|problem| log::warn!("couldn't open a file: {problem}"))
+        .ok()
 }
 
 pub fn open_file(path: &Path) -> super::Opening {
@@ -252,50 +245,80 @@ pub fn open_file(path: &Path) -> super::Opening {
 }
 
 pub(super) fn open(path: &Path) -> bool {
-    xdg_open(path)
-}
-
-fn show_items(path: &Path) -> bool {
-    let Some(sender) = tool("dbus-send") else {
+    let Some(child) = xdg_open(path) else {
         return false;
     };
-    let mut command = quiet(&sender);
-    command
-        .arg("--session")
-        .arg("--print-reply")
-        .arg("--dest=org.freedesktop.FileManager1")
-        .arg("--type=method_call")
-        .arg("/org/freedesktop/FileManager1")
-        .arg("org.freedesktop.FileManager1.ShowItems")
-        .arg(format!(
-            "array:string:{}",
-            super::freedesktop::file_uri(path.as_os_str().as_bytes())
-        ))
-        .arg("string:");
-    crate::spawn::spawn(&mut command)
-        .and_then(|mut child| child.wait())
-        .is_ok_and(|status| status.success())
+    super::helpers::reap_later("open-file", child);
+    true
 }
 
-pub fn reveal(path: &Path) -> bool {
-    reveal_with(path, |name| tool(name).is_some())
+pub fn reveal(path: &Path) -> super::Opening {
+    reveal_with(path, zbus::Connection::session(), xdg_open)
 }
 
-pub(super) fn reveal_with(path: &Path, installed: impl Fn(&str) -> bool) -> bool {
-    if !installed("dbus-send") && !installed("xdg-open") {
-        log::info!("neither dbus-send nor xdg-open is installed, so a file couldn't be shown");
-        return false;
-    }
-    if std::fs::symlink_metadata(path).is_err() {
-        return path.parent().is_some_and(xdg_open);
-    }
+pub(super) fn reveal_with(
+    path: &Path,
+    bus: impl Future<Output = zbus::Result<zbus::Connection>> + Send + 'static,
+    open_folder: impl FnOnce(&Path) -> Option<Child> + Send + 'static,
+) -> super::Opening {
     let path = path.to_path_buf();
-    let started = crate::counted::thread_under("reveal-file", crate::counted::token(), move || {
-        if !show_items(&path)
-            && let Some(folder) = path.parent()
-        {
-            xdg_open(folder);
-        }
-    });
-    started.is_ok()
+    let (answer, reply) = futures::channel::oneshot::channel();
+    if let Err(error) =
+        crate::counted::thread_under("reveal-file", crate::counted::token(), move || {
+            let shown = (std::fs::symlink_metadata(&path).is_ok() && show_items(&path, bus))
+                || open_parent(&path, open_folder);
+            if !shown {
+                log::warn!("the desktop couldn't show a file or its folder");
+            }
+            let _ = answer.send(shown);
+        })
+    {
+        log::warn!("couldn't start the reveal worker: {error}");
+    }
+    Box::pin(futures_lite::future::or(
+        async move { reply.await.unwrap_or(false) },
+        async {
+            let _ = crate::counted::sleep_under(
+                "reveal-timeout",
+                crate::native_ui::shell::REVEAL_TIMEOUT,
+            )
+            .await;
+            false
+        },
+    ))
+}
+
+fn show_items(path: &Path, bus: impl Future<Output = zbus::Result<zbus::Connection>>) -> bool {
+    const FILE_MANAGER: &str = "org.freedesktop.FileManager1";
+    let request = async {
+        let Ok(connection) = bus.await else {
+            return false;
+        };
+        let uri = super::freedesktop::file_uri(path.as_os_str().as_bytes());
+        connection
+            .call_method(
+                Some(FILE_MANAGER),
+                "/org/freedesktop/FileManager1",
+                Some(FILE_MANAGER),
+                "ShowItems",
+                &(vec![uri], ""),
+            )
+            .await
+            .is_ok()
+    };
+    async_io::block_on(futures_lite::future::or(request, async {
+        let _ = crate::counted::sleep_under(
+            "show-items-timeout",
+            crate::native_ui::shell::FILE_MANAGER_TIMEOUT,
+        )
+        .await;
+        false
+    }))
+}
+
+fn open_parent(path: &Path, open_folder: impl FnOnce(&Path) -> Option<Child>) -> bool {
+    path.parent()
+        .filter(|folder| folder.is_dir())
+        .and_then(open_folder)
+        .is_some_and(|mut child| child.wait().is_ok_and(|status| status.success()))
 }

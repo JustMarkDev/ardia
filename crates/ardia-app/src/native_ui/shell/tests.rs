@@ -59,7 +59,9 @@ fn a_relative_path_is_never_opened_revealed_or_trashed() {
     assert!(!futures::executor::block_on(super::open_file_path(
         "relative/file.txt"
     )));
-    assert!(!super::reveal_path("relative/file.txt"));
+    assert!(!futures::executor::block_on(super::reveal_path_result(
+        "relative/file.txt"
+    )));
     assert_eq!(
         super::move_to_trash("relative/file.txt"),
         super::Trashed::NotMoved

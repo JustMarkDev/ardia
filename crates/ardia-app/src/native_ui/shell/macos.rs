@@ -26,11 +26,11 @@ pub(crate) fn open_file(path: &Path) -> Opening {
     })
 }
 
-pub(crate) fn reveal(path: &Path) -> bool {
-    ardia_engine::macos::platform::reveal_in_finder(&[PathBuf::from(path)]).unwrap_or_else(
-        |problem| {
+pub(crate) fn reveal(path: &Path) -> Opening {
+    let shown = ardia_engine::macos::platform::reveal_in_finder(&[PathBuf::from(path)])
+        .unwrap_or_else(|problem| {
             log::warn!("couldn't show a file in Finder: {problem}");
             false
-        },
-    )
+        });
+    Box::pin(std::future::ready(shown))
 }

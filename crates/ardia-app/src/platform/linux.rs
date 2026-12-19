@@ -59,6 +59,9 @@ pub(crate) mod plugin_socket;
 mod popup_host;
 #[path = "../premain/linux.rs"]
 pub(crate) mod premain;
+#[cfg(test)]
+#[path = "private_bus.rs"]
+pub(crate) mod private_bus;
 #[path = "../plugins/v3/inspector/proc_stats/linux.rs"]
 pub(crate) mod proc_stats;
 #[cfg(test)]

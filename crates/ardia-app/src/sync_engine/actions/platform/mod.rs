@@ -84,7 +84,7 @@ pub fn reveal(path: &str) {
         log::warn!("the sync folder is not a directory");
         return;
     }
-    if !crate::native_ui::shell::reveal_path(path) {
+    if !futures::executor::block_on(crate::native_ui::shell::reveal_path_result(path)) {
         log::warn!("the sync folder could not be shown");
     }
 }

@@ -61,7 +61,11 @@ fn explorer() -> PathBuf {
         .join("explorer.exe")
 }
 
-pub fn reveal(path: &Path) -> bool {
+pub fn reveal(path: &Path) -> super::Opening {
+    Box::pin(std::future::ready(reveal_in_explorer(path)))
+}
+
+fn reveal_in_explorer(path: &Path) -> bool {
     let Some(text) = path.to_str().filter(|text| !text.contains(['"', '\0'])) else {
         return false;
     };

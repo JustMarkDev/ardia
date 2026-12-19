@@ -38,14 +38,94 @@ mod windows {
 #[cfg(unix)]
 mod unix {
     use super::super::{Trashed, os};
+    use futures::executor::block_on;
+
+    fn folder_opener(exit: &str) -> Option<std::process::Child> {
+        Some(
+            std::process::Command::new("/bin/sh")
+                .args(["-c", exit])
+                .spawn()
+                .unwrap(),
+        )
+    }
 
     #[test]
-    fn revealing_without_any_helper_installed_reports_failure() {
+    fn a_file_manager_can_select_one_item_without_any_command_line_helper() {
+        use oo7::zbus;
+
+        struct Manager(std::sync::mpsc::Sender<(Vec<String>, String)>);
+
+        #[zbus::interface(name = "org.freedesktop.FileManager1", crate = "oo7::zbus")]
+        impl Manager {
+            fn show_items(&self, uris: Vec<String>, startup_id: String) -> zbus::fdo::Result<()> {
+                if uris.iter().any(|uri| uri.ends_with("/refused")) {
+                    return Err(zbus::fdo::Error::Failed("refused".into()));
+                }
+                self.0.send((uris, startup_id)).unwrap();
+                Ok(())
+            }
+        }
+
+        let bus = crate::platform::private_bus::PrivateBus::start();
+        let connect = || zbus::connection::Builder::address(bus.address.as_str()).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _manager = async_io::block_on(
+            connect()
+                .serve_at("/org/freedesktop/FileManager1", Manager(tx))
+                .unwrap()
+                .name("org.freedesktop.FileManager1")
+                .unwrap()
+                .build(),
+        )
+        .unwrap();
         let dir = tempfile::tempdir().expect("dir");
-        let item = dir.path().join("shown.txt");
+        let item = dir.path().join("a #1, café 50%.txt");
         std::fs::write(&item, "x").expect("item");
-        assert!(!os::reveal_with(&item, |_| false));
-        assert!(!os::reveal_with(&dir.path().join("gone"), |_| false));
+        let shown = os::reveal_with(&item, connect().build(), |_| None);
+        assert!(block_on(shown));
+        let (uris, startup_id) = rx.try_recv().expect("ShowItems");
+        let folder = super::super::freedesktop::file_uri(dir.path().as_os_str().as_encoded_bytes());
+        assert_eq!(
+            uris,
+            [format!("{folder}/a%20%231%2C%20caf%C3%A9%2050%25.txt")]
+        );
+        assert!(startup_id.is_empty());
+
+        drop(os::reveal_with(&item, connect().build(), |_| None));
+        let detached = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("ShowItems without a waiter");
+        assert_eq!(detached, (uris, startup_id));
+
+        let refused = dir.path().join("refused");
+        std::fs::write(&refused, "x").expect("item");
+        let shown = os::reveal_with(&refused, connect().build(), |_| None);
+        assert!(!block_on(shown));
+        let expected = dir.path().to_owned();
+        let fallback = os::reveal_with(&refused, connect().build(), move |folder| {
+            assert_eq!(folder, expected);
+            folder_opener("exit 0")
+        });
+        assert!(block_on(fallback));
+    }
+
+    #[test]
+    fn without_a_bus_only_a_parent_directory_can_be_opened() {
+        let dir = tempfile::tempdir().expect("dir");
+        let item = dir.path().join("file.txt");
+        std::fs::write(&item, "x").expect("item");
+        for (exit, opened) in [("exit 4", false), ("exit 0", true)] {
+            let offline = std::future::ready(Err(oo7::zbus::Error::Failure("offline".into())));
+            let expected = dir.path().to_owned();
+            let shown = os::reveal_with(&item, offline, move |folder| {
+                assert_eq!(folder, expected);
+                folder_opener(exit)
+            });
+            assert_eq!(block_on(shown), opened);
+        }
+        let offline = std::future::ready(Err(oo7::zbus::Error::Failure("offline".into())));
+        let shown = os::reveal_with(&item.join("missing"), offline, |_| folder_opener("exit 0"));
+        assert!(!block_on(shown));
     }
 
     #[test]
