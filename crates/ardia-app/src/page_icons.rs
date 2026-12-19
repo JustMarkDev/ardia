@@ -3,6 +3,7 @@ use std::sync::{Arc, OnceLock, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 use ardia_engine::Services;
+use ardia_engine::recent::Recent;
 use ardia_state::ProfileId;
 use ardia_theme::IconTheme;
 use base64::Engine as _;
@@ -20,7 +21,11 @@ pub const MAX_PAGE_ICON_JOBS: usize = 16;
 const WORKER_RETRY_BASE: Duration = Duration::from_secs(1);
 const WORKER_RETRY_MAX: Duration = Duration::from_secs(60);
 
+pub(crate) type PageIcons = Recent<Arc<str>, Option<PageIcon>, MAX_PAGE_ICONS>;
+pub(crate) type PageIconQueue = Recent<Arc<str>, (ProfileId, String), MAX_PAGE_ICONS>;
+
 struct PageIconJob {
+    generation: u64,
     coordinator: Weak<AppCoordinator>,
     profile: ProfileId,
     answer: Value,
@@ -29,7 +34,7 @@ struct PageIconJob {
 fn prepare_page_icons(
     profile: &ProfileId,
     answer: &Value,
-) -> Vec<(String, Option<favicons::IconEntry>)> {
+) -> Vec<(Arc<str>, Option<favicons::IconEntry>)> {
     page_icons_from(answer)
         .into_iter()
         .map(|(page, bytes)| (page_icon_key(profile, &page), favicons::prepare(&bytes)))
@@ -106,7 +111,11 @@ fn spawn_page_icon_worker() -> std::io::Result<PageIconSender> {
                 }
                 if let Some(coordinator) = job.coordinator.upgrade() {
                     coordinator.post(move |coordinator| {
-                        coordinator.apply_prepared_page_icons(prepared);
+                        coordinator.apply_prepared_page_icons(
+                            &job.profile,
+                            job.generation,
+                            prepared,
+                        );
                     });
                 }
             });
@@ -125,9 +134,11 @@ fn enqueue_page_icon_job(
     coordinator: &AppCoordinator,
     profile: &ProfileId,
     asked: &[String],
+    generation: u64,
     answer: Value,
 ) -> bool {
     let job = crate::counted::Counted::new(PageIconJob {
+        generation,
         coordinator: coordinator.weak(),
         profile: profile.clone(),
         answer,
@@ -147,7 +158,7 @@ fn enqueue_page_icon_job(
         None => false,
     };
     if !queued {
-        coordinator.forget_unanswered_page_icons(profile, asked);
+        coordinator.forget_unanswered_page_icons(profile, asked, Some(generation));
     }
     queued
 }
@@ -179,19 +190,15 @@ pub fn page_icons_from(answer: &Value) -> HashMap<String, Vec<u8>> {
         .collect()
 }
 
-pub fn page_icon_key(profile: &ProfileId, url: &str) -> String {
-    format!("{profile}|{}", page_key(url))
+pub fn page_icon_key(profile: &ProfileId, url: &str) -> Arc<str> {
+    format!("{profile}|{}", page_key(url)).into()
 }
 
 pub fn inked_page_icon_key(key: &str) -> String {
     format!("page|{key}")
 }
 
-fn forget_unanswered<S: std::hash::BuildHasher>(
-    asked: &mut HashMap<String, Option<PageIcon>, S>,
-    profile: &ProfileId,
-    pages: &[String],
-) -> bool {
+fn forget_unanswered(asked: &mut PageIcons, profile: &ProfileId, pages: &[String]) -> bool {
     let mut forgot = false;
     for page in pages {
         let key = page_icon_key(profile, page);
@@ -204,7 +211,23 @@ fn forget_unanswered<S: std::hash::BuildHasher>(
 }
 
 impl Bridge {
-    pub(crate) fn remember_page_icon(&mut self, key: String, entry: Option<favicons::IconEntry>) {
+    pub(crate) fn forget_page_icons(&mut self, profile: &ProfileId) {
+        let prefix = format!("{profile}|");
+        self.page_icon_queue
+            .retain(|_, (owner, _)| owner != profile);
+        self.page_icons.retain(|key, _| !key.starts_with(&prefix));
+        self.icons.forget_page_templates(&format!("page|{prefix}"));
+        self.page_icons_revision = self.page_icons_revision.wrapping_add(1);
+    }
+
+    fn cache_page_icon(&mut self, key: Arc<str>, icon: Option<PageIcon>) {
+        if let Some((old, _)) = self.page_icons.insert(key, icon) {
+            self.icons.remove_ready(&inked_page_icon_key(&old));
+            self.page_icons_revision = self.page_icons_revision.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn remember_page_icon(&mut self, key: Arc<str>, entry: Option<favicons::IconEntry>) {
         let page_icon = entry.as_ref().map(|entry| PageIcon {
             image: Arc::clone(&entry.image),
             dark_contrast: entry.dark_contrast.clone(),
@@ -217,7 +240,7 @@ impl Bridge {
         } else if self.icons.remove_ready(&inked) {
             ardia_telemetry::counts::count("page_favicon_stale_variants_dropped");
         }
-        self.page_icons.insert(key, page_icon);
+        self.cache_page_icon(key, page_icon);
         self.page_icons_revision = self.page_icons_revision.wrapping_add(1);
     }
 }
@@ -227,23 +250,20 @@ impl AppCoordinator {
         if profile.is_incognito() || url.is_empty() {
             return None;
         }
-        let page = page_key(url).to_owned();
         let key = page_icon_key(profile, url);
         {
             let mut bridge = self.bridge.lock();
             if let Some(found) = bridge.page_icons.get(&key) {
                 return found.as_ref().map(|icon| Arc::clone(&icon.image));
             }
-            if bridge.page_icons.len() >= MAX_PAGE_ICONS {
-                bridge.page_icons.clear();
-            }
-            bridge.page_icons.insert(key, None);
+            let page = page_key(url).to_owned();
             let first = bridge.page_icon_queue.is_empty();
-            bridge
-                .page_icon_queue
-                .entry(profile.clone())
-                .or_default()
-                .push(page);
+            bridge.cache_page_icon(key.clone(), None);
+            if let Some((evicted, _)) = bridge.page_icon_queue.insert(key, (profile.clone(), page))
+                && matches!(bridge.page_icons.get(&evicted), Some(None))
+            {
+                bridge.page_icons.remove(&evicted);
+            }
             if !first {
                 return None;
             }
@@ -283,8 +303,15 @@ impl AppCoordinator {
         ))
     }
 
-    fn forget_unanswered_page_icons(&self, profile: &ProfileId, pages: &[String]) -> bool {
-        forget_unanswered(&mut self.bridge.lock().page_icons, profile, pages)
+    fn forget_unanswered_page_icons(
+        &self,
+        profile: &ProfileId,
+        pages: &[String],
+        generation: Option<u64>,
+    ) -> bool {
+        let mut bridge = self.bridge.lock();
+        generation.is_none_or(|expected| bridge.profile_generation(profile) == expected)
+            && forget_unanswered(&mut bridge.page_icons, profile, pages)
     }
 
     pub(crate) fn recheck_missing_page_icon(
@@ -305,7 +332,7 @@ impl AppCoordinator {
             .filter(|page| !page.is_empty())
             .map(str::to_owned)
             .collect();
-        if self.forget_unanswered_page_icons(&listed.profile_id, &pages) {
+        if self.forget_unanswered_page_icons(&listed.profile_id, &pages, None) {
             self.touch(listed.window_id.clone());
             self.wake();
         }
@@ -318,14 +345,24 @@ impl AppCoordinator {
         self.wake();
     }
 
-    fn apply_prepared_page_icons(&self, prepared: Vec<(String, Option<favicons::IconEntry>)>) {
+    fn apply_prepared_page_icons(
+        &self,
+        profile: &ProfileId,
+        generation: u64,
+        prepared: Vec<(Arc<str>, Option<favicons::IconEntry>)>,
+    ) {
         if prepared.is_empty() {
             return;
         }
         {
             let mut bridge = self.bridge.lock();
+            if bridge.profile_generation(profile) != generation {
+                return;
+            }
             for (key, entry) in prepared {
-                bridge.remember_page_icon(key, entry);
+                if matches!(bridge.page_icons.get(&key), Some(None)) {
+                    bridge.remember_page_icon(key, entry);
+                }
             }
         }
         for window in self.store.snapshot().window_order.iter() {
@@ -335,14 +372,17 @@ impl AppCoordinator {
     }
 
     fn look_up_page_icons(&self) {
-        let queued: Vec<(ProfileId, Vec<String>)> =
-            self.bridge.lock().page_icon_queue.drain().collect();
-        let Some(engine) = self.engine() else {
-            return;
-        };
+        let mut queued = HashMap::<ProfileId, Vec<String>>::new();
+        let mut pending = std::mem::take(&mut self.bridge.lock().page_icon_queue);
+        while let Some((profile, page)) = pending.pop_oldest() {
+            queued.entry(profile).or_default().push(page);
+        }
+        let engine = self.engine();
         for (profile, pages) in queued {
-            let Some(profile_dir) = self.service_profile_dir(&profile) else {
-                self.forget_unanswered_page_icons(&profile, &pages);
+            let generation = self.bridge.lock().profile_generation(&profile);
+            let (Some(engine), Some(profile_dir)) = (&engine, self.service_profile_dir(&profile))
+            else {
+                self.forget_unanswered_page_icons(&profile, &pages, Some(generation));
                 continue;
             };
             for batch in pages.chunks(PAGE_ICON_BATCH) {
@@ -359,7 +399,7 @@ impl AppCoordinator {
                         Err(problem) => {
                             log::debug!("page icons weren't read: {problem}");
                             if let Some(me) = me.upgrade() {
-                                me.forget_unanswered_page_icons(&profile, &asked);
+                                me.forget_unanswered_page_icons(&profile, &asked, Some(generation));
                             }
                             return;
                         }
@@ -374,7 +414,14 @@ impl AppCoordinator {
                     let Some(me_live) = me.upgrade() else {
                         return;
                     };
-                    enqueue_page_icon_job(page_icon_worker(), &me_live, &profile, &asked, answer);
+                    enqueue_page_icon_job(
+                        page_icon_worker(),
+                        &me_live,
+                        &profile,
+                        &asked,
+                        generation,
+                        answer,
+                    );
                 });
             }
         }
@@ -384,6 +431,65 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_page_icon_replies_plateau() {
+        let mut bridge = Bridge::default();
+        for n in 0..2 * MAX_PAGE_ICONS {
+            bridge.remember_page_icon(format!("page-{n}").into(), None);
+        }
+        assert_eq!(bridge.page_icons.len(), MAX_PAGE_ICONS);
+        assert!(!bridge.page_icons.contains_key(&Arc::from("page-0")));
+    }
+
+    #[test]
+    fn unloading_a_profile_discards_icons_and_rejects_late_replies() {
+        let coordinator = AppCoordinator::new(
+            Arc::new(ardia_state::BrowserStore::in_memory(
+                ardia_ui::mock::fresh_state(),
+                ardia_state::ids::IdGen::with_launch("icon-generation"),
+            )),
+            Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::coordinator::CoordinatorConfig::default(),
+        );
+        let profile = ProfileId::default_profile();
+        let other = ProfileId::new("other");
+        let page = "https://a.example/";
+        let key = page_icon_key(&profile, page);
+        let kept = page_icon_key(&other, page);
+        let inked = inked_page_icon_key(&key);
+        let icon = page_icon_fixture([250, 250, 250, 255], [0, 0, 0, 0]);
+        let generation = {
+            let mut bridge = coordinator.bridge.lock();
+            let generation = bridge.profile_generation(&profile);
+            bridge.remember_page_icon(key.clone(), Some(icon.clone()));
+            assert!(bridge.icons.get(&inked).is_some());
+            bridge
+                .page_icon_queue
+                .insert(key.clone(), (profile.clone(), page.into()));
+            bridge
+                .page_icon_queue
+                .insert(kept.clone(), (other, page.into()));
+            bridge.page_icons.insert(kept.clone(), None);
+            bridge.bump_profile_generation(&profile);
+            assert!(!bridge.page_icons.contains_key(&key));
+            assert!(!bridge.page_icon_queue.contains_key(&key));
+            assert!(bridge.icons.get(&inked).is_none());
+            assert!(bridge.page_icons.contains_key(&kept));
+            assert!(bridge.page_icon_queue.contains_key(&kept));
+            bridge.page_icons.insert(key.clone(), None);
+            generation
+        };
+        coordinator.apply_prepared_page_icons(
+            &profile,
+            generation,
+            vec![(key.clone(), Some(icon))],
+        );
+        assert!(matches!(
+            coordinator.bridge.lock().page_icons.get(&key),
+            Some(None)
+        ));
+    }
 
     #[test]
     fn a_dark_page_icon_keeps_its_contrast_after_icon_cache_eviction() {
@@ -408,7 +514,7 @@ mod tests {
             let mut bridge = coordinator.bridge.lock();
             bridge.remember_page_icon(key.clone(), Some(dark));
             for n in 0..favicons::MAX_CACHED_ICONS {
-                bridge.remember_page_icon(format!("page-{n}"), Some(template.clone()));
+                bridge.remember_page_icon(format!("page-{n}").into(), Some(template.clone()));
             }
             assert_eq!(bridge.icons.len(), favicons::MAX_CACHED_ICONS);
             assert!(bridge.icons.get(&inked_page_icon_key(&key)).is_none());
@@ -453,7 +559,7 @@ mod tests {
         {
             let mut bridge = coordinator.bridge.lock();
             for n in 1..MAX_PAGE_ICONS {
-                bridge.page_icons.insert(format!("page-{n}"), None);
+                bridge.page_icons.insert(format!("page-{n}").into(), None);
             }
         }
         assert!(
@@ -527,7 +633,7 @@ mod tests {
     fn page_icon_keys_drop_the_fragment_and_name_the_profile() {
         let profile = ProfileId::new("p1");
         assert_eq!(
-            page_icon_key(&profile, "https://a.example/x#top"),
+            page_icon_key(&profile, "https://a.example/x#top").as_ref(),
             "p1|https://a.example/x"
         );
         assert_eq!(
@@ -540,7 +646,7 @@ mod tests {
     fn pages_asked_before_the_profile_opened_are_asked_again() {
         let profile = ProfileId::default_profile();
         let image = page_icon_fixture([0; 4], [255; 4]).image;
-        let mut asked = HashMap::new();
+        let mut asked = PageIcons::default();
         asked.insert(page_icon_key(&profile, "https://a.example/"), None);
         asked.insert(
             page_icon_key(&profile, "https://b.example/"),
@@ -848,6 +954,7 @@ mod tests {
             coordinator.as_ref(),
             &profile,
             std::slice::from_ref(&queued_page),
+            0,
             json!({ "pages": { "https://queued.example/": { "png": "" } } }),
         ));
         assert!(!enqueue_page_icon_job(
@@ -855,6 +962,7 @@ mod tests {
             coordinator.as_ref(),
             &profile,
             &[overflow_page.clone(), kept_page.clone()],
+            0,
             json!({ "pages": { "https://overflow.example/": { "png": "" } } }),
         ));
 
@@ -880,16 +988,15 @@ mod tests {
             assert!(Arc::ptr_eq(&kept.image, &existing_image));
         }
 
-        coordinator.bridge.lock().page_icon_queue.clear();
+        coordinator.bridge.lock().page_icon_queue = PageIconQueue::default();
         assert!(coordinator.page_favicon(&profile, &overflow_page).is_none());
         assert_eq!(
             coordinator
                 .bridge
                 .lock()
                 .page_icon_queue
-                .get(&profile)
-                .map(Vec::as_slice),
-            Some(std::slice::from_ref(&overflow_page)),
+                .get(&page_icon_key(&profile, &overflow_page)),
+            Some(&(profile, overflow_page)),
             "cleared overflow page must be re-queued on the next lookup"
         );
     }

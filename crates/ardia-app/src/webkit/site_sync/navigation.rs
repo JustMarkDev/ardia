@@ -1,6 +1,24 @@
 use super::site_data::{HOP_WINDOW_MS, add_hop, now_ms, save_soon, webkit_time_recorded};
 use super::*;
 
+#[derive(Default)]
+pub(crate) struct SiteVisits {
+    trail: ardia_engine::recent::Ring<(String, f64), 3>,
+    chromium_address: Option<String>,
+}
+
+impl SiteVisits {
+    fn record(&mut self, site: String, now: f64) -> Option<(String, String)> {
+        if self.trail.back().is_none_or(|(last, _)| *last != site) {
+            self.trail.push((site, now));
+        }
+        let (a, at) = self.trail.front()?;
+        let (b, _) = self.trail.get(1)?;
+        let (c, _) = self.trail.get(2)?;
+        (a == c && b != c && now - at < HOP_WINDOW_MS).then(|| (c.clone(), b.clone()))
+    }
+}
+
 impl AppCoordinator {
     pub(in crate::webkit) fn has_webkit_source(&self, profile: &str, site: &str) -> bool {
         let data_dir = self.config().data_dir.clone();
@@ -65,21 +83,13 @@ impl AppCoordinator {
             let mut changed = with_ledger(data_dir.as_deref(), |ledger| {
                 touch(ledger, &profile, &site, engine, now, Some(&origin))
             });
-            let hop = with_sync(|book| {
-                let trail = book.trails.entry(tab.clone()).or_default();
-                if trail.last().map(|(s, _)| s.as_str()) != Some(site.as_str()) {
-                    trail.push((site.clone(), now));
-                    if trail.len() > 3 {
-                        trail.remove(0);
-                    }
-                }
-                match trail.as_slice() {
-                    [(a, at), (b, _), (c, _)] if a == c && b != c && now - at < HOP_WINDOW_MS => {
-                        Some((c.clone(), b.clone()))
-                    }
-                    _ => None,
-                }
-            });
+            let hop = me
+                .bridge
+                .lock()
+                .runtime_mut(&tab)
+                .site_visits
+                .get_or_insert_default()
+                .record(site, now);
             if let Some((site, hop)) = hop {
                 changed |= with_ledger(data_dir.as_deref(), |ledger| {
                     (engine == PageEngine::Webkit
@@ -90,7 +100,6 @@ impl AppCoordinator {
             if changed {
                 save_soon();
             }
-            with_sync(|book| book.trails.retain(|t, _| state.tab(t.as_str()).is_some()));
         });
     }
 
@@ -160,24 +169,20 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_chromium_address(&self, tab: &TabId, url: &str) {
-        let fresh = with_sync(|sync| {
-            if sync.tab_urls.get(tab).map(String::as_str) == Some(url) {
-                false
-            } else {
-                sync.tab_urls.insert(tab.clone(), url.to_owned());
-                true
-            }
-        });
-        if !fresh || !self.carries_site_data_in_background() {
-            return;
-        }
         let state = self.store().snapshot();
-        with_sync(|sync| sync.tab_urls.retain(|t, _| state.tab(t.as_str()).is_some()));
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
         };
-        if listed.is_incognito() {
+        if listed.is_incognito() || !self.carries_site_data_in_background() {
             return;
+        }
+        {
+            let mut bridge = self.bridge.lock();
+            let visits = bridge.runtime_mut(tab).site_visits.get_or_insert_default();
+            if visits.chromium_address.as_deref() == Some(url) {
+                return;
+            }
+            visits.chromium_address = Some(url.to_owned());
         }
         let Some(origin) = web_origin(url) else {
             return;
@@ -207,5 +212,24 @@ impl AppCoordinator {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn site_visits_keep_the_last_three_distinct_stops() {
+        let mut visits = SiteVisits::default();
+        for index in 0..100 {
+            assert!(visits.record(index.to_string(), index as f64).is_none());
+            assert!(visits.trail.len() <= 3);
+        }
+        assert!(visits.record("99".into(), 100.).is_none());
+        assert_eq!(
+            visits.record("98".into(), 101.),
+            Some(("98".into(), "99".into()))
+        );
     }
 }

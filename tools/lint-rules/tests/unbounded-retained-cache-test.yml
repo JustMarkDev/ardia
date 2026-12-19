@@ -1,0 +1,13 @@
+id: unbounded-retained-cache
+valid:
+  - 'struct Queue { lost_scrolls: Recent<View, bool, 256> }'
+  - 'struct Text { raster_bounds: RwLock<TextCache<Glyph, Bounds, 4096>> }'
+  - 'struct Other { ready: HashMap<String, Value> }'
+  - 'struct Text { pending_glyph_image: Option<(Params, Image)> }'
+invalid:
+  - 'struct Queue { lost_scrolls: HashSet<View> }'
+  - 'struct Bridge { page_icons: HashMap<String, Option<Icon>> }'
+  - 'struct Text { raster_bounds: RwLock<FxHashMap<Glyph, Bounds>> }'
+  - 'struct IconCache { inked: HashMap<Key, Icon> }'
+  - 'struct CharWidthCache { other: FxHashMap<char, Pixels> }'
+  - 'struct Text { pending_glyph_images: HashMap<Params, Image> }'

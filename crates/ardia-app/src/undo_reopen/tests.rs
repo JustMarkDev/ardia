@@ -231,7 +231,7 @@ fn a_reopened_pin_can_be_closed_again_before_its_page_loads() {
 #[test]
 fn what_is_already_closed_does_not_hide_older_redos() {
     let (mut state, ids, mut history) = two_reopened();
-    let Some(Redoable::Close(Reopened::Tab(newest))) = history.redo.last() else {
+    let Some(Redoable::Close(Reopened::Tab(newest))) = history.redo.back() else {
         panic!("a reopened tab");
     };
     let newest = newest.clone();

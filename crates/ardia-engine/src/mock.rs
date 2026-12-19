@@ -131,7 +131,7 @@ struct MockState {
     native_display_picker: bool,
     native_display_picks: VecDeque<Option<String>>,
     hold_native_display_picks: bool,
-    held_native_display_picks: Vec<Responder<Option<String>>>,
+    held_native_display_picks: VecDeque<Responder<Option<String>>>,
     tracing: bool,
     extension_popups: BTreeMap<String, String>,
     side_panels_on_action_click: HashSet<String>,
@@ -525,14 +525,7 @@ impl MockBrowserEngine {
     }
 
     pub fn finish_native_display_pick(&self, source: Option<String>) -> bool {
-        let pending = {
-            let mut state = self.state.lock();
-            if state.held_native_display_picks.is_empty() {
-                None
-            } else {
-                Some(state.held_native_display_picks.remove(0))
-            }
-        };
+        let pending = self.state.lock().held_native_display_picks.pop_front();
         if let Some(responder) = pending {
             responder.send(Ok(source));
             true
@@ -1299,7 +1292,7 @@ impl BrowserEngine for MockBrowserEngine {
             .push(MockCall::PickNativeDisplaySource { window });
         if state.hold_native_display_picks {
             let (responder, reply) = Reply::channel();
-            state.held_native_display_picks.push(responder);
+            state.held_native_display_picks.push_back(responder);
             return reply;
         }
         let next = state.native_display_picks.pop_front().flatten();

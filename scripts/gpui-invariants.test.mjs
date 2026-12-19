@@ -977,6 +977,17 @@ test("the tour, onboarding, toolbar and tab motion tests step the motion clock i
   assert.deepEqual(offenders, [], "use motion_clock::step_by_hand and motion_clock::advance so a loaded machine cannot move the card between a click's aim and its press");
 });
 
+test("GPUI text caches bound raster keys, idle wrappers and character widths", () => {
+  const text = production(read("third_party/gpui/gpui/src/text_system.rs"));
+  const wrapper = production(read("third_party/gpui/gpui/src/text_system/line_wrapper.rs"));
+  const wgpu = production(read("third_party/gpui/gpui_wgpu/src/cosmic_text_system.rs"));
+  assert.match(wgpu, /pending_glyph_image:\s*Option<\(RenderGlyphParams,/);
+  assert.match(text, /raster_bounds:\s*RwLock<TextCache<RenderGlyphParams,\s*Bounds<DevicePixels>,\s*MAX_RASTER_BOUNDS>>/);
+  assert.match(text, /wrapper_pool:\s*Mutex<TextCache<FontIdWithSize,\s*Option<CharWidthCache>,\s*MAX_WRAPPER_SIZES>>/);
+  assert.match(wrapper, /other:\s*TextCache<char,\s*Pixels,\s*\w+>/);
+  assert.doesNotMatch(text, /self\.order\.remove\(0\)/);
+});
+
 const clockFreeGestures = ["third_party/gpui/gpui/src/gestures.rs"];
 
 test("GPUI gesture recognizers and the scroll axis lock read time only from their caller", () => {

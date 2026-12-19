@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use ardia_engine::recent::Ring;
 use ardia_state::actions::{Action, Reopened};
 use ardia_state::arrangement::Arrangement;
 use ardia_state::tabs::is_new_tab_url;
@@ -52,6 +53,10 @@ pub fn history_key_acts_on_tabs(
 }
 
 const REMEMBERED_MOVES: usize = 50;
+const MAX_REDO: usize = REMEMBERED_MOVES
+    + ardia_state::closed::MAX_CLOSED_TABS
+    + ardia_state::closed::MAX_CLOSED_GROUPS
+    + ardia_state::closed::MAX_CLOSED_WINDOWS;
 const ONE_GESTURE: Duration = Duration::from_millis(100);
 
 pub struct SidebarMove {
@@ -68,8 +73,8 @@ enum Redoable {
 
 #[derive(Default)]
 pub struct KeyHistory {
-    moves: Vec<SidebarMove>,
-    redo: Vec<Redoable>,
+    moves: Ring<SidebarMove, REMEMBERED_MOVES>,
+    redo: Ring<Redoable, MAX_REDO>,
 }
 
 impl KeyHistory {
@@ -82,16 +87,13 @@ impl KeyHistory {
         }
         self.redo.clear();
         let newest_closed = newest_closed_id(state, &before);
-        if let Some(last) = self.moves.last_mut()
+        if let Some(last) = self.moves.back_mut()
             && at.duration_since(last.at) < ONE_GESTURE
             && last.after == before
         {
             last.after = after;
             last.at = at;
             return;
-        }
-        if self.moves.len() == REMEMBERED_MOVES {
-            self.moves.remove(0);
         }
         self.moves.push(SidebarMove {
             before,
@@ -102,7 +104,7 @@ impl KeyHistory {
     }
 
     fn next_move_back(&self, state: &BrowserState) -> Option<Action> {
-        let last = self.moves.last()?;
+        let last = self.moves.back()?;
         if newest_closed_id(state, &last.after) != last.newest_closed {
             return None;
         }
@@ -110,7 +112,7 @@ impl KeyHistory {
     }
 
     fn next_redo(&mut self, state: &BrowserState) -> Option<Action> {
-        while let Some(last) = self.redo.last() {
+        while let Some(last) = self.redo.back() {
             let next = match last {
                 Redoable::Close(reopened) => close_again(state, reopened),
                 Redoable::Move(moved) => step_between(state, &moved.before, &moved.after),
@@ -118,7 +120,7 @@ impl KeyHistory {
             if next.is_some() {
                 return next;
             }
-            self.redo.pop();
+            self.redo.pop_back();
         }
         None
     }
@@ -130,19 +132,20 @@ impl KeyHistory {
     }
 
     fn moved_back(&mut self) {
-        if let Some(moved) = self.moves.pop() {
+        if let Some(moved) = self.moves.pop_back() {
             self.redo.push(Redoable::Move(moved));
         }
     }
 
     fn moved_again(&mut self, state: &BrowserState) {
-        match self.redo.pop() {
+        match self.redo.pop_back() {
             Some(Redoable::Move(mut moved)) => {
                 moved.newest_closed = newest_closed_id(state, &moved.after);
                 moved.at = Instant::now() - ONE_GESTURE;
                 self.moves.push(moved);
             }
-            other => self.redo.extend(other),
+            Some(other) => self.redo.push(other),
+            None => {}
         }
     }
 

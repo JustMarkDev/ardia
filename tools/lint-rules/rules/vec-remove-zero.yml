@@ -1,0 +1,45 @@
+id: vec-remove-zero
+language: rust
+severity: error
+message: "Shifting a queue at index zero moves every remaining element. Use VecDeque::pop_front or push_front."
+files:
+  - crates/**/*.rs
+  - third_party/gpui/**/src/**/*.rs
+ignores:
+  - "**/tests/**"
+  - "**/tests.rs"
+  - "**/*_tests.rs"
+  - "**/race_lab/**"
+  - "**/benches/**"
+  - "**/examples/**"
+rule:
+  all:
+    - any:
+        - pattern: $QUEUE.remove(0)
+        - pattern: $QUEUE.insert(0, $VALUE)
+    - not:
+        matches: in-test-code
+    - any:
+        - regex: '(?i)(queue|queued|pending|replays|events|moves|commits|trail|follow_ups|answered_downloads|held_native_display_picks)\s*\.\s*(?:remove|insert)\('
+        - pattern: popups.remove(0)
+        - pattern: self.fonts.insert(0, $VALUE)
+        - all:
+            - pattern: cache.remove(0)
+            - inside:
+                stopBy: end
+                kind: function_item
+                has:
+                  field: name
+                  regex: 'fallbacks|_cache$'
+        - inside:
+            stopBy: end
+            kind: while_expression
+            has:
+              stopBy: end
+              pattern: $OTHER.pop_front()
+        - inside:
+            stopBy: end
+            kind: function_item
+            has:
+              field: name
+              regex: '(^|_)(enqueue|dequeue|push_capped|pop_oldest)($|_)'

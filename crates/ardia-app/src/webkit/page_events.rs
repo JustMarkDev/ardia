@@ -154,7 +154,7 @@ impl AppCoordinator {
             PageEvent::PopupBlocked { id, url, origin } => {
                 let first = {
                     let mut bridge = self.bridge.lock();
-                    let first = bridge.prompts.blocked_popups(tab).is_empty();
+                    let first = !bridge.prompts.has_blocked_popups(tab);
                     bridge.prompts.block_popup(
                         tab,
                         BlockedPopup {

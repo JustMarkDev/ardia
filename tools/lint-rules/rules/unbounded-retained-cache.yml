@@ -1,0 +1,29 @@
+id: unbounded-retained-cache
+language: rust
+severity: error
+message: "Use a bounded cache for retained page, gesture or text data. A raw map bypasses eviction on new writers."
+files:
+  - crates/**/*.rs
+  - third_party/gpui/**/src/**/*.rs
+rule:
+  all:
+    - kind: field_declaration
+    - any:
+        - has:
+            field: name
+            regex: '^(lost_scrolls|last_replies|page_icons|page_icon_queue|wrapper_pool|pending_glyph_images?|raster_bounds|unbound_commits)$'
+        - all:
+            - has:
+                field: name
+                regex: '^(ready|failed|inked|other)$'
+            - inside:
+                stopBy: end
+                kind: struct_item
+                has:
+                  field: name
+                  regex: '^(IconCache|CharWidthCache)$'
+    - has:
+        field: type
+        regex: '\b(Fx)?(BTreeMap|HashMap|HashSet|Vec|VecDeque)<'
+    - not:
+        matches: in-test-code

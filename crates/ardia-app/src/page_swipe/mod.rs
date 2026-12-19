@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{OnceLock, Weak};
 
 use ardia_engine::{EngineEvent, PageScrollAck, PageViewQuery};
@@ -27,7 +27,7 @@ pub use owner::{Owner, Source};
 pub struct PageSwipes {
     tracker: SwipeTracker,
     owner: Owner,
-    queued: HashMap<WindowId, Vec<PageSwipe>>,
+    queued: HashMap<WindowId, VecDeque<PageSwipe>>,
     lists: HashSet<WindowId>,
 }
 
@@ -73,12 +73,12 @@ fn count_outcome(tracker: &mut SwipeTracker) {
     }
 }
 
-fn enqueue(queued: &mut HashMap<WindowId, Vec<PageSwipe>>, window: WindowId, swipe: PageSwipe) {
-    let list = queued.entry(window).or_default();
-    if list.len() >= MAX_QUEUED {
-        list.remove(0);
-    }
-    list.push(swipe);
+fn enqueue(
+    queued: &mut HashMap<WindowId, VecDeque<PageSwipe>>,
+    window: WindowId,
+    swipe: PageSwipe,
+) {
+    ardia_engine::recent::push_capped::<_, MAX_QUEUED>(queued.entry(window).or_default(), swipe);
 }
 
 struct Lookup<'a> {
@@ -328,7 +328,12 @@ impl AppCoordinator {
     }
 
     pub(crate) fn take_page_swipes_of(&self, window: &WindowId) -> Vec<PageSwipe> {
-        swipes().lock().queued.remove(window).unwrap_or_default()
+        swipes()
+            .lock()
+            .queued
+            .remove(window)
+            .unwrap_or_default()
+            .into()
     }
 
     pub(crate) fn note_swipe_list_of(&self, window: &WindowId, list: SwipeList) {
@@ -445,6 +450,25 @@ mod tests {
                 "{name} needs a port-fields.json description"
             );
         }
+    }
+
+    #[test]
+    fn closing_a_window_forgets_its_swipe_list_and_pending_frames() {
+        let app = AppCoordinator::new(
+            std::sync::Arc::new(ardia_state::BrowserStore::in_memory(
+                ardia_ui::mock::fresh_state(),
+                ardia_state::ids::IdGen::with_launch("swipe-close"),
+            )),
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::coordinator::CoordinatorConfig::default(),
+        );
+        let window = WindowId::new("swipe-close");
+        app.note_swipe_list_of(&window, SwipeList::Open);
+        swipes().lock().queued.entry(window.clone()).or_default();
+        app.forget_closed_window(&window);
+        let guard = swipes().lock();
+        assert!(!guard.lists.contains(&window));
+        assert!(!guard.queued.contains_key(&window));
     }
 
     #[test]

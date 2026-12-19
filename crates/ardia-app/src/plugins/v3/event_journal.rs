@@ -141,7 +141,7 @@ enum DiskOp {
     },
     Rewrite {
         path: PathBuf,
-        lines: Vec<String>,
+        lines: std::vec::IntoIter<String>,
         for_purge: bool,
     },
     WipeProfile {
@@ -738,12 +738,12 @@ fn serialize_lines<'a>(events: impl Iterator<Item = &'a JournalEvent>) -> (Vec<S
 fn prepare_rewrite_journal(inner: &mut Inner, for_purge: bool) -> Option<DiskOp> {
     let path = inner.path.clone()?;
     let target_bytes = MAX_JOURNAL_FILE_BYTES / 2;
-    let (mut lines, mut total) = serialize_lines(inner.events.iter());
+    let (lines, mut total) = serialize_lines(inner.events.iter());
+    let mut lines = lines.into_iter();
     while total > target_bytes && inner.events.len() > 1 {
         inner.events.pop_front();
-        if let Some(removed) = lines.first() {
+        if let Some(removed) = lines.next() {
             total = total.saturating_sub(removed.len() as u64 + 1);
-            lines.remove(0);
         }
     }
     inner.earliest_seq = inner.events.front().map_or(inner.next_seq, |e| e.seq);

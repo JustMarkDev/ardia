@@ -159,7 +159,7 @@ impl AppCoordinator {
                 .shown
                 .take_if(|shown| shown.kind == kind)
                 .map(|shown| shown.id);
-            offers.queue.push(Offer {
+            offers.queue.push_back(Offer {
                 id,
                 kind: kind.to_owned(),
                 payload: full,
@@ -183,10 +183,10 @@ impl AppCoordinator {
     fn webkit_show_next_offer(&self, tab: &TabId) {
         let next = with_book(|book| {
             let offers = book.offers.get_mut(tab)?;
-            if offers.shown.is_some() || offers.queue.is_empty() {
+            if offers.shown.is_some() {
                 return None;
             }
-            let offer = offers.queue.remove(0);
+            let offer = offers.queue.pop_front()?;
             offers.shown = Some(offer.clone());
             Some(offer)
         });

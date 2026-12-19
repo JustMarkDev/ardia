@@ -111,6 +111,7 @@ pub(crate) struct EngineTabState {
 #[derive(Default)]
 pub(crate) struct TabRuntime {
     pub engine: EngineTabState,
+    pub site_visits: Option<Box<crate::webkit::site_sync::SiteVisits>>,
     pub consumed_auto_home: bool,
     pub reload_on_bind: Option<super::ReloadOnBind>,
     pub launch_card: bool,
@@ -276,9 +277,9 @@ pub struct Bridge {
     pub sync_engine: Option<Arc<crate::sync_engine::SyncEngine>>,
     pub sync_init: crate::sync_engine::ui_bridge::SyncInit,
     pub shared_folders: Option<Arc<crate::shared_folders::SharedFolders>>,
-    pub(crate) page_icons: HashMap<String, Option<crate::page_icons::PageIcon>>,
+    pub(crate) page_icons: crate::page_icons::PageIcons,
     pub(crate) page_icons_revision: u64,
-    pub page_icon_queue: HashMap<ProfileId, Vec<String>>,
+    pub(crate) page_icon_queue: crate::page_icons::PageIconQueue,
     pub file_icons: crate::library_actions::FileIcons,
     pub page_overlays: crate::page_overlays::PageOverlayBook,
     pub settings_data: crate::settings_data::SettingsData,

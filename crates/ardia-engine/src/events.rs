@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,6 +12,7 @@ use serde_json::Value;
 use smallvec::SmallVec;
 
 use crate::LinkActivation;
+use crate::recent::Recent;
 use crate::types::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -758,13 +759,16 @@ struct Limits {
     bytes: usize,
 }
 
+const SCROLL_HISTORY: usize = 256;
+
 struct QueueState {
     slots: VecDeque<Option<(EngineEvent, Option<CoalesceKey>, EventStamp)>>,
     head_seq: u64,
     live: usize,
     bytes: usize,
     latest: HashMap<CoalesceKey, u64>,
-    lost_scrolls: HashSet<ViewToken>,
+    lost_scrolls: Recent<ViewToken, bool, SCROLL_HISTORY>,
+    require_scroll_begin: bool,
     refused: VecDeque<(EngineEvent, EventStamp)>,
     dropped: u64,
     dropped_stamp: EventStamp,
@@ -782,7 +786,8 @@ impl QueueState {
             live: 0,
             bytes: 0,
             latest: HashMap::new(),
-            lost_scrolls: HashSet::new(),
+            lost_scrolls: Recent::default(),
+            require_scroll_begin: false,
             refused: VecDeque::new(),
             dropped: 0,
             dropped_stamp: None,
@@ -813,8 +818,17 @@ impl QueueState {
         }
         if let EngineEvent::PageScroll { view, ack, .. } = &event {
             if *ack == PageScrollAck::Begin {
-                self.lost_scrolls.remove(view);
-            } else if self.lost_scrolls.contains(view) {
+                if self.require_scroll_begin {
+                    self.lost_scrolls.insert(*view, false);
+                } else {
+                    self.lost_scrolls.remove(view);
+                }
+            } else if self
+                .lost_scrolls
+                .get(view)
+                .copied()
+                .unwrap_or(self.require_scroll_begin)
+            {
                 self.dropped += 1;
                 self.dropped_stamp = stamp;
                 return;
@@ -838,7 +852,7 @@ impl QueueState {
             self.dropped += 1;
             self.dropped_stamp = stamp.clone();
             if let EngineEvent::PageScroll { view, .. } = &event {
-                self.lost_scrolls.insert(*view);
+                self.require_scroll_begin |= self.lost_scrolls.insert(*view, true).is_some();
             }
             self.refuse(&event, &stamp);
             return;
@@ -858,7 +872,7 @@ impl QueueState {
             self.dropped += lost.len() as u64;
             for (lost, stamp) in &lost {
                 if let EngineEvent::PageScroll { view, .. } = lost {
-                    self.lost_scrolls.insert(*view);
+                    self.require_scroll_begin |= self.lost_scrolls.insert(*view, true).is_some();
                 }
                 self.refuse(lost, stamp);
             }
@@ -959,7 +973,9 @@ impl Queue {
     }
 
     fn mark_finished(&self) {
-        self.state.lock().finished = true;
+        let mut state = self.state.lock();
+        state.finished = true;
+        state.lost_scrolls = Recent::default();
     }
 
     fn wake(&self) {
@@ -1845,6 +1861,29 @@ mod tests {
         });
         send(&bus, [E::QuitCancelled, E::WillShutDown]);
         assert_eq!((seen.load(Ordering::SeqCst), ev.pending()), (1, 2));
+    }
+
+    #[test]
+    fn retained_scroll_losses_plateau() {
+        let (bus, ev) = sub(EventBus::with_capacity(1));
+        bus.publish(E::Started);
+        for view in 1..=10_000 {
+            bus.publish(E::PageScroll {
+                view: ViewToken::from_raw(view).unwrap(),
+                ack: Ack::Begin,
+                consumed: false,
+            });
+        }
+        let _ = ev.drain();
+        bus.publish(ack(Ack::Update, false));
+        assert_eq!(ev.drain(), [drop_ev(1)]);
+        assert_eq!(ev.queue.state.lock().lost_scrolls.len(), SCROLL_HISTORY);
+        bus.publish(ack(Ack::Begin, true));
+        assert_eq!(ev.drain(), [ack(Ack::Begin, true)]);
+        bus.publish(ack(Ack::Update, false));
+        assert_eq!(ev.drain(), [ack(Ack::Update, false)]);
+        bus.close();
+        assert!(ev.queue.state.lock().lost_scrolls.is_empty());
     }
 
     #[test]

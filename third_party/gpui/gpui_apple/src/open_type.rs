@@ -175,8 +175,8 @@ fn append_system_fallbacks(fallback_array: CFMutableArrayRef, font: &CTFont) {
         static LANGUAGES: CFArray<CFString> = unsafe {
             CFArray::wrap_under_create_rule(CFLocaleCopyPreferredLanguages())
         };
-        static CASCADES: std::cell::RefCell<Vec<(CTFont, Vec<CTFontDescriptor>)>> = const {
-            std::cell::RefCell::new(Vec::new())
+        static CASCADES: std::cell::RefCell<std::collections::VecDeque<(CTFont, Vec<CTFontDescriptor>)>> = const {
+            std::cell::RefCell::new(std::collections::VecDeque::new())
         };
     }
 
@@ -193,9 +193,9 @@ fn append_system_fallbacks(fallback_array: CFMutableArrayRef, font: &CTFont) {
                         .collect()
                 });
                 if cache.len() == 16 {
-                    cache.remove(0);
+                    cache.pop_front();
                 }
-                cache.push((font.clone(), descriptors));
+                cache.push_back((font.clone(), descriptors));
                 cache.len() - 1
             });
         for desc in &cache[index].1 {

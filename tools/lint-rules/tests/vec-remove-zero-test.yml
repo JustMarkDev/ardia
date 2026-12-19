@@ -1,0 +1,11 @@
+id: vec-remove-zero
+valid:
+  - 'fn dequeue(q: &mut VecDeque<u8>) { q.pop_front(); }'
+  - 'fn replace(queue: &mut Vec<u8>, i: usize) { queue.remove(i); queue.push(4); }'
+  - '#[test] fn sample() { events.remove(0); }'
+  - 'fn build() { roots.insert(0, first); }'
+invalid:
+  - 'fn enqueue(q: &mut Vec<u8>) { if q.len() == 3 { q.remove(0); } q.push(4); }'
+  - 'fn shrink() { while size > budget { events.pop_front(); rows.remove(0); } }'
+  - 'fn take() { let item = self.queue.remove(0); }'
+  - 'fn prepend() { self.pending_events.insert(0, event); }'

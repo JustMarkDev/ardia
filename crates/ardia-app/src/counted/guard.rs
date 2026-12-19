@@ -343,7 +343,6 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("control_ops/logpoints.rs HELD", "data"),
     ("coordinator.rs events_ahead", "data"),
     ("coordinator.rs jobs", "token-captured"),
-    ("coordinator/bridge.rs page_icon_queue", "no-telemetry"),
     ("download_hooks.rs order", "data"),
     ("download_mover.rs record_order", "data"),
     ("events_pump.rs outer", "data"),

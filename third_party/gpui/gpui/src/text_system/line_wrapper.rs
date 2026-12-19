@@ -1,5 +1,5 @@
+use super::TextCache;
 use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
-use collections::FxHashMap;
 use std::{borrow::Cow, iter, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -38,7 +38,7 @@ pub struct LineWrapper {
 /// Cached character widths for one font and size.
 pub(crate) struct CharWidthCache {
     ascii: [Option<Pixels>; 128],
-    other: FxHashMap<char, Pixels>,
+    other: TextCache<char, Pixels, 1024>,
     text_buffer: String,
 }
 
@@ -46,7 +46,7 @@ impl Default for CharWidthCache {
     fn default() -> Self {
         Self {
             ascii: [None; 128],
-            other: FxHashMap::default(),
+            other: TextCache::default(),
             text_buffer: String::new(),
         }
     }
@@ -72,8 +72,10 @@ impl LineWrapper {
     }
 
     pub(crate) fn into_char_widths(mut self) -> CharWidthCache {
-        self.text_buffer.clear();
-        self.char_widths.text_buffer = self.text_buffer;
+        if self.text_buffer.capacity() <= 16 * 1024 {
+            self.text_buffer.clear();
+            self.char_widths.text_buffer = self.text_buffer;
+        }
         self.char_widths
     }
 
@@ -577,11 +579,12 @@ fn width_for_char(
             char_widths.ascii[c as usize] = Some(width);
             width
         }
+    } else if let Some(&width) = char_widths.other.values.get(&c) {
+        width
     } else {
-        *char_widths
-            .other
-            .entry(c)
-            .or_insert_with(|| text_system.layout_width(font_id, font_size, c))
+        let width = text_system.layout_width(font_id, font_size, c);
+        char_widths.other.insert(c, width);
+        width
     }
 }
 

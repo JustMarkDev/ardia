@@ -229,14 +229,46 @@ impl Drop for MissingGlyphReceiver {
     }
 }
 
+const MAX_RASTER_BOUNDS: usize = 16_384;
+const MAX_WRAPPER_SIZES: usize = 32;
+
+struct TextCache<K, V, const CAP: usize> {
+    values: FxHashMap<K, V>,
+    order: VecDeque<K>,
+}
+
+impl<K, V, const CAP: usize> Default for TextCache<K, V, CAP> {
+    fn default() -> Self {
+        Self {
+            values: FxHashMap::default(),
+            order: VecDeque::new(),
+        }
+    }
+}
+
+impl<K: Clone + Eq + Hash, V, const CAP: usize> TextCache<K, V, CAP> {
+    fn insert(&mut self, key: K, value: V) {
+        if let Some(slot) = self.values.get_mut(&key) {
+            *slot = value;
+            return;
+        }
+        if self.order.len() == CAP {
+            let oldest = self.order.pop_front().unwrap();
+            self.values.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.values.insert(key, value);
+    }
+}
+
 /// The GPUI text rendering sub system.
 pub struct TextSystem {
     pub(crate) id: u64,
     pub(crate) platform_text_system: Arc<dyn PlatformTextSystem>,
     pub(crate) font_ids_by_font: RwLock<FxHashMap<Font, CachedFont>>,
     font_metrics: RwLock<FxHashMap<FontId, FontMetrics>>,
-    raster_bounds: RwLock<FxHashMap<RenderGlyphParams, Bounds<DevicePixels>>>,
-    wrapper_pool: Mutex<FxHashMap<FontIdWithSize, Vec<CharWidthCache>>>,
+    raster_bounds: RwLock<TextCache<RenderGlyphParams, Bounds<DevicePixels>, MAX_RASTER_BOUNDS>>,
+    wrapper_pool: Mutex<TextCache<FontIdWithSize, Option<CharWidthCache>, MAX_WRAPPER_SIZES>>,
     pub(crate) fallback_font_stack: SmallVec<[Font; 2]>,
     font_generation: Arc<AtomicUsize>,
     missing_glyph_reporter: Arc<MissingGlyphReporter>,
@@ -526,12 +558,13 @@ impl TextSystem {
 
     /// Returns a handle to a line wrapper, for the given font and font size.
     pub fn line_wrapper(self: &Arc<Self>, font: Font, font_size: Pixels) -> LineWrapperHandle {
-        let lock = &mut self.wrapper_pool.lock();
         let font_id = self.resolve_font(&font);
-        let char_widths = lock
-            .entry(FontIdWithSize { font_id, font_size })
-            .or_default()
-            .pop()
+        let char_widths = self
+            .wrapper_pool
+            .lock()
+            .values
+            .get_mut(&FontIdWithSize { font_id, font_size })
+            .and_then(Option::take)
             .unwrap_or_default();
         let wrapper = LineWrapper::new(font_id, font_size, self.clone(), char_widths);
 
@@ -544,12 +577,14 @@ impl TextSystem {
     /// Get the rasterized size and location of a specific, rendered glyph.
     pub(crate) fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
         let raster_bounds = self.raster_bounds.upgradable_read();
-        if let Some(bounds) = raster_bounds.get(params) {
+        if let Some(bounds) = raster_bounds.values.get(params) {
             Ok(*bounds)
         } else {
             let mut raster_bounds = RwLockUpgradableReadGuard::upgrade(raster_bounds);
             let bounds = self.platform_text_system.glyph_raster_bounds(params)?;
-            raster_bounds.insert(params.clone(), bounds);
+            if params.scale_factor.is_finite() && f32::from(params.font_size).is_finite() {
+                raster_bounds.insert(params.clone(), bounds);
+            }
             Ok(bounds)
         }
     }
@@ -1109,7 +1144,7 @@ impl WindowTextSystem {
     }
 }
 
-#[derive(Hash, Eq, PartialEq)]
+#[derive(Clone, Hash, Eq, PartialEq)]
 struct FontIdWithSize {
     font_id: FontId,
     font_size: Pixels,
@@ -1123,15 +1158,19 @@ pub struct LineWrapperHandle {
 
 impl Drop for LineWrapperHandle {
     fn drop(&mut self) {
-        let mut state = self.text_system.wrapper_pool.lock();
         let wrapper = self.wrapper.take().unwrap();
-        state
-            .get_mut(&FontIdWithSize {
-                font_id: wrapper.font_id,
-                font_size: wrapper.font_size,
-            })
-            .unwrap()
-            .push(wrapper.into_char_widths());
+        let key = FontIdWithSize {
+            font_id: wrapper.font_id,
+            font_size: wrapper.font_size,
+        };
+        if !f32::from(key.font_size).is_finite() {
+            return;
+        }
+        let widths = wrapper.into_char_widths();
+        self.text_system
+            .wrapper_pool
+            .lock()
+            .insert(key, Some(widths));
     }
 }
 
@@ -1569,6 +1608,37 @@ mod font_resolution_tests {
 mod line_wrapper_pool_tests {
     use super::*;
     use crate::NoopTextSystem;
+
+    #[test]
+    fn retained_text_sizes_plateau() {
+        let system = Arc::new(TextSystem::new(Arc::new(NoopTextSystem::new())));
+        let held = system.line_wrapper(font(".ZedMono"), px(12.));
+        for n in 1..=1024 {
+            drop(system.line_wrapper(font(".ZedMono"), px(n as f32)));
+        }
+        drop(held);
+        assert!(system.wrapper_pool.lock().values.len() <= MAX_WRAPPER_SIZES);
+    }
+
+    #[test]
+    fn retained_glyph_bounds_plateau() {
+        let system = TextSystem::new(Arc::new(NoopTextSystem::new()));
+        for n in 0..100_000 {
+            system
+                .raster_bounds(&RenderGlyphParams {
+                    font_id: FontId(0),
+                    glyph_id: GlyphId(n),
+                    font_size: px(16.),
+                    subpixel_variant: Default::default(),
+                    scale_factor: 1.,
+                    is_emoji: false,
+                    subpixel_rendering: false,
+                    dilation: 0,
+                })
+                .unwrap();
+        }
+        assert_eq!(system.raster_bounds.read().values.len(), MAX_RASTER_BOUNDS);
+    }
 
     #[test]
     fn pooled_line_wrappers_do_not_retain_text_system() {

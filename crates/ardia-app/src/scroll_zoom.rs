@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use ardia_engine::recent::{Recent, Ring};
 use ardia_state::TabId;
 use ardia_telemetry::consent::Consent;
 use serde_json::{Value, json};
@@ -35,7 +36,6 @@ pub fn enabled() -> bool {
 struct Credit {
     at: Instant,
     delta: f64,
-    tab: TabId,
     consent: Option<Consent>,
 }
 
@@ -44,9 +44,24 @@ pub struct WheelZoom {
     accumulated: f64,
     gesture_trackpad: bool,
     smooth_run: Option<SmoothRun>,
-    credits: Vec<Credit>,
-    last_replies: HashMap<TabId, Instant>,
-    armed: Vec<Armed>,
+    credits: Recent<TabId, TabCredits, 64>,
+    armed: HashMap<TabId, Armed>,
+}
+
+#[derive(Debug, Default)]
+struct TabCredits {
+    queue: Ring<Credit, CREDIT_LIMIT>,
+    last_reply: Option<Instant>,
+}
+
+impl TabCredits {
+    fn drop_stale(&mut self, now: Instant) {
+        while self
+            .queue
+            .pop_front_if(|credit| now.saturating_duration_since(credit.at) > CREDIT_LIFETIME)
+            .is_some()
+        {}
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +88,6 @@ pub struct Scroll {
 
 #[derive(Debug)]
 struct Armed {
-    tab: TabId,
     since: Instant,
     pushed: Instant,
 }
@@ -157,7 +171,7 @@ impl WheelZoom {
     }
 
     pub fn route(&self, tab: &TabId, now: Instant) -> Route {
-        let Some(armed) = self.armed.iter().find(|armed| &armed.tab == tab) else {
+        let Some(armed) = self.armed.get(tab) else {
             return Route::Unarmed;
         };
         if now.saturating_duration_since(armed.since) < ARM_SETTLE {
@@ -169,78 +183,55 @@ impl WheelZoom {
     }
 
     pub fn armed_now(&mut self, tab: TabId, now: Instant) {
-        self.armed.retain(|armed| armed.tab != tab);
-        self.armed.push(Armed {
+        self.armed.insert(
             tab,
-            since: now,
-            pushed: now,
-        });
+            Armed {
+                since: now,
+                pushed: now,
+            },
+        );
     }
 
     pub fn rearmed(&mut self, tab: &TabId, now: Instant) {
-        if let Some(armed) = self.armed.iter_mut().find(|armed| &armed.tab == tab) {
+        if let Some(armed) = self.armed.get_mut(tab) {
             armed.pushed = now;
         }
     }
 
     pub fn disarm_all(&mut self) -> Vec<TabId> {
-        std::mem::take(&mut self.armed)
-            .into_iter()
-            .map(|armed| armed.tab)
-            .collect()
-    }
-
-    fn drop_stale(&mut self, now: Instant) {
-        self.credits
-            .retain(|credit| now.saturating_duration_since(credit.at) <= CREDIT_LIFETIME);
+        std::mem::take(&mut self.armed).into_keys().collect()
     }
 
     pub fn offer(&mut self, tab: TabId, delta: f64, now: Instant, consent: Option<Consent>) {
-        self.drop_stale(now);
-        if self
-            .credits
-            .iter()
-            .filter(|credit| credit.tab == tab)
-            .count()
-            >= CREDIT_LIMIT
-            && let Some(oldest) = self.credits.iter().position(|credit| credit.tab == tab)
-        {
-            self.credits.remove(oldest);
-        }
-        self.credits.push(Credit {
+        let mut credits = self.credits.remove(&tab).unwrap_or_default();
+        credits.drop_stale(now);
+        credits.queue.push(Credit {
             at: now,
             delta,
-            tab,
             consent,
         });
+        self.credits.insert(tab, credits);
     }
 
     pub fn redeem(&mut self, tab: &TabId, now: Instant) -> Option<Redeemed> {
-        self.drop_stale(now);
-        let previous_reply = self.last_replies.insert(tab.clone(), now);
-        let mut redeemed: Option<Redeemed> = None;
-        while let Some(at) = self.credits.iter().position(|credit| &credit.tab == tab) {
-            let merged_before_previous_reply =
-                previous_reply.is_some_and(|previous| self.credits[at].at <= previous);
-            if redeemed.is_some() && !merged_before_previous_reply {
-                break;
-            }
-            let credit = self.credits.remove(at);
-            match redeemed.as_mut() {
-                Some(sum) => {
-                    sum.delta += credit.delta;
-                    sum.wheels += 1;
-                }
-                None => {
-                    redeemed = Some(Redeemed {
-                        delta: credit.delta,
-                        wheels: 1,
-                        consent: credit.consent,
-                    })
-                }
+        let credits = self.credits.get_mut(tab)?;
+        credits.drop_stale(now);
+        let previous = credits.last_reply.replace(now);
+        let mut result = credits.queue.pop_front().map(|credit| Redeemed {
+            delta: credit.delta,
+            wheels: 1,
+            consent: credit.consent,
+        });
+        if let (Some(sum), Some(previous)) = (&mut result, previous) {
+            while let Some(credit) = credits.queue.pop_front_if(|credit| credit.at <= previous) {
+                sum.delta += credit.delta;
+                sum.wheels += 1;
             }
         }
-        redeemed
+        if credits.queue.is_empty() {
+            self.credits.remove(tab);
+        }
+        result
     }
 }
 
@@ -305,34 +296,43 @@ fn push_arm(me: &AppCoordinator, tab: &TabId) -> bool {
 
 const USER_ZOOMS_KEPT: usize = 32;
 
-fn user_zooms() -> &'static Mutex<Vec<TabId>> {
-    static USER_ZOOMS: OnceLock<Mutex<Vec<TabId>>> = OnceLock::new();
-    USER_ZOOMS.get_or_init(|| Mutex::new(Vec::new()))
+type UserZooms = Recent<TabId, (), USER_ZOOMS_KEPT>;
+
+fn user_zooms() -> &'static Mutex<UserZooms> {
+    static USER_ZOOMS: OnceLock<Mutex<UserZooms>> = OnceLock::new();
+    USER_ZOOMS.get_or_init(Mutex::default)
 }
 
-fn note_user_zoom(queue: &mut Vec<TabId>, tab: TabId) {
-    queue.retain(|queued| queued != &tab);
-    queue.push(tab);
-    if queue.len() > USER_ZOOMS_KEPT {
-        queue.remove(0);
+fn note_user_zoom(queue: &mut UserZooms, tab: TabId) {
+    queue.insert(tab, ());
+}
+
+pub(crate) fn forget_tab(tab: &TabId) {
+    if let Ok(mut wheel) = wheel().lock() {
+        wheel.armed.remove(tab);
+        wheel.credits.remove(tab);
+    }
+    if let Ok(mut queue) = user_zooms().lock() {
+        queue.remove(tab);
     }
 }
 
 fn take_user_zooms_from(
-    queue: &mut Vec<TabId>,
+    queue: &mut UserZooms,
     state: &ardia_state::BrowserState,
     window: &ardia_state::WindowId,
 ) -> Vec<TabId> {
-    let (taken, kept): (Vec<TabId>, Vec<TabId>) =
-        std::mem::take(queue).into_iter().partition(|tab| {
-            state
-                .tab(tab.as_str())
-                .is_some_and(|t| &t.window_id == window)
-        });
-    *queue = kept
-        .into_iter()
-        .filter(|tab| state.tab(tab.as_str()).is_some())
-        .collect();
+    let mut taken = Vec::new();
+    queue.retain(|tab, _| {
+        let Some(listed) = state.tab(tab.as_str()) else {
+            return false;
+        };
+        if &listed.window_id == window {
+            taken.push(tab.clone());
+            return false;
+        }
+        true
+    });
     taken
 }
 
@@ -728,6 +728,18 @@ mod tests {
     }
 
     #[test]
+    fn retained_wheel_replies_plateau() {
+        let mut wheel = WheelZoom::default();
+        let now = Instant::now();
+        for n in 0..10_000 {
+            let tab = TabId::from(format!("tab-{n}"));
+            wheel.offer(tab.clone(), 1., now, None);
+            assert!(wheel.redeem(&tab, now).is_some());
+        }
+        assert!(wheel.credits.is_empty());
+    }
+
+    #[test]
     fn a_reply_spends_only_its_own_tabs_credits_and_stale_ones_are_dropped() {
         let mut wheel = WheelZoom::default();
         let tab = TabId::from("t-1");
@@ -998,13 +1010,16 @@ mod tests {
 
     #[test]
     fn user_zooms_stay_bounded_and_go_to_their_own_window() {
-        let mut queue = Vec::new();
+        let mut queue = UserZooms::default();
         for n in 0..(USER_ZOOMS_KEPT + 8) {
             note_user_zoom(&mut queue, TabId::from(format!("t{n}")));
         }
         note_user_zoom(&mut queue, TabId::from("t9".to_owned()));
         assert_eq!(queue.len(), USER_ZOOMS_KEPT);
-        assert_eq!(queue.last(), Some(&TabId::from("t9".to_owned())));
+        assert_eq!(
+            queue.iter().last().map(|(tab, _)| tab),
+            Some(&TabId::from("t9".to_owned()))
+        );
         assert_eq!(
             take_user_zooms_from(
                 &mut queue,

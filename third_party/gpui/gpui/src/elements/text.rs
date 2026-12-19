@@ -1396,7 +1396,7 @@ struct ResolvedAsciiFont {
 
 #[derive(Default)]
 struct AsciiShaper {
-    fonts: SmallVec<[((u64, usize, FontId, u32), AsciiFontMetrics); 8]>,
+    fonts: std::collections::VecDeque<((u64, usize, FontId, u32), AsciiFontMetrics)>,
     resolved_fonts: SmallVec<[ResolvedAsciiFont; 8]>,
 }
 
@@ -1409,9 +1409,9 @@ impl AsciiShaper {
             return &mut self.fonts[0].1;
         }
         if self.fonts.len() >= 16 {
-            self.fonts.pop();
+            self.fonts.pop_back();
         }
-        self.fonts.insert(0, (key, AsciiFontMetrics::new()));
+        self.fonts.push_front((key, AsciiFontMetrics::new()));
         &mut self.fonts[0].1
     }
 

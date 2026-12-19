@@ -1,5 +1,7 @@
 mod navigation;
 
+pub(crate) use navigation::SiteVisits;
+
 pub use ardia_webkit::site_sync::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -235,12 +237,10 @@ impl CookieObservations {
 
 #[derive(Default)]
 struct SyncState {
-    trails: HashMap<TabId, Vec<(String, f64)>>,
     hooked: bool,
     next_timer: u64,
     timers: HashMap<String, u64>,
     observations: HashMap<String, CookieObservations>,
-    tab_urls: HashMap<TabId, String>,
 }
 
 static SYNC: Mutex<Option<SyncState>> = Mutex::new(None);

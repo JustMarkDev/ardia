@@ -44,7 +44,7 @@ struct Offer {
 
 #[derive(Default)]
 struct Offers {
-    queue: Vec<Offer>,
+    queue: std::collections::VecDeque<Offer>,
     shown: Option<Offer>,
 }
 

@@ -50,7 +50,7 @@ pub(crate) struct CosmicTextSystemState {
     pub(crate) font_system: FontSystem,
     scratch: ShapeBuffer,
     swash_scale_context: ScaleContext,
-    pending_glyph_images: HashMap<RenderGlyphParams, swash::scale::image::Image>,
+    pending_glyph_image: Option<(RenderGlyphParams, swash::scale::image::Image)>,
     /// Contains all already loaded fonts, including all faces. Indexed by `FontId`.
     pub(crate) loaded_fonts: Vec<LoadedFont>,
     loaded_font_ids_by_key: HashMap<LoadedFontKey, FontId>,
@@ -197,7 +197,7 @@ impl CosmicTextSystem {
             font_system,
             scratch: ShapeBuffer::default(),
             swash_scale_context: ScaleContext::new(),
-            pending_glyph_images: HashMap::default(),
+            pending_glyph_image: None,
             loaded_fonts: Vec::new(),
             loaded_font_ids_by_key: HashMap::default(),
             variable_fonts: HashMap::default(),
@@ -220,7 +220,7 @@ impl CosmicTextSystem {
             font_system,
             scratch: ShapeBuffer::default(),
             swash_scale_context: ScaleContext::new(),
-            pending_glyph_images: HashMap::default(),
+            pending_glyph_image: None,
             loaded_fonts: Vec::new(),
             loaded_font_ids_by_key: HashMap::default(),
             variable_fonts: HashMap::default(),
@@ -744,9 +744,8 @@ impl CosmicTextSystemState {
             origin: point(image.placement.left.into(), (-image.placement.top).into()),
             size: size(image.placement.width.into(), image.placement.height.into()),
         };
-        if !bounds.is_zero() {
-            self.pending_glyph_images.insert(params.clone(), image);
-        }
+        self.pending_glyph_image = (!bounds.is_zero() && image.data.capacity() <= 1024 * 1024)
+            .then(|| (params.clone(), image));
         Ok(bounds)
     }
 
@@ -760,8 +759,8 @@ impl CosmicTextSystemState {
             anyhow::bail!("glyph bounds are empty");
         }
 
-        let mut image = match self.pending_glyph_images.remove(params) {
-            Some(image) => image,
+        let mut image = match self.pending_glyph_image.take_if(|(key, _)| key == params) {
+            Some((_, image)) => image,
             None => self.render_glyph_image(params)?,
         };
         let bitmap_size = glyph_bounds.size;
@@ -1755,6 +1754,33 @@ mod tests {
         let text_system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
         text_system.add_fonts(vec![Cow::Borrowed(IBM_PLEX)])?;
         Ok(text_system)
+    }
+
+    #[test]
+    fn a_bounds_only_pass_keeps_one_image_and_rerenders_a_displaced_glyph() -> Result<()> {
+        let system = text_system()?;
+        let font_id = system.font_id(&gpui::font("IBM Plex Sans"))?;
+        let glyph_id = system.glyph_for_char(font_id, 'M').unwrap();
+        let params = |n| RenderGlyphParams {
+            font_id,
+            glyph_id,
+            font_size: gpui::px(n as f32),
+            subpixel_variant: point(0, 0),
+            scale_factor: 1.,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation: 0,
+        };
+        let first = params(12);
+        let bounds = system.glyph_raster_bounds(&first)?;
+        let expected = system.rasterize_glyph(&first, bounds)?;
+        for n in 12..=128 {
+            system.glyph_raster_bounds(&params(n))?;
+        }
+        assert_eq!(system.rasterize_glyph(&first, bounds)?, expected);
+        let state = system.0.read();
+        assert_eq!(state.pending_glyph_image.as_ref().unwrap().0, params(128));
+        Ok(())
     }
 
     #[test]

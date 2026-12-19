@@ -286,7 +286,7 @@ impl AppCoordinator {
             });
             (
                 bridge.prompts.entries(tab).to_vec(),
-                bridge.prompts.blocked_popups(tab).to_vec(),
+                bridge.prompts.blocked_popups(tab),
                 device,
             )
         };
@@ -665,7 +665,7 @@ impl AppCoordinator {
     }
 
     fn answer_popups(&self, tab: &TabId, answer: PopupsAnswer) {
-        let popups = self.bridge.lock().prompts.blocked_popups(tab).to_vec();
+        let popups = self.bridge.lock().prompts.blocked_popups(tab);
         match answer {
             PopupsAnswer::AlwaysDeny => {
                 if let Some(first) = popups.first() {

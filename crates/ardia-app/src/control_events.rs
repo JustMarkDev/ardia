@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1798,23 +1798,19 @@ const MAX_UNBOUND_COMMITS: usize = 4;
 
 pub(crate) type Seen = (ardia_engine::EngineEvent, ardia_engine::TabInfo);
 
-pub(crate) type UnboundCommits = std::collections::VecDeque<(
+pub(crate) type UnboundCommits = ardia_engine::recent::Recent<
     ardia_engine::EngineTabId,
-    Vec<crate::counted::Counted<Seen>>,
-)>;
+    VecDeque<crate::counted::Counted<Seen>>,
+    MAX_UNBOUND_TABS,
+>;
 
 fn stash_seen(unbound: &mut UnboundCommits, tab: ardia_engine::EngineTabId, seen: Seen) {
-    if let Some((_, events)) = unbound.iter_mut().find(|(t, _)| *t == tab) {
-        if events.len() >= MAX_UNBOUND_COMMITS {
-            events.remove(0);
-        }
-        events.push(crate::counted::Counted::new(seen));
-        return;
+    let seen = crate::counted::Counted::new(seen);
+    if let Some(events) = unbound.get_mut(&tab) {
+        ardia_engine::recent::push_capped::<_, MAX_UNBOUND_COMMITS>(events, seen);
+    } else {
+        unbound.insert(tab, VecDeque::from([seen]));
     }
-    if unbound.len() >= MAX_UNBOUND_TABS {
-        unbound.pop_front();
-    }
-    unbound.push_back((tab, vec![crate::counted::Counted::new(seen)]));
 }
 
 fn reported_after_pages(event: &ardia_engine::EngineEvent) -> bool {
@@ -1837,10 +1833,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn forget_unbound_commits(&self, tab: ardia_engine::EngineTabId) {
-        self.bridge
-            .lock()
-            .unbound_commits
-            .retain(|(t, _)| *t != tab);
+        self.bridge.lock().unbound_commits.remove(&tab);
     }
 
     pub(crate) fn note_control_event_after_pages(
@@ -1865,13 +1858,12 @@ impl AppCoordinator {
     }
 
     pub(crate) fn replay_unbound_commits(&self, tab: ardia_engine::EngineTabId) {
-        let events = {
-            let unbound = &mut self.bridge.lock().unbound_commits;
-            let at = unbound.iter().position(|(t, _)| *t == tab);
-            at.and_then(|at| unbound.remove(at))
-                .map(|(_, events)| events)
-                .unwrap_or_default()
-        };
+        let events = self
+            .bridge
+            .lock()
+            .unbound_commits
+            .remove(&tab)
+            .unwrap_or_default();
         let Some(state_tab) = self.state_tab(tab) else {
             return;
         };
