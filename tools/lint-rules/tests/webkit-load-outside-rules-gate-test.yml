@@ -1,0 +1,10 @@
+id: webkit-load-outside-rules-gate
+valid:
+  - 'impl FirstLoadTarget for OpeningPage { fn load(&self, url: &str) { start_loading(&self.web, url); } }'
+  - 'pub(super) fn start_loading(web: &WKWebView, url: &str) { unsafe { web.loadRequest(&NSURLRequest::requestWithURL(&target)); } }'
+  - 'pub fn load(tab: &TabId, url: &str) { if let Some((web, ticket)) = armed { queue_navigation(tab.clone(), &web, ticket, url.to_owned()); } }'
+invalid:
+  - 'pub fn load(tab: &TabId, url: &str) { with_page(tab, |page| { start_loading(&page.web, url); }); }'
+  - 'impl Page { fn load(&self, url: &str) { start_loading(&self.web, url); } }'
+  - 'pub fn load(tab: &TabId, url: &str) { with_page(tab, |page| unsafe { page.web.loadRequest(&request); }); }'
+  - 'pub fn open(spec: PageSpec) { unsafe { web.loadFileURL_allowingReadAccessToURL(&target, &folder) }; }'

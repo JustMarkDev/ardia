@@ -30,6 +30,7 @@ use objc2_web_kit::{
 
 use super::first_load::{
     FirstLoad, FirstLoadOutcome, FirstLoadSlot, FirstLoadTarget, SavedHistory, begin_first_load,
+    begin_navigation,
 };
 use super::{
     Disposition, Evaluated, FIND_MAX_COUNT, FRAUD_WARNINGS, HIDE_PASSKEYS, PAGE_SCRIPT, PageNote,

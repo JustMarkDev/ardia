@@ -365,6 +365,232 @@ fn every_interleaving_of_close_navigation_stop_and_the_rules_settles_on_one_owne
     assert_eq!(explored, 240);
 }
 
+#[derive(Default)]
+struct Rules {
+    attached: Cell<bool>,
+    waiting: RefCell<Vec<Box<dyn FnOnce()>>>,
+}
+
+impl Rules {
+    fn when_ready(&self, run: Box<dyn FnOnce()>) {
+        if self.attached.get() {
+            run();
+        } else {
+            self.waiting.borrow_mut().push(run);
+        }
+    }
+
+    fn attach(&self) {
+        self.attached.set(true);
+        let waiting = std::mem::take(&mut *self.waiting.borrow_mut());
+        for run in waiting {
+            run();
+        }
+    }
+}
+
+fn open_waiting(page: &Rc<Page>, url: &str, rules: &Rc<Rules>, outcomes: &Outcomes) {
+    let ticket = page.slot.arm();
+    let weak = Rc::downgrade(page);
+    let gate = rules.clone();
+    let seen = outcomes.clone();
+    let plan = FirstLoad {
+        url: url.into(),
+        history: None,
+    };
+    begin_first_load(
+        ticket,
+        plan,
+        move || weak.upgrade().map(Live),
+        move |run| gate.when_ready(run),
+        move |outcome| seen.borrow_mut().push(outcome),
+    );
+}
+
+fn load(page: &Rc<Page>, url: &str, rules: &Rc<Rules>, outcomes: &Outcomes) {
+    if page.closed.get() {
+        return;
+    }
+    let ticket = page.slot.arm();
+    let weak = Rc::downgrade(page);
+    let gate = rules.clone();
+    let seen = outcomes.clone();
+    begin_navigation(
+        ticket,
+        url.into(),
+        move || weak.upgrade().map(Live),
+        move |run| gate.when_ready(run),
+        move |outcome| seen.borrow_mut().push(outcome),
+    );
+}
+
+fn loads(urls: &[&str]) -> Vec<Call> {
+    urls.iter().map(|url| Call::Load((*url).into())).collect()
+}
+
+#[test]
+fn a_typed_url_waits_for_the_content_rules_and_replaces_the_queued_first_load() {
+    let page = Rc::new(Page::default());
+    let rules = Rc::new(Rules::default());
+    let outcomes: Outcomes = Rc::default();
+    open_waiting(&page, "https://example.com/first", &rules, &outcomes);
+    load(&page, "https://example.com/typed", &rules, &outcomes);
+    assert!(page.calls().is_empty());
+    rules.attach();
+    assert_eq!(page.calls(), loads(&["https://example.com/typed"]));
+    assert_eq!(
+        *outcomes.borrow(),
+        vec![FirstLoadOutcome::Superseded, FirstLoadOutcome::Loaded]
+    );
+}
+
+#[test]
+fn the_newest_typed_url_wins_once_the_rules_attach() {
+    let page = Rc::new(Page::default());
+    let rules = Rc::new(Rules::default());
+    let outcomes: Outcomes = Rc::default();
+    load(&page, "https://example.com/older", &rules, &outcomes);
+    load(&page, "https://example.com/newer", &rules, &outcomes);
+    rules.attach();
+    assert_eq!(page.calls(), loads(&["https://example.com/newer"]));
+    assert_eq!(
+        *outcomes.borrow(),
+        vec![FirstLoadOutcome::Superseded, FirstLoadOutcome::Loaded]
+    );
+}
+
+#[test]
+fn closing_the_page_drops_a_typed_url_waiting_for_the_rules() {
+    let page = Rc::new(Page::default());
+    let rules = Rc::new(Rules::default());
+    let outcomes: Outcomes = Rc::default();
+    load(&page, "https://example.com/typed", &rules, &outcomes);
+    page.closed.set(true);
+    rules.attach();
+    assert!(page.calls().is_empty());
+    assert_eq!(*outcomes.borrow(), vec![FirstLoadOutcome::Closed]);
+}
+
+#[test]
+fn a_typed_url_on_a_page_already_showing_a_site_still_loads_after_the_rules() {
+    let page = Rc::new(Page::default());
+    page.navigate("https://example.com/shown");
+    let rules = Rc::new(Rules::default());
+    let outcomes: Outcomes = Rc::default();
+    load(&page, "https://example.com/typed", &rules, &outcomes);
+    assert_eq!(page.calls(), loads(&["https://example.com/shown"]));
+    rules.attach();
+    assert_eq!(
+        page.calls(),
+        loads(&["https://example.com/shown", "https://example.com/typed"])
+    );
+    assert_eq!(*outcomes.borrow(), vec![FirstLoadOutcome::Loaded]);
+}
+
+#[test]
+fn a_typed_url_loads_at_once_when_the_rules_are_already_attached() {
+    let page = Rc::new(Page::default());
+    let rules = Rc::new(Rules::default());
+    rules.attach();
+    let outcomes: Outcomes = Rc::default();
+    load(&page, "https://example.com/typed", &rules, &outcomes);
+    assert_eq!(page.calls(), loads(&["https://example.com/typed"]));
+    assert_eq!(*outcomes.borrow(), vec![FirstLoadOutcome::Loaded]);
+}
+
+#[test]
+fn typed_urls_in_any_order_send_only_the_newest_request_once_the_rules_attach() {
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Rules,
+        Close,
+        Type(&'static str),
+        Stop,
+        Back,
+    }
+    const FIRST: &str = "https://example.com/first";
+    const BACK: &str = "https://example.com/back";
+    let steps = [
+        Step::Rules,
+        Step::Close,
+        Step::Type("https://example.com/a"),
+        Step::Type("https://example.com/b"),
+        Step::Stop,
+        Step::Back,
+    ];
+    let mut explored = 0;
+    for order in permutations(&steps) {
+        let page = Rc::new(Page::default());
+        let rules = Rc::new(Rules::default());
+        let outcomes: Outcomes = Rc::default();
+        open_waiting(&page, FIRST, &rules, &outcomes);
+        let mut queued = 1;
+        let mut expected: Vec<&str> = Vec::new();
+        let mut pending = Some(FIRST);
+        let mut attached = false;
+        let mut closed = false;
+        for step in &order {
+            match step {
+                Step::Rules => {
+                    rules.attach();
+                    if !closed && let Some(url) = pending.take() {
+                        expected.push(url);
+                    }
+                    pending = None;
+                    attached = true;
+                }
+                Step::Close => {
+                    page.closed.set(true);
+                    closed = true;
+                }
+                Step::Type(url) => {
+                    load(&page, url, &rules, &outcomes);
+                    if !closed {
+                        queued += 1;
+                        if attached {
+                            expected.push(url);
+                        } else {
+                            pending = Some(url);
+                        }
+                    }
+                }
+                Step::Stop if !closed => {
+                    page.slot.disarm();
+                    pending = None;
+                }
+                Step::Back if !closed => {
+                    page.navigate(BACK);
+                    pending = None;
+                    expected.push(BACK);
+                }
+                Step::Stop | Step::Back => {}
+            }
+            if !attached {
+                assert!(
+                    page.calls()
+                        .iter()
+                        .all(|call| *call == Call::Load(BACK.into())),
+                    "{order:?} sent a typed or first request before the rules attached"
+                );
+            }
+        }
+        assert_eq!(page.calls(), loads(&expected), "{order:?}");
+        assert_eq!(outcomes.borrow().len(), queued, "{order:?}");
+        let ran = outcomes
+            .borrow()
+            .iter()
+            .filter(|outcome| **outcome == FirstLoadOutcome::Loaded)
+            .count();
+        assert_eq!(
+            ran,
+            expected.iter().filter(|url| **url != BACK).count(),
+            "{order:?}"
+        );
+        explored += 1;
+    }
+    assert_eq!(explored, 720);
+}
+
 fn permutations<T: Copy>(items: &[T]) -> Vec<Vec<T>> {
     if items.len() <= 1 {
         return vec![items.to_vec()];

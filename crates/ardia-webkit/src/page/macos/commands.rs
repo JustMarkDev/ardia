@@ -1,19 +1,23 @@
 use super::*;
 
 pub fn load(tab: &TabId, url: &str) {
-    with_page(tab, |page| {
-        if !url.is_empty() && NSURL::URLWithString(&NSString::from_str(url)).is_some() {
-            cancel_dialogs(&page.delegate);
-            page.delegate.ivars().first_load.disarm();
-        }
-        start_loading(&page.web, url);
+    if url.is_empty() || NSURL::URLWithString(&NSString::from_str(url)).is_none() {
+        return;
+    }
+    let armed = with_page(tab, |page| {
+        cancel_dialogs(&page.delegate);
+        (page.web.clone(), page.delegate.ivars().first_load.arm())
     });
+    if let Some((web, ticket)) = armed {
+        queue_navigation(tab.clone(), &web, ticket, url.to_owned());
+    }
 }
 
 pub fn go_back(tab: &TabId) {
     with_page(tab, |page| unsafe {
         if page.web.canGoBack() {
             cancel_dialogs(&page.delegate);
+            page.delegate.ivars().first_load.disarm();
         }
         page.web.goBack();
     });
@@ -23,6 +27,7 @@ pub fn go_forward(tab: &TabId) {
     with_page(tab, |page| unsafe {
         if page.web.canGoForward() {
             cancel_dialogs(&page.delegate);
+            page.delegate.ivars().first_load.disarm();
         }
         page.web.goForward();
     });

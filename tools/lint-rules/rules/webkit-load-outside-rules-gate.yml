@@ -1,0 +1,45 @@
+id: webkit-load-outside-rules-gate
+language: rust
+severity: error
+message: "start_loading sends a WebKit request at once. Load only in FirstLoadTarget::load so begin_first_load or begin_navigation waits for content_rules::when_ready and drops the load once the page closes or a newer navigation wins."
+note: "A typed URL called start_loading straight from page::load while the content rules were still compiling, so its request and subresources went out unfiltered (#12135). Queue the load with queue_navigation (or begin_first_load for a new page) instead."
+files:
+  - crates/ardia-webkit/src/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+rule:
+  any:
+    - all:
+        - kind: call_expression
+          has:
+            field: function
+            regex: '(^|::)start_loading$'
+        - not:
+            inside:
+              stopBy: end
+              kind: function_item
+              has:
+                field: name
+                regex: ^load$
+              inside:
+                stopBy: end
+                kind: impl_item
+                has:
+                  field: trait
+                  regex: FirstLoadTarget$
+    - all:
+        - kind: call_expression
+          has:
+            field: function
+            kind: field_expression
+            has:
+              field: field
+              regex: ^(loadRequest|loadFileURL_allowingReadAccessToURL)$
+        - not:
+            inside:
+              stopBy: end
+              kind: function_item
+              has:
+                field: name
+                regex: ^start_loading$

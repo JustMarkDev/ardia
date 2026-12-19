@@ -93,6 +93,22 @@ pub fn finish_first_load(
     }
 }
 
+pub fn finish_navigation(
+    target: &impl FirstLoadTarget,
+    ticket: u64,
+    url: &str,
+) -> FirstLoadOutcome {
+    if !target.owned() {
+        return FirstLoadOutcome::Closed;
+    }
+    if !target.armed(ticket) {
+        return FirstLoadOutcome::Superseded;
+    }
+    target.disarm();
+    target.load(url);
+    FirstLoadOutcome::Loaded
+}
+
 pub fn begin_first_load<T: FirstLoadTarget>(
     ticket: u64,
     plan: FirstLoad,
@@ -100,9 +116,32 @@ pub fn begin_first_load<T: FirstLoadTarget>(
     gate: impl FnOnce(Box<dyn FnOnce()>),
     report: impl FnOnce(FirstLoadOutcome) + 'static,
 ) {
+    behind_gate(resolve, gate, report, move |target| {
+        finish_first_load(target, ticket, plan)
+    });
+}
+
+pub fn begin_navigation<T: FirstLoadTarget>(
+    ticket: u64,
+    url: String,
+    resolve: impl FnOnce() -> Option<T> + 'static,
+    gate: impl FnOnce(Box<dyn FnOnce()>),
+    report: impl FnOnce(FirstLoadOutcome) + 'static,
+) {
+    behind_gate(resolve, gate, report, move |target| {
+        finish_navigation(target, ticket, &url)
+    });
+}
+
+fn behind_gate<T: FirstLoadTarget>(
+    resolve: impl FnOnce() -> Option<T> + 'static,
+    gate: impl FnOnce(Box<dyn FnOnce()>),
+    report: impl FnOnce(FirstLoadOutcome) + 'static,
+    finish: impl FnOnce(&T) -> FirstLoadOutcome + 'static,
+) {
     gate(Box::new(move || {
         let outcome = match resolve() {
-            Some(target) => finish_first_load(&target, ticket, plan),
+            Some(target) => finish(&target),
             None => FirstLoadOutcome::Closed,
         };
         report(outcome);
@@ -213,6 +252,30 @@ mod proofs {
                 history: None,
             },
         );
+        if model.owned {
+            assert_eq!(again, FirstLoadOutcome::Superseded);
+        }
+    }
+
+    #[kani::proof]
+    fn a_queued_navigation_loads_once_and_only_for_an_owned_armed_page_idle_or_not() {
+        let model = Model {
+            owned: kani::any(),
+            armed: kani::any(),
+            idle: kani::any(),
+            saved: Saved::Cleared,
+            effects: Cell::new(0),
+        };
+        let outcome = finish_navigation(&model, 1, "");
+        let live = model.owned && model.armed;
+        assert_eq!(model.did(LOADED), live);
+        assert_eq!(model.did(DISARMED), live);
+        assert!(!model.did(RESTORED));
+        assert_eq!(outcome == FirstLoadOutcome::Loaded, live);
+        if !model.owned {
+            assert_eq!(outcome, FirstLoadOutcome::Closed);
+        }
+        let again = finish_navigation(&model, 1, "");
         if model.owned {
             assert_eq!(again, FirstLoadOutcome::Superseded);
         }

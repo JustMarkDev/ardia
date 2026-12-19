@@ -1027,6 +1027,25 @@ test("a new WebKit page sends its first request, restored or not, only through t
   assert.ok(!direct, `open loads before the content rules attach: ${direct?.[0]}`);
 });
 
+test("a typed WebKit URL waits for the content-rules gate and the newest navigation wins", () => {
+  const commands = maskLiterals(withoutComments(read("crates/ardia-webkit/src/page/macos/commands.rs")));
+  const load = functionBody(commands, "load");
+  assert.ok(load, "page load is missing");
+  assert.match(load, /\bfirst_load\s*\.\s*arm\s*\(\)[^]*\bqueue_navigation\s*\(/,
+    "arm a fresh ticket and queue the load with queue_navigation");
+  const direct = load.match(/\b(?:start_loading|apply_history)\s*\(|loadRequest|loadFileURL/);
+  assert.ok(!direct, `page load sends its request before the content rules attach: ${direct?.[0]}`);
+  for (const name of ["go_back", "go_forward"]) {
+    assert.match(functionBody(commands, name), /\bfirst_load\s*\.\s*disarm\s*\(\)/,
+      `${name} must drop a typed URL still waiting for the content rules`);
+  }
+  const lifecycle = maskLiterals(withoutComments(read("crates/ardia-webkit/src/page/macos/lifecycle.rs")));
+  const queue = functionBody(lifecycle, "queue_navigation");
+  assert.ok(queue, "queue_navigation is missing");
+  assert.match(queue, /\bbegin_navigation\s*\([^;]*\bcontent_rules::when_ready\s*\(\s*1\.0\b/,
+    "queue typed URLs behind content_rules::when_ready with the first load's 1 s cap");
+});
+
 const engine = "crates/ardia-engine/src";
 const telemetry = "crates/ardia-telemetry/src";
 const SUBSECOND_POLL_MS = 1000;
