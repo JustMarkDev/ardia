@@ -986,13 +986,14 @@ pub fn classify_paste(text: &str) -> Option<PasteAction> {
     }
 }
 
+pub(crate) fn address_key(u: &str) -> String {
+    url::Url::parse(u.trim())
+        .map(|p| p.to_string())
+        .unwrap_or_else(|_| u.trim().to_owned())
+}
+
 pub fn same_address(a: &str, b: &str) -> bool {
-    let key = |u: &str| {
-        url::Url::parse(u.trim())
-            .map(|p| p.to_string())
-            .unwrap_or_else(|_| u.trim().to_owned())
-    };
-    key(a) == key(b)
+    address_key(a) == address_key(b)
 }
 
 pub fn same_page(a: &str, b: &str) -> bool {

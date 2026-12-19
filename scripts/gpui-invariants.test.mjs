@@ -522,6 +522,29 @@ test("the Dev gallery references each shared control variant and color role", ()
   assert.deepEqual(missing, [], "add examples to the native component gallery");
 });
 
+test("omnibox selection streams into bounded heaps and reuses the tab index", () => {
+  const core = "crates/ardia-omnibox/src";
+  const desktop = `${ui}/omnibox`;
+  const ranked = [`${core}/suggest.rs`, `${core}/suggest/actions.rs`, `${core}/suggest/groups.rs`,
+    `${core}/suggest/session.rs`, `${desktop}/mod.rs`, `${desktop}/index.rs`, `${app}/control_ops/bookmarks.rs`];
+  const fullSort = /\.\s*sort(?:_unstable)?(?:_by(?:_key)?|_by_cached_key)?\s*\(/;
+  for (const path of ranked) {
+    const code = maskLiterals(production(read(path)));
+    assert.doesNotMatch(code, fullSort, `${path} must select only the requested rows`);
+  }
+  const providers = maskLiterals(production(read(`${core}/providers.rs`)));
+  assert.doesNotMatch(block(providers, /fn match_provider_rows\([\s\S]*?\{([\s\S]*?)\n\}/, "provider ranking"), fullSort);
+  const history = maskLiterals(production(read(`${app}/control_ops/history.rs`)));
+  assert.doesNotMatch(block(history, /fn handle\([\s\S]*?\{([\s\S]*?)\n\}/, "history handle allocation"), /\.\s*min_by_key\s*\(/);
+  const panel = maskLiterals(production(read(`${desktop}/mod.rs`)));
+  const suggest = block(panel, /fn suggest\([\s\S]*?\{([\s\S]*?)\n    \}/, "desktop omnibox query");
+  assert.match(suggest, /self\s*\.session\s*\.suggest\s*\(/);
+  assert.doesNotMatch(suggest, /\.collect\b|\.to_lowercase\b|\.values\s*\(/);
+  for (const path of [...rust(core), ...rust(desktop), `${app}/bookmark_engine.rs`, `${app}/control_ops/bookmarks.rs`, `${app}/control_ops/history.rs`]) {
+    assert.doesNotMatch(maskLiterals(read(path)), /\.\s*(?:insert\s*\(\s*0\s*,|remove\s*\(\s*0\s*\))/, `${path} shifts a whole vector from the front`);
+  }
+});
+
 test("omnibox matchers cannot truncate ranked hits directly by query length", () => {
   const suggest = "crates/ardia-omnibox/src/suggest";
   for (const path of [`${suggest}.rs`, ...rust(suggest)]) {

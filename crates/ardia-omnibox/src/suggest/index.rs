@@ -153,11 +153,8 @@ impl SuggestionIndex {
             .map(|(i, ())| &self.pages[i])
     }
 
-    pub fn unique_hosts(&self) -> impl Iterator<Item = &str> {
-        self.hosts
-            .keys()
-            .map(AsRef::as_ref)
-            .filter(|h: &&str| !h.is_empty())
+    pub fn has_host(&self, host: &str) -> bool {
+        !host.is_empty() && self.hosts.contains_key(host)
     }
 
     pub fn hosts(&self) -> impl Iterator<Item = &str> {

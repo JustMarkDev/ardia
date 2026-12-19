@@ -16,42 +16,40 @@ pub fn matching_groups<'a, G>(
     if len == 0 {
         return Vec::new();
     }
-    let mut hits: Vec<_> = groups
-        .filter_map(|group| {
-            let (id, name, parent) = describe(group);
-            let name = name.trim().to_lowercase();
-            let rank = if name == q {
-                0
-            } else if q
-                .strip_suffix(&name)
-                .and_then(|prefix| prefix.strip_suffix(char::is_whitespace))
-                .is_some_and(|prefix| {
-                    parent.is_some_and(|p| p.trim().to_lowercase() == prefix.trim_end())
-                })
-            {
-                1
-            } else if len >= 2 && name.starts_with(&q) {
-                2
-            } else if len >= 2 && name.contains(&q) {
-                3
-            } else if len >= 3 && is_subsequence(&q, &name) {
-                4
-            } else {
-                return None;
-            };
-            let exact = rank <= 1;
-            let tie = exact.then_some((parent, id));
-            Some((
-                (rank, tie),
-                GroupMatch {
-                    group,
-                    parent,
-                    exact,
-                },
-            ))
-        })
-        .collect();
-    hits.sort_by_key(|(key, _)| *key);
+    let hits = groups.filter_map(|group| {
+        let (id, name, parent) = describe(group);
+        let name = name.trim().to_lowercase();
+        let rank = if name == q {
+            0
+        } else if q
+            .strip_suffix(&name)
+            .and_then(|prefix| prefix.strip_suffix(char::is_whitespace))
+            .is_some_and(|prefix| {
+                parent.is_some_and(|p| p.trim().to_lowercase() == prefix.trim_end())
+            })
+        {
+            1
+        } else if len >= 2 && name.starts_with(&q) {
+            2
+        } else if len >= 2 && name.contains(&q) {
+            3
+        } else if len >= 3 && is_subsequence(&q, &name) {
+            4
+        } else {
+            return None;
+        };
+        let exact = rank <= 1;
+        let tie = exact.then_some((parent, id));
+        Some((
+            (rank, tie),
+            GroupMatch {
+                group,
+                parent,
+                exact,
+            },
+        ))
+    });
+    let hits = super::best_by_key(hits, super::MAX_ACTION_ROWS, |(key, _)| *key);
     let exact = hits.partition_point(|(_, hit)| hit.exact);
     hits.into_iter()
         .take(match_limit(len, exact, 1))

@@ -286,7 +286,14 @@ impl TypedRedirects {
         };
         match at {
             Some(at) => rows[at] = updated,
-            None => rows.insert(0, updated),
+            None => {
+                let at = rows.partition_point(|r| r.last_visit > updated.last_visit);
+                if at < MAX_PER_PROFILE {
+                    rows.truncate(MAX_PER_PROFILE - 1);
+                    rows.insert(at, updated);
+                }
+                return true;
+            }
         }
         newest_first(rows);
         true

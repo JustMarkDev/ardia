@@ -350,13 +350,8 @@ pub struct KeywordProvider {
     pub url: String,
 }
 
-pub struct ScopeSources<'a> {
-    pub engines: &'a [SearchEngine],
-    pub custom_sites: &'a [CustomSiteSearch],
-    pub hosts: &'a [String],
-    pub providers: &'a [KeywordProvider],
-    pub hosts_sorted: bool,
-}
+mod hosts;
+pub use hosts::{ScopeSources, find_scope, keyword_scope, offered_site_search};
 
 pub fn provider_scope(text: &str, providers: &[KeywordProvider]) -> Option<SearchScope> {
     let t = text.trim().to_lowercase();
@@ -515,7 +510,11 @@ fn find_custom_label_scope(t: &str, host: &str, sources: &ScopeSources<'_>) -> O
         .map(engine_scope)
 }
 
-pub fn find_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope> {
+fn find_scope_with_hosts(
+    text: &str,
+    sources: &ScopeSources<'_>,
+    known: &dyn Fn(&str) -> bool,
+) -> Option<SearchScope> {
     if let Some(provider) = provider_scope(text, sources.providers) {
         return Some(provider);
     }
@@ -570,13 +569,7 @@ pub fn find_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope>
     if let Some(scope) = find_custom_label_scope(&t, &host, sources) {
         return Some(scope);
     }
-    if host.contains('.')
-        && if sources.hosts_sorted {
-            sources.hosts.binary_search(&host).is_ok()
-        } else {
-            sources.hosts.contains(&host)
-        }
-    {
+    if host.contains('.') && known(&host) {
         return Some(SearchScope {
             kind: ScopeKind::History,
             name: host.clone(),
@@ -605,10 +598,11 @@ pub fn scoped_search_url(
     }
 }
 
-pub fn offered_site_search(
+pub fn offered_site_search_with_hosts(
     typed: &str,
     completion: &str,
     sources: &ScopeSources<'_>,
+    known: &dyn Fn(&str) -> bool,
 ) -> Option<SearchScope> {
     let t = typed.trim();
     if t.is_empty() || t.chars().any(char::is_whitespace) {
@@ -621,8 +615,8 @@ pub fn offered_site_search(
     if let Some(scope) = find_custom_keyword_scope(typed, &normalized, sources) {
         return Some(scope);
     }
-    let completed = find_scope(&format!("{typed}{completion}"), sources);
-    if let Some(direct) = find_scope(typed, sources)
+    let completed = find_scope_with_hosts(&format!("{typed}{completion}"), sources, known);
+    if let Some(direct) = find_scope_with_hosts(typed, sources, known)
         && direct.kind != ScopeKind::History
         && completed
             .as_ref()
@@ -652,7 +646,11 @@ pub fn keyword_by_space(typed: &str, next: &str) -> Option<KeywordBySpace> {
     })
 }
 
-pub fn keyword_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchScope> {
+pub fn keyword_scope_with_hosts(
+    text: &str,
+    sources: &ScopeSources<'_>,
+    known: &dyn Fn(&str) -> bool,
+) -> Option<SearchScope> {
     let trimmed = text.trim();
     let bare = match trimmed.find("://") {
         Some(at) if at > 0 && trimmed[..at].chars().all(|c| c.is_ascii_alphabetic()) => {
@@ -664,7 +662,7 @@ pub fn keyword_scope(text: &str, sources: &ScopeSources<'_>) -> Option<SearchSco
     if bare.contains(['/', '?', '#', ':', '@']) {
         return None;
     }
-    let scope = find_scope(text, sources)?;
+    let scope = find_scope_with_hosts(text, sources, known)?;
     if scope.kind == ScopeKind::Provider || bare.contains('.') {
         return Some(scope);
     }
@@ -1413,32 +1411,28 @@ mod tests {
         );
         assert!(add(&[], &"n".repeat(MAX_SITE_SEARCH_NAME), "new", ok_url, "").is_ok());
 
-        let mut hostile: Vec<CustomSiteSearch> = (0..MAX_CUSTOM_SITE_SEARCHES + 50)
-            .map(|i| site_search(&format!("h{i}"), &format!("h{i}")))
-            .collect();
-        hostile.insert(
-            0,
-            CustomSiteSearch {
-                name: long_name,
-                ..site_search("long-name", "ln")
-            },
-        );
-        hostile.insert(
-            0,
-            CustomSiteSearch {
-                url: long_url,
-                ..site_search("long-url", "lu")
-            },
-        );
-        hostile.insert(0, site_search(&"i".repeat(MAX_SITE_SEARCH_ID + 1), "li"));
-        hostile.insert(0, site_search("long-keyword", &long_keyword));
-        hostile.insert(
-            0,
+        let hostile: Vec<_> = [
             CustomSiteSearch {
                 brand_color: Some(long_color),
                 ..site_search("long-color", "lc")
             },
-        );
+            site_search("long-keyword", &long_keyword),
+            site_search(&"i".repeat(MAX_SITE_SEARCH_ID + 1), "li"),
+            CustomSiteSearch {
+                url: long_url,
+                ..site_search("long-url", "lu")
+            },
+            CustomSiteSearch {
+                name: long_name,
+                ..site_search("long-name", "ln")
+            },
+        ]
+        .into_iter()
+        .chain(
+            (0..MAX_CUSTOM_SITE_SEARCHES + 50)
+                .map(|i| site_search(&format!("h{i}"), &format!("h{i}"))),
+        )
+        .collect();
         let loaded = custom_site_searches_from(&hostile);
         assert_eq!(loaded.len(), MAX_CUSTOM_SITE_SEARCHES);
         assert_eq!(loaded[0].id, "long-color");

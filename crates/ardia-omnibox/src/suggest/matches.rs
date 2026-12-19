@@ -1,4 +1,4 @@
-use super::{BOOKMARK_BONUS, Candidate, Query, has};
+use super::{BOOKMARK_BONUS, Candidate, Query, URL_PREFIX, has};
 
 impl Query {
     pub(super) fn score_word(&self, c: &Candidate, url: bool, title: bool) -> f64 {
@@ -19,7 +19,7 @@ impl Query {
         }
         let long = self.q_at_least_2_chars;
         let mut s = match si {
-            Some(0) => 100.0,
+            Some(0) => URL_PREFIX,
             Some(_) if self.at_segment_start(&c.shown.lower) => 60.0,
             Some(_) if long => 30.0,
             _ => 0.0,
@@ -177,7 +177,7 @@ impl Planes {
 
     fn initial_score(&self, i: usize, at: usize, bit: u64) -> f64 {
         let url = if self.first_url[at] == i as u8 {
-            100.0
+            URL_PREFIX
         } else if self.url_segments[i][at / 64] & bit != 0 {
             60.0
         } else {

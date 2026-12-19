@@ -353,7 +353,12 @@ pub fn engine_by_id(engines: &[SearchEngine], id: &str) -> SearchEngine {
         .find(|e| e.id == id)
         .or_else(|| engines.first())
         .cloned()
-        .unwrap_or_else(|| built_in_engines().remove(0))
+        .unwrap_or_else(|| {
+            built_in_engines()
+                .into_iter()
+                .next()
+                .expect("built-in engine")
+        })
 }
 
 impl SearchEngine {

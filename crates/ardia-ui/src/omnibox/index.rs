@@ -1,5 +1,5 @@
-use super::PanelKey;
 use super::{CommandPanel, HostsCache, IndexCache, IndexKey, IndexedState};
+use super::{OpenTabRow, PanelKey};
 use ardia_state::history::History;
 use ardia_state::{BrowserState, WindowId};
 use std::sync::{Arc, OnceLock};
@@ -16,6 +16,23 @@ pub(super) struct PendingIndex {
 }
 
 const BACKGROUND_ROWS: usize = 256;
+
+pub(super) fn tab_rows<'a>(
+    state: &'a BrowserState,
+    profile: &'a ardia_state::ProfileId,
+) -> impl Iterator<Item = OpenTabRow<'a>> {
+    state
+        .tabs
+        .values()
+        .filter(move |tab| &tab.profile_id == profile && !tab.live.peek)
+        .map(|tab| OpenTabRow {
+            id: &tab.id,
+            url: &tab.url,
+            title: &tab.title,
+            custom_title: tab.custom_title.as_deref(),
+            favicon: tab.favicon.as_deref(),
+        })
+}
 
 impl IndexCache {
     fn refresh_history(&mut self, current: &Arc<History>) -> bool {
@@ -34,23 +51,13 @@ impl IndexCache {
             return false;
         };
         for url in delta.removed {
-            let Some(removed) = index.evict_history_row(url) else {
+            if index.evict_history_row(url).is_none() {
                 return false;
-            };
-            if let Some(host) = removed
-                && let Ok(at) = data.hosts.binary_search(&host)
-            {
-                Arc::make_mut(&mut data.hosts).remove(at);
             }
         }
         let rows: Vec<_> = delta.changed.into_iter().map(|entry| entry.row()).collect();
-        let Some(new_hosts) = index.refresh_history_rows(&rows) else {
+        if index.refresh_history_rows(&rows).is_none() {
             return false;
-        };
-        for host in new_hosts {
-            if let Err(at) = data.hosts.binary_search(&host) {
-                Arc::make_mut(&mut data.hosts).insert(at, host);
-            }
         }
         self.key.history = Some(Arc::clone(current));
         true
@@ -59,12 +66,8 @@ impl IndexCache {
 
 impl IndexedState {
     fn build(state: &BrowserState, profile: &ardia_state::ProfileId) -> Self {
-        let index = Arc::new(state.suggestion_index(profile));
-        let mut hosts: Vec<_> = index.unique_hosts().map(str::to_owned).collect();
-        hosts.sort_unstable();
         Self {
-            index,
-            hosts: Arc::new(hosts),
+            index: Arc::new(state.suggestion_index(profile)),
         }
     }
 }
@@ -77,41 +80,28 @@ impl CommandPanel {
             .unwrap_or_else(|| state.last_active_profile())
     }
 
-    pub(super) fn known_hosts(
+    pub(super) fn tab_hosts(
         &mut self,
         state: &BrowserState,
         window: &WindowId,
-        indexed: &IndexedState,
-    ) -> Arc<Vec<String>> {
+    ) -> Arc<std::collections::HashSet<String>> {
         let profile = Self::profile_of(state, window);
         if let Some(cached) = &self.hosts
             && cached.profile == profile
-            && std::ptr::eq(cached.index.as_ptr(), Arc::as_ptr(&indexed.index))
             && std::ptr::eq(cached.tabs.as_ptr(), Arc::as_ptr(&state.tabs))
         {
             return Arc::clone(&cached.hosts);
         }
-        let mut extra: Vec<String> = Vec::new();
-        for tab in state.tabs.values() {
-            if tab.profile_id == profile && !tab.url.is_empty() {
-                let host = ardia_state::omnibox::url::host_of(&tab.url);
-                if !host.is_empty() && indexed.hosts.binary_search(&host).is_err() {
-                    extra.push(host);
-                }
-            }
-        }
-        let hosts: Arc<Vec<String>> = if extra.is_empty() {
-            Arc::clone(&indexed.hosts)
-        } else {
-            let mut merged = Vec::with_capacity(indexed.hosts.len() + extra.len());
-            merged.extend(indexed.hosts.iter().cloned());
-            merged.extend(extra);
-            merged.sort_unstable();
-            merged.dedup();
-            Arc::new(merged)
-        };
+        let hosts = Arc::new(
+            state
+                .tabs
+                .values()
+                .filter(|tab| tab.profile_id == profile && !tab.url.is_empty())
+                .map(|tab| ardia_state::omnibox::url::host_of(&tab.url))
+                .filter(|host| !host.is_empty())
+                .collect(),
+        );
         self.hosts = Some(HostsCache {
-            index: Arc::downgrade(&indexed.index),
             tabs: Arc::downgrade(&state.tabs),
             profile,
             hosts: Arc::clone(&hosts),
@@ -142,7 +132,7 @@ impl CommandPanel {
             if cached.key.profile != profile || cached.key.data_store != data_store {
                 self.pending_index = None;
             }
-            self.hosts = None;
+            self.session.invalidate();
             !same_inputs || !history.is_some_and(|current| cached.refresh_history(current))
         });
         let cache = self.index.get_or_insert_with(|| IndexCache {
@@ -172,7 +162,21 @@ impl CommandPanel {
                 })
                 .detach();
         });
-        self.indexed(state, window, false, cx);
+        if let Some(indexed) = self.indexed(state, window, false, cx)
+            && self.open
+        {
+            let profile = Self::profile_of(state, window);
+            let current = state
+                .shown_page(window.as_str())
+                .map(|t| &t.id)
+                .filter(|_| self.new_tab.is_none());
+            self.session.prepare(
+                &indexed.index,
+                &state.tabs,
+                tab_rows(state, &profile),
+                current,
+            );
+        }
     }
 
     pub(super) fn prepare_suggestions(

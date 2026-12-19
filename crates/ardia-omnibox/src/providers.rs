@@ -486,8 +486,8 @@ pub fn match_provider_rows(rows: &[ProviderRow], text: &str) -> Vec<ProviderRow>
     if tokens.is_empty() {
         return rows.to_vec();
     }
-    let mut scored: Vec<(&ProviderRow, u8, usize)> = Vec::new();
-    for (at, row) in rows.iter().enumerate() {
+    let mut buckets = [Vec::new(), Vec::new(), Vec::new()];
+    for row in rows {
         let title = row.title.to_lowercase();
         let haystack = format!(
             "{title} {} {}",
@@ -512,10 +512,9 @@ pub fn match_provider_rows(rows: &[ProviderRow], text: &str) -> Vec<ProviderRow>
         } else {
             1
         };
-        scored.push((row, score, at));
+        buckets[3 - score].push(row.clone());
     }
-    scored.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
-    scored.into_iter().map(|(row, _, _)| row.clone()).collect()
+    buckets.into_iter().flatten().collect()
 }
 
 pub fn safe_provider_rows(

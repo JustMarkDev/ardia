@@ -6,9 +6,7 @@ use ardia_state::bookmarks::{BookmarkNode, BookmarkTree, MAX_BOOKMARK_DEPTH};
 use ardia_state::{BookmarkId, BrowserState, ProfileId};
 use serde_json::{Value, json};
 
-use super::kit::{
-    act, bad, didnt, expect, failed, no_window, now, page, profile_arg, refused, shown,
-};
+use super::kit::{act, bad, didnt, expect, failed, no_window, now, profile_arg, refused, shown};
 use super::schema;
 use super::table::{SocketMethod, method};
 use crate::coordinator::AppCoordinator;
@@ -196,37 +194,43 @@ fn folder_path(tree: &BookmarkTree, node: &BookmarkNode) -> Vec<String> {
         let Some(folder) = tree.get(id.as_str()) else {
             break;
         };
-        path.insert(0, folder.title().to_owned());
+        path.push(folder.title().to_owned());
         at = folder.parent().cloned();
     }
+    path.reverse();
     path
 }
 
-fn matches_in<'a>(tree: &'a BookmarkTree, roots: &[BookmarkId], q: &str) -> Vec<&'a BookmarkNode> {
-    let mut hits = Vec::new();
+fn matches_in<'a>(
+    tree: &'a BookmarkTree,
+    roots: &[BookmarkId],
+    q: &'a str,
+) -> impl Iterator<Item = &'a BookmarkNode> + use<'a> {
     let mut seen = HashSet::new();
-    let children = |id: &str| -> Vec<&'a BookmarkNode> {
-        tree.children(id)
-            .iter()
-            .filter_map(|c| tree.get(c.as_str()))
-            .collect()
-    };
-    let mut stack: Vec<&BookmarkNode> = roots.iter().flat_map(|r| children(r.as_str())).collect();
-    while let Some(n) = stack.pop() {
-        if !seen.insert(n.id().clone()) {
-            continue;
+    let mut stack: Vec<_> = roots
+        .iter()
+        .flat_map(|r| tree.children(r.as_str()))
+        .collect();
+    std::iter::from_fn(move || {
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(n) = tree.get(id.as_str()) else {
+                continue;
+            };
+            if let BookmarkNode::Folder { children, .. } = n {
+                stack.extend(children);
+            }
+            if q.is_empty()
+                || n.title().to_lowercase().contains(q)
+                || matches!(n, BookmarkNode::Url { url, .. } if url.to_lowercase().contains(q))
+            {
+                return Some(n);
+            }
         }
-        let hit = q.is_empty()
-            || n.title().to_lowercase().contains(q)
-            || matches!(n, BookmarkNode::Url { url, .. } if url.to_lowercase().contains(q));
-        if hit {
-            hits.push(n);
-        }
-        if let BookmarkNode::Folder { id, .. } = n {
-            stack.extend(children(id.as_str()));
-        }
-    }
-    hits
+        None
+    })
 }
 
 fn added_at(node: &BookmarkNode) -> i64 {
@@ -263,17 +267,30 @@ fn search(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_lowercase();
-    let mut hits = matches_in(&tree, &roots, &q);
-    hits.sort_by_key(|n| std::cmp::Reverse(added_at(n)));
-    let rows = hits
+    Ok(search_page(&tree, &roots, &q, p))
+}
+
+fn search_page(tree: &BookmarkTree, roots: &[BookmarkId], q: &str, p: &Value) -> Value {
+    let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+    let mut total = 0;
+    let hits = matches_in(tree, roots, q).inspect(|_| total += 1);
+    let newest =
+        ardia_state::omnibox::suggest::best_by_key(hits, offset.saturating_add(limit), |n| {
+            std::cmp::Reverse(added_at(n))
+        });
+    let rows = newest
         .into_iter()
+        .skip(offset)
         .map(|n| {
-            let mut out = row(&tree, n, 0, &mut Budget::unbounded());
-            out["folderPath"] = json!(folder_path(&tree, n));
+            let mut out = row(tree, n, 0, &mut Budget::unbounded());
+            out["folderPath"] = json!(folder_path(tree, n));
             out
         })
         .collect();
-    Ok(page(rows, p))
+    let shown = super::targets::within_budget(rows);
+    let next = offset + shown.len();
+    json!({ "items": shown, "total": total, "nextOffset": (next < total).then_some(next) })
 }
 
 fn get(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
@@ -586,6 +603,35 @@ pub const METHODS: &[SocketMethod] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn newest_bookmarks_page_keeps_traversal_ties_paths_and_total() {
+        let ids = ardia_state::IdGen::with_launch("bookmark-page");
+        let mut tree = BookmarkTree::new("", 1);
+        let bar = tree.bar();
+        let folder = tree.add_folder(&ids, &bar, None, "Work", 1).unwrap();
+        for (title, at) in [("a", 2), ("b", 2), ("c", 5), ("d", 4)] {
+            tree.add_url(
+                &ids,
+                &folder,
+                None,
+                title,
+                &format!("https://example.org/{title}"),
+                at,
+            )
+            .unwrap();
+        }
+        let roots = [bar];
+        let page = search_page(&tree, &roots, "example", &json!({"offset": 1, "limit": 2}));
+        assert_eq!(page["total"], 4);
+        assert_eq!(page["nextOffset"], 3);
+        assert_eq!(page["items"][0]["title"], "d");
+        assert_eq!(page["items"][1]["title"], "b");
+        assert_eq!(page["items"][0]["folderPath"][1], "Work");
+        let last = search_page(&tree, &roots, "example", &json!({"offset": 3}));
+        assert_eq!(last["items"][0]["title"], "a");
+        assert!(last["nextOffset"].is_null());
+    }
 
     #[test]
     fn folders_need_a_name_and_links_may_go_untitled() {

@@ -4379,15 +4379,15 @@ mod tests {
         }
     }
 
-    fn cached(
-        bar: &[&str],
-        other: &[&str],
-        mut nodes: Vec<BookmarkNode>,
-        now: i64,
-    ) -> BookmarkTree {
+    fn cached(bar: &[&str], other: &[&str], nodes: Vec<BookmarkNode>, now: i64) -> BookmarkTree {
         let (bar_id, other_id) = roots_for("");
-        nodes.insert(0, folder_node(&other_id, None, "Other Bookmarks", other, 1));
-        nodes.insert(0, folder_node(&bar_id, None, "Bookmarks Bar", bar, 1));
+        let nodes = [
+            folder_node(&bar_id, None, "Bookmarks Bar", bar, 1),
+            folder_node(&other_id, None, "Other Bookmarks", other, 1),
+        ]
+        .into_iter()
+        .chain(nodes)
+        .collect();
         BookmarkTree::from_nodes("", nodes, now)
     }
 

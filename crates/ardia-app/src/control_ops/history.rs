@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use ardia_engine::Services;
 use ardia_state::ProfileId;
@@ -26,9 +27,34 @@ struct HistoryPage {
 
 #[derive(Default)]
 struct Handles {
-    by_id: HashMap<String, (u64, HistoryPage)>,
-    by_page: HashMap<HistoryPage, String>,
-    next: u64,
+    by_id: HashMap<String, usize>,
+    by_page: HashMap<Arc<HistoryPage>, String>,
+    slots: Vec<Arc<HistoryPage>>,
+    next: usize,
+}
+
+impl Handles {
+    fn insert(&mut self, id: String, page: HistoryPage, limit: usize) {
+        if limit == 0 {
+            return;
+        }
+        let page = Arc::new(page);
+        if self.next == self.slots.len() {
+            self.slots.push(Arc::clone(&page));
+        } else {
+            let old = std::mem::replace(&mut self.slots[self.next], Arc::clone(&page));
+            if let Some(stale) = self.by_page.remove(&old) {
+                self.by_id.remove(&stale);
+            }
+        }
+        self.by_id.insert(id.clone(), self.next);
+        self.by_page.insert(page, id);
+        self.next = (self.next + 1) % limit;
+    }
+
+    fn page(&self, id: &str) -> Option<&HistoryPage> {
+        Some(&self.slots[*self.by_id.get(id)?])
+    }
 }
 
 static TABLES: PerScope<HashMap<u64, Handles>> = PerScope::new();
@@ -60,29 +86,13 @@ fn handle(connection: u64, page: HistoryPage) -> String {
                 break id;
             }
         };
-        table.next += 1;
-        table.by_id.insert(id.clone(), (table.next, page.clone()));
-        table.by_page.insert(page, id.clone());
-        if table.by_id.len() > MAX_HANDLES {
-            let oldest = table
-                .by_id
-                .iter()
-                .min_by_key(|(_, (at, _))| *at)
-                .map(|(id, _)| id.clone());
-            if let Some((_, stale)) = oldest.and_then(|id| table.by_id.remove(&id)) {
-                table.by_page.remove(&stale);
-            }
-        }
+        table.insert(id.clone(), page, MAX_HANDLES);
         id
     })
 }
 
 fn page_of(connection: u64, id: &str) -> Option<HistoryPage> {
-    TABLES.with(|tables| {
-        tables
-            .get(&connection)
-            .and_then(|t| t.by_id.get(id).map(|(_, page)| page.clone()))
-    })
+    TABLES.with(|tables| tables.get(&connection).and_then(|t| t.page(id).cloned()))
 }
 
 pub fn drop_handles(connection: u64) {
@@ -483,6 +493,30 @@ mod tests {
         let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
             std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
         AppCoordinator::new(store, engine, crate::CoordinatorConfig::default())
+    }
+
+    #[test]
+    fn history_handles_evict_the_oldest_in_both_directions() {
+        let mut handles = Handles::default();
+        for id in ["a", "b", "c", "d", "e"] {
+            let page = HistoryPage {
+                url: id.to_owned(),
+                profile: ProfileId::new("profile"),
+                engine: String::new(),
+            };
+            handles.insert(id.to_owned(), page, 2);
+        }
+        assert_eq!(handles.slots.len(), 2);
+        assert_eq!(handles.by_id.len(), 2);
+        assert_eq!(handles.by_page.len(), 2);
+        for id in ["a", "b", "c"] {
+            assert!(handles.page(id).is_none());
+        }
+        for id in ["d", "e"] {
+            let page = handles.page(id).unwrap();
+            assert_eq!(page.url, id);
+            assert_eq!(handles.by_page[page], id);
+        }
     }
 
     #[test]

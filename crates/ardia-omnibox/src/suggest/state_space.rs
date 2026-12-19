@@ -104,3 +104,203 @@ fn every_short_history_address_suggests_without_panicking() {
         }
     }
 }
+
+#[test]
+fn bounded_selection_matches_stable_order_for_all_short_ties_and_limits() {
+    for code in 0..3usize.pow(6) {
+        let rows: [_; 6] = std::array::from_fn(|at| (code / 3usize.pow(at as u32) % 3, at));
+        let mut sorted = rows;
+        sorted.sort_by_key(|row| row.0);
+        for limit in 0..=7 {
+            let best = best_by_key(rows, limit, |row| row.0);
+            assert_eq!(best, sorted[..limit.min(sorted.len())]);
+        }
+    }
+}
+
+#[test]
+fn every_unicode_scalar_counts_as_one_character_when_extending() {
+    let mut bytes = [0; 4];
+    for ch in char::MIN..=char::MAX {
+        let text = ch.encode_utf8(&mut bytes);
+        assert!(!session::extends(text.as_bytes(), text.as_bytes()));
+        let mut two = [0; 5];
+        two[..text.len()].copy_from_slice(text.as_bytes());
+        let prefix = &two[..=text.len()];
+        assert!(session::extends(prefix, prefix));
+    }
+}
+
+#[test]
+fn every_short_unicode_edit_matches_a_fresh_query() {
+    let urls = [
+        "https://a.test/İstanbul",
+        "https://b.test/ΟΣ",
+        "https://c.test/doc#one",
+        "https://c.test/doc#two",
+    ];
+    let rows = urls.map(|url| PageRow {
+        url,
+        title: "xxab İSTANBUL ΟΣΑ 中日",
+        favicon: None,
+        visits: 3,
+        last_visit: 1,
+    });
+    let index = Arc::new(SuggestionIndex::build(rows, [rows[0]]));
+    let source = Arc::new([TabId::new("one"), TabId::new("two")]);
+    let tabs = [0, 1].map(|i| OpenTabRow {
+        id: &source[i],
+        url: urls[i + 2],
+        title: "a中 Σ",
+        custom_title: Some("Öx"),
+        favicon: None,
+    });
+    let engines = built_in_engines();
+    let mut options = SuggestOptions::new(&engines[0], 10);
+    let mut cache = SuggestionSession::default();
+    let mut check = |typed: &str, options: &SuggestOptions<'_>| {
+        let cold = build_suggestions(typed, &index, &tabs, options);
+        let warm = cache.suggest(typed, &index, &source, tabs, options);
+        assert_eq!(warm, cold, "{typed:?}");
+    };
+    for text in words(&["a", "b", "İ", "Σ", "中", " ", "/"], 3) {
+        for (at, _) in text.char_indices() {
+            check(&text[..at], &options);
+        }
+        check(&text, &options);
+    }
+    for current in [Some(&source[0]), Some(&source[1]), None] {
+        options.current_tab = current;
+        for query in ["ΟΣ", "ΟΣΑ", "ab", "a b", "中日", urls[2], urls[3]] {
+            check(query, &options);
+        }
+    }
+}
+
+#[test]
+fn tab_snapshot_is_consumed_only_on_change_and_all_sources_invalidate_hits() {
+    let id = TabId::new("tab");
+    let tab = OpenTabRow {
+        id: &id,
+        url: "https://alpha.example",
+        title: "QZX",
+        custom_title: None,
+        favicon: None,
+    };
+    let engines = built_in_engines();
+    let options = SuggestOptions::new(&engines[0], 10);
+    let mut cache = SuggestionSession::default();
+    let mut index = Arc::new(SuggestionIndex::default());
+    let source = Arc::new(vec![tab]);
+    let first = cache.suggest("qz", &index, &source, source.iter().copied(), &options);
+    assert!(first.items.iter().any(|r| r.url() == Some(tab.url)));
+    let forbidden = std::iter::once_with(|| panic!("unchanged tabs read twice"));
+    let next = cache.suggest("qzx", &index, &source, forbidden, &options);
+    assert!(next.items.iter().any(|r| r.url() == Some(tab.url)));
+    let empty = Arc::new(Vec::new());
+    let gone = cache.suggest("qzx", &index, &empty, empty.iter().copied(), &options);
+    assert!(gone.items.iter().all(|r| r.url() != Some(tab.url)));
+    let page = PageRow {
+        url: tab.url,
+        title: tab.title,
+        favicon: None,
+        visits: 4,
+        last_visit: 1,
+    };
+    index = Arc::new(SuggestionIndex::build([page], []));
+    let back = cache.suggest("qzx", &index, &empty, [], &options);
+    assert!(back.items.iter().any(|r| r.url() == Some(tab.url)));
+    cache.invalidate();
+    Arc::get_mut(&mut index)
+        .unwrap()
+        .evict_history_row(tab.url)
+        .unwrap();
+    assert_eq!(cache.suggest("qzx", &index, &empty, [], &options), gone);
+}
+
+#[test]
+fn dense_prefix_overflow_is_never_reused_as_a_complete_hit_set() {
+    let urls: Vec<_> = (0..600)
+        .map(|i| format!("https://test{i}.example"))
+        .collect();
+    let index = Arc::new(SuggestionIndex::build(
+        [],
+        urls.iter().enumerate().map(|(i, url)| PageRow {
+            url,
+            title: if i == 599 { "QZX" } else { "QZ" },
+            favicon: None,
+            visits: 0,
+            last_visit: 0,
+        }),
+    ));
+    let engines = built_in_engines();
+    let options = SuggestOptions::new(&engines[0], 10);
+    let mut cache = SuggestionSession::default();
+    let source = Arc::new(());
+    cache.suggest("qz", &index, &source, [], &options);
+    let next = cache.suggest("qzx", &index, &source, [], &options);
+    assert!(next.items.iter().any(|r| r.url() == Some(&urls[599])));
+}
+
+#[test]
+fn tab_outside_leading_five_can_still_win_the_completed_site() {
+    let index = SuggestionIndex::build(
+        [PageRow {
+            url: "https://site.example/",
+            title: "Site",
+            favicon: None,
+            visits: 200,
+            last_visit: 10,
+        }],
+        [],
+    );
+    let ids: Vec<_> = (0..7).map(|i| TabId::new(i.to_string())).collect();
+    let urls: Vec<_> = (0..6)
+        .map(|i| format!("https://site{i}.example/"))
+        .chain(["https://site.example/deep".into()])
+        .collect();
+    let tabs: Vec<_> = ids
+        .iter()
+        .zip(&urls)
+        .map(|(id, url)| OpenTabRow {
+            id,
+            url,
+            title: if id == &ids[6] { "Deep" } else { "Site" },
+            custom_title: None,
+            favicon: None,
+        })
+        .collect();
+    let engines = built_in_engines();
+    let result = build_suggestions("site", &index, &tabs, &SuggestOptions::new(&engines[0], 10));
+    assert_eq!(result.items[0].url(), Some(urls[6].as_str()));
+}
+
+#[test]
+fn every_short_lru_trace_keeps_only_live_most_recent_queries() {
+    for code in 0..4usize.pow(6) {
+        let mut cache = session::Lru::<usize, u64, 2>::default();
+        let mut expected = std::collections::VecDeque::new();
+        let mut generation = 0;
+        for step in 0..6 {
+            let key = code / 4usize.pow(step) % 4;
+            if key == 3 {
+                generation += 1;
+                cache.invalidate();
+                expected.clear();
+            } else {
+                if let Some(at) = cache.entries.iter().position(|r| r.0 == key) {
+                    assert_eq!(*cache.promote(at), generation);
+                } else {
+                    cache.insert(key, generation);
+                }
+                expected.retain(|row| row != &(key, generation));
+                expected.push_back((key, generation));
+                if expected.len() > 2 {
+                    expected.pop_front();
+                }
+            }
+            assert_eq!(cache.generation, generation);
+            assert_eq!(expected, cache.entries);
+        }
+    }
+}
