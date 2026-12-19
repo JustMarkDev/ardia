@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Ardia is a macOS-first Chromium browser (GPUI/Rust desktop app in `crates/`, ArdiaCore Chromium framework in `engine/`, Expo phone app in `apps/phone/`, shared cores in `packages/`).
+Ardia is a macOS, windows, linux, ios, android browser (GPUI/Rust desktop app in `crates/`, ArdiaCore Chromium framework in `engine/`, Expo phone app in `apps/phone/`, shared cores in `packages/`).
 
 This file holds universal rules and pointers. Read the domain guide in `.agents/guides/` or the nearest nested `AGENTS.md` before working in that area.
 
@@ -30,7 +30,7 @@ This file holds universal rules and pointers. Read the domain guide in `.agents/
 
 Every change must look right, run faster, fail gracefully, and pipe cleanly.
 
-- **Move fast & work in parallel.** Don't break work into artificial phases or ask about details you can decide. Run independent checks, builds, and subagents in parallel; only timing measurements run sequentially and interleaved with their control.
+- **Move fast, be proactive, & work in parallel.** Don't break work into artificial phases or ask for permission on every step once the direction is clear: when a fix, guard, check, or ops/tooling improvement clearly helps in the long run (within Hard Rules), discern it, build it, and verify it directly. Run independent checks, builds, and subagents in parallel; only timing measurements run sequentially and interleaved with their control.
 - **Goals run until met.** A target ("until 10/10", "until green") continues iterating (fix -> measure -> re-check) until reached or blocked on a user decision. In perf loops, merge only changes that beat run-to-run variance on-device with zero regressions.
 - **Keep desktop behavior in sync.** Check every fix and new capability on macOS, Linux, and Windows. Fix the bug on every affected OS. Add each capability where missing and consolidate existing versions into one shared core with thin platform adapters. Confine `#[cfg(target_os = ...)]` to adapter modules. Keep OS branches out of shared state and UI code. No duplicated logic or silent no-ops.
 - **Every bug gets three questions.** Explain in the PR why it happened, why tests, checks, and review missed it, and where else it occurs. Search the entire repo for the same bug class and reproduce each sibling. Fix all siblings on the affected code path in this PR and file a separate issue for each sibling outside it.
