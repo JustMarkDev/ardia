@@ -1344,9 +1344,20 @@ test("a review bot's block in the description is not the author's media", () => 
     "![walkthrough](https://example.com/diagram.png)",
     "<!-- end of auto-generated comment: release notes by coderabbit.ai -->",
   ].join("\n");
+  const codesmith = [
+    "<!-- codesmith:footer -->",
+    "---",
+    '<a href="https://dashboardbackend.blacksmith.sh/track/run-proof?pr_number=5&variant=show_it_working"><picture><source media="(prefers-color-scheme: dark)" srcset="https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark.svg"><img alt="Show it working" src="https://pr-comments-assets.blacksmith.sh/codesmith/proof-show-it-working-v2-dark-3x.png" width="140" height="28"></picture></a>',
+    '<sup><a href="https://app.blacksmith.sh/owner/codesmith/repo/pr/5">Open in [code]smith</a></sup>',
+    "",
+    "<!-- codesmith:autofix:disabled -->",
+    "<!-- /codesmith:footer -->",
+  ].join("\n");
   const words = "Closes #5\n\n## Verification (screenshots and videos)\n\nRan the check, it passes.";
   assert.ok(!vouch.hasMedia(`${words}\n\n${greptile}`));
   assert.ok(!vouch.hasMedia(`${words}\n\n${coderabbit}`));
+  assert.ok(!vouch.hasMedia(`${words}\n\n${codesmith}`));
+  assert.ok(vouch.hasMedia(`${words}\n\n${SHOT}\n\n${codesmith}`));
   assert.ok(!vouch.hasMedia(`${words}\n\n<!-- greptile_comment -->\n<img src=x>`));
   assert.ok(vouch.hasMedia(`${words}\n\n${SHOT}\n\n${greptile}`));
   assert.ok(vouch.hasMedia(`${greptile}\n\n${coderabbit}\n\n${SHOT}`));

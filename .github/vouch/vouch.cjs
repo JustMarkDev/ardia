@@ -54,6 +54,7 @@ const MEDIA_PATTERNS = [
 const REVIEW_BOT_BLOCKS = [
   /<!--\s*greptile_comment\s*-->[\s\S]*?(?:<!--\s*\/greptile_comment\s*-->|$)/gi,
   /<!--\s*This is an auto-generated comment\b[^>]*-->[\s\S]*?(?:<!--\s*end of auto-generated comment\b[^>]*-->|$)/gi,
+  /<!--\s*codesmith:footer\s*-->[\s\S]*?(?:<!--\s*\/codesmith:footer\s*-->|$)/gi,
 ];
 const CLOSING_REFERENCE = /(?:^|[^A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[^\S\n]+#(\d+)/gim;
 const GATED_WORKFLOWS = [
