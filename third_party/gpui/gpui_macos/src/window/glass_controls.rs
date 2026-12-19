@@ -7,7 +7,7 @@ use gpui::{
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
-    runtime::{AnyClass, NSObject, NSObjectProtocol},
+    runtime::{NSObject, NSObjectProtocol},
     sel,
 };
 use objc2_app_kit::{
@@ -161,9 +161,7 @@ impl<const N: usize> GlassControls<N> {
         let width = f64::from(f32::from(self.width));
         let height = f64::from(f32::from(self.height));
         let frame = NSRect::new(NSPoint::ZERO, NSSize::new(width, height));
-        let class = AnyClass::get(c"NSGlassEffectView")?;
-        let glass: Retained<NSView> = unsafe { msg_send![class, new] };
-        glass.setFrame(frame);
+        let glass = liquid_glass::new_glass_view(liquid_glass::system_glass_class()?, frame);
         let side = if self.dark {
             BackdropAppearance::Dark
         } else {

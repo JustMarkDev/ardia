@@ -177,6 +177,43 @@ test("macOS frames leave the display cycle to AppKit and use guarded subtree lay
   }
 });
 
+test("every macOS glass view is built with adaptive appearance off", () => {
+  const glass = production(read("third_party/gpui/gpui_macos/src/window/liquid_glass.rs"));
+  const constructor = rustFns(glass).find((fn) => fn.name === "new_glass_view");
+  assert.ok(constructor, "liquid_glass::new_glass_view builds every NSGlassEffectView");
+  assert.match(constructor.body, /\bdisable_adaptive_appearance\s*\(\s*&view\s*\)/);
+  assert.match(read("scripts/lint-patterns.sh"), /^gpui_rules='[^'\n]*\bglass-view-outside-constructor\b/m);
+});
+
+test("macOS glass appearance pins wait until AppKit's layout and display passes end", () => {
+  const dir = "third_party/gpui/gpui_macos/src";
+  const natives = production(read(`${dir}/window/native_views.rs`));
+  const apply = rustFns(natives).find((fn) => fn.name === "apply_frame_layout");
+  assert.ok(apply, "native_views::apply_frame_layout places glass");
+  const deferred = apply.body.search(/if\s+layout_writes::in_layout_or_display_callback\(\)\s*\{\s*super::after_window_callbacks\(/);
+  const synced = apply.body.search(/\bglass\.sync\s*\(/);
+  assert.ok(deferred >= 0 && synced > deferred, "glass.sync re-pins appearance; it must run after the callback deferral");
+  const syncers = rust(dir).filter((path) => /\bglass\.sync\s*\(\s*&layout\.glass\b/.test(maskLiterals(production(read(path)))));
+  assert.deepEqual(syncers, [`${dir}/window/native_views.rs`]);
+});
+
+test("every crash-note dirty-view category reaches the telemetry allowlist", () => {
+  const writes = production(read("third_party/gpui/gpui_macos/src/window/layout_writes.rs"));
+  const classify = rustFns(writes).find((fn) => fn.name === "classify_view_class");
+  assert.ok(classify, "layout_writes::classify_view_class names dirty views");
+  const categories = new Set([
+    ...matches(classify.body, /=>\s*"([a-z_]+)"/g),
+    ...matches(classify.body, /\{\s*"([a-z_]+)"\s*\}/g),
+    ...matches(block(writes, /const PASSIVE_DIRTY_VIEWS: \[&str; \d+\] = \[([^\]]*)\]/, "passive dirty views"), /"([a-z_]+)"/g),
+    "none",
+  ]);
+  assert.ok(categories.has("compositor_superview") && categories.has("swiftui_hosting"), [...categories].join(", "));
+  const layout = production(read("crates/ardia-telemetry/src/native_crash/layout.rs"));
+  const allowed = new Set(matches(block(layout, /const LAYOUT_DIRTY_VIEWS: \[&str; \d+\] = \[([^\]]*)\]/, "telemetry dirty views"), /"([a-z_]+)"/g));
+  const dropped = [...categories].filter((category) => !allowed.has(category));
+  assert.deepEqual(dropped, [], "a category GPUI writes but telemetry drops reads as an empty crash_layout_dirty_view");
+});
+
 test("desktop frame readers never clone the entire held prompt ledger", () => {
   for (const path of rust(app)) {
     const code = maskLiterals(production(read(path)));

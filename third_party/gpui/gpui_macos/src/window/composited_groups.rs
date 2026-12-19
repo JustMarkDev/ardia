@@ -1,7 +1,7 @@
 use super::{
     frame_drawable::{Acquisition, IMMEDIATE_DRAWABLE_WAIT},
     layout_writes::{self, Writer},
-    liquid_glass::{configure_glass, glass_class, ns_color, transparent_class},
+    liquid_glass::{configure_glass, glass_class, new_glass_view, ns_color, transparent_class},
 };
 use gpui::{
     Bounds, CompositedGroup, DevicePixels, LiquidGlassRegion, LiquidGlassStyle, Rgba, ScaledPixels,
@@ -297,8 +297,7 @@ impl CompositedLayer {
             unsafe { msg_send![msg_send![container_class(), alloc], initWithFrame: zero] };
         container.setWantsLayer(true);
         let glass = glass.then(|| {
-            let view: Retained<NSView> =
-                unsafe { msg_send![msg_send![glass_class(), alloc], initWithFrame: zero] };
+            let view = new_glass_view(glass_class(), zero);
             view.setWantsLayer(true);
             container.addSubview(&view);
             let stage: Retained<NSView> =
@@ -479,8 +478,7 @@ fn place_children(
             Some((_, view)) => view.clone(),
             None => {
                 let zero = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
-                let view: Retained<NSView> =
-                    unsafe { msg_send![msg_send![glass_class(), alloc], initWithFrame: zero] };
+                let view = new_glass_view(glass_class(), zero);
                 view.setWantsLayer(true);
                 stage.addSubview_positioned_relativeTo(
                     &view,
@@ -1078,6 +1076,8 @@ mod tests {
         assert_eq!(staged.len(), 2, "the tile's glass and then the content");
         let tile = staged.objectAtIndex(0);
         assert!(std::ptr::eq(&*staged.objectAtIndex(1), content));
+        crate::window::liquid_glass::assert_adaptive_appearance_off(&glass);
+        crate::window::liquid_glass::assert_adaptive_appearance_off(&tile);
         assert_eq!(
             tile.frame(),
             NSRect::new(NSPoint::new(10., 20.), NSSize::new(20., 10.)),

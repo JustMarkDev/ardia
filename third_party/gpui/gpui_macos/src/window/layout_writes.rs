@@ -39,6 +39,7 @@ static EXCEPTION_HOOK: Once = Once::new();
 
 const MAX_WINDOWS_TO_SCAN: usize = 16;
 const MAX_VIEWS_PER_WINDOW: usize = 512;
+const PASSIVE_DIRTY_VIEWS: [&str; 3] = ["titlebar", "appkit_other", "compositor_superview"];
 
 thread_local! {
     static ACTIVE_WINDOW: Cell<Option<usize>> = const { Cell::new(None) };
@@ -287,6 +288,7 @@ pub(crate) fn classify_view_class(name: &str) -> &'static str {
         | "NSVisualEffectView" => "backdrop",
         "GPUIView" | "GPUIOverlayView" | "GPUIBeyondWindowView" => "gpui_view",
         "GPUINativeViewContainer" => "page_container",
+        "ViewsCompositorSuperview" => "compositor_superview",
         "WebContentsViewCocoa" => "web_contents",
         "ACPageCover" => "page_cover",
         "ABPopupOriginStrip" => "popup_origin_strip",
@@ -324,6 +326,12 @@ pub(crate) fn classify_view_class(name: &str) -> &'static str {
             || name.starts_with("ArdiaGpuiAutofill") =>
         {
             "webkit"
+        }
+        _ if name.starts_with("_TtC7SwiftUI")
+            || name.starts_with("_TtGC7SwiftUI")
+            || name.starts_with("SwiftUI.") =>
+        {
+            "swiftui_hosting"
         }
         _ if (name.starts_with("_Tt") && name.contains("AppKit"))
             || name.starts_with("AppKit.") =>
@@ -396,7 +404,7 @@ fn scan_subtree_for_dirty_view(
             let class: &AnyClass = unsafe { msg_send![view, class] };
             let name = class.name().to_str().unwrap_or("");
             let category = classify_view_class(name);
-            if category != "titlebar" && category != "appkit_other" {
+            if !PASSIVE_DIRTY_VIEWS.contains(&category) {
                 return Some(category);
             }
             if fallback.is_none() {
@@ -645,6 +653,16 @@ mod tests {
             ("ACPageCover", "page_cover"),
             ("ABPopupOriginStrip", "popup_origin_strip"),
             ("ArdiaGpuiGestureTrailView", "gesture_trail"),
+            ("ViewsCompositorSuperview", "compositor_superview"),
+            (
+                "_TtGC7SwiftUI14_NSHostingViewVS_7AnyView_",
+                "swiftui_hosting",
+            ),
+            (
+                "_TtC7SwiftUIP33_ABCDEF12PlatformViewHost",
+                "swiftui_hosting",
+            ),
+            ("SwiftUI.PlatformViewHost", "swiftui_hosting"),
             ("_TtC6AppKit10CustomView", "appkit_swift"),
             ("AppKit.CustomView", "appkit_swift"),
             ("_TtC7Private10CustomView", "other"),

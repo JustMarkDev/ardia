@@ -92,6 +92,19 @@ fn disable_adaptive_appearance(view: &NSView) {
     }
 }
 
+pub(super) fn new_glass_view(class: &AnyClass, frame: NSRect) -> Retained<NSView> {
+    let view: Retained<NSView> =
+        unsafe { msg_send![msg_send![class, alloc], initWithFrame: frame] };
+    if view.downcast_ref::<NSVisualEffectView>().is_none() {
+        disable_adaptive_appearance(&view);
+    }
+    view
+}
+
+pub(super) fn system_glass_class() -> Option<&'static AnyClass> {
+    AnyClass::get(c"NSGlassEffectView")
+}
+
 pub(super) fn glass_class() -> &'static AnyClass {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
     CLASS.get_or_init(|| match AnyClass::get(c"NSGlassEffectView") {
@@ -1339,12 +1352,8 @@ fn pin_appearance(
 impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
     fn create(&mut self) -> Retained<NSView> {
         let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
-        let view: Retained<NSView> =
-            unsafe { msg_send![msg_send![glass_class(), alloc], initWithFrame: frame] };
+        let view = new_glass_view(glass_class(), frame);
         let vibrancy = view.downcast_ref::<NSVisualEffectView>();
-        if vibrancy.is_none() {
-            disable_adaptive_appearance(&view);
-        }
         view.setWantsLayer(true);
         view.setHidden(true);
         if let Some(vibrancy) = vibrancy {
@@ -1681,6 +1690,25 @@ fn note(call: &'static str) {
 
 #[cfg(not(test))]
 fn note(_: &'static str) {}
+
+#[cfg(test)]
+pub(super) fn assert_adaptive_appearance_off(view: &NSView) {
+    let readable: Bool = unsafe { msg_send![view, respondsToSelector: sel!(_adaptiveAppearance)] };
+    let writable: Bool =
+        unsafe { msg_send![view, respondsToSelector: sel!(set_adaptiveAppearance:)] };
+    assert_eq!(
+        readable.as_bool(),
+        writable.as_bool(),
+        "AppKit exposes the adaptive appearance getter and setter together"
+    );
+    if readable.as_bool() {
+        let adaptive: isize = unsafe { msg_send![view, _adaptiveAppearance] };
+        assert_eq!(
+            adaptive, ADAPTIVE_APPEARANCE_OFF,
+            "a glass view kept adaptive appearance on, so its SwiftUI host re-dirties layout after a light/dark switch"
+        );
+    }
+}
 
 fn rect([x, y, width, height]: [f64; 4]) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
@@ -3879,6 +3907,25 @@ mod tests {
 
         fixture.host.setAppearance(dark_aqua.as_deref());
         assert_eq!(window_side(&fixture.host), BackdropAppearance::Dark);
+    }
+
+    #[test]
+    fn every_glass_view_starts_with_adaptive_appearance_off() {
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(80., 40.));
+        for class in [Some(glass_class()), system_glass_class()]
+            .into_iter()
+            .flatten()
+        {
+            assert_adaptive_appearance_off(&new_glass_view(class, frame));
+        }
+        let mut fixture = GlassFixture::new();
+        fixture.sync(&[region(1, 1, 0., None), region(2, 2, 120., None)]);
+        let views = fixture.glass.owned_views().cloned().collect::<Vec<_>>();
+        assert!(!views.is_empty());
+        for view in &views {
+            assert_adaptive_appearance_off(view);
+        }
+        fixture.glass.remove();
     }
 
     #[test]

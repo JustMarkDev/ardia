@@ -31,7 +31,7 @@ fn layout_write_count(digits: &str) -> Option<i64> {
 
 const LAYOUT_EXCEPTIONS: [&str; 3] = ["layout_loop", "constraints_loop", "reentrant_layout"];
 
-const LAYOUT_DIRTY_VIEWS: [&str; 25] = [
+const LAYOUT_DIRTY_VIEWS: [&str; 27] = [
     "liquid_glass",
     "glass_group",
     "glass_content_holder",
@@ -50,6 +50,8 @@ const LAYOUT_DIRTY_VIEWS: [&str; 25] = [
     "titlebar",
     "traffic_light",
     "page_container",
+    "compositor_superview",
+    "swiftui_hosting",
     "render_widget",
     "bridged_content",
     "pip",

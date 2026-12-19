@@ -1,0 +1,37 @@
+id: glass-view-outside-constructor
+language: rust
+severity: error
+message: "builds an NSGlassEffectView outside liquid_glass::new_glass_view, so it keeps AppKit's adaptive appearance on"
+note: "With adaptive appearance on, -[NSGlassEffectView layout] has its SwiftUI host call setNeedsLayout: again after a light/dark switch (102 in-pass re-dirties against 7 on macOS 27), feeding the AppKit layout loops behind #11845. Build glass with liquid_glass::new_glass_view(glass_class() or system_glass_class()?, frame)."
+ignores:
+  - crates/**/tests/**
+  - third_party/gpui/*/tests/**
+  - third_party/gpui/*/benches/**
+  - third_party/gpui/*/examples/**
+rule:
+  all:
+    - any:
+        - all:
+            - kind: string_literal
+            - regex: '^c"NSGlassEffectView"$'
+        - all:
+            - kind: macro_invocation
+            - has:
+                field: macro
+                regex: ^class$
+            - regex: '\bNSGlassEffectView\b'
+        - all:
+            - kind: macro_invocation
+            - has:
+                field: macro
+                regex: ^msg_send$
+            - regex: '\b(glass_class|system_glass_class)\(\)[^,\]]*,\s*(alloc|new)\b|\bclass!\(\s*NSGlassEffectView\s*\)'
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            field: name
+            regex: ^(new_glass_view|system_glass_class|glass_class|liquid_glass_available)$
+    - not:
+        matches: in-test-code

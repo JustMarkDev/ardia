@@ -1,0 +1,23 @@
+id: glass-view-outside-constructor
+valid:
+  - "fn glass(frame: NSRect) -> Option<Retained<NSView>> { Some(liquid_glass::new_glass_view(liquid_glass::system_glass_class()?, frame)) }"
+  - "fn tile(zero: NSRect) -> Retained<NSView> { new_glass_view(glass_class(), zero) }"
+  - "pub(super) fn system_glass_class() -> Option<&'static AnyClass> { AnyClass::get(c\"NSGlassEffectView\") }"
+  - "pub(super) fn new_glass_view(class: &AnyClass, frame: NSRect) -> Retained<NSView> { let view: Retained<NSView> = unsafe { msg_send![msg_send![class, alloc], initWithFrame: frame] }; view }"
+  - "fn category(name: &str) -> &'static str { match name { \"NSGlassEffectView\" => \"liquid_glass\", _ => \"other\" } }"
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn raw() { let class = AnyClass::get(c"NSGlassEffectView").unwrap(); }
+    }
+invalid:
+  - "fn glass() -> Option<Retained<NSView>> { let class = AnyClass::get(c\"NSGlassEffectView\")?; Some(unsafe { msg_send![class, new] }) }"
+  - "fn tile(zero: NSRect) -> Retained<NSView> { unsafe { msg_send![msg_send![glass_class(), alloc], initWithFrame: zero] } }"
+  - "fn glass() -> Retained<NSView> { unsafe { msg_send![class!(NSGlassEffectView), new] } }"
+  - "fn glass() -> Retained<NSView> { unsafe { msg_send![system_glass_class().unwrap(), new] } }"
+  - |
+    impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
+        fn create(&mut self) -> Retained<NSView> {
+            unsafe { msg_send![msg_send![glass_class(), alloc], initWithFrame: frame] }
+        }
+    }
