@@ -10,13 +10,12 @@ decode() { printf '%s' "$1" | base64 -D > "$2"; }
 
 setup() {
   local missing=() name
-  for name in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD MACOS_PROVISIONING_PROFILE SPARKLE_ED_PRIVATE_KEY; do
+  for name in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD MACOS_PROVISIONING_PROFILE "$@"; do
     [ -n "${!name:-}" ] || missing+=("$name")
   done
   [ ${#missing[@]} = 0 ] || die "missing secrets: ${missing[*]} (.agents/guides/releasing-reference.md › CI releases)"
   import_identity
   setup_profile
-  setup_sparkle
   setup_notary
 }
 
@@ -64,6 +63,9 @@ setup_profile() {
 }
 
 setup_sparkle() {
+  [ -n "${SPARKLE_ED_PRIVATE_KEY:-}" ] || die "missing secrets: SPARKLE_ED_PRIVATE_KEY"
+  mkdir -p "$secrets"
+  chmod 700 "$secrets"
   local sparkle="$secrets/sparkle-key"
   (umask 077 && printf '%s' "$SPARKLE_ED_PRIVATE_KEY" > "$sparkle")
 
@@ -116,9 +118,11 @@ cleanup() {
 
 case "${1:-}" in
   cleanup) cleanup ;;
-  setup) setup ;;
+  setup) setup SPARKLE_ED_PRIVATE_KEY; setup_sparkle ;;
+  package) setup ;;
+  sparkle) setup_sparkle ;;
   codesign) import_identity; setup_profile ;;
   dmg) import_identity; setup_notary ;;
   identity) identity ;;
-  *) echo "usage: .github/release/signing.sh setup | codesign | dmg | identity | cleanup" >&2; exit 64 ;;
+  *) echo "usage: .github/release/signing.sh setup | package | sparkle | codesign | dmg | identity | cleanup" >&2; exit 64 ;;
 esac

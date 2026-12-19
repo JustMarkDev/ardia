@@ -925,6 +925,31 @@ test("both sparse Mac signing checkouts include the port key, packaging, Sparkle
   }
 });
 
+test("appcast generation and Intel launch check out their scripts without build inputs", (t) => {
+  const { jobs } = YAML.parse(workflow("release.yml"));
+  const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+  const selected = sparseSelection(t, (id) => checkout(id).with);
+  const excluded = ["crates/ardia-app/src/main.rs", "third_party/gpui/Cargo.toml", "engine/engine-key.sh"];
+  const sparkle = [
+    ".claude/skills", ".agents/skills/release/scripts/appcast.py", ".agents/skills/release/scripts/ed25519.swift",
+    ".github/release/signing.sh", ".github/release/check-sparkle.sh", "scripts/lib/releases.sh",
+    "scripts/lib/launchservices.sh", "scripts/release/lib.sh", "scripts/release/keychains.sh",
+    "scripts/release/sparkle.sh", "scripts/release/sparkle-delta.sh", "scripts/release/appcast.sh",
+  ];
+  assert.deepEqual(selected("appcast-deltas", [...sparkle, ...excluded]), sparkle);
+  const intelLaunchCheckout = checkout("intel-launch");
+  assert.equal(intelLaunchCheckout.with.filter, "blob:none");
+  assert.equal(intelLaunchCheckout.with["fetch-depth"], 1);
+  assert.equal(intelLaunchCheckout.with["persist-credentials"], false);
+  const launch = [
+    "version.env", "scripts/release.sh", "scripts/release/lib.sh", "scripts/release/engine-checks.sh",
+    "scripts/release/launch-check.sh", "scripts/release/gpui-premain-dylibs.mjs", "scripts/lib/releases.sh",
+    "scripts/lib/paths.sh", "scripts/lib/launchservices.sh", "scripts/lib/instance.mjs", "scripts/lib/launchEnv.mjs",
+    "scripts/lib/pid.mjs", "scripts/verify-packaged-features.mjs", "scripts/verify-packaged-features-client.c",
+  ];
+  assert.deepEqual(selected("intel-launch", [...launch, ...excluded]), launch);
+});
+
 test("Mac release builds hand each unsigned archive to its matching signing job", () => {
   const { jobs } = YAML.parse(workflow("release.yml"));
   for (const [prefix, arch] of [["", "arm64"], ["intel-", "x86_64"]]) {
@@ -942,12 +967,26 @@ test("Mac release builds hand each unsigned archive to its matching signing job"
     assert.equal(upload.with["retention-days"], 3);
     assert.equal(download.with.name, upload.with.name);
     const assets = sign.steps.filter((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");
-    assert.deepEqual(assets.map((s) => s.with.name), prefix ? ["intel-release-zip", "intel-release-symbols", "intel-release"] : ["release-zip", "release-dmg", "release-symbols", "release"]);
+    assert.deepEqual(assets.map((s) => s.with.name), prefix ? ["intel-release-zip", "intel-release-symbols", "intel-release"] : ["release-zip", "release-dmg", "release-symbols", "release-meta"]);
     for (const asset of assets) {
-      assert.equal(asset.with["retention-days"], 14);
-      assert.ok(jobs.publish.steps.find((s) => s.id === "download").run.includes("fetch " + asset.with.name + " "));
+      if (asset.with.name === "release-meta") {
+        assert.equal(asset.with["retention-days"], 3);
+        assert.deepEqual(asset.with.path.trim().split("\n").map((file) => posix.basename(file)), [
+          "base-feed.xml", "headline.txt", "notes-body.md", "release-notes.md", "provenance.txt",
+        ]);
+      } else {
+        assert.equal(asset.with["retention-days"], 14);
+        assert.ok(jobs.publish.steps.find((s) => s.id === "download").run.includes("fetch " + asset.with.name + " "));
+      }
     }
   }
+  const deltas = jobs["appcast-deltas"];
+  const deltaDownloads = deltas.steps.filter((s) => s.uses?.includes("download-artifact")).map((s) => s.with.name);
+  assert.deepEqual(deltaDownloads, ["release-zip", "release-meta"]);
+  const deltaUploads = deltas.steps.filter((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");
+  assert.deepEqual(deltaUploads.map((s) => s.with.name), ["release"]);
+  assert.equal(deltaUploads[0].with["retention-days"], 14);
+  assert.ok(jobs.publish.steps.find((s) => s.id === "download").run.includes("fetch release "));
 });
 
 test("Linux releases fan out from each compiler to native packaging and Flatpak export on free runners", () => {

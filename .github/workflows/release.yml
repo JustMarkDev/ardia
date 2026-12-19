@@ -61,7 +61,7 @@ jobs:
       checks: read
       actions: read
     outputs:
-      cache_scope: ${{ github.ref == 'refs/heads/main' && steps.plan.outputs.port_sha == github.sha }}
+      cache_scope: ${{ github.ref == 'refs/heads/main' }}
       tree: ${{ steps.plan.outputs.tree }}
       linux_tree: ${{ steps.plan.outputs.linux_tree }}
       port_sha: ${{ steps.plan.outputs.port_sha }}
@@ -562,6 +562,11 @@ jobs:
             fi
             printf "%s\n" "$rc" >"$3/engine.rc.part" && mv "$3/engine.rc.part" "$3/engine.rc"
           ENGINE
+      - id: cargo-inputs
+        run: &cargo-inputs |
+          set -euo pipefail
+          cd "$GPUI_TREE"
+          shasum -a 256 Cargo.lock rust-toolchain.toml | shasum -a 256 | awk '{ print "hash=" $1 }' >> "$GITHUB_OUTPUT"
       - id: gpui-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -570,10 +575,12 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             .gpui-target
-          key: gpui-release-target-arm64-v4-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
+          key: &cargo-arm64 gpui-release-target-arm64-v4-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ steps.cargo-inputs.outputs.hash }}-${{ needs.preflight.outputs.port_sha }}
           restore-keys: |
-            gpui-release-target-arm64-v4-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-
+            gpui-release-target-arm64-v4-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ steps.cargo-inputs.outputs.hash }}-
+            gpui-release-target-arm64-v4-true-${{ steps.xcode.outputs.build }}-${{ steps.cargo-inputs.outputs.hash }}-
             gpui-release-target-arm64-v4-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-
+            gpui-release-target-arm64-v4-true-${{ steps.xcode.outputs.build }}-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -643,7 +650,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             .gpui-target
-          key: gpui-release-target-arm64-v4-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
+          key: *cargo-arm64
       - &clean-checkout
         name: Checkout untouched
         run: |
@@ -692,10 +699,6 @@ jobs:
     timeout-minutes: 150
     env:
       ARDIA_ARCH: arm64
-      APPCAST_DELTAS: ${{ vars.APPCAST_DELTAS != '' && vars.APPCAST_DELTAS || (contains(inputs.version, '-nightly.') && '1' || '3') }}
-      APPCAST_DELTA_JOBS: ${{ vars.APPCAST_DELTA_JOBS }}
-      APPCAST_CROSS_APP_DELTAS: ${{ vars.APPCAST_CROSS_APP_DELTAS }}
-      APPCAST_DELTA_SKIP_FIRST_APPLY: "1"
     steps:
       - &mac-parallel
         name: Parallel checkout
@@ -791,14 +794,13 @@ jobs:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
           MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
-          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
           NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
           ALLOW_MISSING_NOTARY: ${{ inputs.dry_run && '1' || '0' }}
-        run: .github/release/signing.sh setup
+        run: .github/release/signing.sh package
       - &mac-sign-package
-        name: Sign, single-notarize, package and build appcast
+        name: Sign, notarize and package
         if: steps.signing.outcome == 'success'
         env:
           DIST: ${{ steps.paths.outputs.dist }}
@@ -816,11 +818,11 @@ jobs:
           app="$DIST/export/Ardia.app"
           work="$(mktemp -d "$RUNNER_TEMP/release-pack.XXXXXX")"
           trap 'rm -rf "$work"' EXIT
-          base_feed="$work/appcast.xml"
+          base_feed="$DIST/base-feed.xml"
           node scripts/release/preflight.mjs "$VERSION" --mode dry-run --feed "${APPCAST_BASE:-$LATEST_DOWNLOAD_URL/$feed_name}" --feed-out "$base_feed" --values-out "$work/values" --allow-no-feed
           release_build="$(sed -n 's/^release_build=//p' "$work/values")"
           min_macos="$(sed -n 's/^min_macos=//p' "$work/values")"
-          notes_body="$work/notes-body.md"
+          notes_body="$DIST/notes-body.md"
           notes="$root/apps/site/src/content/release-notes/$VERSION.md"
           notes_video=""
           if [ -f "$notes" ]; then
@@ -833,6 +835,7 @@ jobs:
           else
             die "no release notes: write apps/site/src/content/release-notes/$VERSION.md first"
           fi
+          printf '%s' "$headline" > "$DIST/headline.txt"
           engine_tree="$ARDIACORE_FRAMEWORK_ENGINE"
           engine_table_name="$(mac_engine_table "$arch")"
           engine_table="$work/port-engines.tsv"
@@ -852,13 +855,13 @@ jobs:
           echo "==> Pack app symbols (background)"
           scripts/lib/pack-symbols.sh --app "$app" "$archive/dSYMs" "$DIST/$(app_symbols_name "$VERSION")" "$DIST/$(app_uuids_name "$VERSION")" >"$symbols_log" 2>&1 &
           symbols_pid=$!
-          prefetch_dir="$work/delta-prefetch"
+          prefetch_dir="$RUNNER_TEMP/delta-prefetch"
           prefetch_pid=""
           prefetch_started="$SECONDS"
           default_deltas=3
           [ "$channel" = nightly ] && default_deltas=1
           delta_count="${APPCAST_DELTAS:-$default_deltas}"
-          if [ "$delta_count" != 0 ] && [ -s "$base_feed" ]; then
+          if [ "$arch" = x86_64 ] && [ "$delta_count" != 0 ] && [ -s "$base_feed" ]; then
             mkdir -p "$prefetch_dir"
             prefetch_log="$work/prefetch.log"
             bash -euo pipefail -c '
@@ -917,10 +920,9 @@ jobs:
             prefetch_elapsed=$((SECONDS - prefetch_started))
             remaining_fetch=$((180 - prefetch_elapsed))
             [ "$remaining_fetch" -gt 0 ] || remaining_fetch=0
-            export APPCAST_DELTA_FETCH_SECONDS="$remaining_fetch"
+            echo "APPCAST_DELTA_FETCH_SECONDS=$remaining_fetch" >> "$GITHUB_ENV"
+            echo "APPCAST_PREFETCH_DIR=$prefetch_dir" >> "$GITHUB_ENV"
           fi
-          APPCAST_PREFETCH_DIR="$prefetch_dir" SPARKLE_BIN="$SPARKLE_BIN" SPARKLE_KEY_FILE="$SPARKLE_KEY_FILE" \
-            scripts/release/appcast.sh "$DIST" "$VERSION" "$headline" "$notes_body" "$base_feed"
           wait "$symbols_pid" || { cat "$symbols_log"; die "packing app symbols failed"; }
           cat "$symbols_log"
       - &remove-signing
@@ -928,10 +930,6 @@ jobs:
         name: Remove signing
         run: .github/release/signing.sh cleanup
       - *clean-checkout
-      - name: Update signature
-        env:
-          DIST: ${{ steps.paths.outputs.dist }}
-        run: .github/release/check-sparkle.sh "$DIST" "$VERSION"
       - name: Package layout
         env:
           REQUIRE_STAPLE: ${{ env.ALLOW_UNNOTARIZED != '1' && '1' || '0' }}
@@ -969,6 +967,96 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
+          name: release-meta
+          path: |
+            ${{ steps.paths.outputs.dist }}/base-feed.xml
+            ${{ steps.paths.outputs.dist }}/headline.txt
+            ${{ steps.paths.outputs.dist }}/notes-body.md
+            ${{ steps.paths.outputs.dist }}/release-notes.md
+            ${{ steps.paths.outputs.dist }}/provenance.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sign-package-logs
+          path: ${{ steps.paths.outputs.dist }}/*.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  appcast-deltas:
+    needs: [preflight, sign-package]
+    if: ${{ needs.preflight.outputs.promoted != 'true' }}
+    runs-on: blacksmith-6vcpu-macos-27
+    timeout-minutes: 60
+    env:
+      ARDIA_ARCH: arm64
+      APPCAST_DELTA_FETCH_SECONDS: "180"
+      APPCAST_DELTAS: ${{ vars.APPCAST_DELTAS != '' && vars.APPCAST_DELTAS || (contains(inputs.version, '-nightly.') && '1' || '3') }}
+      APPCAST_DELTA_JOBS: ${{ vars.APPCAST_DELTA_JOBS }}
+      APPCAST_CROSS_APP_DELTAS: ${{ vars.APPCAST_CROSS_APP_DELTAS }}
+      APPCAST_DELTA_SKIP_FIRST_APPLY: "1"
+    steps:
+      - *mac-parallel
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/release/
+            /.claude/skills
+            /.agents/skills/release/scripts/
+            /scripts/lib/
+            /scripts/release/
+      - *mac-paths
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-zip
+          path: ${{ steps.paths.outputs.dist }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-meta
+          path: ${{ steps.paths.outputs.dist }}
+      - name: Prepare signed app and Sparkle SDK
+        env:
+          DIST: ${{ steps.paths.outputs.dist }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$DIST/export"
+          ditto -x -k "$DIST/Ardia-$VERSION.zip" "$DIST/export" &
+          unpack_pid=$!
+          sdk="$(scripts/release/sparkle.sh)"
+          wait "$unpack_pid"
+          echo "SPARKLE_BIN=$sdk/bin" >> "$GITHUB_ENV"
+      - &sparkle-signing
+        id: sparkle
+        name: Sparkle signing key
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: .github/release/signing.sh sparkle
+      - &mac-appcast
+        name: Build Sparkle deltas and appcast
+        if: steps.sparkle.outcome == 'success'
+        env:
+          DIST: ${{ steps.paths.outputs.dist }}
+        run: |
+          set -euo pipefail
+          test -f "$DIST/base-feed.xml"
+          test -f "$DIST/notes-body.md"
+          test -s "$DIST/release-notes.md"
+          test -s "$DIST/provenance.txt"
+          headline="$(cat "$DIST/headline.txt")"
+          scripts/release/appcast.sh "$DIST" "$VERSION" "$headline" "$DIST/notes-body.md" "$DIST/base-feed.xml"
+      - *remove-signing
+      - *clean-checkout
+      - &check-sparkle
+        name: Update signature
+        env:
+          DIST: ${{ steps.paths.outputs.dist }}
+        run: .github/release/check-sparkle.sh "$DIST" "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
           name: release
           path: |
             ${{ steps.paths.outputs.dist }}/*.delta
@@ -981,7 +1069,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: sign-package-logs
+          name: appcast-deltas-logs
           path: ${{ steps.paths.outputs.dist }}/*.log
           if-no-files-found: ignore
           retention-days: 14
@@ -1117,8 +1205,8 @@ jobs:
   gpui-update-smoke:
     env:
       GPUI_SMOKE_SCOPE: updates
-    needs: [preflight, sign-package]
-    if: ${{ !cancelled() && needs.sign-package.result == 'success' }}
+    needs: [preflight, sign-package, appcast-deltas]
+    if: ${{ !cancelled() && needs.sign-package.result == 'success' && needs.appcast-deltas.result == 'success' }}
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -1228,6 +1316,9 @@ jobs:
             "$1/scripts/ci/metal-toolchain.sh" >"$2/metal.log" 2>&1 || rc=$?
             printf "%s\n" "$rc" >"$2/metal.rc.part" && mv "$2/metal.rc.part" "$2/metal.rc"
           METAL
+      - id: cargo-inputs
+        if: steps.engine.outputs.available == 'true'
+        run: *cargo-inputs
       - id: gpui-cache
         if: steps.engine.outputs.available == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1237,10 +1328,12 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             .gpui-target
-          key: gpui-release-target-x86_64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
+          key: &cargo-x86-64 gpui-release-target-x86_64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ steps.cargo-inputs.outputs.hash }}-${{ needs.preflight.outputs.port_sha }}
           restore-keys: |
-            gpui-release-target-x86_64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-
+            gpui-release-target-x86_64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ steps.cargo-inputs.outputs.hash }}-
+            gpui-release-target-x86_64-v3-true-${{ steps.xcode.outputs.build }}-${{ steps.cargo-inputs.outputs.hash }}-
             gpui-release-target-x86_64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-
+            gpui-release-target-x86_64-v3-true-${{ steps.xcode.outputs.build }}-
       - if: steps.engine.outputs.available == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -1305,7 +1398,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             .gpui-target
-          key: gpui-release-target-x86_64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('gpui/Cargo.lock', 'gpui/rust-toolchain.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ needs.preflight.outputs.port_sha }}
+          key: *cargo-x86-64
       - *clean-checkout
       - *mac-archive
       - *mac-upload
@@ -1329,6 +1422,7 @@ jobs:
       APPCAST_DELTAS: ${{ vars.APPCAST_DELTAS != '' && vars.APPCAST_DELTAS || (contains(inputs.version, '-nightly.') && '1' || '3') }}
       APPCAST_DELTA_JOBS: ${{ vars.APPCAST_DELTA_JOBS }}
       APPCAST_CROSS_APP_DELTAS: ${{ vars.APPCAST_CROSS_APP_DELTAS }}
+      APPCAST_DELTA_SKIP_FIRST_APPLY: "1"
     steps:
       - *mac-parallel
       - *mac-checkout
@@ -1339,12 +1433,11 @@ jobs:
       - *mac-restore
       - *mac-signing
       - *mac-sign-package
+      - *sparkle-signing
+      - *mac-appcast
       - *remove-signing
       - *clean-checkout
-      - name: Update signature
-        env:
-          DIST: ${{ steps.paths.outputs.dist }}
-        run: .github/release/check-sparkle.sh "$DIST" "$VERSION"
+      - *check-sparkle
       - name: Package layout
         env:
           REQUIRE_STAPLE: ${{ env.ALLOW_UNNOTARIZED != '1' && '1' || '0' }}
@@ -1404,6 +1497,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /version.env
+            /scripts/release.sh
+            /scripts/lib/
+            /scripts/release/
+            /scripts/verify-packaged-features.mjs
+            /scripts/verify-packaged-features-client.c
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -1735,6 +1838,7 @@ jobs:
       - checks
       - checks-macos
       - sign-package
+      - appcast-deltas
       - gpui-invariants
       - gpui-smoke
       - gpui-update-smoke
@@ -1747,7 +1851,7 @@ jobs:
       - linux-arm64-sign
       - windows
       - windows-sign
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign-package.result == 'success' && needs.gpui-invariants.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && ((needs.checks.result == 'success' && needs.checks-macos.result == 'success' && needs.sign-package.result == 'success' && needs.appcast-deltas.result == 'success' && needs.gpui-invariants.result == 'success' && needs.gpui-smoke.result == 'success' && needs.gpui-update-smoke.result == 'success') || needs.preflight.outputs.promoted == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     outputs:

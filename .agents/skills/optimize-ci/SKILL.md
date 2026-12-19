@@ -65,7 +65,7 @@ Every CI change must preserve these guarantees:
 ## Step 4: Verify locally and land
 
 1. File a GitHub issue first (`gh issue create -R ardia-browser/ardia ...`) and branch from `origin/main`.
-2. Run verification before pushing (use `scripts/agent/worktree-setup "$PWD"` if the worktree lacks `node_modules`). The Python suite builds temporary crates with Cargo even outside CI. When local Cargo is prohibited, run that suite on an allowed build host or leave it to CI.
+2. Run verification before pushing (use `scripts/agent/worktree-setup "$PWD"` if the worktree lacks `node_modules`). The GPUI Python suite builds temporary crates with Cargo even outside CI. When local Cargo is prohibited, run that suite on an allowed build host or leave it to CI. The Node and actionlint checks run independently.
    ```bash
    scripts/agent/run --check -- python3 -IB scripts/ci/gpui-tests.test.py
    node --test \

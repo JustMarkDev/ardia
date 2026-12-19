@@ -54,8 +54,10 @@ holds the rest.
   `scripts/gpui-invariants.test.mjs` on every pull request and every push to `main`, with no paths filter and no
   install, so a file in a folder no other workflow watches is checked too. `expiring-skips.yml` runs its expiry part
   every Monday and lists skips past their date, as warnings, in the run's summary.
-- CI runs on GitHub's free hosted runners; only the GPUI macOS, Xcode 27, engine and release builds on the allowlist
-  in [ci-runners.md](ci-runners.md) run on Blacksmith.
+- CI runs on GitHub's free hosted runners; the [runner allowlist](ci-runners.md) names the Blacksmith exceptions.
+  On fresh Mac releases, `gpui-smoke` and `gpui-invariants` consume the signed ZIP while `appcast-deltas` builds
+  Sparkle updates on `blacksmith-6vcpu-macos-27`. Both `gpui-update-smoke` and `publish` require that feed.
+  `intel-launch` stays on the same Blacksmith tier for Rosetta 2 (#10622).
 - `linux.yml` starts on what the Linux fixture suites read (the desktop packages' sources, the engine sources, its
   scripts, and the few Mac files the parity fixtures compare against, which `workflow-paths.test.mjs` finds in the
   suites and checks), not on the rest of the Mac, iPhone, Android or Windows native code; `windows-engine-inputs.yml`

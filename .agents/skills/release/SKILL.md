@@ -415,7 +415,8 @@ latest stable has no `appcast.xml` unless `PUBLISH_NEW_FEED=1`. If it stops on a
 It holds the `release-lock` branch while it publishes, so
 it refuses to run alongside another publish, local or CI, naming the holder; `--break-lock` clears a lock older than
 2 h left by a publish that died. Every Mac build hands off its unsigned archive to a fresh `macos-26` runner.
-Only `sign-package` and `intel-sign-package` receive Developer ID, Sparkle and notary credentials.
+Only `sign-package` and `intel-sign-package` receive Developer ID and notary credentials.
+Only `appcast-deltas` and `intel-sign-package` receive `SPARKLE_ED_PRIVATE_KEY`.
 These jobs never restore build caches or run Cargo.
 Launch checks run on separate runners (`.agents/guides/releasing-reference.md` › CI releases).
 
