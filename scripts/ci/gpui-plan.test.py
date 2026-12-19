@@ -21,6 +21,22 @@ class MacosLintTest(unittest.TestCase):
         }
         self.packages["crates/ardia-app"]["dependencies"].append({"path": str(planner.ROOT / "crates/ardia-ui")})
 
+    def test_only_warm_app_scopes_use_the_clippy_feature_unifier(self):
+        packages = planner.cargo_packages()
+        full = planner.plan(packages, [], full=True)
+        for platform, path, scoped in (
+            ("macos", "crates/ardia-webkit/src/lib.rs", "macos_lint_crates_csv"),
+            ("linux", "crates/ardia-app/src/lib.rs", "crates_csv"),
+            ("windows", "crates/ardia-app/src/windows/view.rs", "windows_lint_crates_csv"),
+        ):
+            warm = f"warm_{platform}_lint_crates_csv"
+            partial = planner.plan(packages, [path], land=True)
+            self.assertIn("ardia-app", partial[scoped].split(","))
+            self.assertEqual(partial[warm], partial[scoped] + ",ardia-test-features")
+            self.assertEqual(full[warm], full[scoped])
+            self.assertEqual(planner.plan(packages, [])[warm], "none")
+        self.assertEqual(planner.warm_lint_crates_csv({"ardia-hotpatch"}, "all"), "all")
+
     def test_planner_changes_run_only_the_planner_and_preserve_mixed_scopes(self):
         paths = ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-plan.test.py", "scripts/ci/gpui-tests.test.py"]
         for other in ([], ["crates/ardia-app/src/view_mac.rs"]):

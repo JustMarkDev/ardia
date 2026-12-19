@@ -6,8 +6,6 @@ license.workspace = true
 publish.workspace = true
 
 [target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]
-ardia-app = { path = "../ardia-app" }
-ardia-theme = { workspace = true, features = ["test-hooks"] }
 ardia-telemetry = { workspace = true, features = ["test-hooks"] }
 ardia-platform = { workspace = true, features = ["test-hooks"] }
 ardia-import-readers = { workspace = true, features = ["test-hooks"] }
@@ -16,20 +14,38 @@ ardia-sync = { workspace = true, features = ["test-hooks"] }
 ardia-webkit = { workspace = true, features = ["test-hooks"] }
 ardia-state = { workspace = true, features = ["test-hooks"] }
 gpui = { workspace = true, features = ["test-support"] }
-gpui_platform = { workspace = true, features = ["test-support", "wayland", "x11", "font-kit"] }
-scheduler = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba", features = ["test-support"] }
-util_macros = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
+
+[features]
+harnesses = ["dep:ardia-app", "dep:ardia-theme", "dep:gpui_platform", "dep:scheduler", "dep:util_macros", "dep:objc2-quartz-core", "dep:gpui_windows", "dep:windows"]
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+ardia-app = { optional = true, path = "../ardia-app" }
+ardia-theme = { optional = true, workspace = true, features = ["test-hooks"] }
+gpui_platform = { optional = true, workspace = true, features = ["test-support", "wayland", "x11", "font-kit"] }
+scheduler = { optional = true, git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba", features = ["test-support"] }
+util_macros = { optional = true, git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 mio = "1"
 object = { version = "0.40", default-features = false, features = ["std", "write_core"] }
-objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CARenderer", "objc2-core-video"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-quartz-core = { optional = true, version = "0.3.2", default-features = false, features = ["CARenderer", "objc2-core-video"] }
+
+[target.'cfg(windows)'.dependencies]
+ardia-app = { optional = true, path = "../ardia-app", features = ["attached-harness"] }
+gpui_windows = { optional = true, path = "../../third_party/gpui/gpui_windows" }
+windows = { optional = true, version = "0.62", features = ["Win32_Storage_Xps"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-ardia-app = { path = "../ardia-app", features = ["attached-harness"] }
-gpui_windows = { path = "../../third_party/gpui/gpui_windows" }
-windows = { version = "0.62", features = ["Win32_Storage_Xps"] }
 windows-sys = { version = "0.61", features = ["Win32_System_CorrelationVector"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+stateright = "0.31"
+
+[target.'cfg(any(target_os = "linux", windows))'.dev-dependencies]
+ardia-theme = { workspace = true, features = ["test-hooks"] }
 
 [lints]
 workspace = true

@@ -808,6 +808,7 @@ dependencies = [
  "objc2-quartz-core 0.3.2",
  "object 0.40.0",
  "scheduler",
+ "stateright",
  "util_macros",
  "windows 0.62.2",
  "windows-sys 0.61.2",

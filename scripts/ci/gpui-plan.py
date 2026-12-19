@@ -819,6 +819,15 @@ def lint_crates_csv(names):
     return ",".join(sorted(name for name in names if not name.startswith("gpui"))) or "none"
 
 
+def warm_lint_crates_csv(names, main):
+    scoped = lint_crates_csv(names)
+    if scoped == "none" or scoped == main:
+        return scoped
+    if "ardia-app" not in names:
+        return main
+    return scoped + ",ardia-test-features"
+
+
 def plan(packages, paths, full=False, changes=None, land=False):
     packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY | {"ardia-test-features"}}
     workspace_names = {pkg["name"] for pkg in packages.values()}
@@ -915,12 +924,17 @@ def plan(packages, paths, full=False, changes=None, land=False):
             windows_shards = list(range(1, WINDOWS_SHARDS + 1)) if {"ardia-app", "ardia-ui"} & windows_portable else [1, 2]
         else:
             windows_shards = shard_list(windows_names, WINDOWS_SHARDS, full=full) if windows_tests == "all" else [1]
+    main_lint = lint_crates_csv(names_for("linux", packages))
+    main_macos_lint = lint_crates_csv(macos_clippy_crates(workspace_names))
     return {
         "linux_crates_csv": ",".join(sorted(linux_names)),
         "linux_unify_crates_csv": ",".join(sorted(linux_unify_names)),
         "linux_shards": linux_shards,
-        "main_lint_crates_csv": lint_crates_csv(names_for("linux", packages)),
-        "main_macos_lint_crates_csv": ",".join(macos_clippy_crates(workspace_names)) or "none",
+        "main_lint_crates_csv": main_lint,
+        "main_macos_lint_crates_csv": main_macos_lint,
+        "warm_linux_lint_crates_csv": warm_lint_crates_csv(linux_names, main_lint),
+        "warm_macos_lint_crates_csv": warm_lint_crates_csv(macos_lint, main_macos_lint),
+        "warm_windows_lint_crates_csv": warm_lint_crates_csv(windows_names, main_lint),
         "macos_lint_crates_csv": ",".join(macos_lint) or "none",
         "macos_crates_csv": ",".join(sorted(macos_names)),
         "macos_unify_crates_csv": ",".join(sorted(macos_unify_names)),

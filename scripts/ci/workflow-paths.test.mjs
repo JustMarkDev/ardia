@@ -346,14 +346,14 @@ test("macOS Clippy runs only in the scoped lint job with Metal and a separate pr
     }
   }
   assert.equal(plan.outputs.macos_lint_crates_csv, "${{ steps.scope.outputs.macos_lint_crates_csv }}");
-  assert.equal(lint.env.GPUI_CRATES, "${{ needs.plan.outputs.macos_lint_crates_csv }}");
+  assert.match(lint.env.GPUI_CRATES, /needs\.plan\.outputs\.macos_lint_crates_csv/);
   assert.equal(coverage.steps[0].env.NEED_MACOS_LINT, "${{ needs.plan.outputs.run_macos_lint }}");
   assert.equal(coverage.steps[0].env.MACOS_LINT_RESULT, "${{ needs.macos-lint.result }}");
   assert.doesNotMatch(JSON.stringify(macos.steps), /--macos-clippy|components.*clippy/);
   const { steps } = lint;
   const rust = steps.find((step) => step.id === "env");
   assert.equal(rust.with.components, "clippy");
-  assert.equal(rust.with.metal, "true");
+  assert.equal(rust.with.metal, "if-needed");
   assert.equal(rust.with.nextest, undefined);
   const clippy = steps.findIndex((step) => step.run?.includes('scripts/gpui-checks.sh --crates "$GPUI_CRATES" clippy'));
   assert.match(steps[clippy].run, /MACOSX_DEPLOYMENT_TARGET=.*app_version_setting ARDIA_MIN_MACOS/);
@@ -364,7 +364,7 @@ test("macOS Clippy runs only in the scoped lint job with Metal and a separate pr
   assert.equal(steps[save].with.crates, "${{ env.GPUI_CRATES }}");
 });
 
-test("GPUI Clippy matches main packages only for nonempty scopes on matching caches", () => {
+test("GPUI Clippy keeps full main coverage and unifies only warm PR scopes", () => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   for (const [id, scoped, main] of [
     ["macos-lint", "macos_lint_crates_csv", "main_macos_lint_crates_csv"],
@@ -376,8 +376,11 @@ test("GPUI Clippy matches main packages only for nonempty scopes on matching cac
     const clippy = steps.find((step) => step.run?.includes(" clippy --locked") || step.run?.includes('--crates "$GPUI_CRATES" clippy'));
     assert.ok(steps.indexOf(clippy) > steps.indexOf(setup), id);
     assert.equal(jobs.plan.outputs[main], "${{ steps.scope.outputs." + main + " }}");
-    assert.equal(env.GPUI_CRATES, "${{ needs.plan.outputs." + scoped + " }}");
-    assert.equal(clippy.env.GPUI_CRATES, "${{ steps.env.outputs.main_lock_hit == 'true' && env.GPUI_CRATES != 'none' && needs.plan.outputs." + main + " || env.GPUI_CRATES }}");
+    assert.equal(env.GPUI_CRATES, "${{ (needs.plan.outputs.full == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs.plan.outputs." + main + " || needs.plan.outputs." + scoped + " }}");
+    const warm = "warm_" + (id === "lint" ? "linux" : id.split("-")[0]) + "_lint_crates_csv";
+    assert.equal(jobs.plan.outputs[warm], "${{ steps.scope.outputs." + warm + " }}");
+    assert.equal(env.WARM_LINT_CRATES, "${{ needs.plan.outputs." + warm + " }}");
+    assert.equal(clippy.env.GPUI_CRATES, "${{ github.event_name == 'pull_request' && needs.plan.outputs.full != 'true' && steps.env.outputs.main_lock_hit == 'true' && env.WARM_LINT_CRATES || env.GPUI_CRATES }}");
     if (id === "macos-lint") {
       assert.equal(env.CARGO_INCREMENTAL, "0");
       continue;
@@ -416,7 +419,7 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   const windows = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
   assert.equal(windows.env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, "-C link-arg=/DEBUG:NONE");
   assert.doesNotMatch(repoFile(".github/actions/rust-env/action.yml"), /CARGO_TARGET_(AARCH64_APPLE_DARWIN|X86_64_PC_WINDOWS_MSVC)_RUSTFLAGS=/);
-  assert.match(macos.steps.find((step) => step.env?.GPUI_MACOS_WARM).run, /MACOSX_DEPLOYMENT_TARGET=.*app_version_setting ARDIA_MIN_MACOS/);
+  assert.match(macos.steps.find((step) => step.name === "Native tests").run, /MACOSX_DEPLOYMENT_TARGET=.*app_version_setting ARDIA_MIN_MACOS/);
 
   const action = YAML.parse(repoFile(".github/actions/rust-env/action.yml"));
   const step = (id) => action.runs.steps.find((item) => item.id === id);
@@ -1781,11 +1784,11 @@ test("desktop builds expand sources during setup and join before reusing timesta
     const restore = steps.findIndex((step) => step.id === "env");
     const finish = steps.findIndex((step) => step.run?.includes("gpui-cache-times.py restore"));
     const build = steps.findIndex((step) => ["Build and archive Linux tests", "Rustfmt, pattern lint, and Clippy", "Check workspace"].includes(step.name)
-      || step.env?.GPUI_MACOS_WARM || step.name === "macOS Clippy" || step.id === "verify-cache" || step.run?.includes("gpui-tests.py windows-build"));
+      || step.name === "Native tests" || step.name === "macOS Clippy" || step.id === "verify-cache" || step.run?.includes("gpui-tests.py windows-build"));
     assert.ok(start >= 0 && start < restore && restore < finish && finish < build);
     assert.equal(steps[restore].with.restore_times, "false");
     assert.equal(steps[finish].if, steps[start].if);
-    if (job === macos) {
+    if (job === macos || job === lint) {
       const check = steps.findIndex((step) => step.run?.includes("metal-inputs.py cached"));
       assert.ok(finish < check && check < build);
       assert.equal(steps[restore].with.metal, "if-needed");

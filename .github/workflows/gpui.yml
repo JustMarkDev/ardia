@@ -124,6 +124,9 @@ jobs:
     outputs:
       crates: ${{ steps.scope.outputs.crates }}
       crates_csv: ${{ steps.scope.outputs.crates_csv }}
+      warm_linux_lint_crates_csv: ${{ steps.scope.outputs.warm_linux_lint_crates_csv }}
+      warm_macos_lint_crates_csv: ${{ steps.scope.outputs.warm_macos_lint_crates_csv }}
+      warm_windows_lint_crates_csv: ${{ steps.scope.outputs.warm_windows_lint_crates_csv }}
       main_lint_crates_csv: ${{ steps.scope.outputs.main_lint_crates_csv }}
       main_macos_lint_crates_csv: ${{ steps.scope.outputs.main_macos_lint_crates_csv }}
       linux_crates_csv: ${{ steps.scope.outputs.linux_crates_csv }}
@@ -268,7 +271,10 @@ jobs:
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_TARGET_DIR: /home/runner/.gpui-cache/lint/target
       CARGO_HOME: /home/runner/.gpui-cache/lint/cargo
-      GPUI_CRATES: ${{ needs.plan.outputs.crates_csv }}
+      GPUI_CRATES: >-
+        ${{ (needs.plan.outputs.full == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        && needs.plan.outputs.main_lint_crates_csv || needs.plan.outputs.crates_csv }}
+      WARM_LINT_CRATES: ${{ needs.plan.outputs.warm_linux_lint_crates_csv }}
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -386,7 +392,7 @@ jobs:
           node-version: 24
       - name: Rustfmt, pattern lint, and Clippy
         env:
-          GPUI_CRATES: &warm-lint-crates ${{ steps.env.outputs.main_lock_hit == 'true' && env.GPUI_CRATES != 'none' && needs.plan.outputs.main_lint_crates_csv || env.GPUI_CRATES }}
+          GPUI_CRATES: &warm-lint-crates ${{ github.event_name == 'pull_request' && needs.plan.outputs.full != 'true' && steps.env.outputs.main_lock_hit == 'true' && env.WARM_LINT_CRATES || env.GPUI_CRATES }}
           FULL: ${{ needs.plan.outputs.full }}
           RUN_CLIPPY: ${{ needs.plan.outputs.run_linux_portable }}
           ARDIA_DESIGN_BASE: HEAD^1
@@ -873,7 +879,6 @@ jobs:
       - name: Native tests
         env:
           GPUI_TESTS_DEADLINE: 2400
-          GPUI_MACOS_WARM: ${{ steps.env.outputs.main_lock_hit }}
           ALL_TESTS: ${{ needs.plan.outputs.macos_all_tests == 'true' && '--all-tests' || '' }}
           VISUAL: ${{ needs.plan.outputs.macos_visual == 'true' && '--visual' || '' }}
           ATTACHED: ${{ needs.plan.outputs.macos_attached == 'true' && '--attached' || '' }}
@@ -930,7 +935,10 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
-      GPUI_CRATES: ${{ needs.plan.outputs.macos_lint_crates_csv }}
+      GPUI_CRATES: >-
+        ${{ (needs.plan.outputs.full == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        && needs.plan.outputs.main_macos_lint_crates_csv || needs.plan.outputs.macos_lint_crates_csv }}
+      WARM_LINT_CRATES: ${{ needs.plan.outputs.warm_macos_lint_crates_csv }}
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -944,12 +952,17 @@ jobs:
           cache_window_hours: "2"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           components: clippy
-          metal: "true"
+          metal: "if-needed"
           restore_times: "false"
       - *finish-macos-sources
+      - name: Check cached Metal shaders
+        env:
+          XCODE: ${{ steps.env.outputs.xcode_build }}
+          METAL_STAMP: ${{ steps.env.outputs.metal_stamp }}
+        run: *check-metal
       - name: macOS Clippy
         env:
-          GPUI_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && env.GPUI_CRATES != 'none' && needs.plan.outputs.main_macos_lint_crates_csv || env.GPUI_CRATES }}
+          GPUI_CRATES: *warm-lint-crates
         run: |
           . scripts/lib/releases.sh
           MACOSX_DEPLOYMENT_TARGET="$(app_version_setting ARDIA_MIN_MACOS)"
@@ -1077,7 +1090,10 @@ jobs:
       CARGO_TARGET_DIR: /home/runner/.gpui-cache/windows-lint/target
       CARGO_HOME: /home/runner/.gpui-cache/windows-lint/cargo
       XWIN_CACHE_DIR: /home/runner/.gpui-cache/windows-lint/cargo-xwin
-      GPUI_CRATES: ${{ needs.plan.outputs.windows_lint_crates_csv }}
+      GPUI_CRATES: >-
+        ${{ (needs.plan.outputs.full == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        && needs.plan.outputs.main_lint_crates_csv || needs.plan.outputs.windows_lint_crates_csv }}
+      WARM_LINT_CRATES: ${{ needs.plan.outputs.warm_windows_lint_crates_csv }}
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0

@@ -225,6 +225,7 @@ LIBTEST_OUTCOME = re.compile(r"^test (\S+)(?: - [a-z ]+)? \.\.\. (ok|FAILED|igno
 LIBTEST_LATE_OUTCOME = re.compile(r"^(?:ok|FAILED|ignored)\b")
 UTF8_OUTPUT = {"encoding": "utf-8", "errors": "replace"}
 LIBTEST_LIST_SUMMARY = re.compile(r"^(\d+) tests?, \d+ benchmarks?$", re.MULTILINE)
+MACOS_APP_HARNESS = ("ardia-app", "macos_harnesses")
 MACOS_ATTACHED_HARNESSES = frozenset({("gpui_platform", "attached_macos")})
 MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch"})
 LINUX_TESTS_MANIFEST = "manifest.json"
@@ -295,6 +296,8 @@ def package_flags(packages, harnesses=()):
     for package in ("ardia-import-readers", "ardia-fs", "ardia-platform", "ardia-sync", "ardia-webkit", "ardia-state", "ardia-theme"):
         if package in build_packages:
             flags += ["--features", f"{package}/test-hooks"]
+    if "ardia-test-features" in build_packages:
+        flags += ["--features", "ardia-test-features/harnesses"]
     harness_set = set(harnesses)
     if ("ardia-app", "refusal_dialog_attached") in harness_set:
         flags += ["--features", "ardia-app/attached-harness"]
@@ -833,6 +836,43 @@ def cargo_test_command(flags, *options):
     return ["cargo", "test", "--locked", *options, *cargo_profile_flags(), *flags]
 
 
+def stream_cargo(command, consume, cancelled):
+    limit = bounded(COMMAND_TIMEOUT, "cargo")
+    output = []
+    expired = threading.Event()
+    process = subprocess.Popen(command, text=True, stdout=subprocess.PIPE, start_new_session=True)
+
+    def timeout():
+        expired.set()
+        kill_test_tree(process)
+
+    timer = threading.Timer(limit, timeout)
+    with ACTIVE_PROCESSES_LOCK:
+        ACTIVE_PROCESSES.add(process)
+    try:
+        timer.start()
+        if cancelled is not None and cancelled.is_set():
+            raise CancelledError()
+        for line in process.stdout:
+            output.append(line)
+            consume(line)
+        code = process.wait()
+        if expired.is_set():
+            raise subprocess.TimeoutExpired(command, limit, output="".join(output))
+        if code:
+            if cancelled is None or not cancelled.is_set():
+                print("".join(output), end="", flush=True)
+            raise subprocess.CalledProcessError(code, command)
+    finally:
+        timer.cancel()
+        timer.join()
+        with ACTIVE_PROCESSES_LOCK:
+            ACTIVE_PROCESSES.discard(process)
+        if process.poll() is None:
+            kill_test_tree(process)
+        process.stdout.close()
+
+
 def build_all_tests(
     flags,
     expected_harnesses=(),
@@ -844,22 +884,24 @@ def build_all_tests(
     active_artifacts=None,
     target_flags=("--lib", "--bins", "--tests"),
     manifest_names=None,
+    on_executable=None,
+    cancelled=None,
 ):
     command = [
         *cargo_test_command(flags, "--no-run", "--message-format=json-render-diagnostics"), *target_flags,
     ]
     print("+", *(str(part) for part in command[:14]), flush=True)
-    raw = capture(command)
     if manifest_names is None:
         manifest_names = workspace_manifest_names()
     harnesses = {}
     standard = []
     translate_builds = []
-    for line in raw.splitlines():
+
+    def consume(line):
         try:
             message = json.loads(line)
         except ValueError:
-            continue
+            return
         reason = message.get("reason")
         if reason == "compiler-artifact" and message.get("executable") and active_executables is not None:
             active_executables.add(Path(message["executable"]))
@@ -887,16 +929,24 @@ def build_all_tests(
             profile = message.get("profile") or {}
             target = message.get("target") or {}
             if not profile.get("test"):
-                continue
+                return
             manifest = Path(message["manifest_path"]).resolve()
             pkg_name = manifest_names.get(manifest)
             if not pkg_name:
-                continue
+                return
             exe = Path(message["executable"])
             kinds = tuple(target.get("kind", ()))
             if "test" in kinds:
                 harnesses[(pkg_name, target["name"])] = (exe, manifest.parent)
             standard.append((pkg_name, target["name"], kinds, exe, manifest.parent))
+            if on_executable is not None:
+                on_executable((pkg_name, target["name"]), (exe, manifest.parent))
+
+    if on_executable is None:
+        for line in capture(command).splitlines():
+            consume(line)
+    else:
+        stream_cargo(command, consume, cancelled)
     if require_translate_shim:
         if not translate_builds or any("translate_shim" not in build.get("cfgs", ()) for build in translate_builds):
             raise ValueError("ardia-app must build and link the translation shim on macOS")
@@ -1945,10 +1995,10 @@ def windows_libtest_jobs(standard, packages, *, focused=False, portable_packages
     return jobs, expected, ignored
 
 
-def run_libtest_job(job):
+def run_libtest_job(job, *, cancelled=None):
     command = [str(job.exe), "--exact", "--test-threads=1", *job.names]
     returncode, output = run_logged(
-        command, cwd=job.manifest_dir, env=libtest_env(job.manifest_dir),
+        command, cwd=job.manifest_dir, env=libtest_env(job.manifest_dir), cancelled=cancelled,
         timeout=LIBTEST_CHUNK_TIMEOUT, label=f"libtest chunk {job.package}/{job.target}: {' '.join(job.names)}",
     )
     names = set(job.names)
@@ -1969,8 +2019,7 @@ def run_libtest_job(job):
     )
 
 
-def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=()):
-    run_job = run_job or run_libtest_job
+def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None, reserved_lanes=(), cancelled=None):
     pending = sorted(jobs, key=lambda job: (race_first and not job.race, -job.weight, -len(job.names)))
     ready = threading.Condition()
     running_races = [0]
@@ -1979,7 +2028,7 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
 
     def take():
         with ready:
-            while pending:
+            while pending and not (cancelled and cancelled.is_set()):
                 for index, job in enumerate(pending):
                     if not job.race or running_races[0] < race_limit:
                         del pending[index]
@@ -2001,7 +2050,7 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
             started = time.monotonic()
             outcome = "ok"
             try:
-                names = run_job(job)
+                names = run_job(job) if run_job else run_libtest_job(job, cancelled=cancelled)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 outcome = "FAILED"
                 with ready:
@@ -2828,7 +2877,7 @@ def finish_clippy(clippy, *, cancel=False):
 def macos_harness_commands(targets, executables):
     commands = {}
     for pair in targets:
-        if pair == ("ardia-app", "macos_harnesses"):
+        if pair == MACOS_APP_HARNESS:
             for name in MACOS_APP_CASES:
                 commands[("ardia-app", name)] = (*executables[pair], name)
         else:
@@ -2858,31 +2907,27 @@ def headless_lanes(executables, headless):
     return lanes
 
 
-def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, start_attached):
+def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, streaming):
+    options = {"active_artifacts": active}
+    if streaming and (MACOS_APP_HARNESS in harnesses or MACOS_ATTACHED_HARNESSES.intersection(harnesses)):
+        options.update(on_executable=streaming.linked, cancelled=streaming.cancelled)
     if all_tests:
         executables, standard, _ = build_scoped_tests(
-            packages, harnesses, unify_packages, require_translate_shim=("ardia-app" in packages), active_artifacts=active,
+            packages, harnesses, unify_packages, require_translate_shim=("ardia-app" in packages), **options,
         )
-        return executables, standard, {}, None
+        return executables, standard, {}
 
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
     selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
     executables = {}
     standard = []
-    pending = None
-    pair = ("gpui_platform", "attached_macos")
     for batch, targets, expected in focused_test_batches(
         workspace, packages, harnesses, selectors, platform="macos", unify_packages=unify_packages,
     ):
         flags = package_flags(batch, expected)
-        if pair in expected and "ardia-app" in batch and os.environ.get("GPUI_MACOS_WARM") == "true" and pending is None:
-            early, _ = build_all_tests(
-                flags, [pair], target_flags=["--test", pair[1]], manifest_names=manifest_names,
-            )
-            pending = early[pair], start_attached(early[pair])
         built, binaries = build_all_tests(
-            flags, expected, target_flags=targets, manifest_names=manifest_names, active_artifacts=active,
+            flags, expected, target_flags=targets, manifest_names=manifest_names, **options,
             require_translate_shim=(
                 "ardia-app" in packages and "ardia-app" in batch
                 and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))
@@ -2890,49 +2935,100 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
         )
         executables.update(built)
         standard.extend(binaries)
-    return executables, standard, selectors, pending
+    return executables, standard, selectors
 
 
-def run_macos(packages, output, **options):
-    cancelled = threading.Event()
+class MacosHarnesses:
+    def __init__(self, pool, targets):
+        self.pool = pool
+        self.targets = targets
+        self.cancelled = threading.Event()
+        self.errors = []
+        self.executables = {}
+        self.attached = None
+        self.lanes = {}
 
-    def run_attached(executable):
-        wait_for_ffmpeg(cancelled)
-        if not cancelled.is_set():
-            run_harness_binary(*executable, cancelled=cancelled)
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        def start_attached(executable):
-            return pool.submit(run_attached, executable)
-
+    def run(self, jobs, *, attached=False):
         try:
-            run_macos_tests(packages, output, start_attached, **options)
+            if attached:
+                wait_for_ffmpeg(self.cancelled)
+            elif self.attached:
+                self.attached.result()
+            if not self.cancelled.is_set():
+                return run_lane(jobs)
+            return ""
+        except BaseException as error:
+            if not self.cancelled.is_set():
+                self.errors.append(error)
+                self.cancelled.set()
+                stop_active_processes()
+            raise
+
+    def linked(self, pair, executable):
+        app = MACOS_APP_HARNESS
+        if pair not in self.targets or (pair != app and pair not in MACOS_ATTACHED_HARNESSES):
+            return
+        if pair in self.executables:
+            if self.executables[pair] != executable:
+                raise ValueError(f"conflicting harness binaries for {pair}")
+            return
+        self.executables[pair] = executable
+        if pair in MACOS_ATTACHED_HARNESSES:
+            job = harness_job(self.executables, pair, cancelled=self.cancelled)
+            self.attached = self.pool.submit(self.run, [job], attached=True)
+        if app not in self.executables or (MACOS_ATTACHED_HARNESSES.intersection(self.targets) and not self.attached):
+            return
+        commands = macos_harness_commands([app], self.executables)
+        _, own, serial, _ = split_macos_harnesses(commands)
+        for lane in [serial, *([pair] for pair in own)]:
+            jobs = [harness_job(commands, pair, cancelled=self.cancelled) for pair in lane]
+            self.lanes[lane[0]] = (lane, self.pool.submit(self.run, jobs))
+
+    def lane(self, commands, pairs):
+        jobs = []
+        if pairs[0] in self.lanes:
+            lane, future = self.lanes[pairs[0]]
+            if pairs[:len(lane)] != lane:
+                raise ValueError(f"macOS harness order changed after linking: {lane}")
+            if not future.cancel():
+                jobs.append(future.result)
+                pairs = pairs[len(lane):]
+        jobs.extend(harness_job(commands, pair, cancelled=self.cancelled) for pair in pairs)
+        return jobs
+
+
+def run_macos(packages, output, *, run_visual=False, run_attached=False, **options):
+    targets = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        streaming = MacosHarnesses(pool, targets)
+        try:
+            run_macos_tests(packages, output, streaming, **options)
         except BaseException:
-            cancelled.set()
+            streaming.cancelled.set()
             stop_active_processes()
+            if streaming.errors:
+                raise streaming.errors[0] from None
             raise
 
 
 def run_macos_tests(
     packages,
     output,
-    start_attached,
+    streaming,
     *,
     all_tests=False,
-    run_visual=False,
-    run_attached=False,
     clippy_target_dir=None,
     macos_clippy=False,
     unify_packages=None,
     prune_stale=False,
 ):
-    targets = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
+    targets = streaming.targets
     beside = clippy_target_dir is not None and (os.cpu_count() or 1) >= CLIPPY_BESIDE_BUILD_MIN_CPUS
     linting = start_clippy(packages, clippy_target_dir) if beside else None
     active = set() if prune_stale else None
     try:
-        executables, standard, selectors, pending = build_macos_tests(
-            packages, targets, all_tests, unify_packages, active, start_attached,
+        executables, standard, selectors = build_macos_tests(
+            packages, targets, all_tests, unify_packages, active, streaming,
         )
     finally:
         if linting is not None:
@@ -2947,6 +3043,8 @@ def run_macos_tests(
                         raise
     if clippy_target_dir is not None and not beside:
         finish_clippy(start_clippy(packages, clippy_target_dir))
+    if streaming.errors:
+        raise streaming.errors[0]
     jobs, expected, ignored = macos_libtest_jobs(standard, packages, focused=not all_tests, selectors=selectors)
     selected = {job.identity(name) for job in jobs for name in job.names}
 
@@ -2955,24 +3053,22 @@ def run_macos_tests(
         expected.add(f"{package}/{target}/@harness")
 
     headless, own_lane, serial, attached = split_macos_harnesses(harnesses)
-    if pending:
-        early, future = pending
-        future.result()
-        for pair in attached:
-            if early != harnesses[pair]:
-                run_harness_binary(*harnesses[pair])
+    if streaming.attached:
+        print(streaming.attached.result(), end="", flush=True)
 
     clippy_crates = planner_cfg_helpers().macos_clippy_crates(packages) if macos_clippy and clippy_target_dir is None else []
     macos_linting = None
-    foreground_lanes = [[harness_job(harnesses, pair)] for pair in own_lane]
+    foreground_lanes = [streaming.lane(harnesses, [pair]) for pair in own_lane]
     if serial:
-        foreground_lanes.append([harness_job(harnesses, pair) for pair in serial])
+        foreground_lanes.append(streaming.lane(harnesses, serial))
 
     cpus = os.cpu_count() or 4
     workers = max(1, cpus - len(foreground_lanes))
 
     def run_selected(*reserved_lanes):
-        actual = run_libtest_jobs(jobs, workers=workers, race_limit=1, reserved_lanes=reserved_lanes) if jobs else set()
+        actual = run_libtest_jobs(
+            jobs, workers=workers, race_limit=1, reserved_lanes=reserved_lanes, cancelled=streaming.cancelled,
+        ) if jobs else set()
         if actual != selected:
             raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
         return actual
@@ -2980,7 +3076,7 @@ def run_macos_tests(
     try:
         if clippy_crates:
             macos_linting = start_clippy(clippy_crates)
-        if attached and not pending:
+        if attached and not streaming.attached:
             wait_for_ffmpeg()
             for pair in attached:
                 run_harness_binary(*harnesses[pair])
