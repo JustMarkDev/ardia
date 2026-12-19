@@ -349,11 +349,8 @@ impl PromptBook {
         Some(self.others.remove(at).1.into_inner())
     }
 
-    pub fn held(&self) -> Vec<EngineEvent> {
-        self.others
-            .iter()
-            .map(|(_, event)| event.get().clone())
-            .collect()
+    pub fn held(&self) -> impl DoubleEndedIterator<Item = &EngineEvent> + ExactSizeIterator {
+        self.others.iter().map(|(_, event)| event.get())
     }
 
     pub fn forget_requests_of(

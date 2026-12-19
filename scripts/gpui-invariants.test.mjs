@@ -141,6 +141,39 @@ test("macOS frames leave the display cycle to AppKit and use guarded subtree lay
   }
 });
 
+test("desktop frame readers never clone the entire held prompt ledger", () => {
+  for (const path of rust(app)) {
+    const code = maskLiterals(production(read(path)));
+    assert.doesNotMatch(code, /\.\s*held_prompts\s*\(/, path);
+    if (!code.includes("prompts")) continue;
+    for (const { name, body } of rustFns(code)) {
+      if (name === "held_prompts") continue;
+      assert.doesNotMatch(body, /\.prompts\s*\.held\(\)\s*\.cloned\(\)\s*\.collect\b/, path);
+    }
+  }
+  const prompts = production(read(app + "/prompts.rs"));
+  assert.match(prompts, /fn held\(&self\) -> impl DoubleEndedIterator<Item = &EngineEvent>/);
+});
+
+test("macOS key activation queues drawing outside the native callback", () => {
+  const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
+  const key = rustFns(window).find((fn) => fn.name === "window_did_change_key_status").body;
+  assert.doesNotMatch(key, /\bpresent_commit_frame\s*\(/);
+  assert.match(key, /\bqueue_display_frame\s*\(/);
+});
+
+test("macOS display notifications cannot interrupt a pending Metal frame", () => {
+  const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
+  const commit = rustFns(window).find((fn) => fn.name === "present_commit_frame").body.split(/\.stop_display_link\s*\(/)[0];
+  assert.match(commit, /frames\.is_attached\(\)\s*&& frames\.has_follow_up\(\)\s*&& !lock\.native_window\(\)\.inLiveResize\(\)\s*\{\s*lock\.commit_request\.hand_off_to_next_frame\(\);\s*return;/);
+});
+
+test("macOS link frames already bound to chrome surfaces keep their display driver", () => {
+  const window = maskLiterals(production(read("third_party/gpui/gpui_macos/src/window.rs")));
+  const draw = rustFns(window).find((fn) => fn.name === "draw_scene").body;
+  assert.match(draw, /set_chrome_transaction\(chrome_transaction\)[\s\S]*?let presents_material_changes = [^;]*&& !\(link_callback && this\.renderer\.uses_chrome_surfaces\(\)\);/);
+});
+
 test("macOS chrome moves only with its rendered scene and ready drawable", () => {
   const body = (path, name) => {
     const fn = rustFns(maskLiterals(production(read(path)))).find((item) => item.name === name);

@@ -1838,7 +1838,8 @@ impl MetalRenderer {
         (!self.uses_chrome_surfaces()).then_some(drawable)
     }
 
-    fn uses_chrome_surfaces(&self) -> bool {
+    #[allow(missing_docs)]
+    pub fn uses_chrome_surfaces(&self) -> bool {
         self.chrome_transaction && self.deferred_present_ready.is_some()
     }
 

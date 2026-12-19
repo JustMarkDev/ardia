@@ -173,7 +173,7 @@ impl AppCoordinator {
     }
 
     pub fn held_prompts(&self) -> Vec<ardia_engine::EngineEvent> {
-        self.bridge.lock().prompts.held()
+        self.bridge.lock().prompts.held().cloned().collect()
     }
 
     pub fn blocked_popups(&self, tab: &TabId) -> Vec<ardia_engine::BlockedPopup> {

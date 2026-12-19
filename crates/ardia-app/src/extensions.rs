@@ -1654,27 +1654,32 @@ impl AppCoordinator {
         &self,
         window: &WindowId,
     ) -> Option<ardia_ui::host_data::ExtensionInstallView> {
-        let focused = self.store.snapshot().focus_order.first().cloned();
-        self.held_prompts()
-            .into_iter()
-            .find_map(|event| match event {
-                ardia_engine::EngineEvent::ExtensionInstallPrompt { tab, prompt, .. } => {
-                    let owner = match tab {
-                        Some(tab) => self.state_tab(tab).and_then(|tab| self.window_of(&tab)),
-                        None => focused.clone(),
-                    };
-                    (owner.as_ref() == Some(window)).then(|| {
-                        ardia_ui::host_data::ExtensionInstallView {
-                            request_id: prompt.request_id.clone(),
-                            name: prompt.name.clone(),
-                            kind: prompt.kind.clone(),
-                            icon: image_of(&prompt.icon),
-                            permissions: prompt.permissions.clone(),
-                        }
-                    })
-                }
-                _ => None,
-            })
+        let state = self.store.snapshot();
+        let prompt = {
+            let bridge = self.bridge.lock();
+            bridge.prompts.held().find_map(|event| {
+                let ardia_engine::EngineEvent::ExtensionInstallPrompt { tab, prompt, .. } = event
+                else {
+                    return None;
+                };
+                let owner = match tab {
+                    Some(tab) => bridge
+                        .tabs
+                        .by_right(tab)
+                        .and_then(|id| state.tab(id.as_str()))
+                        .map(|tab| &tab.window_id),
+                    None => state.focus_order.first(),
+                };
+                (owner == Some(window)).then(|| prompt.clone())
+            })?
+        };
+        Some(ardia_ui::host_data::ExtensionInstallView {
+            request_id: prompt.request_id,
+            name: prompt.name,
+            kind: prompt.kind,
+            icon: image_of(&prompt.icon),
+            permissions: prompt.permissions,
+        })
     }
 
     pub(crate) fn drop_tab_held_prompts(&self, tab: EngineTabId) {

@@ -272,27 +272,22 @@ pub fn parse_selection(json: &str) -> Option<PageSelection> {
 }
 
 impl AppCoordinator {
-    fn chooser_for(&self, tab: &TabId) -> Option<DeviceChooser> {
-        self.held_prompts()
-            .into_iter()
-            .rev()
-            .find_map(|event| match event {
-                EngineEvent::DeviceChooser {
-                    tab: Some(engine_tab),
-                    chooser,
-                } if chooser.open && self.state_tab(engine_tab).as_ref() == Some(tab) => {
-                    Some(chooser)
-                }
-                _ => None,
-            })
-    }
-
     pub(crate) fn site_page_for(&self, tab: &TabId) -> Option<SitePage> {
-        let (entries, popups) = {
+        let (entries, popups, device) = {
             let bridge = self.bridge.lock();
+            let device = bridge.tabs.by_left(tab).and_then(|page| {
+                bridge.prompts.held().rev().find_map(|event| match event {
+                    EngineEvent::DeviceChooser {
+                        tab: Some(owner),
+                        chooser,
+                    } if owner == page && chooser.open => Some(device_ask(chooser)),
+                    _ => None,
+                })
+            });
             (
                 bridge.prompts.entries(tab).to_vec(),
                 bridge.prompts.blocked_popups(tab).to_vec(),
+                device,
             )
         };
         let mut page = SitePage::default();
@@ -318,7 +313,7 @@ impl AppCoordinator {
                 PromptEntry::Permission { .. } => {}
             }
         }
-        page.device = self.chooser_for(tab).map(|chooser| device_ask(&chooser));
+        page.device = device;
         page.engine_offer =
             self.engine_offer_of(tab)
                 .map(|offer| ardia_ui::site::model::EngineOfferAsk {
@@ -1721,6 +1716,53 @@ mod tests {
         assert_eq!(selection.rect.height, 4.0);
         assert!(parse_selection("null").is_none());
         assert!(parse_selection(&json!({"text": "", "rect": {}}).to_string()).is_none());
+    }
+
+    #[test]
+    fn site_page_borrows_only_the_latest_open_chooser_for_its_engine_tab() {
+        let world = crate::tab_lifecycle::tests::World::new(2);
+        let tab = &world.hidden[0];
+        let owner = world.engine_tab(tab);
+        let other = world.engine_tab(&world.hidden[1]);
+        let selected = || {
+            world
+                .app
+                .site_page_for(tab)
+                .unwrap()
+                .device
+                .map(|ask| ask.id)
+        };
+        assert_eq!(selected(), None);
+        for (id, page) in [
+            (1, Some(owner)),
+            (2, Some(owner)),
+            (3, Some(other)),
+            (4, None),
+        ] {
+            world
+                .app
+                .bridge
+                .lock()
+                .prompts
+                .hold(EngineEvent::DeviceChooser {
+                    tab: page,
+                    chooser: DeviceChooser {
+                        id,
+                        open: true,
+                        ..Default::default()
+                    },
+                });
+        }
+        assert_eq!(selected(), Some(2));
+        world
+            .app
+            .bridge
+            .lock()
+            .prompts
+            .release(&ardia_engine::PromptKey::DeviceChooser(2));
+        assert_eq!(selected(), Some(1));
+        world.app.drop_tab_held_prompts(owner);
+        assert_eq!(selected(), None);
     }
 
     #[test]

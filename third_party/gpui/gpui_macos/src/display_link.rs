@@ -344,6 +344,7 @@ impl FrameDemand {
 #[derive(Default)]
 pub struct MetalFrames {
     source: RefCell<Option<MetalFrameSource>>,
+    follow_up: Cell<bool>,
     pub(crate) demand: std::rc::Rc<FrameDemand>,
     /// Whether the last event dispatch invalidated the window.
     dispatch_invalidated: Cell<bool>,
@@ -785,7 +786,17 @@ impl MetalFrames {
         }
     }
 
+    pub(crate) fn has_follow_up(&self) -> bool {
+        self.follow_up.get() && self.demand.pending()
+    }
+
+    pub(crate) fn retry_update(&self) {
+        self.follow_up.set(false);
+        self.wake();
+    }
+
     pub fn replace(&self, source: Option<MetalFrameSource>) {
+        self.follow_up.set(false);
         let previous = std::mem::replace(&mut *self.source.borrow_mut(), source);
         drop(previous);
         if self.demand.pending()
@@ -879,6 +890,7 @@ impl MetalFrames {
 
     pub fn end_update(&self, used_drawable: bool, retry: bool) -> bool {
         let pause = !self.demand.pending();
+        self.follow_up.set(used_drawable && !pause);
         if pause && let Some(source) = self.source.borrow().as_ref() {
             source.set_paused(true);
         }
@@ -1231,6 +1243,38 @@ mod tests {
         assert_eq!(tick_delay(0.004, 0.0), 0.001);
         assert_eq!(tick_delay(f64::NAN, 1.0 / 60.0), 1.0 / 60.0);
         assert!(tick_delay(0.004, f64::NAN).is_finite());
+    }
+
+    #[test]
+    fn only_a_successful_link_frame_with_continuing_demand_can_take_a_commit() {
+        let frames = MetalFrames::default();
+        frames.wake();
+        assert!(!frames.has_follow_up());
+        for _ in 0..120 {
+            frames.begin_frame();
+            frames.wake();
+            frames.end_frame(true);
+            assert!(frames.has_follow_up());
+        }
+        frames.retry_update();
+        assert!(!frames.has_follow_up());
+        assert!(frames.demand.pending());
+        frames.begin_frame();
+        frames.wake();
+        frames.end_frame(true);
+        frames.begin_frame();
+        frames.wake();
+        frames.end_update(false, true);
+        assert!(!frames.has_follow_up());
+        frames.begin_frame();
+        frames.end_frame(true);
+        frames.wake();
+        assert!(!frames.has_follow_up());
+        frames.begin_frame();
+        frames.wake();
+        frames.end_frame(true);
+        frames.replace(None);
+        assert!(!frames.has_follow_up());
     }
 
     fn gesture_frames() -> MetalFrames {
