@@ -176,6 +176,61 @@ struct NativePopoverProbe {
     checkDownloadGestures(AnchorWindow(
       contentRect: NSRect(x: 0, y: 0, width: 300, height: 150),
       styleMask: [.borderless], backing: .buffered, defer: false))
+    precondition(PopoverHost.isValidAnchor([10, 20, 30, 40]))
+    precondition(!PopoverHost.isValidAnchor([]))
+    precondition(!PopoverHost.isValidAnchor([10, 20, 30]))
+    precondition(!PopoverHost.isValidAnchor([10, 20, 30, 40, 50]))
+    precondition(!PopoverHost.isValidAnchor([.nan, 20, 30, 40]))
+    precondition(!PopoverHost.isValidAnchor([10, .infinity, 30, 40]))
+    precondition(!PopoverHost.isValidAnchor([10, 20, -.infinity, 40]))
+
+    let validBounds = NSRect(x: 0, y: 0, width: 900, height: 600)
+    precondition(PopoverHost.isFiniteRect(validBounds))
+    precondition(PopoverHost.isFiniteRect(NSRect(x: -50, y: -20, width: 10, height: 10)))
+    precondition(!PopoverHost.isFiniteRect(.zero))
+    precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: 0, width: 0, height: 10)))
+    precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: 0, width: 10, height: 0)))
+    precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: 0, width: -10, height: 10)))
+    precondition(!PopoverHost.isFiniteRect(NSRect(x: .nan, y: 0, width: 10, height: 10)))
+    precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: .infinity, width: 10, height: 10)))
+    precondition(!PopoverHost.isFiniteRect(NSRect(x: 0, y: 0, width: .infinity, height: 10)))
+
+    let validAnchor = [10.0, 20.0, 30.0, 30.0]
+    precondition(PopoverHost.canReposition(
+      isShown: true, hasPopoverWindow: true, anchorWindowVisible: true, hasViewWindow: true,
+      viewBounds: validBounds, anchor: validAnchor))
+    precondition(!PopoverHost.canReposition(
+      isShown: false, hasPopoverWindow: true, anchorWindowVisible: true, hasViewWindow: true,
+      viewBounds: validBounds, anchor: validAnchor))
+    precondition(!PopoverHost.canReposition(
+      isShown: true, hasPopoverWindow: false, anchorWindowVisible: true, hasViewWindow: true,
+      viewBounds: validBounds, anchor: validAnchor))
+    precondition(!PopoverHost.canReposition(
+      isShown: true, hasPopoverWindow: true, anchorWindowVisible: false, hasViewWindow: true,
+      viewBounds: validBounds, anchor: validAnchor))
+    precondition(!PopoverHost.canReposition(
+      isShown: true, hasPopoverWindow: true, anchorWindowVisible: true, hasViewWindow: false,
+      viewBounds: validBounds, anchor: validAnchor))
+    precondition(!PopoverHost.canReposition(
+      isShown: true, hasPopoverWindow: true, anchorWindowVisible: true, hasViewWindow: true,
+      viewBounds: .zero, anchor: validAnchor))
+    precondition(!PopoverHost.canReposition(
+      isShown: true, hasPopoverWindow: true, anchorWindowVisible: true, hasViewWindow: true,
+      viewBounds: NSRect(x: 0, y: 0, width: .nan, height: 600), anchor: validAnchor))
+    precondition(!PopoverHost.canReposition(
+      isShown: true, hasPopoverWindow: true, anchorWindowVisible: true, hasViewWindow: true,
+      viewBounds: validBounds, anchor: [10, .nan, 30, 30]))
+
+    let sampleRect = NSRect(x: 100, y: 100, width: 30, height: 30)
+    precondition(PopoverHost.adjustedAnchor(sampleRect, visibleFrame: .zero) == sampleRect)
+    precondition(PopoverHost.adjustedAnchor(
+      sampleRect, visibleFrame: NSRect(x: 0, y: 0, width: -100, height: 900)) == sampleRect)
+    precondition(PopoverHost.adjustedAnchor(
+      sampleRect, visibleFrame: NSRect(x: 0, y: 0, width: .infinity, height: 900)) == sampleRect)
+    let nanRect = NSRect(x: .nan, y: 100, width: 30, height: 30)
+    precondition(PopoverHost.adjustedAnchor(
+      nanRect, visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 900)).origin.x.isNaN)
+
     for origin in [CGFloat(0), -1440, 1920] {
       let frame = NSRect(x: origin, y: 0, width: 1440, height: 900)
       for (x, expected) in [(22, 48), (48, 48), (540, 540), (1392, 1392), (1418, 1392)] {

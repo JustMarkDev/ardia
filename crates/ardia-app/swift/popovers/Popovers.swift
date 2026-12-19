@@ -47,10 +47,17 @@ final class PopoverHost: NSObject {
     guard let data = json.data(using: .utf8),
       let header = try? JSONDecoder().decode(Header.self, from: data),
       let anchorWindow = NSApp.keyWindow ?? NSApp.mainWindow,
+      anchorWindow.isVisible,
       let view = anchorWindow.contentView,
-      let controller = makeController(header, data: data),
-      header.anchor.count == 4
+      view.window != nil,
+      !view.bounds.isEmpty,
+      Self.isValidAnchor(header.anchor)
     else {
+      Self.send("closed", context: context, event: event)
+      return
+    }
+    let rect = Self.rect(header.anchor, in: view)
+    guard Self.isFiniteRect(rect), let controller = makeController(header, data: data) else {
       Self.send("closed", context: context, event: event)
       return
     }
@@ -66,7 +73,7 @@ final class PopoverHost: NSObject {
     popover.delegate = self
     self.popover = popover
     popover.show(
-      relativeTo: Self.rect(header.anchor, in: view), of: view,
+      relativeTo: rect, of: view,
       preferredEdge: Self.edge(header.edge, in: view))
     guard popover.isShown, let window = controller.view.window else {
       finish()
@@ -87,9 +94,10 @@ final class PopoverHost: NSObject {
       return
     }
     popover.appearance = NSAppearance(named: header.dark ? .darkAqua : .aqua)
-    if header.anchor.count == 4 {
+    if Self.isValidAnchor(header.anchor) {
       anchor = header.anchor
       reposition()
+      guard self.popover === popover else { return }
     }
     if kind == "downloads", glass == PopoverContent.usesGlass(header.glass), let next = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data),
       downloads?.refresh(with: next.body) == true
@@ -192,13 +200,46 @@ final class PopoverHost: NSObject {
     ]
   }
 
+  static func isValidAnchor(_ anchor: [Double]) -> Bool {
+    anchor.count == 4 && anchor.allSatisfy(\.isFinite)
+  }
+
+  static func isFiniteRect(_ rect: NSRect) -> Bool {
+    rect.origin.x.isFinite && rect.origin.y.isFinite && rect.size.width.isFinite
+      && rect.size.height.isFinite && rect.size.width > 0 && rect.size.height > 0
+  }
+
+  static func canReposition(
+    isShown: Bool, hasPopoverWindow: Bool, anchorWindowVisible: Bool, hasViewWindow: Bool,
+    viewBounds: NSRect, anchor: [Double]
+  ) -> Bool {
+    isShown && hasPopoverWindow && anchorWindowVisible && hasViewWindow && !viewBounds.isEmpty
+      && isFiniteRect(viewBounds) && isValidAnchor(anchor)
+  }
+
   private func reposition() {
-    guard let popover, let view = anchorWindow?.contentView else { return }
+    guard let popover else { return }
+    guard let anchorWindow, let view = anchorWindow.contentView,
+      Self.canReposition(
+        isShown: popover.isShown,
+        hasPopoverWindow: popover.contentViewController?.view.window != nil,
+        anchorWindowVisible: anchorWindow.isVisible,
+        hasViewWindow: view.window != nil,
+        viewBounds: view.bounds,
+        anchor: anchor)
+    else {
+      finish()
+      return
+    }
     let rect = Self.rect(anchor, in: view)
+    guard Self.isFiniteRect(rect) else { return }
     if popover.positioningRect != rect { popover.positioningRect = rect }
   }
 
   static func adjustedAnchor(_ rect: NSRect, visibleFrame: NSRect) -> NSRect {
+    guard visibleFrame.size.width > 0, visibleFrame.minX.isFinite, visibleFrame.maxX.isFinite,
+      visibleFrame.size.width.isFinite, rect.midX.isFinite
+    else { return rect }
     let screenMargin: CGFloat = 14
     let cornerRadius: CGFloat = 20
     let pointerHalfWidth: CGFloat = 14
