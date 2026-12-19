@@ -511,7 +511,7 @@ jobs:
             if ($env:FULL -eq "true") {
               $paths += [System.IO.Path]::GetTempPath()
               $paths += Join-Path $env:LOCALAPPDATA "Programs\Ardia"
-              $processes += @("ISCC.exe", "Ardia-Setup-x64.exe", "Ardia-Setup-arm64.exe", "Ardia-Setup-x64.tmp", "Ardia-Setup-arm64.tmp", "unins000.exe")
+              $processes += @("ISCC.exe", "Ardia-Setup-$env:SLUG.exe", "Ardia-Setup-$env:SLUG.tmp", "unins000.exe")
             }
             $paths = $paths | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
             Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
@@ -530,16 +530,19 @@ jobs:
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File defender-exclusions.ps1
           BASH
           nohup bash defender-worker.sh >/dev/null 2>&1 </dev/null &
-      - name: Configure Git and check for Node 24
-        id: tools
+      - name: Configure Git and start the Node 24 probe
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
         run: &windows-tools |
+          cd "$RUNNER_TEMP"
+          rm -f node24.path node24.part
+          cat > node24.sh <<'BASH'
+          set -eo pipefail
           is_node24() {
             "$1" -e "process.exit(process.versions.node.split('.')[0] === '24' ? 0 : 1)"
           }
           if is_node24 node; then
-            echo "node24=true" >> "$GITHUB_OUTPUT"
+            echo > node24.part
           elif [[ -n ${RUNNER_TOOL_CACHE:-} ]]; then
             root=$(cygpath -u "$RUNNER_TOOL_CACHE")
             case "$RUNNER_ARCH" in
@@ -549,12 +552,14 @@ jobs:
             esac
             while IFS= read -r exe; do
               if [[ -f "$exe" ]] && is_node24 "$exe"; then
-                cygpath -w "${exe%/*}" >> "$GITHUB_PATH"
-                echo "node24=true" >> "$GITHUB_OUTPUT"
+                cygpath -w "${exe%/*}" > node24.part
                 break
               fi
             done < <(printf '%s\n' "$root"/node/24.*/"$arch"/node.exe | sort -Vr)
           fi
+          if [[ -f node24.part ]]; then mv node24.part node24.path; fi
+          BASH
+          nohup bash node24.sh >node24.log 2>&1 </dev/null &
           {
             echo "GIT_CONFIG_COUNT=4"
             echo "GIT_CONFIG_KEY_0=core.autocrlf"
@@ -591,11 +596,6 @@ jobs:
             /crates/ardia-app/resources/extensions/ublock-lite-settings/
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        if: env.PACKAGE_BUILD == 'true' && steps.tools.outputs.node24 != 'true'
-        with:
-          node-version: 24
-          package-manager-cache: false
       - if: env.PACKAGE_BUILD == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -618,6 +618,21 @@ jobs:
         with:
           path: ~/.cache/ardia-inno-6.7.4
           key: inno-setup-6.7.4-v1
+      - name: Select Node 24
+        id: tools
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        run: &select-node |
+          if [[ -f "$RUNNER_TEMP/node24.path" ]]; then
+            dir=$(<"$RUNNER_TEMP/node24.path")
+            if [[ -n "$dir" ]]; then echo "$dir" >> "$GITHUB_PATH"; fi
+            echo "node24=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: env.PACKAGE_BUILD == 'true' && steps.tools.outputs.node24 != 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
       - &join-defender
         name: Wait for Windows Defender exclusions
         if: runner.os == 'Windows' && runner.environment == 'github-hosted'
@@ -864,18 +879,12 @@ jobs:
       BUILD: ${{ needs.identity.outputs.build }}
     steps:
       - *start-defender
-      - name: Configure Git and check for Node 24
-        id: tools
+      - name: Configure Git and start the Node 24 probe
         shell: bash
         run: *windows-tools
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: *windows-package-checkout
       - uses: ./.github/actions/tune-runner
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        if: steps.tools.outputs.node24 != 'true'
-        with:
-          node-version: 24
-          package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: windows-x64-bins
@@ -889,6 +898,15 @@ jobs:
         with:
           path: ${{ runner.temp }}/engine
           key: engine-win-${{ env.SLUG }}-v1-${{ hashFiles('scripts/windows/engine/prebuilt.json') }}
+      - name: Select Node 24
+        id: tools
+        shell: bash
+        run: *select-node
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.tools.outputs.node24 != 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
       - *join-defender
       - name: Fetch Windows engine
         id: prep

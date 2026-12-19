@@ -558,6 +558,8 @@ begin
     for I := 0 to GetArrayLength(PreviousOwn) - 1 do
     begin
       Entry := Trim(PreviousOwn[I]);
+      if I < Kept.Count then
+        if CompareText(Kept[I], Entry) = 0 then Continue;
       if ExactEntryValid(Entry) and not InList(Kept, Entry) then
         RemoveOwnedFile(Folder, Entry, Removed, Failed);
     end;

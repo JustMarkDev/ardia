@@ -1210,26 +1210,42 @@ test("Windows configures Git through the environment and selects the newest work
   const { jobs } = YAML.parse(workflow("windows.yml"));
   const dir = mkdtempSync(join(tmpdir(), "windows tools "));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const tools = jobs["gpui-x64"].steps.find((step) => step.id === "tools");
+  const tools = jobs["gpui-x64"].steps.find((step) => step.run?.includes("nohup bash node24.sh"));
+  const select = jobs["gpui-x64"].steps.find((step) => step.id === "tools");
+  assert.ok(tools);
   for (const id of ["gpui-x64", "gpui-x64-smoke", "gpui-arm64", "gpui-x64-build", "gpui-arm64-build"]) {
     const { steps } = jobs[id];
     const setup = steps.find((step) => step.run?.includes("GIT_CONFIG_COUNT=4"));
     assert.ok(setup && steps.indexOf(setup) < steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")));
     assert.doesNotMatch(setup.run, /git config --(global|system)/);
-    if (setup.id === "tools") assert.equal(setup.run, tools.run);
-    else assert.ok(tools.run.endsWith(setup.run));
+    if (id === "gpui-x64" || id === "gpui-x64-smoke") {
+      assert.equal(setup.run, tools.run);
+      const finish = steps.findIndex((step) => step.id === "tools");
+      assert.equal(steps[finish].run, select.run);
+      const restore = steps.findIndex((step) => step.id === "engine-cache");
+      assert.ok(restore > steps.indexOf(setup) && finish > restore);
+      assert.ok(steps[finish + 1].uses.startsWith("actions/setup-node@"));
+    } else assert.ok(tools.run.endsWith(setup.run));
   }
   for (const path of ["24.9.0/x64", "24.12.1/x64", "24.13.0/x64", "24.8.0/arm64", "25.0.0/x64"]) {
     const folder = join(dir, "node", path);
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "node.exe"), `#!/bin/bash\nexit ${path.startsWith("24.13") ? 1 : 0}\n`, { mode: 0o755 });
   }
-  const env = { RUNNER_TOOL_CACHE: dir, GITHUB_ENV: join(dir, "env"), GITHUB_OUTPUT: join(dir, "output"), GITHUB_PATH: join(dir, "path") };
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "cygpath"), '#!/bin/bash\necho "$2"\n', { mode: 0o755 });
+  const env = { RUNNER_TEMP: dir, RUNNER_TOOL_CACHE: dir, GITHUB_ENV: join(dir, "env"), GITHUB_OUTPUT: join(dir, "output"), GITHUB_PATH: join(dir, "path") };
+  writeFileSync(join(dir, "node24.part"), "incomplete");
+  const pending = spawnSync("bash", ["-eo", "pipefail", "-c", select.run], { env: { ...process.env, ...env }, timeout: 5000 });
+  assert.equal(pending.status, 0, pending.error?.message);
+  assert.ok(!existsSync(env.GITHUB_OUTPUT) && !existsSync(env.GITHUB_PATH));
   for (const [arch, onPath, expected] of [["X64", true, ""], ["X64", false, "24.12.1/x64"], ["ARM64", false, "24.8.0/arm64"], ["X86", false, ""]]) {
     for (const file of [env.GITHUB_ENV, env.GITHUB_OUTPUT, env.GITHUB_PATH]) writeFileSync(file, "");
-    const stub = `node() { ${onPath}; }\ncygpath() { echo "$2"; }\n`;
-    const result = spawnSync("bash", ["-eo", "pipefail", "-c", stub + tools.run], {
-      encoding: "utf8", env: { ...process.env, ...env, RUNNER_ARCH: arch },
+    writeFileSync(join(bin, "node"), `#!/bin/bash\n${onPath}\n`, { mode: 0o755 });
+    writeFileSync(join(dir, "node24.path"), "stale");
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", `${tools.run}\nwait "$!"\n${select.run}`], {
+      encoding: "utf8", env: { ...process.env, ...env, RUNNER_ARCH: arch, PATH: `${bin}:${process.env.PATH}` },
     });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(env.GITHUB_PATH, "utf8").trim(), expected && join(dir, "node", expected));
@@ -1508,7 +1524,7 @@ test("Windows packaging overlaps Defender with setup and bounds the wait before 
     }
     assert.match(steps[start].run, /Add-MpPreference -ExclusionPath \$paths -ExclusionProcess \$processes/);
     const installer = steps[start].run.match(/if \(\$env:FULL -eq "true"\) \{([^}]+)\}/)?.[1];
-    for (const item of ["[System.IO.Path]::GetTempPath()", "ISCC.exe", "Ardia-Setup-x64.exe", "Ardia-Setup-arm64.exe", "Ardia-Setup-x64.tmp", "Ardia-Setup-arm64.tmp", "unins000.exe"]) {
+    for (const item of ["[System.IO.Path]::GetTempPath()", "Programs\\Ardia", "ISCC.exe", "Ardia-Setup-$env:SLUG.exe", "Ardia-Setup-$env:SLUG.tmp", "unins000.exe"]) {
       assert.ok(installer?.includes(item), item);
     }
     assert.doesNotMatch(steps[join].run, /powershell/i);
@@ -1517,7 +1533,7 @@ test("Windows packaging overlaps Defender with setup and bounds the wait before 
     }
     if (id !== "gpui-arm64") {
       const node = setup.find((step) => step.uses?.startsWith("actions/setup-node@"));
-      assert.match(setup.find((step) => step.id === "tools").run, /process.versions.node.*=== '24'/);
+      assert.match(setup.find((step) => step.run?.includes("node24.sh")).run, /process.versions.node.*=== '24'/);
       assert.match(node.if, /steps.tools.outputs.node24 != 'true'/);
       assert.equal(node.with["node-version"], 24);
     }
@@ -1603,6 +1619,14 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.match(steps[prune].run, /"\$TARGET" "\$APP_PROFILE"/);
     assert.ok(steps[prune].run.includes('du -sh "target/$APP_PROFILE" "target/$TARGET/$APP_PROFILE"'));
   }
+});
+
+test("Windows upgrades short-circuit matching rows and still look up reordered or trailing files", () => {
+  const template = repoFile("scripts/windows/installer/Ardia.iss");
+  const cleanup = template.slice(template.indexOf("function RemoveStaleOwnFiles"), template.indexOf("procedure NoteInstalledShells"));
+  assert.match(cleanup, /if I < Kept.Count then\s+if CompareText\(Kept\[I\], Entry\) = 0 then Continue;\s+if ExactEntryValid\(Entry\) and not InList\(Kept, Entry\) then\s+RemoveOwnedFile/);
+  const check = repoFile("scripts/windows/installer-check.ps1");
+  assert.match(check, /\$previous\[0\], \$previous\[-1\] = \$previous\[-1\], \$previous\[0\][\s\S]*the upgrade over a locked legacy asset[\s\S]*foreach \(\$path in \$previous\)[\s\S]*the upgrade after the legacy asset unlocked/);
 });
 
 test("Windows skips installer compression only for unversioned runs", () => {
