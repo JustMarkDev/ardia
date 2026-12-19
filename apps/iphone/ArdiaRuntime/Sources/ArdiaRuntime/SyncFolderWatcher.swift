@@ -56,7 +56,7 @@ nonisolated public final class SyncFolderWatcher: NSObject, NSFilePresenter, Sen
   static func key(_ url: URL) -> String {
     let name = url.lastPathComponent
     let file = name.range(of: ".sb-").map { String(name[..<$0.lowerBound]) } ?? name
-    return url.deletingLastPathComponent().appending(path: file).standardizedFileURL.path(percentEncoded: false)
+    return url.deletingLastPathComponent().appending(path: file).standardizedFileURL.path
   }
 
   private func changed(_ url: URL?) {

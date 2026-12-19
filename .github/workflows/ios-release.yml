@@ -324,7 +324,7 @@ jobs:
   release:
     if: inputs.mode == 'dry-run' || inputs.mode == 'upload' || inputs.mode == 'device'
     runs-on: blacksmith-12vcpu-macos-27
-    timeout-minutes: 120
+    timeout-minutes: 30
     concurrency:
       group: ios-release
       cancel-in-progress: false
@@ -399,8 +399,7 @@ jobs:
         with:
           path: |
             .ci/ardia-ui
-            .ci/spm-runtime
-            .ci/spm-iphone
+            .ci/spm
           key: mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-${{ github.sha }}
           restore-keys: |
             mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-
@@ -408,7 +407,7 @@ jobs:
       - id: rust-env
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: mobile-core-macos-v2
+          cache_prefix: ios-release-macos-v1
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           target: aarch64-apple-ios
       - name: App Store Connect key
@@ -474,7 +473,7 @@ jobs:
             args+=(--lab)
           fi
           export RELEASE_COMPILATION_CACHE_CAS_PATH="$GITHUB_WORKSPACE/.ci/cas"
-          export RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm-iphone"
+          export RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm"
           apps/iphone/scripts/release-ios "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: ${{ !cancelled() && steps.cas.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

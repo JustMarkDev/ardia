@@ -4,7 +4,14 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths: &mobile
-      - "apps/iphone/**"
+      - "apps/iphone/App/**"
+      - "apps/iphone/Ardia.xcodeproj/**"
+      - "apps/iphone/Ardia.xctestplan"
+      - "apps/iphone/ArdiaRuntime/**"
+      - "apps/iphone/ArdiaUI/**"
+      - "apps/iphone/Config/**"
+      - "apps/iphone/Extensions/**"
+      - "apps/iphone/scripts/generate-project.mjs"
       - "apps/android/**"
       - "packages/phone/android/**"
       - "packages/phone/src/materialSchemes.ts"
@@ -45,7 +52,7 @@ permissions:
 
 concurrency:
   group: mobile-core-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -154,7 +161,14 @@ jobs:
               - "rust-toolchain.toml"
               - ".github/workflows/mobile-core.yml"
             ios_native:
-              - "apps/iphone/**"
+              - "apps/iphone/App/**"
+              - "apps/iphone/Ardia.xcodeproj/**"
+              - "apps/iphone/Ardia.xctestplan"
+              - "apps/iphone/ArdiaRuntime/**"
+              - "apps/iphone/ArdiaUI/**"
+              - "apps/iphone/Config/**"
+              - "apps/iphone/Extensions/**"
+              - "apps/iphone/scripts/generate-project.mjs"
               - "packages/mobile-core/Package*"
               - "packages/mobile-core/Sources/**"
               - "packages/mobile-core/Tests/**"
@@ -214,13 +228,18 @@ jobs:
           nextest: "true"
           use_lld: "true"
       - name: Format
-        run: cargo fmt --check $MOBILE_CRATES
+        run: |
+          read -ra crates <<< "$MOBILE_CRATES"
+          cargo fmt --check "${crates[@]}"
       - name: Clippy
-        run: cargo clippy --locked --all-targets $MOBILE_CRATES -- -D warnings
+        run: |
+          read -ra crates <<< "$MOBILE_CRATES"
+          cargo clippy --locked --all-targets "${crates[@]}" -- -D warnings
       - name: Test
         run: |
-          cargo nextest run --locked $MOBILE_CRATES
-          cargo test --locked --doc $MOBILE_CRATES
+          read -ra crates <<< "$MOBILE_CRATES"
+          cargo nextest run --locked "${crates[@]}"
+          cargo test --locked --doc "${crates[@]}"
       - name: Install cargo-deny
         env:
           DENY_VERSION: 0.22.2
@@ -295,27 +314,40 @@ jobs:
             packages/mobile-core/.inputs-hash
           key: mobile-core-xcframework-sim-mobile-ci-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/mobile/build-core.sh', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: cas-key
+        env:
+          PREBUILT_KEY: ${{ steps.prebuilt.outputs.cache-primary-key }}
         run: |
           xcode="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
+          tree_oids=""
+          for p in apps/iphone/App apps/iphone/Ardia.xcodeproj apps/iphone/Ardia.xctestplan apps/iphone/ArdiaRuntime apps/iphone/ArdiaUI apps/iphone/Config apps/iphone/Extensions packages/mobile-core; do
+            oid="$(git rev-parse --verify -q "HEAD:$p" 2>/dev/null || true)"
+            if [ -n "$oid" ]; then
+              tree_oids+="$p=$oid"$'\n'
+            fi
+          done
+          if [ -n "$tree_oids" ]; then
+            src_hash="$(printf '%s%s\n' "$tree_oids" "$PREBUILT_KEY" | shasum -a 256 | cut -c1-12)"
+          else
+            src_hash="${GITHUB_SHA:0:12}"
+          fi
           {
             echo "xcode=$xcode"
             echo "prefix=xcode-cas-mobile-core-$xcode-$(date -u +%Y-%m)-"
-            echo "day=$(date -u +%d)"
+            echo "src_hash=$src_hash"
           } >> "$GITHUB_OUTPUT"
       - id: cas
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/cas
-          key: ${{ steps.cas-key.outputs.prefix }}${{ steps.cas-key.outputs.day }}
+          key: ${{ steps.cas-key.outputs.prefix }}${{ steps.cas-key.outputs.src_hash }}
           restore-keys: ${{ steps.cas-key.outputs.prefix }}
       - id: spm
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             .ci/ardia-ui
-            .ci/spm-runtime
-            .ci/spm-iphone
-          key: mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-${{ steps.cas-key.outputs.day }}
+            .ci/spm
+          key: mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-${{ steps.cas-key.outputs.src_hash }}
           restore-keys: |
             mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-
             mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-
@@ -347,6 +379,13 @@ jobs:
           set -euo pipefail
           ncpu="$(sysctl -n hw.ncpu)"
           half=$(( (ncpu + 1) / 2 ))
+          mkdir -p "$SCRATCH/spm"
+          if [ ! -d "$SCRATCH/spm/checkouts" ]; then
+            xcodebuild -resolvePackageDependencies -project apps/iphone/Ardia.xcodeproj -scheme Ardia -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -clonedSourcePackagesDirPath "$SCRATCH/spm"
+          fi
+          rm -rf "$RUNNER_TEMP/spm-runtime"
+          mkdir -p "$RUNNER_TEMP/spm-runtime"
+          cp -cR "$SCRATCH/spm/." "$RUNNER_TEMP/spm-runtime" 2>/dev/null || cp -R "$SCRATCH/spm/." "$RUNNER_TEMP/spm-runtime"
           sim_log="$RUNNER_TEMP/sim-tests.log"
           ui_log="$RUNNER_TEMP/ui-app.log"
           (
@@ -357,14 +396,14 @@ jobs:
             )
             (
               cd apps/iphone/ArdiaRuntime
-              xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$SIM_DEVICE" -clonedSourcePackagesDirPath "$SCRATCH/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" -jobs "$half" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas"
+              xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$SIM_DEVICE" -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" -jobs "$half" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas"
             )
           ) >"$sim_log" 2>&1 &
           pid_sim=$!
           (
             set -euo pipefail
             swift test -j "$half" --package-path apps/iphone/ArdiaUI --scratch-path "$SCRATCH/ardia-ui"
-            xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -clonedSourcePackagesDirPath "$SCRATCH/spm-iphone" -derivedDataPath "$RUNNER_TEMP/iphone" -jobs "$half" -quiet
+            xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -clonedSourcePackagesDirPath "$SCRATCH/spm" -derivedDataPath "$RUNNER_TEMP/iphone" -jobs "$half" -quiet
           ) >"$ui_log" 2>&1 &
           pid_ui=$!
           rc_sim=0
@@ -394,8 +433,7 @@ jobs:
         with:
           path: |
             .ci/ardia-ui
-            .ci/spm-runtime
-            .ci/spm-iphone
+            .ci/spm
           key: ${{ steps.spm.outputs.cache-primary-key }}
       - if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-cache-save
@@ -457,17 +495,24 @@ jobs:
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           target: aarch64-linux-android
           use_lld: "true"
+      - id: gradle-key
+        env:
+          HASH: ${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
+        run: |
+          {
+            echo "prefix=mobile-core-gradle-v2-$HASH-main-"
+            echo "save_key=mobile-core-gradle-v2-$HASH-main-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_OUTPUT"
       - id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: mobile-core-gradle-v2-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
+          key: ${{ steps.gradle-key.outputs.save_key }}
           restore-keys: |
+            ${{ steps.gradle-key.outputs.prefix }}
             mobile-core-gradle-v2-
-            mobile-core-gradle-v1-
-            gradle-phone-
       - name: Install the Android SDK
         run: |
           set -euo pipefail
@@ -534,15 +579,15 @@ jobs:
           fi
           ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true "$daemon_flag" --build-cache --parallel --max-workers="$(nproc)" "-Dorg.gradle.jvmargs=$GRADLE_DAEMON_JVMARGS" -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
       - name: Trim volatile Gradle files before cache save
-        if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && !startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: rm -rf ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
-      - if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: ${{ success() && !startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ steps.gradle.outputs.cache-primary-key }}
+          key: ${{ steps.gradle-key.outputs.save_key }}
       - if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-cache-save
         with:

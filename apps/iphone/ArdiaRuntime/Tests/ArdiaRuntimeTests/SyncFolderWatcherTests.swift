@@ -55,6 +55,16 @@ import Testing
     #expect(changes.value == 0)
   }
 
+  @Test("A directory keeps its own-write key after it appears")
+  func directoryCreationPreservesKey() throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let directory = scratch.root.appending(path: "chain")
+    let before = SyncFolderWatcher.key(directory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    #expect(SyncFolderWatcher.key(scratch.root.appending(path: "chain", directoryHint: .isDirectory)) == before)
+  }
+
   @Test("An atomic write's temporary sibling counts as the file it replaces")
   func temporarySiblingMapsToItsFile() {
     let folder = URL(filePath: "/sync/chain", directoryHint: .isDirectory)

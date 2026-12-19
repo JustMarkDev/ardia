@@ -2632,3 +2632,123 @@ test("Checks and its repository job start on every manifest, lockfile and Rust s
     assert.ok(matched(triggers, path) && matched(repo, path), `a manifest-only change to ${path} runs the repository job`);
   }
 });
+
+test("Mobile core coalesces main pushes, scopes ios_native without negations, source-hashes iOS caches, and avoids Gradle lockouts", () => {
+  const text = workflow("mobile-core.yml");
+  const doc = YAML.parse(text);
+  assert.equal(doc.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+
+  const triggers = triggerPaths(text, "pull_request");
+  const filters = changeFilters(text);
+  assertTriggersMatchFilters(triggers, filters, ".github/workflows/mobile-core.yml");
+  assert.ok(filters.ios_native.every((glob) => !glob.startsWith("!")));
+  const iphone = (path) => `apps/iphone/${path}`;
+  for (const included of [
+    iphone("App/ArdiaApp.swift"),
+    iphone("Ardia.xcodeproj/project.pbxproj"),
+    iphone("Ardia.xctestplan"),
+    iphone("ArdiaRuntime/Package.swift"),
+    iphone("ArdiaUI/Sources/ArdiaDesign/Tokens.swift"),
+    iphone("Config/Ardia-Info.plist"),
+    iphone("Extensions/Share/ShareViewController.swift"),
+    iphone("scripts/generate-project.mjs"),
+  ]) {
+    assert.ok(matched(triggers, included) && matched(filters.ios_native, included), included);
+  }
+  for (const excluded of [
+    iphone("AGENTS.md"),
+    iphone("SearchEngineLogos.md"),
+    iphone("store/listing.json"),
+    iphone("scripts/asc.mjs"),
+    iphone("scripts/asc.test.mjs"),
+  ]) {
+    assert.ok(!matched(triggers, excluded) && !matched(filters.ios_native, excluded), excluded);
+  }
+
+  const xcSteps = doc.jobs.xcframework.steps;
+  const casKey = xcSteps.find((step) => step.id === "cas-key");
+  assert.ok(casKey.run.includes("src_hash="));
+  assert.ok(!casKey.run.includes("date -u +%d"));
+  const casRestore = xcSteps.find((step) => step.id === "cas");
+  assert.equal(casRestore.with.key, "${{ steps.cas-key.outputs.prefix }}${{ steps.cas-key.outputs.src_hash }}");
+  const spmRestore = xcSteps.find((step) => step.id === "spm");
+  assert.ok(spmRestore.with.key.endsWith("-${{ steps.cas-key.outputs.src_hash }}"));
+  assert.deepEqual(spmRestore.with.path.trim().split("\n"), [".ci/ardia-ui", ".ci/spm"]);
+  const spmSave = xcSteps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.spm.outputs.cache-primary-key }}");
+  assert.deepEqual(spmSave.with.path.trim().split("\n"), [".ci/ardia-ui", ".ci/spm"]);
+
+  const androidSteps = doc.jobs.android.steps;
+  const gradleKey = androidSteps.find((step) => step.id === "gradle-key");
+  assert.ok(gradleKey.run.includes("GITHUB_RUN_ID"));
+  const gradleRestore = androidSteps.find((step) => step.id === "gradle");
+  assert.equal(gradleRestore.with.key, "${{ steps.gradle-key.outputs.save_key }}");
+  assert.ok(!gradleRestore.with["restore-keys"].includes("gradle-phone-"));
+  const gradleSave = androidSteps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.gradle-key.outputs.save_key }}");
+  assert.ok(gradleSave);
+  assert.ok(gradleSave.if.includes("!startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix)"));
+
+  const buildAndroid = repoFile("scripts/mobile/build-android-core.sh");
+  assert.doesNotMatch(buildAndroid, /cargo rustc --locked --target "\$host_triple"/);
+  assert.match(buildAndroid, /cargo rustc --locked -p ardia-mobile --lib --crate-type cdylib/);
+
+  const iosRelease = YAML.parse(workflow("ios-release.yml")).jobs.release;
+  assert.equal(iosRelease["timeout-minutes"], 30);
+  const iosRustEnv = iosRelease.steps.find((step) => step.id === "rust-env");
+  assert.equal(iosRustEnv.with.cache_prefix, "ios-release-macos-v1");
+  const iosSpmRestore = iosRelease.steps.find((step) => step.uses?.startsWith("actions/cache/restore@") && step.with.key?.startsWith("mobile-core-spm-"));
+  assert.deepEqual(iosSpmRestore.with.path.trim().split("\n"), [".ci/ardia-ui", ".ci/spm"]);
+  const iosArchive = iosRelease.steps.find((step) => step.run?.includes("RELEASE_SPM_CACHE_DIR="));
+  assert.ok(iosArchive.run.includes('RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm"'));
+});
+
+test("Mobile core seeds an isolated runtime SwiftPM directory on cold and warm caches", (t) => {
+  const steps = YAML.parse(workflow("mobile-core.yml")).jobs.xcframework.steps;
+  const run = steps.find((step) => step.run?.includes("spm-runtime")).run;
+  const prepare = run.split("sim_log=")[0];
+  const dir = mkdtempSync(join(tmpdir(), "mobile spm "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = `
+    sysctl() { echo 4; }
+    SCRATCH=.ci
+    RUNNER_TEMP=tmp
+    mkdir -p "$SCRATCH/spm-iphone" "$SCRATCH/spm-runtime"
+    xcodebuild() { test "$1" = -resolvePackageDependencies; }
+    ${prepare}
+    test -d tmp/spm-runtime
+    mkdir -p .ci/spm/checkouts
+    echo cached > .ci/spm/checkouts/fixture
+    xcodebuild() { return 42; }
+    ${prepare}
+    echo changed >> tmp/spm-runtime/checkouts/fixture
+  `;
+  const result = spawnSync("bash", ["-euc", script], { cwd: dir, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(readFileSync(join(dir, ".ci/spm/checkouts/fixture"), "utf8"), "cached\n");
+  assert.equal(readFileSync(join(dir, "tmp/spm-runtime/checkouts/fixture"), "utf8"), "cached\nchanged\n");
+});
+
+test("Android host library and depfile follow Cargo's emitted path even with a stale default artifact", (t) => {
+  const build = repoFile("scripts/mobile/build-android-core.sh");
+  assert.match(build, /cargo run --locked -p ardia-uniffi-bindgen --bin uniffi-bindgen -- generate/);
+  const host = build.slice(build.indexOf("if [[ $build_host -eq 1 ]]; then"), build.indexOf("if [[ $build_kotlin -eq 1 ]]; then"));
+  const dir = mkdtempSync(join(tmpdir(), "android host "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const output of ["target/debug", "target/x86_64-unknown-linux-gnu/debug"]) {
+    const script = `
+      build_host=1 target_dir=target out=core host_lib=libardia_mobile.so
+      mkdir -p target/debug "${output}"
+      echo stale > "target/debug/$host_lib"
+      echo fresh > "${output}/$host_lib"
+      cargo() {
+        [[ "$*" == *--message-format=json-render-diagnostics* && "$*" != *--target* ]] || return 42
+        echo '{"reason":"compiler-artifact","target":{"name":"ardia_mobile"},"filenames":["${output}/libardia_mobile.so"]}'
+        echo '{"reason":"build-finished","success":true}'
+      }
+      ${host}
+      test "\${depfiles[0]}" = "${output}/libardia_mobile.d"
+    `;
+    const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(readFileSync(join(dir, "core/host/libardia_mobile.so"), "utf8"), "fresh\n");
+  }
+});

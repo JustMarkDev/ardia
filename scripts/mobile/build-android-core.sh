@@ -310,12 +310,20 @@ for abi in ${todo[@]+"${todo[@]}"}; do
 done
 
 if [[ $build_host -eq 1 ]]; then
-  host_triple="$(rustc -vV | sed -n 's/^host: //p')"
-  cargo rustc --locked --target "$host_triple" -p ardia-mobile --lib --crate-type cdylib
+  host_artifact="$(cargo rustc --locked -p ardia-mobile --lib --crate-type cdylib --message-format=json-render-diagnostics |
+    python3 -I -c '
+import json, os, sys
+paths = [path for event in map(json.loads, sys.stdin)
+         if event["reason"] == "compiler-artifact" and event["target"]["name"] == "ardia_mobile"
+         for path in event["filenames"] if os.path.basename(path) == sys.argv[1]]
+if len(paths) != 1:
+    sys.exit(f"error: expected one host {sys.argv[1]} from Cargo, got {paths}")
+print(paths[0])
+' "$host_lib")"
   mkdir -p "$out/host"
-  cp "$target_dir/$host_triple/debug/$host_lib" "$out/host/$host_lib.tmp"
+  cp "$host_artifact" "$out/host/$host_lib.tmp"
   mv "$out/host/$host_lib.tmp" "$out/host/$host_lib"
-  depfiles+=("$target_dir/$host_triple/debug/libardia_mobile.d")
+  depfiles+=("${host_artifact%.*}.d")
   stamped+=(host)
   echo "host $host_lib"
 fi
@@ -332,8 +340,7 @@ if [[ $build_kotlin -eq 1 ]]; then
     echo "error: the Kotlin bindings need a built library; pass --abi or --host" >&2
     exit 1
   fi
-  cargo build --locked -p ardia-uniffi-bindgen --bin uniffi-bindgen
-  "$target_dir/debug/uniffi-bindgen" generate --language kotlin --no-format \
+  cargo run --locked -p ardia-uniffi-bindgen --bin uniffi-bindgen -- generate --language kotlin --no-format \
     --config "$module/uniffi.toml" --out-dir "$work/kotlin" "$source_lib"
   [[ -f "$work/kotlin/com/ardia/mobile/ardia_mobile.kt" ]] || { echo "error: uniffi-bindgen wrote no Kotlin" >&2; exit 1; }
   rm -rf "$out/kotlin"
