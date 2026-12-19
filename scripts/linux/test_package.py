@@ -5,6 +5,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest import mock
 
 sys.dont_write_bytecode = True
@@ -279,6 +280,35 @@ class LinuxGpuiPackageTests(unittest.TestCase):
             (engine / 'chrome').write_bytes(x64 + package.HAND_OFF_MARKER)
             with self.assertRaisesRegex(ValueError, 'chrome is not an ELF for arm64'):
                 package.package(engine, app_lib, root / 'ardia.tar.xz', cpu='arm64')
+
+    def test_appimage_packages_only_the_reauthentication_action(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            engine = make_fake_engine(root / 'engine')
+            app_lib = root / 'libardia_app_host.so'
+            app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.28'))
+            staged = package.stage_runtime(engine, app_lib, root / 'staged')
+            policy = pathlib.Path('share/polkit-1/actions/dev.ardia.linux.policy')
+            (staged / policy.parent / 'other.policy').write_bytes((staged / policy).read_bytes())
+            runtime = root / 'runtime'
+            header = bytearray(elf_fixture.elf_loading(machine=elf_fixture.EM_X86_64))
+            header[8:11] = linux_formats.APPIMAGE_MAGIC
+            runtime.write_bytes(header)
+
+            def check_appdir(command, **kwargs):
+                app = pathlib.Path(command[1])
+                self.assertEqual(list(app.rglob('*.policy')), [app / policy])
+                self.assertEqual((app / policy).stat().st_mode & 0o777, 0o644)
+                packed = ET.parse(app / policy)
+                self.assertEqual([action.get('id') for action in packed.findall('action')], ['dev.ardia.linux.reauthenticate'])
+                self.assertEqual({entry.tag: entry.text for entry in packed.find('action/defaults')},
+                                 {'allow_any': 'no', 'allow_inactive': 'no', 'allow_active': 'auth_self'})
+                self.assertIsNone(packed.find('.//annotate[@key="org.freedesktop.policykit.exec.path"]'))
+                pathlib.Path(command[2]).touch()
+
+            with mock.patch.object(linux_formats.subprocess, 'run', side_effect=check_appdir):
+                linux_formats.build_appimage(staged, root / 'Ardia.AppImage', {'runtime': runtime, 'mksquashfs': 'mksquashfs'})
+            self.assertEqual((staged / policy).read_bytes(), (HERE / policy.name).read_bytes())
 
     def test_appimage_uses_the_host_compressor_and_target_runtime(self):
         with tempfile.TemporaryDirectory() as cache:

@@ -229,3 +229,45 @@ For a system-wide install from the [tarball](https://ardia.dev/downloads/), repl
 tar xf Ardia-<version>-linux-x64.tar.xz
 sudo ./ardia/install.sh
 ```
+
+### Use polkit for AppImage password prompts
+
+If Ardia can't verify your login password when you choose **Show Code** or **Show Words** in Sync settings or reveal a saved password, an administrator can enable the desktop's polkit prompt. The AppImage includes the policy but never installs it. This optional setup works on immutable distributions with a writable `/etc`, even when `/usr` is read-only.
+
+You need polkit 126 or later with support for `/etc/polkit-1/actions` and a polkit authentication agent running in your active local desktop session.
+
+First check the version and whether the action is already registered.
+
+```bash
+pkaction --version
+pkaction --action-id dev.ardia.linux.reauthenticate --verbose
+```
+
+Continue only if the second command reports **No action with action id**. Skip these steps if Ardia is installed system-wide or `/etc/polkit-1/actions/dev.ardia.linux.policy` already exists. A local policy can override a package's policy.
+
+**Never run the AppImage as root**, even to extract files. As your regular user, replace the filename below with your official download and extract just the policy.
+
+```bash
+image=$(realpath 'Ardia-<version>-linux-x64.AppImage')
+ardia_tmp=$(mktemp -d)
+policy=share/polkit-1/actions/dev.ardia.linux.policy
+(cd "${ardia_tmp:?}" && "$image" --appimage-extract "$policy")
+cat "$ardia_tmp/squashfs-root/$policy"
+```
+
+Check that the file contains only `dev.ardia.linux.reauthenticate`, with `auth_self` for active sessions and `no` for both other defaults. Stop if the file is missing or includes an update action. Install the reviewed file, reload polkit and verify that it reports the same defaults. The commands below use systemd. If the actions directory is new, polkit may miss changes until you reload it.
+
+```bash
+sudo install -D -o root -g root -m 0644 "$ardia_tmp/squashfs-root/$policy" /etc/polkit-1/actions/dev.ardia.linux.policy
+sudo systemctl kill --kill-whom=main --signal=HUP polkit.service
+pkaction --action-id dev.ardia.linux.reauthenticate --verbose
+rm -r -- "${ardia_tmp:?}"
+```
+
+To undo this change or before switching to a system package, remove only the file you installed here. After reloading, check that the action is gone.
+
+```bash
+sudo rm -- /etc/polkit-1/actions/dev.ardia.linux.policy
+sudo systemctl kill --kill-whom=main --signal=HUP polkit.service
+pkaction --action-id dev.ardia.linux.reauthenticate --verbose
+```

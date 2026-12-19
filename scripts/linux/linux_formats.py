@@ -1037,6 +1037,10 @@ def build_appimage(root, destination, tools=None, fast=False, cpu='x64'):
     with tempfile.TemporaryDirectory(prefix='ardia-appimage-') as scratch:
         app = pathlib.Path(scratch) / 'AppDir'
         shutil.copytree(root, app, symlinks=True, ignore=shutil.ignore_patterns('install.sh', 'apparmor.d', 'polkit-1'))
+        policy = pathlib.Path('share/polkit-1/actions/dev.ardia.linux.policy')
+        (app / policy).parent.mkdir(parents=True)
+        (app / policy).write_text(without_update_action((root / policy).read_text()))
+        (app / policy).chmod(0o644)
         (app / 'lib/ardia/chrome-sandbox').unlink(missing_ok=True)
         (app / 'AppRun').symlink_to('lib/ardia/ardia-launch')
         (app / 'ardia.desktop').write_text(desktop_entry(root / 'share/applications/ardia.desktop', 'AppRun'))

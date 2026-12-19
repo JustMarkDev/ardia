@@ -14,9 +14,9 @@ Ardia goes under PREFIX/lib/ardia with PREFIX/bin/ardia, its desktop entries
 (the hidden ones name Little Ardia, Settings and Import windows) and icon. The new lib/ardia is copied beside the old one and swapped in with
 renames (one atomic exchange where mv has --exchange), so a running Ardia keeps
 the files it has open and a failed copy leaves the old install whole. Run as root without --destdir, it makes lib/ardia/chrome-sandbox
-setuid root, Chromium's sandbox where user namespaces are unavailable. The polkit policy always goes to DESTDIR/usr/share/polkit-1/actions,
-the only directory polkit reads actions from, whatever the prefix; its update
-action names PREFIX/lib/ardia/ardia-update, and is left out unless every
+setuid root, Chromium's sandbox where user namespaces are unavailable. The polkit
+policy always goes to DESTDIR/usr/share/polkit-1/actions, whatever the prefix.
+Its update action names PREFIX/lib/ardia/ardia-update and is left out unless every
 folder from / down to PREFIX/lib/ardia is owned by root and writable only by
 root (with --destdir: unless PREFIX is /usr), since it runs that helper as
 root without a password.

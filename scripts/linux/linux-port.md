@@ -815,8 +815,11 @@ python3 scripts/linux/package.py \
 - **`.rpm`.** The `.deb`'s `/usr` tree with rpm's dependency generator; details under RPM package below.
 - **Flatpak.** `dev.ardia.Ardia`, whose launcher hands Chromium to cobalt and zypak; details under Flatpak below.
 - **AppImage.** AppImage's static type 2 runtime and `mksquashfs` (zstd) from a toolset pinned by SHA-256, cached in
-  `~/.cache/ardia-appimage`. It carries no setuid helper and no polkit policy, so reauth falls back to the login
-  password, and it needs user namespaces: where they're restricted (Ubuntu 24.04 and later) it refuses to start.
+  `~/.cache/ardia-appimage`. It carries no setuid helper and needs user namespaces. Where they're restricted
+  (Ubuntu 24.04 and later) it refuses to start. Its `share/polkit-1/actions/dev.ardia.linux.policy` contains only
+  the reauthentication action. The AppImage never installs it. On polkit 126 or later an administrator can
+  [install it under `/etc`](../../apps/docs/docs/linux.mdx#use-polkit-for-appimage-password-prompts) when
+  the login-password fallback is unavailable.
 
 That makes a dev package. A release adds `--version <version>` and `--cli <ardia-cli-<version>-linux-x64.tar.gz>`, the
 pinned `linux-x64-standalone` command renamed for this version (`scripts/release/official-plugins.py linux-cli <version>
@@ -898,9 +901,8 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
     old tree, so a running Ardia keeps the files it has open and a failed copy
     leaves the old install whole. A failure between the renames puts the old tree back; leftovers of a run that died
     are removed by the next one.
-  - It always installs the polkit policy at `<destdir>/usr/share/polkit-1/actions` (mode 0644), whatever the prefix,
-    because polkit reads actions only from there. Without the policy Ardia can't ask for the system password, so saved
-    passwords and card numbers stay hidden. The update action's `org.freedesktop.policykit.exec.path` names
+  - It always installs the polkit policy at `<destdir>/usr/share/polkit-1/actions` (mode 0644), whatever the prefix.
+    Without the policy Ardia tries the login-password fallback. The update action's `org.freedesktop.policykit.exec.path` names
     `/usr/lib/ardia/ardia-update`; for another prefix `install.sh` rewrites it to `<prefix>/lib/ardia/ardia-update`.
     Because that action runs the helper as root without a password, `install.sh` keeps it only when every folder from
     `/` down to `<prefix>/lib/ardia` is owned by root and writable by no one else and the helper is root's, mode 0755
