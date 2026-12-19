@@ -215,7 +215,13 @@ public final class LiveSettings: SettingsServices {
 
   var ruleInputs: [CoreFilterList] {
     let selected = Set(selectedLists)
-    var inputs = bundledLists.filter(selected.contains).map { CoreFilterList(id: $0, source: .bundled) }
+    var inputs = BuiltInBlockRules.inputs(
+      bundled: bundledLists,
+      selected: selected,
+      adsEnabled: bool(.blockingAds),
+      trackersEnabled: bool(.blockingTrackers),
+      cookieBannersEnabled: bool(.blockingCookieBanners)
+    )
     for entry in customLists.entries where selected.contains(entry.id) {
       if let text = customLists.ruleTexts[entry.id] { inputs.append(CoreFilterList(id: entry.id, source: .filters(text: text))) }
     }

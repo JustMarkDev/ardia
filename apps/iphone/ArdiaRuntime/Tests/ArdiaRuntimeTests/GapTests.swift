@@ -211,4 +211,34 @@ struct PageMenuGapTests {
     #expect(NightShadeScript.apply(.always) == "window.__ardiaNightShade && window.__ardiaNightShade(\"always\")")
     defaults.removePersistentDomain(forName: suite)
   }
+
+  @Test("Blocking category toggles filter bundled lists and fall back to built-in rules")
+  func blockingCategoryToggles() {
+    let bundled = ["easylist", "easyprivacy", "annoyances-cookies"]
+    let allSelected = Set(bundled)
+    let all = BuiltInBlockRules.inputs(
+      bundled: bundled, selected: allSelected, adsEnabled: true, trackersEnabled: true, cookieBannersEnabled: true
+    )
+    #expect(all.map(\.id) == bundled)
+
+    let noCookies = BuiltInBlockRules.inputs(
+      bundled: bundled, selected: allSelected, adsEnabled: true, trackersEnabled: true, cookieBannersEnabled: false
+    )
+    #expect(noCookies.map(\.id) == ["easylist", "easyprivacy"])
+
+    let onlyCookies = BuiltInBlockRules.inputs(
+      bundled: bundled, selected: allSelected, adsEnabled: false, trackersEnabled: false, cookieBannersEnabled: true
+    )
+    #expect(onlyCookies.map(\.id) == ["annoyances-cookies"])
+
+    let fallback = BuiltInBlockRules.inputs(
+      bundled: [], selected: [], adsEnabled: true, trackersEnabled: false, cookieBannersEnabled: true
+    )
+    #expect(fallback.map(\.id) == [BuiltInBlockRules.adsId, BuiltInBlockRules.cookieBannersId])
+
+    let allOff = BuiltInBlockRules.inputs(
+      bundled: [], selected: [], adsEnabled: false, trackersEnabled: false, cookieBannersEnabled: false
+    )
+    #expect(allOff.isEmpty)
+  }
 }
