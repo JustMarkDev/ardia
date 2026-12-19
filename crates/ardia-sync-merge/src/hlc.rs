@@ -96,6 +96,32 @@ impl std::fmt::Debug for Clock {
     }
 }
 
+fn next_stamp(wall: u64, counter: u64, now: Millis) -> (u64, u64) {
+    let t = (now.max(0) as u64).min(WALL_MAX);
+    if t > wall {
+        (t, 0)
+    } else if counter < COUNTER_MAX {
+        (wall, counter + 1)
+    } else if wall < WALL_MAX {
+        (wall + 1, 0)
+    } else {
+        (wall, counter)
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn ticks_advance_until_saturation() {
+    let wall = kani::any::<u64>();
+    let counter = kani::any::<u64>();
+    kani::assume(wall <= WALL_MAX && counter <= COUNTER_MAX);
+    let now = kani::any::<i64>();
+    let next = next_stamp(wall, counter, now);
+    assert!(next.0 <= WALL_MAX && next.1 <= COUNTER_MAX);
+    assert!(next.0 >= now.clamp(0, WALL_MAX as i64) as u64);
+    assert!(next > (wall, counter) || (wall, counter) == (WALL_MAX, COUNTER_MAX));
+}
+
 impl Clock {
     pub fn new(device: &str, last: Option<&str>) -> Clock {
         Clock::with_now(device, last, crate::now_ms)
@@ -123,18 +149,7 @@ impl Clock {
     }
 
     pub fn tick(&mut self) -> Hlc {
-        let t = ((self.now)().max(0) as u64).min(WALL_MAX);
-        if t > self.wall {
-            self.wall = t;
-            self.counter = 0;
-        } else if self.counter >= COUNTER_MAX {
-            if self.wall < WALL_MAX {
-                self.wall += 1;
-                self.counter = 0;
-            }
-        } else {
-            self.counter += 1;
-        }
+        (self.wall, self.counter) = next_stamp(self.wall, self.counter, (self.now)());
         format_hlc(self.wall as Millis, self.counter, &self.device)
     }
 
@@ -307,5 +322,35 @@ mod tests {
             format_hlc(last_wall(), COUNTER_MAX, "D")
         );
         assert_eq!(format_hlc(-5, 0, "D"), format_hlc(0, 0, "D"));
+    }
+}
+
+#[test]
+fn observed_clocks_respect_skew_and_rollover() {
+    for now in [i64::MIN, 0, 1, WALL_MAX as i64, i64::MAX] {
+        for wall in [
+            0,
+            1,
+            MOST_CLOCK_LEAD,
+            MOST_CLOCK_LEAD + 1,
+            WALL_MAX as i64 - 1,
+            WALL_MAX as i64,
+        ] {
+            for counter in [0, 1, COUNTER_MAX - 1, COUNTER_MAX] {
+                let mut clock = Clock::with_clock("a", None, Arc::new(move || now));
+                let h = format_hlc(wall, counter, "b");
+                let accepted =
+                    i128::from(wall) <= i128::from(now.max(0)) + i128::from(MOST_CLOCK_LEAD);
+                assert_eq!(clock.accepts(&h), accepted);
+                clock.observe(&h);
+                let before = clock.last();
+                let next = clock.tick();
+                assert!(is_hlc(&next));
+                if accepted && (wall as u64, counter) != (WALL_MAX, COUNTER_MAX) {
+                    assert!(next > h);
+                }
+                assert!(next > before || before == format_hlc(i64::MAX, u64::MAX, "a"));
+            }
+        }
     }
 }

@@ -64,8 +64,13 @@ pub fn union_times_f64(a: &[f64], b: &[f64]) -> Vec<f64> {
 }
 
 #[must_use]
+pub fn history_since_ms(now: i64) -> i64 {
+    now.saturating_sub(HISTORY_WINDOW_MS)
+}
+
+#[must_use]
 pub fn is_expired_ms(last_visit: i64, now: i64) -> bool {
-    last_visit < now - HISTORY_WINDOW_MS
+    last_visit < history_since_ms(now)
 }
 
 #[cfg(test)]
@@ -98,5 +103,35 @@ mod tests {
         let now = HISTORY_WINDOW_MS + 10_000;
         assert!(is_expired_ms(9_999, now));
         assert!(!is_expired_ms(10_000, now));
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn expiry_matches_wide_arithmetic() {
+    let last = kani::any::<i64>();
+    let now = kani::any::<i64>();
+    assert_eq!(
+        is_expired_ms(last, now),
+        i128::from(now) - i128::from(last) > i128::from(HISTORY_WINDOW_MS)
+    );
+}
+
+#[test]
+fn expiry_at_the_clock_floor() {
+    for last in [i64::MIN, i64::MIN + 1, -1, 0, i64::MAX] {
+        for now in [
+            i64::MIN,
+            i64::MIN + HISTORY_WINDOW_MS - 1,
+            i64::MIN + HISTORY_WINDOW_MS,
+            i64::MIN + HISTORY_WINDOW_MS + 1,
+            0,
+            i64::MAX,
+        ] {
+            assert_eq!(
+                is_expired_ms(last, now),
+                i128::from(now) - i128::from(last) > i128::from(HISTORY_WINDOW_MS)
+            );
+        }
     }
 }

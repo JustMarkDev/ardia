@@ -397,16 +397,27 @@ pub fn mark_applied(state: &mut ScopeState, device: &str, seq: u64) {
     if let Err(at) = extra.binary_search(&seq) {
         extra.insert(at, seq);
     }
-    let mut top = state.vv.get(device).copied().unwrap_or(0);
+    let top = state.vv.get(device).copied().unwrap_or(0);
+    advance_applied(state, device, top, extra);
+}
+
+fn contiguous(mut top: u64, extra: &[u64]) -> (u64, usize) {
     let mut taken = 0;
-    while extra.get(taken) == Some(&(top + 1)) {
-        top = extra[taken];
+    while let Some(&next) = extra.get(taken)
+        && top.checked_add(1) == Some(next)
+    {
+        top = next;
         taken += 1;
     }
+    (top, taken)
+}
+
+fn advance_applied(state: &mut ScopeState, device: &str, top: u64, mut extra: Vec<u64>) {
+    let (top, taken) = contiguous(top, &extra);
     state.vv.insert(device.to_owned(), top);
-    let left: Vec<u64> = extra.split_off(taken);
-    if !left.is_empty() {
-        state.extra.insert(device.to_owned(), left);
+    if taken < extra.len() {
+        extra.drain(..taken);
+        state.extra.insert(device.to_owned(), extra);
     }
 }
 
@@ -414,29 +425,13 @@ pub fn raise_applied(state: &mut ScopeState, device: &str, seq: u64) {
     if seq <= state.vv.get(device).copied().unwrap_or(0) {
         return;
     }
-    state.vv.insert(device.to_owned(), seq);
-    let extra: Vec<u64> = state
-        .extra
-        .remove(device)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|s| *s > seq)
-        .collect();
-    let mut taken = 0;
-    let mut top = seq;
-    while extra.get(taken) == Some(&(top + 1)) {
-        top += 1;
-        state.vv.insert(device.to_owned(), extra[taken]);
-        taken += 1;
-    }
-    let left = extra[taken..].to_vec();
-    if !left.is_empty() {
-        state.extra.insert(device.to_owned(), left);
-    }
+    let mut extra = state.extra.remove(device).unwrap_or_default();
+    extra.retain(|s| *s > seq);
+    advance_applied(state, device, seq, extra);
 }
 
 fn is_count(v: &Value) -> bool {
-    v.as_u64().is_some() || count_of(v).is_some()
+    count_of(v).is_some()
 }
 
 fn is_time(v: &Value) -> bool {
@@ -501,7 +496,7 @@ pub fn parse_sync_file(payload: &str) -> Option<SyncFile> {
     let at = millis_of(&o["at"]);
     match o.get("kind").and_then(Value::as_str) {
         Some("log") => {
-            let seq = o.get("seq").filter(|v| is_count(v)).and_then(count_of)?;
+            let seq = o.get("seq").and_then(count_of)?;
             let ops = o.get("ops")?.as_array()?;
             if !ops.iter().all(is_op) {
                 return None;
@@ -1074,13 +1069,13 @@ fn merge_remote(
     }
 }
 
+fn keeps_record(current: Option<&SyncRecord>, stamp: &str) -> bool {
+    current.is_some_and(|known| known.h.as_str() >= stamp)
+}
+
 fn merge_record(state: &mut ScopeState, key: &str, record: SyncRecord, clock: &mut Clock) -> bool {
     clock.observe(&record.h);
-    if state
-        .records
-        .get(key)
-        .is_some_and(|current| current.h >= record.h)
-    {
+    if keeps_record(state.records.get(key), &record.h) {
         return false;
     }
     state.put_record(key, record);
@@ -1364,11 +1359,7 @@ fn publish_adapter(
             Some((json, h)) if *json == change.json => h.clone(),
             _ => stamp_of(state, adapter, clock, change),
         };
-        if state
-            .records
-            .get(&change.key)
-            .is_some_and(|known| known.h >= h)
-        {
+        if keeps_record(state.records.get(&change.key), &h) {
             continue;
         }
         let record = SyncRecord {
@@ -1496,7 +1487,7 @@ pub fn note_file_health(
             continue;
         }
         let since = state.damaged.get(id).copied().unwrap_or(now).min(now);
-        if now - since > give_up {
+        if now.saturating_sub(since) > give_up {
             state.files.insert(
                 id.clone(),
                 FileMeta {
@@ -1539,7 +1530,7 @@ pub fn holds_back(state: &ScopeState, now: Millis, window: Millis) -> bool {
         || state
             .pending_since
             .as_ref()
-            .is_some_and(|p| p.values().any(|at| now - at <= window))
+            .is_some_and(|p| p.values().any(|at| now.saturating_sub(*at) <= window))
 }
 
 pub fn pull_settled(state: &ScopeState) -> bool {
@@ -1686,7 +1677,7 @@ pub fn retired_by(
     files
         .iter()
         .filter(|(id, f)| {
-            if id.as_str() == snapshot_id || now - f.at < prune_grace {
+            if id.as_str() == snapshot_id || now.saturating_sub(f.at) < prune_grace {
                 return false;
             }
             match f.k {
@@ -1719,7 +1710,9 @@ fn prune(
 
 pub fn compaction_due(state: &ScopeState, now: Millis, options: &ScopeOptions) -> bool {
     let latest = newest_snapshot(&state.files, None);
-    if now - state.snapshot_at.max(latest.map_or(0, |(_, f)| f.at)) < options.compact_interval {
+    if now.saturating_sub(state.snapshot_at.max(latest.map_or(0, |(_, f)| f.at)))
+        < options.compact_interval
+    {
         return false;
     }
     let empty = BTreeMap::new();
@@ -1740,6 +1733,10 @@ pub fn compaction_due(state: &ScopeState, now: Millis, options: &ScopeOptions) -
     logs >= options.compact_after_logs
         || log_bytes as f64
             >= options.compact_log_share * latest.and_then(|(_, f)| f.b).unwrap_or(0) as f64
+}
+
+fn drop_tombstone(now: Millis, wall: Millis, ttl: Millis) -> bool {
+    now.saturating_sub(wall) > ttl || wall.saturating_sub(now) > MOST_CLOCK_LEAD
 }
 
 pub fn compact(
@@ -1772,14 +1769,14 @@ pub fn compact(
     let ttl = if state.extra.is_empty() {
         options.tombstone_ttl
     } else {
-        2 * options.tombstone_ttl
+        options.tombstone_ttl.saturating_mul(2)
     };
     let mut records = IndexMap::new();
     let mut dropped = Vec::new();
     for (key, record) in &state.records {
         let drop = if record.v.is_null() {
             let wall = hlc_wall(&record.h);
-            now - wall > ttl || wall - now > MOST_CLOCK_LEAD
+            drop_tombstone(now, wall, ttl)
         } else {
             options
                 .expired
@@ -2136,7 +2133,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 adapter.as_mut(),
                 &mut keys,
                 now(),
-                2 * options.tombstone_ttl,
+                options.tombstone_ttl.saturating_mul(2),
                 &held_fn,
                 &mut deferred,
             );
@@ -2484,3 +2481,9 @@ mod rest_value_tests {
         assert!(state.records.get("t:fresh").is_some());
     }
 }
+
+#[cfg(test)]
+mod verification;
+
+#[cfg(kani)]
+mod proofs;

@@ -591,3 +591,55 @@ pub fn flush(
     settle_durable(state);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splitting_keeps_every_sendable_change_and_its_origin() {
+        use crate::scope::SyncRecord;
+        for mask in 0..8 {
+            for limit in [0, 64, 128, 256] {
+                let mut state = ScopeState::default();
+                for i in 0..3 {
+                    let k = format!("k{i}");
+                    let h = crate::format_hlc(1, i, "d");
+                    let v = if mask & (1 << i) == 0 {
+                        serde_json::Value::Null
+                    } else {
+                        "文".repeat(100).into()
+                    };
+                    state.put_record(
+                        &k,
+                        SyncRecord {
+                            h: h.clone(),
+                            v: v.clone(),
+                            o: ("d".into(), 1),
+                        },
+                    );
+                    state.outbox.push(Op { k, h, v });
+                }
+                let original = state.outbox.clone();
+                queue_outgoing(&mut state, "d", 1, Some(limit + 1024), None).unwrap();
+                let mut sent = Vec::new();
+                for file in state.journal.iter().flatten() {
+                    assert_eq!(
+                        parse_sync_file(&log_payload(file)),
+                        Some(SyncFile::Log(file.clone()))
+                    );
+                    for op in &file.ops {
+                        assert_eq!(state.records[&op.k].o.1, file.seq);
+                        sent.push(op.clone());
+                    }
+                }
+                let expected = original
+                    .into_iter()
+                    .filter(|op| serde_json::to_vec(op).unwrap().len() < limit)
+                    .collect::<Vec<_>>();
+                assert_eq!(sent, expected);
+                assert_eq!(state.skipped_oversized.len() + sent.len(), 3);
+            }
+        }
+    }
+}

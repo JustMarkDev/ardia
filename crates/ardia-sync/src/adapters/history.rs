@@ -12,7 +12,8 @@ pub use ardia_sync_protocol::history::{
     HISTORY_WINDOW_MS as HISTORY_KEPT_MS, MAX_VISIT_TIMES as RECORD_VISIT_TIMES, SAME_VISIT_MS,
 };
 use ardia_sync_protocol::history::{
-    is_expired_ms, kept_visits_ms as kept_visits, near_ms as near, same_visits_ms as same_visits,
+    history_since_ms, is_expired_ms, kept_visits_ms as kept_visits, near_ms as near,
+    same_visits_ms as same_visits,
 };
 pub use ardia_sync_protocol::tabs::is_web_page_url;
 
@@ -115,7 +116,7 @@ fn extract_entries(
     now: i64,
     mut value: impl FnMut(&str, &HistoryEntry) -> Value,
 ) -> (IndexMap<String, Value>, HashSet<String>) {
-    let since = now - HISTORY_KEPT_MS;
+    let since = history_since_ms(now);
     let mut values = IndexMap::with_capacity(history.len());
     let mut older = HashSet::new();
     for entry in history.entries() {
@@ -163,7 +164,7 @@ impl Adapter for HistoryAdapter {
         let state = self.cx.view.profile_view(&self.profile)?;
         let history = state.history_of(&self.profile)?.clone();
         let now = ardia_state::store::now_ms();
-        let since = now - HISTORY_KEPT_MS;
+        let since = history_since_ms(now);
         let floor = floor_of(&history);
         let outside = |last| last < since || floor.is_some_and(|f| last <= f);
         let mut ignored = HashSet::new();
@@ -273,7 +274,7 @@ pub fn plan_apply(
     changed: &IndexSet<String>,
     now: i64,
 ) -> Option<ApplyPlan> {
-    let since = now - HISTORY_KEPT_MS;
+    let since = history_since_ms(now);
     let mut plan = ApplyPlan {
         add: Vec::new(),
         remove: Vec::new(),

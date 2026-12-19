@@ -131,3 +131,36 @@ mod tests {
         assert!(!fillable_origin("https://999.1.1.1"));
     }
 }
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(7)]
+fn short_seals_have_only_terminal_padding() {
+    let bytes = kani::any::<[u8; 4]>();
+    kani::assume(bytes.is_ascii());
+    let s = std::str::from_utf8(&bytes).unwrap();
+    let body = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/');
+    let [a, b, c, d] = bytes;
+    assert_eq!(
+        is_seal(s),
+        body(a) && body(b) && (body(c) && (body(d) || d == b'=') || c == b'=' && d == b'=')
+    );
+}
+
+#[test]
+fn padding_and_unicode_at_every_seal_position() {
+    let alphabet = ["A", "9", "+", "/", "=", "!", "文"];
+    for a in alphabet {
+        for b in alphabet {
+            for c in alphabet {
+                for d in alphabet {
+                    let s = [a, b, c, d].concat();
+                    let body = s.trim_end_matches('=');
+                    let valid = body.len() >= 2
+                        && body.bytes().all(|b| matches!(b, b'A' | b'9' | b'+' | b'/'));
+                    assert_eq!(is_seal(&s), valid, "{s}");
+                }
+            }
+        }
+    }
+}

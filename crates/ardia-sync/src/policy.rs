@@ -42,3 +42,14 @@ impl SyncPlatformPolicy {
         }
     }
 }
+
+#[test]
+fn folder_sync_is_portable_and_icloud_requires_mac() {
+    use ardia_state::platform_copy::Platform;
+    for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+        let policy = SyncPlatformPolicy::for_platform(platform);
+        assert_eq!(policy.platform, platform);
+        assert!(policy.folder_sync_supported);
+        assert_eq!(policy.icloud_supported, platform == Platform::Mac);
+    }
+}

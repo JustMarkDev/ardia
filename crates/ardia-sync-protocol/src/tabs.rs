@@ -73,3 +73,24 @@ mod tests {
         )));
     }
 }
+
+#[test]
+fn every_utf8_boundary_preserves_scheme_and_length_rules() {
+    for prefix in ["http://", "HTTPS://", "file://", ""] {
+        for suffix in ["例.org", "🦀.example", "\u{feff}host", "a/文", ""] {
+            let url = format!("{prefix}{suffix}");
+            for (end, _) in url.char_indices().chain(std::iter::once((url.len(), ' '))) {
+                let Some(piece) = url.get(..end) else {
+                    continue;
+                };
+                let lower = piece.to_ascii_lowercase();
+                let web = lower.starts_with("http://") || lower.starts_with("https://");
+                assert_eq!(is_web_url(piece), web);
+                assert!(!sendable_url(piece) || web && is_web_page_url(piece));
+            }
+        }
+    }
+    let at_limit = format!("https://a/{}", "🦀".repeat((MAX_SENT_URL - 10) / 2));
+    assert!(sendable_url(&at_limit));
+    assert!(!sendable_url(&(at_limit + "x")));
+}

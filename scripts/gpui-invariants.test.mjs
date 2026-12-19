@@ -4194,3 +4194,9 @@ test("every SwipeOverlay owner dismisses a stuck history list on Escape, page pr
   const pageSwipe = withoutComments(read("crates/ardia-app/src/page_swipe/mod.rs"));
   assert.match(pageSwipe, /let dropped = dropped\.map\([^\n]*\n\s*let emitted = emitted\.map/, "the stale Cancelled is queued ahead of the new gesture");
 });
+
+test("sync retention windows handle the full range of millisecond clocks", () => {
+  for (const path of ["crates/ardia-sync-merge/src/scope.rs", "crates/ardia-sync-protocol/src/history.rs", `${sync}/adapters/history.rs`, "crates/ardia-mobile-sync/src/companion/adapters.rs"]) {
+    assert.doesNotMatch(production(read(path)), /\b(?:now\s*-\s*(?:HISTORY_(?:KEPT|WINDOW)_MS|since|at|wall|f\.at|state\.snapshot_at)|wall\s*-\s*now)\b/, path);
+  }
+});

@@ -101,7 +101,8 @@ fn float(ms: Millis) -> f64 {
 }
 
 pub fn history_expired(key: &str, value: &Value, now: Millis) -> bool {
-    key.starts_with("h:") && last_visit_of(Some(value)) < float(now - HISTORY_WINDOW_MS)
+    key.starts_with("h:")
+        && last_visit_of(Some(value)) < float(ardia_sync_protocol::history::history_since_ms(now))
 }
 
 pub fn day_of(at: Millis) -> String {

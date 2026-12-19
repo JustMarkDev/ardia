@@ -9,6 +9,10 @@ fn digit(c: Option<u8>) -> usize {
         .unwrap_or(0)
 }
 
+fn middle_digit(low: usize, high: usize) -> Option<u8> {
+    (high > low + 1).then(|| DIGITS[(low + high).div_ceil(2)])
+}
+
 fn position_between(a: &[u8], b: Option<&[u8]>) -> Vec<u8> {
     let mut a = a;
     let mut b = b;
@@ -32,9 +36,8 @@ fn position_between(a: &[u8], b: Option<&[u8]>) -> Vec<u8> {
         }
         let da = digit(a.first().copied());
         let db = b.map_or(BASE, |b| digit(b.first().copied()));
-        if db > da + 1 {
-            let mid = ((da + db) as f64 / 2.0).round() as usize;
-            out.push(DIGITS[mid.min(BASE - 1)]);
+        if let Some(mid) = middle_digit(da, db) {
+            out.push(mid);
             return out;
         }
         if let Some(bb) = b
@@ -256,6 +259,53 @@ mod tests {
             assert!(!parents.contains_key("other"), "{order:?} left {parents:?}");
             let listed: usize = children.values().map(Vec::len).sum();
             assert_eq!(listed, parents.len());
+        }
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn fractional_positions_separate_neighbors() {
+    let low = kani::any::<usize>();
+    let high = kani::any::<usize>();
+    kani::assume(low < high && high <= BASE);
+    if let Some(mid) = middle_digit(low, high) {
+        assert!(DIGITS[low] < mid && (high == BASE || mid < DIGITS[high]));
+    } else {
+        assert_eq!(high, low + 1);
+    }
+}
+
+#[test]
+fn positions_are_strict_and_stable() {
+    for low in 1..BASE {
+        for high in low + 1..=BASE {
+            let a = &DIGITS[low..=low];
+            let b = DIGITS.get(high).map(std::slice::from_ref);
+            let key = position_between(a, b);
+            assert!(a < key.as_slice() && b.is_none_or(|b| key.as_slice() < b));
+        }
+    }
+    let anchors = [
+        None,
+        Some("0"),
+        Some("1"),
+        Some("01"),
+        Some("2"),
+        Some("z"),
+        Some("文"),
+    ];
+    for a in anchors {
+        for b in anchors {
+            for c in anchors {
+                let assigned = assign_positions(&[a, b, c]);
+                assert!(assigned.windows(2).all(|pair| pair[0] < pair[1]));
+                let again = assigned
+                    .iter()
+                    .map(|s| Some(s.as_str()))
+                    .collect::<Vec<_>>();
+                assert_eq!(assign_positions(&again), assigned);
+            }
         }
     }
 }

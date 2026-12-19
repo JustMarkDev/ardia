@@ -1049,3 +1049,28 @@ fn which_folders_an_import_made_is_kept_for_the_next_run() {
         )]
     );
 }
+
+#[test]
+fn only_an_empty_fragment_is_ignored_on_reimport() {
+    let urls = [
+        "https://a/",
+        "https://a/#",
+        "https://a/##",
+        "https://a/#x",
+        "https://a/#x#",
+        "https://a/#文#",
+    ];
+    for own in urls {
+        for incoming in urls {
+            let mut p = Profile::start(&[("own", own)]);
+            let root = dia(vec![link("new", incoming)], vec![]);
+            let fragment = |s: &str| s.split_once('#').map_or("", |(_, f)| f).to_owned();
+            assert_eq!(
+                p.import(root.clone(), "Dia"),
+                usize::from(fragment(own) != fragment(incoming)),
+                "{own} {incoming}"
+            );
+            assert_eq!(p.import(root, "Dia"), 0);
+        }
+    }
+}

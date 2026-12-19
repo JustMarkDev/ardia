@@ -1,3 +1,5 @@
+mod grant;
+
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -9,10 +11,10 @@ mod platform;
 pub const VALIDITY: Duration = Duration::from_secs(60);
 pub const REASON: &str = "show your sync recovery phrase";
 
-static GRANTED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+static GRANT: Mutex<grant::Grant<Instant>> = Mutex::new(grant::Grant::new());
 
 pub fn revoke() {
-    *GRANTED_AT.lock() = None;
+    GRANT.lock().revoke();
 }
 
 pub fn test_grant(test: Option<&str>) -> bool {
@@ -46,9 +48,13 @@ pub fn confirm_with(
     test: Option<&str>,
     evaluate: impl FnOnce(&str) -> bool,
 ) -> bool {
-    if GRANTED_AT.lock().is_some_and(|at| at.elapsed() < VALIDITY) {
-        return true;
-    }
+    let generation = {
+        let grant = GRANT.lock();
+        if grant.at.is_some_and(|at| at.elapsed() < VALIDITY) {
+            return true;
+        }
+        grant.generation
+    };
     let granted = if background {
         let granted = test_grant(test);
         log::info!(
@@ -59,10 +65,7 @@ pub fn confirm_with(
     } else {
         evaluate(reason)
     };
-    if granted {
-        *GRANTED_AT.lock() = Some(Instant::now());
-    }
-    granted
+    GRANT.lock().finish(generation, granted, Instant::now())
 }
 
 #[cfg(test)]
@@ -90,6 +93,11 @@ mod tests {
         ));
         assert!(confirm_with(REASON, false, None, never));
         revoke();
+        assert!(!confirm_with(REASON, false, None, |_| {
+            revoke();
+            true
+        }));
+        assert!(!confirm_with(REASON, true, None, never));
         assert!(confirm_with(REASON, false, None, yes));
         revoke();
     }

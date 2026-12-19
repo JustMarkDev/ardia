@@ -1,3 +1,5 @@
+mod fragment;
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -134,8 +136,7 @@ pub fn page_key(url: &str) -> String {
     } else {
         format!("/{rest}")
     };
-    let rest = rest.strip_suffix('#').unwrap_or(&rest);
-    format!("{scheme}{host}{rest}")
+    format!("{scheme}{host}{}", fragment::without_empty_fragment(&rest))
 }
 
 pub fn counted_pages(

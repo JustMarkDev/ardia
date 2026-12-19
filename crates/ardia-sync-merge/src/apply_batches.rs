@@ -1092,6 +1092,15 @@ pub struct Assembly {
     pending: HashMap<String, HashMap<i64, Parts>>,
 }
 
+fn chunk_position(n_raw: Option<&Value>, i_raw: Option<&Value>) -> Option<(usize, usize)> {
+    if n_raw.is_none() && i_raw.is_none() {
+        return Some((1, 0));
+    }
+    let n = usize::try_from(n_raw?.as_u64()?).ok()?;
+    let i = usize::try_from(i_raw?.as_u64()?).ok()?;
+    (i < n).then_some((n, i))
+}
+
 pub fn replay_applying(
     scopes: &mut IndexMap<String, ScopeState>,
     applying: &Value,
@@ -1109,18 +1118,8 @@ pub fn replay_applying(
             let Some(batch) = batch_of(chunk) else {
                 continue;
             };
-            let n_raw = chunk.get("n");
-            let i_raw = chunk.get("i");
-            let n = n_raw
-                .and_then(Value::as_u64)
-                .filter(|n| *n > 0)
-                .unwrap_or(1) as usize;
-            let i = match (i_raw, n_raw) {
-                (None, None) => 0,
-                _ => match i_raw.and_then(Value::as_u64).map(|i| i as usize) {
-                    Some(i) if i < n => i,
-                    _ => continue,
-                },
+            let Some((n, i)) = chunk_position(chunk.get("n"), chunk.get("i")) else {
+                continue;
             };
             let by_id = assembly.pending.entry(scope.clone()).or_default();
             let id = batch.id;
@@ -1142,13 +1141,8 @@ pub fn replay_applying(
                 whole.k.extend(part.k.clone());
             }
             let state = scopes.entry(scope.clone()).or_default();
-            let mut list: Vec<ApplyBatch> = state
-                .applying
-                .take()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|b| b.id != whole.id)
-                .collect();
+            let mut list = state.applying.take().unwrap_or_default();
+            list.retain(|batch| batch.id != whole.id);
             if !whole.k.is_empty() {
                 list.push(whole);
             }
@@ -1157,3 +1151,6 @@ pub fn replay_applying(
         }
     }
 }
+
+#[cfg(any(test, kani))]
+mod verification;
