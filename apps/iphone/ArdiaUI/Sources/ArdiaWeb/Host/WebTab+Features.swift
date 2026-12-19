@@ -47,13 +47,14 @@ extension WebTab {
     state.isDesktopSite = desktopSite(for: webView?.url)
     let remembered = SiteZoomMemory(sites: session?.sites).zoom(for: webView?.url?.host(percentEncoded: false), isPrivate: isPrivate)
     if state.zoom != remembered { state.zoom = remembered }
-    if let webView, webView.pageZoom != CGFloat(state.zoom.scale) { webView.pageZoom = CGFloat(state.zoom.scale) }
+    let scale = CGFloat(state.zoom.scale)
+    if let webView, webView.pageScale != scale { webView.pageScale = scale }
     installPinchToSummarize()
   }
 
   public func zoom(_ change: PageZoomChange) {
     state.zoom = state.zoom.applying(change)
-    webView?.pageZoom = CGFloat(state.zoom.scale)
+    webView?.pageScale = CGFloat(state.zoom.scale)
     SiteZoomMemory(sites: session?.sites).store(state.zoom, for: webView?.url?.host(percentEncoded: false), isPrivate: isPrivate)
   }
 
