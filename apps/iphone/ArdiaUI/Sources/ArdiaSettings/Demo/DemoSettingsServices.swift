@@ -66,11 +66,12 @@ public final class DemoSettingsServices: SettingsServices {
     case .untrust(let host):
       trustedHosts.removeAll { $0 == host }
     case .revoke(let host, let kind):
-      if let kind, let index = sitePermissions.firstIndex(where: { $0.host == host }) {
+      let key = SiteStore.normalize(host)
+      if let kind, let index = sitePermissions.firstIndex(where: { SiteStore.normalize($0.host) == key }) {
         sitePermissions[index].kinds.removeAll { $0 == kind }
         if sitePermissions[index].kinds.isEmpty { sitePermissions.remove(at: index) }
       } else {
-        sitePermissions.removeAll { $0.host == host }
+        sitePermissions.removeAll { SiteStore.normalize($0.host) == key }
       }
     case .addList(let address):
       switch CustomFilterList.address(address) {

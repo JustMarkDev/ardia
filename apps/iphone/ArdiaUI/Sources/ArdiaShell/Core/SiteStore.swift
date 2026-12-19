@@ -90,7 +90,7 @@ public final class SiteStore {
 
   nonisolated public static func normalize(_ host: String) -> String {
     var key = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespacesAndNewlines))
-    if key.hasPrefix("www.") { key.removeFirst(4) }
+    while key.hasPrefix("www.") { key.removeFirst(4) }
     guard key.utf8.count <= longestHost, !key.contains(where: { $0 == "/" || $0 == " " }) else { return "" }
     return key
   }
