@@ -351,7 +351,7 @@ mod macos {
                     Ok(survivors) => survivors,
                     Err(status) => return status,
                 };
-                if let Some((_, web)) = page::hold_worker_window(PROFILE, "about:blank")
+                if let Some((_, web)) = page::hold_worker_window(PROFILE)
                     && let Some(object) =
                         weak_web(NativeViewHandle(Retained::as_ptr(&web).cast_mut().cast()))
                 {
@@ -382,7 +382,7 @@ mod macos {
                     return PAGES_LEFT_AFTER_CLOSE;
                 }
                 if page::open(spec(&TabId::new("exit-teardown-after-close"))).is_some()
-                    || page::hold_worker_window(PROFILE, "about:blank").is_some()
+                    || page::hold_worker_window(PROFILE).is_some()
                     || page::count() != 0
                     || page::held_count() != 0
                 {

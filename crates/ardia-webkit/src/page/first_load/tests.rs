@@ -591,6 +591,242 @@ fn typed_urls_in_any_order_send_only_the_newest_request_once_the_rules_attach() 
     assert_eq!(explored, 720);
 }
 
+#[derive(Default)]
+struct Worker {
+    slot: FirstLoadSlot,
+    closed: Cell<bool>,
+    touched_after_close: Cell<usize>,
+    loads: RefCell<Vec<String>>,
+}
+
+impl Worker {
+    fn touch(&self) {
+        if self.closed.get() {
+            self.touched_after_close
+                .set(self.touched_after_close.get() + 1);
+        }
+    }
+}
+
+struct HeldWorker(Rc<Worker>);
+
+impl FirstLoadTarget for HeldWorker {
+    fn owned(&self) -> bool {
+        !self.0.closed.get()
+    }
+    fn armed(&self, ticket: u64) -> bool {
+        self.0.touch();
+        self.0.slot.holds(ticket)
+    }
+    fn idle(&self) -> bool {
+        self.0.touch();
+        self.0.loads.borrow().is_empty()
+    }
+    fn disarm(&self) {
+        self.0.touch();
+        self.0.slot.disarm();
+    }
+    fn history_current(&self, _generation: u64) -> bool {
+        self.0.touch();
+        false
+    }
+    fn restore(&self, _state: &[u8]) -> bool {
+        self.0.touch();
+        false
+    }
+    fn load(&self, url: &str) {
+        self.0.touch();
+        self.0.loads.borrow_mut().push(url.to_owned());
+    }
+}
+
+type Answers = Rc<RefCell<Vec<(FirstLoadOutcome, bool)>>>;
+
+const WORKER_URL: &str = "https://example.com/inbox";
+
+fn open_worker(worker: &Rc<Worker>, rules: &Rc<Rules>, answers: &Answers) -> u64 {
+    let ticket = worker.slot.arm();
+    let weak = Rc::downgrade(worker);
+    let gate = rules.clone();
+    let seen = answers.clone();
+    begin_worker_load(
+        ticket,
+        WORKER_URL.into(),
+        move || weak.upgrade().map(HeldWorker),
+        move |run| gate.when_ready(run),
+        move |outcome, started| seen.borrow_mut().push((outcome, started.is_some())),
+    );
+    ticket
+}
+
+#[test]
+fn a_worker_page_waits_for_the_content_rules_before_loading() {
+    let worker = Rc::new(Worker::default());
+    let rules = Rc::new(Rules::default());
+    let answers: Answers = Rc::default();
+    let ticket = open_worker(&worker, &rules, &answers);
+    assert!(worker.loads.borrow().is_empty());
+    assert!(answers.borrow().is_empty());
+    rules.attach();
+    assert_eq!(*worker.loads.borrow(), vec![WORKER_URL.to_owned()]);
+    assert_eq!(*answers.borrow(), vec![(FirstLoadOutcome::Loaded, true)]);
+    assert!(!worker.slot.holds(ticket));
+}
+
+#[test]
+fn a_worker_page_loads_at_once_when_the_rules_are_already_attached() {
+    let worker = Rc::new(Worker::default());
+    let rules = Rc::new(Rules::default());
+    rules.attach();
+    let answers: Answers = Rc::default();
+    open_worker(&worker, &rules, &answers);
+    assert_eq!(*worker.loads.borrow(), vec![WORKER_URL.to_owned()]);
+    assert_eq!(*answers.borrow(), vec![(FirstLoadOutcome::Loaded, true)]);
+}
+
+#[test]
+fn a_worker_page_closed_before_the_rules_is_never_touched_and_answers_no_window() {
+    let worker = Rc::new(Worker::default());
+    let rules = Rc::new(Rules::default());
+    let answers: Answers = Rc::default();
+    open_worker(&worker, &rules, &answers);
+    worker.closed.set(true);
+    rules.attach();
+    assert!(worker.loads.borrow().is_empty());
+    assert_eq!(worker.touched_after_close.get(), 0);
+    assert_eq!(*answers.borrow(), vec![(FirstLoadOutcome::Closed, false)]);
+}
+
+#[test]
+fn a_worker_page_freed_before_the_rules_still_answers_no_window_once() {
+    let worker = Rc::new(Worker::default());
+    let rules = Rc::new(Rules::default());
+    let answers: Answers = Rc::default();
+    open_worker(&worker, &rules, &answers);
+    let weak = Rc::downgrade(&worker);
+    drop(worker);
+    assert!(weak.upgrade().is_none());
+    rules.attach();
+    assert_eq!(*answers.borrow(), vec![(FirstLoadOutcome::Closed, false)]);
+}
+
+#[test]
+fn a_typed_url_on_an_adopted_worker_page_wins_over_its_queued_load() {
+    let worker = Rc::new(Worker::default());
+    let rules = Rc::new(Rules::default());
+    let answers: Answers = Rc::default();
+    let ticket = open_worker(&worker, &rules, &answers);
+    let newer = worker.slot.arm();
+    assert_ne!(newer, ticket);
+    rules.attach();
+    assert!(worker.loads.borrow().is_empty());
+    assert_eq!(
+        *answers.borrow(),
+        vec![(FirstLoadOutcome::Superseded, false)]
+    );
+    assert!(worker.slot.holds(newer));
+}
+
+#[test]
+fn every_interleaving_of_worker_close_free_supersede_and_the_rules_answers_once() {
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Rules,
+        Close,
+        Free,
+        Type,
+        Back,
+    }
+    let steps = [Step::Rules, Step::Close, Step::Free, Step::Type, Step::Back];
+    let mut explored = 0;
+    for order in permutations(&steps) {
+        for attached_at_start in [false, true] {
+            let worker = Rc::new(Worker::default());
+            let probe = Rc::downgrade(&worker);
+            let rules = Rc::new(Rules::default());
+            if attached_at_start {
+                rules.attach();
+            }
+            let answers: Answers = Rc::default();
+            open_worker(&worker, &rules, &answers);
+            let mut held = Some(worker);
+            let mut attached = attached_at_start;
+            let mut closed = false;
+            let mut freed = false;
+            let mut superseded = false;
+            let mut gone_before_rules = false;
+            for step in &order {
+                if !attached {
+                    assert!(
+                        answers.borrow().is_empty(),
+                        "{order:?} answered before the rules"
+                    );
+                    if let Some(worker) = &held {
+                        assert!(
+                            worker.loads.borrow().is_empty(),
+                            "{order:?} loaded before the rules"
+                        );
+                    }
+                }
+                match step {
+                    Step::Rules if !attached => {
+                        gone_before_rules = closed || freed;
+                        rules.attach();
+                        attached = true;
+                    }
+                    Step::Rules => {}
+                    Step::Close => {
+                        if let Some(worker) = &held {
+                            worker.closed.set(true);
+                        }
+                        closed = true;
+                    }
+                    Step::Free => {
+                        held = None;
+                        freed = true;
+                    }
+                    Step::Type | Step::Back if !attached && !closed && !freed => {
+                        if let Some(worker) = &held {
+                            if matches!(step, Step::Type) {
+                                worker.slot.arm();
+                            } else {
+                                worker.slot.disarm();
+                            }
+                        }
+                        superseded = true;
+                    }
+                    Step::Type | Step::Back => {}
+                }
+            }
+            assert!(
+                held.is_some() || probe.upgrade().is_none(),
+                "{order:?} kept a freed worker page alive"
+            );
+            let answers = answers.borrow();
+            assert_eq!(answers.len(), 1, "{order:?} attached={attached_at_start}");
+            let (outcome, started) = answers[0];
+            let expected = if attached_at_start {
+                FirstLoadOutcome::Loaded
+            } else if gone_before_rules {
+                FirstLoadOutcome::Closed
+            } else if superseded {
+                FirstLoadOutcome::Superseded
+            } else {
+                FirstLoadOutcome::Loaded
+            };
+            assert_eq!(outcome, expected, "{order:?} attached={attached_at_start}");
+            assert_eq!(started, outcome == FirstLoadOutcome::Loaded);
+            if let Some(worker) = &held {
+                let loaded = worker.loads.borrow().len();
+                assert_eq!(loaded, usize::from(started), "{order:?}");
+                assert_eq!(worker.touched_after_close.get(), 0, "{order:?}");
+            }
+            explored += 1;
+        }
+    }
+    assert_eq!(explored, 240);
+}
+
 fn permutations<T: Copy>(items: &[T]) -> Vec<Vec<T>> {
     if items.len() <= 1 {
         return vec![items.to_vec()];

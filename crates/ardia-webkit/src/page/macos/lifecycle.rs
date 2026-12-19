@@ -87,19 +87,11 @@ pub fn any_web() -> Option<Retained<WKWebView>> {
     PAGES.with(|pages| pages.borrow().values().next().map(|page| page.web.clone()))
 }
 
-pub fn hold_worker_window(profile: &str, url: &str) -> Option<(String, Retained<WKWebView>)> {
-    let mtm = MainThreadMarker::new()?;
-    let configuration = configuration(mtm, profile, false);
-    let (held, web) = hold_popup(mtm, &configuration, profile)?;
-    start_loading(&web, url);
-    Some((held, web))
-}
-
 pub(super) fn handle_of(web: &WKWebView) -> NativeViewHandle {
     NativeViewHandle((web as *const WKWebView).cast_mut().cast::<c_void>())
 }
 
-fn still_idle(web: &WKWebView) -> bool {
+pub(super) fn still_idle(web: &WKWebView) -> bool {
     unsafe { web.URL().is_none() && !web.isLoading() }
 }
 

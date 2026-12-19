@@ -1046,6 +1046,23 @@ test("a typed WebKit URL waits for the content-rules gate and the newest navigat
     "queue typed URLs behind content_rules::when_ready with the first load's 1 s cap");
 });
 
+test("a WebKit notification worker page loads only behind the content-rules gate and answers WebKit once", () => {
+  const worker = maskLiterals(withoutComments(read("crates/ardia-webkit/src/page/macos/worker.rs")));
+  const hold = functionBody(worker, "hold_worker_window");
+  assert.ok(hold, "hold_worker_window is missing");
+  const direct = hold.match(/\b(?:start_loading|apply_history)\s*\(|loadRequest|loadFileURL/);
+  assert.ok(!direct, `hold_worker_window loads before the content rules attach: ${direct?.[0]}`);
+  const load = functionBody(worker, "load_worker_window");
+  assert.ok(load, "load_worker_window is missing");
+  assert.match(load, /\bfirst_load\s*\.\s*arm\s*\(\)[^]*\bbegin_worker_load\s*\([^;]*\bcontent_rules::when_ready\s*\(\s*1\.0\b/,
+    "arm a ticket and queue the worker load behind content_rules::when_ready with the first load's 1 s cap");
+  const workers = maskLiterals(withoutComments(read("crates/ardia-webkit/src/notification_workers/macos.rs")));
+  const open = functionBody(workers, "open_worker_window");
+  assert.ok(open, "open_worker_window is missing");
+  assert.match(open, /\bopen_worker_window\s*\([^]*\bdrop_held\s*\([^]*\bload_worker_window\s*\(/,
+    "load the held worker page only after the host takes it");
+});
+
 const engine = "crates/ardia-engine/src";
 const telemetry = "crates/ardia-telemetry/src";
 const SUBSECOND_POLL_MS = 1000;

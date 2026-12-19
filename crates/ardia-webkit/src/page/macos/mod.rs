@@ -30,7 +30,7 @@ use objc2_web_kit::{
 
 use super::first_load::{
     FirstLoad, FirstLoadOutcome, FirstLoadSlot, FirstLoadTarget, SavedHistory, begin_first_load,
-    begin_navigation,
+    begin_navigation, begin_worker_load,
 };
 use super::{
     Disposition, Evaluated, FIND_MAX_COUNT, FRAUD_WARNINGS, HIDE_PASSKEYS, PAGE_SCRIPT, PageNote,
@@ -50,8 +50,8 @@ pub(super) mod presentation {
     pub use super::paint::PaintMark;
     pub use super::{
         DIALOG_FIELD_TAG, DIALOG_FIRST_BUTTON, any_web, current_url, drain_on_exit,
-        hold_worker_window, owner_of, page_frame, page_under_press, set_host_zoom, show_unpainted,
-        store_for, web_of,
+        hold_worker_window, load_worker_window, owner_of, page_frame, page_under_press,
+        set_host_zoom, show_unpainted, store_for, web_of,
     };
     #[cfg(any(test, feature = "test-hooks"))]
     pub use super::{
@@ -68,6 +68,7 @@ mod navigation;
 #[cfg(test)]
 mod tests;
 mod webview;
+mod worker;
 
 pub use commands::*;
 pub use configuration::*;
@@ -76,6 +77,7 @@ pub use fullscreen::*;
 pub use lifecycle::*;
 pub use navigation::*;
 pub use webview::*;
+pub use worker::*;
 
 const WATCHED: [&str; 9] = [
     "hasOnlySecureContent",

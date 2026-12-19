@@ -782,8 +782,7 @@ mod macos {
         });
         h.pump();
         let state = h.state();
-        let (held, _) =
-            page::hold_worker_window(&state.engine_profile(&home), "about:blank").expect("held");
+        let (held, _) = page::hold_worker_window(&state.engine_profile(&home)).expect("held");
         let popup_url = format!("{SITE}popup");
         let before: Vec<TabId> = state.tabs.keys().cloned().collect();
         let sink = sink_of(&tab).expect("the moved tab's sink");

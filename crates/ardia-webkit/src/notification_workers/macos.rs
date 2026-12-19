@@ -56,10 +56,13 @@ define_class!(
             let _ = store;
             let url = url.absoluteString().map(|s| s.to_string()).unwrap_or_default();
             let origin = security_origin(origin);
-            match open_worker_window(&self.ivars().profile, &url, origin.as_deref()) {
-                Some(web) => handler.call((Retained::as_ptr(&web).cast_mut(),)),
-                None => handler.call((std::ptr::null_mut(),)),
-            }
+            let handler = handler.copy();
+            open_worker_window(&self.ivars().profile, &url, origin.as_deref(), move |web| {
+                let started = web
+                    .as_ref()
+                    .map_or(std::ptr::null_mut(), |web| Retained::as_ptr(web).cast_mut());
+                handler.call((started,));
+            });
         }
 
         #[unsafe(method(websiteDataStore:getDisplayedNotificationsForWorkerOrigin:completionHandler:))]
@@ -375,18 +378,21 @@ fn open_worker_window(
     profile: &str,
     url: &str,
     origin: Option<&str>,
-) -> Option<Retained<WKWebView>> {
+    started: impl FnOnce(Option<Retained<WKWebView>>) + 'static,
+) {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return None;
+        return started(None);
     }
-    let (held, web) = crate::page::hold_worker_window(profile, url)?;
+    let Some((held, web)) = crate::page::hold_worker_window(profile) else {
+        return started(None);
+    };
     if !crate::host::current()
         .is_some_and(|host| host.open_worker_window(profile, origin, &held, url))
     {
         crate::page::drop_held(&held);
-        return None;
+        return started(None);
     }
-    Some(web)
+    crate::page::load_worker_window(&web, url.to_owned(), started);
 }
 
 fn deliver(action: &str, notification: &NSDictionary, store: Option<Retained<WKWebsiteDataStore>>) {

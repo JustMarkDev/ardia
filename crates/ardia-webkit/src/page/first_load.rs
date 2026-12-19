@@ -133,6 +133,23 @@ pub fn begin_navigation<T: FirstLoadTarget>(
     });
 }
 
+pub fn begin_worker_load<T: FirstLoadTarget>(
+    ticket: u64,
+    url: String,
+    resolve: impl FnOnce() -> Option<T> + 'static,
+    gate: impl FnOnce(Box<dyn FnOnce()>),
+    settle: impl FnOnce(FirstLoadOutcome, Option<T>) + 'static,
+) {
+    gate(Box::new(move || match resolve() {
+        Some(target) => {
+            let outcome = finish_navigation(&target, ticket, &url);
+            let started = (outcome == FirstLoadOutcome::Loaded).then_some(target);
+            settle(outcome, started);
+        }
+        None => settle(FirstLoadOutcome::Closed, None),
+    }));
+}
+
 fn behind_gate<T: FirstLoadTarget>(
     resolve: impl FnOnce() -> Option<T> + 'static,
     gate: impl FnOnce(Box<dyn FnOnce()>),
