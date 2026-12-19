@@ -65,6 +65,30 @@ import Testing
     #expect(SyncFolderWatcher.key(scratch.root.appending(path: "chain", directoryHint: .isDirectory)) == before)
   }
 
+  @Test("Presenter callbacks through symlinks, ancestors and atomic siblings only suppress our own writes")
+  func ownWriteAliases() throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let root = scratch.root.appending(path: "private/var", directoryHint: .isDirectory)
+    let alias = scratch.root.appending(path: "var", directoryHint: .isDirectory)
+    let chain = root.appending(path: "chain", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: chain, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
+    let watcher = SyncFolderWatcher(root: alias)
+    let changes = Counter()
+    watcher.start { changes.bump() }
+    defer { watcher.stop() }
+    watcher.noteOwnWrite(alias.appending(path: "chain/entry.nns"))
+    watcher.presentedSubitemDidChange(at: root)
+    watcher.presentedSubitemDidChange(at: chain)
+    watcher.presentedSubitemDidChange(at: chain.appending(path: "entry.nns"))
+    watcher.presentedSubitemDidAppear(at: chain.appending(path: "entry.nns.dat.nosync123"))
+    watcher.presentedSubitemDidAppear(at: chain.appending(path: ".dat.nosync123"))
+    #expect(changes.value == 0)
+    watcher.presentedSubitemDidAppear(at: chain.appending(path: "peer.nns"))
+    #expect(changes.value == 1)
+  }
+
   @Test("An atomic write's temporary sibling counts as the file it replaces")
   func temporarySiblingMapsToItsFile() {
     let folder = URL(filePath: "/sync/chain", directoryHint: .isDirectory)

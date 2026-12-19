@@ -11,13 +11,35 @@ struct CoreRuntimeTests {
   func firstLaunch() async throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
-    let (runtime, report) = await scratch.openRuntime()
-    #expect(report.phase == .open)
+    let runtime = CoreRuntime(rulesCacheFile: scratch.rulesCache)
+    var startup = runtime.events().makeAsyncIterator()
+    let report = await runtime.open(paths: scratch.paths)
+    try #require(report.phase == .open)
     #expect(report.legacy == .nothingToImport)
     #expect(runtime.tabsSnapshot().tabs.isEmpty)
+    #expect(await startup.next() == .resync)
+    #expect(await startup.next() == .outboxWaiting(count: 0))
     var events = runtime.events().makeAsyncIterator()
     #expect(await events.next() == .resync)
     await runtime.close()
+    #expect(await events.next() == nil)
+  }
+
+  @Test("Closing cancels the pending batch and prevents late events from scheduling another")
+  func closeCancelsFlush() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let runtime = CoreRuntime(flushDelay: .seconds(60), rulesCacheFile: scratch.rulesCache)
+    let report = await runtime.open(paths: scratch.paths)
+    try #require(report.phase == .open)
+    var events = runtime.events().makeAsyncIterator()
+    #expect(await events.next() == .resync)
+    runtime.receive(.outboxWaiting(count: 1))
+    let pending = try #require(runtime.pendingFlush)
+    await runtime.close()
+    #expect(pending.isCancelled)
+    runtime.receive(.outboxWaiting(count: 2))
+    #expect(runtime.pendingFlush == nil)
     #expect(await events.next() == nil)
   }
 
@@ -139,24 +161,28 @@ struct CoreRuntimeTests {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
-    let omnibox = LiveOmnibox(runtime: runtime)
     let now = Date().unixMilliseconds
     let tabId = try #require(try runtime.apply(.open(url: "https://swift.org/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
     _ = try await runtime.commitNavigation(
       CoreNavigationCommit(
         tabId: tabId, navigationId: 1, url: "https://swift.org/", title: "Swift", faviconUrl: nil, transition: .typed, canGoBack: false,
         canGoForward: false, committedMs: now))
+    _ = try runtime.apply(.close(id: tabId), nowMs: now)
+    await runtime.close()
+    let (reopened, report) = await scratch.openRuntime()
+    try #require(report.phase == .open)
+    let omnibox = LiveOmnibox(runtime: reopened)
     #expect(omnibox.classify("swift.org") == .url("https://swift.org/") || omnibox.classify("swift.org").isURL)
     let options = OmniboxSuggestOptions(limit: 8, nowMs: now)
     let result = try await omnibox.suggest("swif", options: options)
-    #expect(result.items.contains { if case .page(_, let url, _, _, _) = $0 { url == "https://swift.org/" } else { false } })
+    #expect(result.items.contains { if case .page(_, let url, _, _, nil) = $0 { url == "https://swift.org/" } else { false } })
     #expect(omnibox.suggestWarm("swif", options: options) == result)
     let cancelled = Task {
       withUnsafeCurrentTask { $0?.cancel() }
       return try await omnibox.suggest("swift", options: OmniboxSuggestOptions(limit: 8, nowMs: 1))
     }
     await #expect(throws: ArdiaShell.CoreError.cancelled) { try await cancelled.value }
-    await runtime.close()
+    await reopened.close()
     #expect(omnibox.suggestWarm("swif", options: options) == nil)
   }
 

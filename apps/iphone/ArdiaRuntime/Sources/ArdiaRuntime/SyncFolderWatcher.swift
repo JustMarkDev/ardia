@@ -45,26 +45,37 @@ nonisolated public final class SyncFolderWatcher: NSObject, NSFilePresenter, Sen
   }
 
   func noteOwnWrite(_ url: URL) {
+    guard let root = presentedItemURL else { return }
+    let rootKey = Self.key(root)
+    var path = Self.key(url)
     let now = clock.now
     state.withLock { state in
       state.ownWrites = state.ownWrites.filter { now - $0.value < Self.ownWriteEcho }
-      state.ownWrites[Self.key(url)] = now
+      state.ownWrites[path] = now
+      while path.hasPrefix(rootKey + "/") {
+        path = (path as NSString).deletingLastPathComponent
+        state.ownWrites[path] = now
+      }
       state.lastOwnWrite = now
     }
   }
 
   static func key(_ url: URL) -> String {
     let name = url.lastPathComponent
-    let file = name.range(of: ".sb-").map { String(name[..<$0.lowerBound]) } ?? name
-    return url.deletingLastPathComponent().appending(path: file).standardizedFileURL.path
+    let suffix = name.range(of: ".sb-") ?? name.range(of: ".dat.nosync")
+    let file = suffix.map { String(name[..<$0.lowerBound]) } ?? name
+    let parent = url.deletingLastPathComponent().resolvingSymlinksInPath()
+    let target = file.isEmpty ? parent : parent.appending(path: file)
+    return target.resolvingSymlinksInPath().standardizedFileURL.path
   }
 
   private func changed(_ url: URL?) {
+    let key = url.map(Self.key)
     let now = clock.now
     let callback = state.withLock { state -> (@Sendable () -> Void)? in
       guard state.watching else { return nil }
-      if let url {
-        if let written = state.ownWrites[Self.key(url)], now - written < Self.ownWriteEcho { return nil }
+      if let key {
+        if let written = state.ownWrites[key], now - written < Self.ownWriteEcho { return nil }
       } else if let last = state.lastOwnWrite, now - last < Self.ownWriteEcho {
         return nil
       }

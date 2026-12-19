@@ -28,7 +28,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     var listeners: [UUID: AsyncStream<ArdiaShell.CoreEvent>.Continuation] = [:]
     var mobileListeners: [UUID: AsyncStream<MobileEvent>.Continuation] = [:]
     var coalescer = EventCoalescer()
-    var flushScheduled = false
+    var flushTask: Task<Void, Never>?
     var pump: Task<Void, Never>?
     var rules: (signature: String, rules: LiveContentRules)?
     var syncCycle: (@Sendable () async -> Void)?
@@ -196,7 +196,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     let subscription = client.events()
     let pump = Task(priority: .utility) { [weak self] in
       for await event in subscription {
-        guard let self else { return }
+        guard !Task.isCancelled, let self else { return }
         self.receive(event)
       }
     }
@@ -222,27 +222,27 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     let mobileListeners = state.withLock { Array($0.mobileListeners.values) }
     for listener in mobileListeners { listener.yield(event) }
     guard let shellEvent = CoreMapping.event(event) else { return }
-    let schedule = state.withLock { state -> Bool in
+    state.withLock { state in
+      guard state.phase != .closed else { return }
       state.coalescer.add(shellEvent)
-      guard !state.flushScheduled else { return false }
-      state.flushScheduled = true
-      return true
-    }
-    guard schedule else { return }
-    let delay = flushDelay
-    Task(priority: .userInitiated) { [weak self] in
-      try? await Task.sleep(for: delay)
-      self?.flush()
+      guard state.flushTask == nil else { return }
+      state.flushTask = Task(priority: .userInitiated) { [weak self, flushDelay] in
+        try? await Task.sleep(for: flushDelay)
+        guard !Task.isCancelled else { return }
+        self?.flush()
+      }
     }
   }
 
+  var pendingFlush: Task<Void, Never>? { state.withLock { $0.flushTask } }
+
   private func flush() {
-    let (events, listeners) = state.withLock { state in
-      state.flushScheduled = false
-      return (state.coalescer.drain(), Array(state.listeners.values))
-    }
-    for event in events {
-      for listener in listeners { listener.yield(event) }
+    state.withLock { state in
+      guard state.phase != .closed else { return }
+      state.flushTask = nil
+      for event in state.coalescer.drain() {
+        for listener in state.listeners.values { listener.yield(event) }
+      }
     }
   }
 
@@ -541,6 +541,9 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   public func close() async {
     let (client, pump, listeners, mobileListeners, waiters) = state.withLock { state in
       state.phase = .closed
+      state.flushTask?.cancel()
+      state.flushTask = nil
+      state.coalescer = EventCoalescer()
       defer {
         state.client = nil
         state.pump = nil
@@ -553,11 +556,11 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       }
       return (state.client, state.pump, Array(state.listeners.values), Array(state.mobileListeners.values), state.waiters)
     }
-    for waiter in waiters { waiter.resume(returning: nil) }
-    try? await client?.close()
     pump?.cancel()
+    for waiter in waiters { waiter.resume(returning: nil) }
     for listener in listeners { listener.finish() }
     for listener in mobileListeners { listener.finish() }
+    try? await client?.close()
   }
 
   public var omnibox: (any OmniboxServices)? { LiveOmnibox(runtime: self) }

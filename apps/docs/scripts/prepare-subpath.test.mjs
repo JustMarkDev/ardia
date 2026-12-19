@@ -6,6 +6,7 @@ import test from "node:test";
 import { normalizeBasePath, prefixMarkdownLinks, prepareSubpath } from "./prepare-subpath.mjs";
 
 async function writeFixture(root) {
+  await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: { next: "16.4.6" } }));
   await mkdir(join(root, "app/(site)"), { recursive: true });
   await writeFile(join(root, "app/(site)/page.tsx"), `export const metadata = { alternates: { canonical: "/" } };`);
   await mkdir(join(root, "components/layout"), { recursive: true });
@@ -67,6 +68,16 @@ test("normalizeBasePath validates and trims trailing slashes", () => {
   assert.equal(normalizeBasePath("/"), "");
   assert.throws(() => normalizeBasePath("docs"));
   assert.throws(() => normalizeBasePath("/docs?x=1"));
+});
+
+test("the generated app installs LangSmith's ws transport for Turbopack", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ardia-docs-ws-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFixture(dir);
+  await prepareSubpath(dir, "/docs");
+  const { dependencies } = JSON.parse(await readFile(join(dir, "package.json"), "utf8"));
+  assert.match(dependencies.ws, /^8\.\d+\.\d+$/);
+  assert.equal(dependencies.next, "16.4.6");
 });
 
 test("prepareSubpath rewrites next config, assets, and client fetches for /docs", async () => {

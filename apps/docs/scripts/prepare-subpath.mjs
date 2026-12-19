@@ -73,6 +73,10 @@ export async function prepareSubpath(appDir, rawBasePath = "/docs") {
   const basePath = normalizeBasePath(rawBasePath);
   const root = resolve(appDir);
 
+  await patchJsonFile(join(root, "package.json"), (pkg) => {
+    pkg.dependencies.ws ??= "8.23.4";
+  });
+
   await patchTextFile(join(root, "next.config.ts"), (source) => {
     const lines = [
       `  output: "standalone",`,
