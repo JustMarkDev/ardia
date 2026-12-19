@@ -1,5 +1,6 @@
 #include "ardia/linux/ac_linux_site_controls.h"
 
+#include "ardia/desktop/ac_desktop_ruleset_hold_policy.h"
 #include "ardia/linux/ac_linux_private_services.h"
 
 #include <algorithm>
@@ -604,10 +605,7 @@ base::DictValue BlockerSettingsValue(const BlockerSettings& settings) {
 }
 
 bool HoldsNavigationTo(std::string_view scheme) {
-  for (const std::string_view exempt : {"chrome-extension", "chrome", "chrome-untrusted", "devtools", "about"}) {
-    if (scheme == exempt) return false;
-  }
-  return true;
+  return ardia::desktop_ruleset_hold::HoldsScheme(scheme);
 }
 
 bool ShouldHoldNavigations(bool leader) {

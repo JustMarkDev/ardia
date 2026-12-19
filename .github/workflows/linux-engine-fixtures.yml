@@ -56,6 +56,7 @@ on:
       - "engine/chromium/**"
       - "engine/patches/**"
       - "engine/engine-key.*"
+      - "engine/desktop-unsupported-ops.json"
       - "scripts/engine/linux-fixtures.sh"
       - "scripts/ci/tsx-test-loader.mjs"
       - "scripts/ci/linux-fixture-scope.mjs"

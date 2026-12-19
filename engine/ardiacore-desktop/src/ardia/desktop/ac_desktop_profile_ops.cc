@@ -11,6 +11,7 @@
 
 #include "ardia/desktop/ac_desktop_paths.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_ruleset_hold.h"
 #include "base/base64.h"
 #include "base/base_paths.h"
 #include "base/files/file_util.h"
@@ -1215,6 +1216,33 @@ void DispatchDesktopProfileOp(const base::DictValue& args,
       return;
     }
     content::SpareRenderProcessHostManager::Get().WarmupSpare(target);
+    std::move(done).Run(OkDict());
+    return;
+  }
+  if (op == "holdNavigationsUntilRulesetsOf" ||
+      op == "releaseNavigationHold" || op == "releaseNavigationHoldReady") {
+    const std::optional<ParsedDesktopProfile> parsed =
+        ParseDesktopProfile(profile, options.profile_directory);
+    const std::string extension_id = StringArg(args, "extensionId");
+    if (!parsed || (op == "holdNavigationsUntilRulesetsOf" &&
+                    !crx_file::id_util::IdIsValid(extension_id))) {
+      std::move(done).Run(ErrorDict("bad arguments"));
+      return;
+    }
+    ProfileManager* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    Profile* target = LoadedDesktopProfile(profile, *parsed, manager);
+    if (op == "holdNavigationsUntilRulesetsOf") {
+      if (!target || target->ShutdownStarted()) {
+        std::move(done).Run(ErrorDict("profile not loaded"));
+        return;
+      }
+      HoldDesktopNavigationsForRulesets(target, extension_id);
+    } else if (op == "releaseNavigationHold") {
+      ReleaseDesktopNavigationHold(target, StringArg(args, "reason"));
+    } else {
+      ReleaseDesktopNavigationHoldReady(target);
+    }
     std::move(done).Run(OkDict());
     return;
   }

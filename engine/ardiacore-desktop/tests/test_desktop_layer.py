@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 import re
@@ -1458,6 +1459,120 @@ class TabRevealTests(unittest.TestCase):
             self.build_and_run(scratch, 'tab_reveal_test_sanitized', sanitize)
 
 
+HOLD_OPS = ('holdNavigationsUntilRulesetsOf', 'releaseNavigationHold', 'releaseNavigationHoldReady')
+
+
+class RulesetHoldTests(unittest.TestCase):
+    def build_and_run(self, scratch, name, extra):
+        compiler = os.environ.get('CXX', 'c++')
+        flags = ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wconversion']
+        if compiler_is_clang(compiler):
+            flags += ['-Wshorten-64-to-32', '-Wunsafe-buffer-usage']
+        binary = pathlib.Path(scratch, name)
+        built = subprocess.run([compiler, *flags, *extra, '-I', str(SOURCE), str(ROOT / 'tests/ruleset_hold_policy_test.cc'),
+                                '-o', str(binary)], capture_output=True, text=True, timeout=300)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertRegex(ran.stdout, r'^8 tests, \d+ checks, 0 failures$')
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_the_hold_state_machine_walks_every_reachable_sequence(self):
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-ruleset-hold-') as scratch:
+            self.build_and_run(scratch, 'ruleset_hold_policy_test', ['-O1'])
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_the_hold_state_machine_passes_under_sanitizers(self):
+        compiler = os.environ.get('CXX', 'c++')
+        sanitize = ['-O1', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-ruleset-hold-san-') as scratch:
+            probe = pathlib.Path(scratch, 'probe.cc')
+            probe.write_text('int main() { return 0; }\n')
+            linked = subprocess.run([compiler, *sanitize, str(probe), '-o', str(pathlib.Path(scratch, 'probe'))],
+                                    capture_output=True, text=True, timeout=120)
+            if linked.returncode != 0:
+                self.skipTest('the compiler has no address and undefined sanitizers')
+            self.build_and_run(scratch, 'ruleset_hold_policy_test_sanitized', sanitize)
+
+    def test_the_deadline_and_unheld_schemes_match_the_mac_hold(self):
+        mac = (REPO / 'engine/ardiacore/src/ardia/core/ac_navigation_hold.mm').read_text()
+        seconds = int(re.search(r'constexpr base::TimeDelta kDeadline = base::Seconds\((\d+)\);', mac).group(1))
+        policy = (DESKTOP / 'ac_desktop_ruleset_hold_policy.h').read_text()
+        self.assertIn(f'inline constexpr int64_t kDeadlineMs = {seconds * 1000};', policy)
+        held = mac[mac.index('bool IsHeld(const GURL& url) {'):]
+        held = held[:held.index('\n}\n')]
+        mac_schemes = {'kExtensionScheme': 'chrome-extension', 'kChromeUIScheme': 'chrome',
+                       'kChromeUIUntrustedScheme': 'chrome-untrusted', 'kChromeDevToolsScheme': 'devtools',
+                       'kAboutScheme': 'about'}
+        named = re.findall(r'SchemeIs\((?:[a-z]+::)?(k[A-Za-z]+)\)', held)
+        self.assertEqual(sorted(named), sorted(mac_schemes))
+        listed = re.search(r'kUnheldSchemes = \{([^}]*)\}', policy).group(1)
+        self.assertEqual(sorted(re.findall(r'"([a-z-]+)"', listed)), sorted(mac_schemes.values()))
+        linux = (LINUX / 'ac_linux_site_controls.cc').read_text()
+        self.assertIn('return ardia::desktop_ruleset_hold::HoldsScheme(scheme);', linux)
+
+    def test_both_hosts_install_the_hold_once_through_the_shared_throttle_hook(self):
+        assigning = []
+        for tree in (REPO / 'engine/ardiacore-linux/src', SOURCE, REPO / 'scripts/windows/engine/src'):
+            for path in sorted(tree.rglob('*.cc')):
+                if re.search(r'\bg_ardia_linux_navigation_throttles\s*=', path.read_text()):
+                    assigning.append(path.name)
+        self.assertEqual(assigning, ['ac_desktop_ruleset_hold.cc'])
+        linux_hold = (LINUX / 'ac_linux_navigation_hold.cc').read_text()
+        self.assertIn('ardia::desktop::AddDesktopNavigationThrottleSource(&MaybeAddHoldThrottle);', linux_hold)
+        app_host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        start = app_host[app_host.index('bool StartLibrary('):]
+        start = start[:start.index('const int32_t status = CallIntoApp(start_fn')]
+        self.assertIn('ardia::desktop::InstallDesktopNavigationHold();', start)
+        win_host = (WIN / 'host.cc').read_text()
+        win_start = win_host[win_host.index('void Host::Start() {'):win_host.index('void Host::Stop() {')]
+        self.assertIn('ardia::desktop::InstallDesktopNavigationHold();', win_start)
+        glue = (DESKTOP / 'ac_desktop_ruleset_hold.cc').read_text()
+        self.assertIn('g_ardia_linux_navigation_throttles = &AddDesktopNavigationThrottles;', glue)
+        self.assertIn('Sources().RunAll(registry);', glue)
+        self.assertIn('if (!source || std::find(sources_.begin(), sources_.end(), source) !=',
+                      (DESKTOP / 'ac_desktop_ruleset_hold_policy.h').read_text())
+
+    def test_holds_end_on_their_deadline_and_with_their_profile(self):
+        glue = (DESKTOP / 'ac_desktop_ruleset_hold.cc').read_text()
+        guard = glue[glue.index('class HoldGuard : public ProfileObserver {'):]
+        guard = guard[:guard.index('\n};\n')]
+        self.assertIn('observation_.Observe(profile);', guard)
+        self.assertIn('Arm(policy::kDeadlineMs);', guard)
+        self.assertIn('deadline_.Start(FROM_HERE, base::Milliseconds(delay_ms),', guard)
+        passed = glue[glue.index('void HoldGuard::DeadlinePassed() {'):]
+        passed = passed[:passed.index('\n}\n')]
+        self.assertIn('Holds().RemainingMs(profile_, NowMs())', passed)
+        self.assertRegex(passed, r'if \(left && \*left > 0\) \{\s*Arm\(\*left\);\s*return;')
+        self.assertTrue(passed.rstrip().endswith('EndOverdueHolds();'))
+        begin = glue[glue.index('bool HoldDesktopNavigationsForRulesets('):]
+        self.assertRegex(begin, r'const int64_t began_ms = NowMs\(\);\s*return Holds\(\)\.Begin\(original, extension_id, began_ms,')
+        gone = guard[guard.index('void OnProfileWillBeDestroyed('):]
+        self.assertLess(gone.index('observation_.Reset();'), gone.index('EndHold(profile_, policy::Ending::kProfileGone'))
+        self.assertIn('deadline_.Stop();', gone)
+        self.assertRegex(glue, r'std::make_unique<HoldGuard>\(original\)\);')
+        self.assertIn('BindOnce(&HoldThrottle::ResumeHeld,', glue)
+        self.assertIn('base::WeakPtr<HoldThrottle>', glue)
+        self.assertNotIn('base::Unretained', glue)
+
+    def test_the_shared_profile_ops_answer_every_hold_op(self):
+        ops = (DESKTOP / 'ac_desktop_profile_ops.cc').read_text()
+        dispatch = ops[ops.index('void DispatchDesktopProfileOp('):]
+        handled = dispatch[dispatch.index('if (op == "holdNavigationsUntilRulesetsOf" ||'):]
+        handled = handled[:handled.index('  if (op == "fetchIcon") {')]
+        for op in HOLD_OPS:
+            self.assertIn(f'op == "{op}"', handled)
+        for call in ('HoldDesktopNavigationsForRulesets(target, extension_id);',
+                     'ReleaseDesktopNavigationHold(target, StringArg(args, "reason"));',
+                     'ReleaseDesktopNavigationHoldReady(target);'):
+            self.assertIn(call, handled)
+        unsupported = json.loads((REPO / 'engine/desktop-unsupported-ops.json').read_text())
+        for platform in ('linux', 'windows'):
+            for op in HOLD_OPS:
+                with self.subTest(platform=platform, op=op):
+                    self.assertNotIn(f'profile.{op}', unsupported[platform])
+
+
 class DesktopProfileOpsTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_profile_info_set_flag_warm_spare_load_and_fetch_icon_policy(self):
@@ -1692,6 +1807,12 @@ namespace blink {
 bool IsSupportedImageMimeType(std::string_view mime) { return mime == "image/avif"; }
 }
 
+namespace crx_file::id_util {
+bool IdIsValid(std::string_view id) {
+  return id.size() == 32 && std::all_of(id.begin(), id.end(), [](char c) { return c >= 'a' && c <= 'p'; });
+}
+}
+
 namespace net {
 bool SniffMimeTypeFromLocalData(std::string_view body, std::string* out) {
   if (body.starts_with("\x89PNG")) {
@@ -1792,6 +1913,18 @@ void StartDesktopIconFetch(GURL target,
   d.Set("bytes", true);
   d.Set("data", "AQID");
   std::move(done).Run(std::move(d));
+}
+
+std::vector<std::tuple<std::string, Profile*, std::string>> g_navigation_hold_calls;
+bool HoldDesktopNavigationsForRulesets(Profile* profile, const std::string& extension_id) {
+  g_navigation_hold_calls.emplace_back("hold", profile, extension_id);
+  return true;
+}
+void ReleaseDesktopNavigationHold(Profile* profile, const std::string& reason) {
+  g_navigation_hold_calls.emplace_back("release", profile, reason);
+}
+void ReleaseDesktopNavigationHoldReady(Profile* profile) {
+  g_navigation_hold_calls.emplace_back("ready", profile, "");
 }
 
 constexpr uint64_t kMaxIconBytesArg = 1ULL << 40;
@@ -1942,6 +2075,63 @@ int main() {
     regular.shutdown_started = true;
     assert(*run(warm).FindString("error") == "profile not loaded");
     regular.shutdown_started = false;
+  }
+
+  {
+    const std::string blocker = "cjpalhdlnbpafiamejdnhcphjbkeiagm";
+    base::DictValue hold;
+    hold.Set("op", "holdNavigationsUntilRulesetsOf");
+    hold.Set("profile", "");
+    hold.Set("extensionId", blocker);
+    assert(run(hold).FindBool("ok") == true);
+    assert(g_navigation_hold_calls.size() == 1);
+    assert(g_navigation_hold_calls.back() == std::make_tuple(std::string("hold"), &regular, blocker));
+
+    base::DictValue bad_id;
+    bad_id.Set("op", "holdNavigationsUntilRulesetsOf");
+    bad_id.Set("profile", "");
+    bad_id.Set("extensionId", "not an extension");
+    assert(*run(bad_id).FindString("error") == "bad arguments");
+    base::DictValue no_id;
+    no_id.Set("op", "holdNavigationsUntilRulesetsOf");
+    no_id.Set("profile", "");
+    assert(*run(no_id).FindString("error") == "bad arguments");
+    base::DictValue escaping;
+    escaping.Set("op", "holdNavigationsUntilRulesetsOf");
+    escaping.Set("profile", "../x");
+    escaping.Set("extensionId", blocker);
+    assert(*run(escaping).FindString("error") == "bad arguments");
+    base::DictValue unloaded_hold;
+    unloaded_hold.Set("op", "holdNavigationsUntilRulesetsOf");
+    unloaded_hold.Set("profile", "Work");
+    unloaded_hold.Set("extensionId", blocker);
+    assert(*run(unloaded_hold).FindString("error") == "profile not loaded");
+    regular.shutdown_started = true;
+    assert(*run(hold).FindString("error") == "profile not loaded");
+    regular.shutdown_started = false;
+    assert(g_navigation_hold_calls.size() == 1);
+
+    base::DictValue give_up;
+    give_up.Set("op", "releaseNavigationHold");
+    give_up.Set("profile", "");
+    give_up.Set("reason", "the default profile's settings didn't apply");
+    assert(run(give_up).FindBool("ok") == true);
+    assert(g_navigation_hold_calls.back() ==
+           std::make_tuple(std::string("release"), &regular,
+                           std::string("the default profile's settings didn't apply")));
+
+    base::DictValue ready;
+    ready.Set("op", "releaseNavigationHoldReady");
+    ready.Set("profile", "");
+    assert(run(ready).FindBool("ok") == true);
+    assert(g_navigation_hold_calls.back() == std::make_tuple(std::string("ready"), &regular, std::string()));
+
+    base::DictValue ready_gone;
+    ready_gone.Set("op", "releaseNavigationHoldReady");
+    ready_gone.Set("profile", "Work");
+    assert(run(ready_gone).FindBool("ok") == true);
+    assert(std::get<1>(g_navigation_hold_calls.back()) == nullptr);
+    assert(g_navigation_hold_calls.size() == 4);
   }
 
   {

@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "ardia/desktop/ac_desktop_ruleset_hold.h"
 #include "ardia/linux/ac_linux_site_controls.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -22,8 +23,6 @@
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/web_contents.h"
 #include "url/gurl.h"
-
-extern void (*g_ardia_linux_navigation_throttles)(content::NavigationThrottleRegistry& registry);
 
 namespace ardia {
 namespace {
@@ -117,7 +116,7 @@ void MaybeAddHoldThrottle(content::NavigationThrottleRegistry& registry) {
 }
 
 void InstallLinuxNavigationHold() {
-  g_ardia_linux_navigation_throttles = &MaybeAddHoldThrottle;
+  ardia::desktop::AddDesktopNavigationThrottleSource(&MaybeAddHoldThrottle);
 }
 
 void HoldLinuxNavigations(Profile* profile) {
