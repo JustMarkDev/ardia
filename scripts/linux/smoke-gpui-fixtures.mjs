@@ -272,7 +272,7 @@ function wtypeKeycodes(args) {
   return pressed;
 }
 
-function fakeWtype(dir, { times = 1, dropTail = 0, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false, screenLagMs = 0 } = {}) {
+function fakeWtype(dir, { times = 1, dropTail = 0, coalesce = 1, echoAt = -1, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false, screenLagMs = 0 } = {}) {
   return script(join(dir, "wtype"), `import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const wtypeKeycodes = ${wtypeKeycodes.toString()};
@@ -345,10 +345,15 @@ writeFileSync(claimsFile, JSON.stringify(claimed));
 const first = reached.filter((key) => !modifierKeys.has(key.name)).map((key) => key.name).join("");
 const text = first + requested.repeat(${times} - 1);
 const origin = readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8");
-for (let index = 0; index < text.length - ${dropTail}; index += 1) {
+const typedEnd = text.length - ${dropTail};
+let inputSeq = 100;
+const reportInput = (value) => fetch(origin + "/event?type=input&value=" + encodeURIComponent(value) + "&seq=" + inputSeq++);
+for (let index = 0; index < typedEnd; index += 1) {
   if (index === first.length) await released;
   if (index < first.length && process.stdin.readableEnded) throw new Error("keyboard released before input acknowledgement");
-  await fetch(origin + "/event?type=input&value=" + encodeURIComponent(text.slice(0, index + 1)) + "&seq=" + (100 + index));
+  if ((index + 1) % ${coalesce} !== 0 && index + 1 !== typedEnd) continue;
+  await reportInput(text.slice(0, index + 1));
+  if (index === ${echoAt}) await reportInput(text.slice(0, index + 1));
 }
 writeFileSync(${JSON.stringify(join(dir, "wtype-typed"))}, text.slice(0, Math.max(0, text.length - ${dropTail})));
 await released;

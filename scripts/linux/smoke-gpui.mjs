@@ -1098,6 +1098,17 @@ async function waitUntil(test, timeoutMs, what, exited, now = Date.now) {
 
 export const NEW_TAB_KEYS = ["-M", "ctrl", "-k", "t", "-m", "ctrl"];
 
+export function typingProblem(values, text) {
+  let before = "";
+  for (const [index, value] of values.entries()) {
+    const at = `input event ${index + 1} of ${values.length}`;
+    if (!text.startsWith(value)) return `wtype typed '${text}', but ${at} held '${value}'`;
+    if (value.length <= before.length) return `wtype typed '${text}', but ${at} held '${value}' after '${before}', with no new character`;
+    before = value;
+  }
+  return before === text ? null : `wtype typed '${text}', but the last input event held '${before}'`;
+}
+
 export const PAGE_TYPING_KEYS = ["-k", "Shift_L", "-s", "200", "-d", "30", TYPED_TEXT, "-"];
 
 const SWAY_VIEW_TYPES = new Set(["con", "floating_con"]);
@@ -1271,7 +1282,8 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     await waitTick(500);
     const inputs = server.events("input");
     if (typed() !== TYPED_TEXT) throw new Error(`keyboard: wtype typed '${TYPED_TEXT}' once, but the field holds '${typed()}'`);
-    if (inputs.length !== TYPED_TEXT.length) throw new Error(`keyboard: wtype typed ${TYPED_TEXT.length} characters, but the page saw ${inputs.length} input events`);
+    const typing = typingProblem(inputs.map((event) => event.value ?? ""), TYPED_TEXT);
+    if (typing) throw new Error(`keyboard: ${typing}`);
     results.push(`PASS  keyboard: wtype typed '${TYPED_TEXT}' through a virtual keyboard and the focused field holds it exactly once (${inputs.length} input events)`);
     await waitTick(500);
     const settledClicks = server.events("click").length;

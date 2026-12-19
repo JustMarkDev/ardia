@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
-import { NEW_TAB_KEYS, PAGE_TYPING_KEYS, TYPED_TEXT, focusedSwayView, parseArgs, runSmoke, tryConnectUnix, verifyWaylandChromeInput } from "./smoke-gpui.mjs";
+import { NEW_TAB_KEYS, PAGE_TYPING_KEYS, TYPED_TEXT, focusedSwayView, parseArgs, runSmoke, tryConnectUnix, typingProblem, verifyWaylandChromeInput } from "./smoke-gpui.mjs";
 import { test } from "node:test";
 import { WTYPE_MODIFIER_KEYS, wtypeKeycodes, makeTempDir, alive, fakeSway, fakeSwaymsg, fakeWtype, swayTree, waylandApp, waylandOptions, failingWaylandSmoke, deafChromeOptions, typingDoneClock } from "./smoke-gpui-fixtures.mjs";
 
@@ -245,4 +245,29 @@ test("only the final list_tabs request's own deadline counts as a Ctrl+T input g
     const error = Object.assign(new Error("control method list_tabs failed"), { code });
     await assert.rejects(check(true, error), (caught) => caught === error);
   }
+});
+
+test("keystrokes a slow software-rendered page folds into fewer input events still pass, since the field holds the text exactly once", async (t) => {
+  const dir = makeTempDir(t);
+  const out = join(dir, "out");
+  const procRoot = join(dir, "proc");
+  writeFileSync(join(waylandApp(dir, procRoot), "libwayland-client.so.0"), "so");
+  const res = await runSmoke(waylandOptions(dir, out, procRoot, { wtype: fakeWtype(dir, { coalesce: 3 }) }));
+  assert.equal(res.ok, true, res.results.join("\n"));
+  assert.ok(res.results.includes(`PASS  keyboard: wtype typed '${TYPED_TEXT}' through a virtual keyboard and the focused field holds it exactly once (5 input events)`), res.results.join("\n"));
+});
+
+test("one keystroke that fires two input events fails the Wayland smoke", async (t) => {
+  await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { echoAt: 4 }) }), new RegExp(`keyboard: wtype typed '${TYPED_TEXT}', but input event 6 of 15 held 'ardia' after 'ardia', with no new character`));
+});
+
+test("typingProblem accepts any strictly growing run of prefixes that ends on the typed text and names the first event that breaks it", () => {
+  assert.equal(typingProblem(["a", "ab", "abc"], "abc"), null);
+  assert.equal(typingProblem(["ab", "abc"], "abc"), null);
+  assert.equal(typingProblem(["abc"], "abc"), null);
+  assert.equal(typingProblem([], "abc"), "wtype typed 'abc', but the last input event held ''");
+  assert.equal(typingProblem(["a", "ab"], "abc"), "wtype typed 'abc', but the last input event held 'ab'");
+  assert.equal(typingProblem(["a", "a", "abc"], "abc"), "wtype typed 'abc', but input event 2 of 3 held 'a' after 'a', with no new character");
+  assert.equal(typingProblem(["ab", "a", "abc"], "abc"), "wtype typed 'abc', but input event 2 of 3 held 'a' after 'ab', with no new character");
+  assert.equal(typingProblem(["a", "aa", "abc"], "abc"), "wtype typed 'abc', but input event 2 of 3 held 'aa'");
 });

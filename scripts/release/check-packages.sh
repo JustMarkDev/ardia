@@ -8,6 +8,7 @@ case "$mode" in all | --zip-only) ;; *) echo "error: unknown mode $mode ($usage)
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
 . "$root/scripts/lib/releases.sh"
 . "$root/scripts/lib/launchservices.sh"
+. "$root/scripts/lib/hdiutil.sh"
 stem="$(mac_asset_stem "$version")"
 zip="$dist/$stem.zip"
 dmg="$dist/$stem.dmg"
@@ -32,7 +33,8 @@ if [ "$mode" = --zip-only ]; then
   exit "$status"
 fi
 mnt="$(mktemp -d)"
-hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null 2>&1 || fail "can't mount $dmg"
+release_mnt() { hdiutil detach "$mnt" -force >/dev/null 2>&1 || true; }
+hdiutil_retry release_mnt attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null || fail "can't mount $dmg"
 if [ "${REQUIRE_STAPLE:-0}" = 1 ]; then
   xcrun stapler validate "$dmg" || fail "$dmg lacks its ticket"
 fi
