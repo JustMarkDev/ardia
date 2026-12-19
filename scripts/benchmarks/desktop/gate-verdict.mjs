@@ -230,10 +230,19 @@ export function gateVerdict(rounds, { notApplicable = [], rows: judged = GATE_RO
   return { rounds: rounds.length, rows, reported: reported ? reportedRows(rounds) : [], problems, fails: rows.filter((r) => r.fail).map((r) => r.label) };
 }
 
-const fmt = (x) => (Math.abs(x) >= 10 ? x.toFixed(0) : x.toFixed(2));
-const signed = (x) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${fmt(Math.abs(x))}`;
+const SIGNIFICANT_DIGITS = 3;
+const MAX_DECIMALS = 6;
 
-function verdictTable(v, names, bound = `${names[0]} round spread`) {
+export const fmt = (x) => {
+  const size = Math.abs(x);
+  if (size >= 10) return x.toFixed(0);
+  if (size >= 0.1 || size === 0 || !Number.isFinite(size)) return x.toFixed(2);
+  const decimals = Math.min(MAX_DECIMALS, SIGNIFICANT_DIGITS - 1 - Math.floor(Math.log10(size)));
+  return x.toFixed(decimals);
+};
+export const signed = (x) => `${x > 0 ? "+" : x < 0 ? "−" : ""}${fmt(Math.abs(x))}`;
+
+export function verdictTable(v, names, bound = `${names[0]} round spread`) {
   const lines = [`| row | ${names[0]} pooled min / med / max (n) | ${names[1]} pooled min / med / max (n) | Δ med | per-round Δ med | ${bound} | verdict |`, "|---|---|---|---|---|---|---|"];
   for (const r of v.rows) {
     if (r.missing || r.notApplicable) {
