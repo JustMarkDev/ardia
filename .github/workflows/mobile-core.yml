@@ -566,6 +566,7 @@ jobs:
         run: |
           apps/android/scripts/release-plan.test.sh
           python3 -I apps/android/scripts/check-release-apk.test.py
+          python3 -I scripts/phonon/phonon-notices.test.py
       - name: Build the app and test the bindings
         working-directory: apps/android
         env:
@@ -580,7 +581,7 @@ jobs:
           ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true "$daemon_flag" --build-cache --parallel --max-workers="$(nproc)" "-Dorg.gradle.jvmargs=$GRADLE_DAEMON_JVMARGS" -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
       - name: Trim volatile Gradle files before cache save
         if: ${{ success() && !startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        run: rm -rf ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
+        run: rm -rf ~/.gradle/caches/build-cache-* ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
       - if: ${{ success() && !startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

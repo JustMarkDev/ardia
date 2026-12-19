@@ -18,7 +18,7 @@ import sys
 
 REPO = "ardia-browser/ardia"
 REPO_CACHE_LIMIT_GB = 30.0
-CACHE_PRUNE_TARGET_GB = 6.5
+CACHE_PRUNE_TARGET_GB = 7.5
 PAID_WORKFLOWS = (
     "gpui.yml",
     "linux.yml",
@@ -280,7 +280,7 @@ def run_caches():
     gb = usage.get("active_caches_size_in_bytes", 0) / 1e9
     print(
         f"GitHub Actions cache: {gb:.2f} GB / {REPO_CACHE_LIMIT_GB:.1f} GB repo limit "
-        f"(prune target {CACHE_PRUNE_TARGET_GB:.1f} GB, {usage.get('active_caches_count', 0)} entries)"
+        f"(prune ceiling {CACHE_PRUNE_TARGET_GB:.1f} GB, {usage.get('active_caches_count', 0)} entries)"
     )
     for item in entries[:20]:
         mb = item["size_in_bytes"] / 1e6
@@ -420,7 +420,7 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
         print(f"  Cancelled-run waste:   ${total_canc:,.2f}/mo ({100 * total_canc / max(total_mo, 0.01):.1f}%)")
     print(
         f"  GitHub repo cache:     {cache_gb:.2f} GB / {REPO_CACHE_LIMIT_GB:.1f} GB "
-        f"(prune target {CACHE_PRUNE_TARGET_GB:.1f} GB, {usage.get('active_caches_count', 0)} entries)"
+        f"(prune ceiling {CACHE_PRUNE_TARGET_GB:.1f} GB, {usage.get('active_caches_count', 0)} entries)"
     )
     print("\n=== BY WORKFLOW ===")
     for wf, v in sorted(wf_monthly.items(), key=lambda x: -(x[1]["monthly_usd"] or 0.0)):

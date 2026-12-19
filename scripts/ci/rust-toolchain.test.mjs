@@ -253,21 +253,21 @@ test("the toolchain cache key names the runner, the pinned channel and the targe
   assert.deepEqual(keyOutputs({ COMPONENTS: "clippy  rustfmt" }), {
     enabled: "true",
     path: "~/.rustup/toolchains/1.100.0-*",
-    key: "rust-toolchain-v1-macOS-ARM64-1.100.0-host",
+    key: "rust-toolchain-v2-macOS-ARM64-host-1.100.0",
   });
   assert.deepEqual(keyOutputs({ COMPONENTS: "clippy" }), keyOutputs({}), "rust-toolchain.toml already installs every job's components, so one cache serves them all");
   const cross = keyOutputs({ TOOLCHAIN: "1.99.0", TARGET: "aarch64-pc-windows-msvc", RUSTUP_HOME: "/opt/rustup" }, null);
   assert.equal(cross.path, "/opt/rustup/toolchains/1.99.0-*");
-  assert.equal(cross.key, "rust-toolchain-v1-macOS-ARM64-1.99.0-aarch64-pc-windows-msvc");
+  assert.equal(cross.key, "rust-toolchain-v2-macOS-ARM64-aarch64-pc-windows-msvc-1.99.0");
   assert.match(step(/- id: rustup-cache\n/).text, /key: \$\{\{ steps\.rustup-key\.outputs\.key \}\}-\$\{\{ hashFiles\('rust-toolchain\.toml'\) \}\}/, "a rust-toolchain.toml change starts a new cache");
   const fakeBin = mkdtempSync(join(tmpdir(), "rust-toolchain-cygpath-"));
   try {
     writeExecutable(join(fakeBin, "cygpath"), '#!/bin/bash\n[ "$1" = -m ] && printf "%s\\n" "$2" | tr "\\\\" /\n');
     const windows = keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "X64", RUSTUP_HOME: "C:\\Users\\runneradmin\\.rustup", TARGET: "x86_64-pc-windows-msvc", PATH: `${fakeBin}:/usr/bin:/bin` });
     assert.equal(windows.path, "C:/Users/runneradmin/.rustup/toolchains/1.100.0-*", "actions/cache gets a Windows path, not an MSYS one");
-    assert.equal(windows.key, "rust-toolchain-v1-Windows-X64-1.100.0-host", "the native target uses the Windows host cache");
-    assert.equal(keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "ARM64", TARGET: "aarch64-pc-windows-msvc" }).key, "rust-toolchain-v1-Windows-ARM64-1.100.0-host");
-    assert.equal(keyOutputs({ RUNNER_OS: "Linux", RUNNER_ARCH: "X64", TARGET: "x86_64-unknown-linux-musl" }).key, "rust-toolchain-v1-Linux-X64-1.100.0-x86_64-unknown-linux-musl", "a cross target keeps its own cache");
+    assert.equal(windows.key, "rust-toolchain-v2-Windows-X64-host-1.100.0", "the native target uses the Windows host cache");
+    assert.equal(keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "ARM64", TARGET: "aarch64-pc-windows-msvc" }).key, "rust-toolchain-v2-Windows-ARM64-host-1.100.0");
+    assert.equal(keyOutputs({ RUNNER_OS: "Linux", RUNNER_ARCH: "X64", TARGET: "x86_64-unknown-linux-musl" }).key, "rust-toolchain-v2-Linux-X64-x86_64-unknown-linux-musl-1.100.0", "a cross target keeps its own cache");
   } finally {
     rmSync(fakeBin, { recursive: true, force: true });
   }
@@ -300,6 +300,22 @@ test("GPUI Windows starts retried rustup alongside Cargo without a serial toolch
   const warm = run({ env, installed: true, components: ["rustfmt", "clippy"] });
   assert.equal(warm.status, "0", warm.log);
   assert.equal(warm.installs, 0);
+});
+
+test("rust-env restores the pinned nextest binary and only saves main push misses", () => {
+  const { steps } = YAML.parse(ACTION).runs;
+  const index = steps.findIndex((step) => step.id === "nextest-cache");
+  const [restore, install, save] = steps.slice(index, index + 3);
+  assert.match(restore.uses, /^actions\/cache\/restore@/);
+  assert.equal(restore.if, "inputs.nextest == 'true'");
+  assert.match(install.uses, /^taiki-e\/install-action@/);
+  assert.match(install.with.tool, /^cargo-nextest@\d+\.\d+\.\d+$/);
+  assert.equal(restore.with.key, "nextest-v1-${{ runner.os }}-${{ runner.arch }}-" + install.with.tool.split("@")[1]);
+  assert.equal(install.if, "inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true'");
+  assert.match(save.uses, /^actions\/cache\/save@/);
+  assert.equal(save.if, install.if + " && github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(save.with.path, restore.with.path);
+  assert.equal(save.with.key, "${{ steps.nextest-cache.outputs.cache-primary-key }}");
 });
 
 test("the toolchain cache restores before rustup starts, and only a push to main saves it", () => {

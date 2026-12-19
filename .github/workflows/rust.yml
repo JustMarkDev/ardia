@@ -220,7 +220,7 @@ jobs:
           key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-rustfmt-clippy-llvm-tools-x86_64-unknown-linux-musl-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
           restore-keys: |
             core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
-            rust-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustup-key.outputs.channel }}-host-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+            rust-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-host-${{ steps.rustup-key.outputs.channel }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - id: apt
         working-directory: .
         run: |
@@ -643,7 +643,7 @@ jobs:
         with:
           path: ${{ steps.rustup-key.outputs.path }}
           key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
-          restore-keys: rust-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustup-key.outputs.channel }}-host-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+          restore-keys: rust-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-host-${{ steps.rustup-key.outputs.channel }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -768,7 +768,7 @@ jobs:
         with:
           path: ${{ steps.rustup-key.outputs.path }}
           key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
-          restore-keys: rust-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustup-key.outputs.channel }}-host-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+          restore-keys: rust-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-host-${{ steps.rustup-key.outputs.channel }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

@@ -65,16 +65,16 @@ holds the rest.
   deploys from.
 - `gpui.yml` checks the GPUI workspace on Ubuntu and macOS, with native attached tests on macOS, Linux and
   Windows. The PR and release rules are in [GPUI CI](#gpui-ci).
-- The heavy workflows (`mobile-core.yml`, `android.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
+- The heavy workflows (`mobile-core.yml`, `linux.yml`, `rust.yml`, `gpui.yml`, `engine-series.yml`) run their vouch
   `gate` job only for pull requests from forks. Pushes, manual runs and branches of this repository skip it and start
   the build at once. A newer push or pull request run cancels the one before it (`engine-series.yml` cancels only
   superseded pull request runs: each push runs on its own); manual and release runs each have their own
   group and are never cancelled.
 - Jobs on Blacksmith keep their `actions/cache` entries in Blacksmith's cache (25 GB per repo, least recently used
   entries over 7 days old evicted; `blacksmith cache list` or the Blacksmith dashboard shows them). GitHub's cache
-  REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners and Blacksmith's macOS runners save. Caches that
-  would fill a limit are saved on pushes to `main` only, and `caches.yml`'s sweep covers Gradle (`gradle-phone-`,
-  which `--main-only` also deletes from every other branch), Xcode compilation caches (`xcode-cas-`), Pods (`phone-pods-`).
+  REST API doesn't see those, so `caches.yml` prunes only what GitHub's runners and Blacksmith's macOS runners save.
+  The sweep prefers main's mobile Gradle, Android and prebuilt caches under pressure. Each Rust runner and target
+  keeps its newest toolchain. When prefixes overlap, the longest one wins so iOS device and simulator caches coexist.
 
 ## iPhone password filling
 

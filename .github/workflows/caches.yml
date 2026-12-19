@@ -28,11 +28,12 @@ jobs:
       actions: write
       pull-requests: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-          sparse-checkout: scripts/ci
+      - name: Fetch the pruner from the default branch
+        env:
+          REVISION: ${{ github.event_name == 'workflow_dispatch' && format('refs/heads/{0}', github.event.repository.default_branch) || github.sha }}
+        run: |
+          curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 60 \
+            "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$REVISION/scripts/ci/prune-caches.mjs" -o prune-caches.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -41,26 +42,17 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
         shell: bash
         run: >-
-          node scripts/ci/prune-caches.mjs ${DRY_RUN:+"$DRY_RUN"}
-          --max-total-gb 6.5
-          --drop-prefix ardia-test-tsx-1-of-8-
-          --drop-prefix ardia-test-tsx-2-of-8-
-          --drop-prefix ardia-test-tsx-3-of-8-
-          --drop-prefix ardia-test-tsx-4-of-8-
-          --drop-prefix ardia-test-tsx-5-of-8-
-          --drop-prefix ardia-test-tsx-6-of-8-
-          --drop-prefix ardia-test-tsx-7-of-8-
-          --drop-prefix ardia-test-tsx-8-of-8-
-          --drop-prefix ardia-test-tsx-1-of-3-
-          --drop-prefix ardia-test-tsx-2-of-3-
-          --drop-prefix ardia-test-tsx-3-of-3-
-          --newest-only xcode-cas-release-
-          --newest-only xcode-cas-ios-
-          --newest-only xcode-cas-phone-release-
+          node prune-caches.mjs ${DRY_RUN:+"$DRY_RUN"}
+          --max-total-gb 7.5
+          --reserve-largest
+          --drop-prefix ardia-test-tsx-
+          --drop-prefix xcode-cas-release-
+          --drop-prefix xcode-cas-ios-
+          --drop-prefix xcode-cas-phone-release-
           --newest-only xcode-cas-iphone-native-release-
-          --newest-only xcode-cas-mac-
+          --drop-prefix xcode-cas-mac-
           --newest-only xcode-cas-mobile-core-
-          --newest-only react-native-artifacts-v1-
+          --drop-prefix react-native-artifacts-v1-
           --newest-only core-rs-xcframework-v1-
           --drop-prefix windows-app-x64-
           --drop-prefix windows-app-arm64-
@@ -90,8 +82,12 @@ jobs:
           --newest-only mobile-core-linux-v2-
           --newest-only mobile-core-android-v2-
           --newest-only mobile-core-gradle-v2-
-          --main-only mobile-core-macos-v1-
-          --newest-only mobile-core-macos-v1-
+          --prefer-main mobile-core-android-v2-
+          --prefer-main mobile-core-gradle-v2-
+          --prefer-main mobile-core-android-prebuilt-
+          --drop-prefix mobile-core-macos-v1-
+          --newest-only mobile-core-macos-v2-
+          --newest-only ios-release-macos-v1-
           --newest-only mobile-core-xcframework-sim-mobile-ci-v1-
           --newest-only mobile-core-android-prebuilt-arm64-mobile-ci-v1-
           --newest-only mobile-core-spm-
@@ -114,18 +110,35 @@ jobs:
           --newest-only gpui-macos-clippy-v2-
           --main-only gpui-bundle-macos-v2-
           --newest-only gpui-bundle-macos-v2-
-          --newest-only gpui-release-target-arm64-v3-
-          --newest-only gpui-release-target-x86_64-v2-
+          --drop-prefix gpui-release-target-arm64-v3-
+          --drop-prefix gpui-release-target-x86_64-v2-
+          --newest-only gpui-release-target-arm64-v4-
+          --newest-only gpui-release-target-x86_64-v3-
+          --newest-only gpui-ubo-v1-
+          --newest-only gpui-smoke-zips-v1-
+          --newest-only sparkle-sdk-v1-
           --drop-prefix gpui-linux-app-v2-
-          --newest-only rust-toolchain-v1-
-          --newest-only linux-tools-v1-main-fast-
-          --newest-only linux-tools-v1-main-full-
+          --drop-prefix rust-toolchain-v1-
+          --newest-only rust-toolchain-v2-Linux-X64-host-
+          --newest-only rust-toolchain-v2-Linux-X64-aarch64-linux-android-
+          --newest-only rust-toolchain-v2-Linux-X64-x86_64-pc-windows-msvc-
+          --newest-only rust-toolchain-v2-macOS-ARM64-host-
+          --newest-only rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-
+          --newest-only rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-sim-
+          --newest-only rust-toolchain-v2-Windows-X64-host-
+          --newest-only nextest-v1-Linux-X64-
+          --newest-only nextest-v1-macOS-ARM64-
+          --newest-only nextest-v1-Windows-X64-
+          --drop-prefix linux-tools-v1-
           --newest-only linux-tools-v2-main-full-
           --newest-only linux-tools-v2-arm64-main-full-
           --newest-only linux-appimage-v1-x64-
           --newest-only linux-appimage-v1-arm64-
-          --newest-only gpui-linux-verify-v1-
+          --drop-prefix gpui-linux-verify-v1-
           --newest-only engine-linux-x64-v3-
+          --newest-only engine-linux-arm64-v3-
+          --newest-only engine-win-x64-v1-
+          --newest-only engine-win-arm64-v1-
           --newest-only gpui-ubuntu-2404-dev-packages-X64-
           --newest-only apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
           --newest-only apt-v1-ubuntu-24.04-x86_64-checks-
@@ -144,21 +157,17 @@ jobs:
           --newest-only linux-distro-v1-rpm-opensuse-
           --newest-only linux-distro-v1-flatpak-ubuntu-
           --newest-only linux-distro-v1-flatpak-fedora-
-          --newest-only swiftpm-xcode-
-          --newest-only swiftpm-macos26-ardiakit-
-          --newest-only swiftpm-macos26-phone-
-          --newest-only phone-pods-
-          --newest-only pods-
-          --main-only gradle-phone-
+          --drop-prefix swiftpm-xcode-
+          --drop-prefix swiftpm-macos26-ardiakit-
+          --drop-prefix swiftpm-macos26-phone-
+          --drop-prefix phone-pods-
+          --drop-prefix pods-
+          --drop-prefix gradle-phone-
+          --drop-prefix robolectric-android-all-
           --newest-only phonon-android-
-          --newest-only gradle-phone-
-          --newest-only gradle-phone-test-
-          --newest-only robolectric-android-all-
-          --newest-only root-node-modules-
-          --newest-only turbo-
-          --newest-only ardia-test-tsx-1-of-6-
-          --newest-only ardia-test-tsx-2-of-6-
-          --newest-only ardia-test-tsx-3-of-6-
-          --newest-only ardia-test-tsx-4-of-6-
-          --newest-only ardia-test-tsx-5-of-6-
-          --newest-only ardia-test-tsx-6-of-6- | tee -a "$GITHUB_STEP_SUMMARY"
+          --drop-prefix root-node-modules-
+          --newest-only checks-turbo-
+          --newest-only checks-root-nm-
+          --newest-only checks-vault-nm-
+          --newest-only deploy-hexclave-nm-
+          --newest-only turbo- | tee -a "$GITHUB_STEP_SUMMARY"

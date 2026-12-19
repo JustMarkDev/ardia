@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { GB, parse, plan, pullNumberOf, sweep } from "./prune-caches.mjs";
+import { GB, openCachedPulls, parse, plan, pullNumberOf, sweep } from "./prune-caches.mjs";
 
 const cache = (id, key, ref, createdAt) => ({ id, key, ref, size: 100, createdAt });
 const MAIN = "refs/heads/main";
@@ -27,6 +27,46 @@ test("a pull request ref names its number; a branch names none", () => {
   assert.equal(pullNumberOf("refs/pull/1116/merge"), 1116);
   assert.equal(pullNumberOf(MAIN), null);
   assert.equal(pullNumberOf("refs/pull/7/head"), null);
+});
+
+test("PR lookups skip branches, deduplicate merge refs and paginate only above 20 distinct pulls", () => {
+  const caches = [{ ref: MAIN }];
+  assert.deepEqual(openCachedPulls("o/r", caches, assert.fail), []);
+  const calls = [];
+  const lookup = (args) => {
+    assert.equal(args[1].startsWith("repos/o/r/pulls/"), true);
+    calls.push(args[1]);
+    return args[1].endsWith("/1") ? "open\n" : "closed\n";
+  };
+  const pull = (number) => ({ ref: `refs/pull/${number}/merge` });
+  caches.push(pull(1), pull(1), pull(2));
+  assert.deepEqual(openCachedPulls("o/r", caches, lookup), [1]);
+  assert.deepEqual(calls, ["repos/o/r/pulls/1", "repos/o/r/pulls/2"]);
+  assert.throws(() => openCachedPulls("o/r", caches, () => ""), /unexpected state/);
+  calls.length = 0;
+  for (let number = 3; number <= 20; number++) caches.push(pull(number));
+  assert.deepEqual(openCachedPulls("o/r", caches, lookup), [1]);
+  assert.equal(calls.length, 20);
+  assert.deepEqual(openCachedPulls("o/r", [...caches, pull(21)], (args) => {
+    assert.deepEqual(args, ["api", "--paginate", "repos/o/r/pulls?state=open&per_page=100", "--jq", ".[].number"]);
+    return "1\n21\n";
+  }), [1, 21]);
+});
+
+test("each Rust target and nextest runner retains its own newest version on main", () => {
+  const prefixes = [
+    "rust-toolchain-v2-Linux-X64-host-", "rust-toolchain-v2-Linux-X64-aarch64-linux-android-",
+    "rust-toolchain-v2-Linux-X64-x86_64-pc-windows-msvc-", "rust-toolchain-v2-Windows-X64-host-",
+    "rust-toolchain-v2-macOS-ARM64-host-", "rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-",
+    "rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-sim-",
+    "nextest-v1-Linux-X64-", "nextest-v1-macOS-ARM64-", "nextest-v1-Windows-X64-",
+  ];
+  const caches = prefixes.flatMap((prefix, i) => [
+    cache(i, prefix + "1.99.0-aaa", MAIN, "2026-12-10"),
+    cache(i + 100, prefix + "1.100.0-bbb", MAIN, "2026-12-11"),
+  ]);
+  const doomed = plan({ ...cachesOptions(), caches, openPulls: [] });
+  assert.deepEqual(doomed.map((item) => item.id).sort((a, b) => a - b), prefixes.map((_, i) => i));
 });
 
 test("the caches of closed pull requests go; those of open ones and of branches stay", () => {
@@ -261,14 +301,15 @@ test("the Caches workflow prunes far enough under GitHub's free 10 GB that the l
   ].map(([key, ref, size, createdAt, lastAccessedAt], index) => ({ id: index + 1, key, ref, size, createdAt, lastAccessedAt }));
   const total = (list) => list.reduce((sum, item) => sum + item.size, 0);
   assert.ok(total(live) > FREE_CACHE_GB * GB, "the 2026-12-11 snapshot was over the free tier and read-only");
-  const largest = live.reduce((big, item) => (item.size > big.size ? item : big));
-  assert.ok(
-    options.maxTotalBytes + largest.size < FREE_CACHE_GB * GB,
-    `a prune to ${options.maxTotalBytes / GB} GB plus a new ${largest.key} (${largest.size} bytes) stays under ${FREE_CACHE_GB} GB`,
+  live.push(
+    { ...cache(100, "mobile-core-gradle-v2-1e3a437e", MAIN, "2026-12-19"), size: 2604900000 },
+    { ...cache(101, "mobile-core-android-v2-rust-1.100.0-main", MAIN, "2026-12-19"), size: 476800000 },
   );
+  const largest = live.reduce((big, item) => (item.size > big.size ? item : big));
   const doomed = plan({ caches: live, openPulls: [8555], ...options });
   const gone = new Set(doomed.map((item) => item.id));
   const left = live.filter((item) => !gone.has(item.id));
+  assert.ok(total(left) + largest.size < FREE_CACHE_GB * GB, `another ${largest.key} still fits under the free tier`);
   assert.ok(total(left) <= options.maxTotalBytes, `the prune leaves ${total(left)} bytes`);
   const evicted = doomed.filter((item) => /least recently used/.test(item.why));
   assert.ok(evicted.length, "the snapshot needs budget eviction");
@@ -277,6 +318,16 @@ test("the Caches workflow prunes far enough under GitHub's free 10 GB that the l
   assert.ok(left.every((item) => item.ref === MAIN), "other branches' caches go before main's");
   const ordinary = left.filter((item) => !options.preferMain.some((prefix) => item.key.startsWith(prefix)));
   assert.ok(ordinary.every((item) => !newestEvictedMain || item.lastAccessedAt >= newestEvictedMain), "ordinary main caches still follow LRU order");
+});
+
+test("the 7.5 GB ceiling leaves space for a repeat of a large mobile Gradle save", () => {
+  const options = cachesOptions();
+  assert.equal(options.maxTotalBytes, 7.5 * GB);
+  const keys = ["mobile-core-gradle-v2-", "mobile-core-android-v2-", "mobile-core-android-prebuilt-", "ordinary"];
+  const caches = keys.map((key, i) => ({ ...cache(i, key, MAIN, String(i)), size: [2.605, 2.4, 2.38, 0.115][i] * GB }));
+  assert.deepEqual(plan({ ...options, caches, openPulls: [] }).map((item) => item.id), [3]);
+  caches.forEach((item) => { item.size = 1.875 * GB; });
+  assert.deepEqual(plan({ ...options, caches, openPulls: [] }), []);
 });
 
 test("the Caches workflow prunes at least every half hour, since a cache over the free tier blocks every save until it runs", () => {
@@ -312,19 +363,25 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     "mobile-core-android-v1-",
     "mobile-core-gradle-v1-",
     "core-rs-exports-v1-",
-  ];
-  const newestOnlyPrefixes = [
+    "rust-toolchain-v1-",
+    "gradle-phone-",
+    "robolectric-android-all-",
+    "react-native-artifacts-v1-",
+    "root-node-modules-",
     "gpui-release-target-arm64-v3-",
     "gpui-release-target-x86_64-v2-",
+  ];
+  const newestOnlyPrefixes = [
+    "gpui-release-target-arm64-v4-",
+    "gpui-release-target-x86_64-v3-",
     "xcode-cas-iphone-native-release-",
-    "react-native-artifacts-v1-",
     "core-rs-xcframework-v1-",
     "core-rs-Linux-",
     "core-rs-macOS-",
     "core-rs-exports-v2-Linux-",
-    "rust-toolchain-v1-",
-    "gradle-phone-test-",
-    "root-node-modules-",
+    "checks-turbo-", "checks-root-nm-", "checks-vault-nm-", "deploy-hexclave-nm-",
+    "gpui-ubo-v1-", "engine-linux-arm64-v3-", "engine-win-x64-v1-", "engine-win-arm64-v1-",
+    "gpui-smoke-zips-v1-", "sparkle-sdk-v1-", "ios-release-macos-v1-", "mobile-core-macos-v2-",
   ];
   for (const prefix of droppedPrefixes) {
     assert.ok(options.dropPrefixes.includes(prefix), `${prefix} is under --drop-prefix`);
@@ -336,6 +393,8 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     const doomed = plan({ caches: [older, newer], openPulls: [], newestOnly: options.newestOnly, mainOnly: options.mainOnly, dropPrefixes: options.dropPrefixes });
     assert.deepEqual(doomed.map((item) => item.id), [1], `${prefix} prunes only the older cache`);
   }
+  const legacy = cache(1, "gradle-phone-test-dead", MAIN, "2026-12-19");
+  assert.deepEqual(plan({ ...options, caches: [legacy], openPulls: [] }).map((item) => item.id), [1]);
   const isolatedPairs = [
     ["core-rs-v2-Linux-aaa", "core-rs-exports-v2-Linux-bbb"],
     ["linux-appimage-v1-x64-aaa", "linux-appimage-v1-arm64-bbb"],

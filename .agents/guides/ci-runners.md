@@ -92,13 +92,8 @@ execution environment.
 
 - Turborepo's remote cache is on for the org (Blacksmith Settings › Caching) and reaches only Blacksmith jobs; on
   GitHub's runners `pnpm typecheck` and the turbo test tasks run in full.
-- The Android job runs Gradle with `--build-cache`. Successful pushes to `main` save Gradle caches and the wrapper
-  once per build file hash per UTC day. Pull requests prefer the newest matching main cache after their own.
-- Robolectric downloads its `android-all-instrumented` jars at test time, and `repo1.maven.org` answers GitHub-hosted
-  runners' shared IPs with HTTP 429. So the Android job points it at Google's Maven Central mirror
-  (`JAVA_TOOL_OPTIONS=-Drobolectric.dependency.repo.url=...`; Gradle doesn't pass `-D` to the forked test JVMs, but
-  they inherit the environment) and caches `~/.m2/repository/org/robolectric` under `robolectric-android-all-<build
-  files hash>`, restoring the newest one when the hash changes. Only pushes to `main` save it.
+- The Android job in `mobile-core.yml` runs Gradle with `--build-cache`. Successful pushes to `main` save dependencies
+  and the wrapper once per build file hash, excluding local build outputs. Pull requests restore read-only.
 - `core-rs` keeps its Cargo registry and `target` in the Actions cache, keyed by the toolchain and lockfiles.
 - The GPUI jobs keep their Cargo registry and `target` through `.github/actions/rust-env` and `rust-cache-save`, keyed
   `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC day or source tree> | pr-<N>-<lockfiles hash>}`. A run restores

@@ -16,7 +16,7 @@ python3 .agents/skills/optimize-ci/scripts/audit.py
 ```
 
 Key modes:
-- Default: exact 7-day UTC run counts across all paid workflows including `engine-seed.yml` (avoids GitHub's 2,500 `total_count` cap), all job attempts (`filter=all`, paginated), PR vs `main` per-run Blacksmith cost and median duration, cancelled-run waste, and GitHub's 30 GB repository cache usage (pruned to 6.5 GB by `.github/workflows/caches.yml` to stay inside the free 10 GB tier). Pass `--exclude-branch-prefix ci/` to exclude CI-workflow branches from both volume and sampled cost.
+- Default: exact 7-day UTC run counts across all paid workflows including `engine-seed.yml` (avoids GitHub's 2,500 `total_count` cap), all job attempts (`filter=all`, paginated), PR vs `main` per-run Blacksmith cost and median duration, cancelled-run waste, and GitHub's 30 GB repository cache usage (pruned to at most 7.5 GB by `.github/workflows/caches.yml`, with room for the largest observed save under the free 10 GB tier). Pass `--exclude-branch-prefix ci/` to exclude CI-workflow branches from both volume and sampled cost.
 - Step drilldown for an exact PR commit, run ID, or recent runs:
   ```bash
   python3 .agents/skills/optimize-ci/scripts/audit.py --steps gpui.yml --sha "$(git rev-parse HEAD)"
@@ -42,7 +42,7 @@ Work top-down from the audit's Pareto table:
    - Exclude mobile-only crates (`crates/ardia-mobile*`, `crates/ardia-uniffi-bindgen`) from desktop GPUI plans.
    - Gate `arm64` packaging builds to `main`, releases, `full-ci`, and `arm64`-specific path edits.
 6. **Right-size Blacksmith runners**: Match vCPU tier to actual parallelism. I/O-bound packaging, lint, and short builds rarely scale past 8–16 vCPU. Always check **billed-minute units** (`ceil(seconds / 60) * rate`), not just hourly rate—for example, `GPUI macOS (native)` Rust builds slow down more than 2x from 12→6 vCPU and cost more on 6 vCPU.
-7. **Cache budget hygiene**: GitHub's repository cache (30 GB limit; pruned to 6.5 GB by `.github/workflows/caches.yml` to stay inside the free 10 GB tier) turns read-only when full, causing cold builds across all GitHub-hosted jobs. Keep Blacksmith Linux/Windows cache prefixes dropped from GitHub (`--drop-prefix` in `.github/workflows/caches.yml`) and save large Gradle/SDK caches only on `main`.
+7. **Cache budget hygiene**: GitHub's repository cache (30 GB limit; pruned to at most 7.5 GB by `.github/workflows/caches.yml`, with room for the largest observed save under the free 10 GB tier) turns read-only when full, causing cold builds across all GitHub-hosted jobs. Keep Blacksmith Linux/Windows cache prefixes dropped from GitHub (`--drop-prefix` in `.github/workflows/caches.yml`) and save large Gradle/SDK caches only on `main`.
 
 ### Latency levers (wall-clock speed)
 1. **Overlap serial setup**: Start independent downloads (`scripts/ci/metal-toolchain.sh`, `brew install`, `sdkmanager`, `rustup`, `docker pull`) in the background before `actions/cache/restore` and join before first use.

@@ -10,14 +10,16 @@ repository's configured storage limit.
 Deletes the caches of pull requests that are no longer open, for each --drop-prefix key
 prefix every cache on every branch (a key no workflow makes any more), for each --main-only
 key prefix every cache outside main (open pull requests too: a cache only main should save),
-and for each --newest-only key prefix every cache but the newest one of each branch, since
+and for each --newest-only key prefix every cache but the newest one of each branch (longest matching prefix wins), since
 a branch cannot restore another branch's cache. With --max-total-gb, it then deletes caches
 until the rest fit in that many GB: other branches' first, since every branch restores main's,
 then main's ordinary keys, then main's --prefer-main keys, each least recently used first.
+--reserve-largest lowers the ceiling as needed to leave room under 10 GB for another
+save the size of the largest observed cache.
 
   scripts/ci/prune-caches.mjs [--dry-run] [--repo <owner/name>] [--drop-prefix <key prefix>]...
                               [--main-only <key prefix>]... [--newest-only <key prefix>]...
-                              [--prefer-main <key prefix>]... [--max-total-gb <GB>]
+                              [--prefer-main <key prefix>]... [--max-total-gb <GB>] [--reserve-largest]
 
 --dry-run lists what would go and deletes nothing.`;
 
@@ -30,7 +32,7 @@ export function pullNumberOf(ref) {
   return found ? Number(found[1]) : null;
 }
 
-export function plan({ caches, openPulls, newestOnly, mainOnly = [], preferMain = [], dropPrefixes = [], maxTotalBytes = Infinity }) {
+export function plan({ caches, openPulls, newestOnly, mainOnly = [], preferMain = [], dropPrefixes = [], maxTotalBytes = Infinity, reserveLargest = false }) {
   const open = new Set(openPulls);
   const doomed = new Map();
   for (const cache of caches) {
@@ -49,17 +51,23 @@ export function plan({ caches, openPulls, newestOnly, mainOnly = [], preferMain 
       }
     }
   }
-  for (const prefix of newestOnly) {
-    const newestFirst = caches
-      .filter((cache) => cache.key.startsWith(prefix) && !doomed.has(cache.id))
-      .sort((one, other) => other.createdAt.localeCompare(one.createdAt) || other.id - one.id);
-    const refsWithANewerCache = new Set();
-    for (const cache of newestFirst) {
-      if (refsWithANewerCache.has(cache.ref)) doomed.set(cache.id, { ...cache, why: `${cache.ref} has a newer ${prefix} cache` });
-      refsWithANewerCache.add(cache.ref);
-    }
+  const prefixes = [...newestOnly].sort((a, b) => b.length - a.length);
+  const newestFirst = caches
+    .filter((cache) => !doomed.has(cache.id))
+    .sort((one, other) => other.createdAt.localeCompare(one.createdAt) || other.id - one.id);
+  const seen = new Set();
+  for (const cache of newestFirst) {
+    const prefix = prefixes.find((candidate) => cache.key.startsWith(candidate));
+    if (!prefix) continue;
+    const slot = `${cache.ref}:${prefix}`;
+    if (seen.has(slot)) doomed.set(cache.id, { ...cache, why: `${cache.ref} has a newer ${prefix} cache` });
+    seen.add(slot);
   }
-  const kept = caches.filter((cache) => !doomed.has(cache.id));
+  if (reserveLargest) {
+    const largest = caches.reduce((size, cache) => Math.max(size, cache.size), 0);
+    maxTotalBytes = Math.min(maxTotalBytes, Math.max(0, 10 * GB - largest - 1));
+  }
+  const kept = newestFirst.filter((cache) => !doomed.has(cache.id));
   let total = kept.reduce((sum, cache) => sum + cache.size, 0);
   const priority = (cache) => {
     if (cache.ref !== MAIN_REF) return 0;
@@ -105,6 +113,7 @@ export function parse(argv, env = process.env) {
     const word = argv[index];
     if (word === "-h" || word === "--help") options.help = true;
     else if (word === "--dry-run") options.dryRun = true;
+    else if (word === "--reserve-largest") options.reserveLargest = true;
     else if (word === "--repo") options.repo = valueAfter(index++, "<owner/name>");
     else if (word === "--newest-only") options.newestOnly.push(valueAfter(index++, "a key prefix"));
     else if (word === "--prefer-main") options.preferMain.push(valueAfter(index++, "a key prefix"));
@@ -133,8 +142,18 @@ function listCaches(repo) {
     .map((cache) => ({ id: cache.id, ref: cache.ref, key: cache.key, size: cache.size_in_bytes, createdAt: cache.created_at, lastAccessedAt: cache.last_accessed_at }));
 }
 
-function listOpenPulls(repo) {
-  const rows = gh(["api", "--paginate", `repos/${repo}/pulls?state=open&per_page=100`, "--jq", ".[].number"]);
+export function openCachedPulls(repo, caches, request = gh) {
+  const numbers = new Set(caches.map((cache) => pullNumberOf(cache.ref)).filter((number) => number !== null));
+  if (numbers.size > 20) return listOpenPulls(repo, request);
+  return [...numbers].filter((number) => {
+    const state = request(["api", `repos/${repo}/pulls/${number}`, "--jq", ".state"]).trim();
+    if (state !== "open" && state !== "closed") throw new Error(`unexpected state for pull request #${number}`);
+    return state === "open";
+  });
+}
+
+function listOpenPulls(repo, request) {
+  const rows = request(["api", "--paginate", `repos/${repo}/pulls?state=open&per_page=100`, "--jq", ".[].number"]);
   return rows.split("\n").filter(Boolean).map(Number);
 }
 
@@ -148,15 +167,7 @@ function main() {
   }
   if (!options.repo) options.repo = gh(["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"]).trim();
   const caches = listCaches(options.repo);
-  const doomed = plan({
-    caches,
-    openPulls: listOpenPulls(options.repo),
-    newestOnly: options.newestOnly,
-    mainOnly: options.mainOnly,
-    preferMain: options.preferMain,
-    dropPrefixes: options.dropPrefixes,
-    maxTotalBytes: options.maxTotalBytes,
-  });
+  const doomed = plan({ ...options, caches, openPulls: openCachedPulls(options.repo, caches) });
   const total = caches.reduce((sum, cache) => sum + cache.size, 0);
   const sizeOf = (list) => list.reduce((sum, cache) => sum + cache.size, 0);
   for (const cache of doomed) console.log(`${options.dryRun ? "would delete" : "delete"} ${cache.key} (${megabytes(cache.size)}, ${cache.ref}): ${cache.why}`);

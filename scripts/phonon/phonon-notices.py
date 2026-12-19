@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import urllib.request
 
@@ -60,10 +61,19 @@ def licence_files(directory, nested):
 
 
 def git(clone, *args):
-    done = subprocess.run(["git", "-C", str(clone), *args], capture_output=True, timeout=300)
-    if done.returncode != 0:
-        raise ValueError(f"git {' '.join(map(str, args[:2]))} failed: {done.stderr.decode(errors='replace').strip()[-400:]}")
-    return done.stdout
+    command = ["git", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=20", "-C", str(clone), *args]
+    for attempt in range(4):
+        try:
+            done = subprocess.run(command, capture_output=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            if attempt == 3:
+                raise
+        else:
+            if done.returncode == 0:
+                return done.stdout
+            if attempt == 3 or args[0] not in ("fetch", "show", "ls-tree"):
+                raise ValueError(f"git {' '.join(map(str, args[:2]))} failed: {done.stderr.decode(errors='replace').strip()[-400:]}")
+        time.sleep(2 ** attempt)
 
 
 def bare_clone(scratch, name):
@@ -94,7 +104,7 @@ def upstream_files(package, scratch):
         return []
     owner, repo = match.groups()
     clone = bare_clone(scratch, f"{owner}--{repo}".lower())
-    if subprocess.run(["git", "-C", str(clone), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True).returncode != 0:
+    if subprocess.run(["git", "--no-lazy-fetch", "-C", str(clone), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True, timeout=60).returncode != 0:
         git(clone, "fetch", "-q", "--depth", "1", "--filter=blob:none", f"https://github.com/{owner}/{repo}.git", sha)
     parts = [part for part in info.get("path_in_vcs", "").split("/") if part]
     for depth in range(len(parts), -1, -1):

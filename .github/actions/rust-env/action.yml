@@ -161,7 +161,7 @@ runs:
           {
             echo "enabled=true"
             echo "path=$path"
-            echo "key=rust-toolchain-v1-$RUNNER_OS-$RUNNER_ARCH-$channel-$target"
+            echo "key=rust-toolchain-v2-$RUNNER_OS-$RUNNER_ARCH-$target-$channel"
           } >> "$GITHUB_OUTPUT"
         else
           echo "Rust toolchain cache: ${channel:-no channel} is not a pinned release, so rustup installs it every run"
@@ -385,10 +385,21 @@ runs:
           echo "::error::The Metal toolchain install failed with exit code $rc"
           exit 1
         fi
-    - if: inputs.nextest == 'true'
+    - id: nextest-cache
+      if: inputs.nextest == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
+        key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
+    - if: inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true'
       uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
       with:
         tool: cargo-nextest@0.9.114
+    - if: inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
+        key: ${{ steps.nextest-cache.outputs.cache-primary-key }}
     - if: inputs.restore_times == 'true' && runner.os == 'Windows'
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
       with:
