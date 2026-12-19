@@ -21,6 +21,7 @@ nonisolated public enum SyncHealth: Hashable, Sendable {
 public final class SyncCoordinator {
   public static let refreshTaskIdentifier = AppIdentity.current.identifier("sync")
   public static let foregroundInterval = Duration.seconds(60)
+  public static let folderSettle = Duration.milliseconds(300)
   static let log = Logger(subsystem: AppIdentity.current.bundleRoot, category: "sync")
 
   public private(set) var pairing: SyncPairing?
@@ -47,6 +48,8 @@ public final class SyncCoordinator {
   @ObservationIgnored private var lastCycleSucceeded = false
   @ObservationIgnored private var starting: Task<Void, Never>?
   @ObservationIgnored private var foregroundTimer: Task<Void, Never>?
+  @ObservationIgnored private var folderSettling: Task<Void, Never>?
+  @ObservationIgnored private var isForeground = false
   @ObservationIgnored private var fetchedDue: [String] = []
   @ObservationIgnored private var events: Task<Void, Never>?
   @ObservationIgnored private var retiring: Task<Void, Never>?
@@ -290,7 +293,7 @@ public final class SyncCoordinator {
         store: store
       )
       self.session = started.client
-      self.folder = folder
+      use(folder)
       if case .read(let snapshot) = started.cached {
         apply(view: snapshot.view, syncedAtMs: snapshot.syncedAtMs)
       }
@@ -303,6 +306,8 @@ public final class SyncCoordinator {
   }
 
   public func sceneBecameActive() {
+    isForeground = true
+    watchFolder()
     Task { await cycleNow() }
     foregroundTimer?.cancel()
     foregroundTimer = Task { [weak self] in
@@ -315,8 +320,35 @@ public final class SyncCoordinator {
   }
 
   public func sceneEnteredBackground() {
+    isForeground = false
+    folder?.watcher.stop()
+    folderSettling?.cancel()
+    folderSettling = nil
     foregroundTimer?.cancel()
     foregroundTimer = nil
+  }
+
+  private func use(_ next: CoordinatedSyncFolder?) {
+    folder?.watcher.stop()
+    folder = next
+    watchFolder()
+  }
+
+  private func watchFolder() {
+    guard isForeground, let folder else { return }
+    folder.watcher.start { [weak self] in
+      Task { @MainActor in self?.folderChanged() }
+    }
+  }
+
+  func folderChanged() {
+    guard isForeground, folderSettling == nil else { return }
+    folderSettling = Task { [weak self] in
+      try? await Task.sleep(for: Self.folderSettle)
+      guard let self, !Task.isCancelled else { return }
+      self.folderSettling = nil
+      await self.cycleNow()
+    }
   }
 
   public func cancelCycle() {
@@ -736,7 +768,7 @@ public final class SyncCoordinator {
     updated.folderSubfolder = nil
     try? pairingStore.save(updated)
     self.pairing = updated
-    self.folder = folder
+    use(folder)
     folderProblem = nil
     await cycleNow()
     return true
@@ -773,7 +805,7 @@ public final class SyncCoordinator {
       deleteSyncEntropy(deviceId: pairing.deviceId)
     }
     session = nil
-    folder = nil
+    use(nil)
     self.pairing = nil
     view = nil
     health = .off

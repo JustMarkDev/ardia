@@ -3,6 +3,7 @@ import Foundation
 
 nonisolated public final class CoordinatedSyncFolder: SyncFolder {
   public let root: URL
+  public let watcher: SyncFolderWatcher
   private let scope: URL
   private let accessing: Bool
 
@@ -10,9 +11,11 @@ nonisolated public final class CoordinatedSyncFolder: SyncFolder {
     scope = root
     self.root = (subfolder.map { root.appending(path: $0, directoryHint: .isDirectory) } ?? root).standardizedFileURL
     accessing = securityScoped && root.startAccessingSecurityScopedResource()
+    watcher = SyncFolderWatcher(root: self.root)
   }
 
   deinit {
+    watcher.stop()
     if accessing { scope.stopAccessingSecurityScopedResource() }
   }
 
@@ -32,7 +35,8 @@ nonisolated public final class CoordinatedSyncFolder: SyncFolder {
   private func coordinate<T>(_ url: URL, writing: Bool, options: NSFileCoordinator.ReadingOptions = [], _ body: (URL) throws -> T) throws -> T {
     var coordinationError: NSError?
     var result: Result<T, any Error>?
-    let coordinator = NSFileCoordinator(filePresenter: nil)
+    if writing { watcher.noteOwnWrite(url) }
+    let coordinator = NSFileCoordinator(filePresenter: watcher)
     if writing {
       coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinationError) { url in
         result = Result { try body(url) }
@@ -129,7 +133,8 @@ nonisolated public final class CoordinatedSyncFolder: SyncFolder {
     guard !path.isEmpty else { throw SyncFolderError.Unexpected }
     var coordinationError: NSError?
     var failure: (any Error)?
-    NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: file, options: .forDeleting, error: &coordinationError) { file in
+    watcher.noteOwnWrite(file)
+    NSFileCoordinator(filePresenter: watcher).coordinate(writingItemAt: file, options: .forDeleting, error: &coordinationError) { file in
       do {
         try FileManager.default.removeItem(at: file)
       } catch {
