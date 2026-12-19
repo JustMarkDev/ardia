@@ -10,18 +10,32 @@ import sanitized_scenarios
 TESTS = pathlib.Path(__file__).resolve().parent
 ENGINE = TESTS.parents[5]
 PATCH = ENGINE / "patches/chromium-mac-token-watcher-shared.patch"
+SECURE_ENCLAVE_PATCH = ENGINE / "patches/chromium-mac-secure-enclave-token-watcher.patch"
+SECURE_ENCLAVE_HELPER = "chrome/browser/enterprise/connectors/device_trust/key_management/core/mac/secure_enclave_helper_impl.mm"
+CHROMIUM_WATCHER_MAKERS = {
+    "crypto/apple/keychain_v2.mm": PATCH,
+    SECURE_ENCLAVE_HELPER: SECURE_ENCLAVE_PATCH,
+}
 SERIES = ENGINE / "patches/series"
 ENGINE_START = ENGINE / "ardiacore/src/ardia/core/ardiacore_engine.mm"
 NEW_WATCHER = re.compile(r"\[\s*\[\s*TKTokenWatcher\s+alloc\s*\]\s+init\s*\]")
 
 
-def patched_file(path):
-    hunk = PATCH.read_text().split(f"+++ b/{path}\n")[1].split("--- a/")[0]
+def file_hunks(path, patch=PATCH):
+    return patch.read_text().split(f"+++ b/{path}\n")[1].split("--- a/")[0]
+
+
+def patched_file(path, patch=PATCH):
+    hunk = file_hunks(path, patch)
     return "\n".join(line[1:] for line in hunk.splitlines() if line.startswith((" ", "+")))
 
 
 def added_lines(patch_text):
     return [line[1:] for line in patch_text.splitlines() if line.startswith("+") and not line.startswith("+++")]
+
+
+def removed_lines(patch_text):
+    return [line[1:] for line in patch_text.splitlines() if line.startswith("-") and not line.startswith("---")]
 
 
 def patched_watcher():
@@ -50,7 +64,9 @@ def patched_watcher():
 
 class TokenWatcherShapeTests(unittest.TestCase):
     def test_the_patch_is_a_mac_line_of_the_series(self):
-        self.assertIn("chromium chromium-mac-token-watcher-shared.patch mac\n", SERIES.read_text())
+        series = SERIES.read_text()
+        self.assertIn("chromium chromium-mac-token-watcher-shared.patch mac\n", series)
+        self.assertIn("chromium chromium-mac-secure-enclave-token-watcher.patch mac\n", series)
 
     def test_get_token_ids_reads_the_one_shared_watcher(self):
         source = patched_file("crypto/apple/keychain_v2.mm")
@@ -59,6 +75,24 @@ class TokenWatcherShapeTests(unittest.TestCase):
         body = body[:body.index("\n}\n")]
         self.assertIn("SharedTokenWatcher().tokenIDs", body)
         self.assertIsNone(NEW_WATCHER.search(body))
+
+    def test_secure_enclave_support_reads_the_shared_watcher(self):
+        source = patched_file(SECURE_ENCLAVE_HELPER, SECURE_ENCLAVE_PATCH)
+        self.assertIn('#include "crypto/apple/keychain_v2.h"', source)
+        self.assertIsNone(NEW_WATCHER.search(source))
+        body = source[source.index("bool SecureEnclaveHelperImpl::IsSecureEnclaveSupported() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("crypto::apple::KeychainV2::GetInstance().GetTokenIDs()", body)
+        self.assertNotIn("TKTokenWatcher", body)
+
+    def test_every_chromium_watcher_maker_is_patched_to_the_shared_one(self):
+        remaining = 0
+        for path, patch in CHROMIUM_WATCHER_MAKERS.items():
+            hunks = file_hunks(path, patch)
+            self.assertTrue(any(NEW_WATCHER.search(line) for line in removed_lines(hunks)),
+                            f"{patch.name} should drop {path}'s own TKTokenWatcher")
+            remaining += len(NEW_WATCHER.findall(patched_file(path, patch)))
+        self.assertEqual(remaining, 1, "Only SharedTokenWatcher() may make a TKTokenWatcher")
 
     def test_the_browser_warms_the_watcher_before_chrome_main(self):
         start = ENGINE_START.read_text()

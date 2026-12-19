@@ -1,0 +1,26 @@
+SecureEnclaveHelperImpl::IsSecureEnclaveSupported made its own TKTokenWatcher, whose init sends a synchronous XPC to
+ctkd (0.14 to 1.4 ms idle, 10 ms and more under load), on whatever thread asked (#11946). It now reads the
+process-wide watcher chromium-mac-token-watcher-shared.patch gives KeychainV2::GetTokenIDs, which ArdiaCore warms off
+the UI thread before ChromeMain, so no Chromium code makes a TKTokenWatcher of its own. Remove when Chromium keeps one
+watcher itself.
+
+--- a/chrome/browser/enterprise/connectors/device_trust/key_management/core/mac/secure_enclave_helper_impl.mm
++++ b/chrome/browser/enterprise/connectors/device_trust/key_management/core/mac/secure_enclave_helper_impl.mm
+@@ -12,6 +12,7 @@
+ 
+ #include "base/apple/bridging.h"
+ #include "base/apple/scoped_cftyperef.h"
++#include "crypto/apple/keychain_v2.h"
+ 
+ namespace enterprise_connectors {
+ 
+@@ -60,8 +61,7 @@
+ }
+ 
+ bool SecureEnclaveHelperImpl::IsSecureEnclaveSupported() {
+-  TKTokenWatcher* token_watcher = [[TKTokenWatcher alloc] init];
+-  return ([token_watcher.tokenIDs
++  return ([crypto::apple::KeychainV2::GetInstance().GetTokenIDs()
+       containsObject:base::apple::CFToNSPtrCast(kSecAttrTokenIDSecureEnclave)]);
+ }
+ 

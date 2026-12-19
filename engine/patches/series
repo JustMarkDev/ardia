@@ -135,6 +135,7 @@ chromium chromium-enterprise-context-info.patch
 chromium chromium-password-store-conditional-writes.patch
 chromium chromium-mac-passkey-configured-cached.patch mac
 chromium chromium-mac-token-watcher-shared.patch mac
+chromium chromium-mac-secure-enclave-token-watcher.patch mac
 chromium chromium-mac-window-restoration.patch mac
 chromium chromium-ardia-layer.patch mac
 chromium chromium-session-ending-hook.patch mac
