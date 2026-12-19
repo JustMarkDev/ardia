@@ -1,6 +1,8 @@
 use crate::import_readers::fixture;
 use crate::import_run::tests::{apply, coordinator};
 use crate::import_run::*;
+use ardia_ui::host_data::{ImportBrowserProfile, ImportPlan};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
 fn the_safari_export_brings_bookmarks_history_and_passwords() {

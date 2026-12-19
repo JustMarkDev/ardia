@@ -8,8 +8,8 @@ use ardia_engine::macos::menu::MenuContext;
 use ardia_engine::macos::{MacEngine, install_hosted_window_hooks, platform};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
-use super::{HostedBoot, Owned};
 use crate::adopt::holds_engine_lock;
+use crate::boot::{HostedBoot, Owned};
 use crate::cli::{self, EngineChoice, LaunchConfig};
 use crate::coordinator::AppCoordinator;
 use crate::hosted_input::GpuiInputRoutes;
@@ -27,22 +27,22 @@ pub mod hosted_input;
 #[path = "../note_center.rs"]
 pub mod note_center;
 
-pub(super) fn configure_prewarm() {
+pub(crate) fn configure_prewarm() {
     crate::update_prewarm::configure(cli::prewarm_env_at_launch());
 }
 
-pub(super) fn start_gpu_access(coordinator: &Arc<AppCoordinator>) {
+pub(crate) fn start_gpu_access(coordinator: &Arc<AppCoordinator>) {
     crate::gpu_access::start(coordinator);
 }
 
-pub(super) fn install_background_guard(config: &LaunchConfig) -> anyhow::Result<()> {
+pub(crate) fn install_background_guard(config: &LaunchConfig) -> anyhow::Result<()> {
     if config.background {
         platform::install_background_guard()?;
     }
     Ok(())
 }
 
-pub(super) fn launch(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> {
+pub(crate) fn launch(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> {
     if config.engine == EngineChoice::Auto {
         match load() {
             Ok(engine) => return run(config, engine, adopts),
@@ -57,7 +57,7 @@ pub(super) fn launch(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> 
             }
         }
     }
-    super::launch_standalone(config, adopts)
+    crate::boot::launch_standalone(config, adopts)
 }
 
 mod main_queue {
@@ -162,7 +162,7 @@ enum Acquired {
 }
 
 fn drain_hosted(coordinator: &Arc<AppCoordinator>, session_ending: bool) {
-    super::shut_down_or_exit(coordinator, super::drain_budget(session_ending));
+    crate::boot::shut_down_or_exit(coordinator, crate::boot::drain_budget(session_ending));
     BOOT.with(|slot| {
         if let Ok(mut slot) = slot.try_borrow_mut()
             && let Some(boot) = slot.as_mut()
@@ -190,7 +190,7 @@ fn own_profile(
     let HostedBoot {
         coordinator,
         once_owned,
-    } = super::hosted_coordinator(config, engine.clone(), true, reserved)?;
+    } = crate::boot::hosted_coordinator(config, engine.clone(), true, reserved)?;
     let (sender, wakes) = unbounded();
     let booted = Arc::new(AtomicBool::new(false));
     BOOT.with_borrow_mut(|slot| {
@@ -242,7 +242,7 @@ fn run(config: LaunchConfig, engine: Arc<MacEngine>, adopts: bool) -> anyhow::Re
             log::info!("the engine holds the profile");
             if let crate::adopt::Prepared::Needed(adoption) =
                 crate::adopt::decide(&config.data_dir, adopts)
-                && let Err(refusal) = super::take_adoption(adoption, &config)
+                && let Err(refusal) = crate::boot::take_adoption(adoption, &config)
             {
                 *acquired.borrow_mut() = Acquired::Refused(refusal);
                 return PROFILE_REFUSED_EXIT;
@@ -254,7 +254,9 @@ fn run(config: LaunchConfig, engine: Arc<MacEngine>, adopts: bool) -> anyhow::Re
                     crate::content_blocker::migrate_legacy_storage(user_data_dir);
                     let drained = coordinator.clone();
                     engine_for_profile.on_shutdown_will_begin(|session_ending| {
-                        super::arm_shutdown_watchdog(super::drain_budget(session_ending));
+                        crate::boot::arm_shutdown_watchdog(crate::boot::drain_budget(
+                            session_ending,
+                        ));
                     });
                     engine_for_profile.on_will_shut_down(move |session_ending| {
                         drain_hosted(&drained, session_ending);

@@ -1,12 +1,16 @@
+use crate::shell::Shell;
 #[cfg(not(windows))]
-use crate::shell::{AnyWindowHandle, ShellBackend, WindowId, WindowKind};
-use crate::shell::{App, Shell};
-
+use crate::shell::ShellBackend;
+#[cfg(not(windows))]
+use ardia_state::{WindowId, windows::WindowKind};
+#[cfg(not(windows))]
+use gpui::AnyWindowHandle;
+use gpui::App;
 #[derive(Clone, Debug, PartialEq)]
 pub enum UpdateNotice {}
 
 impl Shell {
-    pub(super) fn show_update_notice(
+    pub(crate) fn show_update_notice(
         &mut self,
         notice: UpdateNotice,
         _: crate::counted::Carried,

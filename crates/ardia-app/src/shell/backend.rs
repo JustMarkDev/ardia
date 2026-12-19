@@ -3,7 +3,7 @@ use super::{
     ShownWindow, UtilityWindowKind, Window, WindowId, WindowKind,
 };
 
-pub(super) trait ShellBackend {
+pub(crate) trait ShellBackend {
     const QUIT_WORDS: (&'static str, &'static str) = ("Quit", "quit");
 
     const SHOW_ONBOARDING_INTRO: bool = false;

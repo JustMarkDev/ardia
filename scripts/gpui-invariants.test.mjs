@@ -4345,10 +4345,10 @@ function checkRestartFlags(source) {
   }
   assert.match(functionBody(core, "current"), /Self::new\([\s\S]*&config\.relaunch_flags,?\s*\)/);
   assert.match(functionBody(core, "new"), /flags:\s*flags\.clone\(\)/);
-  assert.match(functionBody(file("updater/desktop/mod"), "attach_desktop"), /relaunch_flags:\s*config\.relaunch_flags\.clone\(\)/);
+  assert.match(functionBody(file("updater/desktop/mod"), "attach_desktop"), /relaunch_flags:\s*crate::platform::update_flags\(config\)/);
+  assert.match(functionBody(file("platform/linux"), "update_flags"), /config\.relaunch_flags\.clone\(\)/);
   assert.match(functionBody(file("linux_update_kind"), "finish_install"), /RelaunchTarget::new\([^;]*&attached\.relaunch_flags,?\s*\)/);
-  const unix = file("relaunch/unix");
-  assert.match(functionBody(unix, "open_args"), /args\.extend_from_slice\(&self\.flags\.0\)/);
+  assert.match(functionBody(file("relaunch/bundle"), "open_args"), /args\.extend_from_slice\(&self\.flags\.0\)/);
   assert.match(file("relaunch/linux"), /waiter\(lifeline,\s*&self\.program,\s*&self\.flags\.0\)/);
   const windows = file("relaunch/windows");
   assert.match(functionBody(windows, "reopen_waiter"), /\.env\(\s*REOPEN_ARGS_ENV,\s*target\s*\.flags\s*\.0/);
@@ -4362,9 +4362,10 @@ test("desktop restart preserves launch flags through each target and waiter", ()
     ["cli/mod", "named_engine_dir: named_engine,"],
     ["boot", "RelaunchFlags::from_launch(config)"],
     ["boot", "RelaunchFlags::from_launch(&config)"],
-    ["updater/desktop/mod", "config.relaunch_flags.clone()"],
+    ["updater/desktop/mod", "crate::platform::update_flags(config)"],
+    ["platform/linux", "config.relaunch_flags.clone()"],
     ["linux_update_kind", "&attached.relaunch_flags"],
-    ["relaunch/unix", "args.extend_from_slice(&self.flags.0)"],
+    ["relaunch/bundle", "args.extend_from_slice(&self.flags.0)"],
     ["relaunch/linux", "waiter(lifeline, &self.program, &self.flags.0)"],
     ["relaunch/windows", "REOPEN_ARGS_ENV,"],
     ["relaunch/windows", "$start.Arguments = $arguments;"],

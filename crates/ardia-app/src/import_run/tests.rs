@@ -67,7 +67,7 @@ fn encrypted_kinds_ask_to_unlock() {
     assert!(!needs_unlock(&chrome_plan(&["history"])));
 }
 
-pub(super) fn coordinator(
+pub(crate) fn coordinator(
     setup: impl FnOnce(&ardia_engine::MockBrowserEngine),
 ) -> Arc<AppCoordinator> {
     let store = Arc::new(crate::test_fixtures::fresh_store(
@@ -82,7 +82,7 @@ pub(super) fn coordinator(
     app
 }
 
-pub(super) fn apply(app: &AppCoordinator, plan: ImportPlan, read: Vec<ReadProfile>) -> u64 {
+pub(crate) fn apply(app: &AppCoordinator, plan: ImportPlan, read: Vec<ReadProfile>) -> u64 {
     let _serial = crate::telemetry::test_client::serial();
     apply_under(app, plan, read, ardia_telemetry::consent_now())
 }

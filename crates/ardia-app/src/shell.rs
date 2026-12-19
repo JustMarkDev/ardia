@@ -29,7 +29,7 @@ mod platform;
 mod pump;
 mod utility;
 
-use backend::ShellBackend;
+pub(crate) use backend::ShellBackend;
 pub use dock::{FLOATING_WINDOW_LEVEL, ShownWindow, floats_over_the_app};
 use downloads::DownloadsChoice;
 pub use downloads::DownloadsQuestion;
@@ -169,7 +169,7 @@ fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
 }
 
 pub struct Shell {
-    coordinator: Arc<AppCoordinator>,
+    pub(crate) coordinator: Arc<AppCoordinator>,
     quits_with_last_window: bool,
     windows_ran_out: bool,
     mode: ShellMode,

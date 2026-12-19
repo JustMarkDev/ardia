@@ -1,5 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "macos.rs")]
-mod native;
+use crate::platform::system_metrics as native;
 
 #[cfg(unix)]
 #[path = "unix.rs"]
@@ -14,7 +13,7 @@ pub(super) use native::{
 };
 pub use usage::{load_average, resource_usage};
 
-pub(super) struct Graphics {
+pub(crate) struct Graphics {
     pub gpu: Option<String>,
     pub displays: u32,
     pub scale: f64,

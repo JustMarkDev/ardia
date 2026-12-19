@@ -259,7 +259,7 @@ class CoverageTest(unittest.TestCase):
 
     def test_macos_serial_groups_and_process_global_tests_run_alone(self):
         serial = ["bundle_script::one", "tests::bundle_script::two", "tests::secret_service_read"]
-        isolated = ["dev_hot_tokens::reload", "profile_move_decline::dialog", "pip_auto_reopen::one", "pip_document_window::two"]
+        isolated = ["dev_hot_tokens::reload", "macos_integration::dev_hot_tokens::watch", "profile_move_decline::dialog", "pip_auto_reopen::one", "pip_document_window::two"]
         isolated += ["race_lab::one", "race_lab::two"]
         ordinary = [f"ordinary_{i}" for i in range(48)]
         names = serial + isolated + ordinary
@@ -285,7 +285,7 @@ class CoverageTest(unittest.TestCase):
         bundle = "macos_integration::bundle_script::"
         packaging = bundle + "packaging_without_chromium_makes_a_signed_app"
         concurrent = bundle + "two_builds_into_one_folder_both_finish_with_a_signed_app"
-        files = [f"control_areas::files::case_{i}" for i in range(8)]
+        files = [f"macos_integration::control_files::case_{i}" for i in range(8)]
         toast = "macos_integration::toast_icons::the_copied_check_reveal_blends"
         ordinary = [toast] + [f"menu_marks::case_{i}" for i in range(18)]
         serial = [bundle + "help", packaging, concurrent]
@@ -589,6 +589,8 @@ class DiscoveryTest(unittest.TestCase):
             ("ardia_app", "platform::browser_settings::settings_is_offered_login_item_on_linux_and_windows_but_not_default_browser"),
             ("ardia_app", "platform::build_tests::a_build_without_a_bundle_reports_the_ardia_version_and_its_channel"),
             ("ardia_app", "platform::backend::notification_tests::a_hosted_background_launch_uses_silent_notifiers"),
+            ("ardia_app", "platform::synthetic_input::tests::mixed_scrolls_stay_on_the_platform_input_path"),
+            ("ardia_app", "updater::platform::desktop::tests::windows_style_lifecycle_covers_held_for_quit_installing_guard_and_failure_recovery"),
         ):
             self.assertTrue(gpui.is_selected(selectors, target, test), test)
 
@@ -675,7 +677,7 @@ class DiscoveryTest(unittest.TestCase):
         ))
         app_selectors = gpui.discover_selectors("ardia-app")
         self.assertTrue(gpui.is_selected(
-            app_selectors, "integration", "dev_hot_tokens::a_saved_tokens_file_applies_and_wakes_a_reload_within_the_ceiling",
+            app_selectors, "integration", "macos_integration::dev_hot_tokens::a_saved_tokens_file_applies_and_wakes_a_reload_within_the_ceiling",
         ))
         self.assertTrue(gpui.is_selected(
             app_selectors, "ardia_app",
@@ -685,7 +687,7 @@ class DiscoveryTest(unittest.TestCase):
             app_selectors, "integration", "macos_integration::private_pasteboard::concealed_type",
         ))
         self.assertTrue(gpui.is_selected(
-            app_selectors, "integration", "control_areas::files::a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser",
+            app_selectors, "integration", "macos_integration::control_files::a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser",
         ))
         for target, test in (
             ("integration", "coordinator::platform::the_control_socket_speaks_json_lines"),
@@ -699,8 +701,13 @@ class DiscoveryTest(unittest.TestCase):
             ("ardia_app", "platform::pty::enter_if_requested"),
             ("ardia_app", "platform::quarantine_tests::moving_a_download_preserves_its_quarantine_attribute"),
             ("ardia_app", "platform::webkit_host::site_tests::webkit_external_app_answer_after_native_commit_before_queued_cleanup_neither_grants_nor_launches"),
-            ("ardia_app", "import_run::platform::browser::tests::safari_direct_reads_the_library_folder"),
+            ("ardia_app", "platform::browser_import::tests::safari_direct_reads_the_library_folder"),
+            ("ardia_app", "platform::context_menu_share_tests::each_kind_of_page_share_becomes_one_item"),
+            ("ardia_app", "platform::handoff_pressed::pressing_done_on_the_card_answers_through_the_app"),
+            ("ardia_app", "platform::sidebar_edge::tests::a_watch_registered_before_order_front_follows_the_window_until_release"),
+            ("ardia_app", "platform::synthetic_input::tests::cursor_updates_go_through_appkit"),
             ("ardia_app", "updater::platform::tests::clicking_update_while_downloading_arms_auto_install_on_ready"),
+            ("ardia_app", "updater::platform::desktop::tests::linux_style_lifecycle_covers_found_ready_relaunch_and_newer_than_latest"),
             ("integration", "macos_integration::menu_find::the_built_find_menu_keeps_settings_search_available_over_internal_pages"),
             ("integration", "macos_integration::menu_marks::the_built_bar_carries_checks_disabled_items_and_titles"),
             ("ardia_app", "platform::config_settings_tests::config_settings_apply_at_start_win_when_the_file_changes_and_report_problems"),
@@ -708,7 +715,7 @@ class DiscoveryTest(unittest.TestCase):
             ("ardia_app", "platform::forward_tests::mac_launch_preserves_link_order_and_window_type_across_the_socket_limit"),
             ("ardia_app", "platform::link_activation::order::tests::only_a_missing_key_window_needs_candidate_queries"),
             ("ardia_app", "platform::telemetry_snapshot_tests::changed_settings_are_reported_against_their_defaults"),
-            ("ardia_app", "boot::platform::hosted_input::tests::window_cycle_uses_the_physical_key_across_keyboard_layouts"),
+            ("ardia_app", "platform::boot::hosted_input::tests::window_cycle_uses_the_physical_key_across_keyboard_layouts"),
             ("ardia_app", "platform::bundle_icon::tests::a_bare_flag_repair_clears_only_the_flag_and_never_while_an_icon_file_exists"),
             ("ardia_app", "platform::update_prewarm::tests::spawning_after_stop_starts_nothing"),
             ("ardia_app", "platform::avif_tests::an_avif_icon_decodes_like_the_engine_accepts_it"),
@@ -717,7 +724,7 @@ class DiscoveryTest(unittest.TestCase):
             ("ardia_app", "platform::installed_app_launch_tests::a_failed_app_launch_runs_the_fallback_instead_of_losing_the_link"),
             ("ardia_app", "platform::meadow_mac::tests::the_intro_covers_the_browser_windows_screen_first"),
             ("ardia_app", "platform::sync_keys::the_keychain_store_round_trips_under_a_test_service"),
-            ("ardia_app", "telemetry_events::platform::native::hardware_props_include_graphics_and_display_scale"),
+            ("ardia_app", "platform::system_metrics::hardware_props_include_graphics_and_display_scale"),
             ("ardia_app", "platform::cli::prewarm_env_is_read_once_from_the_launch_environment"),
             ("ardia_app", "platform::gpu_access::helper_exit_wakes_the_gpu_check"),
             ("ardia_app", "platform::global_hotkey::tests::wanted_keys_stay_until_settings_profiles_or_activation_change"),
@@ -734,7 +741,7 @@ class DiscoveryTest(unittest.TestCase):
             ("ardia_app", "platform::native_menu::the_menu_does_not_queue_work_for_an_unloaded_extension_list"),
             ("ardia_app", "native_messaging::tests::macos::mac_sync_repairs_an_owned_group_writable_hosts_directory"),
             ("ardia_app", "sync_engine::folder_watch::tests::macos::failed_switch_to_a_new_folder_drops_the_old_stream_and_retries"),
-            ("ardia_app", "telemetry_events::platform::native::freeze_and_suggest_mappings_match_the_old_tables"),
+            ("ardia_app", "platform::system_metrics::freeze_and_suggest_mappings_match_the_old_tables"),
         ):
             self.assertTrue(gpui.is_selected(app_selectors, target, test), test)
         self.assertFalse(gpui.is_selected(
@@ -742,7 +749,7 @@ class DiscoveryTest(unittest.TestCase):
         ))
         self.assertTrue(gpui.is_selected(
             app_selectors, "ardia_app",
-            "import_run::cases::macos::arc_on_duckduckgo_makes_it_the_search_engine_unless_one_was_chosen",
+            "platform::import_cases::arc_on_duckduckgo_makes_it_the_search_engine_unless_one_was_chosen",
         ))
         self.assertFalse(gpui.is_selected(
             app_selectors, "ardia_app", "race_lab::wakes::wakes_once",
@@ -4068,6 +4075,15 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(self.plan("crates/ardia-ui/src/lib.rs")["crates"], ["ardia-app", "ardia-ui"])
         self.assertTrue(self.plan("crates/ardia-ui/src/lib.rs")["macos_visual"])
         self.assertEqual(len(self.plan("crates/ardia-state/src/lib.rs")["crates"]), 3)
+
+    def test_refusal_dialog_body_keeps_the_attached_harness_jobs(self):
+        for land in (False, True):
+            entry = "crates/ardia-app/tests/refusal_dialog_attached.rs"
+            body = "crates/ardia-app/tests/refusal_dialog/mod.rs"
+            self.assertEqual(
+                self.planner.plan(self.packages, [body], land=land),
+                self.planner.plan(self.packages, [entry], land=land),
+            )
 
     def test_fake_engine_adapters_scope_to_their_own_platform(self):
         crate = "crates/ardia-app-host"

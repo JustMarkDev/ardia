@@ -4,8 +4,7 @@ use std::sync::atomic::Ordering;
 use super::*;
 use crate::control_peer::Verdict;
 
-#[cfg_attr(target_os = "linux", path = "unix/linux.rs")]
-mod platform;
+use crate::platform::doorbell_admission as platform;
 
 impl AppCoordinator {
     pub fn admit_control_peer(

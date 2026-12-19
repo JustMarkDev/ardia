@@ -40,9 +40,9 @@ impl RelaunchFlags {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RelaunchTarget {
     pub(crate) program: PathBuf,
-    data_dir: PathBuf,
-    named: bool,
-    background: bool,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) named: bool,
+    pub(crate) background: bool,
     pub(crate) flags: RelaunchFlags,
 }
 
@@ -83,18 +83,6 @@ impl RelaunchTarget {
             background,
             flags: flags.clone(),
         })
-    }
-
-    #[cfg(any(windows, target_os = "linux", test))]
-    pub(crate) fn apply_environment(&self, command: &mut std::process::Command) {
-        use crate::cli::{BACKGROUND_ENV, DATA_DIR_ENV};
-        command.env_remove(DATA_DIR_ENV).env_remove(BACKGROUND_ENV);
-        if self.named {
-            command.env(DATA_DIR_ENV, &self.data_dir);
-        }
-        if self.background {
-            command.env(BACKGROUND_ENV, "1");
-        }
     }
 
     pub(crate) fn start(&self) -> std::io::Result<()> {

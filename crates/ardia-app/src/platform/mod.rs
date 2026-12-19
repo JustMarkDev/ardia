@@ -16,6 +16,10 @@ mod app_links;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod backend;
+#[path = "../boot/platform.rs"]
+pub(crate) mod boot;
+#[path = "../import_run/platform/browser.rs"]
+pub(crate) mod browser_import;
 #[path = "../system_probe/browser.rs"]
 pub(crate) mod browser_settings;
 #[cfg(test)]
@@ -41,6 +45,8 @@ pub mod dia_tabs;
 pub(crate) mod dialogs;
 #[path = "../control_doorbell/prompt.rs"]
 pub(crate) mod doorbell_prompt;
+#[path = "../shared_folders/sharing.rs"]
+pub(crate) mod folder_sharing;
 #[path = "../folder_watch/mod.rs"]
 pub mod folder_watch;
 #[path = "../full_screen_menu_bar/platform.rs"]
@@ -83,6 +89,8 @@ pub mod menu_catalog;
 pub(crate) mod menu_pick;
 #[path = "../menu_swatch.rs"]
 pub mod menu_swatch;
+#[path = "../mouse_gestures/platform.rs"]
+pub(crate) mod mouse_gestures;
 #[path = "../mouse_shortcuts/platform.rs"]
 pub(crate) mod mouse_shortcuts;
 #[path = "../menu_bridge/native.rs"]
@@ -102,6 +110,8 @@ pub(crate) mod page_window_drag;
 mod path_picker_tests;
 #[path = "../peek_links/platform.rs"]
 pub(crate) mod peek_links;
+#[path = "../content_blocker/pick/platform.rs"]
+pub(crate) mod pick_observer;
 #[path = "../pip_activation/platform.rs"]
 pub(crate) mod pip_activation;
 #[path = "../plugins/v3/ui/file_dialog/platform.rs"]
@@ -118,8 +128,13 @@ pub(crate) mod private_pasteboard;
 pub(crate) mod process_group;
 #[path = "../profiling/platform.rs"]
 pub(crate) mod profiling;
+#[path = "../recorder/platform.rs"]
+pub(crate) mod recorder;
 #[path = "../sync_engine/recovery_kit/platform.rs"]
 pub(crate) mod recovery_kit;
+#[cfg(all(test, unix))]
+#[path = "../relaunch/bundle.rs"]
+pub(crate) mod relaunch_bundle;
 #[path = "../screen_capture/platform.rs"]
 pub(crate) mod screen_capture;
 #[path = "../scripting.rs"]
@@ -133,6 +148,8 @@ pub(crate) mod scroll_phase;
 pub(crate) mod scroll_phase_cancel;
 #[path = "../scroll_zoom/platform.rs"]
 pub(crate) mod scroll_zoom;
+#[path = "../sidebar_edge/platform.rs"]
+pub(crate) mod sidebar_edge;
 #[cfg(unix)]
 #[path = "../ipc/unix/platform.rs"]
 pub(crate) mod socket_access;
@@ -142,11 +159,15 @@ pub(crate) mod staged_copies;
 pub(crate) mod symbols;
 #[path = "../sync_engine/actions/platform/mod.rs"]
 pub mod sync_actions;
+#[path = "../synthetic_input/platform.rs"]
+pub(crate) mod synthetic_input;
 #[cfg(test)]
 #[path = "../synthetic_input/characters.rs"]
 pub(crate) mod synthetic_input_characters;
 #[path = "../system_contrast/platform.rs"]
 pub(crate) mod system_contrast;
+#[path = "../telemetry_events/platform/native.rs"]
+pub(crate) mod system_metrics;
 #[path = "../system_permissions/platform.rs"]
 pub(crate) mod system_permissions;
 #[path = "../system_setup/platform.rs"]
@@ -159,11 +180,16 @@ pub(crate) mod text_services;
 pub(crate) mod token_watcher;
 #[path = "../undo_reopen/platform.rs"]
 pub(crate) mod undo_reopen;
+#[cfg(test)]
+#[path = "../screen_share/webkit_capture.rs"]
+mod webkit_capture;
 #[path = "../webkit/host/platform.rs"]
 pub(crate) mod webkit_host;
 #[cfg(any(not(windows), test))]
 #[path = "../host_window/corners.rs"]
 pub(crate) mod window_corners;
+#[path = "../window_frames/platform.rs"]
+pub(crate) mod window_frames;
 #[path = "../window_present/platform.rs"]
 pub(crate) mod window_present;
 #[path = "../window_roles.rs"]

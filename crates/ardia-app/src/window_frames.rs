@@ -5,8 +5,7 @@ use ardia_state::model::Frame;
 use ardia_state::windows::WindowKind;
 use ardia_ui::UtilityWindowKind;
 
-#[cfg_attr(target_os = "macos", path = "window_frames/macos/mod.rs")]
-mod platform;
+use crate::platform::window_frames as platform;
 
 pub use crate::acted_full_screen::Rect;
 pub use platform::*;

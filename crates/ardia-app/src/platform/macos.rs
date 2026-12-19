@@ -22,6 +22,10 @@ mod avif_tests;
 #[cfg(test)]
 #[path = "../backdrop/tests/macos.rs"]
 mod backdrop_tests;
+#[path = "../boot/macos.rs"]
+pub(crate) mod boot;
+#[path = "../import_run/platform/macos.rs"]
+pub(crate) mod browser_import;
 #[path = "../bundle_icon/macos.rs"]
 pub(crate) mod bundle_icon;
 #[path = "../calendar/macos.rs"]
@@ -44,6 +48,9 @@ pub(crate) mod close_warnings;
 mod config_settings_tests;
 #[path = "../context_menu_share/macos.rs"]
 pub(crate) mod context_menu_share;
+#[cfg(test)]
+#[path = "../context_menu_share/tests.rs"]
+mod context_menu_share_tests;
 #[path = "../control_peer/macos.rs"]
 pub(crate) mod control_peer;
 #[path = "../control_signals/macos.rs"]
@@ -57,10 +64,14 @@ mod dia_tabs_mac;
 mod dia_tabs_shared;
 #[path = "../library_actions/dialogs/macos.rs"]
 pub(crate) mod dialogs;
+#[path = "../control_doorbell/unix/platform.rs"]
+pub(crate) mod doorbell_admission;
 #[path = "../control_doorbell/macos.rs"]
 pub(crate) mod doorbell_prompt;
 #[path = "../library_actions/unix/macos.rs"]
 pub(crate) mod file_rename;
+#[path = "../shared_folders/macos.rs"]
+pub(crate) mod folder_sharing;
 #[path = "../folder_watch/apple.rs"]
 pub mod folder_watch;
 #[cfg(test)]
@@ -79,12 +90,18 @@ pub(crate) mod gpu_access;
 #[cfg(test)]
 #[path = "../host_window/gpui.rs"]
 pub(crate) mod gpui_window;
+#[cfg(test)]
+#[path = "../handoff/pressed.rs"]
+mod handoff_pressed;
 #[path = "../hidden_pages/macos.rs"]
 pub mod hidden_pages_mac;
 #[path = "../host_window/macos.rs"]
 pub(crate) mod host_window;
 #[path = "../hosted_desktop/platform.rs"]
 pub(crate) mod hosted_desktop;
+#[cfg(test)]
+#[path = "../import_run/cases/macos.rs"]
+mod import_cases;
 #[cfg(test)]
 #[path = "../import/tests/macos.rs"]
 mod import_tests;
@@ -129,6 +146,8 @@ pub mod menu_swatch;
 #[cfg(test)]
 #[path = "../menu_tracking/macos_tests.rs"]
 mod menu_tracking_tests;
+#[path = "../mouse_gestures/mac.rs"]
+pub(crate) mod mouse_gestures;
 #[path = "../mouse_shortcuts/macos.rs"]
 pub(crate) mod mouse_shortcuts;
 #[path = "../menu_bridge/macos/mod.rs"]
@@ -154,6 +173,12 @@ pub(crate) mod page_swipe;
 pub(crate) mod page_window_drag;
 #[path = "../peek_links/macos.rs"]
 pub(crate) mod peek_links;
+#[cfg(not(test))]
+#[path = "../content_blocker/pick/macos.rs"]
+pub(crate) mod pick_observer;
+#[cfg(test)]
+#[path = "../content_blocker/pick/platform.rs"]
+pub(crate) mod pick_observer;
 #[path = "../pip_activation/macos.rs"]
 pub(crate) mod pip_activation;
 #[path = "../plugins/v3/ui/file_dialog/macos.rs"]
@@ -193,10 +218,17 @@ pub mod pty;
 #[cfg(test)]
 #[path = "../download_mover/quarantine_tests.rs"]
 mod quarantine_tests;
+#[path = "../recorder/macos.rs"]
+pub(crate) mod recorder;
 #[path = "../sync_engine/recovery_kit/macos.rs"]
 pub(crate) mod recovery_kit;
 #[path = "../relaunch/macos.rs"]
 pub(crate) mod relaunch;
+#[path = "../relaunch/bundle.rs"]
+pub(crate) mod relaunch_bundle;
+#[cfg(test)]
+#[path = "../relaunch/environment.rs"]
+mod relaunch_environment;
 #[path = "../plugins/v3/safe_mode/macos.rs"]
 pub(crate) mod safe_mode;
 #[path = "../screen_capture/macos.rs"]
@@ -211,6 +243,8 @@ pub(crate) mod scroll_phase;
 pub(crate) mod scroll_phase_cancel;
 #[path = "../scroll_zoom/macos.rs"]
 pub(crate) mod scroll_zoom;
+#[path = "../sidebar_edge/macos.rs"]
+pub(crate) mod sidebar_edge;
 #[path = "../ipc/unix/macos.rs"]
 pub(crate) mod socket_access;
 #[path = "../updater/staged_copies/macos.rs"]
@@ -224,10 +258,14 @@ pub mod sync_actions;
 pub(crate) mod sync_key_adoption;
 #[path = "../sync_engine/keys/macos.rs"]
 pub(crate) mod sync_keys;
+#[path = "../synthetic_input/macos/mod.rs"]
+pub(crate) mod synthetic_input;
 #[path = "../synthetic_input/characters.rs"]
 pub(crate) mod synthetic_input_characters;
 #[path = "../system_contrast/macos.rs"]
 pub(crate) mod system_contrast;
+#[path = "../telemetry_events/platform/macos.rs"]
+pub(crate) mod system_metrics;
 #[path = "../system_permissions/macos.rs"]
 pub(crate) mod system_permissions;
 #[path = "../system_probe/macos.rs"]
@@ -256,11 +294,17 @@ pub(crate) mod update_worker;
 #[cfg(test)]
 #[path = "../premain/uptime.rs"]
 pub(crate) mod uptime;
+#[path = "../screen_share/webkit_capture.rs"]
+mod webkit_capture;
+#[path = "../screen_share/webkit_display.rs"]
+mod webkit_display;
 #[path = "../webkit/host/macos.rs"]
 pub(crate) mod webkit_host;
 #[cfg(test)]
 #[path = "../host_window/corners.rs"]
 pub(crate) mod window_corners;
+#[path = "../window_frames/macos/mod.rs"]
+pub(crate) mod window_frames;
 #[path = "../window_present/macos.rs"]
 pub(crate) mod window_present;
 #[path = "../window_roles/macos.rs"]
@@ -279,7 +323,7 @@ pub mod update_prewarm;
 
 pub(crate) mod launch {
     pub use super::update_prewarm;
-    pub use crate::boot::platform::*;
+    pub use crate::platform::boot::*;
 }
 
 pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platform::OsKind::Mac);
@@ -311,6 +355,8 @@ pub(crate) fn question_poll(after: std::time::Duration) -> futures::channel::one
 pub(crate) use tab_pictures::decode_thumbnail_bgra;
 
 pub(crate) use update_relaunch::take_update;
+#[cfg(test)]
+pub(crate) use update_relaunch::{UpdateFlags, update_flags};
 
 pub mod meadow {
     pub use super::meadow_mac::{self as mac, Shown, shown};

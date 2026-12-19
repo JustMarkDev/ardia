@@ -1,8 +1,6 @@
-use super::*;
 use ardia_platform::OsKind;
 
-#[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
-mod browser;
+use crate::platform::browser_import as browser;
 
 pub(super) use browser::{dia_tabs_from_dia, read_dia_sidebar, read_safari};
 

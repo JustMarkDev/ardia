@@ -1,6 +1,6 @@
 use super::*;
 
-pub(in crate::import_run) fn decrypted<T>(
+pub(crate) fn decrypted<T>(
     outcome: crate::import_readers::chromium_secrets::Outcome<T>,
     word: &str,
     browser: &str,

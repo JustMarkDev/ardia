@@ -1,14 +1,14 @@
 use serde_json::Value;
 
-use super::{NativeScroll, Step};
+use crate::synthetic_input::{NativeScroll, Step};
 
-pub(super) const SUPPORTS_CURSOR_UPDATE: bool = false;
+pub(crate) const SUPPORTS_CURSOR_UPDATE: bool = false;
 
-pub(super) fn needs_mixed_scroll_sequence(_steps: &[Step]) -> bool {
+pub(crate) fn needs_mixed_scroll_sequence(_steps: &[Step]) -> bool {
     false
 }
 
-pub(super) fn add_status(_status: &mut Value) {}
+pub(crate) fn add_status(_status: &mut Value) {}
 
 pub fn deliver_through_appkit(_window_number: isize, _step: &Step) -> bool {
     false

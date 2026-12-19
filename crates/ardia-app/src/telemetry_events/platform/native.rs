@@ -1,30 +1,30 @@
-use super::super::PrewarmRecord;
-use super::Graphics;
+use crate::telemetry_events::PrewarmRecord;
+use crate::telemetry_events::platform::Graphics;
 
 pub fn running_image_uuid() -> Option<String> {
     None
 }
 
-pub(in crate::telemetry_events) fn thermal_state() -> Option<&'static str> {
+pub(crate) fn thermal_state() -> Option<&'static str> {
     None
 }
 
-pub(in crate::telemetry_events) fn pressure_level() -> Option<i64> {
+pub(crate) fn pressure_level() -> Option<i64> {
     None
 }
 
-pub(in crate::telemetry_events) fn chip() -> Option<String> {
+pub(crate) fn chip() -> Option<String> {
     None
 }
 
-pub(in crate::telemetry_events) fn graphics() -> Option<Graphics> {
+pub(crate) fn graphics() -> Option<Graphics> {
     None
 }
 
-pub(in crate::telemetry_events) fn update_prewarm() -> Option<PrewarmRecord> {
+pub(crate) fn update_prewarm() -> Option<PrewarmRecord> {
     None
 }
 
-pub(in crate::telemetry_events) fn cpu_and_wakeups() -> Option<(f64, f64)> {
+pub(crate) fn cpu_and_wakeups() -> Option<(f64, f64)> {
     None
 }

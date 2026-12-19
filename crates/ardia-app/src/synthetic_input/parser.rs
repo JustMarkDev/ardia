@@ -56,7 +56,7 @@ fn clicks(action: &Value) -> Result<usize, String> {
     }
 }
 
-pub(super) fn keystroke(text: &str) -> Result<Keystroke, String> {
+pub(crate) fn keystroke(text: &str) -> Result<Keystroke, String> {
     if text.is_empty() || text.len() > 64 {
         return Err("key must be 1-64 characters".to_owned());
     }

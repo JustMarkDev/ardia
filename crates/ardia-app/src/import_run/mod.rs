@@ -1,6 +1,6 @@
 mod apply;
 mod platform;
-mod read;
+pub(crate) mod read;
 mod search_engine;
 mod services;
 mod session_tabs;
@@ -9,9 +9,9 @@ mod tab_batch;
 mod unlock;
 
 #[cfg(test)]
-mod cases;
+pub(crate) mod cases;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -101,7 +101,7 @@ fn family(plan: &ImportPlan) -> Family {
     definition(&plan.source_id).map_or(Family::Chromium, |d| d.family)
 }
 
-fn wants(plan: &ImportPlan, kind: &str) -> bool {
+pub(crate) fn wants(plan: &ImportPlan, kind: &str) -> bool {
     plan.kinds.iter().any(|k| k == kind)
 }
 

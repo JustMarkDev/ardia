@@ -410,12 +410,20 @@ impl AppCoordinator {
     }
 
     pub(crate) fn control_connection_instance(&self, connection: u64) -> bool {
+        self.control_connection_matches(connection, |grant, retired| grant.instance && !retired)
+    }
+
+    pub(crate) fn control_connection_matches(
+        &self,
+        connection: u64,
+        matches: impl FnOnce(&Grant, bool) -> bool,
+    ) -> bool {
         self.control_gate()
             .state
             .lock()
             .live
             .get(&connection)
-            .is_some_and(|live| live.grant.instance && !live.retired)
+            .is_some_and(|live| matches(&live.grant, live.retired))
     }
 
     pub(crate) fn retire_control_programs(&self) {

@@ -1,6 +1,6 @@
 #[path = "../applescript_main_thread.rs"]
 mod applescript_main_thread;
-#[path = "../../common/mod.rs"]
+#[path = "../../common/macos.rs"]
 pub(super) mod common;
 #[path = "../hosted_input.rs"]
 mod hosted_input;

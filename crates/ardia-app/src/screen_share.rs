@@ -22,13 +22,13 @@ const MAX_POPUP_NESTING: usize = 8;
 const TAB_SOURCE: &str = "web-contents-media-stream://";
 
 #[derive(Clone, Debug)]
-struct Pending {
-    view: DisplayRequest,
-    frame: String,
-    page_id: u32,
-    page_url: String,
-    webkit: bool,
-    popup: Option<EngineTabId>,
+pub(crate) struct Pending {
+    pub(crate) view: DisplayRequest,
+    pub(crate) frame: String,
+    pub(crate) page_id: u32,
+    pub(crate) page_url: String,
+    pub(crate) webkit: bool,
+    pub(crate) popup: Option<EngineTabId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +46,7 @@ struct PopupOrigin {
 
 #[derive(Debug, Default)]
 pub struct ShareState {
-    requests: HashMap<TabId, Pending>,
+    pub(crate) requests: HashMap<TabId, Pending>,
     popups: HashMap<EngineTabId, PopupOrigin>,
     shares: HashMap<TabId, Vec<TabShare>>,
     popup_shares: HashMap<EngineTabId, Vec<TabShare>>,
@@ -451,58 +451,13 @@ impl AppCoordinator {
         }
     }
 
-    #[cfg(target_os = "macos")]
-    pub(crate) fn webkit_display_request(&self, tab: &TabId, origin: String, frame_origin: String) {
-        let request = Pending {
-            view: DisplayRequest {
-                id: uuid::Uuid::new_v4().to_string(),
-                origin,
-                frame_origin,
-                audio: None,
-                controller: false,
-            },
-            frame: String::new(),
-            page_id: 0,
-            page_url: String::new(),
-            webkit: true,
-            popup: None,
-        };
-        let stale = self
-            .bridge
-            .lock()
-            .share
-            .requests
-            .insert(tab.clone(), request);
-        if let Some(stale) = stale {
-            self.answer_page(tab, &stale, None, false);
-        }
-        self.signal.emit(HostTopics::PAGE);
-    }
-
-    #[cfg(any(test, target_os = "macos"))]
-    pub(crate) fn webkit_capture_dropped(&self, tab: &TabId, request_ids: Vec<String>) {
-        {
-            let mut bridge = self.bridge.lock();
-            if bridge.share.requests.get(tab).is_some_and(|r| r.webkit) {
-                bridge.share.requests.remove(tab);
-                let idle = bridge.share.clear_previews_if_idle();
-                drop(bridge);
-                if idle {
-                    crate::screen_capture::clear_thumbs();
-                }
-                self.signal.emit(HostTopics::PAGE);
-            }
-        }
-        let mut changed = false;
-        for id in request_ids {
-            changed |= self.bridge.lock().prompts.settle_request(&id).is_some();
-        }
-        if changed {
-            self.publish_prompts(tab);
-        }
-    }
-
-    fn answer_page(&self, tab: &TabId, request: &Pending, source: Option<&str>, audio: bool) {
+    pub(crate) fn answer_page(
+        &self,
+        tab: &TabId,
+        request: &Pending,
+        source: Option<&str>,
+        audio: bool,
+    ) {
         if request.webkit {
             crate::webkit::permissions::answer_display(tab, source);
             return;

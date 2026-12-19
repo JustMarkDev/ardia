@@ -4,10 +4,9 @@ use gpui::{
 };
 use serde_json::Value;
 
-mod key_codes;
-mod parser;
-#[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
-mod platform;
+pub(crate) mod key_codes;
+pub(crate) mod parser;
+use crate::platform::synthetic_input as platform;
 
 pub use parser::parse;
 pub use platform::{deliver_through_appkit, post_native_scrolls};
@@ -245,7 +244,7 @@ impl Step {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::key_codes::native_key_code;
     use super::parser::keystroke;
     use super::*;
@@ -365,7 +364,7 @@ mod tests {
         assert!(parse(&json!({ "type": "text", "text": long })).is_err());
     }
 
-    pub(super) fn native_key_batch() -> Vec<Step> {
+    pub(crate) fn native_key_batch() -> Vec<Step> {
         parse(&json!({ "actions": [
             { "type": "key", "key": "alt-backspace", "native": true },
             { "type": "insert_text", "text": "\u{65E5}", "replacing": [0, 1] },

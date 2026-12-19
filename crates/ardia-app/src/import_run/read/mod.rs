@@ -1,7 +1,7 @@
 use super::*;
 use chromium::{read_autofill, read_chromium, read_secrets};
 
-pub(super) mod chromium;
+pub(crate) mod chromium;
 pub(super) mod firefox;
 
 fn asks_app(plan: &ImportPlan) -> bool {
@@ -23,7 +23,7 @@ fn dia_source(plan: &ImportPlan, asks: bool) -> bool {
     plan.source_id == "dia" && (asks || plan.profiles.iter().any(|p| p.dia_sidebar))
 }
 
-pub(super) fn sidebar_kinds(plan: &ImportPlan, asks: bool) -> Vec<&'static str> {
+pub(crate) fn sidebar_kinds(plan: &ImportPlan, asks: bool) -> Vec<&'static str> {
     if !dia_source(plan, asks) {
         return Vec::new();
     }

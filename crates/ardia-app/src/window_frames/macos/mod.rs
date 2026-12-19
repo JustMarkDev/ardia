@@ -23,7 +23,7 @@ use ardia_engine::NativeWindowHandle;
 use ardia_state::WindowId;
 use ardia_state::windows::WindowKind;
 
-use super::{FrameChange, FrameSink, Rect};
+use crate::window_frames::{FrameChange, FrameSink, Rect};
 
 use crate::host_window::backend::FULL_SCREEN_MASK;
 
@@ -284,7 +284,7 @@ fn changed(key: usize, registration: u64, change: FrameChange) {
         return;
     };
     let live: bool = unsafe { msg_send![&*window, inLiveResize] };
-    let Some(delay) = super::report_delay(change, live) else {
+    let Some(delay) = crate::window_frames::report_delay(change, live) else {
         return;
     };
     let generation = BOOK.with(|book| {
@@ -333,16 +333,16 @@ fn report(key: usize) {
         let parent: *mut AnyObject = msg_send![&*window, parentWindow];
         (frame, style & FULL_SCREEN_MASK != 0, !parent.is_null())
     };
-    if !super::reportable(full_screen, has_parent) {
+    if !crate::window_frames::reportable(full_screen, has_parent) {
         return;
     }
     if records_last_frame
         && let Some(text) = unsafe { descriptor(Retained::as_ptr(&window).cast_mut()) }
     {
-        save_string(super::LAST_FRAME_KEY, &text);
+        save_string(crate::window_frames::LAST_FRAME_KEY, &text);
     }
     let size = [frame.size.width, frame.size.height];
-    let fitted = super::fitted(fit, size);
+    let fitted = crate::window_frames::fitted(fit, size);
     if !fitted {
         BOOK.with(|book| {
             if let Some(watched) = book.borrow_mut().watched.get_mut(&key) {
@@ -350,7 +350,7 @@ fn report(key: usize) {
             }
         });
     }
-    sink(id, super::frame_of(rect(frame)), fitted);
+    sink(id, crate::window_frames::frame_of(rect(frame)), fitted);
 }
 
 fn unwatch(key: usize) {
@@ -436,7 +436,7 @@ pub fn watch(
                 native: weak,
                 registration,
                 window,
-                records_last_frame: super::records_last_frame(kind),
+                records_last_frame: crate::window_frames::records_last_frame(kind),
                 generation: 0,
                 unreported: true,
                 fit,

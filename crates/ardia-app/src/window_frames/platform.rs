@@ -3,7 +3,7 @@ use ardia_state::WindowId;
 use ardia_state::windows::WindowKind;
 use ardia_ui::UtilityWindowKind;
 
-use super::{FrameSink, Placement};
+use crate::window_frames::{FrameSink, Placement};
 pub use ardia_ui::window::saved_frame::{flush, flush_all};
 
 pub fn place_utility(_handle: NativeWindowHandle, _kind: UtilityWindowKind, _focus: bool) -> bool {

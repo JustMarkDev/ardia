@@ -21,8 +21,7 @@ mod groups;
 #[cfg_attr(unix, path = "shared_folders/unix.rs")]
 #[cfg_attr(windows, path = "shared_folders/windows.rs")]
 mod platform;
-#[cfg_attr(target_os = "macos", path = "shared_folders/macos.rs")]
-mod sharing;
+use crate::platform::folder_sharing as sharing;
 mod storage;
 
 pub use actions::*;

@@ -288,7 +288,7 @@ pub fn launch_mark_properties(
 }
 
 pub fn watch_appkit() {
-    crate::boot::platform::watch_appkit();
+    crate::platform::boot::watch_appkit();
 }
 
 #[cfg(test)]

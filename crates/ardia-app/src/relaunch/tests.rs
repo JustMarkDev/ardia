@@ -1,10 +1,10 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use super::unix::bundle::*;
 use super::unix::*;
 use super::*;
 use crate::cli::LaunchConfig;
+use crate::platform::relaunch_bundle::*;
 
 fn argv(list: &[&str]) -> Vec<String> {
     list.iter().map(|arg| (*arg).to_owned()).collect()

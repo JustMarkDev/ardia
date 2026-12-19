@@ -168,16 +168,17 @@ mod tests {
     use std::rc::Rc;
     use std::time::Duration;
 
-    use super::super::super as updater;
     use super::super::{
-        ATTACHED, Attached, PREFS, Prefs, Sparkle, SwitchEvent, channel_switched, current_channel,
-        default_string, deliver_outcome, remember_offer, set_default_string, set_pending,
+        ATTACHED, Attached, PREFS, Sparkle, channel_switched, default_string, deliver_outcome,
+        remember_offer, set_default_string,
     };
     use super::*;
     use crate::linux_update_kind::{
         FOUND, Found, InstallKind, PackageManager, RELAUNCH, RpmRepositories, UpdateNotice,
         finish_install, installed_awaiting_relaunch, present_with, shows_steps, take_relaunch,
     };
+    use crate::updater::{self, SwitchEvent, current_channel, set_pending};
+    use crate::windows_updates::Prefs;
 
     use crate::relaunch::names_data_dir;
 

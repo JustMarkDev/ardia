@@ -551,7 +551,10 @@ impl Sparkle {
 }
 
 #[cfg(test)]
-pub(super) use super::desktop::progress;
+#[path = "desktop/mod.rs"]
+mod desktop;
+#[cfg(test)]
+pub(super) use desktop::progress;
 
 #[cfg(test)]
 #[path = "tests/macos.rs"]

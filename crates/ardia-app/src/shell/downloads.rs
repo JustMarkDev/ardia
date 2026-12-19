@@ -47,7 +47,7 @@ impl DownloadsQuestion {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct DownloadsChoice {
+pub(crate) struct DownloadsChoice {
     pub(super) leave: bool,
     pub(super) chosen: bool,
 }

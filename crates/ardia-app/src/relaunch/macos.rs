@@ -1,5 +1,5 @@
+pub(crate) use crate::platform::relaunch_bundle::bundle_of as program;
 use crate::relaunch::RelaunchTarget;
-pub(crate) use crate::relaunch::unix::bundle::bundle_of as program;
 use std::io::PipeReader;
 use std::path::Path;
 use std::process::Command;

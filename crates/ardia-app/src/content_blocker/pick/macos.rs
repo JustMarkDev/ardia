@@ -3,20 +3,20 @@ use objc2::rc::{Retained, Weak};
 use objc2_app_kit::NSView;
 use serde_json::Value;
 
-use super::CONFIRMATION;
+use crate::content_blocker::pick::CONFIRMATION;
 #[path = "inputs.rs"]
 mod inputs;
 use inputs::{NativeInput, RecentInputs};
 
 #[derive(Default)]
-pub(super) struct Observer {
+pub(crate) struct Observer {
     page: Option<Weak<NSView>>,
     inputs: RecentInputs,
     left_press: bool,
 }
 
 impl Observer {
-    pub(super) fn arm(&mut self, page: Option<NativeViewHandle>) {
+    pub(crate) fn arm(&mut self, page: Option<NativeViewHandle>) {
         gpui_macos::observe_native_view_input(Some(note_native_input));
         self.inputs = RecentInputs::default();
         self.left_press = false;
@@ -27,7 +27,7 @@ impl Observer {
         });
     }
 
-    pub(super) fn take(&mut self, result: Option<&Value>) -> bool {
+    pub(crate) fn take(&mut self, result: Option<&Value>) -> bool {
         gpui_macos::observe_native_view_input(None);
         self.page = None;
         let mut inputs = std::mem::take(&mut self.inputs);

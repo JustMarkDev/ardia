@@ -1,8 +1,5 @@
 #![allow(dead_code)]
 
-#[cfg(target_os = "macos")]
-pub(crate) mod native;
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

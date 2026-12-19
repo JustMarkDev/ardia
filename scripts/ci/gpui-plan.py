@@ -845,7 +845,11 @@ def plan(packages, paths, full=False, changes=None, land=False):
         for path in shared
     )
     linux = full or bool(shared) or "linux" in native
-    desktop_harness = any(path in ("crates/ardia-app/tests/refusal_dialog_attached.rs", "crates/ardia-app-host/tests/fake_engine.rs") for path in shared)
+    desktop_harness = any(
+        path in ("crates/ardia-app/tests/refusal_dialog_attached.rs", "crates/ardia-app-host/tests/fake_engine.rs")
+        or path.startswith("crates/ardia-app/tests/refusal_dialog/")
+        for path in shared
+    )
     linux_os = workspace or gpui or desktop_harness or "linux" in native
     host_stub = "crates/ardia-app-host/src/unsupported.rs" in paths
     macos_inputs = [

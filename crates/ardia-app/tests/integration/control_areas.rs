@@ -16,13 +16,10 @@ use serde_json::{Value, json};
 
 use crate::common::fresh_store;
 
-#[cfg(target_os = "macos")]
-mod files;
-
-struct Rig {
-    app: Arc<AppCoordinator>,
-    engine: Arc<MockBrowserEngine>,
-    _dir: tempfile::TempDir,
+pub(crate) struct Rig {
+    pub(crate) app: Arc<AppCoordinator>,
+    pub(crate) engine: Arc<MockBrowserEngine>,
+    pub(crate) _dir: tempfile::TempDir,
     _server: ControlServer,
     writer: UnixStream,
     lines: Receiver<Option<Value>>,
@@ -31,7 +28,7 @@ struct Rig {
 }
 
 impl Rig {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::configured(false)
     }
 
@@ -119,7 +116,7 @@ impl Rig {
         }
     }
 
-    fn result(&mut self, method: &str, params: Value) -> Value {
+    pub(crate) fn result(&mut self, method: &str, params: Value) -> Value {
         let reply = self.reply(method, params);
         assert!(
             reply.get("error").is_none(),
@@ -170,7 +167,7 @@ impl Rig {
         }
     }
 
-    fn error(&mut self, method: &str, params: Value) -> (String, String) {
+    pub(crate) fn error(&mut self, method: &str, params: Value) -> (String, String) {
         let reply = self.reply(method, params);
         let error = &reply["error"];
         assert!(error.is_object(), "{method} should fail: {reply}");
@@ -180,12 +177,12 @@ impl Rig {
         )
     }
 
-    fn window(&self) -> WindowId {
+    pub(crate) fn window(&self) -> WindowId {
         let state = self.app.store().snapshot();
         state.window_order[0].clone()
     }
 
-    fn open(&self, url: &str) -> TabId {
+    pub(crate) fn open(&self, url: &str) -> TabId {
         let outcome = self
             .app
             .dispatch_action(Action::NewTab {
@@ -201,7 +198,7 @@ impl Rig {
     }
 }
 
-fn err(code: &str, message: &str) -> (String, String) {
+pub(crate) fn err(code: &str, message: &str) -> (String, String) {
     (code.into(), message.into())
 }
 

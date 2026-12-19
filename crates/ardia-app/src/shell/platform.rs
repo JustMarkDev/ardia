@@ -2,8 +2,7 @@ use super::{
     App, AppCoordinator, DownloadsChoice, DownloadsQuestion, Shell, ShellEffect, UnboundedReceiver,
 };
 
-#[cfg_attr(target_os = "linux", path = "linux.rs")]
-mod native;
+use crate::platform::shell_backend as native;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod windows;

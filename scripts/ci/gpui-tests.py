@@ -129,6 +129,7 @@ MACOS_ISOLATED_TESTS = (
     "ardia-app/ardia_app/native_messaging::tests::macos::launch_sync_writes_manifests_synchronously_before_returning_and_hits_warm_stamp",
     "ardia-app/ardia_app/power_up::platform::glow_timing::",
     "ardia-app/integration/dev_hot_tokens::",
+    "ardia-app/integration/macos_integration::dev_hot_tokens::",
     "ardia-app/integration/profile_move_decline::",
     "gpui_macos/gpui_macos/metal_prewarm::tests::first_",
     "gpui_macos/gpui_macos/window::layout_writes::",
@@ -158,7 +159,7 @@ MACOS_LIBTEST_WEIGHTS = (
     ("import_readers::adversarial_tests::macos::adversarial_sqlite_", 290),
     ("update_prewarm::tests::an_incomplete_teardown_", 280),
     ("power_up::platform::glow_timing::", 70),
-    ("control_areas::files::", 60),
+    ("macos_integration::control_files::", 60),
 )
 LIBTEST_RACE_CHUNK_TESTS = 1
 CONTROL_WRITE_ORDERINGS = "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"
