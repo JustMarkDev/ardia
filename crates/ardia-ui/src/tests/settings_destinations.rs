@@ -17,7 +17,9 @@ use crate::popovers::context_menu::{MenuEntry, MenuItem};
 use crate::popovers::extension_menus::{extension_entries, overflow_entries};
 use crate::popovers::toast::{ENGINE_VIDEO_SETTINGS_ACTION, open_settings_action};
 use crate::settings::data::SettingsQuery;
-use crate::settings::destination::{ADDRESS_BAR_ACTION_ROW, EXTENSIONS_ROW, UPDATES_ROW, WHATS_SENT_ROW};
+use crate::settings::destination::{
+    ADDRESS_BAR_ACTION_ROW, EXTENSIONS_ROW, UPDATES_ROW, WHATS_SENT_ROW,
+};
 use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
 use crate::settings::{SettingsDestination, SettingsWindowView};
@@ -311,9 +313,25 @@ fn the_whats_sent_destination_reveals_its_general_settings_row(cx: &mut TestAppC
     let settings = open_settings_for(&browser.host, cx);
     cx.update(|cx| crate::settings::request(SettingsDestination::whats_sent(), cx));
     cx.run_until_parked();
-    assert_eq!(settings.read_with(cx, |v, _| v.pane()).expect("open"), Pane::General);
-    assert_eq!(settings.read_with(cx, |v, _| v.flashed()).expect("open"), Some(WHATS_SENT_ROW));
-    assert!(settings.read_with(cx, |v, _| crate::settings::panes::block_index(&v.state.settings, &v.system, Pane::General, WHATS_SENT_ROW)).expect("open").is_some());
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.pane()).expect("open"),
+        Pane::General
+    );
+    assert_eq!(
+        settings.read_with(cx, |v, _| v.flashed()).expect("open"),
+        Some(WHATS_SENT_ROW)
+    );
+    assert!(
+        settings
+            .read_with(cx, |v, _| crate::settings::panes::block_index(
+                &v.state.settings,
+                &v.system,
+                Pane::General,
+                WHATS_SENT_ROW,
+            ))
+            .expect("open")
+            .is_some()
+    );
 }
 
 #[gpui::test]
