@@ -867,7 +867,7 @@ fn every_interleaving_of_worker_close_free_supersede_and_the_rules_answers_once(
     assert_eq!(explored, 240);
 }
 
-fn permutations<T: Copy>(items: &[T]) -> Vec<Vec<T>> {
+pub(super) fn permutations<T: Copy>(items: &[T]) -> Vec<Vec<T>> {
     if items.len() <= 1 {
         return vec![items.to_vec()];
     }

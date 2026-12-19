@@ -29,9 +29,10 @@ use objc2_web_kit::{
 };
 
 use super::first_load::{
-    FirstLoad, FirstLoadOutcome, FirstLoadSlot, FirstLoadTarget, OwnNavigations, SavedHistory,
-    Step, StepTarget, begin_first_load, begin_navigation, begin_step, begin_worker_load,
-    proceed_still_warning,
+    FirstLoad, FirstLoadOutcome, FirstLoadSlot, FirstLoadTarget, OwnNavigations, PageHold,
+    PageNavigationTarget, SavedHistory, Step, StepTarget, begin_first_load, begin_navigation,
+    begin_page_navigation, begin_step, begin_worker_load, parks_until_adopted,
+    proceed_still_warning, same_request, waits_for_rules,
 };
 use super::{
     Disposition, Evaluated, FIND_MAX_COUNT, FRAUD_WARNINGS, HIDE_PASSKEYS, PAGE_SCRIPT, PageNote,
@@ -123,6 +124,7 @@ pub struct Ivars {
     error_document: Cell<bool>,
     first_load: FirstLoadSlot,
     own_navigations: RefCell<OwnNavigations<Retained<WKNavigation>>>,
+    own_requests: RefCell<OwnNavigations<String>>,
 }
 
 type DecisionHandler = RcBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>;
@@ -179,6 +181,7 @@ impl Ivars {
             error_document: Cell::new(false),
             first_load: FirstLoadSlot::default(),
             own_navigations: RefCell::new(OwnNavigations::default()),
+            own_requests: RefCell::new(OwnNavigations::default()),
         }
     }
 }

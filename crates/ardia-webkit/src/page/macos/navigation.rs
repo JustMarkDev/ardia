@@ -168,9 +168,9 @@ pub(super) fn decide_navigation(
     preferences: &WKWebpagePreferences,
     handler: &block2::DynBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>,
 ) {
-    if delegate.ivars().tab.borrow().is_none()
-        && let Some(url) = main_frame_url(action)
-        && !url.to_ascii_lowercase().starts_with("about:")
+    let bound = delegate.ivars().tab.borrow().is_some();
+    if let Some(url) = main_frame_url(action)
+        && parks_until_adopted(&url, bound)
     {
         delegate
             .ivars()
@@ -198,7 +198,6 @@ pub(super) fn decide_navigation(
             tab,
             generation: delegate.ivars().generation.get(),
         });
-    let gated = crate::site_gate::gated_host(&url).is_some();
     let current = unsafe { web.backForwardList().currentItem() }
         .and_then(|item| unsafe { item.URL() }.absoluteString())
         .map(|s| s.to_string());
@@ -208,25 +207,88 @@ pub(super) fn decide_navigation(
         block.call((policy, NonNull::from(&*kept)))
     });
     let profile = delegate.ivars().profile.borrow().clone();
-    let gate_url = url.clone();
-    let gate_profile = profile.clone();
     if crate::site_gate::gate_origin(&profile, &url, current.as_deref()).is_some() {
         delegate.ivars().site_data_navigation.take();
     }
-    let decided: Box<dyn FnOnce()> = Box::new(move || {
-        let proceed: crate::site_gate::Proceed = Box::new(move || {
-            answer.give(WKNavigationActionPolicy::Allow);
+    let allow_now = !waits_for_rules(&url) || sent_by_browser(delegate, &url);
+    let settle = settle_page_decision(
+        PageDecision {
+            web: Weak::from_retained(&web.retain()),
+            preferences: preferences.retain(),
+            profile,
+            url,
+            current,
+            owner,
+        },
+        answer,
+    );
+    if allow_now {
+        settle(FirstLoadOutcome::Loaded);
+    } else {
+        queue_page_decision(delegate, settle);
+    }
+}
+
+struct PageDecision {
+    web: Weak<WKWebView>,
+    preferences: Retained<WKWebpagePreferences>,
+    profile: String,
+    url: String,
+    current: Option<String>,
+    owner: Option<crate::site_gate::Owner>,
+}
+
+fn settle_page_decision(
+    decision: PageDecision,
+    answer: crate::answer::Answer<WKNavigationActionPolicy>,
+) -> PageHold {
+    Box::new(move |outcome| {
+        note_page_decision(outcome);
+        let web = decision.web.load();
+        let (FirstLoadOutcome::Loaded, Some(web)) = (outcome, web) else {
+            return answer.give(WKNavigationActionPolicy::Cancel);
+        };
+        let PageDecision {
+            preferences,
+            profile,
+            url,
+            current,
+            owner,
+            ..
+        } = decision;
+        let gated = crate::site_gate::gated_host(&url).is_some();
+        let gate_url = url.clone();
+        let gate_profile = profile.clone();
+        let decided: Box<dyn FnOnce()> = Box::new(move || {
+            let proceed: crate::site_gate::Proceed = Box::new(move || {
+                answer.give(WKNavigationActionPolicy::Allow);
+            });
+            if !gated {
+                return proceed();
+            }
+            if let Err(proceed) =
+                crate::site_gate::hold(&gate_profile, &gate_url, current.as_deref(), owner, proceed)
+            {
+                proceed();
+            }
         });
-        if !gated {
-            return proceed();
+        crate::site_settings::apply(&web, &preferences, &profile, &url, decided);
+    })
+}
+
+fn note_page_decision(outcome: FirstLoadOutcome) {
+    match outcome {
+        FirstLoadOutcome::Closed => {
+            ardia_telemetry::counts::count("webkit_page_navigations_dropped_after_close");
         }
-        if let Err(proceed) =
-            crate::site_gate::hold(&gate_profile, &gate_url, current.as_deref(), owner, proceed)
-        {
-            proceed();
+        FirstLoadOutcome::Superseded => {
+            ardia_telemetry::counts::count("webkit_page_navigations_superseded_while_waiting");
         }
-    });
-    crate::site_settings::apply(web, preferences, &profile, &url, decided);
+        FirstLoadOutcome::Restored
+        | FirstLoadOutcome::RestoreFellBack
+        | FirstLoadOutcome::HistoryCleared
+        | FirstLoadOutcome::Loaded => {}
+    }
 }
 
 const PERMISSION_GRANT: isize = 1;

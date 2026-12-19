@@ -45,24 +45,65 @@ pub trait StepTarget: FirstLoadTarget {
     fn step(&self, step: Step);
 }
 
-#[derive(Debug, Default)]
+pub type PageHold = Box<dyn FnOnce(FirstLoadOutcome)>;
+
+#[derive(Default)]
 pub struct FirstLoadSlot {
     armed: Cell<u64>,
+    page: Cell<Option<(u64, PageHold)>>,
 }
 
 impl FirstLoadSlot {
     pub fn arm(&self) -> u64 {
-        let ticket = NEXT_TICKET.with(|next| {
-            let ticket = next.get().wrapping_add(1).max(1);
-            next.set(ticket);
-            ticket
-        });
+        let ticket = next_ticket();
         self.armed.set(ticket);
+        self.answer_page(FirstLoadOutcome::Superseded);
         ticket
     }
 
     pub fn disarm(&self) {
+        self.drop_own();
+        self.answer_page(FirstLoadOutcome::Superseded);
+    }
+
+    pub fn drop_own(&self) {
         self.armed.set(0);
+    }
+
+    pub fn hold_page(&self, hold: PageHold) -> u64 {
+        let ticket = next_ticket();
+        self.drop_own();
+        if let Some((_, older)) = self.page.replace(Some((ticket, hold))) {
+            older(FirstLoadOutcome::Superseded);
+        }
+        ticket
+    }
+
+    pub fn take_page(&self, ticket: u64) -> Option<PageHold> {
+        match self.page.take() {
+            Some((held, hold)) if held == ticket => Some(hold),
+            other => {
+                self.page.set(other);
+                None
+            }
+        }
+    }
+
+    pub fn close_page(&self) {
+        self.answer_page(FirstLoadOutcome::Closed);
+    }
+
+    pub fn holding_page(&self) -> bool {
+        let held = self.page.take();
+        let holding = held.is_some();
+        self.page.set(held);
+        holding
+    }
+
+    fn answer_page(&self, outcome: FirstLoadOutcome) {
+        if let Some((_, hold)) = self.page.take() {
+            hold(outcome);
+        }
     }
 
     pub fn holds(&self, ticket: u64) -> bool {
@@ -72,6 +113,32 @@ impl FirstLoadSlot {
     pub fn waiting(&self) -> bool {
         self.armed.get() != 0
     }
+}
+
+impl Drop for FirstLoadSlot {
+    fn drop(&mut self) {
+        self.close_page();
+    }
+}
+
+fn next_ticket() -> u64 {
+    NEXT_TICKET.with(|next| {
+        let ticket = next.get().wrapping_add(1).max(1);
+        next.set(ticket);
+        ticket
+    })
+}
+
+pub fn waits_for_rules(url: &str) -> bool {
+    !url.to_ascii_lowercase().starts_with("about:")
+}
+
+pub fn parks_until_adopted(url: &str, bound: bool) -> bool {
+    !bound && waits_for_rules(url)
+}
+
+pub fn same_request(sent: &str, asked: &str) -> bool {
+    sent.trim_end_matches('/') == asked.trim_end_matches('/')
 }
 
 pub const OWN_NAVIGATIONS_HELD: usize = 8;
@@ -233,6 +300,31 @@ pub fn begin_worker_load<T: FirstLoadTarget>(
     }));
 }
 
+pub trait PageNavigationTarget {
+    fn owned(&self) -> bool;
+    fn take_held(&self, ticket: u64) -> Option<PageHold>;
+}
+
+pub fn begin_page_navigation<T: PageNavigationTarget>(
+    ticket: u64,
+    resolve: impl FnOnce() -> Option<T> + 'static,
+    gate: impl FnOnce(Box<dyn FnOnce()>),
+) {
+    gate(Box::new(move || {
+        let Some(target) = resolve() else {
+            return;
+        };
+        let Some(hold) = target.take_held(ticket) else {
+            return;
+        };
+        hold(if target.owned() {
+            FirstLoadOutcome::Loaded
+        } else {
+            FirstLoadOutcome::Closed
+        });
+    }));
+}
+
 fn behind_gate<T: FirstLoadTarget>(
     resolve: impl FnOnce() -> Option<T> + 'static,
     gate: impl FnOnce(Box<dyn FnOnce()>),
@@ -250,6 +342,9 @@ fn behind_gate<T: FirstLoadTarget>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod page_tests;
 
 #[cfg(kani)]
 mod proofs {

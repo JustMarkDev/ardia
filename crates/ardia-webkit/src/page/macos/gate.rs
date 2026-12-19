@@ -39,26 +39,89 @@ impl StepTarget for OpeningPage {
         let Some(delegate) = delegate_of(&self.tab) else {
             return;
         };
-        let sent = unsafe {
+        let list = unsafe { self.web.backForwardList() };
+        let back = unsafe { list.backItem() }.map(|item| item_url(&item));
+        let forward = unsafe { list.forwardItem() }.map(|item| item_url(&item));
+        let shown = Some(current_url(&self.web));
+        let (sent, asked) = unsafe {
             match step {
-                Step::Back => self.web.goBack(),
-                Step::Forward => self.web.goForward(),
+                Step::Back => (self.web.goBack(), back),
+                Step::Forward => (self.web.goForward(), forward),
                 Step::Reload { from_origin } => match take_error_reload(&delegate) {
-                    Some(url) => start_loading(&self.web, &url),
-                    None if from_origin => self.web.reloadFromOrigin(),
-                    None => self.web.reload(),
+                    Some(url) => (start_loading(&self.web, &url), Some(url)),
+                    None if from_origin => (self.web.reloadFromOrigin(), shown),
+                    None => (self.web.reload(), shown),
                 },
-                Step::LeaveError if self.web.canGoBack() => self.web.goBack(),
+                Step::LeaveError if self.web.canGoBack() => (self.web.goBack(), back),
                 Step::LeaveError => {
                     leave_error(&delegate);
-                    start_loading(&self.web, "about:blank")
+                    (start_loading(&self.web, "about:blank"), None)
                 }
-                Step::ProceedThroughError => {
-                    take_proceed(&delegate).and_then(|url| start_loading(&self.web, &url))
-                }
+                Step::ProceedThroughError => match take_proceed(&delegate) {
+                    Some(url) => (start_loading(&self.web, &url), Some(url)),
+                    None => (None, None),
+                },
             }
         };
+        note_asked(&delegate, asked.filter(|_| sent.is_some()));
         note_sent(&delegate, sent);
+    }
+}
+
+fn item_url(item: &objc2_web_kit::WKBackForwardListItem) -> String {
+    unsafe { item.URL() }
+        .absoluteString()
+        .map(|url| url.to_string())
+        .unwrap_or_default()
+}
+
+pub(super) fn note_asked(delegate: &PageDelegate, url: Option<String>) {
+    if let Some(url) = url.filter(|url| !url.is_empty()) {
+        delegate.ivars().own_requests.borrow_mut().sent(url);
+    }
+}
+
+pub(super) fn sent_by_browser(delegate: &PageDelegate, url: &str) -> bool {
+    !delegate
+        .ivars()
+        .own_requests
+        .borrow_mut()
+        .started_by_page(|sent| same_request(sent, url))
+}
+
+pub(super) fn queue_page_decision(delegate: &PageDelegate, settle: PageHold) {
+    if delegate.ivars().first_load.waiting() {
+        ardia_telemetry::counts::count("webkit_queued_requests_dropped_for_page_navigation");
+    }
+    let ticket = delegate.ivars().first_load.hold_page(settle);
+    let target = Weak::from_retained(&delegate.retain());
+    begin_page_navigation(
+        ticket,
+        move || target.load().map(|delegate| DecidingPage { delegate }),
+        |run| crate::content_rules::when_ready(1.0, run),
+    );
+    if delegate.ivars().first_load.holding_page() {
+        ardia_telemetry::counts::count("webkit_page_navigations_held_for_rules");
+    }
+}
+
+struct DecidingPage {
+    delegate: Retained<PageDelegate>,
+}
+
+impl PageNavigationTarget for DecidingPage {
+    fn owned(&self) -> bool {
+        let tab = self.delegate.ivars().tab.borrow().clone();
+        tab.and_then(|tab| {
+            with_page(&tab, |page| {
+                Retained::as_ptr(&page.delegate) == Retained::as_ptr(&self.delegate)
+            })
+        })
+        .unwrap_or(false)
+    }
+
+    fn take_held(&self, ticket: u64) -> Option<PageHold> {
+        self.delegate.ivars().first_load.take_page(ticket)
     }
 }
 
@@ -93,7 +156,7 @@ pub(super) fn drop_waiting_for_page_navigation(
         .borrow_mut()
         .started_by_page(|sent| std::ptr::eq(&**sent, navigation));
     if by_page && delegate.ivars().first_load.waiting() {
-        delegate.ivars().first_load.disarm();
+        delegate.ivars().first_load.drop_own();
         ardia_telemetry::counts::count("webkit_queued_requests_dropped_for_page_navigation");
     }
 }

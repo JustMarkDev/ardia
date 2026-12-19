@@ -222,6 +222,7 @@ impl FirstLoadTarget for OpeningPage {
     fn restore(&self, state: &[u8]) -> bool {
         let restored = apply_history(&self.web, state);
         if restored && let Some(delegate) = delegate_of(&self.tab) {
+            note_asked(&delegate, Some(committed_url(&self.web)));
             note_restoring(&delegate);
         }
         restored
@@ -230,6 +231,7 @@ impl FirstLoadTarget for OpeningPage {
     fn load(&self, url: &str) {
         let sent = start_loading(&self.web, url);
         if let Some(delegate) = delegate_of(&self.tab) {
+            note_asked(&delegate, sent.is_some().then(|| url.to_owned()));
             note_sent(&delegate, sent);
         }
     }
@@ -360,6 +362,7 @@ fn retire(page: Page) {
     for decision in page.delegate.ivars().held_decisions.take() {
         decision.cancel();
     }
+    page.delegate.ivars().first_load.close_page();
     answer_popup_decisions_of(&page.delegate);
     cancel_history_save(&page.delegate);
     save_history_now(&page.delegate);
