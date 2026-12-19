@@ -1,0 +1,658 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  LAUNCHD_LABEL,
+  META,
+  RELOCATED,
+  SOURCES,
+  UsageError,
+  appStatus,
+  installLaunchd,
+  parseArgs,
+  prepareWorktree,
+  profileCommands,
+  cloneTree,
+  moveTree,
+  readMeta,
+  seedTarget,
+  syncWarm,
+  warmPaths,
+} from "./warm-main-lib.mjs";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const cli = path.join(here, "warm-main");
+const locked = path.join(here, "locked");
+const seedHelper = path.join(here, "..", "lib", "warm-seed.sh");
+const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "warm-main-")));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+const onMac = process.platform === "darwin";
+const hasCargo = spawnSync("cargo", ["--version"], { stdio: "ignore" }).status === 0;
+const canLock = process.platform !== "win32" && spawnSync("bash", ["-c", "command -v lockf || command -v flock"]).status === 0;
+const SHA = "c".repeat(40);
+let serial = 0;
+const fresh = (name) => path.join(root, `${name}-${serial++}`);
+const quiet = () => {};
+
+const write = (file, text = "") => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+};
+
+function makeSnapshot(warmRoot, profile = "test", meta = {}) {
+  const dir = path.join(warmRoot, profile);
+  write(path.join(dir, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+  write(path.join(dir, "debug", "deps", "libgpui.rlib"), "x".repeat(4096));
+  write(path.join(dir, "debug", ".fingerprint", "gpui-1", "lib-gpui"), "fp");
+  write(path.join(dir, SOURCES), "{}\n");
+  write(path.join(dir, RELOCATED), "[]\n");
+  write(path.join(dir, META), JSON.stringify({ version: 1, profile, sha: SHA, startedAtMs: 1, builtAtMs: 2, ...meta }));
+  return dir;
+}
+
+function envFor(base) {
+  return {
+    ...process.env,
+    ARDIA_WARM_ROOT: path.join(base, "warm"),
+    ARDIA_WARM_MAIN_APP: path.join(base, "warm-app", "main.app"),
+    ARDIA_WARM_WORKTREE: path.join(base, "warm-worktree"),
+  };
+}
+
+const listing = (dir) =>
+  fs
+    .readdirSync(dir, { recursive: true })
+    .map(String)
+    .sort();
+
+const leftovers = (dir) => fs.readdirSync(dir).filter((name) => name.includes(".warm-seed-"));
+
+test("--seed clones the snapshot into an empty target atomically, stamps when, and leaves no staging behind", { skip: !onMac && "APFS clones need macOS" }, () => {
+  const base = fresh("seed");
+  const env = envFor(base);
+  const snapshot = makeSnapshot(env.ARDIA_WARM_ROOT);
+  const dest = path.join(base, "wt", "target", "agent-a");
+  fs.mkdirSync(dest, { recursive: true });
+  const before = Date.now();
+  const result = seedTarget({ dest, env, home: base });
+  assert.equal(result.seeded, true, result.reason);
+  assert.equal(result.sha, SHA);
+  assert.ok(result.ms < 5000, `seeding took ${result.ms} ms`);
+  assert.ok(["clonefile", "cp -c"].includes(result.via), result.via);
+  assert.deepEqual(listing(dest), listing(snapshot));
+  assert.equal(fs.readFileSync(path.join(dest, "debug", "deps", "libgpui.rlib"), "utf8"), "x".repeat(4096));
+  const meta = readMeta(dest);
+  assert.equal(meta.seededFrom, snapshot);
+  assert.ok(meta.seededAtMs >= before);
+  assert.equal(readMeta(snapshot).seededAtMs, undefined, "the snapshot itself is never written");
+  assert.deepEqual(leftovers(path.dirname(dest)), []);
+  assert.equal(result.alignment.aligned, false);
+});
+
+test("cloneTree clones a whole folder with clonefile(2), keeps mtimes, and falls back to cp -c without python3", { skip: !onMac && "APFS clones need macOS" }, () => {
+  const base = fresh("clone");
+  const source = path.join(base, "src");
+  write(path.join(source, "debug", "deps", "liba.rlib"), "a");
+  write(path.join(source, "debug", ".fingerprint", "a-1", "lib-a"), "fp");
+  fs.utimesSync(path.join(source, "debug", "deps", "liba.rlib"), 1_000_000, 1_000_000);
+  for (const [name, options] of [["kernel", {}], ["fallback", { python: null }]]) {
+    const destination = path.join(base, name);
+    const result = cloneTree(source, destination, options);
+    assert.equal(result.ok, true, result.reason);
+    if (name === "fallback") assert.equal(result.via, "cp -c");
+    assert.deepEqual(listing(destination), listing(source));
+    assert.equal(fs.statSync(path.join(destination, "debug", "deps", "liba.rlib")).mtimeMs, 1_000_000_000);
+  }
+  const refused = cloneTree(path.join(base, "missing"), path.join(base, "nowhere"));
+  assert.equal(refused.ok, false);
+  assert.equal(fs.existsSync(path.join(base, "nowhere")), false);
+});
+
+test("--seed is a no-op when the target already holds files, no snapshot exists, off macOS, or across volumes", () => {
+  const base = fresh("noop");
+  const env = envFor(base);
+  const dest = path.join(base, "wt", "target");
+  const none = seedTarget({ dest, env, home: base, platform: "darwin" });
+  assert.equal(none.seeded, false);
+  assert.match(none.reason, /no warm test snapshot/);
+  assert.equal(fs.existsSync(dest), false);
+
+  makeSnapshot(env.ARDIA_WARM_ROOT);
+  const linux = seedTarget({ dest, env, home: base, platform: "linux" });
+  assert.equal(linux.seeded, false);
+  assert.match(linux.reason, /need macOS/);
+
+  let devices = 0;
+  const otherVolume = seedTarget({ dest, env, home: base, platform: "darwin", device: () => ++devices });
+  assert.equal(otherVolume.seeded, false);
+  assert.match(otherVolume.reason, /another volume/);
+
+  write(path.join(dest, "debug", "own-build"), "mine");
+  let cloned = false;
+  const busy = seedTarget({ dest, env, home: base, platform: "darwin", clone: () => (cloned = true) && { ok: true } });
+  assert.equal(busy.seeded, false);
+  assert.match(busy.reason, /already holds files/);
+  assert.equal(cloned, false);
+  assert.equal(fs.readFileSync(path.join(dest, "debug", "own-build"), "utf8"), "mine");
+
+  const inside = seedTarget({ dest: path.join(env.ARDIA_WARM_ROOT, "test", "nested"), env, home: base, platform: "darwin" });
+  assert.equal(inside.seeded, false);
+  assert.match(inside.reason, /overlaps the warm snapshots/);
+});
+
+test("a failed or interrupted clone never leaves a partial target behind", () => {
+  const base = fresh("partial");
+  const env = envFor(base);
+  makeSnapshot(env.ARDIA_WARM_ROOT);
+  const dest = path.join(base, "wt", "target");
+  const result = seedTarget({
+    dest,
+    env,
+    home: base,
+    platform: "darwin",
+    clone: (_source, staging) => {
+      write(path.join(staging, "debug", "half"), "half");
+      return { ok: false, reason: "clonefile failed: Operation not supported" };
+    },
+  });
+  assert.equal(result.seeded, false);
+  assert.match(result.reason, /cp -c failed: clonefile failed/);
+  assert.equal(fs.existsSync(dest), false);
+  assert.deepEqual(leftovers(path.dirname(dest)), []);
+});
+
+test("a target another process fills while the clone runs keeps that process's files", () => {
+  const base = fresh("race");
+  const env = envFor(base);
+  makeSnapshot(env.ARDIA_WARM_ROOT);
+  const dest = path.join(base, "wt", "target");
+  const result = seedTarget({
+    dest,
+    env,
+    home: base,
+    platform: "darwin",
+    clone: (_source, staging) => {
+      write(path.join(dest, "debug", "theirs"), "theirs");
+      write(path.join(staging, "debug", "ours"), "ours");
+      fs.copyFileSync(path.join(_source, META), path.join(staging, META));
+      return { ok: true };
+    },
+  });
+  assert.equal(result.seeded, false);
+  assert.match(result.reason, /filled up while seeding/);
+  assert.deepEqual(listing(dest), ["debug", "debug/theirs"]);
+  assert.deepEqual(leftovers(path.dirname(dest)), []);
+});
+
+function git(cwd, ...args) {
+  const result = spawnSync("git", ["-C", cwd, "-c", "user.email=warm@example.com", "-c", "user.name=warm", "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8" });
+  assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+const APP_MAIN = (answer) => `fn main() {\n    println!("{} {} {}", ${answer}, paths::manifest_dir(), stamp::DIR);\n}\n`;
+
+function makeCargoRepo(base) {
+  const seedRepo = path.join(base, "seed-repo");
+  write(path.join(seedRepo, "Cargo.toml"), '[workspace]\nresolver = "2"\nmembers = ["crates/app", "crates/core", "crates/paths", "crates/stamp"]\n');
+  write(path.join(seedRepo, "crates", "app", "Cargo.toml"), '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\ncore = { path = "../core", package = "core" }\npaths = { path = "../paths" }\nstamp = { path = "../stamp" }\n');
+  write(path.join(seedRepo, "crates", "app", "src", "main.rs"), APP_MAIN("core::answer()"));
+  write(path.join(seedRepo, "crates", "paths", "Cargo.toml"), '[package]\nname = "paths"\nversion = "0.1.0"\nedition = "2021"\n');
+  write(path.join(seedRepo, "crates", "paths", "src", "lib.rs"), 'pub fn manifest_dir() -> &\'static str {\n    env!("CARGO_MANIFEST_DIR")\n}\n');
+  write(path.join(seedRepo, "crates", "paths", "tests", "where.rs"), '#[test]\nfn manifest_dir() {\n    println!("test-manifest-dir={}", env!("CARGO_MANIFEST_DIR"));\n}\n');
+  write(path.join(seedRepo, "crates", "stamp", "Cargo.toml"), '[package]\nname = "stamp"\nversion = "0.1.0"\nedition = "2021"\n');
+  write(path.join(seedRepo, "crates", "stamp", "build.rs"), 'fn main() {\n    let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();\n    let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("dir.rs");\n    std::fs::write(out, format!("pub const DIR: &str = {:?};\\n", dir)).unwrap();\n    println!("cargo:rerun-if-changed=build.rs");\n}\n');
+  write(path.join(seedRepo, "crates", "stamp", "src", "lib.rs"), 'include!(concat!(env!("OUT_DIR"), "/dir.rs"));\n');
+  write(path.join(seedRepo, "crates", "core", "Cargo.toml"), '[package]\nname = "core"\nversion = "0.1.0"\nedition = "2021"\n');
+  write(path.join(seedRepo, "crates", "core", "src", "lib.rs"), "pub fn answer() -> u32 {\n    1\n}\n");
+  write(path.join(seedRepo, ".gitignore"), "target/\n");
+  git(base, "init", "-q", "-b", "main", seedRepo);
+  git(seedRepo, "add", "-A");
+  git(seedRepo, "commit", "-qm", "seed");
+  const origin = path.join(base, "origin.git");
+  git(base, "clone", "-q", "--bare", seedRepo, origin);
+  const main = path.join(base, "main");
+  git(base, "clone", "-q", origin, main);
+  return { origin, main };
+}
+
+function cargo(cwd, target, args) {
+  const result = spawnSync("cargo", args, { cwd, encoding: "utf8", env: { ...process.env, CARGO_TARGET_DIR: target, RUSTC_WRAPPER: "", CARGO_TERM_COLOR: "never" } });
+  assert.equal(result.status, 0, result.stderr);
+  return result;
+}
+
+const cargoBuild = (cwd, target) => cargo(cwd, target, ["build", "-v", "--offline"]).stderr;
+
+const status = (log, name) => (new RegExp(`Fresh ${name} v`).test(log) ? "fresh" : new RegExp(`Compiling ${name} v`).test(log) ? "compiled" : "absent");
+
+test("sync builds a snapshot from origin/main, and a seeded worktree rebuilds only the crates it changed", { skip: (!onMac && "APFS clones need macOS") || (!hasCargo && "needs cargo") }, () => {
+  const base = fresh("cargo");
+  const env = { ...envFor(base), ARDIA_WARM_SEED: "0" };
+  const { main } = makeCargoRepo(base);
+  const commands = [];
+  const sync = () =>
+    syncWarm({
+      repo: main,
+      profiles: ["test"],
+      env,
+      home: base,
+      commandsFor: () => [["cargo", "build", "--offline"], ["cargo", "test", "--no-run", "--offline"]],
+      run: (command, { cwd, env: runEnv }) => {
+        commands.push(command.join(" "));
+        const result = spawnSync(command[0], command.slice(1), { cwd, env: runEnv, encoding: "utf8" });
+        assert.equal(result.status, 0, `${command.join(" ")}: ${result.stderr}`);
+      },
+      log: quiet,
+    });
+  const first = sync();
+  const sha = git(main, "rev-parse", "origin/main");
+  assert.equal(first.sha, sha);
+  assert.deepEqual(first.built, ["test"]);
+  const snapshot = path.join(env.ARDIA_WARM_ROOT, "test");
+  assert.equal(readMeta(snapshot).sha, sha);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(snapshot, SOURCES), "utf8"))["crates/core/src/lib.rs"]);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(snapshot, RELOCATED), "utf8")),
+    ["crates/paths/src/lib.rs", "crates/paths/tests/where.rs", "crates/stamp/build.rs"],
+    "only the crates whose build embeds the warm worktree's path are marked, never core or third-party code",
+  );
+  assert.equal(fs.readdirSync(env.ARDIA_WARM_ROOT).filter((name) => name.startsWith(".")).length, 0, "no staging or old snapshot is left");
+
+  commands.length = 0;
+  const second = sync();
+  assert.equal(second.upToDate, true);
+  assert.deepEqual(commands, ["git -C " + main + " fetch --quiet origin main"], "an unchanged origin/main builds nothing");
+
+  const aligned = path.join(base, "wt-aligned");
+  git(main, "worktree", "add", "-q", "-b", "feature", aligned, "origin/main");
+  write(path.join(aligned, "crates", "app", "src", "main.rs"), APP_MAIN("core::answer() + 41"));
+  fs.utimesSync(path.join(aligned, "crates", "app", "src", "main.rs"), 1_000_000, 1_000_000);
+  const seeded = seedTarget({ dest: path.join(aligned, "target"), worktree: aligned, env, home: base });
+  assert.equal(seeded.seeded, true, seeded.reason);
+  assert.equal(seeded.alignment.aligned, true, seeded.alignment.reason);
+  assert.ok(seeded.alignment.backdated >= 5);
+  assert.equal(seeded.alignment.relocated, 3);
+  assert.equal(seeded.alignment.touched, 1, "the changed file with an old mtime is touched so cargo sees it");
+  const log = cargoBuild(aligned, path.join(aligned, "target"));
+  assert.equal(status(log, "core"), "fresh", log);
+  assert.equal(status(log, "app"), "compiled", log);
+  assert.equal(status(log, "paths"), "compiled", log);
+  assert.equal(status(log, "stamp"), "compiled", log);
+  const real = fs.realpathSync(aligned);
+  const ran = spawnSync(path.join(aligned, "target", "debug", "app"), { encoding: "utf8" });
+  assert.equal(ran.stdout.trim(), `42 ${real}/crates/paths ${real}/crates/stamp`, "seeded crates see this worktree's CARGO_MANIFEST_DIR, not the warm worktree's");
+  const tested = cargo(aligned, path.join(aligned, "target"), ["test", "--offline", "-p", "paths", "--test", "where", "--", "--nocapture"]);
+  assert.match(tested.stdout, new RegExp(`test-manifest-dir=${real.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/crates/paths\n`));
+  assert.doesNotMatch(tested.stdout + ran.stdout, /warm-worktree/);
+
+  const unaligned = path.join(base, "wt-unaligned");
+  git(main, "worktree", "add", "-q", "-b", "control", unaligned, "origin/main");
+  const control = seedTarget({ dest: path.join(unaligned, "target"), worktree: unaligned, align: false, env, home: base });
+  assert.equal(control.seeded, true, control.reason);
+  assert.equal(status(cargoBuild(unaligned, path.join(unaligned, "target")), "core"), "compiled", "without alignment a fresh checkout's mtimes rebuild every workspace crate");
+});
+
+test("alignment stays off while another cargo build lives under the worktree's target, but not for an untouched seed", { skip: !onMac && "APFS clones need macOS" }, () => {
+  const base = fresh("other");
+  const env = envFor(base);
+  makeSnapshot(env.ARDIA_WARM_ROOT);
+  const worktree = path.join(base, "wt");
+  write(path.join(worktree, "Cargo.toml"), "[workspace]\n");
+  git(base, "init", "-q", worktree);
+  git(worktree, "add", "-A");
+  git(worktree, "commit", "-qm", "x");
+
+  const first = seedTarget({ dest: path.join(worktree, "target", "one"), worktree, env, home: base });
+  assert.equal(first.seeded, true, first.reason);
+  assert.match(first.alignment.reason, /isn't in this repository/);
+
+  const untouched = seedTarget({ dest: path.join(worktree, "target", "two"), worktree, env, home: base });
+  assert.doesNotMatch(untouched.alignment.reason, /other cargo builds/, "an untouched seed is not another build");
+
+  write(path.join(worktree, "target", "one", "debug", ".fingerprint", "app-2", "bin-app"), "rebuilt");
+  const blocked = seedTarget({ dest: path.join(worktree, "target", "three"), worktree, env, home: base });
+  assert.equal(blocked.seeded, true);
+  assert.match(blocked.alignment.reason, /other cargo builds live in .*target\/one/);
+
+  write(path.join(worktree, "target", "own", "CACHEDIR.TAG"), "x");
+  const own = seedTarget({ dest: path.join(worktree, "target", "four"), worktree, env, home: base });
+  assert.match(own.alignment.reason, /target\/own/);
+});
+
+test("main.app reuse needs a stamp that matches the wanted SHA", () => {
+  const base = fresh("app");
+  const env = envFor(base);
+  const app = env.ARDIA_WARM_MAIN_APP;
+  assert.equal(appStatus({ env, home: base, sha: SHA }).matches, false);
+  write(path.join(app, "Contents", "Info.plist"), "<plist/>");
+  assert.equal(appStatus({ env, home: base, sha: SHA }).matches, false, "an unstamped app is never reused");
+  write(`${app}.sha`, `${SHA}\n`);
+  assert.deepEqual(appStatus({ env, home: base, sha: SHA }), { path: app, present: true, sha: SHA, wanted: SHA, matches: true });
+  assert.equal(appStatus({ env, home: base, sha: "d".repeat(40) }).matches, false);
+
+  const hit = spawnSync(process.execPath, [cli, "--app-path", "--sha", SHA], { env, encoding: "utf8" });
+  assert.equal(hit.status, 0, hit.stderr);
+  assert.equal(hit.stdout.trim(), app);
+  const miss = spawnSync(process.execPath, [cli, "--app-path", "--sha", "d".repeat(40)], { env, encoding: "utf8" });
+  assert.equal(miss.status, 1);
+  assert.match(miss.stderr, /is stamped c{40}, not d{40}/);
+});
+
+test("sync with --app stamps main.app only after the release build lands it", { skip: !onMac && "APFS clones need macOS" }, () => {
+  const base = fresh("sync-app");
+  const env = { ...envFor(base), ARDIA_WARM_SEED: "0" };
+  const { main } = makeCargoRepo(base);
+  const sha = git(main, "rev-parse", "origin/main");
+  const result = syncWarm({
+    repo: main,
+    profiles: ["test"],
+    app: true,
+    env,
+    home: base,
+    commandsFor: (profile, { appOut }) => (profile === "release" ? [["make-app", appOut]] : [["noop"]]),
+    run: (command, options) => {
+      if (command[0] === "make-app") write(path.join(command[1], "Ardia.app", "Contents", "Info.plist"), "<plist/>");
+      else if (command[0] === "git") assert.equal(spawnSync(command[0], command.slice(1), { cwd: options.cwd, encoding: "utf8" }).status, 0);
+    },
+    log: quiet,
+  });
+  assert.deepEqual(result.built, ["test", "release"]);
+  assert.deepEqual(appStatus({ env, home: base, sha }), { path: env.ARDIA_WARM_MAIN_APP, present: true, sha, wanted: sha, matches: true });
+
+  const failing = { ...envFor(fresh("sync-fail")), ARDIA_WARM_SEED: "0" };
+  assert.throws(() =>
+    syncWarm({
+      repo: main,
+      profiles: [],
+      app: true,
+      fetch: false,
+      env: failing,
+      home: base,
+      commandsFor: () => [["boom"]],
+      run: (command, options) => {
+        if (command[0] === "boom") throw new Error("release build failed");
+        assert.equal(spawnSync(command[0], command.slice(1), { cwd: options.cwd, encoding: "utf8" }).status, 0);
+      },
+      log: quiet,
+    }),
+  /release build failed/);
+  assert.equal(readMeta(path.join(failing.ARDIA_WARM_ROOT, "release")), null, "a failed build publishes no snapshot");
+  assert.equal(fs.existsSync(`${failing.ARDIA_WARM_MAIN_APP}.sha`), false, "and stamps no app");
+});
+
+test("the LaunchAgent is opt-in, runs --sync --app on an interval, and uninstalls cleanly", () => {
+  const base = fresh("launchd");
+  const env = envFor(base);
+  const agentsDir = path.join(base, "LaunchAgents");
+  const calls = [];
+  const launchctl = (args) => {
+    calls.push(args.join(" "));
+    return { status: 0, stderr: "" };
+  };
+  const dry = installLaunchd({ env, home: base, agentsDir, launchctl, dryRun: true, interval: 900, log: quiet });
+  assert.equal(fs.existsSync(agentsDir), false);
+  assert.deepEqual(calls, []);
+  assert.match(dry.plist, new RegExp(`<string>${LAUNCHD_LABEL}</string>`));
+  assert.match(dry.plist, /<string>--sync<\/string>\s*<string>--profiles<\/string>\s*<string>test<\/string>\s*<string>--app<\/string>/);
+  assert.match(dry.plist, /<key>StartInterval<\/key><integer>900<\/integer>/);
+
+  assert.match(dry.plist, /<key>WorkingDirectory<\/key><string>[^<]+<\/string>/);
+  const fixture = fresh("launchd-repo");
+  const mainRepo = path.join(fixture, "main");
+  write(path.join(mainRepo, "scripts", "agent", "warm-main"), "");
+  git(fixture, "init", "-q", mainRepo);
+  git(mainRepo, "add", "-A");
+  git(mainRepo, "commit", "-qm", "x");
+  const linked = path.join(fixture, "linked");
+  git(mainRepo, "worktree", "add", "-q", "--detach", linked);
+  const fromWorktree = installLaunchd({ env, home: base, agentsDir, launchctl, dryRun: true, script: path.join(linked, "scripts", "agent", "warm-main"), log: quiet });
+  const realMain = fs.realpathSync(mainRepo);
+  assert.ok(fromWorktree.plist.includes(`<key>WorkingDirectory</key><string>${realMain}</string>`), "launchd runs in the main checkout");
+  assert.ok(fromWorktree.plist.includes(`<string>${realMain}/scripts/agent/warm-main</string>`), "and runs its warm-main, which outlives any worktree");
+  const loose = path.join(fixture, "loose", "warm-main");
+  write(loose, "");
+  const outsideGit = installLaunchd({ env, home: base, agentsDir, launchctl, dryRun: true, script: loose, log: quiet });
+  assert.ok(outsideGit.plist.includes(`<key>WorkingDirectory</key><string>${path.dirname(loose)}</string>`));
+
+  const installed = installLaunchd({ env, home: base, agentsDir, launchctl, uid: 501, log: quiet });
+  assert.equal(fs.readFileSync(installed.plistPath, "utf8"), installed.plist);
+  assert.deepEqual(calls, [`bootout gui/501/${LAUNCHD_LABEL}`, `bootstrap gui/501 ${installed.plistPath}`]);
+
+  installLaunchd({ env, home: base, agentsDir, launchctl, uid: 501, uninstall: true, log: quiet });
+  assert.equal(fs.existsSync(installed.plistPath), false);
+  assert.equal(calls.at(-1), `bootout gui/501/${LAUNCHD_LABEL}`);
+});
+
+test("arguments: one command at a time, known profiles, sane intervals; --help and a no-op --seed exit 0", () => {
+  assert.throws(() => parseArgs([]), UsageError);
+  assert.throws(() => parseArgs(["--sync", "--status"]), /don't go together/);
+  assert.throws(() => parseArgs(["--seed", "x", "--profile", "bench"]), /unknown profile bench/);
+  assert.throws(() => parseArgs(["--sync", "--profiles", "test,nightly"]), /unknown profile nightly/);
+  assert.throws(() => parseArgs(["--install-launchd", "--interval", "5"]), /at least 60/);
+  assert.throws(() => parseArgs(["--seed"]), /needs a value/);
+  assert.deepEqual(parseArgs(["--sync", "--profiles", "test,release", "--app"]).profiles, ["test", "release"]);
+  assert.equal(profileCommands("release", { appOut: "/x" }).at(-1).join(" "), "scripts/build-gpui-macos.sh --release --out /x");
+  assert.ok(profileCommands("test").every((command) => command.slice(0, 2).join(" ") === "scripts/agent/locked cargo"));
+
+  const help = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /--seed <target-dir>/);
+
+  const base = fresh("cli");
+  const dest = path.join(base, "target");
+  write(path.join(dest, "keep"), "keep");
+  const noop = spawnSync(process.execPath, [cli, "--seed", dest, "--json"], { env: envFor(base), encoding: "utf8" });
+  assert.equal(noop.status, 0, noop.stderr);
+  assert.equal(JSON.parse(noop.stdout).seeded, false);
+  assert.equal(fs.readFileSync(path.join(dest, "keep"), "utf8"), "keep");
+  assert.equal(warmPaths({}, "/Users/me").root, "/Users/me/ardia/target/warm-main");
+  assert.equal(warmPaths({}, "/Users/me").appSha, "/Users/me/ardia-warm/main.app.sha");
+});
+
+function shellRepo(base) {
+  const repo = path.join(base, "repo");
+  write(path.join(repo, "Cargo.toml"), "[workspace]\n");
+  git(base, "init", "-q", repo);
+  return repo;
+}
+
+function prepare(repo, env, script = 'echo "wrapper=${RUSTC_WRAPPER-unset}"') {
+  const result = spawnSync("bash", ["-c", `. "${seedHelper}" && ardia_warm_prepare && ${script}`], { cwd: repo, env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+test("the shell helper seeds an empty target and turns sccache off unless the caller forced RUSTC_WRAPPER", { skip: !onMac && "APFS clones need macOS" }, () => {
+  const base = fresh("shell");
+  const env = { ...envFor(base) };
+  delete env.RUSTC_WRAPPER;
+  delete env.CARGO_TARGET_DIR;
+  delete env.ARDIA_WARM_SEED;
+  delete env.AC_LOCKED_WRAPPER_AUTO;
+  makeSnapshot(env.ARDIA_WARM_ROOT);
+  const repo = shellRepo(base);
+  assert.equal(prepare(repo, { ...env, ARDIA_WARM_SEED: "0" }), "wrapper=unset");
+  assert.equal(fs.existsSync(path.join(repo, "target")), false, "ARDIA_WARM_SEED=0 seeds nothing");
+  assert.equal(prepare(repo, env), "wrapper=");
+  assert.equal(readMeta(path.join(repo, "target")).sha, SHA);
+  assert.equal(prepare(repo, { ...env, RUSTC_WRAPPER: "/opt/sccache" }), "wrapper=/opt/sccache", "a caller's own wrapper wins");
+  assert.equal(prepare(repo, { ...env, RUSTC_WRAPPER: "/opt/sccache", AC_LOCKED_WRAPPER_AUTO: "1" }), "wrapper=", "a wrapper locked picked itself is dropped");
+  const agent = path.join(repo, "target-agent");
+  assert.equal(prepare(repo, { ...env, CARGO_TARGET_DIR: agent }), "wrapper=");
+  assert.equal(readMeta(agent).sha, SHA);
+  fs.rmSync(path.join(env.ARDIA_WARM_ROOT, "test"), { recursive: true, force: true });
+  assert.equal(prepare(repo, { ...env, CARGO_TARGET_DIR: path.join(repo, "cold") }), "wrapper=unset", "a cold target keeps the usual wrapper choice");
+});
+
+test("locked cargo seeds a fresh CARGO_TARGET_DIR before the command runs", { skip: (!onMac && "APFS clones need macOS") || (!canLock && "needs lockf or flock") }, () => {
+  const base = fresh("locked");
+  const env = { ...envFor(base), AC_LOCK_ROOT: path.join(base, "locks"), AC_CARGO_BUILD_SLOTS: "1", AC_CARGO_CHECK_SLOTS: "1", AC_OWNER_MAC_MARKER: path.join(base, "no-owner") };
+  for (const name of ["RUSTC_WRAPPER", "AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY", "AC_LOCKED_WRAPPER_AUTO", "ARDIA_WARM_SEED"]) delete env[name];
+  fs.mkdirSync(env.AC_LOCK_ROOT, { recursive: true });
+  makeSnapshot(env.ARDIA_WARM_ROOT);
+  const repo = shellRepo(base);
+  const target = path.join(repo, "target", "agent");
+  const run = spawnSync(locked, ["cargo", "--wait", "5", "--", "bash", "-c", 'echo "wrapper=${RUSTC_WRAPPER-unset}"; ls "$CARGO_TARGET_DIR/debug/deps"'], { cwd: repo, env: { ...env, CARGO_TARGET_DIR: target }, encoding: "utf8", timeout: 30_000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.stdout.trim().split("\n"), ["wrapper=", "libgpui.rlib"]);
+  assert.equal(readMeta(target).sha, SHA);
+});
+
+const originMain = spawnSync("git", ["-C", here, "rev-parse", "--verify", "--quiet", "origin/main^{commit}"], { encoding: "utf8" });
+
+test("--sync run by absolute path from a folder outside Git finds the checkout from the script's own folder", { skip: (originMain.status !== 0 && "needs origin/main") || (!canLock && "needs lockf or flock") }, () => {
+  const base = fresh("outside");
+  const env = envFor(base);
+  makeSnapshot(env.ARDIA_WARM_ROOT, "test", { sha: originMain.stdout.trim() });
+  const outside = fs.mkdtempSync(path.join(tmpdir(), "warm-outside-"));
+  try {
+    assert.notEqual(spawnSync("git", ["-C", outside, "rev-parse", "--git-dir"]).status, 0, "the folder is outside any checkout");
+    const run = spawnSync(process.execPath, [cli, "--sync", "--no-fetch", "--profiles", "test"], { cwd: outside, env, encoding: "utf8", timeout: 60_000 });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /test already match origin\/main/);
+  } finally {
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("a snapshot swapped for a newer one around the clone is never seeded under the older metadata", { skip: !onMac && "APFS clones need macOS" }, () => {
+  const base = fresh("swap");
+  const env = envFor(base);
+  const snapshot = makeSnapshot(env.ARDIA_WARM_ROOT);
+  const publishB = () => {
+    write(path.join(snapshot, META), JSON.stringify({ version: 1, profile: "test", sha: "d".repeat(40), startedAtMs: 3, builtAtMs: 4 }));
+    write(path.join(snapshot, "debug", "deps", "libgpui.rlib"), "built from B");
+  };
+  const during = path.join(base, "during", "target");
+  const swappedDuring = seedTarget({ dest: during, env, home: base, clone: (source, staging) => {
+    publishB();
+    return cloneTree(source, staging);
+  } });
+  assert.equal(swappedDuring.seeded, false, "B's bytes never land under A's metadata");
+  assert.match(swappedDuring.reason, /changed while it was being cloned/);
+  assert.equal(fs.existsSync(during), false);
+  assert.deepEqual(leftovers(path.dirname(during)), []);
+
+  const after = path.join(base, "after", "target");
+  const swappedAfter = seedTarget({ dest: after, env, home: base, clone: (source, staging) => {
+    const result = cloneTree(source, staging);
+    write(path.join(source, META), JSON.stringify({ version: 1, profile: "test", sha: "e".repeat(40), startedAtMs: 5, builtAtMs: 6 }));
+    return result;
+  } });
+  assert.equal(swappedAfter.seeded, false);
+  assert.equal(fs.existsSync(after), false);
+
+  const steady = path.join(base, "steady", "target");
+  const seeded = seedTarget({ dest: steady, env, home: base });
+  assert.equal(seeded.seeded, true, seeded.reason);
+  assert.equal(seeded.sha, "e".repeat(40));
+  assert.equal(readMeta(steady).sha, "e".repeat(40), "the seeded metadata is the clone's own");
+  assert.equal(fs.readFileSync(path.join(steady, "debug", "deps", "libgpui.rlib"), "utf8"), "built from B");
+});
+
+test("sync --app copies main.app when its destination is on another volume, then swaps it in atomically", { skip: !onMac && "APFS clones need macOS" }, () => {
+  const base = fresh("exdev");
+  const env = { ...envFor(base), ARDIA_WARM_SEED: "0" };
+  const { main } = makeCargoRepo(base);
+  const sha = git(main, "rev-parse", "origin/main");
+  const crossings = [];
+  const result = syncWarm({
+    repo: main,
+    profiles: [],
+    app: true,
+    fetch: false,
+    env,
+    home: base,
+    commandsFor: (profile, { appOut }) => (profile === "release" ? [["make-app", appOut]] : [["noop"]]),
+    run: (command, options) => {
+      if (command[0] === "make-app") write(path.join(command[1], "Ardia.app", "Contents", "Info.plist"), "<plist>release</plist>");
+      else if (command[0] === "git") assert.equal(spawnSync(command[0], command.slice(1), { cwd: options.cwd, encoding: "utf8" }).status, 0);
+    },
+    rename: (source, destination) => {
+      if (path.basename(source) === "Ardia.app") {
+        crossings.push(source);
+        throw Object.assign(new Error("EXDEV: cross-device link not permitted"), { code: "EXDEV" });
+      }
+      fs.renameSync(source, destination);
+    },
+    log: quiet,
+  });
+  assert.deepEqual(result.built, ["release"]);
+  assert.equal(crossings.length, 1);
+  assert.equal(fs.existsSync(crossings[0]), false, "the build's copy is removed after copying");
+  assert.equal(fs.readFileSync(path.join(env.ARDIA_WARM_MAIN_APP, "Contents", "Info.plist"), "utf8"), "<plist>release</plist>");
+  assert.equal(appStatus({ env, home: base, sha }).matches, true);
+  assert.deepEqual(fs.readdirSync(path.dirname(env.ARDIA_WARM_MAIN_APP)).filter((name) => name.includes(".partial-")), []);
+
+  const other = path.join(base, "other");
+  write(path.join(other, "a"), "a");
+  assert.throws(() => moveTree(other, path.join(base, "nope"), { rename: () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); } }), /denied/);
+  assert.equal(fs.existsSync(other), true, "only a cross-device rename falls back to copying");
+});
+
+test("sync refuses an ARDIA_WARM_WORKTREE that is the main checkout or any folder it didn't make, and reuses its own", () => {
+  const base = fresh("guard");
+  const { main } = makeCargoRepo(base);
+  const sha = git(main, "rev-parse", "origin/main");
+  const branch = git(main, "rev-parse", "--abbrev-ref", "HEAD");
+  write(path.join(main, "crates", "core", "src", "lib.rs"), "pub fn answer() -> u32 {\n    7\n}\n");
+  const run = (command, { cwd }) => {
+    const result = spawnSync(command[0], command.slice(1), { cwd, encoding: "utf8" });
+    assert.equal(result.status, 0, `${command.join(" ")}: ${result.stderr}`);
+  };
+  const env = { ...envFor(base), ARDIA_WARM_WORKTREE: main, ARDIA_WARM_SEED: "0" };
+  assert.throws(
+    () => syncWarm({ repo: main, profiles: ["test"], fetch: false, env, home: base, commandsFor: () => [["true"]], run, log: quiet }),
+    /isn't a dedicated warm worktree/,
+  );
+  assert.equal(git(main, "rev-parse", "--abbrev-ref", "HEAD"), branch, "the main checkout stays on its branch");
+  assert.match(fs.readFileSync(path.join(main, "crates", "core", "src", "lib.rs"), "utf8"), /7/, "and keeps its edits");
+
+  const stray = path.join(base, "stray");
+  write(path.join(stray, "notes.txt"), "mine");
+  assert.throws(() => prepareWorktree({ repo: main, worktree: stray, sha, run }), /isn't a dedicated warm worktree/);
+  assert.equal(fs.readFileSync(path.join(stray, "notes.txt"), "utf8"), "mine");
+
+  const own = path.join(base, "own-warm");
+  prepareWorktree({ repo: main, worktree: own, sha, run });
+  write(path.join(own, "crates", "core", "src", "lib.rs"), "scratch");
+  prepareWorktree({ repo: main, worktree: own, sha, run });
+  assert.match(fs.readFileSync(path.join(own, "crates", "core", "src", "lib.rs"), "utf8"), /1/, "its own warm worktree is reused and reset");
+});
+
+test("locked cargo still finds ~/.cargo/bin/cargo when a warm target turns sccache off", { skip: (!onMac && "APFS clones need macOS") || (!canLock && "needs lockf or flock") }, () => {
+  const base = fresh("cargo-path");
+  const home = path.join(base, "home");
+  write(path.join(home, ".cargo", "bin", "cargo"), "#!/bin/bash\necho fake-cargo\n");
+  fs.chmodSync(path.join(home, ".cargo", "bin", "cargo"), 0o755);
+  const lockDir = path.dirname(spawnSync("bash", ["-c", "command -v lockf || command -v flock"], { encoding: "utf8" }).stdout.trim());
+  const env = { ...envFor(base), HOME: home, PATH: `${path.dirname(process.execPath)}:${lockDir}:/usr/bin:/bin:/usr/sbin:/sbin`, AC_LOCK_ROOT: path.join(base, "locks"), AC_CARGO_BUILD_SLOTS: "1", AC_CARGO_CHECK_SLOTS: "1", AC_OWNER_MAC_MARKER: path.join(base, "no-owner") };
+  for (const name of ["RUSTC_WRAPPER", "AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY", "AC_LOCKED_WRAPPER_AUTO", "ARDIA_WARM_SEED", "CARGO_TARGET_DIR"]) delete env[name];
+  fs.mkdirSync(env.AC_LOCK_ROOT, { recursive: true });
+  makeSnapshot(env.ARDIA_WARM_ROOT);
+  const repo = shellRepo(base);
+  const run = spawnSync(locked, ["cargo", "--wait", "5", "--", "bash", "-c", 'echo "wrapper=${RUSTC_WRAPPER-unset}"; cargo'], { cwd: repo, env, encoding: "utf8", timeout: 30_000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.stdout.trim().split("\n"), ["wrapper=", "fake-cargo"]);
+  assert.equal(readMeta(path.join(repo, "target")).sha, SHA);
+});
+
+test("the LaunchAgent keeps the warm paths --install-launchd resolved, XML-escaped", () => {
+  const base = fresh("launchd-env");
+  const env = { ...envFor(base), ARDIA_WARM_ROOT: path.join(base, "R&D <warm>"), ARDIA_WARM_MAIN_APP: path.join(base, "apps", "main.app"), ARDIA_WARM_WORKTREE: path.join(base, "wt") };
+  const { plist } = installLaunchd({ env, home: base, agentsDir: path.join(base, "agents"), launchctl: () => ({ status: 0 }), dryRun: true, log: quiet });
+  const xml = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  for (const [key, value] of [["ARDIA_WARM_ROOT", env.ARDIA_WARM_ROOT], ["ARDIA_WARM_MAIN_APP", env.ARDIA_WARM_MAIN_APP], ["ARDIA_WARM_WORKTREE", env.ARDIA_WARM_WORKTREE]]) {
+    assert.ok(plist.includes(`    <key>${key}</key><string>${xml(value)}</string>`), `${key} persists in EnvironmentVariables`);
+  }
+  assert.ok(plist.includes("R&amp;D &lt;warm&gt;"));
+  assert.doesNotMatch(plist, /R&D <warm>/);
+  const defaults = installLaunchd({ env: {}, home: base, agentsDir: path.join(base, "agents"), launchctl: () => ({ status: 0 }), dryRun: true, log: quiet }).plist;
+  assert.ok(defaults.includes(`<key>ARDIA_WARM_ROOT</key><string>${path.join(base, "ardia", "target", "warm-main")}</string>`));
+});

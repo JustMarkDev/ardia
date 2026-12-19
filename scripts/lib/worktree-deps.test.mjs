@@ -14,9 +14,11 @@ import {
   buildCache,
   dependencyKey,
   installInputs,
+  linkIfMissing,
   normalizeLockfile,
   planLinks,
   pruneCaches,
+  seedWorktreeTarget,
   gitLine,
   markerState,
   removeTree,
@@ -33,6 +35,7 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "worktree-deps-")));
+process.env.ARDIA_WARM_ROOT = path.join(root, "no-warm-snapshots");
 test.after(() => removeTree(root));
 
 const ENV_DOC = "---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    packageManagerDependencies:\n      pnpm:\n        version: 12.21.0\n\n";
@@ -1131,4 +1134,125 @@ test("an own install that leaves no matching lockfile fails setup loudly", () =>
   const worktree = makeWorktree();
   addOwnWorkspace(worktree);
   assert.throws(() => setup(worktree, { ownInstalls: ["apps/guide"], installInPlace: () => {} }), /didn't leave a node_modules matching its pnpm-lock.yaml/);
+});
+
+function mainWithWorktree() {
+  const main = makeWorktree();
+  write(path.join(main, ".gitignore"), "node_modules/\n");
+  const git = (cwd, ...args) => {
+    const result = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8" });
+    assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
+  };
+  git(main, "init", "-q");
+  git(main, "add", "-A");
+  git(main, "commit", "-qm", "main");
+  fakeInstall(main);
+  const worktree = fresh("linked");
+  git(main, "worktree", "add", "-q", "--detach", worktree);
+  return { main: fs.realpathSync(main), worktree: fs.realpathSync(worktree) };
+}
+
+test("--if-missing links a worktree without node_modules from the main checkout's matching install, never installing", () => {
+  const { main, worktree } = mainWithWorktree();
+  const cacheRoot = fresh("empty-cache");
+  const before = snapshot(path.join(main, "node_modules"));
+  const result = linkIfMissing(worktree, { cacheRoot, runtime: RUNTIME, log: quiet });
+  assert.equal(result.linked, true);
+  assert.equal(result.source, "main");
+  assert.equal(result.root, main);
+  assert.equal(fs.existsSync(cacheRoot), false, "no cache is built");
+  assert.equal(fs.readlinkSync(path.join(worktree, "node_modules", "react")), path.join(main, "node_modules", "react"));
+  assert.equal(fs.readFileSync(path.join(worktree, "node_modules", "react", "index.js"), "utf8"), "module.exports = 'react from the tree';\n");
+  assert.equal(fs.realpathSync(path.join(worktree, "node_modules", "@ardia", "kit")), path.join(worktree, "packages", "kit"), "@ardia links point into the worktree");
+  assert.equal(fs.realpathSync(path.join(worktree, "apps", "web", "node_modules", "react-refresh")), path.join(main, "apps", "web", "node_modules", "react-refresh"));
+  assert.equal(fs.readFileSync(path.join(worktree, GUARD_FILE), "utf8"), GUARD_SOURCE);
+  assert.deepEqual(markerState(worktree), { main: true });
+  assert.equal(snapshot(path.join(main, "node_modules")), before, "the main checkout's install is untouched");
+  assert.deepEqual(worktreeStatus(worktree, { runtime: RUNTIME, ownInstalls: [] }).problems, []);
+
+  const again = linkIfMissing(worktree, { cacheRoot, runtime: RUNTIME, log: quiet });
+  assert.deepEqual([again.linked, again.reason], [false, "node_modules is already there"]);
+
+  undoWorktree(worktree, { log: quiet });
+  assert.equal(fs.existsSync(path.join(worktree, "node_modules")), false);
+  assert.equal(fs.existsSync(path.join(path.dirname(main), ".registry.lock")), false, "undo takes no cache lock beside the main checkout");
+  assert.equal(snapshot(path.join(main, "node_modules")), before);
+});
+
+test("--if-missing prefers the read-only cache, refuses a main install whose inputs differ, and plain setup moves a main-linked worktree onto the cache", () => {
+  const { main, worktree } = mainWithWorktree();
+  const { cacheRoot, setup, installs } = harness();
+  write(path.join(worktree, "packages", "kit", "package.json"), '{"name":"@ardia/kit","dependencies":{"left-pad":"1"}}');
+  const refused = linkIfMissing(worktree, { cacheRoot, runtime: RUNTIME, log: quiet });
+  assert.equal(refused.linked, false);
+  assert.match(refused.reason, /no main checkout install with the same inputs/);
+  assert.equal(fs.existsSync(path.join(worktree, "node_modules")), false);
+  write(path.join(worktree, "packages", "kit", "package.json"), '{"name":"@ardia/kit"}');
+
+  assert.equal(linkIfMissing(worktree, { cacheRoot, runtime: RUNTIME, log: quiet }).source, "main");
+  const moved = setup(worktree);
+  assert.equal(installs.length, 1);
+  assert.equal(fs.realpathSync(path.join(worktree, "node_modules", "react")), path.join(moved.sourceRoot, "node_modules", "react"));
+  assert.equal(markerState(worktree).key, moved.key);
+
+  const other = fresh("other-linked");
+  spawnSync("git", ["-C", main, "worktree", "add", "-q", "--detach", other]);
+  const cached = linkIfMissing(other, { cacheRoot, runtime: RUNTIME, log: quiet, mainInstall: () => assert.fail("a cache hit never reads the main checkout") });
+  assert.equal(cached.source, "cache");
+  assert.equal(installs.length, 1, "a cache hit installs nothing");
+  assert.equal(fs.realpathSync(path.join(other, "node_modules", "react")), path.join(moved.sourceRoot, "node_modules", "react"));
+});
+
+test("setup seeds a Cargo worktree's own target from the warm snapshot, honouring ARDIA_WARM_SEED=0 and an inside CARGO_TARGET_DIR", () => {
+  const worktree = makeWorktree();
+  const calls = [];
+  const seed = (options) => {
+    calls.push(options);
+    return { seeded: false, reason: "test" };
+  };
+  assert.equal(seedWorktreeTarget(worktree, { env: {}, seed }), null, "no Cargo.toml, no seed");
+  write(path.join(worktree, "Cargo.toml"), "[workspace]\n");
+  seedWorktreeTarget(worktree, { env: {}, seed });
+  seedWorktreeTarget(worktree, { env: { CARGO_TARGET_DIR: "target/agent", ARDIA_WARM_PROFILE: "release" }, seed });
+  seedWorktreeTarget(worktree, { env: { CARGO_TARGET_DIR: "/elsewhere/target" }, seed });
+  assert.equal(seedWorktreeTarget(worktree, { env: { ARDIA_WARM_SEED: "0" }, seed }), null);
+  assert.deepEqual(
+    calls.map(({ dest, profile, worktree: wt }) => [dest, profile, wt]),
+    [
+      [path.join(worktree, "target"), "test", worktree],
+      [path.join(worktree, "target", "agent"), "release", worktree],
+      [path.join(worktree, "target"), "test", worktree],
+    ],
+  );
+  const { setup } = harness();
+  const linked = setup(fs.realpathSync(worktree), { seed: true, env: {} });
+  assert.match(linked.seeded.reason, /no warm test snapshot|need macOS/);
+});
+
+test("--status flags a main-linked worktree once the main checkout installs different inputs, even with a matching lockfile", () => {
+  const { main, worktree } = mainWithWorktree();
+  const cacheRoot = fresh("empty-cache");
+  assert.equal(linkIfMissing(worktree, { cacheRoot, runtime: RUNTIME, log: quiet }).source, "main");
+  assert.deepEqual(worktreeStatus(worktree, { runtime: RUNTIME, ownInstalls: [] }).problems, []);
+  write(path.join(main, "packages", "kit", "package.json"), '{"name":"@ardia/kit","dependencies":{"left-pad":"2"}}');
+  write(path.join(main, "pnpm-lock.yaml"), `${ENV_DOC}---\n${MAIN_DOC.replace("false", "true")}`);
+  for (const modules of ["node_modules", "apps/web/node_modules"]) fs.rmSync(path.join(main, modules), { recursive: true, force: true });
+  fakeInstall(main);
+  const problems = worktreeStatus(worktree, { runtime: RUNTIME, ownInstalls: [] }).problems;
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.match(problems[0], /main checkout's install inputs .* changed \(key [0-9a-f]{16}, linked [0-9a-f]{16}\)/);
+});
+
+test("--if-missing from main refuses a project's own node_modules unless --replace, so undo never deletes it", () => {
+  const { worktree } = mainWithWorktree();
+  const cacheRoot = fresh("empty-cache");
+  write(path.join(worktree, "apps", "web", "node_modules", "own-dep", "index.js"), "own install");
+  assert.throws(() => linkIfMissing(worktree, { cacheRoot, runtime: RUNTIME, log: quiet }), /apps\/web\/node_modules is its own install; pass --replace/);
+  for (const untouched of ["node_modules", GUARD_FILE]) assert.equal(fs.existsSync(path.join(worktree, untouched)), false, `${untouched} is not written`);
+  assert.equal(fs.readFileSync(path.join(worktree, "apps", "web", "node_modules", "own-dep", "index.js"), "utf8"), "own install");
+
+  const replaced = linkIfMissing(worktree, { cacheRoot, runtime: RUNTIME, log: quiet, replace: true });
+  assert.equal(replaced.source, "main");
+  assert.equal(fs.existsSync(path.join(worktree, "apps", "web", "node_modules", "own-dep")), false);
+  assert.ok(fs.lstatSync(path.join(worktree, "apps", "web", "node_modules", "react-refresh")).isSymbolicLink());
 });

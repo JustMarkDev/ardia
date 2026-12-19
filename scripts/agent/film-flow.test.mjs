@@ -26,6 +26,7 @@ import {
   UsageError,
   assertMotionCoverage,
   buildPlan,
+  clampKeyframeSec,
   computeSyncOffsets,
   executePlan,
   getScenario,
@@ -33,6 +34,7 @@ import {
   motionIntervals,
   parseArgs,
   pickTapVideo,
+  resolveWarmBefore,
 } from "./film-flow-lib.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -86,6 +88,13 @@ function makeFakeLsRegister(dir) {
     installed,
     calls: () => readFileSync(log, "utf8").split("\0").filter(Boolean),
   };
+}
+
+function writeFfmpegTarget(args) {
+  const target = args.at(-1);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, Buffer.from("mock-ffmpeg-output"));
+  return { status: 0 };
 }
 
 function createFakeApp(appPath) {
@@ -816,7 +825,7 @@ test("page overlay keyframes follow both recordings' actions despite unequal RPC
         close: () => {},
       }),
       listPids: () => [],
-      runFfmpeg: () => ({ status: 0 }),
+      runFfmpeg: writeFfmpegTarget,
       forgetLaunchServices: () => ({ status: 0 }),
     });
     const times = Object.fromEntries(result.keyframes.map(({ label, atSec }) => [label, atSec]));
@@ -1151,5 +1160,134 @@ test("pickTapVideo selects settings vs main window streams and makeBadgePng prod
     assert.ok(png.includes(Buffer.from("IEND", "ascii")));
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a keyframe timed past the last written frame of a static ending is taken from that frame, never dropped", async () => {
+  const home = makeShortFixtureHome();
+  try {
+    const options = parseArgs([
+      "--scenario", "page-overlays",
+      "--before", createFakeApp(join(home, "before/Ardia.app")),
+      "--after", createFakeApp(join(home, "after/Ardia.app")),
+      "--out", join(home, "static.mp4"),
+      "--scratch-root", join(home, "sc"),
+    ]);
+    const plan = buildPlan(options, { runId: "static", home });
+    const lastFrameSec = 2.5004;
+    const seeks = [];
+    let clock = 0;
+    const result = await executePlan(plan, {
+      now: () => clock,
+      waitMs: async (ms) => { clock += ms; },
+      prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
+      launchApp: async ({ env }) => {
+        writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
+        writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), "mock");
+      },
+      connectSocket: async () => ({
+        request: async (_id, method) => (method === "status" ? { started: true, windows: 1 } : {}),
+        close: () => {},
+      }),
+      listPids: () => [],
+      lastFrameSec: () => lastFrameSec,
+      runFfmpeg: (args) => {
+        const seek = args.indexOf("-ss");
+        if (seek >= 0) {
+          seeks.push(Number(args[seek + 1]));
+          if (Number(args[seek + 1]) > lastFrameSec) return { status: 0 };
+        }
+        return writeFfmpegTarget(args);
+      },
+      forgetLaunchServices: () => ({ status: 0 }),
+    });
+    assert.equal(result.keyframes.length, SCENARIOS["page-overlays"].keyframes.length);
+    for (const kf of result.keyframes) {
+      assert.equal(existsSync(kf.path), true, `${kf.label} keyframe PNG`);
+      assert.ok(kf.atSec <= lastFrameSec, `${kf.label} at ${kf.atSec}s stays within the video`);
+    }
+    assert.equal(result.keyframes.at(-1).atSec, 2.5);
+    assert.ok(seeks.every((sec) => sec <= lastFrameSec));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("executePlan fails loudly when ffmpeg writes no keyframe instead of reporting a missing PNG", async () => {
+  const home = makeShortFixtureHome();
+  try {
+    const options = parseArgs([
+      "--scenario", "page-overlays",
+      "--before", createFakeApp(join(home, "before/Ardia.app")),
+      "--after", createFakeApp(join(home, "after/Ardia.app")),
+      "--out", join(home, "lost.mp4"),
+      "--scratch-root", join(home, "sc"),
+    ]);
+    const plan = buildPlan(options, { runId: "lost", home });
+    let clock = 0;
+    await assert.rejects(
+      executePlan(plan, {
+        now: () => clock,
+        waitMs: async (ms) => { clock += ms; },
+        prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
+        launchApp: async ({ env }) => {
+          writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
+          writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), "mock");
+        },
+        connectSocket: async () => ({
+          request: async (_id, method) => (method === "status" ? { started: true, windows: 1 } : {}),
+          close: () => {},
+        }),
+        listPids: () => [],
+        lastFrameSec: () => null,
+        runFfmpeg: (args) => (args.includes("-ss") ? { status: 0 } : writeFfmpegTarget(args)),
+        forgetLaunchServices: () => ({ status: 0 }),
+      }),
+      /ffmpeg wrote no page keyframe at 0.2s/,
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("clampKeyframeSec keeps in-range times, clamps past-the-end times to the last frame, and ignores a failed probe", () => {
+  assert.equal(clampKeyframeSec(1.23456, 4), 1.235);
+  assert.equal(clampKeyframeSec(5.2, 3.0339), 3.033);
+  assert.equal(clampKeyframeSec(-1, 3), 0);
+  assert.equal(clampKeyframeSec(5.2, null), 5.2);
+  assert.equal(clampKeyframeSec(5.2, Number.NaN), 5.2);
+});
+
+test("--before main reuses the prebuilt main.app only when its stamped SHA matches --base", () => {
+  const home = makeShortFixtureHome();
+  const saved = process.env.ARDIA_WARM_MAIN_APP;
+  const sha = "a".repeat(40);
+  try {
+    const warmApp = createFakeApp(join(home, "warm/main.app"));
+    const after = createFakeApp(join(home, "after/Ardia.app"));
+    process.env.ARDIA_WARM_MAIN_APP = warmApp;
+    const args = (base) => ["--scenario", "sidebar", "--before", "main", "--base", base, "--after", after, "--out", join(home, "o.mp4")];
+
+    assert.throws(() => parseArgs(args(sha)), (error) => error instanceof UsageError && /is stamped with nothing/.test(error.message));
+
+    writeFileSync(`${warmApp}.sha`, `${sha}\n`);
+    assert.equal(parseArgs(args(sha)).before, realpathSync(warmApp));
+    assert.equal(resolveWarmBefore(sha, { env: process.env, home }), warmApp);
+
+    assert.throws(
+      () => parseArgs(args("b".repeat(40))),
+      (error) => error instanceof UsageError && /is stamped a{40}/.test(error.message) && /warm-main --sync --app/.test(error.message),
+    );
+
+    rmSync(warmApp, { recursive: true, force: true });
+    assert.throws(() => parseArgs(args(sha)), /doesn't exist/);
+
+    const cliRes = runCliProc(["--scenario", "sidebar", "--before", "main", "--base", sha, "--after", after, "--out", join(home, "o.mp4"), "--dry-run"], { ARDIA_WARM_MAIN_APP: warmApp });
+    assert.equal(cliRes.status, 64, cliRes.stderr);
+    assert.match(cliRes.stderr, /warm-main --sync --app/);
+  } finally {
+    if (saved === undefined) delete process.env.ARDIA_WARM_MAIN_APP;
+    else process.env.ARDIA_WARM_MAIN_APP = saved;
+    rmSync(home, { recursive: true, force: true });
   }
 });

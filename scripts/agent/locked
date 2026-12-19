@@ -14,7 +14,12 @@
 #     slots (default 1) at a quarter of the cores, for fmt, clippy and test runs before a push, so they never queue behind
 #     an app build, and falls back to a free build slot. CARGO_BUILD_JOBS is set to the slot's jobs and RUSTC_WRAPPER
 #     to sccache when it is installed, found in ~/.cargo/bin, /opt/homebrew/bin or /usr/local/bin even when a bare
-#     SSH PATH lacks them. Test threads are left alone: the GPUI tests mostly wait, an ardia-ui run used
+#     SSH PATH lacks them. A missing or empty CARGO_TARGET_DIR (default: the checkout's target/) is first seeded
+#     from the warm origin/main snapshot with an APFS clone (scripts/agent/warm-main --seed; ARDIA_WARM_SEED=0 skips
+#     it, ARDIA_WARM_PROFILE picks test, release or kani), and a worktree without node_modules is linked
+#     (scripts/agent/worktree-setup --if-missing). A target seeded that way builds without sccache (RUSTC_WRAPPER is
+#     set empty, which also beats a cargo config wrapper) unless the caller set RUSTC_WRAPPER itself: warm targets
+#     make it redundant and local sccache servers have stalled builds for 20+ minutes. Test threads are left alone: the GPUI tests mostly wait, an ardia-ui run used
 #     0.6 cores uncapped and took 3x as long at two threads (#5517). On the owner's working Mac (the
 #     file ~/.config/ardia/owner-mac exists; AC_OWNER_MAC_MARKER moves it) every slot gets half its usual jobs, so
 #     agents' Rust work stays under half its cores. A command already inside a cargo slot runs straight through. Measured on mini
@@ -317,10 +322,12 @@ if [[ $name == cargo ]]; then
     [[ -n "$caller_started" ]] && : >"$caller_started"
     AC_LOCKED_STARTED="" exec "$@"
   fi
+  warm_seed_lib="$(dirname "$0")/../lib/warm-seed.sh"
+  [[ -f "$warm_seed_lib" ]] && . "$warm_seed_lib" && ardia_warm_prepare
+  command -v cargo >/dev/null 2>&1 || { [[ -x "$HOME/.cargo/bin/cargo" ]] && export PATH="$HOME/.cargo/bin:$PATH"; }
   if [[ -z "${RUSTC_WRAPPER+set}" ]]; then
-    command -v cargo >/dev/null 2>&1 || { [[ -x "$HOME/.cargo/bin/cargo" ]] && export PATH="$HOME/.cargo/bin:$PATH"; }
     wrapper=$(PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin"; command -v sccache 2>/dev/null || true)
-    [[ -n "$wrapper" ]] && export RUSTC_WRAPPER=$wrapper
+    [[ -n "$wrapper" ]] && export RUSTC_WRAPPER=$wrapper AC_LOCKED_WRAPPER_AUTO=1
   fi
   marks=$(mktemp -d "${TMPDIR:-/tmp}/locked-cargo.XXXXXX") || exit 1
   trap 'rm -rf "$marks"' EXIT

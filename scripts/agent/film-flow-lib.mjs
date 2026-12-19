@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import { INJECTION_ENTITLEMENTS, markAppCopyForgotten, prepareApp } from "../lib/app-copy.mjs";
 import { installedCopy } from "../lib/launchservices.mjs";
+import { appStatus, resolveSha } from "./warm-main-lib.mjs";
 
 export const DEFAULT_FPS = 60;
 export const CONTROL_PROTOCOL = 4;
@@ -461,6 +462,7 @@ export function parseArgs(argv) {
     list: false,
     scenario: null,
     before: null,
+    base: "origin/main",
     after: null,
     out: null,
     mode: "dark",
@@ -482,6 +484,7 @@ export function parseArgs(argv) {
     else if (flag === "--list") options.list = true;
     else if (flag === "--scenario") options.scenario = nextValue();
     else if (flag === "--before") options.before = nextValue();
+    else if (flag === "--base") options.base = nextValue();
     else if (flag === "--after") options.after = nextValue();
     else if (flag === "--out") options.out = nextValue();
     else if (flag === "--mode") options.mode = nextValue();
@@ -505,10 +508,30 @@ export function parseArgs(argv) {
   if (!MODES.includes(options.mode)) {
     throw new UsageError(`--mode must be one of ${MODES.join("|")}, got "${options.mode}"`);
   }
+  if (options.before === WARM_MAIN_BEFORE) options.before = resolveWarmBefore(options.base);
   options.before = checkAppPath(options.before, { requireExists: !options.dryRun });
   options.after = checkAppPath(options.after, { requireExists: !options.dryRun });
   options.out = resolve(options.out);
   return options;
+}
+
+export const WARM_MAIN_BEFORE = "main";
+
+export function resolveWarmBefore(base = "origin/main", { env = process.env, home = homedir(), cwd = process.cwd() } = {}) {
+  const sha = resolveSha(base, { cwd });
+  if (!sha) throw new UsageError(`--base ${base} isn't a commit here; fetch it or pass --before <app-path>`);
+  const status = appStatus({ env, home, sha });
+  if (!status.matches) {
+    const found = status.present ? `is stamped ${status.sha ?? "with nothing"}` : "doesn't exist";
+    throw new UsageError(`--before main needs the prebuilt ${status.path} built from ${sha}, but it ${found}; run scripts/agent/warm-main --sync --app or pass --before <app-path>`);
+  }
+  return status.path;
+}
+
+export function clampKeyframeSec(atSec, lastFrameSec) {
+  const rounded = Math.round(Math.max(0, atSec) * 1000) / 1000;
+  if (typeof lastFrameSec !== "number" || !Number.isFinite(lastFrameSec) || lastFrameSec < 0) return rounded;
+  return Math.min(rounded, Math.floor(lastFrameSec * 1000) / 1000);
 }
 
 export function resolveModes(mode) {
@@ -1274,6 +1297,13 @@ export function defaultDeps() {
       }
     },
     pickTapVideo,
+    lastFrameSec: (videoPath) => {
+      try {
+        return probeFrameTimes(videoPath).at(-1) ?? null;
+      } catch {
+        return null;
+      }
+    },
     checkFrameProbe: () => {
       const result = spawnSync("ffprobe", ["-version"], { encoding: "utf8", timeout: 5000 });
       if (result.status !== 0) throw new Error(`Motion checks require ffprobe before recording: ${result.error?.message ?? result.stderr?.trim() ?? result.signal}`);
@@ -1565,6 +1595,7 @@ export async function executePlan(plan, customDeps = {}) {
         ...(checkMotion ? { motion: { before: beforeRun.intervals, after: afterRun.intervals } } : {}),
       });
       const leadShiftSec = Math.max(0, syncAnchor.leadInSec - sync.anchorOutputSec);
+      const lastFrameSec = deps.lastFrameSec(pass.sideBySide.outPath);
       for (const kf of pass.keyframes) {
         const before = beforeRun.captures.get(kf.label);
         const after = afterRun.captures.get(kf.label);
@@ -1575,8 +1606,9 @@ export async function executePlan(plan, customDeps = {}) {
           if (end <= start) throw new Error(`No shared capture interval for ${kf.label}`);
           time = sync.anchorOutputSec + (start + (end - start) * 0.75) / 1000;
         }
-        const atSec = Math.round(Math.max(0, time) * 1000) / 1000;
+        const atSec = clampKeyframeSec(time, lastFrameSec);
         deps.runFfmpeg(buildKeyframeArgs({ videoPath: pass.sideBySide.outPath, atSec, outPath: kf.outPath }));
+        if (!deps.pathExists(kf.outPath)) throw new Error(`ffmpeg wrote no ${kf.label} keyframe at ${atSec}s of ${pass.sideBySide.outPath}`);
         outputs.keyframes.push({ mode: pass.mode, label: kf.label, atSec, path: kf.outPath });
       }
     }

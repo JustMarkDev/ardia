@@ -2,7 +2,7 @@
 // Film a hidden-instance Before | After UI flow video with synchronized keyframes and LaunchServices cleanup.
 //
 //   scripts/agent/film-flow --list [--json]
-//   scripts/agent/film-flow --scenario <name> --before <app-path> --after <app-path> --out <mp4-path>
+//   scripts/agent/film-flow --scenario <name> --before <app-path>|main [--base <ref>] --after <app-path> --out <mp4-path>
 //                           [--mode dark|light|both] [--dry-run] [--json] [--timeout-seconds N]
 //                           [--scratch-root <dir>]
 //   scripts/agent/film-flow -h | --help
@@ -13,6 +13,10 @@
 // ARDIA_DATA_DIR under ~, ARDIA_TEST_INPUT=1, and ARDIA_FRAME_TAP=<dir>. Drives each scenario over
 // Ardia's control socket, stitches a 60 fps side-by-side Before | After MP4 plus keyframe PNGs with
 // ffmpeg, and always runs scripts/lib/launchservices.sh forget before removing scratch directories.
+// Keyframes past the last written frame (a static ending) are taken from that last frame, never dropped.
+//
+// --before main films the prebuilt ~/ardia-warm/main.app (ARDIA_WARM_MAIN_APP moves it) without building anything,
+// when main.app.sha matches --base (default origin/main); scripts/agent/warm-main --sync --app keeps it current.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {

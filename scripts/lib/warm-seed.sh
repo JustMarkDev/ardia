@@ -1,0 +1,23 @@
+ardia_warm_prepare() {
+  local wrapper_forced=${RUSTC_WRAPPER+set} top target profile root lib
+  [[ ${AC_LOCKED_WRAPPER_AUTO:-} == 1 ]] && wrapper_forced=""
+  [[ ${ARDIA_WARM_SEED:-1} == 0 ]] && return 0
+  command -v node >/dev/null 2>&1 || return 0
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+  if [[ ! -e "$top/node_modules" && ! -L "$top/node_modules" && -f "$top/pnpm-lock.yaml" ]]; then
+    node "$lib/worktree-deps.mjs" --if-missing "$top" >&2 || true
+  fi
+  [[ -f "$top/Cargo.toml" ]] || return 0
+  target=${1:-${CARGO_TARGET_DIR:-$top/target}}
+  profile=${ARDIA_WARM_PROFILE:-test}
+  root=${ARDIA_WARM_ROOT:-$HOME/ardia/target/warm-main}
+  if [[ -f "$root/$profile/.warm-main.json" ]] && [[ ! -e "$target" || -z "$(ls -A "$target" 2>/dev/null)" ]]; then
+    node "$lib/../agent/warm-main" --seed "$target" --profile "$profile" --worktree "$top" --quiet || true
+  fi
+  if [[ -z "$wrapper_forced" && -f "$target/.warm-main.json" ]]; then
+    export RUSTC_WRAPPER=""
+    unset AC_LOCKED_WRAPPER_AUTO
+  fi
+  return 0
+}

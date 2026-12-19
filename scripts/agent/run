@@ -32,7 +32,8 @@
 #                    pushed straight to refs/agent-check/<nonce> in HOST:~/ardia (AC_RUN_REMOTE_REPO), checked out in a
 #                    scratch worktree under ~/.cache/ardia-agent-run, and run there detached (nohup) under
 #                    scripts/agent/locked cargo with --wait (default 500 with --host) and CARGO_TARGET_DIR at
-#                    ~/ardia/target/agent-run-<slot>. Its stdout and stderr stream back, and the worktree and ref are
+#                    ~/ardia/target/agent-run-<slot>, seeded from that Mac's warm origin/main snapshot when it is
+#                    still empty (scripts/agent/warm-main --seed). Its stdout and stderr stream back, and the worktree and ref are
 #                    removed when it ends; a run left behind by a dropped connection keeps going and is swept after a day.
 #                    Its gpui-checks.sh runs aren't recorded for the push guard.
 #   --artifact PATH  a repository-relative file or folder the command makes; a CI run sends it back to the same path
@@ -381,8 +382,8 @@ least_loaded_mac() {
   return 1
 }
 remote_start() {
-  printf 'run=%q repo=%q commit=%q nonce=%q artifact=%q wait=%q as=%q who=%q check=%q timeout=%q command_line=%q\n' \
-    "$remote_run" "$remote_repo" "$commit" "$nonce" "$artifact" "$wait" "$as" "$who" "$check" "$timeout" "$command_line"
+  printf 'run=%q repo=%q commit=%q nonce=%q artifact=%q wait=%q as=%q who=%q check=%q timeout=%q command_line=%q warm_seed=%q\n' \
+    "$remote_run" "$remote_repo" "$commit" "$nonce" "$artifact" "$wait" "$as" "$who" "$check" "$timeout" "$command_line" "${ARDIA_WARM_SEED:-1}"
   cat <<'REMOTE'
 {
   trap '' HUP PIPE INT TERM
@@ -407,12 +408,12 @@ remote_start() {
     echo checkout >"$run/status"
     exit 0
   fi
-  export run repo nonce artifact wait as who check command_line
+  export run repo nonce artifact wait as who check command_line warm_seed
   : >"$run/out"
   : >"$run/err"
   cat >"$run/job" <<'JOB'
 cd "$run/tree" || exit 1
-export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" GPUI_CHECKS_HERE=1
+export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" GPUI_CHECKS_HERE=1 ARDIA_WARM_SEED=0
 lane=()
 [ "$check" = 1 ] && lane=(--check)
 eval "set -- $command_line"
@@ -437,6 +438,7 @@ echo "$status" >"$run/status.part" && mv "$run/status.part" "$run/status"
 JOB
   cat >"$run/in-slot" <<'SLOT'
 export CARGO_TARGET_DIR="$repo/target/agent-run-${AC_LOCKED_CARGO_SLOT:-slot}"
+[ "$warm_seed" != 0 ] && [ -f scripts/lib/warm-seed.sh ] && . scripts/lib/warm-seed.sh && ARDIA_WARM_SEED=1 ardia_warm_prepare "$CARGO_TARGET_DIR"
 : >"$run/began"
 case $artifact in
   target/?*)

@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+// Keep warm origin/main Cargo targets and a prebuilt main.app, and seed fresh per-agent CARGO_TARGET_DIRs from them
+// with APFS copy-on-write clones instead of cold-compiling from an empty folder.
+//
+//   scripts/agent/warm-main --seed <target-dir> [--profile test|release|kani] [--worktree <dir>] [--no-align] [--json] [--quiet]
+//   scripts/agent/warm-main --sync [--profiles test,release,kani] [--app] [--no-fetch]
+//   scripts/agent/warm-main --app-path [--sha <sha-or-ref>]
+//   scripts/agent/warm-main --status [--json]
+//   scripts/agent/warm-main --install-launchd [--interval SECS] [--profiles ...] [--dry-run]
+//   scripts/agent/warm-main --uninstall-launchd
+//   scripts/agent/warm-main -h | --help
+//
+// --seed      clones the warm snapshot into <target-dir> with one clonefile(2) call (`cp -cR` without python3; no new
+//             disk blocks, under a second for ~80k files) when <target-dir> is missing or empty, the snapshot exists
+//             and both sit on the same APFS volume. The clone
+//             lands in a temporary sibling and is renamed into place, so an interrupted or failed clone never leaves a
+//             half-filled target. It then sets each tracked file that matches the snapshot's commit to the mtime the
+//             snapshot was built against, and touches files that differ or whose crate embeds the warm worktree's
+//             path (env!("CARGO_MANIFEST_DIR"), build-script output), so cargo rebuilds exactly what must change. It
+//             skips that step while another cargo build lives under the worktree's target/. Anything else (Linux,
+//             Windows, another volume, a target that already holds files, no snapshot) is a silent no-op, exit 0.
+//             scripts/agent/locked cargo (and so scripts/agent/run) and scripts/agent/worktree-setup call it for every
+//             fresh CARGO_TARGET_DIR; ARDIA_WARM_SEED=0 turns that off, ARDIA_WARM_PROFILE picks the snapshot.
+// --sync      fetches origin/main, checks it out in the dedicated warm worktree and builds each snapshot there (test:
+//             cargo test --no-run and clippy over the workspace; release: scripts/build-gpui-macos.sh --release;
+//             kani: cargo kani --only-codegen when cargo-kani is installed) into a clone of the previous snapshot,
+//             swapped in only when the build passes. --app also copies the release Ardia.app to main.app and stamps
+//             main.app.sha with the commit it was built from.
+// --app-path  prints main.app and exits 0 when its stamp matches --sha (default origin/main), else exits 1.
+// --install-launchd  opt-in: installs the user LaunchAgent com.ardia.warm-main, which runs --sync --app every
+//             --interval seconds (default 1800) so the snapshots and main.app follow origin/main.
+//
+// Paths: ARDIA_WARM_ROOT (default ~/ardia/target/warm-main/{test,release,kani}), ARDIA_WARM_MAIN_APP (default
+// ~/ardia-warm/main.app, stamped by main.app.sha), ARDIA_WARM_WORKTREE (default ~/ardia-warm/worktree).
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  UsageError,
+  appStatus,
+  formatStatus,
+  installLaunchd,
+  mainCheckoutOf,
+  parseArgs,
+  resolveSha,
+  seedTarget,
+  statusReport,
+  syncWarm,
+  warmPaths,
+} from "./warm-main-lib.mjs";
+import { withKernelLock } from "../lib/worktree-deps.mjs";
+
+const self = fileURLToPath(import.meta.url);
+
+function printHelp() {
+  const lines = readFileSync(self, "utf8").split("\n").slice(1);
+  console.log(lines.slice(0, lines.findIndex((line) => !line.startsWith("//"))).map((line) => line.replace(/^\/\/ ?/, "")).join("\n"));
+}
+
+function describeSeed(result) {
+  if (!result.seeded) return `warm-main: no seed for ${result.target}: ${result.reason}`;
+  const alignment = result.alignment?.aligned
+    ? `aligned ${result.alignment.backdated} source mtimes, touched ${result.alignment.touched} changed files`
+    : `sources not aligned (${result.alignment?.reason})`;
+  return `warm-main: seeded ${result.target} from the ${result.profile} snapshot at ${result.sha.slice(0, 12)} in ${result.ms} ms; ${alignment}`;
+}
+
+export function runCli(argv = process.argv.slice(2)) {
+  const options = parseArgs(argv);
+  if (options.command === "help") {
+    printHelp();
+    return 0;
+  }
+  if (options.command === "seed") {
+    const result = seedTarget({ dest: options.dest, profile: options.profile, worktree: options.worktree ?? process.cwd(), align: options.align });
+    if (options.json) console.log(JSON.stringify(result, null, 2));
+    else if (!options.quiet || result.seeded) console.error(describeSeed(result));
+    return 0;
+  }
+  const repo = mainCheckoutOf(process.cwd()) ?? mainCheckoutOf(dirname(self));
+  if (options.command === "sync") {
+    const { root } = warmPaths();
+    mkdirSync(root, { recursive: true });
+    withKernelLock(join(root, ".sync.lock"), () => syncWarm({ repo, profiles: options.profiles, app: options.app, fetch: options.fetch }), { waitSeconds: 0 });
+    return 0;
+  }
+  if (options.command === "app-path") {
+    const sha = resolveSha(options.sha ?? "origin/main", { cwd: repo ?? process.cwd() });
+    const status = appStatus({ sha });
+    if (!status.matches) {
+      console.error(`warm-main: ${status.path} ${status.present ? `is stamped ${status.sha ?? "with nothing"}` : "doesn't exist"}, not ${sha ?? options.sha ?? "origin/main"}`);
+      return 1;
+    }
+    console.log(status.path);
+    return 0;
+  }
+  if (options.command === "status") {
+    const report = statusReport({ sha: repo ? resolveSha("origin/main", { cwd: repo }) : null });
+    console.log(options.json ? JSON.stringify(report, null, 2) : formatStatus(report));
+    return 0;
+  }
+  const result = installLaunchd({ interval: options.interval, profiles: options.profiles, uninstall: options.command === "uninstall-launchd", dryRun: options.dryRun });
+  if (options.dryRun && result.plist) console.log(result.plist);
+  return 0;
+}
+
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(self)) {
+  try {
+    process.exitCode = runCli();
+  } catch (error) {
+    console.error(`warm-main: ${error?.message ?? error}`);
+    process.exitCode = error instanceof UsageError ? error.exitCode : 1;
+  }
+}
