@@ -459,6 +459,11 @@ Log("stop_fn_(now)", 'x', 1'000);
                         hide.index('NoteShownTabLeft(browser, shown);'))
         self.assertNotIn('->Hide()', hide)
         self.assertNotIn('->Hide()', left)
+        self.assertIn('ReleaseBrowserCapture(browser);', hide)
+        release = host[host.index('static void ReleaseBrowserCapture('):host.index('void HidePage(')]
+        self.assertIn('aura::client::GetCaptureClient(root)', release)
+        self.assertIn('capture && root->Contains(capture)', release)
+        self.assertIn('capture_client->ReleaseCapture(capture);', release)
         observer_src = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc').read_text()
         rehide = observer_src[observer_src.index('void DesktopTabObserver::OnVisibilityChanged('):observer_src.index('void DesktopTabObserver::OnRecentlyAudibleChanged(')]
         self.assertIn('ShownByHost(web_contents()) != false) {\n    return;', rehide)

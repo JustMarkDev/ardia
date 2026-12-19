@@ -160,6 +160,7 @@
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/aura/client/capture_client.h"
 #include "ui/aura/env.h"
 #include "ui/aura/window.h"
 #include "ui/base/base_window.h"
@@ -1791,7 +1792,23 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
   }
 
+  static void ReleaseBrowserCapture(Browser* browser) {
+    ui::BaseWindow* window = browser ? browser->GetWindow() : nullptr;
+    aura::Window* native = window ? window->GetNativeWindow() : nullptr;
+    aura::Window* root = native ? native->GetRootWindow() : nullptr;
+    aura::client::CaptureClient* capture_client =
+        root ? aura::client::GetCaptureClient(root) : nullptr;
+    if (!capture_client) {
+      return;
+    }
+    aura::Window* capture = capture_client->GetCaptureWindow();
+    if (capture && root->Contains(capture)) {
+      capture_client->ReleaseCapture(capture);
+    }
+  }
+
   void HidePage(Browser* browser, HostedBrowser& hosted, bool reparent_to_root) {
+    ReleaseBrowserCapture(browser);
     if (hosted.parent != 0) {
       auto wanted = keyboard_wanted_.find(hosted.parent);
       if (wanted != keyboard_wanted_.end() && wanted->second == hosted.shown) {
