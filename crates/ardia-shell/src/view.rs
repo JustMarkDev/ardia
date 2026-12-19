@@ -363,10 +363,13 @@ impl Drop for ShellView {
 impl Render for ShellView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.metrics.gpui_renders += 1;
-        match self.state.clone() {
+        match &self.state {
             ViewState::Loading => div().size_full().into_any_element(),
-            ViewState::Live(snapshot) => self.render_live(&snapshot, window, cx),
-            ViewState::Failed(failure) => self.render_failure(&failure, cx),
+            ViewState::Live(snapshot) => {
+                let snapshot = Arc::clone(snapshot);
+                self.render_live(&snapshot, window, cx)
+            }
+            ViewState::Failed(failure) => self.render_failure(failure, cx),
         }
     }
 }

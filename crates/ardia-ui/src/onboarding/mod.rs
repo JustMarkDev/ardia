@@ -46,7 +46,6 @@ use crate::scale::px;
 use crate::store_link::StoreLink;
 use crate::window::backdrop::BackdropDriver;
 
-use crate::swipe_pager::Phase;
 use flow::{Context as FlowContext, Effect, Flow, QuestionId, Source};
 use parts::{
     BAR_HEIGHT, COLUMN, COLUMN_PAD, Click, Ink, PEEK_OPACITY, PREVIEW_BELOW, SECTION_GAP, TITLE_BAR,
@@ -995,21 +994,7 @@ impl OnboardingWindowView {
             cx.notify();
             return;
         }
-        let phase = match event.gesture_phase {
-            gpui::ScrollPhase::MayBegin => Some(Phase::Prepare),
-            gpui::ScrollPhase::Began => Some(Phase::Started),
-            gpui::ScrollPhase::Changed | gpui::ScrollPhase::Stationary => Some(Phase::Moved),
-            gpui::ScrollPhase::Ended => Some(Phase::Ended),
-            gpui::ScrollPhase::Cancelled => Some(Phase::Cancelled),
-            gpui::ScrollPhase::None => match (event.delta, event.touch_phase) {
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Started) => Some(Phase::Started),
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Ended) => Some(Phase::Ended),
-                (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Moved) if self.pager.engaged() => {
-                    Some(Phase::Moved)
-                }
-                _ => None,
-            },
-        };
+        let phase = crate::swipe_pager::gesture_phase(event, || self.pager.engaged());
         let turn = match phase {
             Some(phase) => self
                 .pager

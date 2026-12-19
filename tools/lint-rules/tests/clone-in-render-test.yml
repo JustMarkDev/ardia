@@ -9,6 +9,13 @@ valid:
         }
     }
   - "fn helper(s: &State) -> Vec<Tab> { s.tabs.clone() }"
+  - |
+    impl Render for V {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let cards: Vec<AnyElement> = self.snapshot.plugins.iter().map(card).collect();
+            div().children(cards)
+        }
+    }
 invalid:
   - |
     impl Render for V {
@@ -29,5 +36,19 @@ invalid:
         fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
             let all = self.snapshot.history.to_vec();
             div()
+        }
+    }
+  - |
+    impl Render for V {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let cards: Vec<AnyElement> = self.snapshot.plugins.clone().iter().map(card).collect();
+            div().children(cards)
+        }
+    }
+  - |
+    impl Element for List {
+        fn prepaint(&mut self, id: Option<&GlobalElementId>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+            let rows = self.state.rows.clone();
+            self.layout(rows);
         }
     }

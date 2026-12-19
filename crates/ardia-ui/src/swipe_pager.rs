@@ -1,5 +1,11 @@
 use std::time::{Duration, Instant};
 
+#[cfg_attr(kani, path = "swipe_pager/phase.rs")]
+mod phase;
+#[cfg(not(kani))]
+pub use phase::gesture_phase;
+pub use phase::stray_phase;
+
 pub const TRACKING_SCALE: f32 = 0.5;
 pub const RUBBER_LIMIT: f32 = 255.0;
 pub const RUBBER_COEFFICIENT: f32 = 0.15;
@@ -625,20 +631,6 @@ impl WheelBurst {
     pub fn cooling(&self, now: Instant) -> bool {
         self.trigger
             .is_some_and(|at| now.saturating_duration_since(at) <= WHEEL_COOLDOWN)
-    }
-}
-
-pub fn stray_phase(gesture: gpui::ScrollPhase, touch: gpui::TouchPhase) -> Option<Phase> {
-    match gesture {
-        gpui::ScrollPhase::MayBegin | gpui::ScrollPhase::Began => Some(Phase::Cancelled),
-        gpui::ScrollPhase::Changed | gpui::ScrollPhase::Stationary => Some(Phase::Moved),
-        gpui::ScrollPhase::Ended => Some(Phase::Ended),
-        gpui::ScrollPhase::Cancelled => Some(Phase::Cancelled),
-        gpui::ScrollPhase::None => match touch {
-            gpui::TouchPhase::Ended => Some(Phase::Ended),
-            gpui::TouchPhase::Cancelled => Some(Phase::Cancelled),
-            _ => None,
-        },
     }
 }
 

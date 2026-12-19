@@ -1,0 +1,49 @@
+id: low-qos-gpui-timer
+valid:
+  - |
+    fn timer_queue(duration: Duration) -> GlobalQueueIdentifier {
+        if duration >= COALESCED_TIMER_THRESHOLD {
+            GlobalQueueIdentifier::QualityOfService(DispatchQoS::Utility)
+        } else {
+            GlobalQueueIdentifier::Priority(DispatchQueueGlobalPriority::High)
+        }
+    }
+  - |
+    impl PlatformDispatcher for AppleDispatcher {
+        fn dispatch_after(&self, duration: Duration, runnable: RunnableVariant) {
+            let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::Priority(
+                DispatchQueueGlobalPriority::High,
+            ));
+        }
+    }
+  - |
+    pub fn prewarm() {
+        queue(DispatchQoS::Utility).exec_async(warm_secondary);
+    }
+  - |
+    fn save_archive(&self) {
+        let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+            DispatchQoS::Background,
+        ));
+    }
+invalid:
+  - |
+    impl PlatformDispatcher for AppleDispatcher {
+        fn dispatch_after(&self, duration: Duration, runnable: RunnableVariant) {
+            let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+                DispatchQoS::Utility,
+            ));
+        }
+    }
+  - |
+    impl PlatformDispatcher for AppleDispatcher {
+        fn dispatch(&self, runnable: RunnableVariant, priority: Priority) {
+            let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
+                DispatchQoS::Background,
+            ));
+        }
+    }
+  - |
+    fn schedule_next_frame(delay: Duration) {
+        unsafe { dispatch_after(when, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), block) };
+    }

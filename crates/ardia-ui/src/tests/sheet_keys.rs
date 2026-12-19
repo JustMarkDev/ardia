@@ -72,6 +72,32 @@ fn kept(host: &Arc<MockUiHost>) -> Vec<String> {
 }
 
 #[gpui::test]
+fn leaving_settings_closes_its_open_menus_like_the_browser_window(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let handle = open_settings(cx, &host);
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    handle
+        .update(cx, |view, _, cx| {
+            view.menu = Some("settings-theme-menu".into());
+            view.scale_menu = true;
+            cx.notify();
+        })
+        .expect("settings is open");
+    cx.run_until_parked();
+
+    VisualTestContext::from_window(handle.into(), cx).deactivate_window();
+    cx.run_until_parked();
+    let (menu, scale_menu) = handle.read_view(cx, |view, _| (view.menu.clone(), view.scale_menu));
+    assert_eq!(
+        (menu, scale_menu),
+        (None, false),
+        "a fitted menu left open over another app's window never dismisses on its own"
+    );
+}
+
+#[gpui::test]
 fn tab_reaches_a_settings_sheets_buttons_and_space_presses_the_focused_one(
     cx: &mut TestAppContext,
 ) {

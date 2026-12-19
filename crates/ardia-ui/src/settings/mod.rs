@@ -12,6 +12,7 @@ pub mod indicator_previews;
 #[cfg(test)]
 mod keyword_phrase_table;
 pub mod keyword_phrases;
+mod leaving_key;
 pub(crate) mod memo;
 pub mod mini_window;
 mod navigation;
@@ -356,6 +357,7 @@ impl SettingsWindowView {
                 this.sync_theme_key_look(cx);
                 if !window.is_window_active() {
                     this.stop_recording(cx);
+                    this.close_menus_left_open(window, cx);
                 } else {
                     this.refresh_system();
                 }

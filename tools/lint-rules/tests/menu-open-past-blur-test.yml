@@ -1,0 +1,95 @@
+id: menu-open-past-blur
+valid:
+  - |
+    impl V {
+        fn new(window: &mut Window, cx: &mut Context<Self>) {
+            let subscriptions = vec![cx.observe_window_activation(window, Self::window_left_key)];
+        }
+        fn handle(&mut self, msg: Msg) {
+            match msg {
+                Msg::CloseOverlays => {
+                    if self.history_menu.close_history() || self.menu.take().is_some() {}
+                }
+                _ => {}
+            }
+        }
+    }
+  - |
+    impl V {
+        fn new(window: &mut Window, cx: &mut Context<Self>) {
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.handle(Msg::CloseOverlays, window, cx);
+                }
+            });
+        }
+        fn handle(&mut self, msg: Msg) {
+            match msg {
+                Msg::CloseOverlays => self.menu = None,
+                _ => {}
+            }
+        }
+    }
+  - |
+    impl V {
+        fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+            match msg {
+                Msg::CloseOverlays => self.dismiss(window, cx),
+                _ => {}
+            }
+        }
+    }
+  - |
+    impl V {
+        fn new(window: &mut Window, cx: &mut Context<Self>) {
+            let subscriptions = vec![cx.observe_window_activation(window, |this, window, cx| this.window_left_key(window, cx))];
+        }
+        fn handle(&mut self, msg: Msg) {
+            match msg {
+                Msg::CloseOverlays => self.menu = None,
+                _ => {}
+            }
+        }
+    }
+invalid:
+  - |
+    impl V {
+        fn new(window: &mut Window, cx: &mut Context<Self>) {
+            let subscriptions = vec![cx.observe_window_activation(window, |this, window, cx| this.sync(window, cx))];
+        }
+        fn handle(&mut self, msg: Msg) {
+            match msg {
+                Msg::CloseOverlays => {
+                    if self.history_menu.close_history() || self.menu.take().is_some() {}
+                }
+                _ => {}
+            }
+        }
+    }
+  - |
+    impl V {
+        fn handle(&mut self, msg: Msg) {
+            match msg {
+                Msg::CloseOverlays => {
+                    self.scale_menu = false;
+                    self.menu = None;
+                }
+                _ => {}
+            }
+        }
+    }
+  - |
+    impl V {
+        fn new(window: &mut Window, cx: &mut Context<Self>) {
+            let subscriptions = vec![cx.observe_window_activation(window, |this, window, cx| this.sync(window, cx))];
+        }
+        fn handle(&mut self, msg: Msg) {
+            match msg {
+                Msg::CloseOverlays => self.menu = None,
+                _ => {}
+            }
+        }
+        fn on_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+            self.handle(Msg::CloseOverlays, window, cx);
+        }
+    }

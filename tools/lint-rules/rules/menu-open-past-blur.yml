@@ -1,0 +1,27 @@
+id: menu-open-past-blur
+language: rust
+severity: error
+message: "a window view closes its menus on Escape but leaves them open when the window loses key"
+note: "An in-window menu stays drawn over the window while another app is in front and never dismisses on its own. Close the same menus from cx.observe_window_activation, as BrowserWindowView::window_left_key, LittleArdiaWindowView::window_left_key and SettingsWindowView::close_menus_left_open do."
+ignores:
+  - third_party/**
+rule:
+  all:
+    - kind: match_arm
+    - has:
+        field: pattern
+        regex: ^Msg::CloseOverlays$
+    - has:
+        field: value
+        stopBy: end
+        kind: field_expression
+        has:
+          field: field
+          regex: ^(menu|\w+_menu)$
+    - not:
+        inside:
+          stopBy: end
+          kind: source_file
+          regex: 'observe_window_activation\(\s*window,\s*(?:Self::(?:window_left_key|close_menus_left_open)\b|\|[^|]*\|\s*\w+\.(?:window_left_key|close_menus_left_open)\(|\|[^|]*\|\s*\{(?:(?:[^{}]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?\{){0,3}(?:[^{}]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*?(?:\b(?:window_left_key|close_menus_left_open)\(|Msg::CloseOverlays\s*,))'
+    - not:
+        matches: in-test-code

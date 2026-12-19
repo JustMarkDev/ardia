@@ -1,6 +1,6 @@
 id: clone-in-render
 language: rust
-severity: warning
+severity: error
 message: "copies a whole entity state or collection on every frame"
 note: "Borrow it (read(cx).field.iter()), clone only the rows you draw, or keep it behind an Arc. Clones moved into listener closures, and ranges or iterators cloned to iterate (.clone().map(..)), are not flagged."
 ignores:
@@ -34,7 +34,14 @@ rule:
           has:
             field: field
             regex: ^(map|rev|step_by|zip|filter|filter_map|contains|start|end|len)$
-    - matches: render-scope
+    - any:
+        - matches: render-scope
+        - inside:
+            stopBy: end
+            kind: function_item
+            has:
+              field: name
+              regex: ^(request_layout|prepaint|paint)$
     - not:
         matches: in-deferred-closure
     - not:

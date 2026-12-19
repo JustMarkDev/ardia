@@ -128,6 +128,15 @@ fn modifiers_from_flags(modifiers: NSEventModifierFlags) -> Modifiers {
     }
 }
 
+fn touch_phase(phase: NSEventPhase) -> TouchPhase {
+    match phase {
+        NSEventPhase::MayBegin | NSEventPhase::Began => TouchPhase::Started,
+        NSEventPhase::Ended => TouchPhase::Ended,
+        NSEventPhase::Cancelled => TouchPhase::Cancelled,
+        _ => TouchPhase::Moved,
+    }
+}
+
 fn scroll_phase(phase: NSEventPhase) -> ScrollPhase {
     if phase.contains(NSEventPhase::Cancelled) {
         ScrollPhase::Cancelled
@@ -308,12 +317,7 @@ pub(crate) unsafe fn platform_input_with_gesture_phase(
             }
             NSEventType::Magnify => view_frame.map(|view_frame| {
                 let native_phase = native_event.phase();
-                let phase = match native_phase {
-                    NSEventPhase::MayBegin | NSEventPhase::Began => TouchPhase::Started,
-                    NSEventPhase::Ended => TouchPhase::Ended,
-                    NSEventPhase::Cancelled => TouchPhase::Cancelled,
-                    _ => TouchPhase::Moved,
-                };
+                let phase = touch_phase(native_phase);
 
                 let magnification = native_event.magnification() as f32;
 
@@ -334,11 +338,7 @@ pub(crate) unsafe fn platform_input_with_gesture_phase(
             NSEventType::ScrollWheel => view_frame.map(|view_frame| {
                 let native_phase = native_event.phase();
                 let native_momentum = native_event.momentumPhase();
-                let phase = match native_phase {
-                    NSEventPhase::MayBegin | NSEventPhase::Began => TouchPhase::Started,
-                    NSEventPhase::Ended => TouchPhase::Ended,
-                    _ => TouchPhase::Moved,
-                };
+                let phase = touch_phase(native_phase);
 
                 let raw_data = point(
                     native_event.scrollingDeltaX() as f32,
@@ -887,6 +887,9 @@ mod tests {
         assert_eq!(scroll(2, 0, false).gesture_phase, ScrollPhase::Changed);
         assert_eq!(scroll(4, 0, false).gesture_phase, ScrollPhase::Ended);
         assert_eq!(scroll(8, 0, false).gesture_phase, ScrollPhase::Cancelled);
+        assert_eq!(scroll(4, 0, false).touch_phase, TouchPhase::Ended);
+        assert_eq!(scroll(8, 0, false).touch_phase, TouchPhase::Cancelled);
+        assert_eq!(scroll(2, 0, false).touch_phase, TouchPhase::Moved);
 
         for (momentum, expected) in [
             (1, ScrollPhase::Began),

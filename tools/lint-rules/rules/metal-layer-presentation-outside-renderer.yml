@@ -1,0 +1,40 @@
+id: metal-layer-presentation-outside-renderer
+language: rust
+severity: error
+message: "swaps a Metal layer's contents or transaction mode outside the renderer that presents it"
+note: "Mixing setContents: (IOSurface) with presentDrawable: or flipping presentsWithTransaction from another owner shows a blank or stale frame across the whole window (#11473, #11788, #11829). Route the change through MetalRenderer, ChromeSurfaces or CompositedHost so it lands in the same transaction as the frame."
+ignores:
+  - crates/**/tests/**
+  - third_party/gpui/*/tests/**
+  - third_party/gpui/*/benches/**
+  - third_party/gpui/*/examples/**
+rule:
+  all:
+    - any:
+        - all:
+            - kind: call_expression
+            - has:
+                field: function
+                kind: field_expression
+                all:
+                  - has:
+                      field: field
+                      regex: ^(setContents|setPresentsWithTransaction)$
+                  - has:
+                      field: value
+                      regex: (?i)layer
+        - all:
+            - kind: macro_invocation
+            - has:
+                field: macro
+                regex: ^msg_send$
+            - regex: '\b(setContents|setPresentsWithTransaction):'
+    - not:
+        inside:
+          stopBy: end
+          kind: impl_item
+          has:
+            field: type
+            regex: ^(ChromeSurfaces|ChromeSurface|MetalRenderer|CompositedHost)$
+    - not:
+        matches: in-test-code

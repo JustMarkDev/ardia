@@ -161,12 +161,13 @@ impl NativeWidget for TabHoverCardWidget {
         let body = card.body_with(favicon).when(!actions.is_empty(), |body| {
             body.child(hover_card::action_row(actions))
         });
-        let measured = window
-            .use_keyed_state(cx.id.clone(), app, |_, _| {
-                Rc::new(Cell::new(None::<Bounds<Pixels>>))
-            })
-            .read(app)
-            .clone();
+        let measured = Rc::clone(
+            window
+                .use_keyed_state(cx.id.clone(), app, |_, _| {
+                    Rc::new(Cell::new(None::<Bounds<Pixels>>))
+                })
+                .read(app),
+        );
         let (frame_window, frame) = card_frame(measured.get(), window);
         let panel = div()
             .id(cx.id.clone())

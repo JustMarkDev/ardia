@@ -1,0 +1,53 @@
+id: phase-match-drops-cancel
+valid:
+  - |
+    fn touch_phase(phase: NSEventPhase) -> TouchPhase {
+        match phase {
+            NSEventPhase::MayBegin | NSEventPhase::Began => TouchPhase::Started,
+            NSEventPhase::Ended => TouchPhase::Ended,
+            NSEventPhase::Cancelled => TouchPhase::Cancelled,
+            _ => TouchPhase::Moved,
+        }
+    }
+  - |
+    fn phase(event: &ScrollEvent) -> Option<Phase> {
+        match (event.delta, event.touch_phase) {
+            (ScrollDelta::Pixels(_), TouchPhase::Started) => Some(Phase::Started),
+            (ScrollDelta::Pixels(_), TouchPhase::Ended | TouchPhase::Cancelled) => Some(Phase::Ended),
+            _ => None,
+        }
+    }
+  - |
+    fn direction(event: &NSEvent) -> Option<NavigationDirection> {
+        match event.phase() {
+            NSEventPhase::Ended => Some(NavigationDirection::Back),
+            _ => None,
+        }
+    }
+  - |
+    fn step(phase: TouchPhase) {
+        match phase {
+            TouchPhase::Started => begin(),
+            TouchPhase::Moved => track(),
+            TouchPhase::Ended => end(),
+            TouchPhase::Cancelled => cancel(),
+        }
+    }
+invalid:
+  - |
+    fn touch_phase(phase: NSEventPhase) -> TouchPhase {
+        match phase {
+            NSEventPhase::MayBegin | NSEventPhase::Began => TouchPhase::Started,
+            NSEventPhase::Ended => TouchPhase::Ended,
+            _ => TouchPhase::Moved,
+        }
+    }
+  - |
+    fn phase(event: &ScrollEvent, engaged: bool) -> Option<Phase> {
+        match (event.delta, event.touch_phase) {
+            (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Started) => Some(Phase::Started),
+            (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Ended) => Some(Phase::Ended),
+            (gpui::ScrollDelta::Pixels(_), gpui::TouchPhase::Moved) if engaged => Some(Phase::Moved),
+            _ => None,
+        }
+    }

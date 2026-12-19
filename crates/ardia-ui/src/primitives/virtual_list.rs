@@ -737,8 +737,8 @@ impl<'a> VirtualList<'a> {
         m.tops.clear();
         for &row in &shown {
             let r = &plan.rows[row];
-            for ix in r.items.clone() {
-                m.tops.insert(items[ix].key.clone(), r.top);
+            for item in &items[r.items.start..r.items.end] {
+                m.tops.insert(item.key.clone(), r.top);
             }
         }
         let gap = plan.gap;

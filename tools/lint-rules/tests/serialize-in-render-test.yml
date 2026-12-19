@@ -1,0 +1,25 @@
+id: serialize-in-render
+valid:
+  - |
+    impl Render for V {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let rows = self.history.read(cx).shown.len();
+            div().on_click(move |_, _, _| { let _ = serde_json::to_string(&rows); })
+        }
+    }
+  - "fn save(history: &[Visit]) -> String { serde_json::to_string(history).unwrap_or_default() }"
+invalid:
+  - |
+    impl Render for V {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let json = serde_json::to_string(&self.history.read(cx).visits).unwrap_or_default();
+            div().child(json)
+        }
+    }
+  - |
+    impl Element for Downloads {
+        fn paint(&mut self, id: Option<&GlobalElementId>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+            let blob = serde_json::to_vec(&self.downloads).unwrap();
+            self.cache(blob);
+        }
+    }

@@ -271,25 +271,7 @@ crate::window::forget::window_state! {
 }
 
 pub fn gesture_phase(event: &gpui::ScrollEvent, window: &str) -> Option<Phase> {
-    use gpui::{ScrollDelta, ScrollPhase, TouchPhase};
-    match event.gesture_phase {
-        ScrollPhase::MayBegin => Some(Phase::Prepare),
-        ScrollPhase::Began => Some(Phase::Started),
-        ScrollPhase::Changed | ScrollPhase::Stationary => Some(Phase::Moved),
-        ScrollPhase::Ended => Some(Phase::Ended),
-        ScrollPhase::Cancelled => Some(Phase::Cancelled),
-        ScrollPhase::None => match (event.delta, event.touch_phase) {
-            (ScrollDelta::Pixels(_), TouchPhase::Started) => Some(Phase::Started),
-            (ScrollDelta::Pixels(_), TouchPhase::Ended) => Some(Phase::Ended),
-            (ScrollDelta::Pixels(_), TouchPhase::Cancelled) => Some(Phase::Cancelled),
-            (ScrollDelta::Pixels(_), TouchPhase::Moved)
-                if with_pager(window, |pager| pager.tracking()) =>
-            {
-                Some(Phase::Moved)
-            }
-            _ => None,
-        },
-    }
+    crate::swipe_pager::gesture_phase(event, || with_pager(window, |pager| pager.tracking()))
 }
 
 pub fn with_pager<R>(window: &str, f: impl FnOnce(&mut Pager) -> R) -> R {

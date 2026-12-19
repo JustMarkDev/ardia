@@ -1,0 +1,35 @@
+id: low-qos-gpui-timer
+language: rust
+severity: error
+message: "queues GPUI dispatch or frame work at a low quality of service"
+note: "Utility and Background queues park on efficiency cores and coalesce wakeups, so dispatched tasks, animation frames and input follow-ups land late (#11714). Keep PlatformDispatcher methods and frame, display-link and run-loop paths on the High global queue or the main queue. Only the long-timer split in timer_queue, measured in #10964 and #11769, and one-off warm-up and cache work may use low QoS."
+ignores:
+  - crates/**/tests/**
+  - third_party/gpui/*/tests/**
+  - third_party/gpui/*/benches/**
+  - third_party/gpui/*/examples/**
+rule:
+  all:
+    - any:
+        - pattern: DispatchQoS::Utility
+        - pattern: DispatchQoS::Background
+        - pattern: DispatchQueueGlobalPriority::Background
+        - pattern: QOS_CLASS_UTILITY
+        - pattern: QOS_CLASS_BACKGROUND
+        - pattern: qos_class_t::QOS_CLASS_UTILITY
+        - pattern: qos_class_t::QOS_CLASS_BACKGROUND
+    - any:
+        - inside:
+            stopBy: end
+            kind: impl_item
+            has:
+              field: trait
+              regex: PlatformDispatcher$
+        - inside:
+            stopBy: end
+            kind: function_item
+            has:
+              field: name
+              regex: ^(\w*frame\w*|\w*display_link\w*|\w*run_loop\w*|\w*vsync\w*)$
+    - not:
+        matches: in-test-code

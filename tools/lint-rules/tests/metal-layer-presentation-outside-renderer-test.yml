@@ -1,0 +1,36 @@
+id: metal-layer-presentation-outside-renderer
+valid:
+  - |
+    impl ChromeSurfaces {
+        fn present_frame(&self, frame: &ChromeSurface, surface: &IOSurface) {
+            unsafe { frame.image.layer.setContents(Some(surface.as_ref())) };
+        }
+    }
+  - |
+    impl MetalRenderer {
+        fn sync_transaction_mode(&self, transaction: bool) {
+            self.layer.setPresentsWithTransaction(transaction);
+        }
+    }
+  - |
+    fn drag_icon(component: &NSDraggingImageComponent, icon: &NSImage) {
+        unsafe { component.setContents(Some(icon)) };
+        unsafe { component.layer().setContentsScale(2.0) };
+    }
+invalid:
+  - |
+    impl WindowState {
+        fn park(&self) {
+            unsafe { self.renderer.layer().setContents(None) };
+        }
+    }
+  - |
+    fn reveal(native_layer: *mut AnyObject) {
+        unsafe {
+            let _: () = msg_send![native_layer, setPresentsWithTransaction: Bool::YES];
+        }
+    }
+  - |
+    fn bind(layer: &CAMetalLayer, surface: &IOSurface) {
+        unsafe { layer.setContents(Some(surface.as_ref())) };
+    }

@@ -460,7 +460,6 @@ impl Render for PluginInspectorView {
         let cards: Vec<AnyElement> = self
             .snapshot
             .plugins
-            .clone()
             .iter()
             .map(|section| plugin_card(section, p, cx))
             .collect();

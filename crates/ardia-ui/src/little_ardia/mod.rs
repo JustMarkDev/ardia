@@ -15,7 +15,7 @@ use gpui::{
 use crate::content::toolbar::is_new_tab_page;
 use crate::content::web_slot::{PageSlots, SlotCorners, web_slot};
 use crate::host::{HostCommand, UiHost};
-use crate::keybindings::{Dismiss, RunCommand, RunReservedCommand};
+use crate::keybindings::{RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
 use crate::omnibox::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg, PanelRequest};
@@ -31,6 +31,7 @@ use crate::window::overlay_layers;
 use crate::window::page_overlays::{PaneOverlayMsg, PaneOverlays};
 pub use keep_on_top::{KEEP_ON_TOP_COMMAND, KeepOnTopButton, keep_on_top_button};
 
+mod dismiss;
 mod extensions;
 pub mod find;
 pub mod gestures;
@@ -179,6 +180,7 @@ impl LittleArdiaWindowView {
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.abandon_history_swipe(cx);
+                    this.close_menus_left_open(cx);
                 }
                 this.sync(Topics::ALL, window, cx)
             }),
@@ -1186,41 +1188,6 @@ impl LittleArdiaWindowView {
         self.state
             .active_tab(self.window_id.as_str())
             .is_none_or(|tab| tab.url.is_empty())
-    }
-
-    fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
-        if self.history_menu.close_history() {
-            cx.notify();
-        } else if self.panel.is_open() {
-            self.dismiss_open_panel(window, cx);
-        } else if self.menu.take().is_some() || self.close_extension_popup() {
-            cx.notify();
-        } else if self
-            .state
-            .active_tab(self.window_id.as_str())
-            .is_some_and(|tab| tab.live.find.open)
-        {
-            self.find(crate::msg::FindMsg::Close, window, cx);
-        } else if self.prompts_drawn {
-            log::debug!("Escape keeps Little Ardia open while a page prompt waits for an answer");
-        } else if self.state.fullscreen_tab(self.window_id.as_str()).is_none()
-            && !window.is_fullscreen()
-            && !self
-                .state
-                .window(self.window_id.as_str())
-                .is_some_and(|browser| browser.is_full_screen())
-        {
-            let blank = self.is_blank();
-            ardia_telemetry::counts::count(if blank {
-                "little_ardia_escape_closes_blank"
-            } else if self.natives.holds_focus(window, cx) {
-                "little_ardia_escape_closes"
-            } else {
-                "little_ardia_escape_closes_unfocused"
-            });
-            self.host.request_window_close(self.window_id.clone());
-            self.sync(Topics::ALL, window, cx);
-        }
     }
 }
 

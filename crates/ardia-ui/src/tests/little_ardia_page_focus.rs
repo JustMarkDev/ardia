@@ -254,6 +254,25 @@ fn an_open_little_ardia_menu_keeps_the_keys_until_it_closes(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn leaving_little_ardia_closes_its_open_menu_like_the_browser_window(cx: &mut TestAppContext) {
+    let host = MockUiHost::fresh();
+    let (handle, _) = little_ardia(cx, &host, true);
+    send(
+        handle,
+        cx,
+        Msg::Menu(Some((MenuTarget::LittleProfile, point(px(40.), px(20.))))),
+    );
+    assert!(handle.read_view(cx, |view, _| view.menu_open()));
+
+    gpui::VisualTestContext::from_window(handle.into(), cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(
+        !handle.read_view(cx, |view, _| view.menu_open()),
+        "a menu left open over another app's window never dismisses on its own"
+    );
+}
+
+#[gpui::test]
 fn a_native_menu_keeps_little_ardia_keys_until_menu_tracking_ends(cx: &mut TestAppContext) {
     let host = MockUiHost::fresh();
     let (handle, tab) = little_ardia(cx, &host, true);

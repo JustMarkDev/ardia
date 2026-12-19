@@ -1,0 +1,46 @@
+id: phase-match-drops-cancel
+language: rust
+severity: error
+message: "a gesture phase match names its start and end but folds Cancelled into a catch-all arm"
+note: "A system-cancelled trackpad, scroll or touch gesture never ends, so a tracker that only resets on Ended stays engaged and wedges the next swipe. Name the Cancelled phase in its own arm (or beside Ended), as swipe_pager::gesture_phase and the macOS touch_phase mapping do."
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/gpui/*/tests/**
+  - third_party/gpui/*/benches/**
+  - third_party/gpui/*/examples/**
+rule:
+  all:
+    - kind: match_expression
+    - has:
+        field: body
+        has:
+          kind: match_arm
+          has:
+            field: pattern
+            regex: \b(TouchPhase|ScrollPhase|NSEventPhase|SwipePhase|GesturePhase)::(Started|Began|MayBegin)\b
+    - has:
+        field: body
+        has:
+          kind: match_arm
+          has:
+            field: pattern
+            regex: \b(TouchPhase|ScrollPhase|NSEventPhase|SwipePhase|GesturePhase)::Ended\b
+    - has:
+        field: body
+        has:
+          kind: match_arm
+          has:
+            field: pattern
+            regex: (^_$|\b_\b)
+    - not:
+        has:
+          field: body
+          has:
+            kind: match_arm
+            has:
+              field: pattern
+              regex: \b(TouchPhase|ScrollPhase|NSEventPhase|SwipePhase|GesturePhase)::Cancelled\b
+    - not:
+        matches: in-test-code

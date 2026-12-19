@@ -1,0 +1,31 @@
+id: serialize-in-render
+language: rust
+severity: error
+message: "serializes data while drawing a frame"
+note: "Encoding a history, bookmark, download or event list to JSON on the frame path stalls the main thread for as long as the list is long (#11754). Serialize off the main thread with cx.background_spawn, or once when the data changes, and hand render the result."
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: serde_json::to_string($$$)
+        - pattern: serde_json::to_string_pretty($$$)
+        - pattern: serde_json::to_vec($$$)
+        - pattern: serde_json::to_vec_pretty($$$)
+        - pattern: serde_json::to_value($$$)
+        - pattern: serde_json::to_writer($$$)
+    - any:
+        - matches: render-scope
+        - inside:
+            stopBy: end
+            kind: function_item
+            has:
+              field: name
+              regex: ^(request_layout|prepaint|paint)$
+    - not:
+        matches: in-deferred-closure
+    - not:
+        matches: in-test-code
