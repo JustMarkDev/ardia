@@ -104,6 +104,11 @@ mod macos {
             material_motion_submits_on_the_first_display_link_callback();
             return;
         }
+        if std::env::args().any(|arg| arg == "--parked-pages") {
+            a_parked_unseen_window_keeps_placing_its_pages();
+            println!("attached_macos: parked pages placed");
+            return;
+        }
         if std::env::args().any(|arg| arg == "--layout-cycle") {
             layout_cycle::run();
             a11y_window_teardown_preserves_kvo_observers();
@@ -206,6 +211,7 @@ mod macos {
         own_window_keeps_material_changes_for_the_frame_that_presents_them();
         material_motion_submits_on_the_first_display_link_callback();
         a_parked_window_awaits_no_presentation();
+        a_parked_unseen_window_keeps_placing_its_pages();
         own_window_presents_each_layout_with_its_frame_behind_a_stalled_gpu();
         a_closed_window_presents_nothing_its_stalled_gpu_schedules_later();
         a_natively_closed_window_presents_nothing_its_stalled_gpu_schedules_later();
@@ -5327,6 +5333,177 @@ mod macos {
             "a parked window waits for no presentation, so nothing keeps asking it for frames: {}",
             window.debug_state()
         );
+        drop(window);
+        run_main_queue(0.2);
+    }
+
+    fn park_unseen(window: &dyn PlatformWindow) {
+        let ns_window = gpui_ns_window(window);
+        unsafe {
+            let _: () = msg_send![ns_window, orderOut: ptr::null_mut::<AnyObject>()];
+            let delegate: *mut AnyObject = msg_send![ns_window, delegate];
+            let _: () = msg_send![
+                delegate,
+                windowDidChangeOcclusionState: ptr::null_mut::<AnyObject>()
+            ];
+        }
+        run_main_queue(0.2);
+        let parked = window.debug_state()["renderer"]["layer"]["drawable_size"]
+            .as_array()
+            .is_some_and(|size| size.iter().all(|side| side.as_f64() == Some(1.)));
+        assert!(
+            parked,
+            "an unseen window parks its drawables: {}",
+            window.debug_state()
+        );
+    }
+
+    fn page_frame_in_points(page: &AnyObject, window: &dyn PlatformWindow) -> [f64; 4] {
+        let content_view: *mut AnyObject =
+            unsafe { msg_send![gpui_ns_window(window), contentView] };
+        let content: Rect = unsafe { msg_send![content_view, bounds] };
+        let frame: Rect = unsafe {
+            let bounds: Rect = msg_send![page, bounds];
+            msg_send![page, convertRect: bounds, toView: ptr::null_mut::<AnyObject>()]
+        };
+        [
+            frame.x,
+            content.height - frame.y - frame.height,
+            frame.width,
+            frame.height,
+        ]
+    }
+
+    fn a_parked_unseen_window_keeps_placing_its_pages() {
+        let platform = MacPlatform::new_attached();
+        let handle = WindowHandle::<Blank>::new(WindowId::from(114)).into();
+        let window: Rc<dyn PlatformWindow> = platform
+            .open_window(handle, window_params(None))
+            .expect("a GPUI window of its own")
+            .into();
+        let page: Retained<AnyObject> = unsafe { msg_send![class!(NSView), new] };
+        let attachment = unsafe {
+            window.attach_native_view(
+                NativeViewId::for_test(78),
+                NonNull::from(&*page).cast::<c_void>(),
+            )
+        }
+        .expect("native views attach to a GPUI window");
+        let mut empty = Scene::default();
+        empty.finish();
+        window.draw(&empty);
+        park_unseen(&*window);
+        let scale = window.scale_factor();
+        for (step, [x, y, width, height]) in [
+            ("the first page fills the content", [200., 60., 560., 500.]),
+            ("the sidebar closes", [9., 60., 751., 500.]),
+            ("the window narrows the page", [9., 60., 400., 300.]),
+        ] {
+            let mut scene = Scene::default();
+            scene.insert_primitive(page_view(
+                78,
+                scaled(x * scale, y * scale, width * scale, height * scale),
+            ));
+            scene.finish();
+            assert!(
+                !window.draw(&scene),
+                "{step}: a parked window draws nothing"
+            );
+            run_main_queue(0.05);
+            assert_eq!(
+                page_frame_in_points(&page, &*window),
+                [
+                    f64::from(x),
+                    f64::from(y),
+                    f64::from(width),
+                    f64::from(height)
+                ],
+                "{step}: an unseen page still takes the size its layout gives it: {}",
+                window.debug_state()
+            );
+        }
+        drop(attachment);
+        drop(window);
+        run_main_queue(0.2);
+        a_layout_waiting_on_the_gpu_reaches_a_window_parked_meanwhile();
+    }
+
+    fn a_layout_waiting_on_the_gpu_reaches_a_window_parked_meanwhile() {
+        let platform = MacPlatform::new_attached();
+        let handle = WindowHandle::<Blank>::new(WindowId::from(115)).into();
+        let window: Rc<dyn PlatformWindow> = platform
+            .open_window(handle, window_params(None))
+            .expect("a GPUI window of its own")
+            .into();
+        window.set_background_appearance(WindowBackgroundAppearance::LiquidGlass);
+        let page: Retained<AnyObject> = unsafe { msg_send![class!(NSView), new] };
+        let attachment = unsafe {
+            window.attach_native_view(
+                NativeViewId::for_test(79),
+                NonNull::from(&*page).cast::<c_void>(),
+            )
+        }
+        .expect("native views attach to a GPUI window");
+        let scale = window.scale_factor();
+        let mut scene = Scene::default();
+        scene.insert_liquid_glass(region(1, scaled(40., 40., 200., 200.), None));
+        scene.insert_primitive(page_view(
+            79,
+            scaled(200. * scale, 60. * scale, 560. * scale, 500. * scale),
+        ));
+        scene.finish();
+        let scene = Rc::new(scene);
+        let (redraws, mut redrew) = counter();
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let scene = scene.clone();
+            move |_| {
+                if let Some(window) = window.upgrade() {
+                    window.draw(&scene);
+                    redrew();
+                }
+            }
+        }));
+        let pending = |window: &dyn PlatformWindow| {
+            window.debug_state()["renderer"]["deferred_presents_pending"]
+                .as_u64()
+                .expect("the window counts its deferred presents")
+        };
+        let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
+        assert!(window.draw(&scene), "the frame is submitted behind the GPU");
+        assert_eq!(pending(&*window), 1, "{}", window.debug_state());
+        run_main_queue(0.3);
+        assert!(
+            pending(&*window) >= 1,
+            "the frames wait behind the stalled GPU: {}",
+            window.debug_state()
+        );
+        assert_eq!(page_frame_in_points(&page, &*window)[2], 0.);
+        park_unseen(&*window);
+        run_main_queue(0.3);
+        assert_eq!(pending(&*window), 0, "parking hands the layouts on");
+        let drawn_before = redraws.get();
+        assert_eq!(
+            page_frame_in_points(&page, &*window)[2],
+            0.,
+            "nothing else draws the parked window after {drawn_before} redraws, so only its GPU frame can ask: {}",
+            window.debug_state()
+        );
+        stall.release();
+        assert!(
+            run_main_queue_until(|| page_frame_in_points(&page, &*window)[2] > 0.),
+            "the finished GPU frame asks the parked window for the draw that places its layout, {} redraws: {}",
+            redraws.get(),
+            window.debug_state()
+        );
+        assert!(redraws.get() > drawn_before);
+        assert_eq!(
+            page_frame_in_points(&page, &*window),
+            [200., 60., 560., 500.],
+            "{}",
+            window.debug_state()
+        );
+        drop(attachment);
         drop(window);
         run_main_queue(0.2);
     }

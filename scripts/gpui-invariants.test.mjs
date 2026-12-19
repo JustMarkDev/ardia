@@ -368,6 +368,10 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.match(draw, /if draws_into_link_drawable\s*&& !chrome_transaction\s*&& composited_groups::moves_groups/);
   assert.match(draw, /let present = \|\| self\.present_and_place\([\s\S]*?if uses_chrome_surfaces \{\s*liquid_glass::with_disabled_actions\(present\)/);
   assert.doesNotMatch(draw, /native_views::apply_layout/, "a parked or skipped drawable cannot advance the native panel");
+  assert.match(draw, /if this\.keeps_drawables_parked\(\) \{\s*this\.unpresented_frames = 0;\s*self\.place_native_views_unseen\(this, scene\);\s*return false;\s*\}/, "an unseen parked window (ARDIA_BACKGROUND=1, occluded) still sizes its pages: they otherwise stay 0x0 forever (#12123)");
+  const unseen = body(`${mac}.rs`, "place_native_views_unseen");
+  assert.match(unseen, /let places_every_view = this\.deferred_presents\.holds_layouts\(\);\s*let native_view_layout = native_views::plan_layout\(&this, scene, places_every_view, &\[\]\);\s*let native_view_layout = this\.deferred_presents\.supersede_all\(native_view_layout\);[\s\S]*?native_views::scene_drawn\(&mut this, scene\);\s*drop\(this\);\s*native_views::apply_layout\(&self\.0, native_view_layout\);/, "a parked window places every page with the layouts its frames left behind");
+  assert.doesNotMatch(unseen, /traffic_light/, "window buttons still move only with a presented frame");
   const present = body(`${mac}.rs`, "present_and_place");
   assert.match(present, /if this\.renderer\.presents_with_transaction\(\) \|\| this\.renderer\.uses_chrome_surfaces\(\) \{\s*let interval = this\.cached_refresh_interval\(\);\s*this\.renderer\.set_display_refresh_interval\(interval\)/, "bound chrome must follow the display even after an explicit transaction ends");
   assert.match(present, /if drew \{[\s\S]*?take_deferred_present\(\)[\s\S]*?push\(present, native_view_layout\)[\s\S]*?return true;[\s\S]*?native_views::apply_layout/);
@@ -378,7 +382,10 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.doesNotMatch(delivery("present_ready_frame"), /\bpresent_ready\(/, "GPU notifications cannot present midway through a run-loop turn");
   assert.match(delivery("schedule_ready"), /if delivery\.observing_commit[\s\S]*?schedule_before_ca_commit\(window_state, present_before_waiting\)/);
   assert.match(body(`${mac}.rs`, "schedule_before_ca_commit"), /kCFRunLoopBeforeWaiting,\s*0,\s*BEFORE_CA_COMMIT_ORDER/);
-  assert.match(delivery("present_ready"), /needs_replacement\(\)[\s\S]*?!lock\.keeps_drawables_parked\(\)[\s\S]*?lock\.commit_request\.request\(\)[\s\S]*?schedule_commit_display\(window_state\)/);
+  assert.match(delivery("present_ready"), /needs_replacement\(\)\s*&& !lock\.closed\.load\(std::sync::atomic::Ordering::Acquire\)\s*&& lock\.commit_request\.request\(\)\s*\{\s*drop\(lock\);\s*super::schedule_commit_display\(window_state\)/, "a layout a frame left behind asks for its replacement draw even while parked, which places it unseen (#12123)");
+  const nothingReady = delivery("present_ready").match(/take_ready\(\) else \{([\s\S]*?)return;\s*\};/);
+  assert.ok(nothingReady, "present_ready handles a run-loop turn with no ready frame");
+  assert.doesNotMatch(nothingReady[1], /keeps_drawables_parked/, "parking must not strand a layout waiting for its replacement draw");
   assert.match(delivery("present_ready"), /take_ready\(\)[\s\S]*?set_presents_with_transaction\(true\)[\s\S]*?with_disabled_actions\(\|\| \{\s*present\.present\(\);\s*native_views::apply_layout\(window_state, layout\)/);
   const metal = "third_party/gpui/gpui_apple/src/metal_renderer.rs";
   assert.match(body(metal, "transaction_enabled"), /self\.presents_with_transaction \|\| self\.chrome_transaction/);
