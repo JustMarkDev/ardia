@@ -1,7 +1,6 @@
 mod host;
 pub(crate) use host::{post_plugin_frame, post_plugin_scripts};
 #[cfg_attr(target_os = "macos", path = "suggestions/macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "suggestions/stub.rs")]
 mod suggestions;
 
 #[cfg(target_os = "macos")]

@@ -123,7 +123,7 @@ fn applying_with<R>(chosen: HashMap<String, ProfileId>, run: impl FnOnce() -> R)
     out
 }
 
-const CONFIRM_REPLACES: bool = cfg!(target_os = "linux");
+const CONFIRM_REPLACES: bool = ardia_platform::OsKind::current().is_linux();
 
 impl AppCoordinator {
     fn ask_import_destination(&self) -> oneshot::Receiver<bool> {

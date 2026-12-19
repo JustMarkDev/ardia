@@ -4,7 +4,6 @@ use gpui::{AnyWindowHandle, App};
 use crate::coordinator::{AppCoordinator, Presentation};
 
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
 mod platform;
 
 use platform::{flush_ca_transaction, order_window_inactive};

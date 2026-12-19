@@ -22,7 +22,6 @@ mod groups;
 #[cfg_attr(windows, path = "shared_folders/windows.rs")]
 mod platform;
 #[cfg_attr(target_os = "macos", path = "shared_folders/macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "shared_folders/desktop.rs")]
 mod sharing;
 mod storage;
 

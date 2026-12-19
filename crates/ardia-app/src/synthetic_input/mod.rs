@@ -7,7 +7,6 @@ use serde_json::Value;
 mod key_codes;
 mod parser;
 #[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
 mod platform;
 
 pub use parser::parse;

@@ -448,17 +448,7 @@ pub fn new_tab_index(
 }
 
 fn has_page(coordinator: &AppCoordinator, tab: &TabId) -> bool {
-    coordinator.engine_tab(tab).is_some() || webkit_page(tab)
-}
-
-#[cfg(target_os = "macos")]
-fn webkit_page(tab: &TabId) -> bool {
-    crate::webkit::page::has(tab)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn webkit_page(_tab: &TabId) -> bool {
-    false
+    coordinator.engine_tab(tab).is_some() || crate::webkit::page::has(tab)
 }
 
 fn ready(result: ScriptResult) -> LocalBoxFuture<'static, ScriptResult> {

@@ -1,7 +1,6 @@
 use std::f64::consts::PI;
 
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
 mod platform;
 
 pub use platform::{set_muted, stop};

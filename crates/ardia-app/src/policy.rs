@@ -217,7 +217,9 @@ const VIRTUAL_ESCAPE_KEY_CODE: u16 = 0x1b;
 fn escape_key_code(backend: ardia_engine::EngineBackend) -> u16 {
     match backend {
         ardia_engine::EngineBackend::Mac => MAC_ESCAPE_KEY_CODE,
-        ardia_engine::EngineBackend::Mock if cfg!(target_os = "macos") => MAC_ESCAPE_KEY_CODE,
+        ardia_engine::EngineBackend::Mock if ardia_platform::OsKind::current().is_mac() => {
+            MAC_ESCAPE_KEY_CODE
+        }
         _ => VIRTUAL_ESCAPE_KEY_CODE,
     }
 }

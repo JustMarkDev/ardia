@@ -1,8 +1,4 @@
-#[cfg(target_os = "macos")]
-#[path = "scroll_zoom/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "scroll_zoom/other.rs"]
+#[cfg_attr(target_os = "macos", path = "scroll_zoom/macos.rs")]
 mod platform;
 
 pub use platform::*;

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::system_state::kib_bytes;
 
-use crate::child_cpu::collect_descendants;
+use super::counters::collect_descendants;
 
 pub use super::stub::{gpu_processes, sample, sample_with_footprint};
 

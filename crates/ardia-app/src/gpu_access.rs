@@ -1,8 +1,4 @@
-#[cfg(target_os = "macos")]
-#[path = "gpu_access/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "gpu_access/other.rs"]
+#[cfg_attr(target_os = "macos", path = "gpu_access/macos.rs")]
 mod platform;
 
 use std::sync::{Arc, Weak};

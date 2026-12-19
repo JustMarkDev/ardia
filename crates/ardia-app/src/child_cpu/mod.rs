@@ -14,10 +14,6 @@ pub use platform::{gpu_processes, sample};
 
 #[cfg(any(windows, target_os = "linux", test))]
 mod counters;
-#[cfg(any(windows, test))]
-pub(crate) use counters::bytes_from_memory_counters;
-#[cfg(any(windows, target_os = "linux", test))]
-pub(crate) use counters::collect_descendants;
 
 thread_local! {
     static SHARED_FOOTPRINT: Cell<Option<u64>> = const { Cell::new(None) };
@@ -82,6 +78,7 @@ pub fn argv_of(procargs: &[u8]) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use super::counters::{bytes_from_memory_counters, collect_descendants};
     use super::*;
 
     #[test]

@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::cli::LaunchConfig;
 use crate::coordinator::AppCoordinator;
 
-pub const OFFERED: bool = cfg!(target_os = "macos");
+pub const OFFERED: bool = ardia_platform::OsKind::current().is_mac();
 pub const MARKER: &str = "middle-click-autoscroll";
 const KEY: &str = "middleClickAutoscroll";
 static WARNED_UNKEPT: AtomicBool = AtomicBool::new(false);

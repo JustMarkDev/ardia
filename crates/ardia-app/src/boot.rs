@@ -1,8 +1,4 @@
-#[cfg(target_os = "macos")]
-#[path = "boot/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "boot/other.rs"]
+#[cfg_attr(target_os = "macos", path = "boot/macos.rs")]
 mod platform;
 
 #[cfg(any(unix, windows))]

@@ -324,7 +324,7 @@ fn reimporting_a_profile_whose_name_is_taken_asks_before_making_another() {
     });
     let before = h.state().profile_order.len();
 
-    let (replace, new) = if cfg!(target_os = "linux") {
+    let (replace, new) = if ardia_platform::OsKind::current().is_linux() {
         ("confirm", "cancel")
     } else {
         ("cancel", "confirm")

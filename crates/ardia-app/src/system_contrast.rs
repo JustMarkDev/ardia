@@ -1,8 +1,4 @@
-#[cfg(target_os = "macos")]
-#[path = "system_contrast/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "system_contrast/other.rs"]
+#[cfg_attr(target_os = "macos", path = "system_contrast/macos.rs")]
 mod platform;
 
 #[cfg(any(test, target_os = "linux"))]

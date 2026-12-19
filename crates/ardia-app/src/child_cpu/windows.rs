@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
-use crate::child_cpu::{bytes_from_memory_counters, collect_descendants};
+use super::counters::{bytes_from_memory_counters, collect_descendants};
 
 pub use super::stub::{gpu_processes, sample, sample_with_footprint};
 

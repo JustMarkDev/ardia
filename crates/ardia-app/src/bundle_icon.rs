@@ -1,8 +1,4 @@
-#[cfg(target_os = "macos")]
-#[path = "bundle_icon/macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "bundle_icon/other.rs"]
+#[cfg_attr(target_os = "macos", path = "bundle_icon/macos.rs")]
 mod platform;
 
 #[cfg(unix)]

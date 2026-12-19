@@ -2,11 +2,7 @@
 mod dispatch;
 pub mod strokes;
 
-#[cfg(target_os = "macos")]
-#[path = "mouse_gestures/mac.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "mouse_gestures/other.rs"]
+#[cfg_attr(target_os = "macos", path = "mouse_gestures/mac.rs")]
 mod platform;
 
 #[cfg(test)]

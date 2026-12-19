@@ -5,7 +5,6 @@ use super::*;
 use crate::control_peer::Verdict;
 
 #[cfg_attr(target_os = "linux", path = "unix/linux.rs")]
-#[cfg_attr(not(target_os = "linux"), path = "unix/other.rs")]
 mod platform;
 
 impl AppCoordinator {

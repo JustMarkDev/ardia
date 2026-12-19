@@ -1,8 +1,4 @@
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod native;
-#[cfg(not(target_os = "macos"))]
-#[path = "portable.rs"]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod native;
 
 #[cfg(unix)]

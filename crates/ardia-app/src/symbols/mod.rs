@@ -9,7 +9,6 @@ use gpui::Image;
 use parking_lot::Mutex;
 
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
 mod platform;
 
 mod warm_seeds;

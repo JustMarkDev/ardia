@@ -1,5 +1,3 @@
-#![cfg(any(target_os = "linux", target_os = "windows", test))]
-
 use super::{DownloadThrottle, Duration, Instant, SwitchEvent, UpdateChannel};
 
 pub(crate) fn later_on(

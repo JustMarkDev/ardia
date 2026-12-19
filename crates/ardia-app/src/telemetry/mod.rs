@@ -10,7 +10,6 @@ use serde_json::{Map, Value, json};
 use crate::net::Transport;
 
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "stub.rs")]
 mod platform;
 
 pub use platform::{boot_time_ms, memory_gb, os_version};
