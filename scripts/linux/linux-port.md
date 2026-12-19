@@ -2215,6 +2215,9 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   Chromium browser windows are parked page hosts there, never the window the user sees.
   - The helper must be a root-owned executable no one else can write, in root-owned folders no one else can write,
     at `/usr/sbin`, `/sbin`, `/usr/bin` or NixOS's `/run/wrappers/bin`; without one, reauth stays unavailable.
+  - As in PAM, the helper reads one NUL-terminated password from an anonymous pipe. Fedora's SELinux policy
+    lets the helper read the inherited pipe but can deny access to a Unix socket, making even a correct password
+    fail. Ardia writes the bounded password and closes the writer before starting the helper.
   - The helper runs with an empty environment and is killed after 15 s.
   - The password field isn't a Views `Textfield` (its model, edit history and `RenderText` keep copies that are freed
     without being overwritten). `PasswordField` (`ac_linux_password_field.cc`) keeps the typed text and any IME
@@ -2224,7 +2227,7 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
     exposes no value to accessibility. On Confirm the text is encoded straight into another such page, which the
     helper's stdin write reads from; submit, cancel, closing the window, a superseding request and teardown all zero
     it. What it can't cover: each keystroke's own event, the IME's commit buffer for that keystroke, and the kernel's
-    socket buffer.
+    pipe buffer.
   - Text an input method commits or composes passes through Chromium's IME layer first.
     `chromium-linux-ime-password-copies.patch` zeroes that layer's copies before their memory is freed or reused: the
     text-input-v3 event strings, the Wayland and GTK contexts' conversions, and `InputMethodAuraLinux`'s composition

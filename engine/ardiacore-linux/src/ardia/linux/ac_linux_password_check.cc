@@ -7,7 +7,6 @@
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -23,7 +22,7 @@ constexpr std::array<int64_t, 6> kRetryDelaysMs = {0, 0, 2000, 5000, 30000, 6000
 
 bool WriteAll(int fd, const char* data, size_t size) {
   while (size > 0) {
-    const ssize_t written = send(fd, data, size, MSG_NOSIGNAL);
+    const ssize_t written = write(fd, data, size);
     if (written < 0 && errno == EINTR) {
       continue;
     }
@@ -108,17 +107,29 @@ std::optional<std::string> UnusablePassword(std::string_view password) {
 }
 
 Verdict RunHelper(const std::string& helper, const std::string& user, std::string_view password, int deadline_ms) {
+  static_assert(kMaxPasswordBytes + 1 <= PIPE_BUF);
   int ends[2];
-  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0) {
+  if (UnusablePassword(password) || pipe2(ends, O_CLOEXEC) != 0) {
     return Verdict::kFailed;
   }
-  const int nowhere = open("/dev/null", O_RDWR | O_CLOEXEC);
+  constexpr char kTerminator = '\0';
+  const bool ready = WriteAll(ends[1], password.data(), password.size()) && WriteAll(ends[1], &kTerminator, 1);
+  close(ends[1]);
+  if (!ready) {
+    close(ends[0]);
+    return Verdict::kFailed;
+  }
   posix_spawn_file_actions_t actions;
-  posix_spawn_file_actions_init(&actions);
-  posix_spawn_file_actions_adddup2(&actions, ends[0], STDIN_FILENO);
-  if (nowhere >= 0) {
-    posix_spawn_file_actions_adddup2(&actions, nowhere, STDOUT_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, nowhere, STDERR_FILENO);
+  if (posix_spawn_file_actions_init(&actions) != 0) {
+    close(ends[0]);
+    return Verdict::kFailed;
+  }
+  if (posix_spawn_file_actions_adddup2(&actions, ends[0], STDIN_FILENO) != 0 ||
+      posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0) != 0 ||
+      posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO) != 0) {
+    posix_spawn_file_actions_destroy(&actions);
+    close(ends[0]);
+    return Verdict::kFailed;
   }
   std::string program = helper;
   std::string name = user;
@@ -129,19 +140,9 @@ Verdict RunHelper(const std::string& helper, const std::string& user, std::strin
   const int spawned = posix_spawn(&child, helper.c_str(), &actions, nullptr, argv, envp);
   posix_spawn_file_actions_destroy(&actions);
   close(ends[0]);
-  if (nowhere >= 0) {
-    close(nowhere);
-  }
   if (spawned != 0) {
-    close(ends[1]);
     return Verdict::kFailed;
   }
-  constexpr char kTerminator = '\0';
-  if (WriteAll(ends[1], password.data(), password.size())) {
-    WriteAll(ends[1], &kTerminator, 1);
-  }
-  shutdown(ends[1], SHUT_WR);
-  close(ends[1]);
   int status = 0;
   for (int waited = 0;; waited += 10) {
     const pid_t done = waitpid(child, &status, WNOHANG);
