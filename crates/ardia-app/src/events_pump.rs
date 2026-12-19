@@ -764,12 +764,9 @@ impl AppCoordinator {
         if matches!(event, EngineEvent::LoadingChanged { loading: false, .. }) {
             self.flush_deferred_visit(&tab, None);
             self.recheck_missing_page_icon(&tab, batch.waiting_url(&tab));
-        }
-        if matches!(event, EngineEvent::LoadingChanged { loading: false, .. })
-            && cfg!(target_os = "macos")
-            && self.bridge.lock().take_theme_stale(&tab)
-        {
-            update.theme_color = Some(None);
+            if Self::USES_PAGE_SCRIPT_TINT && self.bridge.lock().take_theme_stale(&tab) {
+                update.theme_color = Some(None);
+            }
         }
         if let EngineEvent::TitleChanged { title, .. } = event {
             let waiting = batch.waiting_url(&tab);
@@ -3102,7 +3099,7 @@ impl AppCoordinator {
     }
 
     fn page_script_tints(&self, tab: &TabId, batch: &PageBatch) -> bool {
-        if !cfg!(target_os = "macos") {
+        if !Self::USES_PAGE_SCRIPT_TINT {
             return false;
         }
         if let Some(url) = batch.waiting_url(tab) {
@@ -3115,7 +3112,7 @@ impl AppCoordinator {
     }
 
     fn mark_page_theme_stale(&self, tab: &TabId) {
-        if !cfg!(target_os = "macos") {
+        if !Self::USES_PAGE_SCRIPT_TINT {
             return;
         }
         let had_theme = self

@@ -1,4 +1,4 @@
-use ardia_engine::{EngineBackend, EngineWindowId, NativeView, NativeWindow};
+use ardia_engine::{EngineBackend, EngineTabId, EngineWindowId, NativeView, NativeWindow};
 use ardia_state::WindowId;
 use ardia_ui::UtilityWindowKind;
 use parking_lot::Mutex;
@@ -22,6 +22,36 @@ pub(super) struct State {
 }
 
 impl AppCoordinator {
+    pub(crate) const USES_PAGE_SCRIPT_TINT: bool = true;
+    pub(crate) const SUPPORTS_APP_SHIMS: bool = true;
+    pub(crate) const SUPPORTS_PIP_GLASS: bool = true;
+    pub(crate) const CAN_WAKE_HIDDEN_PAGE: bool = true;
+    pub(crate) const PRELOAD_MENU_EXTENSIONS: bool = true;
+    pub(crate) const SUPPORTS_WEBKIT: bool = true;
+
+    pub(crate) fn prepare_little_window(&self, window: &WindowId, native: &NativeWindow) {
+        if crate::little_handoff::opens_link_over_other_spaces(window, self.config.background) {
+            ardia_engine::macos::platform::prepare_little_link_window(native);
+        }
+        crate::acted_full_screen::join_full_screen_spaces(native.handle());
+    }
+
+    pub(crate) fn cancel_scroll_for_engine_tab(&self, engine_tab: EngineTabId) {
+        let Some(side) = self.side() else {
+            return;
+        };
+        let handle = side
+            .borrow()
+            .views
+            .get(&engine_tab)
+            .map(|view| view.handle().0.cast_const());
+        if let Some(handle) = handle {
+            unsafe {
+                crate::scroll_phase::cancel_for_ancestor_view_ptr(handle);
+            }
+        }
+    }
+
     pub(crate) fn docked_devtools_focused(&self, window: EngineWindowId) -> bool {
         use objc2_app_kit::{NSView, NSWindow};
 

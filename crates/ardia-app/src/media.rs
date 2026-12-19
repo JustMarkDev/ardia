@@ -760,7 +760,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn apply_pip_glass(&self, glass: bool, engine: &Arc<dyn BrowserEngine>) {
-        if !cfg!(target_os = "macos") || self.bridge.lock().media.pip_glass_applied == Some(glass) {
+        if !Self::SUPPORTS_PIP_GLASS || self.bridge.lock().media.pip_glass_applied == Some(glass) {
             return;
         }
         match engine.set_pip_glass(glass) {

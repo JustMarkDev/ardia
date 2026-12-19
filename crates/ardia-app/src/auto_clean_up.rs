@@ -1,6 +1,7 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use ardia_platform::OsKind;
 use ardia_state::auto_clean_up;
 use ardia_state::model::Millis;
 use ardia_state::store::now_ms;
@@ -37,9 +38,9 @@ impl AutoCleanUp {
     }
 }
 
-fn sleep_until_due(due: Millis, now: Millis) -> Duration {
+fn sleep_until_due(os: OsKind, due: Millis, now: Millis) -> Duration {
     let until_due = Duration::from_millis(due.saturating_sub(now).max(0) as u64);
-    if cfg!(target_os = "macos") {
+    if os.is_mac() {
         until_due
     } else {
         until_due.min(Duration::from_secs(60))
@@ -158,7 +159,8 @@ impl Shared {
                                 plan.due = None;
                                 break;
                             }
-                            self.wake.wait_for(&mut plan, sleep_until_due(due, now));
+                            self.wake
+                                .wait_for(&mut plan, sleep_until_due(OsKind::current(), due, now));
                         }
                     }
                 }
@@ -318,11 +320,16 @@ mod tests {
 
     #[test]
     fn system_wake_rechecks_the_full_deadline_after_sleep() {
-        let expected = if cfg!(target_os = "macos") { 7200 } else { 60 };
-        assert_eq!(
-            sleep_until_due(3 * HOUR, HOUR),
-            Duration::from_secs(expected)
-        );
+        for (os, seconds) in [
+            (OsKind::Mac, 7200),
+            (OsKind::Windows, 60),
+            (OsKind::Linux, 60),
+        ] {
+            assert_eq!(
+                sleep_until_due(os, 3 * HOUR, HOUR),
+                Duration::from_secs(seconds)
+            );
+        }
         let world = world(&["https://a.test/", "https://b.test/"]);
         turn_on(&world, 60.0);
         let (entered, sleeping) = std::sync::mpsc::channel();

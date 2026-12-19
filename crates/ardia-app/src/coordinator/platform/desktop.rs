@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use ardia_engine::{NativeView, NativeWindow};
+use ardia_engine::{EngineTabId, NativeView, NativeWindow};
 use ardia_state::WindowId;
 use ardia_ui::{UiHost, UtilityWindowKind};
 use parking_lot::Mutex;
@@ -17,6 +17,19 @@ pub(super) struct State {
 }
 
 impl AppCoordinator {
+    pub(crate) const USES_PAGE_SCRIPT_TINT: bool = false;
+    pub(crate) const SUPPORTS_APP_SHIMS: bool = false;
+    pub(crate) const SUPPORTS_PIP_GLASS: bool = false;
+    pub(crate) const CAN_WAKE_HIDDEN_PAGE: bool = false;
+    pub(crate) const PRELOAD_MENU_EXTENSIONS: bool = false;
+    pub(crate) const SUPPORTS_WEBKIT: bool = false;
+
+    pub(crate) fn prepare_little_window(&self, _: &WindowId, native: &NativeWindow) {
+        crate::acted_full_screen::join_full_screen_spaces(native.handle());
+    }
+
+    pub(crate) fn cancel_scroll_for_engine_tab(&self, _: EngineTabId) {}
+
     pub(crate) fn docked_devtools_focused(&self, _: ardia_engine::EngineWindowId) -> bool {
         false
     }
@@ -119,22 +132,24 @@ pub(super) fn app_active() -> bool {
     true
 }
 
-#[cfg(any(target_os = "linux", windows))]
-pub(super) use crate::system_setup::background::{
-    apply as apply_onboarding_system, probed as onboarding_system,
-};
+cfg_select! {
+    any(target_os = "linux", windows) => {
+        pub(super) use crate::system_setup::background::{
+            apply as apply_onboarding_system, probed as onboarding_system,
+        };
+    }
+    _ => {
+        pub(super) fn onboarding_system() -> ardia_ui::OnboardingSystem {
+            ardia_ui::OnboardingSystem::default()
+        }
 
-#[cfg(not(any(target_os = "linux", windows)))]
-pub(super) fn onboarding_system() -> ardia_ui::OnboardingSystem {
-    ardia_ui::OnboardingSystem::default()
-}
-
-#[cfg(not(any(target_os = "linux", windows)))]
-pub(super) fn apply_onboarding_system(
-    _: ardia_ui::OnboardingSystemChoice,
-    _: bool,
-    _: Option<std::path::PathBuf>,
-) {
+        pub(super) fn apply_onboarding_system(
+            _: ardia_ui::OnboardingSystemChoice,
+            _: bool,
+            _: Option<std::path::PathBuf>,
+        ) {
+        }
+    }
 }
 
 pub(super) fn safari_access() -> bool {

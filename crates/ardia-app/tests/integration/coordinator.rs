@@ -1817,7 +1817,7 @@ fn favicons_downloads_media_titles_history_and_settings_propagation() {
             })
             .collect::<Vec<_>>()
     };
-    if cfg!(target_os = "macos") {
+    if ardia_platform::OsKind::current().is_mac() {
         assert_eq!(glass_calls(), vec![true]);
         h.patch_settings(SettingsPatch::new().set("interfaceStyle", "classic"));
         assert_eq!(glass_calls(), vec![true, false]);

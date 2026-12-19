@@ -60,19 +60,10 @@ impl AppCoordinator {
         let page = state
             .tab(tab.as_str())
             .filter(|page| !page.profile_id.is_incognito())?;
-        if !cfg!(target_os = "macos") || self.runs_in_webkit(tab) {
+        if !Self::SUPPORTS_APP_SHIMS || self.runs_in_webkit(tab) {
             return None;
         }
-        let profile_folder =
-            crate::reconcile::chromium_profile_folder(&state.engine_profile(&page.profile_id));
-        let data_dir = self.config.data_dir.as_ref()?;
-        let home = std::env::var_os("HOME")?;
-        let folder = ShimsFolder {
-            dir: PathBuf::from(home).join(SHIMS_SUBPATH),
-            chromium_dir: data_dir.join(crate::adopt::ENGINE_DIR),
-            profile_folder,
-        };
-        installed_app_matching(&folder, &page.url, Instant::now())
+        self.match_app_shim(&state, &page.profile_id, &page.url)
     }
 
     pub(crate) fn open_installed_app(
@@ -89,13 +80,22 @@ impl AppCoordinator {
         profile: &ardia_state::ProfileId,
         url: &str,
     ) -> Option<InstalledApp> {
-        if !cfg!(target_os = "macos") || self.config.background {
+        if !Self::SUPPORTS_APP_SHIMS || self.config.background {
             return None;
         }
         let state = self.store.snapshot();
         if profile.is_incognito() {
             return None;
         }
+        self.match_app_shim(&state, profile, url)
+    }
+
+    fn match_app_shim(
+        &self,
+        state: &ardia_state::BrowserState,
+        profile: &ardia_state::ProfileId,
+        url: &str,
+    ) -> Option<InstalledApp> {
         let profile_folder =
             crate::reconcile::chromium_profile_folder(&state.engine_profile(profile));
         let data_dir = self.config.data_dir.as_ref()?;

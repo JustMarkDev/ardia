@@ -57,8 +57,6 @@ const RULED: &[&str] = &[
 const NO_WEBKIT: &str =
     "WebKit isn't part of Ardia on this platform, so pages always open in Chromium";
 
-const WEBKIT_HERE: bool = cfg!(target_os = "macos");
-
 static SETTING_ROWS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("setting_schemas.json")).unwrap_or_default()
 });
@@ -199,7 +197,7 @@ fn needs_webkit(
 ) -> Result<Vec<(String, Value)>, String> {
     shaped(settings, key, value, || {
         let default = value_of(&Settings::default(), key);
-        if WEBKIT_HERE || same_value(value, &default) {
+        if AppCoordinator::SUPPORTS_WEBKIT || same_value(value, &default) {
             then()
         } else {
             Err(format!("{key}: {NO_WEBKIT}"))
@@ -245,7 +243,7 @@ fn rule(
     let one = |v: Value| Ok(vec![(key.to_owned(), v)]);
     match key {
         "pageEngine" => shaped(settings, key, value, || {
-            if value == "webkit" && !WEBKIT_HERE {
+            if value == "webkit" && !AppCoordinator::SUPPORTS_WEBKIT {
                 Err(format!("pageEngine: {NO_WEBKIT}"))
             } else {
                 one(value.clone())

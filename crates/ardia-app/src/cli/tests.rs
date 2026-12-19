@@ -282,7 +282,7 @@ fn urls_switches_and_launch_services_noise_are_sorted() {
     );
     assert!(!config.scratch);
     assert_eq!(config.engine, EngineChoice::Auto);
-    if cfg!(target_os = "macos") {
+    if OsKind::current().is_mac() {
         assert_eq!(
             config.data_dir,
             PathBuf::from("/Users/x/Library/Application Support/Ardia GPUI")
@@ -488,8 +488,7 @@ fn a_case_alias_or_link_of_the_installed_folder_is_the_installed_folder() {
         &installed,
         &home.path().join("com.ardia.browser/.")
     ));
-    #[cfg(target_os = "macos")]
-    {
+    if OsKind::current().is_mac() {
         assert!(
             same_folder(&installed, &home.path().join("COM.Ardia.Browser")),
             "a case-only alias on macOS"
@@ -804,7 +803,7 @@ fn installed_and_scratch_chromium_dirs_match_the_platform_engine() {
         installed.chromium_data_dir_for(false),
         installed.data_dir.join("Chromium")
     );
-    if cfg!(target_os = "windows") {
+    if OsKind::current().is_windows() {
         assert_eq!(installed.data_dir, PathBuf::from(r"C:\Local").join("Ardia"));
         assert_eq!(
             installed.chromium_data_dir(),

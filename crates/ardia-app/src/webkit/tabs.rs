@@ -285,7 +285,7 @@ impl AppCoordinator {
         if crate::race_lab::offers_webkit_here() {
             return true;
         }
-        cfg!(target_os = "macos") && self.backend() == ardia_engine::EngineBackend::Mac
+        Self::SUPPORTS_WEBKIT && self.backend() == ardia_engine::EngineBackend::Mac
     }
 
     pub fn page_engine_of(&self, state: &BrowserState, tab: &TabId) -> PageEngine {

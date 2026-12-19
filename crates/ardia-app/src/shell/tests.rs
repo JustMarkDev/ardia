@@ -1,3 +1,5 @@
+use ardia_platform::{HostCapabilities, OsKind};
+
 use super::DownloadsQuestion;
 
 #[test]
@@ -356,7 +358,10 @@ fn the_last_window_quits_only_when_no_window_opened_before_the_check_ran(
     let browser: gpui::AnyWindowHandle = cx.add_window(|_, _| Blank).into();
     app.bridge.lock().gpui.insert(main.clone(), browser);
     let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
-    assert_eq!(shell.quits_with_last_window, !cfg!(target_os = "macos"));
+    assert_eq!(
+        shell.quits_with_last_window,
+        HostCapabilities::current().quits_with_last_window()
+    );
     shell.quits_with_last_window = true;
     cx.update(|cx| super::watch_closed_windows(app.clone(), cx));
     let run_out_checks = |shell: &mut super::Shell, cx: &mut gpui::TestAppContext| {
@@ -419,7 +424,7 @@ fn only_the_mac_shell_keeps_running_once_the_last_window_closes(cx: &mut gpui::T
 
     assert_eq!(
         app.take_effects().contains(&ShellEffect::Quit),
-        !cfg!(target_os = "macos"),
+        HostCapabilities::current().quits_with_last_window(),
         "Windows and Linux quit with their last window, the Mac keeps its dock"
     );
 }
@@ -678,7 +683,7 @@ fn the_downloads_question_names_what_cancels_them() {
     );
     assert_eq!(closing.keep, "Keep Downloading");
     let quitting = DownloadsQuestion::new(3, true);
-    let (word, verb) = if cfg!(target_os = "windows") {
+    let (word, verb) = if OsKind::current().is_windows() {
         ("Exit", "exit")
     } else {
         ("Quit", "quit")

@@ -435,7 +435,7 @@ impl AppCoordinator {
         &self,
         pending: &crate::events_pump::PendingLink,
     ) -> bool {
-        if !cfg!(target_os = "macos") || pending.disposition != "window" || self.config.background {
+        if !Self::SUPPORTS_APP_SHIMS || pending.disposition != "window" || self.config.background {
             return false;
         }
         let state = self.store.snapshot();

@@ -1830,11 +1830,8 @@ fn back_forward_history_and_batch_flags_across_chromiums_new_tab_page() {
         tab: engine_tab,
         color: Some("#ff0000".into()),
     });
-    let sampled = if cfg!(target_os = "macos") {
-        "#00FF00"
-    } else {
-        "#FF0000"
-    };
+    let uses_page_tint = ardia_platform::OsKind::current().is_mac();
+    let sampled = if uses_page_tint { "#00FF00" } else { "#FF0000" };
     let shown = |h: &Harness| h.live(&tab).live.theme_color.map(|c| c.to_hex_rgb());
     h.pump_until(|h| shown(h).as_deref() == Some(sampled));
     h.settle();
@@ -1885,7 +1882,7 @@ fn back_forward_history_and_batch_flags_across_chromiums_new_tab_page() {
     });
     h.commit(tinted_et, "https://b.example/doc.pdf");
     h.settle();
-    if cfg!(target_os = "macos") {
+    if uses_page_tint {
         assert_eq!(
             h.live(&tinted)
                 .live
@@ -1901,7 +1898,7 @@ fn back_forward_history_and_batch_flags_across_chromiums_new_tab_page() {
         loading: false,
     });
     h.settle();
-    if cfg!(target_os = "macos") {
+    if uses_page_tint {
         assert_eq!(
             h.live(&tinted).live.theme_color,
             None,
