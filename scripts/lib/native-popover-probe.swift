@@ -137,6 +137,8 @@ struct NativePopoverProbe {
     func shownRows() -> [DownloadRow] {
       controller.view.layoutSubtreeIfNeeded()
       let rows = descendants(DownloadRow.self, in: document)
+      let squashed = rows.filter { $0.frame.height < $0.fittingSize.height - 0.5 }
+      precondition(squashed.isEmpty, "squashed \(squashed.count) download rows below their fitting height")
       precondition(rows.count <= 16, "laid out \(rows.count) download rows for one screen")
       return rows.filter { !$0.visibleRect.isEmpty }
     }
