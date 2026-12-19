@@ -45,7 +45,7 @@ pub use extensions::field_anchor;
 use extensions::{bar_profile, field_trailing};
 use small_chrome::{
     NAV_CENTER_PAST_ZOOM, SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT,
-    SMALL_INSET, SmallButton, TRAFFIC_LIGHT_PITCH, page_label, small_button,
+    SmallButton, TRAFFIC_LIGHT_PITCH, bar_trailing, page_label, small_button,
 };
 
 pub(crate) const WINDOW_TITLE: &str = "Little Ardia";
@@ -1825,7 +1825,7 @@ fn little_bar(
         .child(
             div()
                 .absolute()
-                .right(px(SMALL_INSET))
+                .right(px(bar_trailing(c.layout.window_edge_radius)))
                 .top(px(button_top))
                 .flex()
                 .gap(px(SMALL_BAR_GAP))
