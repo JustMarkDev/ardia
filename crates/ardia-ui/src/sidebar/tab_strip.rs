@@ -4137,14 +4137,10 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             }
         })
         .on_drop({
-            let emit = c.emit.clone();
             let window = c.window.id.clone();
-            move |paths: &gpui::ExternalPaths, w, cx| {
-                let index = crate::sidebar::strip_drag::external_dropped(&window);
-                if let Some(msg) = crate::sidebar::drag::file_drop(&window, index, paths) {
-                    emit.send(msg, w, cx);
-                }
-            }
+            crate::sidebar::drag::files_drop(c, move || {
+                crate::sidebar::strip_drag::external_dropped(&window)
+            })
         })
         .on_drop({
             let emit = c.emit.clone();

@@ -744,34 +744,38 @@ pub fn split_empty_state(
         .justify_center()
         .p(px(PANE_PADDING))
         .child(
-            p.command_panel("split-empty-panel", radius)
-                .debug_selector(|| "split-empty-panel".into())
-                .w_full()
-                .max_w(px(EMPTY_STATE_WIDTH))
-                .when(p.glass, |panel| {
-                    panel.child(crate::primitives::glass_glow::glass_glow(
-                        radius,
-                        crate::primitives::tokens::HAIRLINE,
-                        p.dark,
-                        None,
-                        Default::default(),
-                    ))
-                })
-                .py(px(PANEL_PADDING_Y))
-                .text_color(p.text)
-                .flex()
-                .flex_col()
-                .child(
-                    crate::primitives::tokens::typography::TextRole::Label
-                        .apply(div())
-                        .px(px(space::XL))
-                        .pt(px(space::XS))
-                        .pb(px(space::ML))
-                        .child(TITLE),
-                )
-                .child(search)
-                .when(has_rows, |this| this.child(div().h(px(LIST_GAP))))
-                .children(list),
+            crate::window::page_overlays::takes_new_tab_drops(
+                p.command_panel("split-empty-panel", radius),
+                c,
+                &tab.id,
+            )
+            .debug_selector(|| "split-empty-panel".into())
+            .w_full()
+            .max_w(px(EMPTY_STATE_WIDTH))
+            .when(p.glass, |panel| {
+                panel.child(crate::primitives::glass_glow::glass_glow(
+                    radius,
+                    crate::primitives::tokens::HAIRLINE,
+                    p.dark,
+                    None,
+                    Default::default(),
+                ))
+            })
+            .py(px(PANEL_PADDING_Y))
+            .text_color(p.text)
+            .flex()
+            .flex_col()
+            .child(
+                crate::primitives::tokens::typography::TextRole::Label
+                    .apply(div())
+                    .px(px(space::XL))
+                    .pt(px(space::XS))
+                    .pb(px(space::ML))
+                    .child(TITLE),
+            )
+            .child(search)
+            .when(has_rows, |this| this.child(div().h(px(LIST_GAP))))
+            .children(list),
         )
         .into_any_element()
 }

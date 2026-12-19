@@ -1884,36 +1884,40 @@
       ]
     },
     {
-      "id": "rust-external-drop:ardia-ui/src/window/browser_window.rs",
+      "id": "rust-external-drop:ardia-ui/src/window/file_drop.rs",
       "source": "other-app",
-      "guard": "Files dropped on a regular window or on a page owned by a regular profile: crx_paths installs only when every dropped path is an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
+      "guard": "Files dropped on window chrome no closer target claims (root_drop, set on the browser window's root), or on a page owned by a regular profile: sort_dropped_files runs off the UI thread and sends a drop to the installer only when crx_paths finds every dropped path an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window (FileDrop::message); any other drop opens only regular files, never folders or app bundles, as hostless file:// URLs (see rust-external-drop:ardia-ui/src/window/page_overlays.rs) in new tabs, the first in front; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
       "checks": [
         "crates/ardia-app/src/extensions.rs#pub(crate) fn install_crx_dropped_on_page",
         "crates/ardia-ui/src/host_data.rs#pub fn crx_paths",
         "crates/ardia-app/src/extensions.rs#pub(crate) fn install_dropped_crx",
         "crates/ardia-ui/src/tests/media.rs#a_drop_installs_nothing_unless_every_file_is_a_crx_on_disk",
+        "crates/ardia-ui/src/window/file_drop.rs#pub fn sort_dropped_files",
+        "crates/ardia-ui/src/tests/file_drop.rs#extensions_dropped_on_the_sidebar_install_only_outside_private_windows",
         "crates/ardia-app/src/extensions/staging/unix.rs#pub fn stage_dropped_crx"
       ],
-      "count": 1
+      "count": 2
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/drag.rs",
       "source": "other-app",
-      "guard": "Drops on the sidebar: file_drop, items_drop and pinned_items_drop (reached from sidebar_link_drop and tile_link_drop) turn files into file:// URLs with file_url (absolute paths only, percent-encoded) and links into http(s) URLs with is_web_drop, read the drag's plain text only when it carries no link, drop repeats with distinct_urls, at most MAX_DROPPED_TABS, and open them as tabs",
+      "guard": "Drops on the sidebar: files_drop (reached from sidebar_file_drop, tab rows and the tab strip) hands file drops to file_drop::open_dropped_files, which keeps only regular files as hostless file:// URLs and sends extensions to the installer (see rust-external-drop:ardia-ui/src/window/file_drop.rs); items_drop and pinned_items_drop (reached from sidebar_link_drop and tile_link_drop) turn files into file:// URLs with file_url (absolute paths only, percent-encoded) and links into http(s) URLs with is_web_drop, read the drag's plain text only when it carries no link, drop repeats with distinct_urls, at most MAX_DROPPED_TABS, and open them as tabs",
       "checks": [
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn files_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn dropped_file_urls",
         "crates/ardia-ui/src/sidebar/drag.rs#fn is_web_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn distinct_urls",
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn file_url"
       ],
-      "count": 11
+      "count": 12
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/mod.rs",
       "source": "other-app",
-      "guard": "The empty sidebar area only tracks where a link drag would land (drag::external_moved); link drops on the docked and floating sidebar panels go through drag::sidebar_link_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
+      "guard": "The empty sidebar area only tracks where a link drag would land (drag::external_moved); link drops on the docked and floating sidebar panels go through drag::sidebar_link_drop and drag::items_drop, and file drops through drag::sidebar_file_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
       "checks": [
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn sidebar_link_drop",
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn sidebar_file_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn items_drop"
       ],
       "count": 1
@@ -1931,33 +1935,35 @@
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/tab_row.rs",
       "source": "other-app",
-      "guard": "Drops on a tab row go through drag::file_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
+      "guard": "Drops on a tab row go through drag::files_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
       "checks": [
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn file_drop",
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn files_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn items_drop"
       ],
-      "count": 6
+      "count": 4
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/tab_strip.rs",
       "source": "other-app",
-      "guard": "Drops on the top tab strip go through drag::file_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
+      "guard": "Drops on the top tab strip go through drag::files_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
       "checks": [
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn file_drop",
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn files_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn items_drop"
       ],
-      "count": 4
+      "count": 3
     },
     {
       "id": "rust-external-drop:ardia-ui/src/window/page_overlays.rs",
       "source": "other-app",
-      "guard": "Drops on the new tab page: dropped_file_entries keeps existing absolute files as file:// URLs and reads .webloc and .url link files, dropped_entries keeps http(s) links through web_url, at most MAX_DROPPED_TABS, and dropped_inputs passes only local file URLs and trimmed text to the address bar's resolver",
+      "guard": "Drops on the new tab page or an empty split pane: dropped_file_entries keeps only regular files (never folders or app bundles) at absolute paths as hostless file:// URLs built by local_file::local_file_url_of_path (POSIX or Windows drive paths, every byte outside the URL path set percent-encoded, UNC hosts refused) and reads .webloc and .url link files only at paths that pass that same check, dropped_entries keeps http(s) links through web_url, at most MAX_DROPPED_TABS, and dropped_inputs passes only local file URLs and trimmed text to the address bar's resolver",
       "checks": [
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn dropped_file_entries",
+        "crates/ardia-omnibox/src/local_file.rs#pub fn local_file_url_of_path",
+        "crates/ardia-ui/src/tests/file_drop.rs#missing_relative_and_folder_paths_open_nothing",
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn web_url",
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn dropped_inputs"
       ],
-      "count": 4
+      "count": 3
     },
     {
       "id": "rust-external-drop:ardia-ui/src/primitives/text_input.rs",

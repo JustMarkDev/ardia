@@ -1098,3 +1098,68 @@ fn minimalism_command_l_on_a_new_tab_page_opens_the_full_centred_bar(cx: &mut Te
         }
     }
 }
+
+#[gpui::test]
+fn a_file_dropped_on_the_new_tab_command_bar_opens_in_its_empty_card(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("ardia-ui-bar-drop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pdf = std::fs::canonicalize(&dir).unwrap().join("Bar notes.pdf");
+    std::fs::write(&pdf, b"dropped").unwrap();
+    let url =
+        ardia_state::omnibox::local_file::local_file_url_of_path(pdf.to_str().unwrap()).unwrap();
+    for layout in [Layout::Vertical, Layout::Horizontal] {
+        let browser = browser(cx, layout, true);
+        blank_tab(&browser, cx);
+        browser.keys(cx, "escape");
+        browser.keys(cx, "cmd-t");
+        let (hero, bar) = boxes(&browser, cx);
+        assert!(bar && !hero, "{layout:?}: one command bar, no hero box");
+        let card = browser.active();
+        assert_eq!(
+            browser.view(cx, |view| view.panel.new_tab.clone()),
+            Some(ardia_state::windows::NewTabTarget::Into(card.clone())),
+            "{layout:?}: the bar opens into the empty card"
+        );
+        let panel = browser.drawn(cx, "command-panel");
+        browser.host.take_calls();
+        let mut visual = browser.visual(cx);
+        visual.simulate_event(gpui::FileDropEvent::Entered {
+            position: panel.center(),
+            paths: gpui::ExternalPaths(smallvec::smallvec![pdf.clone()]),
+        });
+        visual.simulate_event(gpui::FileDropEvent::Pending {
+            position: panel.center(),
+        });
+        visual.simulate_event(gpui::FileDropEvent::Submit {
+            position: panel.center(),
+        });
+        visual.run_until_parked();
+        let navigations: Vec<(TabId, String)> = browser
+            .host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                crate::mock::HostCall::Navigate { tab, input, .. } => Some((tab, input)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            navigations,
+            vec![(card, url.clone())],
+            "{layout:?}: the dropped file opens in the empty card"
+        );
+        assert!(
+            !browser.view(cx, |view| view.panel.is_open()),
+            "{layout:?}: the bar closes once the file opens"
+        );
+        assert!(
+            !browser
+                .state()
+                .window(browser.window.as_str())
+                .is_some_and(|w| w.chrome.command_bar.open),
+            "{layout:?}: the window's command bar state closes too"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

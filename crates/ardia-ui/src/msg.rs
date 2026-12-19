@@ -247,6 +247,7 @@ pub enum Msg {
     },
     Recording(Option<SharedString>),
     PaneOverlay(crate::window::page_overlays::PaneOverlayMsg),
+    DropInBar(TabId, Vec<String>),
     People(crate::profiles::layer::PeopleMsg),
     Site(crate::site::SiteMsg),
     Live(ardia_state::live::LiveCommand),

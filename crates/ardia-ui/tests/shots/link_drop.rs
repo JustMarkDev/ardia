@@ -179,3 +179,105 @@ pub(super) fn shoot_a_link_dropped_on_the_sidebar() {
         }
     }
 }
+
+fn dropped_files() -> Vec<std::path::PathBuf> {
+    let dir = std::env::temp_dir().join(format!("ardia-shot-file-drop-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch folder");
+    let dir = std::fs::canonicalize(dir).expect("a real folder");
+    ["Quarterly report.pdf", "photo.png", "Résumé 日本.html"]
+        .iter()
+        .map(|name| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"dropped").expect("the file is written");
+            path
+        })
+        .collect()
+}
+
+fn drag_files(
+    shot: &mut Shot,
+    save: &mut impl FnMut(&mut Shot, Option<Point<Pixels>>),
+    paths: &[std::path::PathBuf],
+    from: Point<Pixels>,
+    target: Point<Pixels>,
+) {
+    for _ in 0..6 {
+        save(shot, None);
+    }
+    file_drop(
+        shot,
+        gpui::FileDropEvent::Entered {
+            position: from,
+            paths: gpui::ExternalPaths(paths.iter().cloned().collect()),
+        },
+    );
+    let steps = 18;
+    for step in 0..=steps {
+        let t = step as f32 / steps as f32;
+        let eased = 1.0 - (1.0 - t).powi(3);
+        let at = Point {
+            x: from.x + (target.x - from.x) * eased,
+            y: from.y + (target.y - from.y) * eased,
+        };
+        file_drop(shot, gpui::FileDropEvent::Pending { position: at });
+        save(shot, Some(at));
+    }
+    for _ in 0..6 {
+        file_drop(shot, gpui::FileDropEvent::Pending { position: target });
+        save(shot, Some(target));
+    }
+    file_drop(shot, gpui::FileDropEvent::Submit { position: target });
+    for _ in 0..24 {
+        shot.cx.run_until_parked();
+        shot.settle();
+        save(shot, None);
+    }
+}
+
+pub(super) fn film_files_dropped_on_chrome() {
+    let paths = dropped_files();
+    for look in ["light", "dark"] {
+        for target_name in ["sidebar", "split"] {
+            let (mut shot, _) = link_drop_stage(look, TabLayout::Sidebar);
+            let page = bounds_of(&mut shot, "page");
+            let from = Point {
+                x: page.origin.x + page.size.width * 0.3,
+                y: page.origin.y + page.size.height * 0.2,
+            };
+            if target_name == "split" {
+                let window = shot.window.clone();
+                shot.act(Action::OpenSplitPane {
+                    window,
+                    side: ardia_state::splits::SplitSide::Right,
+                    url: None,
+                });
+            }
+            let target = match target_name {
+                "split" => bounds_of(&mut shot, "split-empty").center(),
+                _ => bounds_of(&mut shot, "sidebar-empty").center(),
+            };
+            let name = format!("file-drop-{target_name}-{look}");
+            let mut frame = 0;
+            let mut save = |shot: &mut Shot, at: Option<Point<Pixels>>| {
+                frame += 1;
+                save_with_drag(shot, &format!("{name}-f{frame:03}"), at);
+            };
+            let dropped: &[std::path::PathBuf] = match target_name {
+                "split" => &paths[..1],
+                _ => &paths,
+            };
+            drag_files(&mut shot, &mut save, dropped, from, target);
+            let state = shot.host.store().snapshot();
+            let opened = state
+                .tabs
+                .values()
+                .filter(|t| t.url.starts_with("file://"))
+                .count();
+            eprintln!("file-drop {target_name} {look}: tabs showing a dropped file {opened}");
+        }
+    }
+    if let Some(dir) = paths.first().and_then(|path| path.parent()) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

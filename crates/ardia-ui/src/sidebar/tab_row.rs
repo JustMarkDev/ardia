@@ -928,18 +928,13 @@ fn keyed_row_wrapper(
         .on_drag_move::<TabDrag>(move |event, window, cx| target.moved(event, window, cx))
         .on_drop(move |drag: &TabDrag, window, cx| drops.drop(drag, window, cx))
         .on_drop({
-            let emit = c.emit.clone();
-            let window_id = c.window.id.clone();
             let shown = c.state.windows.get(&c.window.id).cloned();
             let row = tab.id.clone();
-            move |paths: &gpui::ExternalPaths, window, cx| {
-                let index = shown
+            drag::files_drop(c, move || {
+                shown
                     .as_ref()
-                    .and_then(|w| w.tab_ids.iter().position(|t| t == &row));
-                if let Some(msg) = drag::file_drop(&window_id, index, paths) {
-                    emit.send(msg, window, cx);
-                }
-            }
+                    .and_then(|w| w.tab_ids.iter().position(|t| t == &row))
+            })
         })
         .on_drag_move::<gpui::ExternalItems>({
             let key = c.window.id.as_str().to_owned();
@@ -2158,15 +2153,7 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
             );
         })
         .on_drop(move |drag: &TabDrag, window, cx| drops.drop(drag, window, cx))
-        .on_drop({
-            let emit = c.emit.clone();
-            let window_id = c.window.id.clone();
-            move |paths: &gpui::ExternalPaths, window, cx| {
-                if let Some(msg) = drag::file_drop(&window_id, None, paths) {
-                    emit.send(msg, window, cx);
-                }
-            }
-        })
+        .on_drop(drag::files_drop(c, || None))
         .on_drag_move::<gpui::ExternalItems>({
             let key = c.window.id.as_str().to_owned();
             move |event, window, _| {

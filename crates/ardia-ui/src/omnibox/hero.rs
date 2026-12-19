@@ -368,7 +368,7 @@ impl BrowserWindowView {
         );
     }
 
-    fn dismiss_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn dismiss_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.panel.is_hero() {
             self.panel.reset_hero(cx);
         } else {

@@ -39,6 +39,7 @@ mod email_site;
 mod escape_fresh_tab;
 mod extension_corners;
 mod favicon_contrast;
+mod file_drop;
 mod folder_member_fade;
 mod full_screen_peek_dismiss;
 mod glass_material;

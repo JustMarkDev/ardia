@@ -1771,6 +1771,7 @@ impl BrowserWindowView {
             Msg::NewTabInGroup(group) => self.new_tab_in_group(group, window, cx),
             Msg::NewGroupWithTabs(tabs) => self.new_group_with_tabs(tabs, window, cx),
             Msg::PaneOverlay(msg) => self.pane_overlay(msg, window, cx),
+            Msg::DropInBar(tab, inputs) => self.drop_in_bar(tab, inputs, window, cx),
             Msg::Site(msg) => self.site_msg(msg, window, cx),
             Msg::People(msg) => self
                 .people
@@ -4979,11 +4980,15 @@ impl BrowserWindowView {
             .get(&tab.id)
             .filter(|_| crate::content::split_empty::shows_split_empty(chrome.state, tab))
         {
-            return Some(crate::content::split_empty::split_empty_state(
+            return Some(crate::window::page_overlays::new_tab_drop_area(
+                crate::content::split_empty::split_empty_state(
+                    chrome,
+                    tab,
+                    rect,
+                    crate::content::split_empty::SplitEmptyView { pane },
+                ),
                 chrome,
-                tab,
-                rect,
-                crate::content::split_empty::SplitEmptyView { pane },
+                &tab.id,
             ));
         }
         if is_new_tab_page(Some(tab)) {
@@ -4995,8 +5000,8 @@ impl BrowserWindowView {
                     tab,
                     Some(&self.panel),
                 ),
+                chrome,
                 &tab.id,
-                chrome.emit,
             ));
         }
         if crate::window::frozen_page::is_frozen(tab) {
@@ -6389,17 +6394,11 @@ impl BrowserWindowView {
                 Self::close_prompt_takes_escape_first::<crate::primitives::text_input::Cancel>,
             ))
             .on_action(cx.listener(Self::on_dismiss))
-            .when(!browser.profile_id.is_incognito(), |this| {
-                let emit = self.emit.clone();
-                this.on_drop(move |paths: &gpui::ExternalPaths, window, cx| {
-                    let paths: Vec<String> = paths
-                        .paths()
-                        .iter()
-                        .map(|path| path.to_string_lossy().into_owned())
-                        .collect();
-                    emit.send(Msg::DropFiles(paths), window, cx);
-                })
-            })
+            .on_drop(crate::window::file_drop::root_drop(
+                &self.window_id,
+                browser.profile_id.is_incognito(),
+                &self.emit,
+            ))
             .children(crate::sidebar::header::frame_drag_strips(
                 crate::window::layout::frame_drag_rects(&layout, window_full, page_full),
             ))

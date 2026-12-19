@@ -288,6 +288,7 @@ pub fn main() {
             "sidebar-link-drop",
             link_drop::shoot_a_link_dropped_on_the_sidebar,
         ),
+        ("chrome-file-drop", link_drop::film_files_dropped_on_chrome),
         ("sidebar-text-size", sidebar_text::film_sidebar_text_sizes),
         (
             "little-ardia-app-link",

@@ -2206,12 +2206,43 @@ pub fn tile_link_drop(c: &Chrome) -> impl Fn(&gpui::ExternalItems, &mut Window, 
     }
 }
 
-pub fn file_drop(
+pub fn opened_files_drop(
     window: &ardia_state::WindowId,
     index: Option<usize>,
-    paths: &gpui::ExternalPaths,
+    urls: Vec<String>,
 ) -> Option<Msg> {
-    urls_drop(window, index, dropped_file_urls(paths.paths()), None, false)
+    urls_drop(window, index, urls, None, false)
+}
+
+pub fn installs_dropped_extensions(c: &Chrome) -> bool {
+    !c.window.profile_id.is_incognito()
+}
+
+pub fn files_drop<I: Fn() -> Option<usize> + 'static>(
+    c: &Chrome,
+    index: I,
+) -> impl Fn(&gpui::ExternalPaths, &mut Window, &mut App) + use<I> {
+    let emit = c.emit.clone();
+    let window_id = c.window.id.clone();
+    let installs = installs_dropped_extensions(c);
+    move |paths, window, cx| {
+        let to = crate::window::file_drop::FileDrop::new_tabs(&window_id, index(), installs);
+        crate::window::file_drop::open_dropped_files(paths.paths(), to, &emit, window, cx);
+        window.refresh();
+    }
+}
+
+pub fn sidebar_file_drop(
+    c: &Chrome,
+) -> impl Fn(&gpui::ExternalPaths, &mut Window, &mut App) + use<> {
+    let window_id = c.window.id.clone();
+    let store = c.host.store().clone();
+    files_drop(c, move || {
+        store
+            .snapshot()
+            .window(window_id.as_str())
+            .map(|w| external_index(window_id.as_str(), &w.tab_ids).unwrap_or(w.tab_ids.len()))
+    })
 }
 
 pub fn carried_tabs(window: &str, tab: &TabId) -> Vec<TabId> {

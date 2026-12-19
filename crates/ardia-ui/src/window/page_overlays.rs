@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ardia_state::omnibox::local_file::is_local_file_url;
 use ardia_state::omnibox::url::{to_app_url, url_for_display};
 use ardia_state::{Action, BrowserState, TabId, WindowId};
 use ardia_theme::layout::panel;
@@ -403,19 +404,7 @@ pub fn fit_left(want: f32, room: f32, width: f32) -> f32 {
 pub const MAX_DROPPED_TABS: usize = 50;
 
 pub fn file_url(path: &std::path::Path) -> Option<String> {
-    let text = path.to_str()?;
-    if !text.starts_with('/') || text.starts_with("//") {
-        return None;
-    }
-    let mut out = String::from("file://");
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/-._~!$&'()*+,;=:@".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    Some(out)
+    ardia_state::omnibox::local_file::local_file_url_of_path(path.to_str()?)
 }
 
 pub fn dropped_urls(paths: &[std::path::PathBuf]) -> Vec<String> {
@@ -534,13 +523,13 @@ pub fn dropped_file_entries(paths: &[std::path::PathBuf]) -> Vec<DroppedEntry> {
         .iter()
         .take(MAX_DROPPED_TABS)
         .filter_map(|path| {
+            let url = file_url(path)?;
             if is_link_file(path) {
                 return read_link_file(path).map(DroppedEntry::Url);
             }
-            path.exists()
-                .then(|| file_url(path))
-                .flatten()
-                .map(DroppedEntry::File)
+            std::fs::metadata(path)
+                .is_ok_and(|meta| meta.is_file())
+                .then_some(DroppedEntry::File(url))
         })
         .collect()
 }
@@ -591,69 +580,49 @@ pub fn dropped_inputs(entries: &[DroppedEntry]) -> Vec<String> {
         .collect()
 }
 
-fn is_local_file_url(url: &str) -> bool {
-    url.get(..8)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:///"))
-        && url[8..].chars().next().is_some_and(|c| c != '/')
-}
-
 pub fn is_crx_input(input: &str) -> bool {
     is_local_file_url(input) && input.to_ascii_lowercase().ends_with(".crx")
 }
 
-fn drop_files_on_new_tab(
-    paths: &[std::path::PathBuf],
-    tab: &TabId,
-    emit: &Emit,
-    window: &mut gpui::Window,
-    cx: &mut gpui::App,
-) {
-    let paths = paths.to_vec();
-    let tab = tab.clone();
-    let emit = emit.clone();
-    window
-        .spawn(cx, async move |cx| {
-            let inputs = cx
-                .background_executor()
-                .spawn(async move { dropped_inputs(&dropped_file_entries(&paths)) })
-                .await;
-            cx.update(|window, cx| {
-                emit.send(
-                    Msg::PaneOverlay(PaneOverlayMsg::DropOnNewTab { tab, inputs }),
-                    window,
-                    cx,
-                )
-            })
-        })
-        .detach();
-}
-
-pub fn new_tab_drop_area(body: AnyElement, tab: &TabId, emit: &Emit) -> AnyElement {
-    let files_emit = emit.clone();
-    let files_tab = tab.clone();
-    let items_emit = emit.clone();
-    let items_tab = tab.clone();
-    div()
-        .size_full()
-        .on_drop(move |paths: &gpui::ExternalPaths, window, cx| {
-            drop_files_on_new_tab(paths.paths(), &files_tab, &files_emit, window, cx)
-        })
-        .on_drop(move |items: &gpui::ExternalItems, window, cx| {
-            if !items.paths().is_empty() {
-                return drop_files_on_new_tab(items.paths(), &items_tab, &items_emit, window, cx);
-            }
-            let inputs = dropped_inputs(&dropped_entries(items, true));
-            items_emit.send(
-                Msg::PaneOverlay(PaneOverlayMsg::DropOnNewTab {
-                    tab: items_tab.clone(),
-                    inputs,
-                }),
-                window,
-                cx,
-            )
-        })
+pub fn new_tab_drop_area(body: AnyElement, c: &Chrome, tab: &TabId) -> AnyElement {
+    takes_new_tab_drops(div().size_full(), c, tab)
         .child(body)
         .into_any_element()
+}
+
+pub fn takes_new_tab_drops<E: InteractiveElement>(element: E, c: &Chrome, tab: &TabId) -> E {
+    let installs = crate::sidebar::drag::installs_dropped_extensions(c);
+    takes_tab_drops(
+        element,
+        c,
+        crate::window::file_drop::FileDrop::new_tab_page(tab, installs),
+    )
+}
+
+pub fn takes_tab_drops<E: InteractiveElement>(
+    element: E,
+    c: &Chrome,
+    to: crate::window::file_drop::FileDrop,
+) -> E {
+    let items_to = to.clone();
+    let items_emit = c.emit.clone();
+    element
+        .on_drop(crate::window::file_drop::window_drop(to, c.emit))
+        .on_drop(move |items: &gpui::ExternalItems, window, cx| {
+            if !items.paths().is_empty() {
+                return crate::window::file_drop::open_dropped_files(
+                    items.paths(),
+                    items_to.clone(),
+                    &items_emit,
+                    window,
+                    cx,
+                );
+            }
+            let inputs = dropped_inputs(&dropped_entries(items, true));
+            if let Some(msg) = items_to.landing_message(inputs) {
+                items_emit.send(msg, window, cx);
+            }
+        })
 }
 
 pub fn neighbour_tab(order: &[TabId], active: Option<&TabId>, delta: i32) -> Option<TabId> {
@@ -1045,7 +1014,7 @@ impl PaneOverlays {
             PaneOverlayMsg::DropOnNewTab { tab, inputs } => {
                 let listed = state
                     .tab(tab.as_str())
-                    .filter(|listed| listed.url.is_empty())?;
+                    .filter(|listed| listed.shows_new_tab())?;
                 let mut urls = inputs.into_iter().filter(|input| !is_crx_input(input));
                 let first = urls.next()?;
                 host.send(HostCommand::Navigate(window.clone(), tab.clone(), first));
@@ -2556,6 +2525,39 @@ mod tests {
                 DroppedEntry::Url("https://latin.test/".into()),
             ]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_shortcut_at_a_path_the_url_guard_refuses_is_never_read() {
+        let dir = scratch_dir("refused-shortcut");
+        let shortcut = dir.join("Shortcut.url");
+        std::fs::write(
+            &shortcut,
+            b"[InternetShortcut]\r\nURL=https://shortcut.test/\r\n",
+        )
+        .unwrap();
+        assert_eq!(
+            dropped_file_entries(std::slice::from_ref(&shortcut)),
+            vec![DroppedEntry::Url("https://shortcut.test/".into())],
+            "a local shortcut still opens its address"
+        );
+        let doubled_slash = format!("/{}", shortcut.display());
+        let refused = [
+            r"\\server\share\Shortcut.url",
+            r"\\?\UNC\server\share\Shortcut.url",
+            "Shortcut.url",
+        ]
+        .into_iter()
+        .chain(cfg!(unix).then_some(doubled_slash.as_str()))
+        .map(std::path::PathBuf::from);
+        for path in refused {
+            assert_eq!(
+                dropped_file_entries(std::slice::from_ref(&path)),
+                Vec::new(),
+                "{path:?} is read only after it passes the local path check"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
