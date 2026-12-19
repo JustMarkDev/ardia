@@ -21,174 +21,81 @@ import gzip
 import hashlib
 import hmac
 import json
+import multiprocessing
 import os
 import pathlib
 import shutil
 import stat
-import subprocess
 import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import tree_scan
 
 SEAL_DIR = ".ardia-ci-seal"
 SKIP = {SEAL_DIR, "lost+found"}
-LARGE_FILE_BYTES = 1 << 20
-BATCH_MAX_FILES = 512
-BATCH_MAX_BYTES = 65536
-EMPTY_SHA256 = b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+V2 = b"tripwire-v2\n"
 
 
 def walk_entries(root):
-    root_str = os.fspath(root)
-    root_st = os.stat(root_str)
-    stack = [(root_str, "", root_st.st_dev, root_st.st_ino)]
-    while stack:
-        dirpath, rel_prefix, parent_dev, parent_ino = stack.pop()
-        dirs = []
-        items = []
-        with os.scandir(dirpath) as entries:
-            for entry in entries:
-                if entry.is_dir(follow_symlinks=False):
-                    if not rel_prefix and entry.name in SKIP:
-                        continue
-                    dirs.append(entry)
-                else:
-                    items.append(entry)
-        dirs.sort(key=lambda e: e.name)
-        items.sort(key=lambda e: e.name)
-        for entry in dirs:
-            st = entry.stat(follow_symlinks=False)
-            if st.st_dev != parent_dev or st.st_ino == parent_ino:
-                sys.exit(f"tripwire: {entry.path} is a mount point; unmount it first (tree.sh release)")
-        for entry in items:
-            rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
-            yield rel, entry.path, entry.stat(follow_symlinks=False)
-        for entry in reversed(dirs):
-            st = entry.stat(follow_symlinks=False)
-            child_rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
-            stack.append((entry.path, child_rel, st.st_dev, st.st_ino))
+    yield from tree_scan.walk(tree_scan.root_task(root, True), SKIP)
 
 
-def walk(root):
-    for rel, full, _ in walk_entries(root):
-        yield rel, full
+def escape(value):
+    return value.replace("%", "%25").replace("\t", "%09").replace("\n", "%0a")
 
 
-def sha(full):
-    fd = os.open(full, os.O_RDONLY)
-    try:
-        h = hashlib.sha256()
-        while True:
-            chunk = os.read(fd, 1 << 20)
-            if not chunk:
-                break
-            h.update(chunk)
-        return h.hexdigest()
-    finally:
-        os.close(fd)
+def unescape(value):
+    return value.replace("%0a", "\n").replace("%09", "\t").replace("%25", "%")
 
 
-def sha_batch_py(paths):
-    return [sha(path) for path in paths]
+def encode_shard(job):
+    rows = []
+    for rel, full, st in tree_scan.entries(job):
+        kind, mode, size, mtime = stat.S_IFMT(st.st_mode), st.st_mode & 0o7777, st.st_size, st.st_mtime_ns
+        if stat.S_ISLNK(st.st_mode):
+            value = "->" + escape(os.readlink(full))
+        elif stat.S_ISREG(st.st_mode):
+            old = reuse_rows.get(rel)
+            value = old[4] if old and old[:4] == (kind, mode, size, mtime) else tree_scan.digest(full)
+        else:
+            value = "special"
+        rows.append(f"{escape(rel)}\t{kind}\t{mode}\t{size}\t{mtime}\t{value}\n")
+    return "".join(rows).encode("utf-8", "surrogateescape")
 
 
-def helper_env():
-    return {k: v for k, v in os.environ.items() if k != "TRIPWIRE_KEY"}
+def init_worker(reuse):
+    global reuse_rows
+    os.environ.pop("TRIPWIRE_KEY", None)
+    reuse_rows = reuse
 
 
-def sha256sum_bin():
-    exe = shutil.which("sha256sum")
-    if not exe:
-        return None
-    try:
-        probe = subprocess.run([exe, "-z", "--", os.devnull], capture_output=True, env=helper_env())
-    except OSError:
-        return None
-    devnull = os.fsencode(os.devnull)
-    if probe.returncode == 0 and probe.stdout in (
-        EMPTY_SHA256 + b"  " + devnull + b"\0",
-        EMPTY_SHA256 + b" *" + devnull + b"\0",
-    ):
-        return exe
-    return None
-
-
-def sha_batch_cmd(exe, paths, env=None):
-    proc = subprocess.run([exe, "-z", "--", *paths], capture_output=True, check=True, env=helper_env() if env is None else env)
-    records = proc.stdout.split(b"\0")
-    if not records or records[-1] != b"" or len(records) - 1 != len(paths):
-        raise RuntimeError(f"tripwire: unexpected sha256sum record count ({len(records) - 1} != {len(paths)})")
-    digests = []
-    for path, rec in zip(paths, records[:-1]):
-        if len(rec) < 66 or rec[64:66] not in (b"  ", b" *") or rec[66:] != os.fsencode(path):
-            raise RuntimeError(f"tripwire: unexpected sha256sum output for {path!r}")
-        digests.append(rec[:64].decode("ascii"))
-    return digests
-
-
-def table(root, reuse=None):
-    rows = {}
-    exe = sha256sum_bin()
-    if exe:
-        workers = max(4, os.cpu_count() or 8)
-        env = helper_env()
-        hash_batch = lambda paths: sha_batch_cmd(exe, paths, env)
-    else:
-        workers = min(16, max(4, os.cpu_count() or 8))
-        hash_batch = sha_batch_py
-    pending = []
-    batch_rels, batch_paths, batch_bytes = [], [], 0
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
-    try:
-        for rel, full, st in walk_entries(root):
-            kind = stat.S_IFMT(st.st_mode)
-            meta = (kind, st.st_mode & 0o7777, st.st_size, st.st_mtime_ns)
-            if stat.S_ISLNK(st.st_mode):
-                rows[rel] = (*meta, "->" + os.readlink(full))
-            elif stat.S_ISREG(st.st_mode):
-                old = reuse.get(rel) if reuse else None
-                if old and tuple(old[:4]) == meta:
-                    rows[rel] = tuple(old)
-                else:
-                    rows[rel] = meta
-                    if st.st_size >= LARGE_FILE_BYTES:
-                        pending.append(([rel], pool.submit(hash_batch, [full])))
-                    else:
-                        path_bytes = len(os.fsencode(full)) + 1
-                        if batch_paths and (len(batch_paths) >= BATCH_MAX_FILES or batch_bytes + path_bytes > BATCH_MAX_BYTES):
-                            pending.append((batch_rels, pool.submit(hash_batch, batch_paths)))
-                            batch_rels, batch_paths, batch_bytes = [], [], 0
-                        batch_rels.append(rel)
-                        batch_paths.append(full)
-                        batch_bytes += path_bytes
-            else:
-                rows[rel] = (*meta, "special")
-        if batch_paths:
-            pending.append((batch_rels, pool.submit(hash_batch, batch_paths)))
-        for rels, future in pending:
-            for rel, digest in zip(rels, future.result()):
-                rows[rel] = (*rows[rel], digest)
-    except BaseException:
-        pool.shutdown(wait=True, cancel_futures=True)
-        raise
-    else:
-        pool.shutdown(wait=True)
-    return rows
-
-
-def encode(rows):
-    lines = [json.dumps([rel, *row], ensure_ascii=False) for rel, row in sorted(rows.items())]
-    return ("\n".join(lines) + "\n").encode("utf-8", "surrogateescape")
+def scan(root, reuse=None, legacy=None):
+    jobs = list(tree_scan.shards(tree_scan.root_task(root, True), SKIP, ()))
+    context = multiprocessing.get_context("fork" if sys.platform == "linux" else None)
+    with concurrent.futures.ProcessPoolExecutor(max_workers=tree_scan.workers(jobs), mp_context=context,
+                                                initializer=init_worker, initargs=(reuse or {},)) as pool:
+        chunks = pool.map(encode_shard, jobs)
+        sealed = decode(legacy) if legacy is not None else None
+        blob = b"".join([V2, *chunks])
+    return blob, sealed
 
 
 def decode(blob):
     rows = {}
-    for line in blob.decode("utf-8", "surrogateescape").splitlines():
-        rel, *row = json.loads(line)
-        rows[rel] = tuple(row)
+    if blob.startswith(V2):
+        for line in blob.decode("utf-8", "surrogateescape").split("\n")[1:-1]:
+            rel, kind, mode, size, mtime, value = line.split("\t")
+            rows[unescape(rel)] = (int(kind), int(mode), int(size), int(mtime), unescape(value))
+    else:
+        for line in blob.decode("utf-8", "surrogateescape").split("\n"):
+            if line:
+                rel, *row = json.loads(line)
+                rows[rel] = tuple(row)
     return rows
 
 
-def signature(key, manifest_sha, platform, generation, commit, run):
-    message = json.dumps([1, manifest_sha, platform, generation, commit, run])
+def signature(key, manifest_sha, platform, generation, commit, run, version=1):
+    message = json.dumps([version, manifest_sha, platform, generation, commit, run])
     return hmac.new(key, message.encode(), hashlib.sha256).hexdigest()
 
 
@@ -202,7 +109,7 @@ def main():
     p.add_argument("--commit", default="")
     p.add_argument("--run", default="")
     a = p.parse_args()
-    key = os.environ.get("TRIPWIRE_KEY", "").encode()
+    key = os.environ.pop("TRIPWIRE_KEY", "").encode()
     if len(key) < 32:
         sys.exit("tripwire: TRIPWIRE_KEY is missing or short")
     root, seal_dir, state = pathlib.Path(a.root), pathlib.Path(a.root) / SEAL_DIR, pathlib.Path(a.state)
@@ -217,34 +124,42 @@ def main():
         seal = json.loads((seal_dir / "seal.json").read_text())
         blob = gzip.decompress((seal_dir / "manifest.gz").read_bytes())
         manifest_sha = hashlib.sha256(blob).hexdigest()
-        expected = signature(key, manifest_sha, a.platform, a.generation, seal.get("commit", ""), seal.get("run", ""))
+        version = seal.get("format", 1)
+        if version not in (1, 2) or (version == 2) != blob.startswith(V2):
+            sys.exit("tripwire: invalid seal format")
+        expected = signature(key, manifest_sha, a.platform, a.generation, seal.get("commit", ""), seal.get("run", ""), version)
         if not hmac.compare_digest(expected, str(seal.get("mac", ""))):
             sys.exit("tripwire: the seal isn't a main job's for this platform and generation: reseed the tree")
-        sealed = decode(blob)
-        now = table(root)
-        if now != sealed:
+        live, sealed = scan(root, legacy=blob if version == 1 else None)
+        now = decode(live) if version == 1 else live
+        if now != (sealed if version == 1 else blob):
+            if version == 2:
+                now, sealed = decode(live), decode(blob)
             diff = sorted(set(now) ^ set(sealed) | {r for r in now.keys() & sealed.keys() if now[r] != sealed[r]})
             sys.exit(f"tripwire: {len(diff)} entries differ from main's run {seal.get('run')} (first: {diff[:5]}): "
                      "something other than a successful main job committed this disk. Reseed it and check "
                      "sticky-disk branch protection")
         shutil.copyfile(seal_dir / "manifest.gz", state)
-        print(f"tripwire: {len(now)} entries match main's run {seal.get('run')} ({seal.get('commit', '')[:12]})")
+        count = live.count(b"\n") - 1
+        print(f"tripwire: {count} entries match main's run {seal.get('run')} ({seal.get('commit', '')[:12]})")
         return
 
     reuse = None
-    if state.exists() and state.read_bytes()[:2] == b"\x1f\x8b":
-        reuse = decode(gzip.decompress(state.read_bytes()))
-    rows = table(root, reuse)
-    blob = encode(rows)
+    if state.exists():
+        with state.open("rb") as f:
+            if f.read(2) == b"\x1f\x8b":
+                reuse = decode(gzip.decompress(state.read_bytes()))
+    blob, _ = scan(root, reuse)
     manifest_sha = hashlib.sha256(blob).hexdigest()
     seal_dir.mkdir(exist_ok=True)
     (seal_dir / "manifest.gz.tmp").write_bytes(gzip.compress(blob, 1))
-    body = {"format": 1, "platform": a.platform, "generation": a.generation, "commit": a.commit, "run": a.run,
-            "mac": signature(key, manifest_sha, a.platform, a.generation, a.commit, a.run)}
+    body = {"format": 2, "platform": a.platform, "generation": a.generation, "commit": a.commit, "run": a.run,
+            "mac": signature(key, manifest_sha, a.platform, a.generation, a.commit, a.run, 2)}
     (seal_dir / "seal.json.tmp").write_text(json.dumps(body, sort_keys=True) + "\n")
     os.replace(seal_dir / "manifest.gz.tmp", seal_dir / "manifest.gz")
     os.replace(seal_dir / "seal.json.tmp", seal_dir / "seal.json")
-    print(f"tripwire: sealed {len(rows)} entries for {a.platform} {a.generation} at {a.commit[:12]}")
+    count = blob.count(b"\n") - 1
+    print(f"tripwire: sealed {count} entries for {a.platform} {a.generation} at {a.commit[:12]}")
 
 
 if __name__ == "__main__":

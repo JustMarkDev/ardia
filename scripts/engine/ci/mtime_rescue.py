@@ -14,6 +14,7 @@ It prints how many entries were already right, restored, patched and changed.
 
 import argparse
 import concurrent.futures
+import gzip
 import hashlib
 import json
 import os
@@ -58,10 +59,24 @@ def judge(entry, writable):
     return "patch", entry
 
 
+def mtimes_match(record, state):
+    if record["out"] != str(state.parent) or record["state"] != sha256(state):
+        return False
+    for name, recorded in record["entries"]:
+        try:
+            if os.lstat(name).st_mtime_ns != recorded:
+                return False
+        except FileNotFoundError:
+            continue
+    return True
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out", required=True)
     p.add_argument("--siso")
+    p.add_argument("--save-mtimes", type=pathlib.Path)
+    p.add_argument("--index", type=pathlib.Path)
     p.add_argument("--writable", action="append", default=[])
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
@@ -70,12 +85,31 @@ def main():
     siso = a.siso or str(src / "third_party/siso/cipd/siso")
     given = a.writable or [str(pathlib.Path(a.out).parent.parent)]
     writable = sorted({str(pathlib.Path(w)) + "/" for w in given} | {str(pathlib.Path(w).resolve()) + "/" for w in given})
-    if not (out / ".siso_fs_state").exists():
+    state_path = out / ".siso_fs_state"
+    if not state_path.exists():
         sys.exit(f"mtime_rescue: no .siso_fs_state in {out}")
+    if a.index:
+        expected = json.loads(a.index.read_text())["out"].get("mtimes_sha256")
+        if expected:
+            path = a.index.parent / "out/mtimes.gz"
+            if sha256(path) != expected:
+                sys.exit("mtime_rescue: recorded mtimes don't match their SHA-256")
+            with gzip.open(path) as f:
+                if mtimes_match(json.load(f), state_path):
+                    print("mtime_rescue: all present entries match")
+                    return
     exported = subprocess.run([siso, "fs", "export", "-C", str(out)], capture_output=True, check=True).stdout
     state = json.loads(exported)
     if state.get("digest_function") not in (None, 1):
         sys.exit(f"mtime_rescue: unexpected digest function {state.get('digest_function')}")
+    if a.save_mtimes:
+        record = {"out": str(out), "state": sha256(state_path), "entries": [
+            (e["name"], int(e.get("id", {}).get("mod_time", 0))) for e in state["entries"]
+            if e.get("kind") in (FILE, SYMLINK)
+        ]}
+        with gzip.open(a.save_mtimes, "wb", compresslevel=1) as f:
+            f.write(json.dumps(record, separators=(",", ":")).encode())
+        return
     counts = {"right": 0, "restore": 0, "patch": 0, "changed": 0, "missing": 0}
     patched = False
     with concurrent.futures.ThreadPoolExecutor(max_workers=(os.cpu_count() or 8) * 2) as pool:

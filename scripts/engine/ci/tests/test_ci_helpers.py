@@ -1,4 +1,6 @@
+import gzip
 import hashlib
+import hmac
 import io
 import json
 import os
@@ -57,6 +59,27 @@ class TripwireTest(Scratch):
         self.seal()
         self.assertIn("match", self.tripwire("verify", check=True).stdout)
 
+    def test_format_one_verifies_then_reseals_as_two_and_detects_deletion(self):
+        root = self.tmp / "root"
+        path = write(root / "src/legacy.cc", "legacy")
+        st = path.stat()
+        row = ["src/legacy.cc", stat.S_IFREG, 0o644, st.st_size, st.st_mtime_ns, hashlib.sha256(b"legacy").hexdigest()]
+        blob = (json.dumps(row) + "\n").encode()
+        message = json.dumps([1, hashlib.sha256(blob).hexdigest(), "linux-x64", "g1", "old", "42"]).encode()
+        seal = {"format": 1, "commit": "old", "run": "42", "mac": hmac.new(KEY.encode(), message, "sha256").hexdigest()}
+        folder = root / ".ardia-ci-seal"
+        folder.mkdir()
+        (folder / "manifest.gz").write_bytes(gzip.compress(blob))
+        (folder / "seal.json").write_text(json.dumps(seal))
+        self.tripwire("verify", check=True)
+        self.seal()
+        self.assertEqual(json.loads((folder / "seal.json").read_text())["format"], 2)
+        self.tripwire("verify", check=True)
+        path.unlink()
+        result = self.tripwire("verify")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("src/legacy.cc", result.stderr)
+
     def test_a_tree_with_files_and_no_seal_is_refused(self):
         write(self.tmp / "root/src/a.cc", "a")
         self.assertNotEqual(self.tripwire("verify").returncode, 0)
@@ -70,6 +93,16 @@ class TripwireTest(Scratch):
         result = self.tripwire("verify")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("src/a.cc", result.stderr)
+
+    def test_manifest_version_is_bound_to_the_seal(self):
+        root = self.tmp / "root"
+        write(root / "a", "a")
+        self.seal()
+        path = root / ".ardia-ci-seal/seal.json"
+        seal = json.loads(path.read_text())
+        seal["format"] = 1
+        path.write_text(json.dumps(seal))
+        self.assertIn("invalid seal format", self.tripwire("verify").stderr)
 
     def test_mode_symlink_and_new_files_are_caught(self):
         write(self.tmp / "root/src/a.cc", "a")
@@ -110,7 +143,6 @@ class TripwireTest(Scratch):
         self.assertNotEqual(result.returncode, 0)
 
     def test_verify_copies_manifest_to_state_and_handles_edge_filenames_and_large_files(self):
-        from unittest import mock
         import tripwire
 
         root = self.tmp / "root"
@@ -124,19 +156,22 @@ class TripwireTest(Scratch):
             ("with space.txt", "space"),
             ("back\\slash.txt", "slash"),
             ("new\nline.txt", "newline"),
+            ("tab\t%09%25%0a.txt", "percent"),
             ("empty.txt", ""),
         ):
             write(root / "edge" / name, text)
         large = root / "big.bin"
-        large.write_bytes(b"Z" * (tripwire.LARGE_FILE_BYTES + 17))
+        large.write_bytes(b"Z" * ((1 << 20) + 17))
+        os.symlink("link\t%0a\n", root / "edge/strange")
         for i in range(6):
             write(root / "many" / f"f{i}.txt", f"payload-{i}")
 
-        with mock.patch.object(tripwire, "BATCH_MAX_FILES", 2):
-            rows_default = tripwire.table(root)
-            with mock.patch.object(tripwire, "sha256sum_bin", return_value=None):
-                rows_py = tripwire.table(root)
-        self.assertEqual(rows_default, rows_py)
+        rows_default = tripwire.decode(tripwire.scan(root)[0])
+        self.assertEqual(rows_default["edge/strange"][4], "->link\t%0a\n")
+        self.assertIn("edge/tab\t%09%25%0a.txt", rows_default)
+        for path, full, st in tripwire.walk_entries(root):
+            if stat.S_ISREG(st.st_mode):
+                self.assertEqual(rows_default[path][4], hashlib.sha256(pathlib.Path(full).read_bytes()).hexdigest())
         self.assertNotIn("lost+found/ignored.txt", rows_default)
         self.assertIn("sub/lost+found/kept.txt", rows_default)
         self.assertEqual(rows_default["a_dir_link"][4], "->dir_target")
@@ -220,7 +255,8 @@ class TripwireTest(Scratch):
         self.assertEqual([rel for rel, _, _ in entries], ["sub/file.txt"])
 
         with mock.patch.dict(os.environ, {"TRIPWIRE_KEY": KEY, "OTHER_VAR": "1"}):
-            env = tripwire.helper_env()
+            tripwire.init_worker({})
+            env = os.environ.copy()
         self.assertNotIn("TRIPWIRE_KEY", env)
         self.assertEqual(env.get("OTHER_VAR"), "1")
 
@@ -360,8 +396,31 @@ class RangedDownloadTest(Scratch):
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}", seen
+
+    def test_stored_zip_streams_across_ranges_and_checks_crc_without_staging(self):
+        from unittest import mock
+        import artifact_store
+        payload = bytes(range(256)) * 4096
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("piece", payload)
+        for corrupt in (False, True):
+            blob = bytearray(data.getvalue())
+            if corrupt:
+                blob[len(blob) // 2] ^= 1
+            url, _ = self.serve(blob, 0)
+            with mock.patch.object(artifact_store, "redirect_location", return_value=url), \
+                    mock.patch.object(artifact_store.RangeReader, "block_size", 65536), \
+                    mock.patch.object(tempfile, "TemporaryFile", side_effect=AssertionError("staged ZIP")):
+                if corrupt:
+                    with self.assertRaises(zipfile.BadZipFile):
+                        artifact_store.download({"name": "base"}, self.tmp / "bad")
+                else:
+                    artifact_store.download({"name": "base"}, self.tmp / "good")
+                    self.assertEqual((self.tmp / "good/piece").read_bytes(), payload)
 
     def test_ranges_assemble_the_whole_file_and_a_refused_url_is_signed_again(self):
         import artifact_store
@@ -539,6 +598,20 @@ class WindowsPinTest(Scratch):
 
 
 class SnapshotIndexTest(Scratch):
+    def test_split_preserves_combined_hash_and_signed_piece_order(self):
+        import snapshot_index
+        payload = b"abcdefghijkl"
+        for size in (3, 5):
+            folder = self.tmp / str(size)
+            folder.mkdir()
+            result = snapshot_index.split_base(io.BytesIO(payload), folder, size)
+            pieces = [payload[i:i+size] for i in range(0, len(payload), size)]
+            self.assertEqual(result["sha256"], hashlib.sha256(payload).hexdigest())
+            self.assertEqual(result["pieces"], [hashlib.sha256(part).hexdigest() for part in pieces])
+            for n, part in enumerate(pieces, 1):
+                self.assertEqual((folder / f"base-{n}/piece").read_bytes(), part)
+
+
     def listing(self, root, *exclude):
         args = [CI / "snapshot_index.py", "list", "--root", root]
         for e in exclude:
@@ -647,6 +720,25 @@ class SnapshotIndexTest(Scratch):
         ))
         self.assertEqual(snapshot_index.listing(self.tmp / "does-not-exist", []), [])
 
+    def test_sharded_listing_matches_serial_files_first_walk_byte_for_byte(self):
+        root = self.tmp / "tree"
+        for part in ("third_party", "out", "base", "base.2"):
+            for group in ("b", "a"):
+                write(root / part / group / "z.cc", group)
+                write(root / part / group / "a.cc", part)
+                os.symlink("z.cc", root / part / group / "link")
+            write(root / part / "z", part)
+        expected = []
+        for folder, dirs, files in os.walk(root):
+            dirs.sort()
+            for name in sorted(files):
+                path = pathlib.Path(folder) / name
+                st = path.lstat()
+                expected.append("\t".join([str(path.relative_to(root)), oct(stat.S_IFMT(st.st_mode)),
+                                           oct(st.st_mode & 0o7777), str(st.st_size), str(st.st_mtime_ns),
+                                           os.readlink(path) if path.is_symlink() else ""]) + "\n")
+        self.assertEqual(self.listing(root).encode(), "".join(expected).encode())
+
     def test_reconcile_lists_once_even_when_removing_files_and_directories(self):
         from unittest import mock
         import snapshot_index
@@ -698,7 +790,17 @@ class SnapshotIndexTest(Scratch):
         self.assertEqual(index["overlay"]["sha256"], hashlib.sha256(b"overlay-bytes").hexdigest())
         self.assertEqual(index["out"]["sha256"], hashlib.sha256(b"out-bytes").hexdigest())
         self.assertEqual(index["listing"]["sha256"], hashlib.sha256(b"listing-bytes").hexdigest())
-        snapshot_index.verify_parts(index, str(parts))
+        verified = snapshot_index.verify_parts(index, str(parts))
+        self.assertEqual(index["base"]["pieces"], [hashlib.sha256(payloads[f"base-{n}/piece"]).hexdigest() for n in (1, 2)])
+        legacy = snapshot_index.build_index("engine-mac-g-x-27", "6-1", "d", "true", base_sha, "2", "0", str(parts))
+        self.assertEqual(snapshot_index.verify_parts(legacy, str(parts)), verified)
+        upgraded = snapshot_index.build_index("engine-mac-g-x-27", "7-1", "e", "true", base_sha, "2", "0", str(parts), verified)
+        self.assertEqual(upgraded["base"]["pieces"], verified["pieces"])
+        (parts / "base-1/piece").write_bytes(b"base-One")
+        for candidate in (legacy, upgraded):
+            with self.assertRaisesRegex(SystemExit, "base doesn't match"):
+                snapshot_index.verify_parts(candidate, str(parts))
+        (parts / "base-1/piece").write_bytes(payloads["base-1/piece"])
 
         for rel in ("base-2/piece", "overlay/part.tar.zst", "out/part.tar.zst", "listing/listing.zst"):
             (parts / rel).write_bytes(b"corrupt")
@@ -782,12 +884,17 @@ class MacTreeTest(Scratch):
         self.assertTrue((restored_no_out / "chromium_git/chromium/src/dir_link").is_symlink())
         self.assertFalse((restored_no_out / "chromium_git/chromium/src/out").exists())
 
+        proof = self.tmp / "no-out/verified-base.json"
+        (self.tmp / "with-out").mkdir()
+        shutil.copyfile(proof, self.tmp / "with-out/verified-base.json")
         for i in range(10):
             write(src / f"sub-{i}/f.cc", f"src-{i}")
             write(src / f"out/Release_GN_arm64/obj-{i}/f.o", f"obj-{i}")
         write(src / "out/Release_GN_arm64/siso_output", "ignored")
         self.mac_tree("pack", "--root", root, "--parts", self.tmp / "with-out", "--prefix", "engine-mac-g-x-27", "--run", "2-1",
                       "--commit", "d", "--complete")
+        carried = json.loads((self.tmp / "with-out/index.json").read_text())
+        self.assertEqual(carried["base"]["pieces"], json.loads(proof.read_text())["pieces"])
         shutil.copytree(self.tmp / "no-out/base-1", self.tmp / "with-out/base-1")
         restored_with_out = self.tmp / "restored-with-out"
         self.mac_tree("unpack", "--root", restored_with_out, "--parts", self.tmp / "with-out")
@@ -1133,6 +1240,29 @@ esac
         patched = {e["name"]: e["id"]["mod_time"] for e in imported["entries"]}
         self.assertEqual(patched[str(tool)], tool.stat().st_mtime_ns)
         self.assertEqual(patched[str(changed)], 3_000_000_000)
+
+    def test_mtime_record_skips_export_only_when_every_present_path_and_state_match(self):
+        files = [write(self.tmp / f"src/{n}.cc", str(n)) for n in range(33)]
+        entries = [self.entry(f, f.stat().st_mtime_ns) for f in files]
+        siso, out = self.fake_siso(entries)
+        record = self.tmp / "out/mtimes.gz"
+        record.parent.mkdir()
+        args = [CI / "mtime_rescue.py", "--out", out, "--siso", siso]
+        run(*args, "--save-mtimes", record)
+        index = write(self.tmp / "index.json", json.dumps({"out": {"mtimes_sha256": hashlib.sha256(record.read_bytes()).hexdigest()}}))
+        args.extend(["--index", index])
+        saved = siso.read_bytes()
+        siso.unlink()
+        self.assertIn("all present entries match", run(*args).stdout)
+        siso.write_bytes(saved)
+        siso.chmod(0o755)
+        os.utime(files[17], ns=(1, 1))
+        self.assertIn("1 restore", run(*args).stdout)
+        self.assertEqual(files[17].stat().st_mtime_ns, entries[17]["id"]["mod_time"])
+        (out / ".siso_fs_state").write_bytes(b"new")
+        self.assertIn("33 right", run(*args).stdout)
+        record.write_bytes(b"changed")
+        self.assertIn("SHA-256", run(*args, check=False).stderr)
 
     def test_dry_run_writes_nothing(self):
         src_file = write(self.tmp / "src/a.cc", "a")

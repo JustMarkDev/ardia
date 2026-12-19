@@ -26,6 +26,7 @@ import argparse
 import concurrent.futures
 import errno
 import http.client
+import io
 import json
 import os
 import pathlib
@@ -395,6 +396,7 @@ def blob_size(url, sleep=None, uniform=None):
 def fetch_range(url, fd, start, end, sleep=None, uniform=None):
     wait = SLEEP if sleep is None else sleep
     offset = start
+    data = bytearray() if fd is None else None
     for attempt in range(RANGE_ATTEMPTS):
         location, generation = url.get()
         try:
@@ -414,6 +416,10 @@ def fetch_range(url, fd, start, end, sleep=None, uniform=None):
                     remaining = end + 1 - offset
                     if len(block) > remaining:
                         raise IOError(f"overlong read for range {start}-{end}")
+                    if data is not None:
+                        data.extend(block)
+                        offset += len(block)
+                        continue
                     view = memoryview(block)
                     while view:
                         try:
@@ -426,7 +432,7 @@ def fetch_range(url, fd, start, end, sleep=None, uniform=None):
                         view = view[written:]
             if offset != end + 1:
                 raise IOError(f"short read: {offset - start} of {end + 1 - start} bytes")
-            return
+            return data
         except TRANSIENT_ERRORS as error:
             outcome = classify_signed_url_error(url, generation, error, attempt, RANGE_ATTEMPTS)
             if outcome is None:
@@ -493,17 +499,77 @@ def ranged_download(url, tmp, sleep=None, uniform=None):
             future.result()
 
 
+class RangeReader(io.RawIOBase):
+    block_size = 16 << 20
+
+    def __init__(self, url, size, pool):
+        self.url = url
+        self.size = size
+        self.pool = pool
+        self.offset = 0
+        self.blocks = {}
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def seek(self, offset, whence=os.SEEK_SET):
+        pos = (0, self.offset, self.size)[whence] + offset
+        if pos < 0:
+            raise OSError("negative seek")
+        self.offset = pos
+        return pos
+
+    def readinto(self, buffer):
+        if self.offset >= self.size:
+            return 0
+        start = self.offset - self.offset % self.block_size
+        limit = min(start + STREAMS_PER_FILE * self.block_size, self.size)
+        for block in list(self.blocks):
+            if not start <= block < limit:
+                self.blocks.pop(block).cancel()
+        for block in range(start, limit, self.block_size):
+            if block not in self.blocks:
+                end = min(block + self.block_size, self.size) - 1
+                self.blocks[block] = self.pool.submit(fetch_range, self.url, None, block, end)
+        data = memoryview(self.blocks[start].result())
+        chunk = data[self.offset - start:self.offset - start + len(buffer)]
+        buffer[:len(chunk)] = chunk
+        self.offset += len(chunk)
+        return len(chunk)
+
+
+def extract(source, artifact, dest):
+    with zipfile.ZipFile(source) as archive:
+        for member in archive.infolist():
+            target = (dest / member.filename).resolve()
+            if dest.resolve() not in target.parents and target != dest.resolve():
+                sys.exit(f"artifact_store: {artifact['name']} has an entry outside its folder: {member.filename}")
+        for member in archive.infolist():
+            if member.is_dir():
+                archive.extract(member, dest)
+                continue
+            target = dest / member.filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(member) as src, target.open("wb") as output:
+                shutil.copyfileobj(src, output, 4 << 20)
+
+
 def download(artifact, dest):
     dest = pathlib.Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=dest.parent, suffix=".zip") as tmp:
-        ranged_download(SignedUrl(artifact), tmp)
-        with zipfile.ZipFile(tmp.name) as archive:
-            for member in archive.infolist():
-                target = (dest / member.filename).resolve()
-                if dest.resolve() not in target.parents and target != dest.resolve():
-                    sys.exit(f"artifact_store: {artifact['name']} has an entry outside its folder: {member.filename}")
-            archive.extractall(dest)
+    url = SignedUrl(artifact)
+    size = blob_size(url)
+    if size is None:
+        with tempfile.TemporaryFile(dir=dest.parent) as tmp:
+            download_unranged(url, tmp)
+            extract(tmp, artifact, dest)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=STREAMS_PER_FILE) as pool:
+            with io.BufferedReader(RangeReader(url, size, pool)) as source:
+                extract(source, artifact, dest)
     run_id = (artifact.get("workflow_run") or {}).get("id", "unknown")
     size_gib = artifact.get("size_in_bytes", 0) / 2**30
     print(f"artifact_store: {artifact['name']} ({size_gib:.2f} GiB) from run {run_id}", file=sys.stderr)

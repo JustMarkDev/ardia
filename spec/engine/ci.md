@@ -35,14 +35,18 @@ siso decides what to rebuild from file mtimes. Everything here exists to change 
   - `out/`;
   - a listing of every entry.
 
-  Restore downloads the parts and checks every SHA-256 before extracting. It rebuilds the tree into an empty root,
-  removes what was deleted since the base, and fails unless the result is exactly the saved listing.
+  Restore streams ranged ZIP downloads into the parts and checks every SHA-256 before unpacking the tars. New
+  indexes sign the ordered list of base piece hashes so workers can verify the pieces independently. Older indexes
+  still require SHA-256 over the concatenated base. Main records the piece hashes during that check and signs them
+  for its next pack. Restore rebuilds the tree into an empty root, removes what was deleted since the base, and
+  fails unless the result is exactly the saved listing.
   - The index naming the parts carries an HMAC keyed by the main-only secret. Main and the seed refuse an index they
     didn't sign, whether or not the cache backend scopes entries by branch.
   - Each part's key is looked up before its index is saved.
-  - Seed checkpoints use their own `-seed-index-` prefix, so main never builds on an unfinished seed. `mtime_rescue.py` then
-  reconciles siso's recorded state with the image's Xcode: where the content matches the recorded digest, it puts the
-  recorded mtime back, or patches the record for a file it can't write.
+  - Seed checkpoints use their own `-seed-index-` prefix, so main never builds on an unfinished seed.
+  - The signed index covers a compact record of siso file and symlink mtimes. `mtime_rescue.py` skips export only
+    when the output path and state digest match and every present entry has its recorded mtime. Otherwise it
+    exports the state, checks changed entries by content and restores mtimes or patches records for read-only files.
 - **The series.**
   - `sync_tree.py` (macOS and Linux) materializes the whole series from the series base in a scratch dir. It writes into
     the tree only paths whose type, mode, link target or bytes differ, then runs `series.py check`.
@@ -109,7 +113,9 @@ another branch's overlay, and after main moves the branch starts again from main
   (`tripwire.py`) keeps an HMAC over every byte of the tree, keyed by a secret only `engine-publish` holds, and binds
   it to the platform and generation.
   - A main build verifies it first. It refuses a disk anything else committed, a disk with files but no seal, and a
-    seal for another platform or generation.
+    seal for another platform or generation. Workers scan and hash disjoint subtrees in parallel. Format 1 JSON
+    seals remain readable. The next seal writes format 2 with tab-separated rows in deterministic traversal order.
+    Paths and link targets escape percent, tab and newline as `%25`, `%09` and `%0a`. The HMAC binds the format.
   - It seals again only after a build that ran to completion, whether it built or failed.
   - An interrupted main build leaves the old seal, so the next run refuses until the tree is reseeded.
 

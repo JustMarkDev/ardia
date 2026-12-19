@@ -24,48 +24,40 @@ import hashlib
 import hmac
 import json
 import os
+import pathlib
 import re
 import stat
 import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import tree_scan
 
 KEY = re.compile(r"[A-Za-z0-9._-]{1,400}")
 SLOTS = 6
 SKIP = {"lost+found"}
 
 
-def listing(root, excludes):
+def list_shard(job, excludes, collect_dirs):
+    rows = []
+    dirs = [] if collect_dirs else None
+    for rel, path, st in tree_scan.entries(job, excludes, dirs):
+        target = os.readlink(path) if stat.S_ISLNK(st.st_mode) else ""
+        rows.append((rel, oct(stat.S_IFMT(st.st_mode)), oct(st.st_mode & 0o7777), str(st.st_size), str(st.st_mtime_ns), target))
+    return rows, dirs
+
+
+def listing(root, excludes, directories=None):
     if not os.path.isdir(root):
         return []
-    rules = [(e, e.rstrip("/"), e.rstrip("/") + "/", e.endswith("_")) for e in excludes]
+    jobs = list(tree_scan.shards(tree_scan.root_task(root), SKIP, excludes))
     rows = []
-    stack = [(str(root), "")]
-    while stack:
-        dirpath, rel_prefix = stack.pop()
-        files = []
-        subdirs = []
-        with os.scandir(dirpath) as entries:
-            for entry in entries:
-                name = entry.name
-                if not rel_prefix and name in SKIP and entry.is_dir():
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    subdirs.append(entry)
-                else:
-                    files.append(entry)
-        files.sort(key=lambda e: e.name)
-        for entry in files:
-            rel = rel_prefix + entry.name
-            if rules and any(rel == e or rel.startswith(ep) or (is_p and rel.startswith(e)) for e, _, ep, is_p in rules):
-                continue
-            st = entry.stat(follow_symlinks=False)
-            target = os.readlink(entry.path) if stat.S_ISLNK(st.st_mode) else ""
-            rows.append((rel, oct(stat.S_IFMT(st.st_mode)), oct(st.st_mode & 0o7777), str(st.st_size), str(st.st_mtime_ns), target))
-        subdirs.sort(key=lambda e: e.name, reverse=True)
-        for entry in subdirs:
-            rel = rel_prefix + entry.name
-            if rules and any((ec and (rel == ec or rel.startswith(ep))) or (is_p and rel.startswith(e)) for e, ec, ep, is_p in rules):
-                continue
-            stack.append((entry.path, rel + "/"))
+    with concurrent.futures.ProcessPoolExecutor(max_workers=tree_scan.workers(jobs)) as pool:
+        futures = [pool.submit(list_shard, job, excludes, directories is not None) for job in jobs]
+        for future in futures:
+            chunk, dirs = future.result()
+            rows.extend(chunk)
+            if directories is not None:
+                directories.extend(dirs)
     return rows
 
 
@@ -83,54 +75,84 @@ def emit(rows):
         sys.stdout.write("\t".join(row) + "\n")
 
 
-def sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 22), b""):
-            h.update(chunk)
-    return h
+def split_base(source, parts, piece_size=3 << 30):
+    combined = hashlib.sha256()
+    pieces = []
+    while chunk := source.read(min(piece_size, 4 << 20)):
+        if len(pieces) == SLOTS:
+            sys.exit("snapshot: base exceeds available slots")
+        folder = pathlib.Path(parts) / f"base-{len(pieces) + 1}"
+        folder.mkdir()
+        piece = hashlib.sha256()
+        with (folder / "piece").open("wb") as target:
+            while chunk:
+                target.write(chunk)
+                combined.update(chunk)
+                piece.update(chunk)
+                chunk = source.read(min(piece_size - target.tell(), 4 << 20))
+        pieces.append(piece.hexdigest())
+    if not pieces:
+        sys.exit("snapshot: empty base")
+    return {"sha256": combined.hexdigest(), "pieces": pieces}
 
 
-def sha256_files(paths):
+def legacy_base(paths):
     h = hashlib.sha256()
+    pieces = []
     for path in paths:
+        piece = hashlib.sha256()
         with open(path, "rb") as f:
             for chunk in iter(lambda: f.read(1 << 22), b""):
                 h.update(chunk)
-    return h
+                piece.update(chunk)
+        pieces.append(piece.hexdigest())
+    return h.hexdigest(), pieces
 
 
 def reconcile(root, listing_path):
     root = str(root)
     want = read(listing_path)
-    have = {row[0]: tuple(row[1:]) for row in listing(root, [])}
-    for rel in sorted(set(have) - set(want), reverse=True):
-        os.unlink(os.path.join(root, rel))
-        have.pop(rel)
-    for dirpath, _, _ in os.walk(root, topdown=False):
-        if dirpath != root:
-            with os.scandir(dirpath) as entries:
-                is_empty = next(entries, None) is None
-            if is_empty:
-                os.rmdir(dirpath)
-    missing = sorted(set(want) - set(have))
-    differ = sorted(r for r in set(want) & set(have) if want[r] != have[r])
+    directories = []
+    nonempty = set()
+    differ = []
+    for rel, *fields in listing(root, [], directories):
+        expected = want.pop(rel, None)
+        if expected is None:
+            os.unlink(os.path.join(root, rel))
+            continue
+        nonempty.add(rel.rpartition("/")[0])
+        if expected != tuple(fields):
+            differ.append(rel)
+    for rel in reversed(directories[1:]):
+        if rel in nonempty:
+            nonempty.add(rel.rpartition("/")[0])
+        else:
+            os.rmdir(os.path.join(root, rel))
+    missing = sorted(want)
+    differ.sort()
     if missing or differ:
         sys.exit(f"snapshot: restored tree differs from the saved one: {len(missing)} missing, {len(differ)} differ "
                  f"(first: {(missing + differ)[:5]})")
 
 
-def build_index(prefix, run, commit, complete, base_sha, base_count, base_new, parts):
+def build_index(prefix, run, commit, complete, base_sha, base_count, base_new, parts, verified=None):
     if not re.fullmatch(r"engine-(mac|mac-x64|win-arm64)-[A-Za-z0-9._-]+", prefix) or not re.fullmatch(r"[0-9]+(-[0-9]+)+", run):
         sys.exit("snapshot: bad --prefix or --run")
     index = {"format": 1, "prefix": prefix, "run": run, "commit": commit, "complete": complete == "true",
              "base": {"sha256": base_sha, "count": int(base_count),
                       "keys": [f"{prefix}-base-{base_sha[:16]}-{i}" for i in range(1, int(base_count) + 1)]}}
     other_paths = {part: part_files(index, parts, part)[0] for part in ("overlay", "out", "listing")}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        part_futures = {part: pool.submit(sha256, path) for part, path in other_paths.items()}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=SLOTS + 3) as pool:
+        part_futures = {part: pool.submit(tree_scan.digest, path) for part, path in other_paths.items()}
+        if base_new == "1" and not verified:
+            index["base"]["pieces"] = list(pool.map(tree_scan.digest, part_files(index, parts, "base")))
+        elif verified and verified["sha256"] == base_sha and len(verified["pieces"]) == int(base_count):
+            index["base"]["pieces"] = verified["pieces"]
         for part in ("overlay", "out", "listing"):
-            index[part] = {"sha256": part_futures[part].result().hexdigest(), "key": f"{prefix}-{part}-{run}"}
+            index[part] = {"sha256": part_futures[part].result(), "key": f"{prefix}-{part}-{run}"}
+    mtimes = pathlib.Path(parts) / "out/mtimes.gz"
+    if mtimes.exists():
+        index["out"]["mtimes_sha256"] = tree_scan.digest(mtimes)
     index["base_new"] = base_new == "1"
     return index
 
@@ -138,14 +160,24 @@ def build_index(prefix, run, commit, complete, base_sha, base_count, base_new, p
 def verify_parts(index, parts):
     base_paths = part_files(index, parts, "base")
     other_paths = {part: part_files(index, parts, part)[0] for part in ("overlay", "out", "listing")}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        base_future = pool.submit(sha256_files, base_paths)
-        part_futures = {part: pool.submit(sha256, path) for part, path in other_paths.items()}
-        if base_future.result().hexdigest() != index["base"]["sha256"]:
+    base = index["base"]
+    with concurrent.futures.ProcessPoolExecutor(max_workers=len(base_paths) + 3) as pool:
+        part_futures = {part: pool.submit(tree_scan.digest, path) for part, path in other_paths.items()}
+        if "pieces" in base:
+            pieces = list(pool.map(tree_scan.digest, base_paths))
+            valid = pieces == base["pieces"]
+        else:
+            combined, pieces = legacy_base(base_paths)
+            valid = combined == base["sha256"]
+        if not valid:
             sys.exit("snapshot: the base doesn't match its SHA-256")
         for part in ("overlay", "out", "listing"):
-            if part_futures[part].result().hexdigest() != index[part]["sha256"]:
+            if part_futures[part].result() != index[part]["sha256"]:
                 sys.exit(f"snapshot: {part} doesn't match its SHA-256")
+    expected = index["out"].get("mtimes_sha256")
+    if expected and tree_scan.digest(pathlib.Path(parts) / "out/mtimes.gz") != expected:
+        sys.exit("snapshot: recorded mtimes don't match their SHA-256")
+    return {"sha256": base["sha256"], "pieces": pieces}
 
 
 def part_files(index, parts, part):
@@ -200,7 +232,7 @@ def validate_keys(index, prefix=None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["list", "overlay", "reconcile", "index", "keys", "verify", "files", "sign", "check-signature"])
+    p.add_argument("command", choices=["list", "split", "overlay", "reconcile", "index", "keys", "verify", "files", "sign", "check-signature"])
     p.add_argument("index_file", nargs="?")
     p.add_argument("--root")
     p.add_argument("--exclude", action="append", default=[])
@@ -215,6 +247,7 @@ def main():
     p.add_argument("--base-count")
     p.add_argument("--base-new")
     p.add_argument("--parts")
+    p.add_argument("--verified-base")
     p.add_argument("--index")
     p.add_argument("--part", choices=["base", "overlay", "out", "listing"])
     a = p.parse_args()
@@ -231,15 +264,31 @@ def main():
     elif a.command == "reconcile":
         reconcile(a.root, a.listing)
     elif a.command == "index":
-        index = build_index(a.prefix, a.run, a.commit, a.complete, a.base_sha, a.base_count, a.base_new, a.parts)
+        verified = json.loads(a.verified_base) if a.verified_base else None
+        if verified:
+            check_signature(verified, a.prefix)
+        index = build_index(a.prefix, a.run, a.commit, a.complete, a.base_sha, a.base_count, a.base_new, a.parts, verified)
         print(json.dumps(index, sort_keys=True))
     elif a.command == "keys":
         keys, complete = validate_keys(json.load(open(a.index_file)))
         for name, key in sorted(keys.items()):
             print(f"{name}={key}")
         print(f"complete={'true' if complete else 'false'}")
-    elif a.command == "verify":
-        verify_parts(json.load(open(a.index)), a.parts)
+    elif a.command in ("verify", "split"):
+        if a.command == "split":
+            verified = split_base(sys.stdin.buffer, a.parts)
+            metadata = pathlib.Path(a.root) / ".ardia-ci-base.tsv"
+            metadata.write_text(f"{verified['sha256']}\t{len(verified['pieces'])}\n")
+            verified["prefix"] = a.prefix
+        else:
+            index = json.loads(pathlib.Path(a.index).read_text())
+            if os.environ.get("TRIPWIRE_KEY"):
+                check_signature(index)
+            verified = verify_parts(index, a.parts)
+            verified["prefix"] = index["prefix"]
+        if os.environ.get("TRIPWIRE_KEY"):
+            verified["mac"] = signature(verified)
+            print(json.dumps(verified))
     elif a.command == "sign":
         index = json.load(open(a.index))
         index["mac"] = signature(index)
