@@ -1,6 +1,6 @@
 # Engine CI, Seeds, and Publishing Guide
 
-ArdiaCore (`engine/`) builds, seeds, packages, and publishes all six desktop engine targets (`mac-arm64`, `mac-x64`, `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`) on Blacksmith Engine CI (`.github/workflows/engine-ci.yml` and `.github/workflows/engine-seed.yml`; full architecture in `spec/engine/ci.md`). Local `~/chromium-build` checkouts are not required — local GPUI builds and releases fetch prebuilt engines automatically from `packages/ardiacore/prebuilt-engines*.tsv` and `scripts/windows/engine/prebuilt.json`.
+ArdiaCore (`engine/`) builds, seeds, packages, and publishes all six desktop engine targets (`mac-arm64`, `mac-x64`, `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`) on Blacksmith Engine CI (`.github/workflows/engine-ci.yml` and `.github/workflows/engine-seed.yml`; full architecture in `spec/engine/ci.md`). Local GPUI builds and releases fetch the published engines from `packages/ardiacore/prebuilt-engines*.tsv` and `scripts/windows/engine/prebuilt.json`, so no local Chromium checkout is needed.
 
 ## Engine Changes and CI Workflow
 
@@ -26,15 +26,15 @@ When a bug or feature belongs in the engine, make the change in-branch under `en
 - **Linux arm64 and macOS x64**: main-only cross builds (`linux-arm64` on the Linux runner, `mac-x64` on the arm64 Mac runner); pull requests never build them. Each CPU has its own table (`prebuilt-engines-linux-arm64.tsv`, `prebuilt-engines-mac-x64.tsv`) and asset names in the shared `engine-<key12>` release, so they never touch the arm64 Mac or x64 Linux rows. Adding a platform: seed it with **Engine seed** right after the PR lands, or main's leg for it fails until then.
 - **Cross-OS tarballs**: set `COPYFILE_DISABLE=1` when tarring on macOS for Linux/Windows so AppleDouble `._*` files aren't copied into the Chromium tree.
 
-## Optional Local Engine Overrides and Troubleshooting
+## Engine Trees and Overrides
 
-Local Chromium checkouts are optional and not required for normal development or releases.
+Engine CI's builders are the only Chromium trees. Local GPUI builds and releases never need one.
 
-- **Environment overrides**: if you build ArdiaCore locally, point build/publish scripts at that checkout with `AC_CHROMIUM_BUILD=<path>`, or pass a built framework directly with `ARDIACORE_FRAMEWORK=<path/to/Chromium Framework.framework>` (alongside `ARDIACORE_FRAMEWORK_ENGINE=<macos engine key>` for `scripts/release.sh`).
-- **Local Mac builds (if maintaining a local tree)**:
-  - Build through `scripts/agent/engine-build` rather than raw `gn`/`autoninja`/`siso` (`gn` sizes lld's `--read-workers` from `cpu_count()`, which changes every link command and forces a full rebuild; `engine-build` caps Python workers to 2 / `--read-workers=1`, checks `engine/patches/build/env.sh` against `chrome/VERSION`, and takes the chromium lock).
-  - Never kill `siso ninja` mid-build: interrupting it corrupts `.siso_fs_state` and forces a ~70–85k-step rebuild.
-  - Never put new code straight into a Chromium checkout — keep changes in `engine/` or `scripts/windows/engine/` and verify `engine/patches/series.py check`.
+- **Tree location**: Engine CI points every step script, `series.py`, both `apply.sh`, and `scripts/agent/engine-build` at its sticky-disk tree with `AC_CHROMIUM_BUILD`, `CHROMIUM_SRC`, and `AC_LOCK_ROOT` (`scripts/engine/ci/tree.sh`). The `~/chromium-build` default those scripts fall back to is not a checkout anyone keeps.
+- **Framework overrides**: to bundle a framework built elsewhere (a PR engine from `scripts/engine/fetch-ci-engine.sh`, say), pass `ARDIACORE_FRAMEWORK=<path/to/Chromium Framework.framework>` or `scripts/build-gpui-macos.sh --framework <path>`, and add `ARDIACORE_FRAMEWORK_ENGINE=<macos engine key>` for `scripts/release.sh`.
+- **Build commands**: the Mac leg builds through `scripts/agent/engine-build`, and the Linux and Windows legs run `05-build.sh` under `scripts/agent/locked chromium`. Never run raw `gn`/`autoninja`/`siso` in a tree: `gn` sizes lld's `--read-workers` from `cpu_count()`, which changes every link command and forces a full rebuild. `engine-build` caps Python workers to 2 / `--read-workers=1`, checks `engine/patches/build/env.sh` against `chrome/VERSION`, and takes the chromium lock.
+- **Never kill `siso ninja` mid-build**: it corrupts `.siso_fs_state` and forces a ~70–85k-step rebuild.
+- **Keep code in the repo**: changes live in `engine/` or `scripts/windows/engine/`, never straight in a tree. `engine/patches/series.py check` and `scripts/engine/series-zero-fuzz.py --platform all` verify them.
 - **Re-running `03-helium.py` while keeping `out/`**:
   1. Copy `out/.../.siso_fs_state` aside first (`siso` rotates it to `.siso_fs_state.0` on startup) and run `siso fs export`.
   2. Rename `src/out` beside `src` (same volume preserves mtimes) so `03-helium.py` doesn't reject symlinks in `out/`. Reverse any patch under `third_party/llvm-build/` that `git reset` won't touch.

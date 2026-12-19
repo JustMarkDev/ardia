@@ -160,31 +160,20 @@ system integrations, persistence and performance measurements.
 
 ### Full app
 
-You need an Apple Silicon Mac on macOS 14 or later, Xcode, CocoaPods, Node and pnpm 12.
+You need a Mac on macOS 14 or later, Xcode 26+ and the Rust toolchain pinned in `rust-toolchain.toml` (rustup
+installs it on the first build). Node 24 and pnpm 12 run the scripts.
 
 ```sh
-pnpm install
-pnpm pods
-pnpm dev      # Metro, leave it running
-pnpm macos    # builds the Debug app and opens it
+scripts/build-gpui-macos.sh --out build
+open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=/tmp/ardia-dev build/Ardia.app
 ```
 
-You don't need to build Chromium. When there's no Chromium tree at `~/chromium-build`, the app's build downloads the
-prebuilt engine that matches your checkout's `engine/` folder
-(`packages/ardiacore/scripts/fetch-engine.sh`). That only works while `engine/` is unchanged from a commit on `main`.
-If you change the engine you need your own Chromium build: `spec/engine/build.md` has the whole thing, and a first
-build takes about five hours.
+You don't need to build Chromium. The app's build downloads the prebuilt engine that matches your checkout's macOS
+engine key (`engine/engine-key.sh --platform macos`) from `packages/ardiacore/prebuilt-engines*.tsv`. To change the
+engine, change `engine/` in your branch and let Engine CI build it (`.agents/guides/engine.md`).
 
-`pnpm macos` runs the app on its own data folder, `~/Library/Application Support/Ardia Dev`, so it never touches the
-Ardia you browse with. Keep it that way. A Debug build refuses to start without `ARDIA_DATA_DIR`, and every test
-instance should get a throwaway one. To run a build without it popping up over your work:
-
-```sh
-open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=/tmp/ardia-test \
-  --env ARDIA_REMOTE_DEBUGGING_PORT=9333 apps/browser/build/Build/Products/Debug/Ardia.app
-```
-
-A JS-only change doesn't need a rebuild. Metro reloads it, though relaunch the instance before you judge the result.
+Every test instance gets a throwaway `ARDIA_DATA_DIR`, so it never touches the Ardia you browse with, and
+`ARDIA_BACKGROUND=1` keeps it from popping up over your work.
 
 Where things live:
 

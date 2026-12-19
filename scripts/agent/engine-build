@@ -22,9 +22,9 @@
 #   4. engine/chromium/apply.sh --check and engine/ardiacore/apply.sh --check (the tree matches the repo);
 #   5. gn gen out/Release_GN_arm64 under the build's own environment (below), every time: gn sizes lld's
 #      --read-workers by cpu_count(), so a gn run without the worker cap writes different link flags, every tool
-#      relinks and everything the tools generate rebuilds (69,881 steps on mbp2, 2026-11-28, for an 89-step change);
+#      relinks and everything the tools generate rebuilds (69,881 steps for an 89-step change, 2026-11-28);
 #      never run gn, autoninja or siso in the tree yourself;
-#   6. autoninja -C out/Release_GN_arm64 <target…> in ~/chromium-build/chromium_git/chromium/src, with
+#   6. autoninja -C out/Release_GN_arm64 <target…> in $CHROMIUM_SRC, with
 #      engine/patches/build/env.sh's environment (depot_tools on PATH, DEPOT_TOOLS_UPDATE=0), at most one local job
 #      per 2.5 GB of RAM (and per CPU) and twice that many steps in flight, through -local_jobs and SISO_LIMITS:
 #      siso's defaults let ~150 mojom generators (~225 MB each) run at once, which panicked a 32 GB Mac twice.

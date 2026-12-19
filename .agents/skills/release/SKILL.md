@@ -140,7 +140,7 @@ everything since the previous stable, nightlies included.
 
 - **Use published CI prebuilt engines.** `release.sh` and the Release workflow fetch prebuilt engines automatically
   from `packages/ardiacore/prebuilt-engines*.tsv` and `scripts/windows/engine/prebuilt.json` (no local
-  `~/chromium-build` checkout is required). When `engine/` changed, wait for Engine CI (`.github/workflows/engine-ci.yml`)
+  Chromium checkout is needed). When `engine/` changed, wait for Engine CI (`.github/workflows/engine-ci.yml`)
   on `main` to publish the new engines and merge its `engine-tables/*` PR before cutting the release.
 - **Never launch or touch `/Applications/Ardia.app`** (`Netnyahoo.app` until the owner updates past the rename) —
   the user is using it. Test only the exported

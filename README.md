@@ -139,11 +139,11 @@ matching your checkout's macOS engine key (`engine/engine-key.sh --platform maco
 only) and checks it against `packages/ardiacore/prebuilt-engines.tsv`. Passkeys and saved cards need our team ID and
 won't work in a build signed by anyone else.
 
-To change the engine itself (anything under `engine/`), build it from source: Chrome's framework from our patched
-Chromium tree in `~/chromium-build` (Chromium 158.0.8127.88 with the patch series in `engine/patches`;
-`spec/engine/build.md` › "Rebuilding", then `engine/chromium/apply.sh`,
-`engine/ardiacore/apply.sh` and `autoninja -C out/Release_GN_arm64 chrome_framework`; the first build takes about 2
-hours), and build the app with `--local-engine`.
+To change the engine itself (anything under `engine/`), change it in-branch, check the patch series with
+`scripts/engine/series-zero-fuzz.py --platform all`, and let Engine CI build it (`.agents/guides/engine.md`). Pull
+requests build `mac-arm64`, `linux-x64` and `win-x64`; `scripts/engine/fetch-ci-engine.sh --pr <n> --install` adopts
+the pull request's Mac engine for your next app build. The Chromium and Helium versions are pinned in
+`engine/patches/build/env.sh`.
 
 Build and launch the app on its own data:
 

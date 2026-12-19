@@ -89,5 +89,5 @@ ARDIA_SETUP=Ardia-<v>-windows-arm64-setup.exe scripts/test-lab/win11-vm.sh prepa
 ## Safety
 
 - Never launch or modify an app under `/Applications`; both the shell scripts and `macos-check.mjs` refuse it.
-- Never touch live profiles, the keychain, or a Mac's own engine build trees; runs write only under `~/test-lab`, `~/.ardia-lab`, and the VMs.
+- Never touch live profiles or the keychain; runs write only under `~/test-lab`, `~/.ardia-lab`, and the VMs.
 - Kill only the pids a run started (`swtpm` and `qemu` record pid files); never kill by name.

@@ -236,19 +236,19 @@ Removed, all in git history:
 
 ## Using it
 
-The GPUI app's build (`scripts/build-gpui-macos.sh --local-engine`) bundles `out/Release_GN_arm64/Chromium
-Framework.framework` from the tree. Without that flag it downloads the prebuilt engine matching its macOS engine key instead (`engine/engine-key.sh --platform
+The GPUI app's build (`scripts/build-gpui-macos.sh`) downloads the prebuilt engine matching its macOS engine key
+(`--framework <path>` or `--local-engine` bundles another framework instead; `engine/engine-key.sh --platform
 macos`: one hash of every file the framework is built from, which is `engine/` but for the lines of
 `engine/patches/series` only for other platforms (`linux`, `win`, `linux,win`; read with `series.py`'s parser), their
 patches and layers, and the translation units a `BUILD.gn` lists only under conditions the Mac never takes (`is_linux`,
 `is_win`, `is_linux || is_win`, `!is_mac`), plus `apps/browser/assets/offline-game` with its pipeline; a Linux-only change
 keeps the key, and Linux has its own, as Windows does (`--platform win`, the inputs `scripts/windows/engine/key-inputs.json`
 declares; `spec/engine/build-windows.md`), which adds nothing to the other two; `packages/ardiacore/scripts/fetch-engine.sh`,
-published with each release whose engine changed; `.agents/guides/releasing-reference.md`). After an engine change, rebuild incrementally
-with `scripts/agent/engine-build` and the next app build picks it up (it brings the tree to the checkout's series with
-`sync_tree.py` first, so a patch change needs no separate step 4). Don't call `autoninja` directly for that: the
-script caps siso's parallel jobs by RAM, and siso's defaults ran ~150 mojom generators at once and ran this 32 GB Mac out
-of memory (two kernel watchdog panics, 2026-11-11). Don't run `gn` in the tree either: `engine-build` runs it under the same Python worker cap, and gn sizes lld's `--read-workers` from the CPU count it sees, so a gn run outside the script changes every link command, relinks every build tool and rebuilds what they generate (69,881 steps on mbp2 for an 89-step change, 2026-11-28). `engine-build --dry-run` prints the planned step count; siso's dry run leaves out steps whose command line changed.
+published with each release whose engine changed; `.agents/guides/releasing-reference.md`). After an engine change,
+Engine CI's Mac leg rebuilds incrementally with `scripts/agent/engine-build` (it brings the tree to the checkout's series
+with `sync_tree.py` first, so a patch change needs no separate step 4). Never call `autoninja` directly in a tree: the
+script caps siso's parallel jobs by RAM, and siso's defaults ran ~150 mojom generators at once and ran a 32 GB Mac out
+of memory (two kernel watchdog panics, 2026-11-11). Don't run `gn` in the tree either: `engine-build` runs it under the same Python worker cap, and gn sizes lld's `--read-workers` from the CPU count it sees, so a gn run outside the script changes every link command, relinks every build tool and rebuilds what they generate (69,881 steps for an 89-step change, 2026-11-28). `engine-build --dry-run` prints the planned step count; siso's dry run leaves out steps whose command line changed.
 
 ## Our hooks in Chrome's code
 
@@ -536,12 +536,10 @@ so writing them moves no key.
   patch, materialize the line above it, edit a copy, and diff.
 - `files`: what each line touches.
 
-Run `check` after any patch change, before committing it. For a nightly run on this machine (a local launchd job;
-nothing remote is set up), point a LaunchAgent at it, for example `~/Library/LaunchAgents/com.ardia.series-check.plist`
-with `ProgramArguments` `/usr/bin/python3`, `<repo>/engine/patches/series.py`, `check`, a
-`StartCalendarInterval` of 03:00 and `StandardOutPath` `~/chromium-build/logs/series-check.log`. A CI machine
-needs only the repo plus a copy of the base and the tree's touched files: `CHROMIUM_SRC` and `AC_SERIES_BASE` say
-where they are.
+Run `check` after any patch change, before committing it. Without a tree, `scripts/engine/series-zero-fuzz.py
+--platform all` checks the series against the published bases, as the Engine series workflow
+(`.github/workflows/engine-series.yml`) does on CI. `series.py check` needs only the repo plus a copy of the base and the
+tree's touched files: `CHROMIUM_SRC` and `AC_SERIES_BASE` say where they are.
 
 ### The series base archive
 
@@ -697,22 +695,14 @@ pathbuilder, which doesn't read CRLSets.
 
 ## Rebuilding
 
-Engine CI builds engine changes incrementally on Blacksmith and publishes main's engines ([engine-ci.md](ci.md)); the builders below seed and back it.
+Engine CI builds engine changes incrementally on Blacksmith, seeds its trees with **Engine seed**, and publishes
+main's engines for all six desktop targets ([engine-ci.md](ci.md)). Its sticky-disk trees are the only Chromium trees;
+no Mac keeps one. Each tree lives outside the repo, and Engine CI points every step script, `series.py`, both
+`apply.sh` and `scripts/agent/engine-build` at it with `AC_CHROMIUM_BUILD`, `CHROMIUM_SRC` and `AC_LOCK_ROOT`
+(`scripts/engine/ci/tree.sh`); without them they fall back to `~/chromium-build`. `03-helium.py` puts its `--work`,
+`--domsub-cache` and `--report` in a temp dir for any other tree unless they are passed.
 
-Everything lives outside the repo in a tree like `~/chromium-build`, which carries `.metadata_never_index`.
-`mbp2:~/chromium-build-158-88` (Chromium 158.0.8127.88) was retired with `mbp2` (2026-12-01); fresh Mac Chromium builds
-run on **`mbp1`** (and sync to `mini`), and check `engine/patches/build/env.sh`'s `CHROMIUM_VERSION` against a local
-tree's `chrome/VERSION` first (older `~/chromium-build` trees on the Macs may still be 158.0.8127.36). When building in
-a named tree, pass it on each command (`AC_CHROMIUM_BUILD`, `CHROMIUM_SRC`, `AC_SERIES_BASE`, and
-`AC_LOCK_ROOT=<root>/lock`, the one lock root every agent uses for that tree; the exact command is in
-`.agents/guides/architecture.md` › The engine). Linux x64 and Windows x64 engines are built on CI ([engine-ci.md](ci.md)),
-and Windows arm64 on `mini` until main publishes it from CI (#5616).
-Fresh Mac Chromium builds (clean rebuilds and Chromium version bumps) run on **`mbp1`** (MacBook M5 Pro, 18 cores,
-48 GB RAM, on AC power) and are synced over to **`mini`** (holding the destination's chromium lock while
-syncing). Incremental builds run on whichever Mac (`mbp1`, `mini`) has free CPU, RAM and disk, prioritizing
-plugged-in machines (`pmset -g batt`; if `mbp1` is on battery, build on **`mini`**).
-The step scripts are copied in `engine/patches/build/`, and each defaults to `~/chromium-build` unless
-`AC_CHROMIUM_BUILD` names another tree. Each refuses to run
+The step scripts are in `engine/patches/build/`. Each refuses to run
 without `--apply` and the chromium lock (`scripts/agent/locked chromium`); `--help` prints its usage. Run them in the
 order 1, 3, 4, 2, 5 on a fresh checkout (`gn gen` once the tree is patched). Run step 3 as one full
 `scripts/engine/run-step3.py --apply` run (same arguments as `03-helium.py`), then `scripts/engine/run-capture.py`
@@ -721,19 +711,9 @@ step 3 read, the second records the base it captured. A series base can be publi
 that way ([The series base archive](#the-series-base-archive)).
 Helium's checkouts are
 `<root>/helium` and `<root>/helium-macos` (`HELIUM_DIR`, `HELIUM_MACOS_DIR`), where `<root>` is the tree you build
-(`AC_CHROMIUM_BUILD`, else `~/chromium-build`), at the commits
-`helium-pins.ini` names.
+(`AC_CHROMIUM_BUILD`), at the commits `helium-pins.ini` names.
 
-A second tree can live beside the live one (the move to Chromium 158 was built in `~/chromium-build-158` while main
-kept building 157 from `~/chromium-build`): set `AC_CHROMIUM_BUILD` to its root, `CHROMIUM_SRC` to its
-`chromium_git/chromium/src` and `AC_LOCK_ROOT` to a directory of its own (`<root>/lock`, the same for every agent, so
-they share that tree's lock), so its chromium lock is separate from the live tree's. Every step script, `series.py`, both `apply.sh` and `engine-build` follow those three. `03-helium.py`
-then needs `--work`, `--domsub-cache` and `--report` pointed inside that root (its defaults for a tree that isn't the
-live one are in a temp dir). Seed it with copy-on-write clones of `depot_tools` and `src/.git` from the live tree
-(`cp -c -R`; reading the live tree needs no lock) and fresh clones of Helium's repos, then run step 1: it fetches the
-tag at depth 1 and clones every dep fresh (32 GB, 12 min on 2026-11-18).
-
-The live tree in `~/chromium-build` has been Helium's since 2026-10-23 (0.2.40-nightly.5's framework), on Chromium 156 since 2026-10-25, on 156.0.8078.79 (Helium 0.20.3) since 2026-10-31, on 157.0.8103.38 (Helium 0.21.1) since 2026-11-09, and on 157.0.8103.50 (Helium 0.21.2) since 2026-11-12.
+The timings below were measured on an M5 Pro before the builds moved to CI; they still size each step.
 
 | Step | Script | Time (M5 Pro, shared machine) |
 |---|---|---|

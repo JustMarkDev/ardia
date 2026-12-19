@@ -1,23 +1,20 @@
 # Building the engine for Windows
 
 The Windows engine is the same tree as the Mac's (`spec/engine/build.md`): **Chromium 159.0.8154.112**, **Helium**
-0.23.4 (helium-chromium) with **helium-windows** 0.23.4.1 in place of helium-macos, then our patch series. **x64**
-engines are cross-built on a **Linux host**, in **`msi`'s WSL 2 Ubuntu** ([On a Linux host](#on-a-linux-host)):
-Linux is Chromium's supported host for Windows cross builds (`docs/win_cross.md` in the tree). **ARM64** engines
-cannot safely be built on x86_64 hosts (including `msi`'s WSL) while V8's `mksnapshot` arm64 simulator produces
-crashing snapshots ([On a Linux host](#on-a-linux-host)); until that is fixed, build ARM64 Windows engines on
-**`mini`** (Mac mini, ARM64) in `~/chromium-build-win` (check free disk first — the tree needs ~52–85 GB — and never
-touch `~/chromium-build`). Keep Windows x64 cross-builds off the MacBooks unless explicitly asked. No Windows build
-machine is required for the engine itself, though **`msi`** runs native Windows 11 for app/WebUI development and
-testing.
+0.23.4 (helium-chromium) with **helium-windows** 0.23.4.1 in place of helium-macos, then our patch series. Both CPUs
+build, seed and publish on Blacksmith Engine CI ([engine-ci.md](ci.md)): **x64** is cross-built on the Linux runner
+([On a Linux host](#on-a-linux-host)), Chromium's supported host for Windows cross builds (`docs/win_cross.md` in the
+tree), and **ARM64** on the arm64 macOS runner, because x86_64 hosts build V8's `mksnapshot` under the arm64 simulator
+and its snapshots crash. No build machine of our own holds a Windows tree.
 
 The scripts are in `scripts/windows/engine/`, not next to the Mac ones: nothing for Windows may live under `engine/`,
 because `engine/engine-key.sh` hashes what is under `engine/` into the keys the Mac and Linux prebuilt engines are
 fetched under, so a new file there would make Mac or Linux builds miss their prebuilt engine. Windows-only patches go in
 `scripts/windows/engine/patches/` and their order in `scripts/windows/engine/series-win`. The scripts source the Mac's
 `engine/patches/build/env.sh` through their own `env.sh` and call its `step-guard.sh`, `gn_defines.sh`,
-`03-helium.py` and `game-resource.sh`; they change nothing the Mac scripts do. Everything lives in `~/chromium-build-win`
-(`AC_CHROMIUM_BUILD`, which every Windows script defaults to); the Mac's `~/chromium-build` is never touched.
+`03-helium.py` and `game-resource.sh`; they change nothing the Mac scripts do. Everything lives in the tree
+`AC_CHROMIUM_BUILD` names (Engine CI sets it in `scripts/engine/ci/tree.sh`; the scripts fall back to
+`~/chromium-build-win`).
 
 The Windows engine has its own key, `engine/engine-key.sh --platform win` (`windows` too), beside the Mac's and Linux's,
 which it leaves as they were. It hashes what `scripts/windows/engine/key-inputs.json` declares this build reads: the
@@ -76,7 +73,7 @@ The times below are the first Mac build's; the Linux VM's are in its section.
 | 5 | `05-build.sh` | `autoninja` on `TARGETS` (default `base_unittests`) with `JOBS` local jobs (default 8); for `chrome`, Blink's bindings generators first at `BINDINGS_JOBS` (default 3) | `base_unittests`: 3 min (7,852 steps); `chrome`: about 2 h from the first start (90,670 steps), 35 min of it lost to swap before the job count came down; the last pass at 16 jobs compiled 31,000 steps in 52 min, and `chrome.dll` linked in about 25 s (measured on the earlier non-official build, before ThinLTO and PGO were enabled) |
 | 6 | `06-package.sh` | `ardia-chromium-win-$WIN_CPU.zip` and `SHA256SUMS` in `~/ardia-windows/out` ([Packaging](#packaging)) | under a minute |
 
-Disk: 52 GB in `~/chromium-build-win`: the checkout 42 GB with its 9.5 GB out dir, `win-toolchain/` 8.4 GB (the unpacked download 4.3 GB and the zip 4.4 GB; the toolchain unpacked in the tree's depot_tools is in the checkout's share).
+Disk: 52 GB per tree: the checkout 42 GB with its 9.5 GB out dir, `win-toolchain/` 8.4 GB (the unpacked download 4.3 GB and the zip 4.4 GB; the toolchain unpacked in the tree's depot_tools is in the checkout's share).
 
 **CIPD packages.** `cipd.ensure` lists the 11 a build uses, at this Chromium's DEPS versions: gn, ninja, siso, the host
 Python, esbuild and TypeScript (DevTools and WebUI), 7-Zip, Go for the Mac host (Dawn's Tint generates sources with
@@ -86,11 +83,9 @@ took hours. When the Chromium version moves, take the new versions from a full `
 
 ## On a Linux host
 
-x64 Windows engines are cross-built in **`msi`'s WSL 2 Ubuntu** (16 vCPU, 24 GB RAM + 16 GB swap, ~890 GB free,
-`/dev/fuse` available, `~/chromium-build-win` and `~/winengine` already provisioned; ~62–85 GB per tree). Nothing
-from Microsoft's packages leaves the build host except inside the built engine.
-
-Once per VM:
+x64 Windows engines are cross-built on Engine CI's Linux runner (`/dev/fuse` available; ~62–85 GB per tree). Nothing
+from Microsoft's packages leaves the build host except inside the built engine. Engine CI seeds and builds the tree
+through `scripts/engine/ci/tree.sh`; by hand on a Linux host, the setup is:
 
 ```
 sudo apt-get install -y msitools librsvg2-bin python3-pil git curl unzip zip patch fuse3 libfuse2t64
@@ -144,8 +139,8 @@ to `-13`) crash at start on CI's `windows-11-arm` runner, while the Mac-built `-
 at `chrome.dll+0x2013db0`, with or without the sandbox, `--jitless` or the GPU. x64 from the same VM is fine. The likely
 cause is V8's snapshot: an x64 Linux host builds `mksnapshot` for arm64 under V8's simulator (`clang_x64_v8_arm64`,
 `snapshot_toolchain.gni`), where an arm64 Mac builds it natively; the two `snapshot_blob.bin` differ in 9,898 bytes.
-Until that is fixed, build the arm64 engine where `mksnapshot` runs natively on arm64 (**`mini`**, the ARM64 Mac mini),
-and run any new arm64 engine on the `windows-11-arm` runner before pinning it.
+Until that is fixed, Engine CI builds the arm64 engine on the arm64 macOS runner, where `mksnapshot` runs natively, and
+any new arm64 engine runs on the `windows-11-arm` runner before it is pinned.
 
 `06-package.sh` on Linux: Chromium's archive config says `D3DCompiler_47.dll`, the build writes `d3dcompiler_47.dll`,
 and `make_zip.py`'s glob only ignores case on a Mac, so `package_win.py` rewrites each plain name to the built one
@@ -700,7 +695,7 @@ feature that is freed before `WebContentsDestroyed`, as the Mac's TabBridge foun
 
 ## Resuming
 
-Everything stays on the build machine: the checkout, `win-toolchain/` (the unpacked download, the zip, `env.sh`), the
+Everything stays in the tree: the checkout, `win-toolchain/` (the unpacked download, the zip, `env.sh`), the
 Helium checkouts and `out/Release_GN_win_x64`. With the scripts in a clone of this repo and a lock root
 (`export AC_LOCK_ROOT=<dir>`; the Windows tree is not the protected `~/chromium-build`, so any lock root works):
 
@@ -714,7 +709,7 @@ WIN_CPU=arm64 TARGETS=chrome JOBS=16 lock scripts/windows/engine/05-build.sh --a
 WIN_CPU=arm64 lock scripts/windows/engine/06-package.sh --apply
 ```
 
-16 jobs held on this 24 GB machine once Blink's bindings generators were done (`05-build.sh` runs those first, at 3).
+16 jobs held on a 24 GB host once Blink's bindings generators were done (`05-build.sh` runs those first, at 3).
 
 The build is incremental: a rerun compiles only what is left. Steps 1, 3 and 4 never need to run again on this tree;
 step 3 refuses a second run (`.helium-stages-src`), and step 4 skips what is applied. Re-run step 2 (`02-gn-args.sh`)
@@ -723,5 +718,5 @@ tree from an earlier non-official build to official ThinLTO + PGO); `02-gn-args.
 `.ardia-chrome-built.json` before regenerating or rebuilding `chrome`, `05-build.sh` writes it only when a
 `TARGETS=chrome` build finishes, and `package_win.py` refuses to pack an out dir whose `args.gn` or stamp does not
 match. To start over on a new Chromium version,
-follow the Mac's "Moving to a new Chromium version" (`spec/engine/build.md`) with `~/chromium-build-win`, the pins in
+follow the Mac's "Moving to a new Chromium version" (`spec/engine/build.md`) with the Windows tree, the pins in
 `helium-pins.ini` here, a new `cipd.ensure` and, when `vs_toolchain.py` names a new SDK, `toolchain.sh` again.

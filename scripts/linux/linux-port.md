@@ -1,8 +1,8 @@
 # Ardia on Linux
 
-The Linux port runs the same browser UI as the Mac app on the same Chromium (158.0.8127.88) and Helium (0.22.4, with
-helium-linux 0.22.4.1) pins. It targets x86-64 and arm64 Linux on Wayland, with Hyprland and Omarchy as the main desktop; X11
-also works. It answers upstream issue #1, "Linux Support".
+The Linux port runs the same browser UI as the Mac app on the same Chromium and Helium pins
+(`engine/patches/build/env.sh`, `engine/patches/build/helium-pins.ini`). It targets x86-64 and arm64 Linux on Wayland,
+with Hyprland and Omarchy as the main desktop; X11 also works. It answers upstream issue #1, "Linux Support".
 
 On the Mac, ArdiaCore is a framework that the React Native app hosts. On Linux there is no React Native: Chromium's own
 `chrome` executable is the app. It serves Ardia's UI from `chrome://ardia/` inside each browser window and hands the

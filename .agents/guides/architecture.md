@@ -49,7 +49,7 @@ Engine files live in `engine/ardiacore/src/ardia/core` (desktop calls through `c
 - **Adding to `ArdiaCore.h`**: one form per call; declare category methods in that category; new exported classes must match `ArdiaCore*` (`ardiacore.exports`). App and engine ship together so call new selectors directly (no `respondsToSelector:`).
 - **Adding an `ac_*` engine call**:
   1. Write `AC_PROFILE_CALL(ac_<domain>_<verb>)` (or `AC_ARGS_CALL`) in `engine/chromium/src/chrome/browser/ardia/ac_<domain>.cc` (add new files to `BUILD.gn`; `ac_engine.exports` exports every `ac_*`). Private-window calls carry `offTheRecord: true` and are refused unless marked `ardia::OffTheRecord::kAllow`.
-  2. Verify patch series (`scripts/engine/series-zero-fuzz.py --platform all`) and validate on Engine CI (`.agents/guides/engine.md`; optional local rebuild via `scripts/agent/engine-build`).
+  2. Verify patch series (`scripts/engine/series-zero-fuzz.py --platform all`) and validate on Engine CI (`.agents/guides/engine.md`).
   3. Wire into `crates/ardia-engine` (`commands.rs`, `src/macos/bridge.mm`, `desktop.rs`, `mock.rs`).
 - **Page scripts**: macOS Chromium uses `crates/ardia-engine/src/page_script.js`; macOS WebKit uses `crates/ardia-webkit/assets/webkit/*.js`; Linux engine copies `packages/ardiacore/ios/page_script.js` (`engine/ardiacore-linux/copies.tsv`, an engine-key input).
 - **Keyboard shortcuts**: macOS menu and defaults live in `crates/ardia-state/src/commands.rs`, `crates/ardia-ui/src/keybindings.rs`, and `crates/ardia-app/src/app_commands.rs`.
