@@ -306,6 +306,13 @@ These are read only when `ArdiaTestBuild` is YES (the Debug configuration). Rele
   full list.
 - `-ArdiaPageURL <url>`, `-ArdiaFind <query>`, `-ArdiaPageOverlay <name>`, `-ArdiaBrowseDelay <0-60 s>` stage the
   browsing screen (`BrowsingLaunch.swift`).
+- `-ArdiaTracePageFrames` logs timing only for ordinary foreground pages. For chart stalls, launch with
+  `-ArdiaSurface browsing -ArdiaPageURL https://artificialanalysis.ai/ -ArdiaTracePageFrames`, scroll through the
+  charts during the first 15 seconds and record the screen. Repeat on the same device with
+  `-ArdiaSkipDataDetection` to isolate WebKit's automatic text linking. Alternate the two configurations.
+  Compare response start, DOMContentLoaded, load completion, first sampled frame and longest callback gap in `ArdiaFrameTrace`
+  with the recording. A zero load end means the event had not finished when sampled. Missing timing data is -1.
+  Animation callbacks alone cannot verify tile painting. Hiding the document drops the sample.
 - `-ArdiaDuoCanvas wide|split` forces the iPhone Duo's wide or half-folded layout. It draws in a 669 by 951 canvas
   when that fits the screen, and in the whole screen otherwise (the open Duo's 951 by 669 window).
 - `-ArdiaSystemScreen share|share-many|share-mac|share-not-paired|share-offline|share-links|share-refused|action|widgets|lock-screen|design-system`

@@ -74,8 +74,8 @@ nonisolated public final class TabThumbnails: Sendable {
 
   @concurrent
   public func load(_ id: String, maxPixel: Int) async -> CGImage? {
+    if arrivals.withLock({ $0.expected.contains(id) }), let arrived = await arrival(of: id) { return arrived }
     if let fresh = cache.withLock({ $0.value(for: Self.freshKey(id)) }) { return fresh }
-    if let arrived = await arrival(of: id) ?? cache.withLock({ $0.peek(Self.freshKey(id)) }) { return arrived }
     guard let url = file(for: id) else { return nil }
     let version = Self.version(of: url)
     let key = Self.key(id, version)

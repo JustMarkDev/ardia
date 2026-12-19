@@ -49,9 +49,6 @@ public struct BrowsingRoot: View {
       }
     }
     .ignoresSafeArea(.keyboard)
-    .onAppear {
-      session.attach(model)
-    }
     .onChange(of: model.tabs, initial: true) { _, tabs in
       session.sync(with: tabs)
     }
@@ -166,24 +163,21 @@ public struct BrowsingRoot: View {
     .onChange(of: page.scrollDirection) { _, direction in
       if direction == .down { pillTapped = false }
     }
-    .onChange(of: core.id) { previous, _ in
-      session.existingTab(previous)?.finishElementZap()
-    }
-    .onChange(of: core.id) {
-      pillTapped = false
-      if drag.committedID != core.id {
-        pager.reset()
-        frozenOrder = nil
+    .onChange(of: core.id, initial: true) { previous, current in
+      session.attach(model)
+      if previous != current {
+        session.existingTab(previous)?.finishElementZap()
+        pillTapped = false
+        if drag.committedID != current {
+          pager.reset()
+          frozenOrder = nil
+        }
+        drag.committedID = nil
       }
-      drag.committedID = nil
-      session.show(core)
+      if session.liveTabID != current || !page.isLive { session.show(core) }
     }
     .onChange(of: PagerSpan(stride: PagerPhysics.stride(width: geometry.screen.width), before: index, after: line.count - 1 - index), initial: true) { _, span in
       pager.configure(stride: span.stride, before: span.before, after: span.after)
-    }
-    .task {
-      await Task.yield()
-      if let selected = model.selectedTab, session.liveTabID != selected.id || session.liveTab?.state.isLive != true { session.show(selected) }
     }
     .modifier(MiniPlayerDockReport(page: page, presentation: presentation, dark: barScheme(shown.state) == .dark))
     .onChange(of: presentation, initial: true) { _, presentation in

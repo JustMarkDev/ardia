@@ -77,25 +77,29 @@ struct PageSlot: View {
 
   var body: some View {
     let painted = tab?.state.hasPainted ?? false
+    let snapshot = painted && tab?.state.isOnScreen == true ? nil : snapshots.snapshot(for: core.id)
     ZStack {
       if let tab, tab.webView != nil {
         WebPageView(tab: tab, topInset: topInset, bottomInset: bottomInset)
           .id(tab.state.isLoaded ? "loaded" : "unloaded")
+          .allowsHitTesting(snapshot == nil)
+          .accessibilityHidden(snapshot != nil)
       }
       if tab?.state.isFloatingVideo == true {
         SnapshotFace(core: core, image: snapshots.snapshot(for: core.id))
       } else if !painted {
         if isCurrent, let tab {
-          PagePlaceholder(page: tab.state, snapshot: snapshots.snapshot(for: core.id))
-            .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.fade)))
+          PagePlaceholder(page: tab.state, snapshot: snapshot)
+            .transition(snapshot == nil
+              ? AnyTransition.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.fade))
+              : .identity)
         } else {
-          SnapshotFace(core: core, image: snapshots.snapshot(for: core.id))
+          SnapshotFace(core: core, image: snapshot)
         }
       } else if tab?.state.isOnScreen == false {
-        let image = snapshots.snapshot(for: core.id)
-        if !isCurrent || image != nil {
-          SnapshotFace(core: core, image: image)
-            .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.fade)))
+        if !isCurrent || snapshot != nil {
+          SnapshotFace(core: core, image: snapshot)
+            .transition(.identity)
         }
       }
     }

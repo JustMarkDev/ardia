@@ -21,6 +21,11 @@ nonisolated public enum ElementZapScript {
     ["command": command.rawValue, "selectors": selectors, "selector": selector]
   }
 
+  static func source(for command: Command, selectors: [String]) -> String {
+    if command == .apply, selectors.isEmpty { return "return window.__ardiaZap?.apply([]) ?? 0;" }
+    return source
+  }
+
   public static let source = #"""
     if (!window.__ardiaZap) {
       const STYLE_ID = 'ardia-hidden-elements';

@@ -174,8 +174,11 @@ extension WebTab {
 
   private func runZap(_ command: ElementZapScript.Command, selectors: [String] = [], selector: String = "") {
     guard let webView else { return }
+    if command == .apply, selectors.isEmpty, !hasInstalledZap { return }
+    hasInstalledZap = true
     webView.callAsyncJavaScript(
-      ElementZapScript.source, arguments: ElementZapScript.arguments(command, selectors: selectors, selector: selector), in: nil,
+      ElementZapScript.source(for: command, selectors: selectors),
+      arguments: ElementZapScript.arguments(command, selectors: selectors, selector: selector), in: nil,
       in: .world(name: ElementZapScript.worldName)
     ) { _ in }
   }

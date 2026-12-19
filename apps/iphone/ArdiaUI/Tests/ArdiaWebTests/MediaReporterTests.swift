@@ -11,7 +11,9 @@ import Testing
     var window = { webkit: { messageHandlers: { ardiaMedia: { postMessage: function (body) { posted.push(body.state); bodies.push(body); } } } } };
     var navigator = {};
     var elements = [];
-    var document = { title: 'Page', pictureInPictureElement: null, addEventListener: function (type, handler) { listeners[type] = handler; }, querySelectorAll: function () { return elements; } };
+    var scans = 0;
+    var document = { title: 'Page', pictureInPictureElement: null, addEventListener: function (type, handler) { listeners[type] = handler; }, querySelectorAll: function () { scans++; return elements; },
+      getElementsByTagName: function () { scans++; return elements; } };
     function HTMLMediaElement() { this.muted = false; this.volume = 1; this.paused = false; this.duration = 10; this.currentTime = 0; this.playbackRate = 1; }
     function HTMLVideoElement() { HTMLMediaElement.call(this); }
     HTMLVideoElement.prototype = Object.create(HTMLMediaElement.prototype);
@@ -72,6 +74,33 @@ import Testing
     let context = try context()
     context.evaluateScript("var video = new HTMLVideoElement(); video.muted = true; fire('play', video); fire('playing', video);")
     #expect(context.evaluateScript("posted.length").toInt32() == 0)
+  }
+
+  @Test func mutedAndThrottledUpdatesSkipVideoLookups() throws {
+    let context = try context()
+    context.evaluateScript("""
+      Date.now = () => 10000;
+      var clip = new HTMLVideoElement();
+      elements = [clip];
+      clip.muted = true;
+      fire('playing', clip);
+      for (let i = 0; i < 400; i++) fire('timeupdate', clip);
+      """)
+    #expect(context.evaluateScript("scans").toInt32() == 0)
+    context.evaluateScript("clip.muted = false; fire('volumechange', clip); scans = 0; fire('timeupdate', clip);")
+    #expect(context.evaluateScript("scans").toInt32() == 0)
+    #expect(context.evaluateScript("posted.length").toInt32() == 1)
+  }
+
+  @Test func emptyHiddenRulesOnlyClearAnExistingPage() throws {
+    let context = try context()
+    let clear = ElementZapScript.source(for: .apply, selectors: [])
+    context.evaluateScript("function clearPage() { \(clear) } clearPage();")
+    #expect(context.evaluateScript("!window.__ardiaZap && scans === 0").toBool())
+    context.evaluateScript("window.__ardiaZap = { apply: selectors => posted.push(selectors.length) }; clearPage();")
+    #expect(context.evaluateScript("posted[0] === 0").toBool())
+    #expect(ElementZapScript.source(for: .apply, selectors: ["aside"]) == ElementZapScript.source)
+    #expect(ElementZapScript.source(for: .start, selectors: []) == ElementZapScript.source)
   }
 
   @Test func `media with sound is reported, and a muted video reports once it is unmuted`() throws {

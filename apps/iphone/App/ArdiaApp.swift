@@ -35,6 +35,12 @@ struct ArdiaApp: App {
     let launch = BuildFlags.isTestBuild ? LaunchOptions(arguments: arguments) : LaunchOptions()
     let tracing = BuildFlags.isTestBuild && arguments.contains("-ArdiaLaunchTrace")
     let withoutCore = BuildFlags.isTestBuild && arguments.contains("-ArdiaNoCore")
+    #if DEBUG
+    if BuildFlags.isTestBuild {
+      WebSession.shared.tracePageFrames = arguments.contains("-ArdiaTracePageFrames")
+      WebSession.shared.skipDataDetection = arguments.contains("-ArdiaSkipDataDetection")
+    }
+    #endif
     let signer = AppLinkSigner()
     let opened = launch.demo || withoutCore ? nil : CoreBootstrap.runtime(tracing: tracing)
     let core: any CoreServices = opened?.0 ?? (launch.demo ? PreviewCoreServices.demo() : PreviewCoreServices())

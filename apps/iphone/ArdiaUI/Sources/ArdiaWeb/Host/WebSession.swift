@@ -26,6 +26,10 @@ public final class WebSession {
   @ObservationIgnored public private(set) var certificateExceptions = CertificateExceptions()
   @ObservationIgnored public var haptics: Haptics?
   @ObservationIgnored public var isInspectable = false
+  #if DEBUG
+  @ObservationIgnored public var tracePageFrames = false
+  @ObservationIgnored public var skipDataDetection = false
+  #endif
   @ObservationIgnored weak var model: AppModel?
   @ObservationIgnored private var liveOwnerID: UUID?
   @ObservationIgnored private var tabs: [String: WebTab] = [:]
@@ -308,6 +312,9 @@ public final class WebSession {
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     configuration.preferences.isElementFullscreenEnabled = true
     configuration.dataDetectorTypes = [.phoneNumber, .address, .calendarEvent, .trackingNumber, .flightNumber]
+    #if DEBUG
+    if skipDataDetection { configuration.dataDetectorTypes = [] }
+    #endif
     return configuration
   }
 

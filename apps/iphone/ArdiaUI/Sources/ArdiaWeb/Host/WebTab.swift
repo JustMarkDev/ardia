@@ -7,7 +7,10 @@ import WebKit
 
 public final class WebTab: NSObject {
   public let state: PageState
-  public private(set) var webView: WKWebView?
+  public var webView: WKWebView? { state.isLoaded ? loadedView : nil }
+  private var loadedView: WKWebView? {
+    didSet { state.isLoaded = loadedView != nil }
+  }
   public private(set) var lastShown = ContinuousClock.now
   public private(set) var isPeek: Bool
   weak var session: WebSession?
@@ -19,6 +22,7 @@ public final class WebTab: NSObject {
   private var refreshHold = PullRefreshHold()
   private var refreshTimeout: Task<Void, Never>?
   private var snapshotTask: Task<Void, Never>?
+  private var snapshotTicket = 0
   private var screenProbe: Task<Void, Never>?
   private var findWatch: Task<Void, Never>?
   var desktopSiteHost: String?
@@ -34,6 +38,7 @@ public final class WebTab: NSObject {
   var zapTask: Task<Void, Never>?
   var zapWrites: Task<Void, Never>?
   var zapEdits = 0
+  var hasInstalledZap = false
   var loginArmed = LoginArming()
   var readerTask: Task<Void, Never>?
   var summaryTask: Task<Void, Never>?
@@ -243,17 +248,15 @@ public final class WebTab: NSObject {
 
   func unload() {
     guard let webView else { return }
-    saveState()
     captureSnapshot()
-    if webView.url != nil {
-      pendingState = webView.interactionState as? Data
-      pendingURL = webView.url
+    if let url = webView.url {
+      pendingState = saveState(forUnload: true)
+      pendingURL = url
     } else if pendingURL == nil {
       pendingURL = state.url
     }
     stopViewWork()
     teardown(webView)
-    state.isLoaded = false
     state.isLoading = false
     if state.media != nil {
       resetMedia()
@@ -286,9 +289,40 @@ public final class WebTab: NSObject {
     if state.isOnScreen { state.isOnScreen = false }
   }
 
-  func saveState() {
-    guard !isPrivate, !isPeek, let webView, webView.url != nil, let data = webView.interactionState as? Data else { return }
-    session?.sessions.save(data, for: id)
+  @discardableResult
+  func saveState(forUnload: Bool = false) -> Data? {
+    let persistent = !isPrivate && !isPeek
+    guard persistent || forUnload, let webView, webView.url != nil, let data = webView.interactionState as? Data else { return nil }
+    if persistent { session?.sessions.save(data, for: id) }
+    return data
+  }
+
+  private func scheduleSnapshot() {
+    snapshotTask?.cancel()
+    guard !isPeek else { return }
+    snapshotTask = Task { [weak self, weak webView] in
+      try? await Task.sleep(for: .milliseconds(450))
+      guard !Task.isCancelled, let self, let webView, self.webView === webView, webView.window != nil else { return }
+      if Self.interacting(with: webView.scrollView) {
+        self.scheduleSnapshot()
+        return
+      }
+      let generation = self.startedGeneration
+      let ticket = self.snapshotTicket
+      webView.callAsyncJavaScript(PageScripts.previewIdle, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] _ in
+        guard let self, let webView, self.webView === webView, webView.window != nil,
+          self.startedGeneration == generation, self.snapshotTicket == ticket else { return }
+        if Self.interacting(with: webView.scrollView) {
+          self.scheduleSnapshot()
+        } else {
+          self.captureSnapshot()
+        }
+      }
+    }
+  }
+
+  private static func interacting(with scroll: UIScrollView) -> Bool {
+    scroll.isTracking || scroll.isDragging || scroll.isDecelerating || scroll.isZooming || scroll.isZoomBouncing
   }
 
   public func captureLiveSnapshot() {
@@ -296,16 +330,21 @@ public final class WebTab: NSObject {
   }
 
   func captureSnapshot() {
+    snapshotTask?.cancel()
+    snapshotTask = nil
     guard !isPeek, let webView, webView.bounds.width > 0 else { return }
     let configuration = WKSnapshotConfiguration()
     let scale = webView.traitCollection.displayScale > 0 ? webView.traitCollection.displayScale : 3
     configuration.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, CGFloat(TabSnapshotStore.pixelWidth) / scale)))
     configuration.afterScreenUpdates = false
     let id = id
+    snapshotTicket &+= 1
+    let ticket = snapshotTicket
     session?.snapshots.expectCapture(for: id)
     webView.takeSnapshot(with: configuration) { [weak self] image, _ in
-      guard let self, let image else {
-        self?.session?.snapshots.captureFailed(for: id)
+      guard let self, self.snapshotTicket == ticket else { return }
+      guard let image else {
+        self.session?.snapshots.captureFailed(for: id)
         return
       }
       self.session?.snapshots.store(image, for: id, isPrivate: self.isPrivate)
@@ -326,17 +365,12 @@ public final class WebTab: NSObject {
   private func probeScreen() {
     guard screenProbe == nil, !state.isOnScreen, let webView, webView.window != nil, state.hasPainted else { return }
     screenProbe = Task { [weak self, weak webView] in
-      let frames = Task {
-        _ = try? await webView?.callAsyncJavaScript(PageScripts.nextFrames, arguments: [:], in: nil, contentWorld: .defaultClient)
+      guard !Task.isCancelled else { return }
+      if let id = self?.id, self?.session?.snapshots.image(for: id) != nil {
+        await PageReveal.wait(forFrames: { ready in
+          webView?.callAsyncJavaScript(PageScripts.nextFrames, arguments: [:], in: nil, in: .defaultClient) { _ in ready() }
+        })
       }
-      let limit = Task { try? await Task.sleep(for: .milliseconds(600)) }
-      await withTaskGroup(of: Void.self) { group in
-        group.addTask { await frames.value }
-        group.addTask { await limit.value }
-        await group.next()
-        group.cancelAll()
-      }
-      limit.cancel()
       guard let self, !Task.isCancelled else { return }
       self.screenProbe = nil
       self.state.isOnScreen = true
@@ -418,8 +452,7 @@ public final class WebTab: NSObject {
     view.scrollView.refreshControl = refresh
     apply(insets, to: view, previousTop: 0)
     edgeSwipe = PastHistorySwipe(tab: self, view: view)
-    webView = view
-    state.isLoaded = true
+    loadedView = view
     observe(view)
     installPinchToSummarize()
     return view
@@ -449,7 +482,9 @@ public final class WebTab: NSObject {
     edgeSwipe = nil
     session?.blocker.forget(view.configuration.userContentController)
     view.removeFromSuperview()
-    webView = nil
+    loadedView = nil
+    state.hasPainted = false
+    hasInstalledZap = false
   }
 
   private func observe(_ view: WKWebView) {
@@ -646,15 +681,6 @@ public final class WebTab: NSObject {
     }
   }
 
-  private func scheduleSnapshot() {
-    snapshotTask?.cancel()
-    snapshotTask = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(450))
-      guard let self, !Task.isCancelled else { return }
-      self.captureSnapshot()
-    }
-  }
-
   func handle(_ request: PageRequest) {
     state.enqueue(request)
   }
@@ -765,6 +791,11 @@ extension WebTab: WKNavigationDelegate {
     recovery.pageCommitted(host: webView.url?.host())
     state.hasPainted = true
     probeScreen()
+    #if DEBUG
+    if !isPrivate, !isPeek, let session, session.tracePageFrames {
+      PageFrameTrace.start(in: webView, detectorsSkipped: webView.configuration.dataDetectorTypes.isEmpty)
+    }
+    #endif
     resetMedia()
     state.cancelRequests()
     pageChangedForFeatures()
