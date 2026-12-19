@@ -392,6 +392,7 @@ test("GPUI Clippy matches main packages only for nonempty scopes on matching cac
 test("GPUI bundles can reuse native main artifacts and still save their own PR cache", (t) => {
   const { macos, bundle } = YAML.parse(workflow("gpui.yml")).jobs;
   const inputs = (job) => job.steps.find((step) => step.id === "env").with;
+  assert.equal(inputs(macos).nextest, undefined);
   assert.equal(inputs(bundle).fallback_cache_prefix, inputs(macos).cache_prefix);
   assert.equal(inputs(bundle).lock_hash, inputs(macos).lock_hash);
   for (const name of ["CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_DEV_OPT_LEVEL", "CARGO_PROFILE_DEV_CODEGEN_UNITS", "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS"]) {

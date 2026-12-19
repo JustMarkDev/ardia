@@ -120,7 +120,7 @@ execution environment.
   the launch step can return immediately. The worker writes its own log and atomically publishes the status that
   the join step checks. Keep the ARM64 target on the cross-build. The job log's `Cargo cache:` line explains the save decision.
 - On warm focused macOS builds, `attached_macos` runs while Cargo compiles the rest of the batch. Join it before
-  running nextest, WebKit, headless or foreground tests so Core Animation can service its run loop on time.
+  running libtest chunks, WebKit, headless or foreground tests so Core Animation can service its run loop on time.
   Keep tests that can take focus or show foreground windows in the serial group.
   On macOS and Windows test cache saves, compare Cargo fingerprint stems with workspace metadata to retire
   deleted test and binary targets. Preserve transitive inputs and targets outside the test selection. A full

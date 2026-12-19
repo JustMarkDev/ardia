@@ -87,6 +87,14 @@ MACOS_OWN_LANE_HARNESSES = frozenset({("ardia-app", "webkit_native"), ("ardia-ap
 MACOS_SCALE_PARTS = ("owner", "auto-hiding-sidebar", "tabs-on-top")
 WINDOWS_RACE_LAB_PREFIX = "race_lab::"
 WINDOWS_RACE_LAB_THREADS = 2
+MACOS_ISOLATED_TESTS = (
+    "ardia-app/ardia_app/native_messaging::tests::launch_sync_writes_manifests_synchronously_before_returning_and_hits_warm_stamp",
+    "ardia-app/ardia_app/power_up::platform::glow_timing::",
+    "ardia-app/integration/dev_hot_tokens::",
+    "ardia-app/integration/profile_move_decline::",
+    "gpui_macos/gpui_macos/metal_prewarm::tests::first_",
+    "gpui_macos/gpui_macos/window::layout_writes::",
+)
 LIBTEST_CHUNK_TESTS = 4
 LIBTEST_RACE_CHUNK_TESTS = 1
 CONTROL_WRITE_ORDERINGS = "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"
@@ -141,6 +149,8 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("race_lab::", 40),
     ("adopt::tests::", 20),
     ("shutdown_exit::", 20),
+    ("pip_auto_reopen::", 20),
+    ("pip_document_window::", 20),
     ("onboarding::setup_code::tests::lines_describe_what_a_code_brings", 20),
     ("sidebar::strip_counts::tests::scrolls_stalls_and_picks_after_a_scroll_", 20),
     ("popovers::toast::tests::a_pointer_that_jumps_to_the_next_toast_", 20),
@@ -1651,6 +1661,17 @@ def libtest_chunks(names, size, max_chars=LIBTEST_CHUNK_CHARS):
 
 
 def linux_libtest_jobs(standard, packages):
+    return unix_libtest_jobs(standard, packages, macos=False)
+
+
+def macos_libtest_jobs(standard, packages, *, focused=False, selectors=None):
+    if focused and selectors is None:
+        selectors = focused_selectors(packages, (), "macos", MACOS_ONLY_TEST_CRATES)
+    return unix_libtest_jobs(standard, packages, macos=True, selectors=selectors if focused else None)
+
+
+def unix_libtest_jobs(standard, packages, *, macos, selectors=None):
+    serial_patterns = nextest_serial_groups(serial_bundle_script=macos).values()
     allowed = set(packages)
     custom = {(pkg, target) for pkg in packages for target in manifest_custom_harnesses(pkg)}
     jobs, expected, ignored = [], set(), set()
@@ -1659,14 +1680,23 @@ def linux_libtest_jobs(standard, packages):
     for pkg, target, kinds, exe, manifest_dir in binaries_by_name:
         if pkg not in allowed or ("test" in kinds and (pkg, target) in custom):
             continue
+        selection = selectors[pkg] if selectors is not None else None
+        if not focused_target(selection, target):
+            continue
         runnable += 1
         skipped = set(list_libtests(exe, manifest_dir, ignored=True))
         names = [name for name in list_libtests(exe, manifest_dir) if name not in skipped]
         ignored |= {f"{pkg}/{target}/{name}" for name in skipped}
         expected |= {f"{pkg}/{target}/{name}" for name in names}
-        serial = [name for name in names if "secret_service" in name]
+        if selection is not None:
+            names = [name for name in names if is_selected(selection, target, name)]
+        serial = [name for name in names if any(pattern in name for pattern in serial_patterns)]
         serial_set = set(serial)
-        singletons = [name for name in names if name not in serial_set and is_singleton_libtest(name)]
+        singletons = [
+            name for name in names if name not in serial_set and (
+                is_singleton_libtest(name) or (macos and f"{pkg}/{target}/{name}".startswith(MACOS_ISOLATED_TESTS))
+            )
+        ]
         isolated = serial_set | set(singletons)
         rest = [name for name in names if name not in isolated]
         jobs += [
@@ -1675,7 +1705,7 @@ def linux_libtest_jobs(standard, packages):
         ]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, [name]) for name in singletons]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, chunk) for chunk in libtest_chunks(rest, LIBTEST_CHUNK_TESTS)]
-    if not expected:
+    if not expected and not macos:
         raise ValueError(
             f"linux: zero tests listed across {runnable} test binaries of {', '.join(sorted(allowed))}"
         )
@@ -2603,16 +2633,16 @@ def headless_lanes(executables, headless):
 def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, start_attached):
     if all_tests:
         flags = package_flags(set(packages) | set(unify_packages or ()), harnesses)
-        executables, _ = build_all_tests(
+        executables, standard = build_all_tests(
             flags, harnesses, require_translate_shim=("ardia-app" in packages), active_artifacts=active,
         )
-        return executables, [["--locked", *flags, "--lib", "--bins", "--tests"]], {}, None
+        return executables, standard, {}, None
 
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
     selectors = focused_selectors(packages, unify_packages, "macos", MACOS_ONLY_TEST_CRATES)
     executables = {}
-    batches = []
+    standard = []
     pending = None
     pair = ("gpui_platform", "attached_macos")
     for batch, targets, expected in focused_test_batches(workspace, packages, harnesses, selectors, platform="macos"):
@@ -2622,7 +2652,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
                 flags, [pair], target_flags=["--test", pair[1]], manifest_names=manifest_names,
             )
             pending = early[pair], start_attached(early[pair])
-        built, _ = build_all_tests(
+        built, binaries = build_all_tests(
             flags, expected, target_flags=targets, manifest_names=manifest_names, active_artifacts=active,
             require_translate_shim=(
                 "ardia-app" in packages and "ardia-app" in batch
@@ -2630,27 +2660,8 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
             ),
         )
         executables.update(built)
-        batches.append(["--locked", *flags, *targets])
-    return executables, batches, selectors, pending
-
-
-def macos_batch_workers(selections):
-    for pattern in nextest_serial_groups(serial_bundle_script=True).values():
-        if sum(any(pattern in name for name in selected) for selected in selections) > 1:
-            return 1
-    return 2
-
-
-def prebuilt_macos_runs(runs, directory):
-    prepared = []
-    for index, (flags, identities, expr, selected) in enumerate(runs):
-        binaries = directory / f"binaries-{index}.json"
-        binaries.write_text(capture([
-            "cargo", "nextest", "list", *cargo_profile_flags(), *flags,
-            "--list-type", "binaries-only", "--message-format", "json",
-        ]))
-        prepared.append((["--binaries-metadata", str(binaries)], identities, expr, selected))
-    return prepared
+        standard.extend(binaries)
+    return executables, standard, selectors, pending
 
 
 def run_macos(packages, output, **options):
@@ -2691,7 +2702,7 @@ def run_macos_tests(
     linting = start_clippy(packages, clippy_target_dir) if beside else None
     active = set() if prune_stale else None
     try:
-        executables, batches, selectors, pending = build_macos_tests(
+        executables, standard, selectors, pending = build_macos_tests(
             packages, targets, all_tests, unify_packages, active, start_attached,
         )
     finally:
@@ -2707,36 +2718,8 @@ def run_macos_tests(
                         raise
     if clippy_target_dir is not None and not beside:
         finish_clippy(start_clippy(packages, clippy_target_dir))
-    allowed_packages = set(packages)
-    base_filter = standard_nextest_filter(packages)
-    expected, ignored = set(), set()
-    runs = []
-    for flags in batches:
-        data, inventory, skipped, identities, allowed_binaries = list_nextest(
-            flags, allowed_packages=allowed_packages, custom_harnesses=targets, filter_expr=base_filter,
-            selectors=None if all_tests else selectors,
-        )
-        expected.update(inventory)
-        ignored.update(skipped)
-        selected = set()
-        by_binary = {}
-        for binary_id in allowed_binaries:
-            suite = data["rust-suites"][binary_id]
-            package, target = suite["package-name"], suite["binary-name"]
-            for test, details in suite["testcases"].items():
-                if details["ignored"]:
-                    continue
-                if all_tests or selectors[package] is None or is_selected(selectors[package], target, test):
-                    selected.add(f"{package}/{target}/{test}")
-                    by_binary.setdefault(binary_id, []).append(test)
-        if selected:
-            expr = base_filter
-            if not all_tests and (selected != inventory or len(allowed_binaries) != len(data["rust-suites"])):
-                expr = " | ".join(
-                    f"(binary_id(={bid}) & (" + " | ".join(f"test(={t})" for t in tests) + "))"
-                    for bid, tests in by_binary.items()
-                )
-            runs.append((flags, identities, expr, selected))
+    jobs, expected, ignored = macos_libtest_jobs(standard, packages, focused=not all_tests, selectors=selectors)
+    selected = {job.identity(name) for job in jobs for name in job.names}
 
     harnesses = macos_harness_commands(targets, executables)
     for package, target in harnesses:
@@ -2753,20 +2736,11 @@ def run_macos_tests(
     clippy_crates = planner_cfg_helpers().macos_clippy_crates(packages) if macos_clippy and clippy_target_dir is None else []
     macos_linting = None
 
-    def run_batch(batch):
-        flags, identities, expr, selected = batch
-        with tempfile.TemporaryDirectory(prefix="gpui-macos-") as tmp:
-            actual = run_nextest(flags, identities, Path(tmp), expr=expr, serial_bundle_script=True)
+    def run_selected():
+        actual = run_libtest_jobs(jobs, workers=os.cpu_count() or 4, race_limit=1) if jobs else set()
         if actual != selected:
             raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
         return actual
-
-    def run_selected():
-        if len(runs) < 2:
-            return run_batch(runs[0]) if runs else set()
-        workers = macos_batch_workers([selected for _, _, _, selected in runs])
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            return set().union(*pool.map(run_batch, runs))
 
     def run_foreground():
         webkit = [[harness_job(harnesses, pair)] for pair in own_lane]
@@ -2780,12 +2754,10 @@ def run_macos_tests(
         return passed
 
     try:
-        with tempfile.TemporaryDirectory(prefix="gpui-macos-meta-") if clippy_crates else nullcontext() as tmp:
-            if clippy_crates:
-                runs = prebuilt_macos_runs(runs, Path(tmp))
-                macos_linting = start_clippy(clippy_crates)
-            lanes = headless_lanes(harnesses, headless)
-            passed = run_lanes(lanes, beside=run_foreground) if lanes else run_foreground()
+        if clippy_crates:
+            macos_linting = start_clippy(clippy_crates)
+        lanes = headless_lanes(harnesses, headless)
+        passed = run_lanes(lanes, beside=run_foreground) if lanes else run_foreground()
     finally:
         if macos_linting is not None:
             failure = sys.exc_info()[0]

@@ -804,7 +804,6 @@ jobs:
         with:
           cache_prefix: gpui-macos-v3
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          nextest: "true"
           metal: "true"
           restore_times: "false"
       - &finish-macos-sources
