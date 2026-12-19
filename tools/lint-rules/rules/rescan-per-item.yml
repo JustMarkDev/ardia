@@ -1,0 +1,48 @@
+id: rescan-per-item
+language: rust
+severity: error
+message: "hands the collection it is iterating to a call made for every item"
+note: "The callee can scan the whole collection again for each item, which makes the loop quadratic. Resolve what the callee needs once before the loop (an index, a precomputed anchor, a HashMap) and pass that instead."
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/test_support.rs
+  - third_party/**
+rule:
+  all:
+    - kind: identifier
+      pattern: $C
+    - inside:
+        kind: arguments
+        inside:
+          kind: call_expression
+    - inside:
+        stopBy: end
+        kind: closure_expression
+        inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            has:
+              field: function
+              kind: field_expression
+              all:
+                - has:
+                    field: field
+                    regex: ^(map|filter|filter_map|find|find_map|position|rposition|rfind|any|all|for_each|flat_map|take_while|skip_while|map_while|inspect|fold|try_fold|try_for_each|min_by_key|max_by_key|min_by|max_by|partition|scan)$
+                - has:
+                    field: value
+                    stopBy: end
+                    pattern: $C.iter()
+    - not:
+        inside:
+          stopBy: end
+          kind: closure_expression
+          has:
+            field: parameters
+            stopBy: end
+            kind: identifier
+            pattern: $C
+    - not:
+        matches: in-test-code

@@ -146,9 +146,36 @@ pub fn live_folder_icon(c: &Chrome, folder: &Folder, open: bool) -> AnyElement {
     render_favicon(&favicon, c.look.icon_points(sidebar::ROW_FAVICON), c.p)
 }
 
-#[derive(Default)]
+pub(crate) const LIVE_STARTS_KEPT: usize = 1024;
+
 struct LiveClock {
     first_seen: HashMap<(String, String), Instant>,
+    prune_above: usize,
+}
+
+impl Default for LiveClock {
+    fn default() -> Self {
+        LiveClock {
+            first_seen: HashMap::new(),
+            prune_above: LIVE_STARTS_KEPT,
+        }
+    }
+}
+
+impl LiveClock {
+    fn first_seen(&mut self, key: (String, String)) -> Instant {
+        if let Some(start) = self.first_seen.get(&key) {
+            return *start;
+        }
+        let start = motion_clock::now();
+        self.first_seen.insert(key, start);
+        if self.first_seen.len() > self.prune_above {
+            self.first_seen
+                .retain(|_, start| motion_clock::since(*start) <= rows::COMPLETION_WINDOW);
+            self.prune_above = (2 * self.first_seen.len()).max(LIVE_STARTS_KEPT);
+        }
+        start
+    }
 }
 
 impl Global for LiveClock {}
@@ -200,11 +227,7 @@ struct CompletingRow {
 
 impl RenderOnce for CompletingRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let start = *cx
-            .default_global::<LiveClock>()
-            .first_seen
-            .entry(self.key)
-            .or_insert_with(motion_clock::now);
+        let start = cx.default_global::<LiveClock>().first_seen(self.key);
         let delay = rows::COMPLETION_WINDOW.saturating_sub(LIVE_FOLD + LIVE_FOLD_FINISH_GUARD);
         let elapsed = motion_clock::since(start);
         let fold = if elapsed <= delay {
@@ -233,11 +256,9 @@ struct PoppingIcon {
 
 impl RenderOnce for PoppingIcon {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let start = *cx
+        let start = cx
             .default_global::<LiveClock>()
-            .first_seen
-            .entry((format!("pop:{}", self.key.0), self.key.1))
-            .or_insert_with(motion_clock::now);
+            .first_seen((format!("pop:{}", self.key.0), self.key.1));
         let t = motion_clock::since(start).as_secs_f64() / ICON_POP.as_secs_f64();
         if t < 1.0 {
             window.request_animation_frame();
@@ -1355,6 +1376,37 @@ mod ui_tests {
     use super::*;
     use crate::tests::support::Browser;
     use gpui::TestAppContext;
+
+    fn live_pass(clock: &mut LiveClock, batch: usize, rows: usize) -> Vec<Instant> {
+        (0..rows)
+            .map(|i| clock.first_seen((format!("folder-{batch}"), format!("item-{i}"))))
+            .collect()
+    }
+
+    #[test]
+    fn every_live_row_drawn_in_one_pass_keeps_its_start_past_the_cap() {
+        motion_clock::step_by_hand();
+        let mut clock = LiveClock::default();
+        let rows = LIVE_STARTS_KEPT + LIVE_STARTS_KEPT / 4;
+        let first = live_pass(&mut clock, 0, rows);
+        motion_clock::advance(Duration::from_millis(16));
+        assert_eq!(live_pass(&mut clock, 0, rows), first);
+    }
+
+    #[test]
+    fn starts_of_rows_that_finished_completing_are_forgotten() {
+        motion_clock::step_by_hand();
+        let mut clock = LiveClock::default();
+        let rows = LIVE_STARTS_KEPT * 3 / 4;
+        let mut most = 0;
+        for batch in 0..8 {
+            live_pass(&mut clock, batch, rows);
+            most = most.max(clock.first_seen.len());
+            motion_clock::advance(rows::COMPLETION_WINDOW + Duration::from_millis(1));
+        }
+        assert_eq!(clock.first_seen.len(), rows);
+        assert!(most <= 2 * LIVE_STARTS_KEPT, "{most}");
+    }
 
     #[test]
     fn badge_and_completion_colours_follow_the_live_tokens() {

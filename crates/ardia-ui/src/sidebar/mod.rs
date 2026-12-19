@@ -1766,6 +1766,7 @@ fn pages(
             let look = look.ink();
             Chrome {
                 drag_source: Default::default(),
+                memo: Default::default(),
                 sections,
                 active: page_active(c, &profile),
                 look,
@@ -1918,6 +1919,7 @@ fn pages(
                 let ink = look.ink();
                 let chrome = Chrome {
                     drag_source: Default::default(),
+                    memo: Default::default(),
                     sections: &sections,
                     active: page_active(c, &profile),
                     look: ink,

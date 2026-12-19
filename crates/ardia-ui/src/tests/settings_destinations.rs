@@ -329,6 +329,7 @@ fn extension_menus_open_the_extension_detail_and_profile_extensions_section(
         Arc::make_mut(&mut little).kind = WindowKind::LittleArdia;
         let mut c = Chrome {
             drag_source: Default::default(),
+            memo: Default::default(),
             state: &state,
             window,
             active: None,
@@ -415,6 +416,7 @@ fn bundled_content_blocker_options_open_ardia_filter_lists_not_its_dashboard(
         let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
         let c = Chrome {
             drag_source: Default::default(),
+            memo: Default::default(),
             state: &state,
             window,
             active: None,

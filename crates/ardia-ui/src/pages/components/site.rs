@@ -177,6 +177,7 @@ impl Gallery {
             sections: &Default::default(),
             toast_focus: None,
             drag_source: Default::default(),
+            memo: Default::default(),
         };
         let c = &chrome;
         if self.section == Section::Toolbar {

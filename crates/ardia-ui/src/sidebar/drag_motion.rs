@@ -12,6 +12,10 @@ use gpui::{
 use crate::scale::px;
 use crate::sidebar::drag::{DropSpot, SplitHalf, with_drag};
 
+mod row_frames;
+
+pub use row_frames::{Lane, Metrics, RowFrame, ShownTops, group_tail, shown_top};
+
 pub const ROOM_OMEGA: f32 = 90.0;
 pub const MORPH_OMEGA: f32 = std::f32::consts::TAU / 0.1;
 pub const REST_PROGRESS: f32 = 0.998;
@@ -156,32 +160,6 @@ impl Room {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Lane {
-    pub pinned: bool,
-    pub group: Option<GroupId>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct RowFrame {
-    pub hidden_folder: Option<TabId>,
-    pub tab: TabId,
-    pub top: f32,
-    pub left: f32,
-    pub width: f32,
-    pub lane: Lane,
-    pub pinned_section: bool,
-    pub splits: bool,
-    pub panes: usize,
-    pub open_group: bool,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Metrics {
-    pub pitch: f32,
-    pub height: f32,
-}
-
 impl Metrics {
     pub fn now() -> Self {
         Metrics {
@@ -189,52 +167,6 @@ impl Metrics {
             height: f32::from(px(sidebar::row_height())),
         }
     }
-}
-
-pub fn group_tail<'a>(frames: &'a [RowFrame], tab: &TabId) -> Option<&'a RowFrame> {
-    let at = frames.iter().position(|f| &f.tab == tab)?;
-    let mut tail = &frames[at];
-    let Some(root) = tab.as_str().strip_prefix("~group:") else {
-        return Some(tail);
-    };
-    let mut active = vec![root];
-    for frame in &frames[at + 1..] {
-        if frame
-            .lane
-            .group
-            .as_ref()
-            .is_some_and(|g| active.contains(&g.as_str()))
-        {
-            tail = frame;
-            if let Some(child) = frame.tab.as_str().strip_prefix("~group:") {
-                active.push(child);
-            }
-        } else {
-            break;
-        }
-    }
-    Some(tail)
-}
-
-pub fn shown_top(
-    frame: &RowFrame,
-    frames: &[RowFrame],
-    source: Option<&RowFrame>,
-    gap: Option<&DropSpot>,
-    m: Metrics,
-) -> f32 {
-    let anchor = |tab: &TabId| frames.iter().find(|f| &f.tab == tab).map(|f| f.top);
-    let opened = match gap {
-        Some(DropSpot::BeforeRow(t)) => anchor(t).is_some_and(|top| top <= frame.top),
-        Some(DropSpot::AfterRow(t)) => group_tail(frames, t).is_some_and(|f| f.top < frame.top),
-        Some(DropSpot::PinnedEnd) => !frame.pinned_section,
-        _ => false,
-    };
-    let mut dy = if opened { m.pitch } else { 0.0 };
-    if gap.is_some() && source.is_some_and(|s| s.top < frame.top) {
-        dy -= m.pitch;
-    }
-    frame.top + dy
 }
 
 pub fn aim_rows(
@@ -276,7 +208,8 @@ fn aim_among(
     m: Metrics,
     section_end: Option<f32>,
 ) -> Option<DropSpot> {
-    let top = |f: &RowFrame| shown_top(f, frames, source, gap, m);
+    let tops = ShownTops::new(frames, source, gap, m);
+    let top = |f: &RowFrame| tops.top(f);
     let mid = |f: &RowFrame| top(f) + m.height / 2.0;
     let held = |spots: &[DropSpot]| gap.is_some_and(|g| spots.contains(g));
     let Some(at) = among.iter().position(|f| mid(f) > y) else {
@@ -304,9 +237,9 @@ fn aim_among(
         if !above.open_group && above.lane != below.lane {
             let mut spots = levels_after(frames, above, below.lane.group.as_ref());
             spots.push(DropSpot::BeforeRow(below.tab.clone()));
-            let opens = |f: &RowFrame| {
-                shown_top(f, frames, None, gap, m) - shown_top(f, frames, None, None, m)
-            };
+            let opened = ShownTops::new(frames, None, gap, m);
+            let resting = ShownTops::new(frames, None, None, m);
+            let opens = |f: &RowFrame| opened.top(f) - resting.top(f);
             let from = mid(above);
             let to = if gap.is_none() || opens(below) > opens(above) {
                 let lifted = source.is_some_and(|s| above.top < s.top && s.top < below.top);
@@ -374,8 +307,9 @@ pub fn split_hit(
     pointer: Point<f32>,
     m: Metrics,
 ) -> Option<(TabId, SplitHalf)> {
+    let tops = ShownTops::new(frames, source, gap, m);
     frames.iter().find_map(|f| {
-        let top = shown_top(f, frames, source, gap, m);
+        let top = tops.top(f);
         let inside_x = pointer.x >= f.left && pointer.x <= f.left + f.width;
         let band = pointer.y > top + m.height * 0.25 && pointer.y < top + m.height * 0.75;
         (f.splits && inside_x && band).then(|| {
@@ -435,7 +369,8 @@ pub fn slot_of(
     m: Metrics,
 ) -> Option<Point<f32>> {
     let find = |tab: &TabId| frames.iter().find(|f| &f.tab == tab);
-    let top = |f: &RowFrame| shown_top(f, frames, source, gap, m);
+    let tops = ShownTops::new(frames, source, gap, m);
+    let top = |f: &RowFrame| tops.top(f);
     match gap? {
         DropSpot::BeforeRow(t) => find(t).map(|f| point(f.left, top(f) - m.pitch)),
         DropSpot::AfterRow(t) => find(t).map(|f| {
@@ -936,6 +871,116 @@ mod tests {
             pitch: 37.0,
             height: 34.0,
         }
+    }
+
+    fn rescanned_top(
+        frame: &RowFrame,
+        frames: &[RowFrame],
+        source: Option<&RowFrame>,
+        gap: Option<&DropSpot>,
+        m: Metrics,
+    ) -> f32 {
+        let anchor = |tab: &TabId| frames.iter().find(|f| &f.tab == tab).map(|f| f.top);
+        let opened = match gap {
+            Some(DropSpot::BeforeRow(t)) => anchor(t).is_some_and(|top| top <= frame.top),
+            Some(DropSpot::AfterRow(t)) => group_tail(frames, t).is_some_and(|f| f.top < frame.top),
+            Some(DropSpot::PinnedEnd) => !frame.pinned_section,
+            _ => false,
+        };
+        let mut dy = if opened { m.pitch } else { 0.0 };
+        if gap.is_some() && source.is_some_and(|s| s.top < frame.top) {
+            dy -= m.pitch;
+        }
+        frame.top + dy
+    }
+
+    fn in_group(id: &str, group: Option<&str>, top: f32) -> RowFrame {
+        RowFrame {
+            lane: Lane {
+                pinned: false,
+                group: group.map(GroupId::new),
+            },
+            ..frame(id, top, false)
+        }
+    }
+
+    #[test]
+    fn hoisted_tops_match_a_full_rescan_across_every_small_list() {
+        let mut one = Vec::new();
+        for tab in ["a", "~group:g", "~group:h"] {
+            for group in [None, Some("g"), Some("h")] {
+                for top in [0.0, 37.0, 74.0] {
+                    one.push(in_group(tab, group, top));
+                }
+            }
+        }
+        let mut lists: Vec<Vec<RowFrame>> = vec![Vec::new()];
+        for a in &one {
+            lists.push(vec![a.clone()]);
+            for b in &one {
+                lists.push(vec![a.clone(), b.clone()]);
+                for c in &one {
+                    lists.push(vec![a.clone(), b.clone(), c.clone()]);
+                }
+            }
+        }
+        let tab = |id: &str| TabId::from(id);
+        let gaps = [
+            None,
+            Some(DropSpot::BeforeRow(tab("a"))),
+            Some(DropSpot::BeforeRow(tab("~group:g"))),
+            Some(DropSpot::BeforeRow(tab("missing"))),
+            Some(DropSpot::AfterRow(tab("a"))),
+            Some(DropSpot::AfterRow(tab("~group:g"))),
+            Some(DropSpot::AfterRow(tab("~group:h"))),
+            Some(DropSpot::AfterRow(tab("missing"))),
+            Some(DropSpot::PinnedEnd),
+            Some(DropSpot::RowsEnd),
+        ];
+        let sources = [None, Some(frame("s", 37.0, false))];
+        let mut probes = Vec::new();
+        for top in [-1.0, 0.0, 36.5, 37.0, 74.0, 111.0, f32::NAN, f32::INFINITY] {
+            probes.push(frame("p", top, false));
+            probes.push(frame("p", top, true));
+        }
+        let mut checked = 0usize;
+        for frames in &lists {
+            for gap in &gaps {
+                for source in &sources {
+                    let tops = ShownTops::new(frames, source.as_ref(), gap.as_ref(), m());
+                    for probe in probes.iter().chain(frames) {
+                        let rescanned =
+                            rescanned_top(probe, frames, source.as_ref(), gap.as_ref(), m());
+                        assert_eq!(
+                            tops.top(probe).to_bits(),
+                            rescanned.to_bits(),
+                            "{probe:?} in {frames:?} with {gap:?} from {source:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked > 7_000_000, "{checked}");
+    }
+
+    #[test]
+    fn aiming_resolves_the_gap_anchor_as_often_at_two_hundred_rows_as_at_ten() {
+        let resolved = |n: usize| {
+            let frames: Vec<RowFrame> = (0..n)
+                .map(|i| frame(&format!("t{i}"), i as f32 * 37.0, false))
+                .collect();
+            let gap = DropSpot::BeforeRow(TabId::from(format!("t{}", n / 2)));
+            let y = n as f32 * 37.0 - 10.0;
+            let before = super::row_frames::anchors_resolved();
+            aim_rows(&frames, None, Some(&gap), y, m());
+            aim_section(&frames, None, Some(&gap), y, m(), false, None);
+            split_hit(&frames, None, Some(&gap), point(50.0, y), m());
+            slot_of(&frames, None, Some(&gap), m());
+            super::row_frames::anchors_resolved() - before
+        };
+        assert_eq!(resolved(10), resolved(200));
+        assert!(resolved(200) <= 4, "{}", resolved(200));
     }
 
     #[test]

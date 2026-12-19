@@ -37,6 +37,7 @@ fn active_ink(browser: &Browser, cx: &mut TestAppContext) -> ToolbarInk {
         let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
         let c = Chrome {
             drag_source: Default::default(),
+            memo: Default::default(),
             state: &state,
             window,
             active: Some(&tab),

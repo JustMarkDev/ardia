@@ -2,6 +2,13 @@
 #![allow(dead_code)]
 
 mod desktop;
+mod row_frames;
+
+mod sidebar {
+    pub(crate) mod drag {
+        pub(crate) use crate::row_frames::DropSpot;
+    }
+}
 
 type TabId = u8;
 type WindowId = u8;

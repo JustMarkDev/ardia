@@ -1439,6 +1439,7 @@ impl LittleArdiaWindowView {
         let sections = std::rc::Rc::new(crate::sidebar::model::Sections::default());
         let chrome = Chrome {
             drag_source: Default::default(),
+            memo: Default::default(),
             state: &state,
             window: &browser,
             look: &self.look,

@@ -4,7 +4,7 @@ Run from the repository root with Kani 0.68.0 installed.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/target/kani-transitions"
-RUSTC_WRAPPER='' cargo kani --manifest-path crates/ardia-ui/proofs/Cargo.toml --target-dir "$CARGO_TARGET_DIR" --output-format terse
+RUSTC_WRAPPER='' cargo kani --manifest-path crates/ardia-ui/proofs/Cargo.toml --target-dir "$CARGO_TARGET_DIR" -Z stubbing --output-format terse
 ```
 
 For a failing harness, add `--harness NAME -Z concrete-playback --concrete-playback=print` and omit `--output-format terse`. Preserve the failing input before fixing the transition. The matching Rust tests run in the owning crates with ordinary `cargo test` on their supported platforms.
@@ -29,5 +29,7 @@ The small proof crate compiles the production modules by path. It supplies scala
 | group_confirmation | Two symbolic group members before and after a confirmation prompt. |
 | pane_drop | Zero to three panes and arbitrary machine-word drag endpoints. |
 | pane_focus | Clicked and active tab identities, including an absent active tab and a replacement root. |
+| hoisted_tops_match_a_full_rescan | Zero to three listed rows, a symbolic dragged row, every gap kind and an arbitrary probe row. The gap anchor resolved once must open and lift the probe exactly as rescanning every row does. `group_tail` is stubbed with a last-match lookup so CBMC skips its string prefixes; the Rust sweep `hoisted_tops_match_a_full_rescan_across_every_small_list` covers the real group tail, NaN and infinite tops bit for bit. |
+| hoisted_tops_match_for_every_listed_row | The same with the first row as the dragged row and every listed row as the probe. |
 
 Progress assumes the run loop runs again. Kani checks the sequential decisions, including the eligibility of a fallback. It cannot establish timer delivery, GPU presentation, pixel freshness, callback cadence or thread scheduling. A chrome frame here means the renderer reported a successful draw.

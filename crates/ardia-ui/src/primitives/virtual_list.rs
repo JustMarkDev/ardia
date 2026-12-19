@@ -280,6 +280,26 @@ fn owned_by(window: &str) -> HashSet<SharedString> {
     })
 }
 
+const TAB_LISTS: [&str; 3] = ["history-page:", "bookmarks-tree:", "bookmarks-rows:"];
+
+fn listed_tab<'a>(key: &'a str, window: &str) -> Option<&'a str> {
+    TAB_LISTS
+        .iter()
+        .find_map(|prefix| key.strip_prefix(prefix))
+        .or_else(|| {
+            key.strip_prefix("downloads-page:")?
+                .strip_prefix(window)?
+                .strip_prefix(':')
+        })
+}
+
+pub(crate) fn forget_closed_tab_lists(window: &str, open: impl Fn(&str) -> bool) {
+    let closed = |key: &SharedString| listed_tab(key, window).is_some_and(|tab| !open(tab));
+    LISTS.with(|lists| lists.borrow_mut().retain(|key, _| !closed(key)));
+    HANDLES.with(|handles| handles.borrow_mut().retain(|key, _| !closed(key)));
+    OWNERS.with(|owners| owners.borrow_mut().retain(|key, _| !closed(key)));
+}
+
 pub(crate) fn forget_window(window: &str) {
     let owned = owned_by(window);
     LISTS.with(|lists| {
@@ -924,6 +944,33 @@ struct Probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_of_closed_page_tabs_are_forgotten_and_open_ones_kept() {
+        let keys = [
+            "history-page:tab-closed",
+            "bookmarks-tree:tab-closed",
+            "bookmarks-rows:tab-closed",
+            "downloads-page:window-1:tab-closed",
+            "history-page:tab-open",
+            "downloads-page:window-1:tab-open",
+            "downloads-page:window-1:tab:open",
+            "history-page:tab:open",
+            "downloads-page:window-2:tab-elsewhere",
+            "sidebar-rows:window-1:p",
+        ];
+        for key in keys {
+            with_memory(&SharedString::from(key), |_| {});
+            owned_scroll_handle(key, "window-1");
+        }
+        forget_closed_tab_lists("window-1", |tab| tab == "tab-open" || tab == "tab:open");
+        for key in keys {
+            let kept = keeps_key(|k| k == key);
+            assert_eq!(kept, !key.ends_with("tab-closed"), "{key}");
+        }
+        forget_window("window-1");
+        forget_window("window-2");
+    }
 
     fn rows(n: usize, h: f32) -> Vec<VirtualItem> {
         (0..n)

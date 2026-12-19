@@ -2167,6 +2167,7 @@ mod tests {
                 .expect("the mock host tracks page slots");
             let chrome = crate::window::chrome::Chrome {
                 drag_source: Default::default(),
+                memo: Default::default(),
                 state: &self.state,
                 window: &self.browser,
                 look: &self.look,

@@ -354,6 +354,22 @@ thread_local! {
         std::cell::RefCell::new(Default::default());
 }
 
+fn wiggle_now(
+    started: &mut std::collections::HashMap<String, std::time::Instant>,
+    group: &str,
+) -> (f32, bool) {
+    let Some(at) = started.get(group).copied() else {
+        return (0.0, false);
+    };
+    let elapsed = crate::sidebar::motion_clock::since(at);
+    let value = wiggle_value(elapsed.as_secs_f32() * 1000.0);
+    let playing = elapsed < WIGGLE_STEP * WIGGLE.len() as u32;
+    if value.is_none() && !playing {
+        started.remove(group);
+    }
+    (value.unwrap_or(0.0), playing)
+}
+
 #[derive(IntoElement)]
 struct WiggleTitle {
     host: Arc<dyn crate::UiHost>,
@@ -368,7 +384,7 @@ impl RenderOnce for WiggleTitle {
             let end = meeting.end.filter(|_| meeting.ended_at.is_none())?;
             Some((end - motion_clock::now_ms()) as f64 / 60_000.0)
         });
-        let started = WIGGLES.with(|cell| {
+        let (value, playing) = WIGGLES.with(|cell| {
             let mut cell = cell.borrow_mut();
             let (marks, started) = &mut *cell;
             if let Some(left) = minutes_left
@@ -376,18 +392,9 @@ impl RenderOnce for WiggleTitle {
             {
                 started.insert(self.group.clone(), crate::sidebar::motion_clock::now());
             }
-            started.get(&self.group).copied()
+            wiggle_now(started, &self.group)
         });
-        let value = started
-            .and_then(|at| {
-                wiggle_value(crate::sidebar::motion_clock::since(at).as_secs_f32() * 1000.0)
-            })
-            .unwrap_or(0.0);
-        if value != 0.0
-            || started.is_some_and(|at| {
-                crate::sidebar::motion_clock::since(at) < WIGGLE_STEP * WIGGLE.len() as u32
-            })
-        {
+        if value != 0.0 || playing {
             window.request_animation_frame();
         }
         div()
@@ -1631,6 +1638,20 @@ impl RenderOnce for GroupBlock {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_finished_wiggle_forgets_its_start() {
+        use crate::sidebar::motion_clock;
+        motion_clock::step_by_hand();
+        let mut started = std::collections::HashMap::new();
+        started.insert("meeting".to_owned(), motion_clock::now());
+        motion_clock::advance(std::time::Duration::from_secs(60));
+        assert_eq!(super::wiggle_now(&mut started, "meeting"), (0.0, false));
+        assert!(started.is_empty());
+        started.insert("meeting".to_owned(), motion_clock::now());
+        assert!(super::wiggle_now(&mut started, "meeting").1);
+        assert_eq!(started.len(), 1, "a wiggle still playing keeps its start");
+    }
 
     #[gpui::test]
     fn a_colour_emoji_in_the_group_title_is_drawn_once(cx: &mut gpui::TestAppContext) {

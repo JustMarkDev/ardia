@@ -5823,6 +5823,7 @@ impl BrowserWindowView {
         };
         let chrome = Chrome {
             drag_source: Default::default(),
+            memo: Default::default(),
             state: &state,
             window: &browser,
             look: &self.look,
@@ -6034,6 +6035,7 @@ impl BrowserWindowView {
         let drawn_active = drawn.active_tab(self.window_id.as_str()).cloned();
         let sidebar_chrome = Chrome {
             drag_source: Default::default(),
+            memo: Default::default(),
             state: &drawn,
             window: &drawn_window,
             active: drawn_active.as_ref(),

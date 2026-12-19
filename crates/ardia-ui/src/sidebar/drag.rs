@@ -2347,10 +2347,36 @@ const OTHER_PAGES_KEPT: usize = 4;
 
 thread_local! {
     static TABLE_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static CONTEXT_BUILDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SELECTION_COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SHARED_SELECTION: RefCell<Option<SharedSelection>> = const { RefCell::new(None) };
 }
+
+type SharedSelection = (Arc<ardia_state::windows::BrowserWindow>, Rc<Vec<TabId>>);
 
 pub fn drop_table_builds() -> u64 {
     TABLE_BUILDS.with(std::cell::Cell::get)
+}
+
+pub fn drop_context_builds() -> u64 {
+    CONTEXT_BUILDS.with(std::cell::Cell::get)
+}
+
+pub fn selection_copies() -> u64 {
+    SELECTION_COPIES.with(std::cell::Cell::get)
+}
+
+fn shared_selection(window: &Arc<ardia_state::windows::BrowserWindow>) -> Rc<Vec<TabId>> {
+    SHARED_SELECTION.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if let Some((_, selection)) = cell.as_ref().filter(|(held, _)| Arc::ptr_eq(held, window)) {
+            return Rc::clone(selection);
+        }
+        SELECTION_COPIES.with(|copies| copies.set(copies.get() + 1));
+        let selection = Rc::new(window.chrome.selection.clone());
+        *cell = Some((Arc::clone(window), Rc::clone(&selection)));
+        selection
+    })
 }
 
 fn other_page_tables(key: &TablesKey, build: impl FnOnce() -> DropTables) -> DropTables {
@@ -2388,6 +2414,11 @@ fn rows_leaving_tiles(
 
 impl DropContext {
     pub fn new(c: &Chrome) -> Self {
+        c.memo.drops.get_or_init(|| Self::build(c)).clone()
+    }
+
+    fn build(c: &Chrome) -> Self {
+        CONTEXT_BUILDS.with(|builds| builds.set(builds.get() + 1));
         let key: TablesKey = (
             Arc::as_ptr(&c.state.tabs) as usize,
             Arc::as_ptr(&c.state.groups) as usize,
@@ -2438,9 +2469,7 @@ impl DropContext {
                     opened.extend(left_tiles);
                     crate::sidebar::list_motion::note_opens(c.window.id.as_str(), &opened);
                 }
-                crate::sidebar::tab_badge_motion::retain_tabs(c.window.id.as_str(), |id| {
-                    c.state.tab(id.as_str()).is_some()
-                });
+                crate::window::forget::forget_closed_tabs(c.window.id.as_str(), c.state);
                 drag_motion::note_order(
                     &key.4,
                     &tables.3,
@@ -2465,7 +2494,7 @@ impl DropContext {
             order,
             profile,
             current,
-            selection: Rc::new(c.window.chrome.selection.clone()),
+            selection: shared_selection(c.window),
             splits,
             tab_hold: c.state.settings.tab_hold,
             folded,

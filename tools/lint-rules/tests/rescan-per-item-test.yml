@@ -1,0 +1,11 @@
+id: rescan-per-item
+valid:
+  - "fn f(frames: &[F], gap: G) -> Option<F> { let tops = Tops::new(frames, gap); frames.iter().find_map(|f| tops.top(f)) }"
+  - "fn f(rows: &[R]) -> Vec<u8> { rows.iter().map(|row| weigh(row, rows.len())).collect() }"
+  - "fn f(p: &[P]) -> usize { p.iter().filter(|p| text(p, 1)).count() }"
+  - "fn f(tabs: Vec<T>) -> Option<M> { tabs.iter().all(|t| t.ok).then(|| message(tabs)) }"
+  - "fn f(seen: &[A], all: &[A]) -> bool { seen.iter().zip(all).all(|(seen, other)| same(seen, other)) }"
+invalid:
+  - "fn f(frames: &[F], gap: G) -> Option<F> { frames.iter().find_map(|f| shown_top(f, frames, gap)) }"
+  - "fn f(rows: &[R]) -> Vec<f32> { rows.iter().filter(|r| r.on).map(|r| offset(r, rows)).collect() }"
+  - "fn f(rows: &[R], y: f32) -> Option<usize> { rows.iter().position(|r| { let top = top_of(r, rows); top > y }) }"

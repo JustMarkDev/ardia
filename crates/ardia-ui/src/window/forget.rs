@@ -175,6 +175,13 @@ macro_rules! window_state {
 
 pub(crate) use window_state;
 
+pub(crate) fn forget_closed_tabs(window: &str, state: &ardia_state::BrowserState) {
+    crate::sidebar::tab_badge_motion::retain_tabs(window, |id| state.tab(id.as_str()).is_some());
+    crate::primitives::virtual_list::forget_closed_tab_lists(window, |tab| {
+        state.tab(tab).is_some()
+    });
+}
+
 pub fn forget_window(window: &WindowId, cx: &mut App) {
     let key = window.as_str();
     if let Some(handle) = crate::window::WindowRegistry::get(window, cx) {

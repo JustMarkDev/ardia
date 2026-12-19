@@ -56,8 +56,14 @@ impl ChromeUi {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct RenderMemo {
+    pub(crate) drops: std::cell::OnceCell<crate::sidebar::drag::DropContext>,
+}
+
 pub struct Chrome<'a> {
     pub(crate) drag_source: std::cell::OnceCell<std::rc::Rc<crate::window::panes::DragSource>>,
+    pub(crate) memo: RenderMemo,
     pub state: &'a Arc<BrowserState>,
     pub window: &'a Arc<BrowserWindow>,
     pub look: &'a Look,
@@ -77,6 +83,7 @@ impl<'a> Chrome<'a> {
         let look = self.look.ink();
         Chrome {
             drag_source: self.drag_source.clone(),
+            memo: self.memo.clone(),
             look,
             p: &look.p,
             ..*self
@@ -87,6 +94,7 @@ impl<'a> Chrome<'a> {
         let look = self.look.surface();
         Chrome {
             drag_source: Default::default(),
+            memo: self.memo.clone(),
             look,
             p: &look.p,
             ..*self

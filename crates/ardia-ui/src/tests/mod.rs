@@ -51,6 +51,7 @@ mod handoff_card;
 mod hide_tabs_keys;
 mod history_page;
 mod host_data;
+mod hot_path_scaling;
 #[cfg(debug_assertions)]
 mod hot_reload;
 mod hover_card_aim;

@@ -453,7 +453,7 @@ impl Look {
         hsla(self.treatment.page_background())
     }
 
-    #[cfg(any(debug_assertions, feature = "preview"))]
+    #[cfg(any(debug_assertions, test, feature = "preview"))]
     pub(crate) fn gallery(theme: Theme, glass_tint: Option<f64>) -> Self {
         use ardia_state::settings::InterfaceStyle;
         let mut state = BrowserState::default();
