@@ -6,7 +6,9 @@
 # (windows_pin.py; a row-win-x64 or row-win-arm64 alone only names the release), on the branch engine-tables/<run>,
 # opens an issue for it and a pull request that closes it. Where the organization doesn't let Actions open pull requests,
 # the issue says which branch a maintainer opens one from. A row already on main is skipped; nothing left to add opens
-# nothing.
+# nothing. Once the new issue is open, each earlier open one superseded_tables.py finds superseded (every row it names
+# is on main, in the new branch, or no longer main's key) is closed with a pointer to the new issue, as is any open
+# pull request from its branch; an earlier issue still holding a row main needs stays open, and a failed close only warns.
 #
 #   commit-tables.sh --rows-json <json of the jobs' outputs> --run <id> [--retries <n>]
 set -euo pipefail
@@ -105,11 +107,40 @@ note=""
 issue=$(gh issue create -R "$gh_repo" --title "Prebuilt engine rows for ${added[*]}" \
   --body "Engine CI run $run published engines whose rows aren't in the prebuilt tables yet. The branch $branch adds them.$note")
 number=${issue##*/}
+pr_failed=0
 pr_err=$(mktemp)
 if ! gh pr create -R "$gh_repo" --head "$branch" --base main --title "Prebuilt engines: ${added[*]}" \
   --body "Closes #$number"$'\n\n'"Rows published by Engine CI run $run.$note" 2>"$pr_err"; then
   cat "$pr_err" >&2
-  grep -q 'not permitted to create or approve pull requests' "$pr_err" || exit 1
-  gh issue comment "$number" -R "$gh_repo" --body "GitHub Actions may not open pull requests in this organization, so a maintainer opens one: \`gh pr create --head $branch --base main --fill\` with \`Closes #$number\` in its description." >&2
-  echo "::warning::opened #$number for $branch; Actions can't open its pull request here, so a maintainer does"
+  if grep -q 'not permitted to create or approve pull requests' "$pr_err"; then
+    gh issue comment "$number" -R "$gh_repo" --body "GitHub Actions may not open pull requests in this organization, so a maintainer opens one: \`gh pr create --head $branch --base main --fill\` with \`Closes #$number\` in its description." >&2
+    echo "::warning::opened #$number for $branch; Actions can't open its pull request here, so a maintainer does"
+  else
+    pr_failed=1
+  fi
 fi
+close_superseded() {
+  local listing verdicts old old_branch pull
+  [[ "$number" =~ ^[0-9]+$ ]] || return 1
+  listing=$(mktemp)
+  gh issue list -R "$gh_repo" --state open --search 'in:title "Prebuilt engine rows for" author:app/github-actions' \
+    --limit 200 --json number,title,body,author >"$listing" || return 1
+  verdicts=$(python3 -I "$repo/scripts/engine/ci/superseded_tables.py" --issues "$listing" --new "$number" --repo "$repo") || return 1
+  rm -f "$listing"
+  while IFS=$'\t' read -r old old_branch; do
+    [ -n "$old" ] || continue
+    if ! gh issue close "$old" -R "$gh_repo" --reason "not planned" \
+      --comment "Superseded by #$number: every row this issue adds is on main, in $branch, or no longer main's engine key."; then
+      echo "::warning::couldn't close superseded #$old"
+      continue
+    fi
+    echo "commit-tables: closed #$old, superseded by #$number"
+    [ -n "$old_branch" ] && [ "$old_branch" != "$branch" ] || continue
+    for pull in $(gh pr list -R "$gh_repo" --head "$old_branch" --state open --json number --jq '.[].number' || echo); do
+      gh pr close "$pull" -R "$gh_repo" --delete-branch --comment "Superseded by #$number." ||
+        echo "::warning::couldn't close #$pull from $old_branch"
+    done
+  done <<<"$verdicts"
+}
+close_superseded || echo "::warning::couldn't close the prebuilt engine row issues #$number supersedes"
+exit "$pr_failed"
