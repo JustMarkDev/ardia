@@ -186,8 +186,9 @@ package job red after almost every merge.
      the pinned `ardia` command). `--fast` compresses every format at its quickest level (`xz -0`, a zstd `-1` `.deb`,
      AppImage and `.rpm`), since CI packages are tested and thrown away; `release.sh` never passes it, so releases keep
      `xz -6`, `dpkg-deb -Zxz`, zstd 19 squashfs and `w19T.zstdio`. package.py prints how long each format took.
-  3. Run `scripts/linux/smoke-gpui.mjs` on the tarball under Xvfb and, at the same time, on a headless sway with
-     `--wayland` (each with its own display, scratch data folder and output folder): the layout, then `hello`, `status`, a loaded tab,
+  3. For unversioned CI, separate X11 and Wayland jobs package the same compiled binaries and run
+     `scripts/linux/smoke-gpui.mjs` under Xvfb and headless sway (`--wayland`) respectively. Only X11 builds
+     the AppImage and runs optional DRM verification. Each job checks the layout, then `hello`, `status`, a loaded tab,
      that tab's solid-colour page on the X screen (`scripts/linux/screen_color.py` reads the root window; a tab can
      finish loading while its page never draws) and `quit` over `ArdiaControl.sock` (layout only while the engine
      can't load `libardia_app.so`). An unpainted page fails the smoke unless the engine is the nearest published one
@@ -214,7 +215,8 @@ package job red after almost every merge.
      (dependencies resolve, every library is found, `chrome-sandbox` is setuid root, the AppArmor profile only where
      the 4.0 ABI is, `apt purge` leaves nothing); a failure blocks CI or drops the release .deb.
   6. Upload the packages, their SHA-256 files and `provenance.txt` as the `linux` artifact, and the smoke report,
-     with both smoke videos and their `recorder.log`, as `smoke-gpui-linux-x64`, for 14 days.
+     videos and recorder logs for 14 days. Unversioned CI keeps X11 results in `smoke-gpui-linux-<cpu>` and
+     Wayland results in `smoke-gpui-linux-<cpu>-wayland` so both survive a failure.
 - **Distribution packages.** On full non-release runs, the six `gpui-install` jobs start host apt after restoring
   its cache. Only that step passes eatmydata through sudo. Artifact downloads, other cache restores and container
   preparation overlap apt, and packaging waits for apt and the engine. The sparse checkout includes the files

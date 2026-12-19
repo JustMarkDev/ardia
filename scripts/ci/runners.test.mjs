@@ -159,6 +159,13 @@ test("every Blacksmith allowlist entry names a job that still runs on that label
   }
 });
 
+test("only versioned Linux x64 packages use 16 vCPUs", () => {
+  const { jobs } = YAML.parse(readFileSync(join(WORKFLOWS, "linux.yml"), "utf8"));
+  const runner = jobs["gpui-x64"]["runs-on"];
+  assert.doesNotMatch(runner, /outputs.full/);
+  assert.ok(runner.includes("inputs.version != '' && 'blacksmith-16vcpu-ubuntu-2404'"));
+});
+
 test("GPUI macOS lint stays on free macos-26", () => {
   const { jobs } = YAML.parse(readFileSync(join(WORKFLOWS, "gpui.yml"), "utf8"));
   assert.deepEqual(runnerLabels(jobs["macos-lint"]), ["macos-26"]);

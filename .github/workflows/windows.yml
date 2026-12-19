@@ -164,9 +164,17 @@ jobs:
               const land = labels.includes("land");
               draftSkipped = Boolean(pr.draft) && !fullCi && !land;
               full = build = arm64 = fullCi;
-              if (!draftSkipped && !full && process.env.BASE) {
+              if (!draftSkipped && !full) {
+                let base = process.env.BASE;
                 try {
-                  ({ full, build } = JSON.parse(execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--package", "windows", "--base", process.env.BASE], { encoding: "utf8" })));
+                  const head = execFileSync("git", ["rev-parse", "--verify", "HEAD^2"], { encoding: "utf8" }).trim();
+                  if (head === context.payload.pull_request.head.sha) base = "HEAD^1";
+                } catch {
+                  core.info("No PR merge parent, using the event base");
+                }
+                try {
+                  if (!base) throw new Error("missing PR base");
+                  ({ full, build } = JSON.parse(execFileSync("python3", ["-I", "scripts/ci/gpui-plan.py", "--package", "windows", "--base", base], { encoding: "utf8" })));
                 } catch (error) {
                   core.warning(`the packaging diff failed, so this runs the full checks: ${error.message}`);
                   full = build = arm64 = true;
@@ -343,8 +351,24 @@ jobs:
           set -euo pipefail
           rm -f "$RUNNER_TEMP/sources.status"
           cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
-          rc=0
-          GIT_TERMINAL_PROMPT=0 git -c core.sparseCheckoutCone=false sparse-checkout add --stdin <<< "$WINDOWS_SOURCES" || rc=$?
+          for attempt in 1 2 3; do
+            rc=0
+            GIT_TERMINAL_PROMPT=0 node - <<'NODE' || rc=$?
+          const { spawn, execFileSync } = require("node:child_process");
+          const git = spawn("git", ["-c", "core.sparseCheckoutCone=false", "sparse-checkout", "add", "--stdin"], { stdio: ["pipe", "inherit", "inherit"] });
+          git.stdin.end(process.env.WINDOWS_SOURCES);
+          const timer = setTimeout(() => {
+            execFileSync("taskkill.exe", ["/pid", String(git.pid), "/t", "/f"], { timeout: 5000 });
+          }, 60000);
+          git.on("exit", code => {
+            clearTimeout(timer);
+            process.exitCode = code ?? 1;
+          });
+          NODE
+            if [ "$rc" = 0 ]; then break; fi
+            echo "Windows sparse checkout attempt $attempt failed ($rc)"
+            rm -f .git/index.lock .git/info/sparse-checkout.lock
+          done
           echo "$rc" > "$RUNNER_TEMP/sources.part"
           mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
           BASH
@@ -358,9 +382,8 @@ jobs:
           cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
           cache_toolchain: "false"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          cache_path: |
+          cache_path: &windows-cargo-paths |
             ~/.cargo/registry/index
-            ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
           target: ${{ env.TARGET }}
@@ -452,6 +475,14 @@ jobs:
           set -euo pipefail
           python -I scripts/ci/gpui-tests.py prune-package "$RUNNER_TEMP/win-build/app.jsonl" "$TARGET" "$APP_PROFILE"
           du -sh "target/$APP_PROFILE" "target/$TARGET/$APP_PROFILE" || true
+      - name: Exclude the staged x64 host DLL from the CI cache
+        if: env.PACKAGE_BUILD == 'true' && env.APP_PROFILE == 'ci-package' && steps.env.outputs.save == 'true'
+        shell: pwsh
+        run: |
+          $profileDir = "target\$env:TARGET\$env:APP_PROFILE"
+          if (Test-Path -LiteralPath $profileDir) {
+            Get-ChildItem -LiteralPath $profileDir -Recurse -Filter "ardia_app_host*.dll" -File -ErrorAction SilentlyContinue | Remove-Item -Force
+          }
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -459,11 +490,7 @@ jobs:
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
-          cache_path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
+          cache_path: *windows-cargo-paths
       - &save-verifier
         if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.verifier.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -476,12 +503,23 @@ jobs:
         with:
           path: packages/core-rs/target
           key: gpui-win-verify-v1-${{ env.SLUG }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+      - name: Compress Windows x64 binaries
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v zstd >/dev/null; then
+            choco install -y zstandard --no-progress
+            export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          fi
+          cd "$RUNNER_TEMP/win-bins"
+          zstd -T0 -1 ardia_app_host.dll ardia-update-verify.exe
       - if: ${{ success() && env.PACKAGE_BUILD == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: windows-x64-bins
           overwrite: true
-          path: ${{ runner.temp }}/win-bins
+          path: ${{ runner.temp }}/win-bins/*.zst
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -614,6 +652,17 @@ jobs:
         with:
           name: windows-x64-bins
           path: ${{ runner.temp }}/win-bins
+      - name: Extract Windows x64 binaries
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        run: &extract-windows-x64 |
+          set -euo pipefail
+          if ! command -v zstd >/dev/null; then
+            choco install -y zstandard --no-progress
+            export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          fi
+          cd "$RUNNER_TEMP/win-bins"
+          zstd -d ardia_app_host.dll.zst ardia-update-verify.exe.zst
       - id: ubo
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/ubo
@@ -903,6 +952,9 @@ jobs:
         with:
           name: windows-x64-bins
           path: ${{ runner.temp }}/win-bins
+      - name: Extract Windows x64 binaries
+        shell: bash
+        run: *extract-windows-x64
       - id: ubo
         uses: ./.github/actions/ubo
         with:
@@ -1017,11 +1069,7 @@ jobs:
           cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
           cache_toolchain: "false"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          cache_path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
+          cache_path: *windows-cargo-paths
           target: aarch64-pc-windows-msvc
           use_lld: "true"
           restore_times: "false"
@@ -1073,11 +1121,7 @@ jobs:
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
-          cache_path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
+          cache_path: *windows-cargo-paths
       - *save-verifier
       - *save-verifier-target
       - if: ${{ success() && env.PACKAGE_BUILD == 'true' }}

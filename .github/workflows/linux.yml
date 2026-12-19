@@ -87,6 +87,13 @@ on:
 permissions:
   contents: read
 
+env:
+  GIT_CONFIG_COUNT: "2"
+  GIT_CONFIG_KEY_0: http.lowSpeedLimit
+  GIT_CONFIG_VALUE_0: "1000"
+  GIT_CONFIG_KEY_1: http.lowSpeedTime
+  GIT_CONFIG_VALUE_1: "30"
+
 concurrency:
   group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
@@ -95,7 +102,7 @@ jobs:
   gate:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -103,6 +110,7 @@ jobs:
       run: ${{ steps.vouch.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -120,7 +128,7 @@ jobs:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -133,6 +141,7 @@ jobs:
       engine_history: ${{ steps.engine-history.outputs.keys }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -228,18 +237,23 @@ jobs:
             /packages/core-rs/ /packages/ardiacore/ios/page_script.js
             /packages/ardiacore/prebuilt-engines-linux.tsv /scripts/linux/fetch-engine.sh
           )
-          if timeout -k 5 15 git sparse-checkout add "${paths[@]}" &&
-             keys=$(timeout -k 5 20 scripts/linux/fetch-engine.sh --print-history); then
-            echo "keys=$keys" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Engine history unavailable, using per-job lookup"
-          fi
+          for attempt in 1 2 3; do
+            if timeout -k 5 60 git sparse-checkout add "${paths[@]}"; then
+              if keys=$(timeout -k 5 20 scripts/linux/fetch-engine.sh --print-history); then
+                echo "keys=$keys" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              break
+            fi
+            echo "Linux sparse checkout attempt $attempt failed"
+          done
+          echo "::warning::Engine history unavailable, using per-job lookup"
 
   gpui-x64:
     name: Linux GPUI (x64)
     needs: [gate, identity]
     if: ${{ !cancelled() && inputs.cpu != 'arm64' && needs.identity.result == 'success' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
-    runs-on: ${{ needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || needs.identity.outputs.package_build == 'true' && inputs.version != '' && 'blacksmith-16vcpu-ubuntu-2404' || needs.identity.outputs.package_build == 'true' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ${{ needs.identity.outputs.package_build == 'true' && inputs.version != '' && 'blacksmith-16vcpu-ubuntu-2404' || needs.identity.outputs.package_build == 'true' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -265,6 +279,7 @@ jobs:
           sudo git config --system http.lowSpeedLimit 1000 2>/dev/null || git config --global http.lowSpeedLimit 1000
           sudo git config --system http.lowSpeedTime 30 2>/dev/null || git config --global http.lowSpeedTime 30
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         if: env.PACKAGE_BUILD == 'true'
         with:
           persist-credentials: false
@@ -445,6 +460,7 @@ jobs:
         run: *parallel_checkout
       - &release_checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
       - &prepare_binary_runner
@@ -847,6 +863,7 @@ jobs:
     steps:
       - *parallel_checkout_step
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -912,7 +929,15 @@ jobs:
           key: ${{ steps.apt-meta.outputs.key }}
 
   gpui-verify:
-    name: Linux GPUI verify (x64)
+    name: Linux GPUI verify (x64)${{ matrix.suffix }}
+    strategy: &verify_displays
+      fail-fast: false
+      matrix:
+        include:
+          - display: X11
+            suffix: ""
+          - display: Wayland
+            suffix: -wayland
     needs: [gate, identity, gpui-x64]
     if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-x64.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
@@ -935,8 +960,8 @@ jobs:
     steps: &gpui_verify_steps
       - *parallel_checkout_step
       - &binary_checkout
-        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -1013,6 +1038,7 @@ jobs:
         with:
           out_dir: ${{ runner.temp }}/gpui-ubo
       - id: appimage-cache
+        if: matrix.display == 'X11'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-appimage
@@ -1091,18 +1117,21 @@ jobs:
             --version "$VERSION"
             --update-verify "$RUNNER_TEMP/linux-bins/ardia-update-verify"
             --destination "$out/Ardia-$VERSION-linux-$CPU.tar.xz"
-            --appimage "$out/Ardia-$VERSION-linux-$CPU.AppImage"
             --fast
           )
+          if [ "${{ matrix.display }}" = X11 ]; then
+            args+=(--appimage "$out/Ardia-$VERSION-linux-$CPU.AppImage")
+          fi
           if [ "$FULL" != true ] && [ "$RELEASE_MODE" != true ]; then
             args+=(--allow-host-glibc)
           fi
           timeout -k 1m 25m python3 scripts/linux/package.py --cpu "$CPU" "${args[@]}"
-      - name: Smoke X11 and Wayland
+      - name: Smoke ${{ matrix.display }}
         id: smoke
         if: ${{ !cancelled() && steps.ci-package.outcome == 'success' }}
         timeout-minutes: 30
         env:
+          SMOKE_DISPLAY: ${{ matrix.display }}
           HAS_LOADER: ${{ steps.prep.outputs.has_loader }}
           ENGINE_EXACT: ${{ steps.prep.outputs.engine_exact }}
           HAS_WAYLAND: ${{ steps.prep.outputs.has_wayland }}
@@ -1121,65 +1150,40 @@ jobs:
             echo "$((SECONDS - started)) $rc" >"$logs/$kind.time"
             return "$rc"
           }
-          run_smoke() {
-            local root="$RUNNER_TEMP/smoke-env/$1"
-            shift
-            export HOME="$root-home" XDG_RUNTIME_DIR="$root-runtime"
-            unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
-            mkdir -p "$RUNNER_TEMP/smoke-env" || return
-            mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" || return
-            timeout -k 30s 10m dbus-run-session -- node scripts/linux/smoke-gpui.mjs "$@"
-          }
-          x11_rc=0
-          wayland_rc=""
+          smoke_rc=0
           drm_rc=""
-          (
-            started=$SECONDS rc=0
-            smoke_args=(--package "$package" --out "$RUNNER_TEMP/smoke-gpui" --expected-version "$VERSION" --require-ubo)
+          smoke_args=(--package "$package" --expected-version "$VERSION" --require-ubo)
+          if [ "$SMOKE_DISPLAY" = X11 ]; then
+            kind=x11
+            smoke_args+=(--out "$RUNNER_TEMP/smoke-gpui")
             if [ "$HAS_LOADER" != true ]; then
-              echo "::notice::the nearest published Linux engine lacks ArdiaAppStart (#6205); running layout-only smoke verification until the #6205 engine is published"
+              echo "::notice::Engine lacks ArdiaAppStart (#6205), running layout-only verification"
               smoke_args+=(--layout-only)
             else
               smoke_args+=(--record)
             fi
             if [ "$ENGINE_EXACT" != true ]; then
-              echo "::notice::the Linux engine is the nearest published one, not this commit's own, so a page that loads but never paints is a warning here"
               smoke_args+=(--allow-unpainted)
             fi
-            run_smoke x11 "${smoke_args[@]}" || rc=$?
-            echo "$((SECONDS - started)) $rc" >"$logs/x11.time"
-            exit "$rc"
-          ) >"$logs/x11.log" 2>&1 &
-          x11_pid=$!
-          if [ "$HAS_LOADER" = true ]; then
-            wayland_rc=0
-            (
-              started=$SECONDS rc=0
-              if [ "$HAS_WAYLAND" != true ]; then
-                missing=()
-                if [ "$HAS_WAYLAND_LIB" != true ]; then missing+=("the shared libwayland-client.so.0"); fi
-                if [ "$HAS_WAYLAND_SWITCH" != true ]; then missing+=("the ardia-shared-wayland-display switch in chrome"); fi
-                missing_text=$(printf '%s and ' "${missing[@]}")
-                missing_text=${missing_text% and }
-                echo "::notice::the nearest published Linux engine lacks $missing_text (#6716); skipping the native Wayland smoke"
-                touch "$logs/wayland.skipped" || rc=1
-              else
-                wayland_args=(--wayland --record --package "$package" --out "$RUNNER_TEMP/smoke-gpui-wayland" --expected-version "$VERSION" --require-ubo)
-                if [ "$ENGINE_EXACT" != true ]; then
-                  wayland_args+=(--allow-chrome-input-gap)
-                fi
-                run_smoke wayland "${wayland_args[@]}" || rc=$?
-              fi
-              echo "$((SECONDS - started)) $rc" >"$logs/wayland.time"
-              exit "$rc"
-            ) >"$logs/wayland.log" 2>&1 &
-            wayland_pid=$!
+          else
+            kind=wayland
+            if [ "$HAS_LOADER" != true ] || [ "$HAS_WAYLAND" != true ]; then
+              echo "::notice::Skipping native Wayland (#6716). Loader=$HAS_LOADER library=$HAS_WAYLAND_LIB switch=$HAS_WAYLAND_SWITCH"
+              touch "$logs/wayland.skipped"
+              exit 0
+            fi
+            smoke_args+=(--wayland --record --out "$RUNNER_TEMP/smoke-gpui-wayland")
+            if [ "$ENGINE_EXACT" != true ]; then
+              smoke_args+=(--allow-chrome-input-gap)
+            fi
           fi
-          wait "$x11_pid" || x11_rc=$?
-          if [ "$HAS_LOADER" = true ]; then
-            wait "$wayland_pid" || wayland_rc=$?
-          fi
-          if [ "$DRM_CHECK" = true ]; then
+          (
+            export HOME="$RUNNER_TEMP/$kind-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/$kind-runtime"
+            unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
+            mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" || exit 1
+            run_timed "$kind" timeout -k 30s 10m dbus-run-session -- node scripts/linux/smoke-gpui.mjs "${smoke_args[@]}"
+          ) || smoke_rc=$?
+          if [ "$DRM_CHECK" = true ] && [ "$kind" = x11 ]; then
             drm_rc=0
             run_timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" || drm_rc=$?
           fi
@@ -1206,24 +1210,23 @@ jobs:
             cat "$RUNNER_TEMP/drm/drm-check.md" >> "$GITHUB_STEP_SUMMARY"
           fi
           failed=0
-          [ "$x11_rc" = 0 ] || failed=1
-          [ -z "$wayland_rc" ] || [ "$wayland_rc" = 0 ] || failed=1
+          [ "$smoke_rc" = 0 ] || failed=1
           if [ -n "$drm_rc" ] && [ "$drm_rc" != 0 ]; then
             echo "::error::Widevine video doesn't play in Ardia-$VERSION-linux-$CPU.tar.xz (drm-check.md above)"
             failed=1
           fi
           exit "$failed"
-      - if: ${{ success() && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && matrix.display == 'X11' && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - if: ${{ success() && steps.appimage-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && matrix.display == 'X11' && steps.appimage-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-appimage
           key: linux-appimage-v1-${{ env.CPU }}-${{ hashFiles('scripts/linux/linux_formats.py') }}
-      - if: ${{ success() && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && matrix.display == 'X11' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
@@ -1231,7 +1234,7 @@ jobs:
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: smoke-gpui-linux-${{ env.CPU }}
+          name: smoke-gpui-linux-${{ env.CPU }}${{ matrix.suffix }}
           overwrite: true
           path: |
             ${{ runner.temp }}/smoke-gpui/smoke-gpui.md
@@ -1251,7 +1254,8 @@ jobs:
           retention-days: 14
 
   gpui-verify-arm64:
-    name: Linux GPUI verify (arm64)
+    name: Linux GPUI verify (arm64)${{ matrix.suffix }}
+    strategy: *verify_displays
     needs: [gate, identity, gpui-arm64]
     if: ${{ !cancelled() && needs.identity.result == 'success' && needs.gpui-arm64.result == 'success' && needs.identity.outputs.package_build == 'true' && inputs.version == '' && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04-arm
@@ -1707,6 +1711,7 @@ jobs:
     env: *release_arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
           filter: blob:none

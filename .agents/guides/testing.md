@@ -58,6 +58,8 @@ holds the rest.
   On fresh Mac releases, `gpui-smoke` and `gpui-invariants` consume the signed ZIP while `appcast-deltas` builds
   Sparkle updates on `blacksmith-6vcpu-macos-27`. Both `gpui-update-smoke` and `publish` require that feed.
   `intel-launch` stays on the same Blacksmith tier for Rosetta 2 (#10622).
+  Linux x64 uses 8 vCPUs for all `ci-package` builds, including full CI, and 16 vCPUs for versioned releases.
+  Each non-release Linux display smoke runs on its own free runner.
 - `linux.yml` starts on what the Linux fixture suites read (the desktop packages' sources, the engine sources, its
   scripts, and the few Mac files the parity fixtures compare against, which `workflow-paths.test.mjs` finds in the
   suites and checks), not on the rest of the Mac, iPhone, Android or Windows native code; `windows-engine-inputs.yml`

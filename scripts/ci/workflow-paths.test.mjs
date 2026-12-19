@@ -268,14 +268,17 @@ test("desktop packaging plans even for foreign OS sources so skipped builds can 
       assert.ok(matched(triggers, path), path);
     }
     assert.match(text, /sparse-checkout: \|\n +version.env\n +scripts\/ci\/gpui-plan.py/);
+    const depth = YAML.parse(text).jobs.identity.steps.find((step) => step.id === "depth").with.script;
+    assert.ok(depth.includes('["rev-parse", "--verify", "HEAD^2"]'));
     if (name === "linux.yml") {
-      const depth = YAML.parse(text).jobs.identity.steps.find((step) => step.id === "depth").with.script;
-      assert.ok(depth.includes('["rev-parse", "--verify", "HEAD^2"]'));
       assert.ok(depth.includes("head !== context.payload.pull_request.head.sha"));
       assert.ok(depth.includes('"--package", "linux", "--base", "HEAD^1"'));
       assert.doesNotMatch(depth, /process\.env\.BASE/);
     } else {
-      assert.ok(text.includes('"--package", "windows", "--base", process.env.BASE'));
+      const pr = depth.split('} else if (context.eventName === "push")')[0];
+      assert.ok(pr.includes('if (head === context.payload.pull_request.head.sha) base = "HEAD^1"'));
+      assert.ok(pr.includes('let base = process.env.BASE'));
+      assert.ok(pr.includes('"--package", "windows", "--base", base'));
     }
   }
 });
@@ -1166,32 +1169,38 @@ test("Linux release assembly preserves package checksums and replaces deferred F
   assert.match(readFileSync(join(dir, "provenance.txt"), "utf8"), /flatpak dropped: Flatpak build failed in run 43/);
 });
 
-test("Linux verification joins both displays and reports failures in X11 then Wayland order", (t) => {
-  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-verify"];
-  const smoke = steps.find((step) => step.id === "smoke").run;
-  const dir = mkdtempSync(join(tmpdir(), "linux-smoke-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const summary = join(dir, "summary");
-  const mock = `
-    mkfifo "$RUNNER_TEMP/ready"
-    exec 3<>"$RUNNER_TEMP/ready"
-    timeout() {
-      echo "$HOME $XDG_RUNTIME_DIR"
-      if [[ "$*" == *--wayland* ]]; then
-        echo ready >&3
-        return 42
-      fi
-      read -r -t 5 <&3 || return 99
-      return 41
-    }
-  `;
-  const result = spawnSync("bash", ["-c", mock + smoke], {
-    encoding: "utf8", timeout: 10000,
-    env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, VERSION: "test", CPU: "x64", HAS_LOADER: "true", HAS_WAYLAND: "true", ENGINE_EXACT: "true", DRM_CHECK: "false" },
-  });
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stdout, /::group::x11\n.*x11-home .*x11-runtime\n::endgroup::[\s\S]+::group::wayland\n.*wayland-home .*wayland-runtime\n::endgroup::/);
-  assert.match(readFileSync(summary, "utf8"), /\| x11 \| \d+ \| 41 \|\n\| wayland \| \d+ \| 42 \|/);
+test("Linux verifies each recorded display independently and keeps both failure reports", (t) => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  const { steps, strategy } = jobs["gpui-verify"];
+  assert.deepEqual(jobs["gpui-verify-arm64"].strategy, strategy);
+  assert.equal(strategy["fail-fast"], false);
+  assert.deepEqual(strategy.matrix.include, [{ display: "X11", suffix: "" }, { display: "Wayland", suffix: "-wayland" }]);
+  assert.equal(steps.find((step) => step.uses?.startsWith("actions/upload-artifact@")).with.name, "smoke-gpui-linux-${{ env.CPU }}${{ matrix.suffix }}");
+  const smoke = steps.find((step) => step.id === "smoke");
+  assert.equal(smoke.env.SMOKE_DISPLAY, "${{ matrix.display }}");
+  for (const { display } of strategy.matrix.include) {
+    const dir = mkdtempSync(join(tmpdir(), "linux-smoke-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const summary = join(dir, "summary");
+    const mock = `
+      timeout() {
+        echo "$HOME $XDG_RUNTIME_DIR $*"
+        if [[ "$*" == *--wayland* ]]; then return 42; fi
+        return 41
+      }
+    `;
+    const result = spawnSync("bash", ["-c", mock + smoke.run], {
+      encoding: "utf8", timeout: 10000,
+      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, VERSION: "test", CPU: "x64",
+        SMOKE_DISPLAY: display, HAS_LOADER: "true", HAS_WAYLAND: "true", ENGINE_EXACT: "true", DRM_CHECK: "false" },
+    });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    const kind = display.toLowerCase();
+    assert.ok(result.stdout.includes(`${dir}/${kind}-home ${dir}/${kind}-runtime`));
+    assert.match(result.stdout, /--require-ubo .*--record/);
+    const rows = [...readFileSync(summary, "utf8").matchAll(/\| (\w+) \| \d+ \| (\d+) \|/g)];
+    assert.deepEqual(rows.map((row) => row.slice(1)), [[kind, display === "X11" ? "41" : "42"]]);
+  }
 });
 
 function sparseSelection(t, checkout) {
@@ -1353,6 +1362,35 @@ test("GPUI Windows checks out compile inputs on the builder and selectors and ru
   assert.deepEqual(selected("windows", [...tests, ...build, ...unrelated]), tests);
 });
 
+test("desktop sparse checkout retries are bounded and preserve each job's failure policy", (t) => {
+  const linux = YAML.parse(workflow("linux.yml")).jobs.identity.steps.find((step) => step.id === "engine-history").run;
+  const windows = YAML.parse(workflow("windows.yml")).jobs["gpui-x64-build"].steps.find((step) => step.env?.WINDOWS_SOURCES);
+  assert.match(linux, /timeout -k 5 60 git sparse-checkout add/);
+  assert.match(windows.run, /taskkill\.exe[\s\S]+}, 60000\)/);
+  for (const success of [1, 3, 4]) {
+    const dir = mkdtempSync(join(tmpdir(), "checkout-retry-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const run = (script) => spawnSync("bash", ["-ec", script], {
+      cwd: dir, encoding: "utf8", timeout: 10000,
+      env: { ...process.env, ...windows.env, RUNNER_TEMP: dir, GITHUB_OUTPUT: join(dir, "output"), PATH: `${dir}:${process.env.PATH}` },
+    });
+    writeFileSync(join(dir, "git"), `#!/bin/bash\necho attempt >> calls\ncat >/dev/null\n[[ $(wc -l < calls) -eq ${success} ]] || exit 42\n`, { mode: 0o755 });
+    const result = run(windows.run + "\nwait \"$!\"");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(join(dir, "sources.status"), "utf8").trim(), success > 3 ? "42" : "0");
+    assert.equal(readFileSync(join(dir, "calls"), "utf8"), "attempt\n".repeat(Math.min(success, 3)));
+    const history = run(`timeout() {
+      if [[ "$4" == git ]]; then echo attempt; (( ++attempts >= ${success} )); else echo history; fi
+    }
+    attempts=0
+    ${linux}`);
+    assert.equal(history.status, 0, history.stderr);
+    assert.equal(history.stdout.match(/^attempt$/gm)?.length, Math.min(success, 3));
+    if (success > 3) assert.match(history.stdout, /using per-job lookup/);
+    else assert.equal(readFileSync(join(dir, "output"), "utf8"), "keys=history\n");
+  }
+});
+
 test("Linux parallel checkout bounds slow transfers and stalled promisor connections", () => {
   const { jobs } = YAML.parse(workflow("linux.yml"));
   for (const id of ["gpui-x64", "gpui-arm64", "gpui-scripts", "gpui-verify", "gpui-verify-arm64", "gpui-install",
@@ -1364,7 +1402,6 @@ test("Linux parallel checkout bounds slow transfers and stalled promisor connect
     for (const setting of ["checkout.workers 0", "http.lowSpeedLimit 1000", "http.lowSpeedTime 30"]) {
       for (const scope of ["system", "global"]) assert.ok(setup.run.includes(`git config --${scope} ${setting}`), id);
     }
-    if (steps[checkout].with.filter === "blob:none") assert.equal(steps[checkout]["timeout-minutes"], 3);
   }
 });
 
@@ -1510,6 +1547,41 @@ test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fa
       assert.equal(existsSync(join(dir, "win-build/verify.log")), !cached);
       assert.ok(existsSync(join(dir, "win-bins/ardia_app_host.dll")));
     }
+  }
+});
+
+test("Windows x64 package and smoke extract both compressed binaries before assembly", (t) => {
+  const { jobs } = YAML.parse(workflow("windows.yml"));
+  const build = jobs["gpui-x64-build"].steps;
+  const artifact = (steps) => steps.findIndex((step) => step.with?.name === "windows-x64-bins");
+  const upload = artifact(build);
+  const dir = mkdtempSync(join(tmpdir(), "windows binaries "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "win-bins"));
+  const checkZstd = (step, args) => {
+    const stub = `
+      PATH=/missing
+      choco() {
+        [[ "$*" == "install -y zstandard --no-progress" ]] || return 1
+        zstd() { echo "$*"; }
+      }
+    `;
+    const result = spawnSync("bash", ["-ec", stub + step.run], {
+      encoding: "utf8", env: { ...process.env, RUNNER_TEMP: dir },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), args);
+  };
+  assert.equal(build[upload].with.path, "${{ runner.temp }}/win-bins/*.zst");
+  assert.equal(build[upload].with["compression-level"], 0);
+  checkZstd(build[upload - 1], "-T0 -1 ardia_app_host.dll ardia-update-verify.exe");
+  for (const id of ["gpui-x64", "gpui-x64-smoke"]) {
+    const { steps } = jobs[id];
+    const download = artifact(steps);
+    assert.equal(steps[download].with.path, "${{ runner.temp }}/win-bins");
+    assert.equal(steps[download + 1].if, steps[download].if);
+    checkZstd(steps[download + 1], "-d ardia_app_host.dll.zst ardia-update-verify.exe.zst");
+    assert.ok(download + 1 < steps.findIndex((step) => step.id === "assemble"));
   }
 });
 
@@ -1687,7 +1759,7 @@ for (const os of ["macOS", "Windows"]) test(`${os} cache saves report the debug 
   for (const folder of ["deps", "build", ".fingerprint"]) assert.ok(result.stdout.includes("target/debug/" + folder));
 });
 
-for (const file of ["gpui.yml", "windows.yml"]) test(`${file} checkouts allow time for retries and pass Git low-speed limits to promisor fetches`, (t) => {
+for (const file of ["gpui.yml", "windows.yml", "linux.yml"]) test(`${file} checkouts allow time for retries and pass Git low-speed limits to promisor fetches`, (t) => {
   const { env, jobs } = YAML.parse(workflow(file));
   const dir = mkdtempSync(join(tmpdir(), "gpui-git-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -1851,6 +1923,17 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.equal(env.SLUG, cpu);
     assert.equal(env.APP_PROFILE, "${{ inputs.version != '' && 'release' || 'ci-package' }}");
     assert.equal(steps.find((step) => step.id === "env").with.cache_prefix, "gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}");
+    const save = steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
+    assert.equal(steps[save].with.cache_path, "~/.cargo/registry/index\n~/.cargo/git/db\ntarget\n");
+    assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
+    if (cpu === "x64") {
+      const dll = steps[save - 1];
+      assert.equal(dll.shell, "pwsh");
+      assert.match(dll.if, /APP_PROFILE == 'ci-package'.*outputs.save == 'true'/);
+      assert.ok(dll.run.includes('$profileDir = "target\\$env:TARGET\\$env:APP_PROFILE"'));
+      assert.match(dll.run, /if \(Test-Path -LiteralPath \$profileDir\) \{\s+Get-ChildItem -LiteralPath \$profileDir -Recurse/);
+      assert.match(dll.run, /-Filter "ardia_app_host\*\.dll" -File -ErrorAction SilentlyContinue \| Remove-Item -Force/);
+    }
     assert.ok(!steps.some((step) => step.run?.includes("Add-MpPreference")));
     const build = steps.findIndex((step) => step.id === "build");
     assert.match(steps[build].run, /--profile "\$APP_PROFILE".*--message-format=json-render-diagnostics/);
@@ -1906,7 +1989,7 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
       const job = text.match(new RegExp(`^  ${id}:\\n((?: {4}[^\\n]*\\n|\\n)+)`, "m"))?.[1];
       assert.ok(job, `${name} has a ${id} job`);
       const prefix = name === "linux.yml" && id === "gpui-x64"
-        ? "needs.identity.outputs.package_build == 'true' && needs.identity.outputs.full == 'true' && 'blacksmith-16vcpu-ubuntu-2404' || needs.identity.outputs.package_build == 'true' && inputs.version != '' && 'blacksmith-16vcpu-ubuntu-2404' || "
+        ? "needs.identity.outputs.package_build == 'true' && inputs.version != '' && 'blacksmith-16vcpu-ubuntu-2404' || "
         : "";
       assert.ok(job.includes(prefix));
       const runner = job.replace(prefix, "").match(new RegExp(`^    runs-on: \\$\\{\\{ needs\\.identity\\.outputs\\.${output} == 'true' && '([^']+)' \\|\\| 'ubuntu-24\\.04' \\}\\}$`, "m"));
