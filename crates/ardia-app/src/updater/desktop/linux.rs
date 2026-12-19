@@ -3,13 +3,13 @@ use std::sync::{Arc, Weak};
 
 use ardia_ui::host::UpdateChannel;
 
+use super::progress::DesktopLabels;
 use super::{AUTOMATIC_DOWNLOADS_KEY, DesktopUpdateDriver, SessionOutcome, data_dir};
 use crate::coordinator::AppCoordinator;
 use crate::linux_update_kind as kind;
 use crate::linux_updates::{self as updates, Backend, Install, Offer, Ready, Session};
 use crate::net::Transport;
 use crate::updater::{display_version, pending_update};
-use crate::updater_progress::desktop::DesktopLabels;
 
 const LABELS: DesktopLabels = DesktopLabels {
     platform: "Linux",

@@ -7,6 +7,7 @@ use ardia_ui::host::UpdateChannel;
 use base64::Engine as _;
 use serde_json::Value;
 
+use super::progress::DesktopLabels;
 use super::{
     AUTOMATIC_CHECKS_KEY, DesktopUpdateDriver, SessionOutcome, attached_coordinator, data_dir,
     default_string, drop_offer, held_update_dropped_with, later, later_on, set_default_integer,
@@ -15,7 +16,6 @@ use super::{
 use crate::coordinator::AppCoordinator;
 use crate::net::Transport;
 use crate::updater::{self, Updater};
-use crate::updater_progress::desktop::DesktopLabels;
 use crate::windows_updates::{self as updates, Backend, Install, Offer, Ready, Session};
 
 pub(crate) const INSTALL_FAILED_KEY: &str = "ACUpdateInstallFailedBuild";

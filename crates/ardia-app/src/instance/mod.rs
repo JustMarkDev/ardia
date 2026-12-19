@@ -9,7 +9,7 @@ use ardia_platform::OsKind;
 use crate::cli::LaunchConfig;
 
 #[cfg(unix)]
-mod unix;
+pub(crate) mod unix;
 #[cfg(windows)]
 mod windows;
 

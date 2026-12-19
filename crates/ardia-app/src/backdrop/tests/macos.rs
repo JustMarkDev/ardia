@@ -1,4 +1,6 @@
-use super::*;
+use crate::backdrop::{continuous_distance, tests::render_backdrop};
+use ardia_ui::host::PinnedBackdrop;
+use image::{Rgba, RgbaImage};
 
 #[test]
 fn the_tile_corner_leaves_its_edge_earlier_than_a_circle_and_meets_it_on_the_diagonal() {

@@ -15,8 +15,6 @@ mod files;
 pub use browsing_data::browsing_data_kinds;
 pub use file_icons::*;
 pub(crate) use files::exclusive_rename_path;
-#[cfg(all(unix, any(test, not(target_os = "macos"))))]
-pub(crate) use files::platform::rename_into_dir;
 use files::{identity_without_following, open_without_following, regular_file_identity};
 
 use std::sync::Arc;

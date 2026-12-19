@@ -117,3 +117,7 @@ pub fn read_safari(plan: &ImportPlan, home: Option<&Path>) -> Result<ReadProfile
         ..ReadProfile::default()
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/macos.rs"]
+mod tests;

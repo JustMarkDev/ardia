@@ -1,5 +1,6 @@
 use crate::cli::{CliOutcome, LaunchConfig};
 use crate::instance::hand_off_with;
+use crate::instance::unix::{QueueDir, without_system_alias};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
@@ -194,4 +195,41 @@ fn mac_launch_queues_only_regular_links_when_the_socket_is_unavailable() {
         0
     );
     assert_eq!(crate::instance::take_queued(&queue), regular.open_urls);
+}
+
+#[test]
+fn a_system_link_that_isnt_a_root_alias_is_never_followed() {
+    let link = Path::new("/usr/share/zoneinfo");
+    if !std::fs::symlink_metadata(link).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return;
+    }
+    let opened = QueueDir::open(&link.join("America"), false);
+    let Err(problem) = opened else {
+        panic!("a queue folder was opened through a link");
+    };
+    assert!(
+        problem.to_string().contains("zoneinfo") && problem.to_string().contains("link"),
+        "refused at the link itself: {problem}"
+    );
+}
+
+#[test]
+fn only_the_root_system_aliases_are_resolved_and_nothing_after_them() {
+    assert_eq!(
+        without_system_alias(Path::new("/var/folders/x/T")),
+        Path::new("/private/var/folders/x/T")
+    );
+    assert_eq!(
+        without_system_alias(Path::new("/tmp/a")),
+        Path::new("/private/tmp/a")
+    );
+    assert_eq!(
+        without_system_alias(Path::new("/usr/share/zoneinfo")),
+        Path::new("/usr/share/zoneinfo"),
+        "only a root alias, never a link deeper down"
+    );
+    assert_eq!(
+        without_system_alias(Path::new("/Users/me/var/x")),
+        Path::new("/Users/me/var/x")
+    );
 }

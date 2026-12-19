@@ -332,6 +332,3 @@ impl ExtractThrottle {
         }
     }
 }
-
-#[cfg(any(target_os = "linux", windows, test))]
-pub(crate) mod desktop;

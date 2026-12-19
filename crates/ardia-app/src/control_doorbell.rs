@@ -461,7 +461,7 @@ impl std::fmt::Debug for ControlGate {
     }
 }
 
-fn now_seconds() -> f64 {
+pub(crate) fn now_seconds() -> f64 {
     ardia_state::store::now_ms() as f64 / 1000.0
 }
 
@@ -513,4 +513,4 @@ pub fn shown_window_unavailable(background: bool, policy: &Policy) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

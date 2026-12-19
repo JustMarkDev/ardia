@@ -1,6 +1,6 @@
 use ardia_state::downloads::FileIdentity;
 
-pub(super) use crate::platform::file_rename as platform;
+use crate::platform::file_rename as platform;
 
 pub(super) fn open_without_following(path: &str) -> Option<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();

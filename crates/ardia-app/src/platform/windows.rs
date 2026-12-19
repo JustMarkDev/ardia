@@ -21,6 +21,9 @@ mod lease_tests;
 #[cfg(test)]
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
+#[cfg(test)]
+#[path = "../webkit/host/notification_tests.rs"]
+mod notification_tests;
 #[path = "../notifications/windows.rs"]
 pub(crate) mod notifications;
 #[path = "../os_secrets/mod.rs"]

@@ -453,7 +453,7 @@ fn dark_ring(plain: &Plane) -> Plane {
     }
 }
 
-fn continuous_distance(x: f32, y: f32, width: f32, height: f32, radius: f32) -> f32 {
+pub(crate) fn continuous_distance(x: f32, y: f32, width: f32, height: f32, radius: f32) -> f32 {
     let room = width.min(height) / 2.0;
     let extent = (radius * gpui::BorderStyle::CONTINUOUS_EXTENT).clamp(0.0, room.max(0.0));
     let qx = (x - width / 2.0).abs() - (width / 2.0 - extent);
@@ -655,10 +655,10 @@ impl AppCoordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn render_backdrop(source: &RgbaImage, look: &PinnedBackdrop) -> Option<RgbaImage> {
+    pub(crate) fn render_backdrop(source: &RgbaImage, look: &PinnedBackdrop) -> Option<RgbaImage> {
         compose_backdrop(&BlurredIcon::of(source), look)
     }
 
@@ -694,9 +694,6 @@ mod tests {
             .is_none()
         );
     }
-
-    #[cfg(target_os = "macos")]
-    mod macos;
 
     #[test]
     fn the_blur_is_a_gaussian_with_sigma_five_and_clear_edges() {

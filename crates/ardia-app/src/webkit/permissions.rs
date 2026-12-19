@@ -46,16 +46,4 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("webkit_captures_stopped_on_block");
         }
     }
-
-    #[cfg(any(test, target_os = "macos"))]
-    pub(crate) fn webkit_capture_dropped(&self, tab: &TabId, request_ids: Vec<String>) {
-        self.forget_webkit_display_request(tab);
-        let mut changed = false;
-        for id in request_ids {
-            changed |= self.bridge.lock().prompts.settle_request(&id).is_some();
-        }
-        if changed {
-            self.publish_prompts(tab);
-        }
-    }
 }

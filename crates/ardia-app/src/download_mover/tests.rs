@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(30);
 
-struct Fixture {
+pub(crate) struct Fixture {
     _dir: tempfile::TempDir,
     home: PathBuf,
     source: PathBuf,
@@ -32,7 +32,7 @@ impl Fixture {
         }
     }
 
-    fn start() -> (Self, DownloadMover) {
+    pub(crate) fn start() -> (Self, DownloadMover) {
         let f = Self::new();
         let m = f.mover();
         (f, m)
@@ -47,7 +47,7 @@ impl Fixture {
         DownloadMover::new(self.home.clone(), Some(self.store.clone()))
     }
 
-    fn at(&self, rel: &str) -> String {
+    pub(crate) fn at(&self, rel: &str) -> String {
         self.home.join(rel).to_string_lossy().into_owned()
     }
 
@@ -75,7 +75,7 @@ impl Fixture {
         format!("d{}", self.next_id.get())
     }
 
-    fn finished(&self, m: &DownloadMover, name: &str, body: &str) -> String {
+    pub(crate) fn finished(&self, m: &DownloadMover, name: &str, body: &str) -> String {
         self.finished_with(m, name, body, |_| {})
     }
 
@@ -160,7 +160,7 @@ fn hex_sha(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn exists(path: &str) -> bool {
+pub(crate) fn exists(path: &str) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
@@ -219,34 +219,6 @@ fn tamper_and_block(st: &str, src: &Path, name: &str, extra: &[u8], blocker: &st
 fn link_dir(from: &Path, to: &Path) {
     fs::create_dir_all(from).unwrap();
     symlink(from, to).unwrap();
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn moving_a_download_preserves_its_quarantine_attribute() {
-    fn quarantine(path: &str, set: bool) -> bool {
-        let c = std::ffi::CString::new(path).unwrap();
-        let (k, v) = (c"com.apple.quarantine".as_ptr(), b"0083;00000000;Ardia;");
-        unsafe {
-            if set {
-                libc::setxattr(c.as_ptr(), k, v.as_ptr().cast(), v.len(), 0, 0) == 0
-            } else {
-                libc::getxattr(c.as_ptr(), k, std::ptr::null_mut(), 0, 0, 0) > 0
-            }
-        }
-    }
-
-    let (f, m) = Fixture::start();
-    let path = f.finished(&m, "report.pdf", "first");
-    assert!(quarantine(&path, true));
-    let moved = f.at("Downloads/Sorted/2026/report.pdf");
-    let MoveResult::Moved { path: landed, .. } = m.move_download(&path, "~/Downloads/Sorted/2026")
-    else {
-        panic!("expected moved download");
-    };
-    assert_eq!(landed, moved);
-    assert!(!exists(&path));
-    assert!(quarantine(&landed, false));
 }
 
 fn pause_at(

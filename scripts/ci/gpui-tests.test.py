@@ -582,9 +582,25 @@ class DiscoveryTest(unittest.TestCase):
                 lib.write("#[cfg(windows)] mod extra { #[test] fn added() {} }\n")
             self.assertTrue(selected())
 
+    def check_desktop_adapters(self, selectors):
+        for target, test in (
+            ("integration", "coordinator::platform::the_desktop_quit_command_waits_for_confirmation_and_can_be_retried"),
+            ("integration", "coordinator::platform::an_app_icon_picked_just_before_quitting_holds_the_drain_until_it_is_on_disk"),
+            ("ardia_app", "platform::browser_settings::settings_is_offered_login_item_on_linux_and_windows_but_not_default_browser"),
+            ("ardia_app", "platform::build_tests::a_build_without_a_bundle_reports_the_ardia_version_and_its_channel"),
+            ("ardia_app", "platform::backend::notification_tests::a_hosted_background_launch_uses_silent_notifiers"),
+        ):
+            self.assertTrue(gpui.is_selected(selectors, target, test), test)
+
     def test_linux_adapters_keep_their_focused_tests(self):
         selectors = gpui.discover_selectors("ardia-app", platform="linux")
+        self.check_desktop_adapters(selectors)
         for test in (
+            "platform::backend::doorbell_tests::a_linux_relaunch_can_open_links_without_program_access",
+            "platform::backend::host_window_tests::linux_geometry_follows_gpui_bounds_and_visibility",
+            "platform::backend::legacy_install_tests::the_old_install_is_taken_over_and_left_to_ardias_own_launcher_in_a_system_folder",
+            "platform::backend::program_launcher_tests::both_path_orders_reach_ardias_own_launcher",
+            "platform::backend::plugin_process_tests::a_login_shell_still_open_for_writing_starts_once_the_writer_lets_go",
             "platform::backend::plugin_socket::tests::unix_connect_times_out_and_cancels_when_listen_backlog_is_full",
             "platform::backend::spawn_tests::retries_a_real_executable_that_is_open_for_writing",
             "platform::backend::os_secrets::secret_service::tests::a_secret_round_trips_through_the_running_secret_service",
@@ -606,6 +622,7 @@ class DiscoveryTest(unittest.TestCase):
 
     def test_focused_windows_includes_tests_that_read_windows_release_inputs(self):
         selectors = gpui.discover_selectors("ardia-app", platform="windows")
+        self.check_desktop_adapters(selectors)
         self.assertTrue(gpui.is_selected(
             selectors, "ardia_app", "windows_updates::tests::the_feed_names_are_the_ones_the_release_publishes",
         ))
@@ -671,7 +688,19 @@ class DiscoveryTest(unittest.TestCase):
             app_selectors, "integration", "control_areas::files::a_webkit_upload_arm_answers_only_its_own_tabs_file_chooser",
         ))
         for target, test in (
-            ("integration", "coordinator::macos::the_control_socket_speaks_json_lines"),
+            ("integration", "coordinator::platform::the_control_socket_speaks_json_lines"),
+            ("ardia_app", "platform::acl_tests::an_access_list_that_lets_someone_else_in_is_refused_like_the_old_app"),
+            ("ardia_app", "platform::backdrop_tests::composing_from_the_kept_blur_draws_the_recorded_tiles"),
+            ("ardia_app", "platform::forward_tests::only_the_root_system_aliases_are_resolved_and_nothing_after_them"),
+            ("ardia_app", "platform::import_tests::discovery_lists_every_browser_the_old_importer_did"),
+            ("ardia_app", "platform::menu_tracking_tests::notification_center_begin_and_end_drive_tracking_synchronously"),
+            ("ardia_app", "platform::page_save_tests::webkit_save_page_background_write_failure_notifies_coordinator"),
+            ("ardia_app", "platform::plugin_process_tests::pipes_start_a_process_group_without_fork"),
+            ("ardia_app", "platform::pty::enter_if_requested"),
+            ("ardia_app", "platform::quarantine_tests::moving_a_download_preserves_its_quarantine_attribute"),
+            ("ardia_app", "platform::webkit_host::site_tests::webkit_external_app_answer_after_native_commit_before_queued_cleanup_neither_grants_nor_launches"),
+            ("ardia_app", "import_run::platform::browser::tests::safari_direct_reads_the_library_folder"),
+            ("ardia_app", "updater::platform::tests::clicking_update_while_downloading_arms_auto_install_on_ready"),
             ("integration", "macos_integration::menu_find::the_built_find_menu_keeps_settings_search_available_over_internal_pages"),
             ("integration", "macos_integration::menu_marks::the_built_bar_carries_checks_disabled_items_and_titles"),
             ("ardia_app", "platform::config_settings_tests::config_settings_apply_at_start_win_when_the_file_changes_and_report_problems"),

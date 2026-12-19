@@ -14,18 +14,30 @@ pub(crate) mod contrast_portal;
 pub(crate) mod control_peer;
 #[path = "../system_contrast/desktop.rs"]
 pub(crate) mod desktop_contrast;
+#[cfg(test)]
+#[path = "../control_doorbell/tests/linux.rs"]
+mod doorbell_tests;
 #[path = "../library_actions/unix/linux.rs"]
 pub(crate) mod file_rename;
+#[cfg(test)]
+#[path = "../host_window/linux_tests.rs"]
+mod host_window_tests;
 #[path = "../hosted_desktop/linux.rs"]
 pub(crate) mod hosted_desktop;
 #[path = "../ipc/platform/linux.rs"]
 pub(crate) mod ipc_launch;
+#[cfg(test)]
+#[path = "../plugins/legacy_install/legacy_install_tests.rs"]
+mod legacy_install_tests;
 #[path = "../native_messaging/linux.rs"]
 pub(crate) mod linux_hosts;
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
 #[path = "../native_messaging/linux/platform.rs"]
 pub(crate) mod native_messaging;
+#[cfg(test)]
+#[path = "../webkit/host/notification_tests.rs"]
+mod notification_tests;
 #[path = "../notifications/linux.rs"]
 pub(crate) mod notifications;
 #[path = "../os_secrets/linux.rs"]
@@ -34,6 +46,9 @@ pub mod os_secrets;
 mod plugin_exchange;
 #[path = "../plugins/os_fs/platform.rs"]
 pub(crate) mod plugin_fs;
+#[cfg(test)]
+#[path = "../plugins/v3/host/process/linux_tests.rs"]
+mod plugin_process_tests;
 #[path = "../plugins/secrets/linux.rs"]
 pub(crate) mod plugin_secrets;
 #[path = "../plugins/v3/host/net/stream/unix/linux.rs"]
@@ -49,6 +64,9 @@ pub(crate) mod proc_stats;
 mod proc_stats_tests;
 #[path = "../plugins/v3/host/process/linux.rs"]
 pub(crate) mod process_parent;
+#[cfg(test)]
+#[path = "../plugins/programs/program_launcher_tests.rs"]
+mod program_launcher_tests;
 #[path = "../plugins/programs/os/layout.rs"]
 pub(crate) mod program_layout;
 #[path = "../relaunch/linux.rs"]

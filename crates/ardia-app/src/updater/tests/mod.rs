@@ -1,5 +1,3 @@
-#[cfg(target_os = "macos")]
-mod macos;
 #[cfg(windows)]
 mod windows;
 
@@ -17,12 +15,12 @@ use SwitchEvent as E;
 use SwitchPhase as P;
 use ardia_ui::host::SwitchPhase;
 
-const NIGHTLY: UpdateChannel = UpdateChannel::Nightly;
-const STABLE: UpdateChannel = UpdateChannel::Stable;
+pub(super) const NIGHTLY: UpdateChannel = UpdateChannel::Nightly;
+pub(super) const STABLE: UpdateChannel = UpdateChannel::Stable;
 const N1: &str = "0.2.50 Nightly 1";
 const N2: &str = "0.2.50 Nightly 2";
 
-struct CleanState;
+pub(super) struct CleanState;
 
 impl Drop for CleanState {
     fn drop(&mut self) {
@@ -30,7 +28,7 @@ impl Drop for CleanState {
     }
 }
 
-fn reset() {
+pub(super) fn reset() {
     STAGED.with(|s| *s.borrow_mut() = None);
     STAGED_ACTION.with(|s| *s.borrow_mut() = None);
     DROPPED_FOR.with(|s| *s.borrow_mut() = None);
@@ -46,7 +44,7 @@ fn reset() {
     set_pending(None);
 }
 
-fn phase(c: &SwitchCheck) -> Option<SwitchPhase> {
+pub(super) fn phase(c: &SwitchCheck) -> Option<SwitchPhase> {
     c.report().map(|r| r.phase)
 }
 
@@ -65,7 +63,7 @@ fn pair(events: impl IntoIterator<Item = SwitchEvent>) -> (SwitchCheck, SwitchRe
     (sw(events), SwitchRetry::default())
 }
 
-fn stage(build: &str, shown: &str, ch: Option<&str>) {
+pub(super) fn stage(build: &str, shown: &str, ch: Option<&str>) {
     let entry = Staged {
         build: build.into(),
         shown: shown.into(),
@@ -402,19 +400,6 @@ fn a_saved_channel_wins_over_the_build_channel() {
     assert_eq!(chosen_channel(Some("beta"), || NIGHTLY), NIGHTLY);
 }
 
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn a_build_without_a_bundle_reports_the_ardia_version_and_its_channel() {
-    let version = crate::cli::current_app_version();
-    let state = Updater::new(true, false).state();
-    assert!(!version.is_empty());
-    assert_eq!(state.version, version);
-    assert_eq!(state.display_version, display_version(&version));
-    assert_eq!(state.channel, channel_of_version(&version));
-    assert_eq!(Updater::build_channel(), channel_of_version(&version));
-    assert!(!state.configured);
-}
-
 #[test]
 fn download_and_extract_throttles_emit_smoothly_without_frame_spam() {
     let start = std::time::Instant::now();
@@ -529,48 +514,20 @@ fn retire_ready_clears_only_ready_phase_and_stale_desktop_sessions_are_rejected(
     check.handle(E::RetireReady);
     assert_eq!(phase(&check), Some(P::Found));
 
-    crate::updater_progress::desktop::deliver_desktop_progress(
-        Some(1),
-        1,
-        STABLE,
-        "0.2.53".into(),
-        500,
-        1000,
-    );
+    platform::progress::deliver_desktop_progress(Some(1), 1, STABLE, "0.2.53".into(), 500, 1000);
     assert_eq!(
         pending_update(),
         Some(PendingUpdate::downloading("0.2.53", 500, Some(1000)))
     );
 
     set_pending(None);
-    crate::updater_progress::desktop::deliver_desktop_progress(
-        None,
-        1,
-        STABLE,
-        "0.2.53".into(),
-        750,
-        1000,
-    );
+    platform::progress::deliver_desktop_progress(None, 1, STABLE, "0.2.53".into(), 750, 1000);
     assert_eq!(pending_update(), None);
 
-    crate::updater_progress::desktop::deliver_desktop_progress(
-        Some(2),
-        1,
-        STABLE,
-        "0.2.53".into(),
-        900,
-        1000,
-    );
+    platform::progress::deliver_desktop_progress(Some(2), 1, STABLE, "0.2.53".into(), 900, 1000);
     assert_eq!(pending_update(), None);
 
-    crate::updater_progress::desktop::deliver_desktop_progress(
-        Some(2),
-        2,
-        STABLE,
-        "0.2.54".into(),
-        200,
-        1000,
-    );
+    platform::progress::deliver_desktop_progress(Some(2), 2, STABLE, "0.2.54".into(), 200, 1000);
     assert_eq!(
         pending_update(),
         Some(PendingUpdate::downloading("0.2.54", 200, Some(1000)))

@@ -269,7 +269,11 @@ mod on_unix {
                 return Err(elsewhere);
             }
             drop(written);
-            if crate::library_actions::rename_into_dir(&c_src, files_fd.as_raw_fd(), &c_chosen) {
+            if crate::platform::file_rename::rename_into_dir(
+                &c_src,
+                files_fd.as_raw_fd(),
+                &c_chosen,
+            ) {
                 return Ok(files.join(&chosen));
             }
             unsafe { libc::unlinkat(info_fd.as_raw_fd(), c_info.as_ptr(), 0) };

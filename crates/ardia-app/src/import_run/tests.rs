@@ -3,9 +3,6 @@ use super::read::{arc_folder_of_plan, if_present};
 use super::*;
 use crate::import_readers::fixture;
 
-#[cfg(target_os = "macos")]
-mod macos;
-
 fn chrome_plan(kinds: &[&str]) -> ImportPlan {
     ImportPlan {
         source_id: "chrome".into(),
@@ -70,7 +67,9 @@ fn encrypted_kinds_ask_to_unlock() {
     assert!(!needs_unlock(&chrome_plan(&["history"])));
 }
 
-fn coordinator(setup: impl FnOnce(&ardia_engine::MockBrowserEngine)) -> Arc<AppCoordinator> {
+pub(super) fn coordinator(
+    setup: impl FnOnce(&ardia_engine::MockBrowserEngine),
+) -> Arc<AppCoordinator> {
     let store = Arc::new(crate::test_fixtures::fresh_store(
         ardia_state::ids::IdGen::with_launch("import"),
     ));
@@ -83,7 +82,7 @@ fn coordinator(setup: impl FnOnce(&ardia_engine::MockBrowserEngine)) -> Arc<AppC
     app
 }
 
-fn apply(app: &AppCoordinator, plan: ImportPlan, read: Vec<ReadProfile>) -> u64 {
+pub(super) fn apply(app: &AppCoordinator, plan: ImportPlan, read: Vec<ReadProfile>) -> u64 {
     let _serial = crate::telemetry::test_client::serial();
     apply_under(app, plan, read, ardia_telemetry::consent_now())
 }

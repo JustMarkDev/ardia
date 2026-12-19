@@ -1,4 +1,4 @@
-use super::*;
+use crate::import::detect_browsers_with;
 use ardia_ui::host_data::ImportSidebar;
 
 #[test]

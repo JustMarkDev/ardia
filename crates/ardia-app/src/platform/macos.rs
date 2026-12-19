@@ -1,5 +1,8 @@
 #[path = "../secrets/macos.rs"]
 pub(crate) mod account_secrets;
+#[cfg(test)]
+#[path = "../ipc/unix/acl_tests.rs"]
+mod acl_tests;
 #[cfg(not(kani))]
 #[path = "../acted_full_screen/macos.rs"]
 pub(crate) mod acted_full_screen;
@@ -16,6 +19,9 @@ mod app_links;
 #[cfg(test)]
 #[path = "avif_tests.rs"]
 mod avif_tests;
+#[cfg(test)]
+#[path = "../backdrop/tests/macos.rs"]
+mod backdrop_tests;
 #[path = "../bundle_icon/macos.rs"]
 pub(crate) mod bundle_icon;
 #[path = "../calendar/macos.rs"]
@@ -80,6 +86,9 @@ pub(crate) mod host_window;
 #[path = "../hosted_desktop/platform.rs"]
 pub(crate) mod hosted_desktop;
 #[cfg(test)]
+#[path = "../import/tests/macos.rs"]
+mod import_tests;
+#[cfg(test)]
 #[path = "../installed_apps/launch_tests.rs"]
 mod installed_app_launch_tests;
 #[path = "../intro_music/macos.rs"]
@@ -117,6 +126,9 @@ pub mod menu_catalog;
 pub(crate) mod menu_pick;
 #[path = "../menu_swatch/macos.rs"]
 pub mod menu_swatch;
+#[cfg(test)]
+#[path = "../menu_tracking/macos_tests.rs"]
+mod menu_tracking_tests;
 #[path = "../mouse_shortcuts/macos.rs"]
 pub(crate) mod mouse_shortcuts;
 #[path = "../menu_bridge/macos/mod.rs"]
@@ -133,6 +145,9 @@ pub(crate) mod notifications;
 pub(crate) mod offscreen;
 #[path = "../os_secrets/mod.rs"]
 pub mod os_secrets;
+#[cfg(test)]
+#[path = "../webkit/host/page_save_tests.rs"]
+mod page_save_tests;
 #[path = "../page_swipe/macos.rs"]
 pub(crate) mod page_swipe;
 #[path = "../page_window_drag/macos.rs"]
@@ -141,10 +156,15 @@ pub(crate) mod page_window_drag;
 pub(crate) mod peek_links;
 #[path = "../pip_activation/macos.rs"]
 pub(crate) mod pip_activation;
+#[path = "../plugins/v3/ui/file_dialog/macos.rs"]
+pub(crate) mod plugin_dialog;
 #[path = "../plugins/os_fs/macos.rs"]
 pub(crate) mod plugin_fs;
 #[path = "../plugins/v3/host/process/macos.rs"]
 pub(crate) mod plugin_process;
+#[cfg(test)]
+#[path = "../plugins/v3/host/process/macos_tests.rs"]
+mod plugin_process_tests;
 #[path = "../plugins/secrets/macos.rs"]
 pub(crate) mod plugin_secrets;
 #[path = "../plugins/v3/host/net/stream/unix/socket.rs"]
@@ -168,6 +188,11 @@ pub(crate) mod process_group;
 pub(crate) mod profiling;
 #[path = "../plugins/programs/os/macos.rs"]
 pub(crate) mod program_layout;
+#[path = "../spawn/pty.rs"]
+pub mod pty;
+#[cfg(test)]
+#[path = "../download_mover/quarantine_tests.rs"]
+mod quarantine_tests;
 #[path = "../sync_engine/recovery_kit/macos.rs"]
 pub(crate) mod recovery_kit;
 #[path = "../relaunch/macos.rs"]
@@ -308,4 +333,9 @@ pub mod dev_hot_tokens {
 
 pub mod shell {
     pub use crate::native_ui::shell_shared::*;
+}
+
+pub mod spawn {
+    pub use super::pty;
+    pub use crate::spawn_shared::*;
 }

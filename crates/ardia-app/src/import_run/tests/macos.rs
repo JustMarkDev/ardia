@@ -1,4 +1,6 @@
-use super::*;
+use crate::import_readers::fixture;
+use crate::import_run::tests::{apply, coordinator};
+use crate::import_run::*;
 
 #[test]
 fn the_safari_export_brings_bookmarks_history_and_passwords() {

@@ -9,7 +9,7 @@ use windows_sys::Win32::System::Registry::{
     RegQueryValueExW, RegSetValueExW,
 };
 
-pub use crate::system_probe::browser::{
+pub use crate::platform::browser_settings::{
     SETTINGS_CAN_CHANGE_SYSTEM, app_version, is_default_browser, make_default_browser,
 };
 

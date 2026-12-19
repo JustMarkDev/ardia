@@ -4,12 +4,12 @@ use serde_json::{Value, json};
 #[derive(Default, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct FileDialog {
-    title: Option<String>,
-    extensions: Vec<String>,
-    multiple: bool,
-    default_name: Option<String>,
+    pub(crate) title: Option<String>,
+    pub(crate) extensions: Vec<String>,
+    pub(crate) multiple: bool,
+    pub(crate) default_name: Option<String>,
     #[serde(skip)]
-    save: bool,
+    pub(crate) save: bool,
 }
 
 impl FileDialog {
@@ -89,54 +89,6 @@ impl FileDialog {
         &self,
         cx: &App,
     ) -> impl Future<Output = Result<Vec<std::path::PathBuf>, String>> + use<> {
-        cfg_select! {
-            target_os = "macos" => {
-                let _ = cx;
-                use ardia_engine::macos::dialogs::{FilePanel, FilePanelKind};
-                let panel = FilePanel {
-                    kind: if self.save {
-                        FilePanelKind::Save
-                    } else {
-                        FilePanelKind::Open
-                    },
-                    multiple: self.multiple,
-                    name: self.default_name.clone(),
-                    message: self.title.clone(),
-                    extensions: self.extensions.clone(),
-                    ..FilePanel::default()
-                };
-                let picked = panel.show(None);
-                async move { picked.await.map_err(|e| e.to_string()) }
-            }
-            _ => {
-                if self.save {
-                    let picked = cx.prompt_for_new_path(
-                        &crate::path_picker::save_folder(),
-                        self.default_name.as_deref(),
-                    );
-                    futures::future::Either::Left(async move {
-                        let path = picked
-                            .await
-                            .map_err(|e| e.to_string())?
-                            .map_err(|e| e.to_string())?;
-                        Ok(path.into_iter().collect())
-                    })
-                } else {
-                    let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
-                        files: true,
-                        directories: false,
-                        multiple: self.multiple,
-                        prompt: self.title.clone().map(Into::into),
-                    });
-                    futures::future::Either::Right(async move {
-                        Ok(picked
-                            .await
-                            .map_err(|e| e.to_string())?
-                            .map_err(|e| e.to_string())?
-                            .unwrap_or_default())
-                    })
-                }
-            }
-        }
+        crate::platform::plugin_dialog::show(self, cx)
     }
 }

@@ -1,5 +1,12 @@
-use super::*;
-use crate::coordinator::ShellEffect;
+use crate::control_doorbell::{
+    tests::{coordinator_with_control, settling_rig_in},
+    *,
+};
+use crate::control_peer::{ControlPeer, HALF_HOUR_SECONDS, PeerToken, Policy};
+use crate::coordinator::{AppCoordinator, ShellEffect};
+use std::os::unix::net::UnixStream as Stream;
+use std::sync::{Arc, atomic::AtomicBool};
+use std::time::Duration;
 
 #[test]
 fn a_linux_relaunch_can_open_links_without_program_access() {

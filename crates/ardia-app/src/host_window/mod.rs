@@ -18,7 +18,7 @@ pub(crate) mod windows_frame;
 #[cfg(test)]
 pub(crate) use crate::platform::window_corners::linux_corner_sample;
 #[cfg(test)]
-mod conformance;
+pub(crate) mod conformance;
 #[cfg(test)]
 pub mod fake;
 

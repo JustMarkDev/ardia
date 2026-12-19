@@ -95,3 +95,6 @@ impl Sparkle {
         false
     }
 }
+
+#[cfg(test)]
+pub(super) use super::desktop::progress;

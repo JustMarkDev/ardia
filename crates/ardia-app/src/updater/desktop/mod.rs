@@ -1,3 +1,6 @@
+#[path = "../../updater_progress/desktop.rs"]
+pub(crate) mod progress;
+
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::path::PathBuf;
@@ -7,17 +10,17 @@ use std::time::Duration;
 use ardia_ui::host::UpdateChannel;
 use serde_json::Value;
 
+pub(crate) use self::progress::later_on;
+use self::progress::{
+    DesktopLabels, desktop_progress_reporter, note_desktop_failed, note_desktop_ready,
+    note_desktop_up_to_date,
+};
 use super::{
     SwitchEvent, current_channel, display_version, note_later, notify_updates, set_pending,
     settle_now,
 };
 use crate::coordinator::AppCoordinator;
 use crate::net::Transport;
-pub(crate) use crate::updater_progress::desktop::later_on;
-use crate::updater_progress::desktop::{
-    DesktopLabels, desktop_progress_reporter, note_desktop_failed, note_desktop_ready,
-    note_desktop_up_to_date,
-};
 use crate::windows_updates::{Failure, Prefs};
 
 #[cfg(any(target_os = "linux", windows))]
@@ -278,7 +281,7 @@ pub fn later(after: Duration, job: impl FnOnce() + Send + 'static) {
 }
 
 pub fn now_secs() -> i64 {
-    crate::updater_progress::desktop::now_secs()
+    self::progress::now_secs()
 }
 
 pub fn read_feed(b: String, c: UpdateChannel, g: u64, _f: String, _a: Vec<String>) {
@@ -288,7 +291,7 @@ pub fn read_feed(b: String, c: UpdateChannel, g: u64, _f: String, _a: Vec<String
 fn drop_offer<D: DesktopUpdateDriver>() {
     D::clear_offer();
     set_pending(None);
-    crate::updater_progress::desktop::retire_desktop_ready();
+    self::progress::retire_desktop_ready();
 }
 
 fn drop_offer_from_another_channel<D: DesktopUpdateDriver>(current: UpdateChannel) {
@@ -305,7 +308,7 @@ fn remember_offer<D: DesktopUpdateDriver>(
 ) {
     let shown = display_version(D::offer_version(offer));
     D::record_offer(channel, install, offer);
-    set_pending(Some(crate::updater_progress::desktop::pending_offer(
+    set_pending(Some(self::progress::pending_offer(
         shown.clone(),
         downloaded,
     )));

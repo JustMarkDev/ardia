@@ -1,9 +1,6 @@
 #[cfg(unix)]
 use std::os::unix::net::UnixStream as Stream;
 
-#[cfg(target_os = "linux")]
-mod linux;
-
 use super::*;
 use crate::control_peer::Signer;
 
@@ -437,7 +434,7 @@ fn settling_rig() -> (Arc<AppCoordinator>, Arc<ControlGate>) {
     settling_rig_in(None)
 }
 
-fn settling_rig_in(
+pub(crate) fn settling_rig_in(
     data_dir: Option<std::path::PathBuf>,
 ) -> (Arc<AppCoordinator>, Arc<ControlGate>) {
     use ardia_engine::{BrowserEngine, MockBrowserEngine};
@@ -565,7 +562,7 @@ fn an_expired_connection_is_judged_from_memory_and_a_new_approval_renews_it() {
     );
 }
 
-fn coordinator_with_control(
+pub(crate) fn coordinator_with_control(
     on: bool,
 ) -> (Arc<AppCoordinator>, Arc<ardia_engine::MockBrowserEngine>) {
     let store = Arc::new(crate::test_fixtures::fresh_store(

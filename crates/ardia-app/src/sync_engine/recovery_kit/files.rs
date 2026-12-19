@@ -48,7 +48,6 @@ impl TempKit {
         Self(Some(path))
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     pub fn path(&self) -> Option<&Path> {
         self.0.as_deref()
     }
@@ -60,7 +59,7 @@ impl TempKit {
 
 impl Drop for TempKit {
     fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
+        if let Some(path) = self.path() {
             let _ = std::fs::remove_file(path);
         }
     }

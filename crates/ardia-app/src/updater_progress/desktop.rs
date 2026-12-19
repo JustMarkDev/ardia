@@ -1,4 +1,6 @@
-use super::{DownloadThrottle, Duration, Instant, SwitchEvent, UpdateChannel};
+use crate::updater_progress::{DownloadThrottle, SwitchEvent};
+use ardia_ui::host::UpdateChannel;
+use std::time::{Duration, Instant};
 
 pub(crate) fn later_on(
     coordinator: &std::sync::Weak<crate::coordinator::AppCoordinator>,

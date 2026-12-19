@@ -5,9 +5,6 @@ use std::time::{Duration, Instant};
 #[cfg(any(test, windows))]
 pub(crate) mod windows_login;
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) mod browser;
-
 pub use crate::platform::system_probe::{
     SETTINGS_CAN_CHANGE_SYSTEM, app_version, is_default_browser, login_item, login_item_supported,
     make_default_browser, set_open_at_login,
@@ -259,3 +256,13 @@ pub fn reprobe_default_browser() -> bool {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub fn default_browser_probed() -> bool {
+    DEFAULT_BROWSER.known.lock().is_some()
+}
+
+#[cfg(test)]
+pub fn login_item_probed() -> bool {
+    LOGIN_ITEM.known.lock().is_some()
+}

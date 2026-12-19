@@ -1,7 +1,7 @@
 use crate::coordinator::AppCoordinator;
 
 use crate::platform::webkit_host as platform;
-pub(super) use platform::{activate_on_click, install_notification_responder};
+pub(super) use platform::{activate_on_click, carry_host_zoom, install_notification_responder};
 pub(crate) use platform::{post_plugin_frame, post_plugin_scripts};
 
 pub(crate) struct Adapter;

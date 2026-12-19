@@ -145,12 +145,7 @@ impl AppCoordinator {
             return false;
         }
         if to == PageEngine::Webkit {
-            #[cfg(target_os = "macos")]
-            page::set_host_zoom(
-                &state.engine_profile(&listed.profile_id),
-                &host,
-                listed.zoom,
-            );
+            super::host::carry_host_zoom(&state, listed, &host);
         }
         (listed.zoom - 1.0).abs() > 0.001
     }

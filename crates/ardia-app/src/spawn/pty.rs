@@ -11,7 +11,7 @@ pub(crate) fn command(program: &Path) -> io::Result<Command> {
     let mut command = Command::new(std::env::current_exe()?);
     command.arg0(HELPER);
     #[cfg(test)]
-    command.args(["--exact", "spawn::pty::enter_if_requested", "--"]);
+    command.args(["--exact", "platform::pty::enter_if_requested", "--"]);
     command
         .arg(program)
         .stdout(Stdio::null())
@@ -47,7 +47,7 @@ pub fn enter_if_requested() {
 }
 
 pub(crate) fn spawn(command: &mut Command) -> io::Result<Child> {
-    super::retry_busy(|| start(command), std::thread::sleep)
+    crate::spawn_shared::retry_busy(|| start(command), std::thread::sleep)
 }
 
 fn start(command: &mut Command) -> io::Result<Child> {

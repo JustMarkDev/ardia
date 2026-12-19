@@ -215,7 +215,9 @@ pub mod sidebar_edge;
 pub mod site;
 #[cfg(test)]
 pub(crate) use ardia_fs::sparse_files;
-pub mod spawn;
+pub use platform::spawn;
+#[path = "spawn.rs"]
+mod spawn_shared;
 pub mod strip_follow;
 pub mod symbols;
 pub mod sync_engine;

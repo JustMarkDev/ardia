@@ -30,7 +30,7 @@ fn now_ms() -> u128 {
         .unwrap_or_default()
 }
 
-struct QueueDir {
+pub(crate) struct QueueDir {
     fd: OwnedFd,
 }
 
@@ -59,7 +59,7 @@ fn is_system_alias(name: &str) -> bool {
     target.as_os_str().as_bytes() == format!("private/{name}").as_bytes()
 }
 
-fn without_system_alias(path: &Path) -> PathBuf {
+pub(crate) fn without_system_alias(path: &Path) -> PathBuf {
     let mut parts = path.components();
     let (Some(Component::RootDir), Some(Component::Normal(first))) = (parts.next(), parts.next())
     else {
@@ -77,7 +77,7 @@ fn without_system_alias(path: &Path) -> PathBuf {
 }
 
 impl QueueDir {
-    fn open(queue: &Path, create: bool) -> io::Result<QueueDir> {
+    pub(crate) fn open(queue: &Path, create: bool) -> io::Result<QueueDir> {
         if !queue.is_absolute() {
             return Err(not_private("the queue folder isn't an absolute path"));
         }
@@ -967,47 +967,5 @@ mod tests {
             std::fs::metadata(&queue).unwrap().permissions().mode() & 0o777,
             0o700
         );
-    }
-
-    #[cfg(target_os = "macos")]
-    mod system_aliases {
-        use super::*;
-
-        #[test]
-        fn a_system_link_that_isnt_a_root_alias_is_never_followed() {
-            let link = Path::new("/usr/share/zoneinfo");
-            if !std::fs::symlink_metadata(link).is_ok_and(|meta| meta.file_type().is_symlink()) {
-                return;
-            }
-            let opened = QueueDir::open(&link.join("America"), false);
-            let Err(problem) = opened else {
-                panic!("a queue folder was opened through a link");
-            };
-            assert!(
-                problem.to_string().contains("zoneinfo") && problem.to_string().contains("link"),
-                "refused at the link itself: {problem}"
-            );
-        }
-
-        #[test]
-        fn only_the_root_system_aliases_are_resolved_and_nothing_after_them() {
-            assert_eq!(
-                without_system_alias(Path::new("/var/folders/x/T")),
-                Path::new("/private/var/folders/x/T")
-            );
-            assert_eq!(
-                without_system_alias(Path::new("/tmp/a")),
-                Path::new("/private/tmp/a")
-            );
-            assert_eq!(
-                without_system_alias(Path::new("/usr/share/zoneinfo")),
-                Path::new("/usr/share/zoneinfo"),
-                "only a root alias, never a link deeper down"
-            );
-            assert_eq!(
-                without_system_alias(Path::new("/Users/me/var/x")),
-                Path::new("/Users/me/var/x")
-            );
-        }
     }
 }

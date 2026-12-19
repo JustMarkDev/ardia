@@ -464,7 +464,7 @@ impl AppCoordinator {
         );
     }
 
-    fn carries_site_data_in_background(&self) -> bool {
+    pub(crate) fn carries_site_data_in_background(&self) -> bool {
         background_carry_enabled(&self.store().snapshot().settings)
     }
 
@@ -978,7 +978,7 @@ impl AppCoordinator {
         }
     }
 
-    pub(super) fn queue_cookie_observation(&self, profile: String, announce: bool) {
+    pub(crate) fn queue_cookie_observation(&self, profile: String, announce: bool) {
         if let Some(observation) = self.request_cookie_observation(&profile, announce) {
             self.refresh_webkit_cookies(profile, observation);
         }
@@ -1670,12 +1670,3 @@ mod tests {
 #[cfg(test)]
 #[path = "../../tests/integration/chaos_support/site_data.rs"]
 mod contract_matrix;
-
-impl CookieObserver for AppCoordinator {
-    #[cfg(target_os = "macos")]
-    fn cookies_changed_in(&self, profile: String) {
-        if self.carries_site_data_in_background() {
-            self.queue_cookie_observation(profile, true);
-        }
-    }
-}

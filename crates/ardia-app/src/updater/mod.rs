@@ -285,7 +285,7 @@ pub fn current_channel() -> UpdateChannel {
 }
 
 impl Updater {
-    fn new(isolated: bool, background: bool) -> Self {
+    pub(crate) fn new(isolated: bool, background: bool) -> Self {
         let mut updater = Updater {
             isolated,
             background,

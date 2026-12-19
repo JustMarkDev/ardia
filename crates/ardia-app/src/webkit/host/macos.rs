@@ -181,3 +181,30 @@ impl AppCoordinator {
         });
     }
 }
+
+impl ardia_webkit::site_sync::CookieObserver for AppCoordinator {
+    fn cookies_changed_in(&self, profile: String) {
+        if self.carries_site_data_in_background() {
+            self.queue_cookie_observation(profile, true);
+        }
+    }
+}
+
+pub(crate) fn carry_host_zoom(
+    state: &ardia_state::BrowserState,
+    tab: &ardia_state::tabs::Tab,
+    host: &str,
+) {
+    crate::webkit::page::set_host_zoom(&state.engine_profile(&tab.profile_id), host, tab.zoom);
+}
+
+#[cfg(test)]
+pub fn page_url(tab: &TabId) -> Option<String> {
+    crate::race_lab::WEBKIT_PAGES
+        .with(|pages| pages.borrow().get(tab).cloned())
+        .or_else(|| ardia_webkit::services::page_url(tab))
+}
+
+#[cfg(test)]
+#[path = "site_tests.rs"]
+mod site_tests;

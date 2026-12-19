@@ -16,6 +16,11 @@ mod app_links;
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
 mod backend;
+#[path = "../system_probe/browser.rs"]
+pub(crate) mod browser_settings;
+#[cfg(test)]
+#[path = "../updater/tests/build_tests.rs"]
+mod build_tests;
 #[path = "../bundle_icon/platform.rs"]
 pub(crate) mod bundle_icon;
 #[path = "../calendar/platform.rs"]
@@ -99,6 +104,8 @@ mod path_picker_tests;
 pub(crate) mod peek_links;
 #[path = "../pip_activation/platform.rs"]
 pub(crate) mod pip_activation;
+#[path = "../plugins/v3/ui/file_dialog/platform.rs"]
+pub(crate) mod plugin_dialog;
 #[cfg(unix)]
 #[path = "../plugins/v3/host/process/posix.rs"]
 pub(crate) mod plugin_process;
@@ -198,4 +205,8 @@ pub mod dev_hot_tokens {
 pub mod shell {
     pub use super::native_shell::open_link;
     pub use crate::native_ui::shell_shared::*;
+}
+
+pub mod spawn {
+    pub use crate::spawn_shared::*;
 }
