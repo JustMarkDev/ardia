@@ -109,6 +109,7 @@ function harness(os: "ios" | "android", browseModules: Record<string, unknown> =
     "../settings/nav": { settingsNav: () => ({ open: false }) },
     "../settings/store": { loadPreferences: noop, currentPreferences: () => ({ hasFinishedOnboarding: true }) },
     "../settings/widgetColor": { followColorInWidgets: noop },
+    "../settings/appIcon": { noteAppIconThemeChoices: noop },
     "../history/store": { history: () => ({ pruneBefore: noop, record: (url: string) => { visits.push(url); } }) },
     "../tabs/tabModels": tabModels,
     "../pages/toneMemory": { rememberPageTones: noop, restorePageTones: noop },

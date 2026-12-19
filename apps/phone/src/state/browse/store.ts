@@ -91,6 +91,7 @@ import { countTabUndo, countUsage, reportLaunchPage } from "../telemetry/telemet
 import { startBrowseForMe } from "../browseForMe/store";
 import { rememberPageTones, restorePageTones } from "../pages/toneMemory";
 import { followColorInWidgets } from "../settings/widgetColor";
+import { noteAppIconThemeChoices } from "../settings/appIcon";
 import { coverIsCapturable, isSyncableUrl, pageStatePatch, titleAfterFailedLoad, type BrowserTab, type TabOrigin } from "../tabs/tabModels";
 import { syncOffered } from "../../platform/system";
 
@@ -114,6 +115,7 @@ export function startBrowser(beforeOpening: () => void = () => undefined, afterT
   started = true;
   loadPreferences();
   followColorInWidgets();
+  noteAppIconThemeChoices();
   beforeOpening();
   applySearchEngine();
   loadTabs();

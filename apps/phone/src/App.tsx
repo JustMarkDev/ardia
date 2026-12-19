@@ -34,6 +34,7 @@ import { startSettingsSources } from "./state/settings/actions";
 import { startSync } from "./state/sync/actions";
 import { setSpacesDesign } from "./state/sync/store";
 import { setAppearanceDesign, useDarkScheme } from "./state/settings/appearance";
+import { useAppIconFollowsTheme } from "./state/settings/appIcon";
 import { useSettingsNav } from "./state/settings/hooks";
 import { offerBrowseForMePage, offerPageSummaryPage, offerSyncPages, offerTalkToMeNotices } from "./state/settings/nav";
 import { watchPasswords } from "./state/settings/passwords";
@@ -131,6 +132,7 @@ export default function App() {
   const dark = useDarkScheme();
   const look = useLook(PROFILE_PRESETS, DEFAULT_PROFILE_COLOR);
   useLaunchLook(PROFILE_PRESETS, DEFAULT_PROFILE_COLOR);
+  useAppIconFollowsTheme(look, dark, PROFILE_PRESETS);
   useBaseSystemBars(dark);
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => useBoot.getState().ready && handleSystemBack());

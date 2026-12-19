@@ -3,14 +3,15 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { APP_ICON_IDS } from "../src/lib/appIcons.ts";
+import { APP_ICON_IDS, TINT_COLORS, TINTED_APP_ICON_IDS } from "../src/lib/appIcons.ts";
 
 const phone = join(dirname(fileURLToPath(import.meta.url)), "..");
 const root = join(phone, "../..");
 const read = (path) => readFileSync(join(root, path), "utf8");
 
 const macIds = [...read("crates/ardia-app/src/app_icon_choice/mod.rs").matchAll(/Variant \{\s+id: "([^"]+)"/g)].map((match) => match[1]);
-const alternates = macIds.filter((id) => id !== "default");
+const alternates = [...macIds.filter((id) => id !== "default"), ...TINTED_APP_ICON_IDS];
+const pictured = [...macIds, ...TINTED_APP_ICON_IDS];
 const sorted = (list) => [...list].sort();
 
 const catalog = "apps/phone/ios/App/Assets.xcassets";
@@ -44,7 +45,7 @@ test("the phone's Settings lists the Mac's icons, in the Mac's order", () => {
 });
 
 test("every icon has the picture Settings shows on Android", () => {
-  assert.deepEqual(sorted(readdirSync(join(root, "apps/phone/assets/appIcons"))), sorted(macIds.map((id) => `${id}.png`)));
+  assert.deepEqual(sorted(readdirSync(join(root, "apps/phone/assets/appIcons"))), sorted(pictured.map((id) => `${id}.png`)));
 });
 
 test("the iPhone app ships each alternate as a full, opaque 1024 px icon with its Settings picture", () => {
@@ -64,7 +65,7 @@ test("the iPhone app target names exactly those alternates, in Debug and Release
 });
 
 test("Android has one launcher alias per icon, and only the default one is on", () => {
-  assert.deepEqual(aliases.map((alias) => alias.id), macIds);
+  assert.deepEqual(aliases.map((alias) => alias.id), pictured);
   for (const alias of aliases) {
     assert.ok(alias.launcher && alias.shortcuts, `${alias.id} carries the launcher filter and the shortcuts`);
     assert.equal(alias.target, ".BrowserActivity", alias.id);
@@ -91,7 +92,7 @@ test("each Android alias's icon exists, with its layers", () => {
 });
 
 test("Settings uses identical opaque previews on both phones", () => {
-  for (const id of macIds) {
+  for (const id of pictured) {
     const picture = `apps/phone/assets/appIcons/${id}.png`;
     assert.deepEqual(pngHeader(picture), { width: 240, height: 240, colourType: 2 }, id);
     if (id === "default") continue;
@@ -101,4 +102,21 @@ test("Settings uses identical opaque previews on both phones", () => {
   const primary = "apps/phone/assets/appIconPreview.png";
   assert.deepEqual(pngHeader(primary), { width: 360, height: 360, colourType: 2 });
   assert.ok(readFileSync(join(root, primary)).equals(readFileSync(join(root, catalog, "AppIconPreview.imageset/AppIconPreview.png"))));
+});
+
+test("the phone tints the Default icon with every colored preset the Mac tints its Dock icon with", () => {
+  const all = read("crates/ardia-theme/src/tokens.rs").match(/pub const ALL: \[ProfileColor; \d+\] = \[([^\]]+)\]/)[1];
+  const presets = [...all.matchAll(/ProfileColor::(\w+)/g)].map((match) => match[1].toLowerCase());
+  assert.deepEqual([...TINT_COLORS], presets.filter((color) => color !== "neutral"));
+  const pictures = read("apps/phone/src/components/ui/AppIconPicture.tsx");
+  for (const id of TINTED_APP_ICON_IDS) assert.ok(pictures.includes(`"${id}": require("../../../assets/appIcons/${id}.png")`), id);
+});
+
+test("shared launcher bitmaps are WebP, the only bitmaps the native Android app copies from res-launcher", () => {
+  const shared = "packages/phone/android/res-launcher";
+  const copied = read("apps/android/app/build.gradle.kts").match(/"drawable-xxxhdpi\/ic_launcher_\*\.(\w+)"/)[1];
+  assert.equal(copied, "webp");
+  for (const folder of readdirSync(join(root, shared)).filter((name) => name.startsWith("drawable-"))) {
+    for (const file of readdirSync(join(root, shared, folder))) assert.ok(file.endsWith(`.${copied}`), `${folder}/${file}`);
+  }
 });

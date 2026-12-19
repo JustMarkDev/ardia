@@ -1,14 +1,15 @@
 import { useContext, useEffect, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import { APP_ICON_COPY, APP_ICON_STYLE_NAMES, appIconAccessibilityLabel, appIconRows, appIconsInStyle, appIconStylesOffered, appIconSummary, nameOf, styleOf, type AppIconStyle } from "../../lib/appIcons";
-import { chooseAppIcon, refreshAppIcon, useAppIcon, useAppIconOffered } from "../../state/settings/appIcon";
+import { APP_ICON_COPY, APP_ICON_STYLE_NAMES, appIconAccessibilityLabel, appIconRows, appIconsInStyle, appIconStylesOffered, appIconSummary, DEFAULT_APP_ICON, nameOf, pickedAppIcon, styleOf, type AppIconStyle } from "../../lib/appIcons";
+import { chooseAppIcon, refreshAppIcon, setAppIconTintWithTheme, useAppIcon, useAppIconOffered, useDefaultAppIcon } from "../../state/settings/appIcon";
+import { usePreferences } from "../../state/settings/hooks";
 import { popSettings, pushSettings } from "../../state/settings/nav";
 import { appIconPickerLayout, capsule, concentricRadius, controlSize, font, settingsLayout, space, useDesign, useTheme, Press } from "../ui";
 import { AppIconPicture, appIconPictureCorner } from "../ui/AppIconPicture";
 import { useMaterialRipple } from "../ui/MaterialSurfaces";
 import { useMaterialTheme } from "../ui/materialTheme";
 import { materialType } from "../ui/materialTokens";
-import { Group, NavRow, SettingsFormColorsContext, SettingsPage } from "./SettingsKit";
+import { Group, NavRow, SettingsFormColorsContext, SettingsPage, ToggleRow } from "./SettingsKit";
 
 const RING_INSET = appIconPickerLayout.ringGap + appIconPickerLayout.ringStroke;
 const RING_SIDE = appIconPickerLayout.tile + RING_INSET * 2;
@@ -38,7 +39,7 @@ export function useShownAppIconStyle(): [AppIconStyle, (style: AppIconStyle) => 
 
 export function AppIconPage() {
   const offered = useAppIcon((s) => s.offered);
-  const current = useAppIcon((s) => s.current);
+  const current = useAppIcon((s) => pickedAppIcon(s.current));
   const [style, setStyle, styles] = useShownAppIconStyle();
   const { fontScale } = useWindowDimensions();
   const perRow = fontScale >= settingsLayout.accessibilityFontScale ? appIconPickerLayout.roomyPerRow : appIconPickerLayout.perRow;
@@ -59,7 +60,19 @@ export function AppIconPage() {
           ))}
         </View>
       </Group>
+      <TintGroup />
     </SettingsPage>
+  );
+}
+
+function TintGroup() {
+  const tinted = useAppIcon((s) => s.tints.length > 0);
+  const on = usePreferences((p) => p.appIconTintWithTheme);
+  if (!tinted) return null;
+  return (
+    <Group footer={APP_ICON_COPY.tintFooter}>
+      <ToggleRow title={APP_ICON_COPY.tint} value={on} onChange={setAppIconTintWithTheme} />
+    </Group>
   );
 }
 
@@ -122,6 +135,7 @@ function IconChoice({ id, selected, width }: { id: string; selected: boolean; wi
   const ring = isMaterial ? scheme.primary : formAccent;
   const label = isMaterial ? scheme.onSurface : theme.label;
   const ripple = useMaterialRipple();
+  const defaultIcon = useDefaultAppIcon();
   const choiceProps = {
     testID: `appIconChoice:${id}`,
     accessibilityRole: "radio" as const,
@@ -132,7 +146,7 @@ function IconChoice({ id, selected, width }: { id: string; selected: boolean; wi
   const picture = (
     <>
       {selected ? <View testID="appIconRing" style={[StyleSheet.absoluteFill, grid.ring, { borderColor: ring }]} /> : null}
-      <AppIconPicture icon={id} side={appIconPickerLayout.tile} />
+      <AppIconPicture icon={id === DEFAULT_APP_ICON ? defaultIcon : id} side={appIconPickerLayout.tile} />
     </>
   );
   const title = (

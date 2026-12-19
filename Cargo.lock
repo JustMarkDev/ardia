@@ -792,9 +792,12 @@ dependencies = [
 name = "ardia-theme"
 version = "0.3.0"
 dependencies = [
+ "image",
  "proptest",
+ "resvg",
  "serde",
  "serde_json",
+ "usvg",
 ]
 
 [[package]]

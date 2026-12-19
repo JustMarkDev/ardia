@@ -3288,10 +3288,18 @@ native side offers more than the default.
 - **The Mac and phone choices share palettes**: `python3 assets/brand/ardia/phone_app_icons.py` renders the seven
   Liquid Glass choices while leaving the seven committed classic Painted (`*-flat`) assets intact, and prints
   how closely each icon matches (`assets/brand/ardia/README.md`).
+- **The Default icon follows the theme, like the Mac's Dock icon.** With Tint with Theme on (`appIconTintWithTheme`,
+  on by default), Default shows one of sixteen hidden `tinted-<color>[-dark]` alternates: one per colored preset, in
+  light and dark, picked by Ardia's own light or dark look. A custom theme takes its nearest preset hue; Neutral keeps
+  the plain icon. The pictures come from the Mac's `WinterIconPalette` through
+  `cargo run -p ardia-theme --example phone_tinted_app_icons`. Phones can't redraw an icon, and iPhone confirms every
+  switch with an alert, so a plain Default (as after an update) switches only once the person changes their color,
+  light or dark choice or the switch; a tinted icon then follows every change, including Match My Mac and the
+  system's light or dark. `tintFollowUp` in `src/lib/appIcons.ts` holds the rule.
 - **The system holds the icon in use.** `ArdiaPhoneAppIcon` (`choices`, `current`, `choose`) reads it from the
   system; the app stores only Android's wanted id. Settings moves the ring on the press and puts it back, with the
   "Couldn’t Change the App Icon" toast, when `choose` is refused.
-- **iPhone.** Alternate app icons (`setAlternateIconName`): thirteen `AppIcon-<id>.appiconset` in
+- **iPhone.** Alternate app icons (`setAlternateIconName`): thirteen chosen and sixteen tinted `AppIcon-<id>.appiconset` in
   `apps/phone/ios/App/Assets.xcassets`, named in the app target's `ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES`;
   the primary stays the Icon Composer `AppIcon.icon`. An alternate is one picture, so unlike the default it doesn't
   follow the Home Screen's dark and tinted looks.

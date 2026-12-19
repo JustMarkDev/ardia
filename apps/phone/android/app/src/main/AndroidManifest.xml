@@ -148,6 +148,86 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
             <meta-data android:name="com.ardia.phone.appIcon" android:value="noir-flat" />
         </activity-alias>
+        <activity-alias android:name=".icon.TintedPlum" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_plum" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_plum" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-plum" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedPlumDark" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_plum_dark" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_plum_dark" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-plum-dark" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedBlue" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_blue" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_blue" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-blue" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedBlueDark" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_blue_dark" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_blue_dark" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-blue-dark" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedPurple" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_purple" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_purple" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-purple" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedPurpleDark" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_purple_dark" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_purple_dark" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-purple-dark" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedPink" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_pink" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_pink" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-pink" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedPinkDark" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_pink_dark" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_pink_dark" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-pink-dark" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedRed" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_red" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_red" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-red" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedRedDark" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_red_dark" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_red_dark" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-red-dark" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedOrange" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_orange" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_orange" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-orange" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedOrangeDark" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_orange_dark" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_orange_dark" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-orange-dark" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedYellow" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_yellow" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_yellow" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-yellow" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedYellowDark" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_yellow_dark" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_yellow_dark" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-yellow-dark" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedGreen" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_green" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_green" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-green" />
+        </activity-alias>
+        <activity-alias android:name=".icon.TintedGreenDark" android:enabled="false" android:exported="true" android:icon="@mipmap/ic_launcher_tinted_green_dark" android:label="@string/app_name" android:roundIcon="@mipmap/ic_launcher_tinted_green_dark" android:targetActivity=".BrowserActivity">
+            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/phone_shortcuts" />
+            <meta-data android:name="com.ardia.phone.appIcon" android:value="tinted-green-dark" />
+        </activity-alias>
 
         <activity
             android:name=".share.PhoneShareActivity"

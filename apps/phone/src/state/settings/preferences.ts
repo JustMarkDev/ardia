@@ -32,6 +32,8 @@ export type Preferences = {
   barMatchesPage: boolean;
   barTint: BarTint;
   tintsNewTabMenu: boolean;
+  appIconTintWithTheme: boolean;
+  appIconFollowsTheme: boolean;
   interfaceStyle: InterfaceStyleChoice;
   schemeChoice: SchemeChoice;
   readerStep: number;
@@ -85,6 +87,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   barMatchesPage: true,
   barTint: "none",
   tintsNewTabMenu: false,
+  appIconTintWithTheme: true,
+  appIconFollowsTheme: false,
   interfaceStyle: "glass",
   schemeChoice: "matchMac",
   readerStep: 2,
@@ -123,6 +127,8 @@ export const PREFERENCE_KEYS: Record<keyof Preferences, string> = {
   barMatchesPage: "settings.barMatchesPage",
   barTint: "settings.barTint",
   tintsNewTabMenu: "settings.tintNewTabMenu",
+  appIconTintWithTheme: "settings.appIconTintWithTheme",
+  appIconFollowsTheme: "settings.appIconFollowsTheme",
   interfaceStyle: "settings.interfaceStyle",
   schemeChoice: "settings.schemeChoice",
   readerStep: "reader.sizeStep",
@@ -196,6 +202,8 @@ const PARSERS: { [K in keyof Preferences]: (raw: string) => Preferences[K] | und
   barMatchesPage: flag,
   barTint: oneOf<BarTint>(BAR_TINTS),
   tintsNewTabMenu: flag,
+  appIconTintWithTheme: flag,
+  appIconFollowsTheme: flag,
   interfaceStyle: oneOf<InterfaceStyleChoice>(["glass", "classic"]),
   schemeChoice: oneOf<SchemeChoice>(["matchMac", "system", "light", "dark"]),
   readerStep: (raw) => (/^\d$/.test(raw) && Number(raw) <= 6 ? Number(raw) : undefined),

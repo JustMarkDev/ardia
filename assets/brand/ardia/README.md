@@ -11,11 +11,13 @@ uv run --with pillow python3 assets/brand/ardia/phone_app_icons.py
 uv run --with pillow python3 assets/brand/ardia/build.py
 uv run --with pillow python3 assets/brand/ardia/install.py
 uv run --with pillow python3 assets/brand/ardia/phone_app_icons.py --report
+cargo run -p ardia-theme --example phone_tinted_app_icons
 node --test apps/phone/scripts/appIconSet.test.mjs
 ```
 
 - The primary Icon Composer documents live in `crates/ardia-app/resources/AppIcon.icon` and `apps/phone/ios/App/AppIcon.icon` with vector `.svg` layers and matching 1024 px `.png` masks. Keep light, dark and tinted layers in sync. `source/app-icon.png` is captured from Apple’s native macOS 27 `IconServices` renderer (`actool` + `NSWorkspace.shared.icon(forFile:)`); `source/app-icon.svg` is its pure-vector Liquid Glass counterpart.
 - `phone_app_icons.py` compiles and renders all seven Liquid Glass choices from the winter palette definitions via native macOS 27 `IconServices` and `ictool --design-generation 27`. It writes `source/app-icon.png`, Mac alternates, iOS alternates, Android adaptive layers and Settings previews, while preserving the seven committed classic Painted (`*-flat`) assets intact. Keep the existing choice identifiers so saved preferences still resolve.
+- `crates/ardia-theme/examples/phone_tinted_app_icons.rs` renders the phone's sixteen tinted Default icons (each colored preset, light and dark) from the same `WinterIconPalette` the Mac's themed Dock icon uses: the iPhone alternates and Settings previews, the Android adaptive plate and hills, and the Settings pictures. It runs anywhere Rust does.
 - `build.py` downsamples the native macOS 27 capture for `AppIcon.appiconset`, writes the opaque touch icon, monochrome glyph and separate New Tab animation layers at 1×, 2× and 3× to `output/brand/ardia/final/`.
 - `install.py` installs the Mac catalog, Dev SVG/PNG layers, New Tab and UI assets, site/docs/dashboard/Raycast icons, iOS action icon, Chromium product images, notification helper catalog and Windows ICO. Changing engine inputs takes effect in the next engine builds. Keep the Windows ICO sizes and Android adaptive safe area intact.
 - `uv run --with pillow python3 assets/brand/ardia/phone_app_icons.py --report` compares the centers of Mac and phone artwork without writing files. Check the edges visually at 16, 32 and 64 px. Check all four corners on phone previews. Phone tiles must be opaque so the OS can mask them.

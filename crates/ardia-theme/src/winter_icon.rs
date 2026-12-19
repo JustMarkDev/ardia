@@ -83,6 +83,36 @@ pub fn theme_seed(look: &ProfileLook<'_>, dark: bool) -> Option<(RgbaColor, bool
     Some((look.color.spec().swatch, dark))
 }
 
+#[derive(Clone, Copy)]
+struct TileParts {
+    squircle: bool,
+    plate: bool,
+    marks: bool,
+}
+
+impl TileParts {
+    const SQUIRCLE: Self = Self {
+        squircle: true,
+        plate: true,
+        marks: true,
+    };
+    const FULL_BLEED: Self = Self {
+        squircle: false,
+        plate: true,
+        marks: true,
+    };
+    const PLATE: Self = Self {
+        squircle: false,
+        plate: true,
+        marks: false,
+    };
+    const MARKS: Self = Self {
+        squircle: false,
+        plate: false,
+        marks: true,
+    };
+}
+
 impl WinterIconPalette {
     pub fn from_theme(accent: RgbaColor, dark: bool) -> Self {
         let hsl = accent.to_hsl();
@@ -212,6 +242,22 @@ impl WinterIconPalette {
     }
 
     pub fn render_svg_with_size(&self, size: u32) -> String {
+        self.render_tile(size, TileParts::SQUIRCLE)
+    }
+
+    pub fn render_full_bleed_svg(&self, size: u32) -> String {
+        self.render_tile(size, TileParts::FULL_BLEED)
+    }
+
+    pub fn render_plate_svg(&self, size: u32) -> String {
+        self.render_tile(size, TileParts::PLATE)
+    }
+
+    pub fn render_marks_svg(&self, size: u32) -> String {
+        self.render_tile(size, TileParts::MARKS)
+    }
+
+    fn render_tile(&self, size: u32, parts: TileParts) -> String {
         let [p0, p1, p2] = &self.plate;
         let plate_hi = &self.plate_hi;
         let plate_lo = &self.plate_lo;
@@ -237,9 +283,35 @@ impl WinterIconPalette {
         let front_defs = self.front_defs();
         let sun_defs = self.sun_defs();
         let filter_defs = self.filter_defs(true);
-        let back_body = self.back_elements();
-        let front_body = self.front_elements();
-        let sun_body = self.sun_elements();
+        let plate_body = if parts.plate {
+            r##"<rect width="1024" height="1024" fill="url(#plate-bg)"/><rect width="1024" height="1024" fill="url(#plate-glow)"/>"##
+        } else {
+            ""
+        };
+        let marks_body = if parts.marks {
+            [
+                self.back_elements(),
+                self.front_elements(),
+                self.sun_elements(),
+            ]
+            .concat()
+        } else {
+            String::new()
+        };
+        let (group_open, rim_body) = if parts.squircle {
+            (
+                r##"<g clip-path="url(#tile-clip)">"##,
+                format!(
+                    concat!(
+                        r##"<path d="{squircle}" stroke="url(#tile-inner-bevel)" stroke-width="22" filter="url(#rim-glow)"/>"##,
+                        r##"<path d="{squircle}" stroke="url(#tile-rim-top)" stroke-width="8"/>"##,
+                    ),
+                    squircle = SQUIRCLE_PATH,
+                ),
+            )
+        } else {
+            ("<g>", String::new())
+        };
 
         format!(
             concat!(
@@ -271,12 +343,7 @@ impl WinterIconPalette {
                 r##"</linearGradient>"##,
                 r##"{back_defs}{front_defs}{sun_defs}{filter_defs}"##,
                 r##"</defs>"##,
-                r##"<g clip-path="url(#tile-clip)">"##,
-                r##"<rect width="1024" height="1024" fill="url(#plate-bg)"/>"##,
-                r##"<rect width="1024" height="1024" fill="url(#plate-glow)"/>"##,
-                r##"{back_body}{front_body}{sun_body}"##,
-                r##"<path d="{squircle}" stroke="url(#tile-inner-bevel)" stroke-width="22" filter="url(#rim-glow)"/>"##,
-                r##"<path d="{squircle}" stroke="url(#tile-rim-top)" stroke-width="8"/>"##,
+                r##"{group_open}{plate_body}{marks_body}{rim_body}"##,
                 r##"</g>"##,
                 r##"</svg>"##,
             ),
@@ -301,9 +368,10 @@ impl WinterIconPalette {
             front_defs = front_defs,
             sun_defs = sun_defs,
             filter_defs = filter_defs,
-            back_body = back_body,
-            front_body = front_body,
-            sun_body = sun_body,
+            group_open = group_open,
+            plate_body = plate_body,
+            marks_body = marks_body,
+            rim_body = rim_body,
         )
     }
 
