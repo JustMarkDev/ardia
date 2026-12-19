@@ -28,3 +28,24 @@ ardia_cargo_on_path() {
   done
   return 0
 }
+
+ardia_rustc_version() {
+  local version
+  if ! command -v rustc >/dev/null 2>&1; then
+    echo "error: rustc isn't on PATH, in \$CARGO_HOME/bin, ~/.cargo/bin or Homebrew's rustup; install Rust with rustup (https://rustup.rs)" >&2
+    return 1
+  fi
+  version=$(rustc --version) || { echo "error: rustc --version failed" >&2; return 1; }
+  [[ -n "$version" ]] || { echo "error: rustc --version printed nothing" >&2; return 1; }
+  printf '%s\n' "$version"
+}
+
+ardia_use_rustup_toolchain() {
+  local cargo_bin
+  cargo_bin=$(rustup which cargo) || { echo "error: rustup couldn't name the cargo of the pinned toolchain" >&2; return 1; }
+  if [[ $cargo_bin != */* || ! -x $cargo_bin ]]; then
+    echo "error: rustup which cargo gave '$cargo_bin', not an executable" >&2
+    return 1
+  fi
+  export PATH="${cargo_bin%/*}:$PATH"
+}

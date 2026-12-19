@@ -3154,12 +3154,18 @@ test("Android host library and depfile follow Cargo's emitted path even with a s
 
 const CARGO_PATH = "scripts/lib/cargo-path.sh";
 
+const CARGO_PATH_AS_INPUT = /(?:^|[\s"])scripts\/lib\/cargo-path\.sh(?=[\s")]|$)/g;
+
+function loadsCargoPath(text) {
+  return text.split("\n").some((line) => line.replace(CARGO_PATH_AS_INPUT, "").includes("cargo-path.sh"));
+}
+
 let cargoPathSourcing;
 function cargoPathConsumers() {
   if (!cargoPathSourcing) {
     const result = spawnSync("git", ["grep", "-l", "--untracked", "-F", "cargo-path.sh", "--", "scripts", "packages", "apps", ":!*.md", ":!*.test.mjs", `:!${CARGO_PATH}`], { cwd: REPO, encoding: "utf8" });
     assert.ok(result.status === 0 || result.status === 1, result.stderr);
-    cargoPathSourcing = result.stdout.trim().split("\n").filter(Boolean);
+    cargoPathSourcing = result.stdout.trim().split("\n").filter(Boolean).filter((name) => loadsCargoPath(readFileSync(join(REPO, name), "utf8")));
   }
   return cargoPathSourcing;
 }
@@ -3218,6 +3224,23 @@ test("every path filter naming a script that sources scripts/lib/cargo-path.sh a
   assert.deepEqual(pathListsMissingCargoPath(allWorkflows()), [], `add "${CARGO_PATH}" next to the script in the paths or filters`);
 });
 
+function cacheKeysMissingCargoPath(files) {
+  const consumers = new Set(cargoPathConsumers());
+  return Object.entries(files).flatMap(([name, text]) => [...text.matchAll(/hashFiles\(([^)]*)\)/g)].flatMap(([, list]) => {
+    const patterns = [...list.matchAll(/'([^']+)'/g)].map(([, pattern]) => pattern);
+    const named = patterns.filter((pattern) => consumers.has(pattern));
+    return named.length && !patterns.some((pattern) => globToRegExp(pattern).test(CARGO_PATH)) ? [`${name} hashes ${named.join(", ")} without ${CARGO_PATH}`] : [];
+  }));
+}
+
+const allActions = () => Object.fromEntries(globSync(".github/actions/*/action.y*ml", { cwd: REPO }).map((name) => [name, repoFile(name)]));
+
+test("every cache key hashing a script that sources scripts/lib/cargo-path.sh also hashes the helper", () => {
+  assert.deepEqual(cacheKeysMissingCargoPath({ ...allWorkflows(), ...allActions() }), [], `add '${CARGO_PATH}' to the hashFiles list`);
+  assert.deepEqual(cacheKeysMissingCargoPath({ "k.yml": "key: x-${{ hashFiles('Cargo.lock', 'scripts/mobile/build-core.sh') }}" }), [`k.yml hashes scripts/mobile/build-core.sh without ${CARGO_PATH}`]);
+  assert.deepEqual(cacheKeysMissingCargoPath({ "k.yml": "key: x-${{ hashFiles('scripts/mobile/build-core.sh', 'scripts/lib/**') }}" }), []);
+});
+
 test("the cargo-path checkout and filter checks catch a helper left out of a cone, no-cone or plain sparse checkout and a filter", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "cargo-path-sparse-self-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -3238,4 +3261,10 @@ test("the cargo-path checkout and filter checks catch a helper left out of a con
   const filters = (extra) => `on:\n  pull_request:\n    paths:\n      - "scripts/mobile/build-core.sh"\n${extra}jobs:\n  changes:\n    steps:\n      - uses: dorny/paths-filter@v3\n        with:\n          filters: |\n            ios:\n              - "scripts/mobile/build-core.sh"\n${extra ? '              - "scripts/lib/**"\n' : ""}`;
   assert.deepEqual(pathListsMissingCargoPath({ "f.yml": filters("") }).map((line) => line.split(" ").slice(0, 2).join(" ")), ["f.yml on.pull_request.paths", "f.yml changes"]);
   assert.deepEqual(pathListsMissingCargoPath({ "f.yml": filters('      - "scripts/lib/cargo-path.sh"\n') }), []);
+  for (const loads of ['. "$root/scripts/lib/cargo-path.sh"', 'cargoPath="$here/../lib/cargo-path.sh"', "str(REPO / 'scripts/lib/cargo-path.sh')", 'path.join(here, "..", "lib", "cargo-path.sh")', "find include ../../scripts/lib/cargo-path.sh \\"]) {
+    assert.ok(loadsCargoPath(loads), loads);
+  }
+  for (const names of ["nativePaths=(apps/iphone scripts/mobile/build-core.sh scripts/lib/cargo-path.sh)", '    "scripts/release/official-plugins.py", "scripts/lib/cargo-path.sh",', "  scripts/lib/cargo-path.sh apps/cli/install.sh"]) {
+    assert.ok(!loadsCargoPath(names), names);
+  }
 });

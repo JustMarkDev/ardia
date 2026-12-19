@@ -12,7 +12,7 @@ const lib = path.join(here, "cargo-path.sh");
 const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "cargo-path-")));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-const HOST_TOOLS = ["bash", "sh", "env", "dirname", "basename", "sed", "awk", "cat", "cut", "tr", "head", "tail", "grep", "sort", "find", "stat", "date", "mkdir", "rm", "mv", "cp", "ls", "mktemp", "git", "python3", "shasum", "sha256sum", "perl", "flock", "lockf", "sleep", "readlink", "touch", "chmod", "wc", "xargs", "tee", "uname", "id", "ps", "kill"];
+const HOST_TOOLS = ["bash", "sh", "env", "dirname", "basename", "sed", "awk", "cat", "cut", "tr", "head", "tail", "grep", "sort", "find", "stat", "date", "mkdir", "rm", "mv", "cp", "ls", "mktemp", "git", "python3", "shasum", "sha256sum", "perl", "flock", "lockf", "sleep", "readlink", "touch", "chmod", "wc", "xargs", "tee", "uname", "id", "ps", "kill", "du", "pwd"];
 const RUST_TOOLS = ["cargo", "rustc", "rustup"];
 let serial = 0;
 
@@ -22,10 +22,11 @@ function fresh(name) {
   return dir;
 }
 
-function fakeRust(dir) {
+function fakeRust(dir, label = "") {
   fs.mkdirSync(dir, { recursive: true });
   for (const tool of RUST_TOOLS) {
-    fs.writeFileSync(path.join(dir, tool), `#!/bin/bash\nprintf '%s %s\\n' ${tool} "$*" >>"$RUST_LOG"\n[ "$1" = --version ] && echo "${tool} 1.0.0 (fake)"\nexit 0\n`, { mode: 0o755 });
+    const which = tool === "rustup" ? '[ "$1" = which ] && echo "${FAKE_TOOLCHAIN_BIN:-${0%/*}}/$2"\n' : "";
+    fs.writeFileSync(path.join(dir, tool), `#!/bin/bash\nprintf '%s %s\\n' ${label}${tool} "$*" >>"$RUST_LOG"\n[ "$1" = --version ] && echo "${tool} 1.0.0 (fake)"\n${which}exit 0\n`, { mode: 0o755 });
   }
   return dir;
 }
@@ -45,7 +46,7 @@ function sandbox(name, { rustIn = "brew", overrides } = {}) {
   const home = path.join(base, "home");
   const brew = path.join(base, "brew");
   fs.mkdirSync(home, { recursive: true });
-  const rust = fakeRust(rustIn === "brew" ? path.join(brew, "opt", "rustup", "bin") : path.join(base, "cargo-home", "bin"));
+  const rust = fakeRust(rustIn === "brew" ? path.join(brew, "opt", "rustup", "bin") : rustIn === "none" ? path.join(base, "unused-bin") : path.join(base, "cargo-home", "bin"));
   const env = {
     HOME: home,
     HOMEBREW_PREFIX: brew,
@@ -186,4 +187,205 @@ test("scripts find cargo and rustup through scripts/lib/cargo-path.sh, never in 
   }
   assert.deepEqual(offenders, [], "source scripts/lib/cargo-path.sh and call ardia_cargo_on_path with the tools the script needs");
   for (const name of known) assert.ok(fs.existsSync(path.join(repo, name)), `${name} is gone; drop it from the baseline`);
+});
+
+const GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
+
+function miniRepo(name, { copy = [], write = {}, git = true } = {}) {
+  const dir = fresh(name);
+  for (const file of copy) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.copyFileSync(path.join(repo, file), path.join(dir, file));
+  }
+  for (const [file, body] of Object.entries(write)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), body);
+  }
+  if (git) {
+    for (const args of [["init", "-q"], ["add", "-A"], [...GIT_ID, "commit", "-qm", "base"]]) {
+      const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+    }
+  }
+  return dir;
+}
+
+function touchHelper(dir) {
+  fs.appendFileSync(path.join(dir, "scripts/lib/cargo-path.sh"), "\ntrue\n");
+}
+
+function runIn(dir, script, args, env) {
+  return spawnSync(path.join(dir, script), args, { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
+}
+
+test("apps/iphone/scripts/release-ios refuses to archive while scripts/lib/cargo-path.sh has uncommitted changes", () => {
+  const { env } = sandbox("release-ios", { overrides: { uname: "echo Darwin", xcodebuild: "exit 0" } });
+  const dir = miniRepo("release-ios-tree", { copy: ["apps/iphone/scripts/release-ios", "scripts/lib/releases.sh", "scripts/lib/cargo-path.sh", "version.env"] });
+  touchHelper(dir);
+  const result = runIn(dir, "apps/iphone/scripts/release-ios", ["1", "--unsigned"], env);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /the native tree has uncommitted changes, commit them first: scripts\/lib\/cargo-path\.sh/);
+});
+
+test("scripts/linux/release.sh refuses a release while scripts/lib/cargo-path.sh has uncommitted changes", () => {
+  const { env } = sandbox("linux-release");
+  const version = fs.readFileSync(path.join(repo, "version.env"), "utf8").match(/^ARDIA_VERSION=(.+)$/m)[1];
+  const dir = miniRepo("linux-release-tree", {
+    copy: ["scripts/linux/release.sh", "scripts/lib/releases.sh", "scripts/lib/cargo-path.sh", "version.env"],
+    write: { [`apps/site/src/content/release-notes/${version}.md`]: "notes\n" },
+  });
+  touchHelper(dir);
+  const result = runIn(dir, "scripts/linux/release.sh", [version, "--cpu", "x64"], env);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /^ M scripts\/lib\/cargo-path\.sh$/m);
+  assert.match(result.stderr, /uncommitted changes in the release inputs/);
+});
+
+test("scripts/mobile/build-core.sh's inputs hash changes when scripts/lib/cargo-path.sh changes, committed or not", () => {
+  const { env } = sandbox("build-core-digest");
+  const dir = miniRepo("build-core-tree", { copy: ["scripts/mobile/build-core.sh", "scripts/lib/cargo-path.sh"] });
+  const hash = () => {
+    const result = runIn(dir, "scripts/mobile/build-core.sh", ["--print-hash"], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout.trim(), /^[0-9a-f]{64}$/);
+    return result.stdout.trim();
+  };
+  const clean = hash();
+  touchHelper(dir);
+  const edited = hash();
+  assert.notEqual(edited, clean, "an uncommitted helper change counts");
+  assert.equal(spawnSync("git", [...GIT_ID, "commit", "-qam", "helper"], { cwd: dir }).status, 0);
+  assert.notEqual(hash(), clean, "a committed helper change counts");
+});
+
+test("scripts/mobile/build-android-core.sh's source hash changes when scripts/lib/cargo-path.sh changes", () => {
+  const { env, rust } = sandbox("android-digest");
+  fs.writeFileSync(path.join(rust, "cargo"), '#!/bin/bash\n[ "$1" = tree ] && echo "ardia-mobile v0.1.0 ($PWD/crates/ardia-mobile)"\nexit 0\n', { mode: 0o755 });
+  const dir = miniRepo("android-tree", {
+    git: false,
+    copy: ["scripts/mobile/build-android-core.sh", "scripts/lib/cargo-path.sh", "packages/mobile-core/android/core.properties", "packages/mobile-core/android/uniffi.toml"],
+    write: { "Cargo.toml": "", "Cargo.lock": "", "rust-toolchain.toml": "", "crates/ardia-mobile/src/lib.rs": "" },
+  });
+  const hash = () => {
+    const result = runIn(dir, "scripts/mobile/build-android-core.sh", ["--print-hash"], env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout.trim(), /^[0-9a-f]{64}$/);
+    return result.stdout.trim();
+  };
+  const clean = hash();
+  touchHelper(dir);
+  assert.notEqual(hash(), clean);
+});
+
+const MISSING_RUSTC_SCRIPTS = [
+  { script: "scripts/mobile/build-core.sh", args: [["--print-hash"], []] },
+  { script: "scripts/mobile/build-android-core.sh", args: [["--print-hash"], ["--check", "--abi", "arm64-v8a"]] },
+];
+
+test("the mobile core scripts stop with a clear error instead of hashing a rustc --version that failed", () => {
+  for (const { script, args } of MISSING_RUSTC_SCRIPTS) {
+    for (const argv of args) {
+      const { env, rust } = sandbox("broken-rustc");
+      fs.writeFileSync(path.join(rust, "rustc"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
+      fs.writeFileSync(path.join(rust, "cargo"), '#!/bin/bash\n[ "$1" = tree ] && echo "ardia-mobile v0.1.0 ($PWD/crates/ardia-mobile)"\nexit 0\n', { mode: 0o755 });
+      const result = run(script, argv, env);
+      assert.notEqual(result.status, 0, `${script} ${argv.join(" ")}`);
+      assert.equal(result.stdout.match(/[0-9a-f]{64}/), null, `${script} ${argv.join(" ")} printed a hash`);
+      assert.match(result.stderr, /rustc --version failed/, `${script} ${argv.join(" ")}`);
+    }
+  }
+});
+
+const FALLBACK_RUSTC = ["/opt/homebrew/opt/rustup/bin/rustc", "/usr/local/opt/rustup/bin/rustc"].find((file) => fs.existsSync(file));
+
+test("the mobile core scripts stop with a clear error when no rustc can be found", { skip: FALLBACK_RUSTC && `${FALLBACK_RUSTC} is a fallback the helper always searches` }, () => {
+  for (const { script, args } of MISSING_RUSTC_SCRIPTS) {
+    for (const argv of args) {
+      const { env, base } = sandbox("missing-rustc", { rustIn: "none" });
+      const cargoOnly = path.join(base, "cargo-only");
+      fs.mkdirSync(cargoOnly);
+      fs.writeFileSync(path.join(cargoOnly, "cargo"), '#!/bin/bash\n[ "$1" = tree ] && echo "ardia-mobile v0.1.0 ($PWD/crates/ardia-mobile)"\nexit 0\n', { mode: 0o755 });
+      const result = run(script, argv, { ...env, PATH: `${env.PATH}:${cargoOnly}` });
+      assert.notEqual(result.status, 0, `${script} ${argv.join(" ")}`);
+      assert.equal(result.stdout.match(/[0-9a-f]{64}/), null, `${script} ${argv.join(" ")} printed a hash`);
+      assert.match(result.stderr, /rustc isn't on PATH/, `${script} ${argv.join(" ")}`);
+    }
+  }
+});
+
+const XCFRAMEWORK_CRATES = ["ardia-crypto", "ardia-sync-core", "ardia-ffi", "ardia-import-core", "ardia-import-ffi", "ardia-apple-ffi"];
+const FAKE_XCODEBUILD = 'while [ $# -gt 0 ]; do [ "$1" = -output ] && out=$2; shift; done\nfor slice in macos-arm64 ios-arm64 ios-arm64-simulator; do mkdir -p "$out/$slice"; echo lib >"$out/$slice/libardia_apple.a"; done';
+
+function xcframeworkTree(name) {
+  return miniRepo(name, {
+    git: false,
+    copy: ["packages/core-rs/scripts/build-xcframework.sh", "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh"],
+    write: Object.fromEntries([
+      ...["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml", "include/ardia_core.h", "include/ardia_import.h"].map((file) => [`packages/core-rs/${file}`, ""]),
+      ...XCFRAMEWORK_CRATES.map((crate) => [`packages/core-rs/crates/${crate}/src/lib.rs`, ""]),
+    ]),
+  });
+}
+
+function xcframeworkEnv(env, base) {
+  return { ...env, ARDIA_CORE_RS_LOCKED: "1", ARDIA_CORE_RS_XCFRAMEWORK: path.join(base, "out", "ArdiaCoreRS.xcframework"), CARGO_TARGET_DIR: path.join(base, "target"), RUST_TOOLCHAIN_RETRY_DELAYS: "" };
+}
+
+test("packages/core-rs/scripts/build-xcframework.sh rebuilds when scripts/lib/cargo-path.sh changes", () => {
+  const { env, base } = sandbox("xcframework-digest", { overrides: { xcodebuild: FAKE_XCODEBUILD } });
+  const dir = xcframeworkTree("xcframework-tree");
+  const runEnv = xcframeworkEnv(env, base);
+  const built = runIn(dir, "packages/core-rs/scripts/build-xcframework.sh", ["--force"], runEnv);
+  assert.equal(built.status, 0, built.stderr);
+  assert.equal(runIn(dir, "packages/core-rs/scripts/build-xcframework.sh", ["--check"], runEnv).status, 0, "current right after a build");
+  touchHelper(dir);
+  const checked = runIn(dir, "packages/core-rs/scripts/build-xcframework.sh", ["--check"], runEnv);
+  assert.equal(checked.status, 1, checked.stdout);
+  assert.match(checked.stdout, /needs a build/);
+});
+
+test("packages/core-rs/scripts/build-xcframework.sh builds with the pinned rustup toolchain over a standalone cargo earlier on PATH", () => {
+  const { env, base, calls } = sandbox("xcframework-pinned", { overrides: { xcodebuild: FAKE_XCODEBUILD } });
+  const toolchain = fakeRust(path.join(base, "rustup-home", "toolchains", "pinned", "bin"), "toolchain:");
+  const standalone = path.join(base, "standalone-bin");
+  fs.mkdirSync(standalone);
+  for (const tool of ["cargo", "rustc"]) {
+    fs.writeFileSync(path.join(standalone, tool), `#!/bin/bash\nprintf '%s %s\\n' standalone:${tool} "$*" >>"$RUST_LOG"\nexit 0\n`, { mode: 0o755 });
+  }
+  const dir = xcframeworkTree("xcframework-pinned-tree");
+  const result = runIn(dir, "packages/core-rs/scripts/build-xcframework.sh", ["--force"], { ...xcframeworkEnv(env, base), PATH: `${standalone}:${env.PATH}`, FAKE_TOOLCHAIN_BIN: toolchain });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(calls(), /^standalone:/m);
+  assert.match(calls(), /^toolchain:cargo rustc --release --locked -p ardia-apple-ffi --lib --target aarch64-apple-darwin --crate-type staticlib$/m);
+});
+
+test("ardia_use_rustup_toolchain refuses a rustup that names no executable cargo", () => {
+  const { env, rust } = sandbox("toolchain-missing");
+  const probe = (toolchainBin) => spawnSync("/bin/bash", ["-c", '. "$1" && ardia_cargo_on_path rustup && ardia_use_rustup_toolchain && printf %s "$PATH"', "bash", lib], { env: { ...env, FAKE_TOOLCHAIN_BIN: toolchainBin }, encoding: "utf8" });
+  const missing = probe(path.join(rust, "..", "nowhere"));
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /not an executable/);
+  const found = probe(rust);
+  assert.equal(found.status, 0, found.stderr);
+  assert.equal(found.stdout, `${rust}:${env.PATH}:${rust}`);
+});
+
+test("the core-rs-xcframework action's core_hash matches build-xcframework.sh's inputs hash, cargo-path.sh included", () => {
+  const action = fs.readFileSync(path.join(repo, ".github/actions/core-rs-xcframework/action.yml"), "utf8");
+  const coreHash = action.match(/^( *)core_hash\(\) \{\n[\s\S]*?^\1\}$/m)?.[0];
+  assert.ok(coreHash, "the action defines core_hash");
+  const { env, base } = sandbox("xcframework-action-hash", { overrides: { xcodebuild: FAKE_XCODEBUILD } });
+  const dir = xcframeworkTree("xcframework-action-tree");
+  const runEnv = xcframeworkEnv(env, base);
+  const actionHash = () => {
+    const result = spawnSync("/bin/bash", ["-c", `set -euo pipefail\n${coreHash}\ncore_hash aarch64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim`], { cwd: dir, env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  for (const step of ["clean", "helper edited"]) {
+    if (step !== "clean") touchHelper(dir);
+    const built = runIn(dir, "packages/core-rs/scripts/build-xcframework.sh", ["--force"], runEnv);
+    assert.equal(built.status, 0, built.stderr);
+    assert.equal(actionHash(), fs.readFileSync(`${runEnv.ARDIA_CORE_RS_XCFRAMEWORK}.inputs`, "utf8").trim(), step);
+  }
 });

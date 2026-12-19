@@ -21,7 +21,7 @@ runs:
       run: |
         set -euo pipefail
         [[ "$ABIS" =~ ^(arm64-v8a|x86_64)(,(arm64-v8a|x86_64))?$ ]] || { echo "::error::abis must be arm64-v8a, x86_64 or both, not '$ABIS'"; exit 1; }
-        inputs="${{ hashFiles('scripts/phonon/build-phonon-android', 'scripts/phonon/phonon-notices.py', 'scripts/phonon/phonon-check.py', 'packages/phone/ios/ArdiaTalk/Package.resolved') }}"
+        inputs="${{ hashFiles('scripts/phonon/build-phonon-android', 'scripts/lib/cargo-path.sh', 'scripts/phonon/phonon-notices.py', 'scripts/phonon/phonon-check.py', 'packages/phone/ios/ArdiaTalk/Package.resolved') }}"
         name="${ABIS//,/-}-$inputs"
         echo "name=$name" >> "$GITHUB_OUTPUT"
         echo "trusted=phonon-android-v1-$name" >> "$GITHUB_OUTPUT"

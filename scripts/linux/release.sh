@@ -156,7 +156,7 @@ notes="apps/site/src/content/release-notes/$version.md"
 [ -f "$notes" ] || die "no release notes: write $notes first"
 
 release_inputs=(version.env crates third_party/gpui Cargo.toml Cargo.lock packages/core-rs engine scripts/linux
-  apps/cli/install.sh apps/browser/official-plugins.json scripts/release/official-plugins.py)
+  scripts/lib/cargo-path.sh apps/cli/install.sh apps/browser/official-plugins.json scripts/release/official-plugins.py)
 dirty=$(git status --porcelain -- "${release_inputs[@]}") || die "git status failed, so the release inputs can't be shown to be committed"
 if [ -n "$dirty" ]; then
   echo "$dirty" >&2

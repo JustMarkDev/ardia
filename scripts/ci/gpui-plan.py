@@ -960,7 +960,7 @@ def package_rules(platform):
     )
     if platform == "linux":
         build += (
-            "packages/ardiacore/*", "apps/cli/install.sh", "scripts/release/official-plugins.py",
+            "packages/ardiacore/*", "apps/cli/install.sh", "scripts/release/official-plugins.py", "scripts/lib/cargo-path.sh",
             "scripts/verify-packaged-features*", "scripts/ci/free-disk.sh", "scripts/ci/gpui-tests.py",
         )
     else:

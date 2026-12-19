@@ -110,7 +110,7 @@ version="$(apple_version_of "$release_version")"
 commit="$(git -C "$root" rev-parse HEAD)"
 wanted="$(git -C "$root" rev-parse --verify "$rev^{commit}" 2>/dev/null)" || die "--commit $rev is not a commit"
 [ "$wanted" = "$commit" ] || die "the native app builds the checkout: check out $rev ($wanted) first, HEAD is $commit"
-nativePaths=(apps/iphone packages/mobile-core packages/core-rs packages/core/src/tlds.ts packages/core/src/bangList.json crates Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-core.sh)
+nativePaths=(apps/iphone packages/mobile-core packages/core-rs packages/core/src/tlds.ts packages/core/src/bangList.json crates Cargo.toml Cargo.lock rust-toolchain.toml scripts/mobile/build-core.sh scripts/lib/cargo-path.sh)
 dirtyNative="$(cd "$root" && git status --porcelain=v1 --untracked-files=all -- "${nativePaths[@]}" | cut -c4- | tr '\n' ' ')"
 [ -z "$dirtyNative" ] || { (cd "$root" && git --no-pager diff --stat -- "${nativePaths[@]}" >&2); die "the native tree has uncommitted changes, commit them first: $dirtyNative"; }
 node "$here/generate-project.mjs" --check >/dev/null || die "apps/iphone/Ardia.xcodeproj differs from its generator: run node apps/iphone/scripts/generate-project.mjs and commit"

@@ -10,12 +10,13 @@
 # ArdiaSync pod (and the ArdiaImport pod through it) and packages/sync/Package.swift pick it up. It hashes its inputs
 # (the workspace manifests, the toolchain file, the headers and the sources of every crate the library links) into a
 # .inputs file beside it, and does nothing while that hash is unchanged, so pod install and CI can call it every time.
-# --force rebuilds anyway. Uses the toolchain in rust-toolchain.toml through rustup and adds the three Apple targets
-# when they're missing. The framework counts as current only while every slice's library is there and non-empty, so
-# a cache that restored half a framework is rebuilt; --check needs no Rust toolchain, which lets CI skip installing it.
+# --force rebuilds anyway. Uses the toolchain in rust-toolchain.toml through rustup, ahead of any other cargo on PATH,
+# and adds the three Apple targets when they're missing. The framework counts as current only while every slice's
+# library is there and non-empty, so a cache that restored half a framework is rebuilt; --check needs no Rust
+# toolchain, which lets CI skip installing it.
 set -euo pipefail
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
-  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 fi
 force=0
@@ -40,7 +41,7 @@ inputs_hash() {
     cd "$core"
     {
       printf '%s\n' "${targets[@]}"
-      find Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml include scripts/build-xcframework.sh \
+      find Cargo.toml Cargo.lock rust-toolchain.toml .cargo/config.toml include scripts/build-xcframework.sh ../../scripts/lib/cargo-path.sh \
         crates/ardia-crypto crates/ardia-sync-core crates/ardia-ffi crates/ardia-import-core crates/ardia-import-ffi \
         crates/ardia-apple-ffi \
         -type f ! -path '*/tests/*' -print | LC_ALL=C sort | while IFS= read -r file; do
@@ -77,6 +78,7 @@ if ! installing="$("$repo/scripts/ci/rustup.sh" toolchain install --profile mini
   echo "build-xcframework: rustup couldn't install the toolchain in rust-toolchain.toml" >&2
   exit 1
 fi
+ardia_use_rustup_toolchain || { echo "build-xcframework: the toolchain in rust-toolchain.toml has no cargo" >&2; exit 1; }
 installed="$(rustup target list --installed)"
 missing=()
 for target in "${targets[@]}"; do

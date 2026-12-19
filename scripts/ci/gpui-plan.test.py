@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,16 @@ class MacosLintTest(unittest.TestCase):
             self.assertTrue(planner.package_depth(platform, paths + ["crates/ardia-engine/src/lib.rs"])["build"])
             linux = ["engine/ardiacore-linux/src/view.cc"]
             self.assertEqual(planner.package_depth(platform, linux)["full"], platform == "linux")
+
+    def test_every_scripts_lib_helper_a_package_workflow_triggers_on_is_a_package_build_input(self):
+        for platform in ("linux", "windows"):
+            workflow = (planner.ROOT / f".github/workflows/{platform}.yml").read_text()
+            triggers = workflow.split("\n  push:")[0]
+            helpers = re.findall(r'^ +- "(scripts/lib/[^"*]+)"$', triggers, re.MULTILINE)
+            self.assertIn("scripts/lib/instance.mjs", helpers, platform)
+            for helper in helpers:
+                self.assertTrue(planner.package_depth(platform, [helper])["build"], f"{platform}: {helper}")
+        self.assertTrue(planner.package_depth("linux", ["scripts/lib/cargo-path.sh"])["build"])
 
     def test_engine_service_registration_is_a_shared_build_input(self):
         with tempfile.TemporaryDirectory() as directory:
