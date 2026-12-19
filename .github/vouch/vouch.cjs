@@ -56,6 +56,7 @@ const REVIEW_BOT_BLOCKS = [
   /<!--\s*This is an auto-generated comment\b[^>]*-->[\s\S]*?(?:<!--\s*end of auto-generated comment\b[^>]*-->|$)/gi,
   /<!--\s*codesmith:footer\s*-->[\s\S]*?(?:<!--\s*\/codesmith:footer\s*-->|$)/gi,
 ];
+const CODE_SPAN = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|(?![\s\S]))|(`+)(?!`)(?:(?!\n\s*\n)[\s\S])*?(?<!`)\2(?!`)/gm;
 const CLOSING_REFERENCE = /(?:^|[^A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[^\S\n]+#(\d+)/gim;
 const GATED_WORKFLOWS = [
   "mobile-core.yml",
@@ -178,7 +179,7 @@ function authorsWords(body) {
 }
 
 function hasMedia(body) {
-  const text = authorsWords(body);
+  const text = authorsWords(body).replace(CODE_SPAN, "");
   return MEDIA_PATTERNS.some((pattern) => pattern.test(text));
 }
 
@@ -1503,6 +1504,7 @@ module.exports = {
   OPEN_PR_LIMIT,
   BUG_FIX_STATUS_CONTEXT,
   LAND_GATE_CHECK,
+  LAND_WORKFLOW,
   loadRepoFiles,
   parseVouchedList,
   listStatus,

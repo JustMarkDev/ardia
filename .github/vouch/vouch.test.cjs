@@ -1363,6 +1363,20 @@ test("a review bot's block in the description is not the author's media", () => 
   assert.ok(vouch.hasMedia(`${greptile}\n\n${coderabbit}\n\n${SHOT}`));
 });
 
+test("markup quoted in code is not the author's media", () => {
+  const words = "Closes #5\n\n## Verification\n\n";
+  assert.ok(!vouch.hasMedia(`${words}The footer's badge is a real \`<img>\`, so it counted.`));
+  assert.ok(!vouch.hasMedia(`${words}Write \`\`![shot](https://example.com/a.png)\`\` in the description.`));
+  assert.ok(!vouch.hasMedia(`${words}\`\`\`html\n<img src="https://example.com/a.png">\n<video src="https://example.com/a.mp4"></video>\n\`\`\``));
+  assert.ok(!vouch.hasMedia(`${words}~~~\n![shot](https://example.com/a.png)\n~~~`));
+  assert.ok(vouch.hasMedia(`${words}Quoting \`<img>\` here.\n\n${SHOT}`));
+  assert.ok(vouch.hasMedia(`${words}\`\`\`\nlog\n\`\`\`\n\n${SHOT}`));
+  assert.ok(vouch.hasMedia(`${words}A stray \` backtick.\n\n${SHOT}`));
+  assert.ok(vouch.hasMedia(`${words}A stray \` backtick.\n\n${SHOT}\n\nThen \`code\`.`));
+  assert.ok(vouch.hasMedia(`${words}Inline \`\`\` fence text.\n\n${SHOT}`));
+  assert.ok(!vouch.hasMedia(`${words}\`\`\`\nunclosed\n${SHOT}`));
+});
+
 test("closing references use the Land gate's rule", () => {
   assert.deepEqual(vouch.closingIssueNumbers("Closes #12, fixes: #3\nResolved #12\nFIXED #40"), [3, 12, 40]);
   assert.deepEqual(vouch.closingIssueNumbers("prefixes #5 and closes#6 and refs #7 and fix\n#8"), []);
@@ -1695,6 +1709,8 @@ test("the Land workflow's own jobs never keep a pull request incomplete, since a
   assert.deepEqual(await verdicts(110, [job("evaluate", "CANCELLED"), job("nudge", "CANCELLED"), job("sweep", "FAILURE")]), ["add", 110, READY]);
   assert.deepEqual(await verdicts(111, [job("evaluate", "CANCELLED", { checkSuite: { app: { slug: "github-actions" }, workflowRun: { event: "pull_request", workflow: { name: "Rust" } } } })]), ["add", 111, INCOMPLETE]);
   assert.deepEqual(await verdicts(112, [job("evaluate", "FAILURE", { checkSuite: { app: { slug: "someone-else" }, workflowRun: { event: "pull_request_target", workflow: { name: "Land" } } } })]), ["add", 112, INCOMPLETE]);
+  assert.equal(vouch.LAND_WORKFLOW, require("../land/gate.cjs").GATE_WORKFLOW);
+  assert.match(fs.readFileSync(path.join(__dirname, "../workflows/land.yml"), "utf8"), new RegExp(`^name: ${vouch.LAND_WORKFLOW}$`, "m"));
 });
 
 test("open bot review threads and failing head checks keep a pull request incomplete", async () => {
