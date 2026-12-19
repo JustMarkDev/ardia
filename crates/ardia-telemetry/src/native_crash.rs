@@ -68,6 +68,7 @@ pub struct Report {
     pub fatal_at: Option<String>,
     pub posted_from: Option<String>,
     pub posted_frames: Vec<NativeFrame>,
+    pub stalled_frames: Option<Vec<NativeFrame>>,
     pub layout_writes: LayoutWrites,
 }
 
@@ -329,6 +330,18 @@ pub fn exceptions(report: &Report) -> Exceptions {
     };
     let crash = (mach_type, value, native_frames(&report.frames));
     let images = native_images(&report.images);
+    let stalled = report
+        .stalled_frames
+        .as_ref()
+        .filter(|frames| !frames.is_empty())
+        .map(|frames| {
+            (
+                "StalledCompositor".to_owned(),
+                "Compositor thread when the GPU process crashed because it stopped running tasks"
+                    .to_owned(),
+                native_frames(frames),
+            )
+        });
     let posted = (!report.posted_frames.is_empty()).then(|| {
         (
             "PostedTask".to_owned(),
@@ -342,7 +355,10 @@ pub fn exceptions(report: &Report) -> Exceptions {
             signal,
             subtype,
             images,
-            entries: std::iter::once(crash).chain(posted).collect(),
+            entries: std::iter::once(crash)
+                .chain(posted)
+                .chain(stalled)
+                .collect(),
         };
     }
     let kind = name.clone().unwrap_or_else(|| "NSException".into());
@@ -356,7 +372,11 @@ pub fn exceptions(report: &Report) -> Exceptions {
         signal,
         subtype,
         images,
-        entries: [thrown, crash].into_iter().chain(posted).collect(),
+        entries: [thrown, crash]
+            .into_iter()
+            .chain(posted)
+            .chain(stalled)
+            .collect(),
     }
 }
 
@@ -508,6 +528,10 @@ pub fn crash_details(report: &Report) -> Map<String, Value> {
             json!(source_place(report.posted_from.as_deref())),
         ),
         (
+            "crash_gpu_compositor_hang".to_owned(),
+            json!(report.stalled_frames.is_some()),
+        ),
+        (
             "crash_layout_writes_traffic".to_owned(),
             json!(report.layout_writes.traffic),
         ),
@@ -637,6 +661,14 @@ fn faulting_index(body: &Value) -> Option<usize> {
         .as_array()?
         .iter()
         .position(|t| t["triggered"].as_bool() == Some(true))
+}
+
+fn named_thread_frames(body: &Value, name: &str, images: &[(String, bool)]) -> Vec<NativeFrame> {
+    body["threads"]
+        .as_array()
+        .and_then(|threads| threads.iter().find(|t| t["name"].as_str() == Some(name)))
+        .map(|t| simplified(t.get("frames"), images))
+        .unwrap_or_default()
 }
 
 fn crashed_thread(body: &Value) -> (Option<String>, Option<String>) {
@@ -874,6 +906,8 @@ pub fn parse(contents: &[u8], owner: &Owner, modified_ms: f64) -> Option<Report>
     } else {
         LayoutWrites::default()
     };
+    let stalled_frames = (process == "gpu" && thread.as_deref() == Some("VizCompositorWatchdog"))
+        .then(|| named_thread_frames(&body, "VizCompositorThread", &images));
     let launched = report_time(body.get("procLaunch"));
     let captured = report_time(body.get("captureTime"));
     Some(Report {
@@ -910,6 +944,7 @@ pub fn parse(contents: &[u8], owner: &Owner, modified_ms: f64) -> Option<Report>
         fatal_at: note.fatal_at,
         posted_from: note.posted_from,
         posted_frames: note.posted_frames,
+        stalled_frames,
         layout_writes,
     })
 }
@@ -1571,6 +1606,37 @@ mod tests {
             Some(whole),
             "uptime keeps reading whole seconds, as the old app did"
         );
+    }
+
+    #[test]
+    fn a_gpu_compositor_hang_report_sends_the_compositor_threads_frames() {
+        let gpu = |crashed: &str| {
+            let header = json!({"bundleID": "dev.ardia.helper.renderer"});
+            let body = json!({
+                "procPath": "/Applications/Ardia.app/Contents/Frameworks/Chromium Framework.framework/Helpers/Ardia Helper (GPU).app/Contents/MacOS/Ardia Helper (GPU)",
+                "exception": {"type": "EXC_BREAKPOINT", "signal": "SIGTRAP"},
+                "faultingThread": 2,
+                "threads": [
+                    {"queue": "com.apple.main-thread", "name": "CrGpuMain", "frames": [{"imageIndex": 0, "imageOffset": 16}]},
+                    {"name": "VizCompositorThread", "frames": [{"imageIndex": 0, "imageOffset": 4096}]},
+                    {"name": crashed, "frames": [{"imageIndex": 0, "imageOffset": 32}]}
+                ],
+                "usedImages": [{"name": "Chromium Framework", "path": "/Applications/Ardia.app/Contents/Frameworks/Chromium Framework.framework/Chromium Framework", "uuid": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"}]
+            });
+            parse(format!("{header}\n{body}").as_bytes(), &owner(), 1.0).expect("parsed")
+        };
+        let hung = gpu("VizCompositorWatchdog");
+        assert_eq!(crash_details(&hung)["crash_gpu_compositor_hang"], true);
+        let found = exceptions(&hung);
+        let stalled = found.entries.last().expect("an entry");
+        assert_eq!(stalled.0, "StalledCompositor");
+        assert_eq!(stalled.2[0]["image_offset"], "0x1000");
+        let elsewhere = gpu("GpuWatchdog");
+        assert_eq!(
+            crash_details(&elsewhere)["crash_gpu_compositor_hang"],
+            false
+        );
+        assert_eq!(exceptions(&elsewhere).entries.len(), 1);
     }
 
     #[test]

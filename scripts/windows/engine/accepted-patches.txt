@@ -123,6 +123,7 @@ chromium-isolated-world-trusted-events.patch
 chromium-lazy-subframe-input-hook.patch
 chromium-blink-memory-monitor-off.patch
 chromium-selector-token-collector-fast-path.patch
+chromium-viz-compositor-hang-watchdog.patch
 chromium-win-rtl-unittest-domsub.patch
 chromium-win-mac-host-sdk-any-toolchain.patch
 chromium-win-app-message-pump.patch

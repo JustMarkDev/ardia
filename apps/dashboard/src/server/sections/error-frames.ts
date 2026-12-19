@@ -3,10 +3,15 @@ import { frameLabel, imageUuids, nativeFrame, type FrameNames, type NativeFrame 
 type Frame = { function?: string; filename?: string; module?: string; lineno?: number | null; colno?: number | null; image_offset?: string };
 export type ShownFrame = { fn: string; where: string; native: NativeFrame | null };
 
-const POSTED_TASK = "PostedTask";
 const MAX_CRASH_FRAMES = 40;
-const MAX_POSTED_FRAMES = 17;
+const MAX_SIDE_FRAMES = 17;
 export const POSTED_TASK_LABEL = "Task posted from:";
+export const STALLED_COMPOSITOR_LABEL = "Stalled compositor thread:";
+const SIDE_ENTRIES: [type: string, label: string][] = [
+  ["PostedTask", POSTED_TASK_LABEL],
+  ["StalledCompositor", STALLED_COMPOSITOR_LABEL],
+];
+const isSide = (entry: Entry) => SIDE_ENTRIES.some(([type]) => type === entry.type);
 
 type Entry = { type?: string; stacktrace?: { frames?: Frame[] } };
 
@@ -27,9 +32,12 @@ export function framesOf(list: string, imagesJson = ""): ShownFrame[] {
       const native = frame.image_offset ? nativeFrame(frame, images) : null;
       return { fn, where: file ? `${file}${line}` : "", native: native?.uuid ? native : null };
     };
-    const crash = innermostFirst(parsed.filter((entry) => entry.type !== POSTED_TASK), MAX_CRASH_FRAMES).map(shown);
-    const posted = innermostFirst(parsed.filter((entry) => entry.type === POSTED_TASK), MAX_POSTED_FRAMES).map(shown);
-    return posted.length ? [...crash, { fn: POSTED_TASK_LABEL, where: "", native: null }, ...posted] : crash;
+    const crash = innermostFirst(parsed.filter((entry) => !isSide(entry)), MAX_CRASH_FRAMES).map(shown);
+    const sides = SIDE_ENTRIES.flatMap(([type, label]) => {
+      const frames = innermostFirst(parsed.filter((entry) => entry.type === type), MAX_SIDE_FRAMES).map(shown);
+      return frames.length ? [{ fn: label, where: "", native: null }, ...frames] : [];
+    });
+    return [...crash, ...sides];
   } catch {
     return [];
   }

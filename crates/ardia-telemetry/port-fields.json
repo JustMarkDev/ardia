@@ -555,6 +555,7 @@
     "usage_counts.windows_update_download_failures": "Windows installer downloads that failed or whose size or SHA-256 didn't match the signed feed, so the file was deleted",
     "usage_counts.windows_update_downloads": "Windows installers downloaded and matched against the signed size and SHA-256, ready for Restart to Update",
     "usage_counts.windows_update_install_failures": "Windows Update clicks whose verified installer changed on disk or didn't start, so the update was dropped",
-    "usage_counts.windows_update_installs": "Windows installers started silently with relaunch from the Update button, after which Ardia quits"
+    "usage_counts.windows_update_installs": "Windows installers started silently with relaunch from the Update button, after which Ardia quits",
+    "$exception.crash_gpu_compositor_hang": "On a GPU helper crash report, true when the GPU process crashed itself because its compositor thread ran no task for at least one GPU watchdog timeout (25 s on macOS) while its main thread kept running, so the report also carries that thread's frames as a StalledCompositor entry"
   }
 }

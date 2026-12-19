@@ -181,6 +181,7 @@ chromium chromium-isolated-world-trusted-events.patch linux,win
 chromium chromium-lazy-subframe-input-hook.patch linux,win
 chromium chromium-blink-memory-monitor-off.patch
 chromium chromium-selector-token-collector-fast-path.patch
+chromium chromium-viz-compositor-hang-watchdog.patch
 
 layer engine/chromium
 layer engine/ardiacore mac
