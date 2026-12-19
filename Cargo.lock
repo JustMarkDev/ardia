@@ -855,7 +855,7 @@ version = "0.3.0"
 dependencies = [
  "ardia-content-rules",
  "ardia-engine",
- "ardia-import-readers",
+ "ardia-fs",
  "ardia-profile",
  "ardia-state",
  "ardia-telemetry",

@@ -1,6 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 
-use ardia_import_readers::{beneath::Folder, opened_file};
+use ardia_fs::{beneath::Folder, opened_file};
 use objc2::Message as _;
 use objc2_foundation::{NSHTTPURLResponse, NSURLResponse};
 use std::path::PathBuf;
