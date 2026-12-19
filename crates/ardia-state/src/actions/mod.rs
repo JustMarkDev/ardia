@@ -670,7 +670,7 @@ impl<'a> Tx<'a> {
                 .map(|_| ()),
             Action::SetSiteMuted { tab, muted } => self.set_site_muted(&tab, muted),
             Action::SetZoom { tab, zoom } => {
-                if !(zoom.is_finite() && (0.25..=5.0).contains(&zoom)) {
+                if !crate::zoom::in_range(zoom) {
                     return Err(ActionError::Invalid("zoom must be between 25% and 500%"));
                 }
                 self.edit_tab(&tab, Topics::TABS, false, |t| t.zoom = zoom)

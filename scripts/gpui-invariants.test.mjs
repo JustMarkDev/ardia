@@ -178,10 +178,29 @@ test("every engine mute report reaches the tab's mute mirror, asleep or not, and
   const noted = onAudio.indexOf("self.note_engine_mute(tab, muted);");
   assert.ok(noted >= 0 && noted < onAudio.indexOf("engine_media_tab("), "a media gate must not drop the engine's mute report");
   const resync = block(pump, /pub\(crate\) fn resync\(&self\) \{([\s\S]*?)\n    \}/, "resync");
-  assert.match(resync, /let Ok\(info\) = engine\.tab_info\(engine_tab\)[\s\S]*?self\.note_engine_mute\(engine_tab, info\.muted\);/);
+  assert.match(resync, /let Ok\(info\) = engine\.tab_info\(engine_tab\)[\s\S]*?self\.note_engine_mute\(engine_tab, \*muted\);/);
   assert.match(production(read(`${app}/coordinator/dispatch.rs`)), /Action::SetMuted \{ tab, \.\. \} => self\.send_mute_again\(tab\),/);
   const mute = block(production(read(`${app}/control_apply.rs`)), /fn mute\(&self, op: &Op, muted: bool\)[^{]+\{([\s\S]*?)\n    \}/, "tab.mute");
   assert.doesNotMatch(mute, /t\.muted != muted\)\s*\{\s*self\.act\(Action::SetMuted/, "repeating a mute must reach the engine");
+});
+
+test("the overflow resync names every TabInfo field and re-reads each engine value Ardia mirrors", () => {
+  const types = read("crates/ardia-engine/src/types.rs");
+  const struct = block(types, /pub struct TabInfo \{([\s\S]*?)\n\}/, "TabInfo");
+  const fields = [...struct.matchAll(/^\s*pub (\w+):/gm)].map((m) => m[1]);
+  assert.ok(fields.length > 20, "cannot read the TabInfo fields");
+  const pump = production(read(`${app}/events_pump.rs`));
+  const resync = block(pump, /pub\(crate\) fn resync\(&self\) \{([\s\S]*?)\n    \}/, "resync");
+  const pattern = block(resync, /let TabInfo \{([\s\S]*?)\} = &info;/, "the resync's TabInfo pattern");
+  assert.doesNotMatch(pattern, /\.\./, "a rest pattern would let a new engine field skip the resync");
+  const named = [...pattern.matchAll(/(\w+)(?::\s*_)?,/g)].map((m) => m[1]);
+  assert.deepEqual([...named].sort(), [...fields].sort());
+  assert.match(resync, /self\.note_engine_zoom\(\s*engine_tab,\s*\*zoom_factor,\s*crate::engine_zoom::ZoomReport::Resync,?\s*\)/);
+  assert.match(resync, /theme_color: engine_tints\s*\.then\(/);
+  assert.match(pump, /EngineEvent::ZoomChanged \{ tab, zoom \} => \{\s*self\.note_engine_zoom\(tab, zoom, crate::engine_zoom::ZoomReport::Event\);/);
+  const reconcile = production(read(`${app}/reconcile.rs`));
+  assert.match(reconcile, /ardia_state::zoom::to_send\(listed\.zoom, applied\.zoom\)/);
+  assert.doesNotMatch(reconcile, /\.zoom\)\.abs\(\) > 1e-6/, "a NaN record must not stop Ardia resending its zoom");
 });
 
 test("the pinned tab PiP badge raises its own window without activating the tab", () => {

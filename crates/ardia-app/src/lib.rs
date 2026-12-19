@@ -61,6 +61,7 @@ pub mod download_mover;
 pub mod download_watch;
 pub mod engine_cli_counts;
 mod engine_mute;
+mod engine_zoom;
 pub mod events_pump;
 pub mod extension_package;
 pub mod extensions;

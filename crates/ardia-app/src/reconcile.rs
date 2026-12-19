@@ -2987,10 +2987,10 @@ impl AppCoordinator {
             {
                 next.muted.sent(muted);
             }
-            if (listed.zoom - applied.zoom).abs() > 1e-6
-                && engine.set_zoom(engine_tab, listed.zoom).is_ok()
+            if let Some(zoom) = ardia_state::zoom::to_send(listed.zoom, applied.zoom)
+                && engine.set_zoom(engine_tab, zoom).is_ok()
             {
-                next.zoom = listed.zoom;
+                next.zoom = zoom;
             }
             let pinned = listed.is_pinned();
             if pinned != applied.pinned
@@ -8486,3 +8486,7 @@ mod tests {
 #[cfg(test)]
 #[path = "reconcile_mute_tests.rs"]
 mod mute_tests;
+
+#[cfg(test)]
+#[path = "reconcile_zoom_tests.rs"]
+mod zoom_tests;

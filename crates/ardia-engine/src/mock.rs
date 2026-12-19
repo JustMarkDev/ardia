@@ -1055,6 +1055,11 @@ impl MockBrowserEngine {
         Ok(())
     }
 
+    pub fn lose_page_zoom_report(&self, tab: EngineTabId, zoom: f64) -> EngineResult<()> {
+        self.state.lock().tab(tab)?.info.zoom_factor = zoom;
+        Ok(())
+    }
+
     pub fn simulate_capture(&self, tab: EngineTabId, capturing: bool) -> EngineResult<()> {
         self.state.lock().tab(tab)?.capture = capturing;
         self.bus.publish(EngineEvent::MediaAccessChanged {

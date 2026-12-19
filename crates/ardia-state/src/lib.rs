@@ -71,6 +71,7 @@ pub mod tidy;
 pub mod tile_letters;
 pub mod unread;
 pub mod windows;
+pub mod zoom;
 
 pub use actions::{
     Action, ActionError, ChangeSet, GroupPatch, NewTab, Outcome, PageUpdate, ProfilePatch, Topics,

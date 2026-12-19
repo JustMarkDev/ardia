@@ -1092,7 +1092,9 @@ impl AppCoordinator {
                 muted,
             } => self.on_audio(tab, audible, muted),
             EngineEvent::SecurityChanged { tab } => self.on_security(tab),
-            EngineEvent::ZoomChanged { tab, zoom } => self.on_zoom(tab, zoom),
+            EngineEvent::ZoomChanged { tab, zoom } => {
+                self.note_engine_zoom(tab, zoom, crate::engine_zoom::ZoomReport::Event);
+            }
             EngineEvent::FindMatches { tab, matches } => {
                 if let Some(tab) = self.state_tab(tab) {
                     let state = self.store.snapshot();
@@ -3187,28 +3189,6 @@ impl AppCoordinator {
         }
     }
 
-    fn on_zoom(&self, tab: EngineTabId, zoom: f64) {
-        let Some(state_tab) = self.state_tab(tab) else {
-            return;
-        };
-        self.bridge
-            .lock()
-            .runtime_mut(&state_tab)
-            .applied_mut()
-            .zoom = zoom;
-        let differs = self
-            .store
-            .snapshot()
-            .tab(state_tab.as_str())
-            .is_some_and(|t| (t.zoom - zoom).abs() > 1e-6);
-        if differs && zoom.is_finite() && (0.25..=5.0).contains(&zoom) {
-            self.dispatch_quietly(Action::SetZoom {
-                tab: state_tab,
-                zoom,
-            });
-        }
-    }
-
     fn confirm_close_with_downloads(
         &self,
         window: EngineWindowId,
@@ -3458,24 +3438,63 @@ impl AppCoordinator {
                 self.unbind_tab(&tab);
                 continue;
             };
-            self.note_engine_mute(engine_tab, info.muted);
-            if info.discarded {
+            let TabInfo {
+                url,
+                title,
+                loading,
+                progress,
+                can_go_back,
+                can_go_forward,
+                audible,
+                muted,
+                discarded,
+                closed,
+                committed_document_count,
+                theme_color,
+                zoom_factor,
+                tab_id: _,
+                browser_id: _,
+                profile: _,
+                discard_reason: _,
+                frozen: _,
+                temporary: _,
+                favicon_url: _,
+                committed_url: _,
+                committed_origin: _,
+                document_origin: _,
+                committed_http_status: _,
+                initial_document_accessed: _,
+                committed_initial: _,
+                asks_before_leaving: _,
+                pinch_scale: _,
+                preferred_size: _,
+                media_capture_source_id: _,
+                has_dev_tools: _,
+            } = &info;
+            self.note_engine_mute(engine_tab, *muted);
+            if *discarded {
                 self.mark_slept(&tab);
+            } else if !*closed {
+                self.note_engine_zoom(
+                    engine_tab,
+                    *zoom_factor,
+                    crate::engine_zoom::ZoomReport::Resync,
+                );
             }
             let retired_by_document = self.store.read(|s| {
                 s.tab(tab.as_str())
                     .is_some_and(|t| t.live.new_tab_home == Some(NewTabHome::Committed))
             }) && (self
-                .home_document_advanced(&tab, info.committed_document_count)
+                .home_document_advanced(&tab, *committed_document_count)
                 || self.home_history_moved(&tab, engine_tab));
             if retired_by_document {
                 self.clear_new_tab_home(&tab);
             }
-            let engine_new_tab = is_chromium_new_tab_page(&info.url);
-            let held_blank = is_blank_link(&info.url)
+            let engine_new_tab = is_chromium_new_tab_page(url);
+            let held_blank = is_blank_link(url)
                 && self.store.read(|state| {
                     state.tab(tab.as_str()).is_some_and(|t| {
-                        info.url.is_empty()
+                        url.is_empty()
                             || t.live.navigation.as_deref().unwrap_or(&t.url)
                                 != ardia_state::tabs::BLANK_ADDRESS
                     })
@@ -3494,22 +3513,29 @@ impl AppCoordinator {
                 && !held_blank
                 && !self.store.read(|s| {
                     s.tab(tab.as_str())
-                        .is_some_and(|t| stale_home_placeholder(t, &info.url))
+                        .is_some_and(|t| stale_home_placeholder(t, url))
                 })
             {
                 let was_opening = self.store.read(|s| {
                     s.tab(tab.as_str())
                         .is_some_and(|t| t.live.new_tab_home == Some(NewTabHome::Opening))
                 });
-                let committed_document_count = info.committed_document_count;
+                let engine_tints = !*discarded
+                    && !url.is_empty()
+                    && !(Self::USES_PAGE_SCRIPT_TINT && crate::scroll_zoom::runs_page_script(url));
+                if engine_tints {
+                    self.bridge.lock().take_theme_stale(&tab);
+                }
                 let mut update = PageUpdate {
-                    url: (!info.discarded && !info.url.is_empty()).then_some(info.url),
-                    title: Some(info.title),
-                    loading: Some(info.loading),
-                    progress: Some(info.progress as f32),
-                    can_go_back: Some(info.can_go_back),
-                    can_go_forward: Some(info.can_go_forward),
-                    audible: Some(!info.discarded && info.audible),
+                    url: (!*discarded && !url.is_empty()).then(|| url.clone()),
+                    title: Some(title.clone()),
+                    loading: Some(*loading),
+                    progress: Some(*progress as f32),
+                    can_go_back: Some(*can_go_back),
+                    can_go_forward: Some(*can_go_forward),
+                    audible: Some(!*discarded && *audible),
+                    theme_color: engine_tints
+                        .then(|| theme_color.as_deref().and_then(RgbaColor::parse)),
                     ..PageUpdate::default()
                 };
                 self.reconcile_home_page_update(&tab, &mut update);
@@ -3518,7 +3544,7 @@ impl AppCoordinator {
                     update,
                 });
                 if was_opening {
-                    self.note_committed_home_document(&tab, engine_tab, committed_document_count);
+                    self.note_committed_home_document(&tab, engine_tab, *committed_document_count);
                 }
             }
             let password = match engine.password_prompt(engine_tab) {
