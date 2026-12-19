@@ -135,6 +135,9 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
       selected.add("apps/site/src/**/*.test.ts");
       selected.add("scripts/release-notes-paths.test.mjs");
       selected.add("apps/docs/scripts/cli-examples.test.mjs");
+      if (file.startsWith("apps/site/src/assets/")) selected.add("scripts/gpui-invariants.test.mjs");
+    } else if (file.startsWith("assets/brand/")) {
+      selected.add("scripts/gpui-invariants.test.mjs");
     } else if (file.startsWith("apps/docs/") || file.startsWith("infra/docs/") || file.startsWith("infra/hexclave-cli/")) {
       selected.add("apps/docs/scripts/*.test.mjs");
     } else if (file.startsWith("apps/vault/") || file.startsWith("infra/vault/")) {

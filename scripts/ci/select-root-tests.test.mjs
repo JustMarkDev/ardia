@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { test } from "node:test";
 import YAML from "yaml";
-import { chooseShards, fileWeight, partitionFiles, readRootTestGlobs, selectGlobs, shardOnePenalty } from "./select-root-tests.mjs";
+import { chooseShards, fileWeight, globToRegExp, partitionFiles, readRootTestGlobs, selectGlobs, shardOnePenalty } from "./select-root-tests.mjs";
 
 const allGlobs = readRootTestGlobs();
 const fullShards = [1, 2, 3, 4];
@@ -130,4 +130,63 @@ test("Checks forwards the planned matrix and falls back to four free runners", (
   const { env } = repo.steps.find((step) => step.run === "node scripts/ci/select-root-tests.mjs --run");
   assert.equal(env.SHARD, "${{ matrix.shard }}");
   assert.equal(env.SHARDS, "${{ strategy.job-total }}");
+});
+
+const NAMED_PATH_TESTS = ["scripts/gpui-invariants.test.mjs"];
+const trackedFiles = () => execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
+
+function namedRepoFiles(testFile, source, tracked) {
+  const files = new Set(tracked);
+  const named = new Set();
+  for (const [, double, single, template] of source.matchAll(/"([^"\n]*)"|'([^'\n]*)'|`([^`$\n]*)`/g)) {
+    const literal = double ?? single ?? template;
+    if (!literal || literal.includes("*")) continue;
+    const path = posix.normalize(/^\.\.?\//.test(literal) ? posix.join(posix.dirname(testFile), literal) : literal).replace(/\/+$/, "");
+    if (files.has(path)) named.add(path);
+    else if (path.includes("/") && !path.startsWith("../")) for (const file of tracked) if (file.startsWith(`${path}/`)) named.add(file);
+  }
+  return [...named].sort();
+}
+
+function namedPathGaps(testFile, named) {
+  const { on, jobs } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8"));
+  const triggers = on.pull_request.paths.map(globToRegExp);
+  const repo = JSON.parse(jobs.changes.steps.find((step) => step.id === "filter").env.FILTERS).repo.map(globToRegExp);
+  return named.flatMap((file) => {
+    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
+    return [
+      ...(full || globs.some((glob) => globToRegExp(glob).test(testFile)) ? [] : [`${file} leaves ${testFile} out of the scoped run`]),
+      ...(triggers.some((pattern) => pattern.test(file)) ? [] : [`${file} never starts Checks`]),
+      ...(repo.some((pattern) => pattern.test(file)) ? [] : [`${file} never starts the repository job`]),
+    ];
+  });
+}
+
+test("a pull request that changes a file a named-path test reads runs that test", () => {
+  const tracked = trackedFiles();
+  for (const testFile of NAMED_PATH_TESTS) {
+    const named = namedRepoFiles(testFile, readFileSync(testFile, "utf8"), tracked);
+    for (const path of [".github/land/gate.cjs", "tools/lint-rules/design-system.cjs", "packages/core/src/appUrls.ts", "clippy.toml", "version.env", "scripts/gpui-invariants-baseline.json"]) {
+      assert.ok(named.includes(path), `${testFile} still names ${path}`);
+    }
+    assert.ok(named.some((path) => path.startsWith("third_party/gpui/gpui_macos/src/window/")), `${testFile} still reads the GPUI fork`);
+    assert.deepEqual(namedPathGaps(testFile, named), []);
+  }
+});
+
+test("the named-path contract reads literal, relative and folder paths and flags each gap", () => {
+  const testFile = "scripts/gpui-invariants.test.mjs";
+  const tracked = ["assets/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg", "scripts/a-baseline.json", "spec/x/one.md", "spec/x/two.md", "spec/y.md", "notes/b.txt", "README.md"];
+  const source = 'read("assets/brand/ardia/source/app-icon.svg"); read(`apps/site/src/assets/app-icon.svg`); import x from "./a-baseline.json"; files(\'spec/x\'); read(`${dir}/y.md`); "spec/*.md"; "README.md"; "notes"';
+  assert.deepEqual(namedRepoFiles(testFile, source, tracked), [
+    "README.md", "apps/site/src/assets/app-icon.svg", "assets/brand/ardia/source/app-icon.svg", "scripts/a-baseline.json", "spec/x/one.md", "spec/x/two.md",
+  ]);
+  assert.deepEqual(namedPathGaps(testFile, ["assets/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg"]), []);
+  assert.deepEqual(namedPathGaps(testFile, ["apps/iphone/Ardia/App.swift", "notes/b.txt"]), [
+    "apps/iphone/Ardia/App.swift leaves scripts/gpui-invariants.test.mjs out of the scoped run",
+    "apps/iphone/Ardia/App.swift never starts Checks",
+    "apps/iphone/Ardia/App.swift never starts the repository job",
+    "notes/b.txt never starts Checks",
+    "notes/b.txt never starts the repository job",
+  ]);
 });

@@ -6,10 +6,13 @@ on:
       - ".gitattributes"
       - "apps/browser/**"
       - "crates/**"
-      - "third_party/gpui/**/*.rs"
-      - "third_party/gpui/**/Cargo.toml"
+      - "third_party/gpui/**"
+      - "tools/lint-rules/**"
+      - "assets/brand/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "clippy.toml"
+      - "version.env"
       - "apps/site/**"
       - "apps/android/scripts/android-version.ts"
       - "apps/cli/**"
@@ -151,10 +154,13 @@ jobs:
                 "scripts/benchmarks/perf/vs-browsers.md",
                 "apps/browser/src/**",
                 "crates/**",
-                "third_party/gpui/**/*.rs",
-                "third_party/gpui/**/Cargo.toml",
+                "third_party/gpui/**",
+                "tools/lint-rules/**",
+                "assets/brand/**",
                 "Cargo.toml",
                 "Cargo.lock",
+                "clippy.toml",
+                "version.env",
                 "scripts/**",
                 "extras/**",
                 "apps/site/**",
