@@ -25,6 +25,10 @@ use crate::dock_default::{DefaultDock, DockDraws, LaunchIcon};
 use ardia_theme::winter_icon::WinterIconThemeKey;
 use bundle::{helper_writers, icns_decodes, stored_pairs, writer};
 
+pub(super) mod api {
+    pub use super::{current, note, saved_by};
+}
+
 pub fn current() -> &'static str {
     let (_, slot) = unpack_current(CURRENT_STATE.load(Ordering::Acquire));
     let idx = if (slot as usize) < VARIANTS.len() {

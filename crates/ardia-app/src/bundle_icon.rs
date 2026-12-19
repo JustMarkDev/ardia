@@ -1,5 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "bundle_icon/macos.rs")]
-mod platform;
+use crate::platform::bundle_icon as platform;
 
 #[cfg(unix)]
 #[path = "bundle_icon/unix.rs"]
@@ -171,8 +170,8 @@ pub fn has_regular_custom_icon(bundle: &Path) -> bool {
 }
 
 pub const FINDER_INFO: &str = "com.apple.FinderInfo";
-const HAS_CUSTOM_ICON_BYTE: usize = 8;
-const HAS_CUSTOM_ICON_BIT: u8 = 0x04;
+pub(crate) const HAS_CUSTOM_ICON_BYTE: usize = 8;
+pub(crate) const HAS_CUSTOM_ICON_BIT: u8 = 0x04;
 
 pub fn finder_info_has_custom_icon(finder_info: &[u8]) -> bool {
     finder_info

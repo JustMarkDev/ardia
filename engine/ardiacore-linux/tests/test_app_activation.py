@@ -25,9 +25,9 @@ class AppActivationTests(unittest.TestCase):
         self.assertIn('.Set("type", "focus").Set("id", window_id_)', host)
         signals = (REPO / 'crates/ardia-app/src/control_signals/macos.rs').read_text()
         self.assertIn('"NSApplicationDidBecomeActiveNotification"', signals)
-        self.assertIn('super::note_app_active(true)', signals)
+        self.assertIn('crate::control_signals::note_app_active(true)', signals)
         self.assertIn('"NSApplicationDidResignActiveNotification"', signals)
-        self.assertIn('super::note_app_active(false)', signals)
+        self.assertIn('crate::control_signals::note_app_active(false)', signals)
 
     def test_every_activation_change_and_a_closed_window_feed_the_settle(self):
         host = (LINUX / 'ac_linux_host.cc').read_text()

@@ -1,19 +1,19 @@
 use ardia_state::TabId;
 
-use super::dropdown::Row;
 use crate::coordinator::AppCoordinator;
+use ardia_webkit::dropdown::Row;
 
-pub(super) fn close() {}
+pub(crate) fn close() {}
 
-pub(super) fn frame_secure(_: &TabId, _: &str) -> bool {
+pub(crate) fn frame_secure(_: &TabId, _: &str) -> bool {
     false
 }
 
-pub(super) fn state() -> (bool, bool) {
+pub(crate) fn state() -> (bool, bool) {
     (false, false)
 }
 
-pub(super) fn show(
+pub(crate) fn show(
     _: &AppCoordinator,
     _: &TabId,
     _: Vec<Row>,
@@ -25,4 +25,4 @@ pub(super) fn show(
     Ok(())
 }
 
-pub(super) fn key(_: &str, _: impl FnOnce(Row), _: impl FnOnce()) {}
+pub(crate) fn key(_: &str, _: impl FnOnce(Row), _: impl FnOnce()) {}

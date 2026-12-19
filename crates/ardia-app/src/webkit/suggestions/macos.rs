@@ -2,23 +2,23 @@ use std::rc::Rc;
 
 use ardia_state::TabId;
 
-use super::dropdown::{self, Handlers, Row};
-use super::services;
 use crate::coordinator::AppCoordinator;
+use crate::webkit::services;
+use ardia_webkit::dropdown::{self, Handlers, Row};
 
-pub(super) use super::dropdown::close;
+pub(crate) use ardia_webkit::dropdown::close;
 
-pub(super) fn frame_secure(tab: &TabId, key: &str) -> bool {
+pub(crate) fn frame_secure(tab: &TabId, key: &str) -> bool {
     services::frame_is_secure(tab, key)
         && services::page_url(tab).is_some_and(|u| u.starts_with("https:"))
         && services::page_secure(tab)
 }
 
-pub(super) fn state() -> (bool, bool) {
+pub(crate) fn state() -> (bool, bool) {
     (dropdown::is_shown(), dropdown::selected_row().is_some())
 }
 
-pub(super) fn show(
+pub(crate) fn show(
     app: &AppCoordinator,
     tab: &TabId,
     rows: Vec<Row>,
@@ -51,7 +51,7 @@ pub(super) fn show(
     Ok(())
 }
 
-pub(super) fn key(key: &str, pick: impl FnOnce(Row), close: impl FnOnce()) {
+pub(crate) fn key(key: &str, pick: impl FnOnce(Row), close: impl FnOnce()) {
     if !dropdown::is_shown() {
         return;
     }

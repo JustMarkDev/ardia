@@ -31,4 +31,8 @@ pub(crate) mod sync_keys;
 #[path = "../system_probe/windows.rs"]
 pub(crate) mod system_probe;
 
+pub(crate) use crate::boot::platform as launch;
+
 pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platform::OsKind::Windows);
+
+pub(crate) fn observe_contrast(_: std::sync::Weak<crate::coordinator::AppCoordinator>) {}

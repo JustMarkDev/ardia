@@ -1,15 +1,7 @@
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod platform;
 
-cfg_select! {
-    not(target_os = "macos") => {
-        #[cfg(test)]
-        pub use platform::loaded_by;
-        pub use platform::{apply_to_windows, load};
-    }
-    _ => {}
-}
-pub use platform::{current, note, saved_by};
+pub use platform::api::*;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

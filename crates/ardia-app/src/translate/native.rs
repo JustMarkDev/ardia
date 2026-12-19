@@ -165,7 +165,7 @@ mod swift {
         vec![BUNDLED.to_owned()]
     }
 
-    #[cfg(all(test, target_os = "macos", debug_assertions))]
+    #[cfg(all(test, debug_assertions))]
     #[test]
     fn debug_translation_prefers_the_rebuilt_library_before_the_bundle() {
         let rebuilt = CString::new(env!("ARDIA_TRANSLATE_DYLIB")).unwrap();
@@ -350,7 +350,7 @@ mod tests {
         assert!(!major_at_least(None, TRANSLATION_MACOS));
     }
 
-    #[cfg(all(target_os = "macos", translate_shim))]
+    #[cfg(translate_shim)]
     #[test]
     fn the_translation_library_loads_on_first_use_and_names_a_language() {
         assert!(swift::library().is_some(), "libardia_translate.dylib loads");

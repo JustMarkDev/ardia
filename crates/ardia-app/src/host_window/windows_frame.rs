@@ -1,10 +1,10 @@
 use ardia_platform::LogicalRect;
 
-pub(super) fn client_pixels(frame: LogicalRect, scale: f64) -> [i32; 4] {
+pub(crate) fn client_pixels(frame: LogicalRect, scale: f64) -> [i32; 4] {
     frame.to_array().map(|value| (value * scale).round() as i32)
 }
 
-pub(super) struct WindowBorderOffset {
+pub(crate) struct WindowBorderOffset {
     pub width: i32,
     pub height: i32,
 }

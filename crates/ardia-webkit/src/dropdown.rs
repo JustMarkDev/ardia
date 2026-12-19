@@ -77,11 +77,6 @@ pub fn next_selection(rows: &[Row], selected: Option<usize>, step: i32) -> Optio
     Some(choices[next as usize])
 }
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-pub use macos::{Handlers, close, is_shown, move_selection, selected_row, show};
-
 #[cfg(test)]
 mod tests {
     use super::*;

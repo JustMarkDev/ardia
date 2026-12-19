@@ -1,5 +1,5 @@
-use super::{SettingsNotice, SystemAccess};
 use crate::coordinator::AppCoordinator;
+use crate::system_permissions::{SettingsNotice, SystemAccess};
 use ardia_state::WindowId;
 
 pub fn location_access() -> SystemAccess {
@@ -19,7 +19,7 @@ pub fn bundle_id() -> String {
 }
 
 impl AppCoordinator {
-    pub(super) fn point_to_settings(&self, _window: Option<WindowId>, notice: SettingsNotice) {
+    pub(crate) fn point_to_settings(&self, _window: Option<WindowId>, notice: SettingsNotice) {
         log::info!("{}", notice.title);
     }
 }

@@ -478,56 +478,35 @@ impl AppCoordinator {
     }
 
     fn add_extension_from_link(&self, profile: &ProfileId) -> CallReply {
-        #[cfg(target_os = "macos")]
-        {
-            use ardia_engine::macos::dialogs::Alert;
-            let asked = Alert::prompt(
-                "Add Extension from a Link",
-                "Paste a Chrome Web Store link or extension ID.",
-                "",
-                "chromewebstore.google.com/detail/…",
-                "Add",
-            )
-            .show(None);
-            let (answer, reply) = oneshot::channel();
-            let me = self.weak();
-            let profile = profile.clone();
-            let consent = crate::counted::token();
-            self.spawn(async move {
-                let typed = asked
-                    .await
-                    .ok()
-                    .filter(|response| response.chose(0))
-                    .and_then(|response| response.entered_text().map(str::to_owned))
-                    .map(|text| text.trim().to_owned())
-                    .filter(|text| !text.is_empty());
-                let Some(typed) = typed else {
-                    let _ = answer.send(Ok(json!({})));
-                    return;
-                };
-                let result = match ardia_state::extension_rules::web_store_extension_id(&typed) {
-                    None => Err(ardia_state::extension_rules::NOT_A_STORE_LINK.to_owned()),
-                    Some(id) => {
-                        if let Some(me) = me.upgrade() {
-                            ardia_telemetry::counts::counting_under(consent, || {
-                                me.open_in_extension_profile(
-                                    &profile,
-                                    &[ardia_state::extension_rules::web_store_detail_url(&id)],
-                                )
-                            });
-                        }
-                        Ok(json!({ "opened": id }))
+        let Some(asked) = crate::platform::dialogs::ask_extension_link() else {
+            return refused("adding extensions from a link isn't supported here yet");
+        };
+        let (answer, reply) = oneshot::channel();
+        let me = self.weak();
+        let profile = profile.clone();
+        let consent = crate::counted::token();
+        self.spawn(async move {
+            let Some(typed) = asked.await else {
+                let _ = answer.send(Ok(json!({})));
+                return;
+            };
+            let result = match ardia_state::extension_rules::web_store_extension_id(&typed) {
+                None => Err(ardia_state::extension_rules::NOT_A_STORE_LINK.to_owned()),
+                Some(id) => {
+                    if let Some(me) = me.upgrade() {
+                        ardia_telemetry::counts::counting_under(consent, || {
+                            me.open_in_extension_profile(
+                                &profile,
+                                &[ardia_state::extension_rules::web_store_detail_url(&id)],
+                            )
+                        });
                     }
-                };
-                let _ = answer.send(result);
-            });
-            reply
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = profile;
-            refused("adding extensions from a link isn't supported here yet")
-        }
+                    Ok(json!({ "opened": id }))
+                }
+            };
+            let _ = answer.send(result);
+        });
+        reply
     }
 
     fn choose_unpacked_extension(&self) -> CallReply {

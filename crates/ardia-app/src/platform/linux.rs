@@ -6,6 +6,8 @@ pub(crate) mod child_counters;
 pub(crate) mod child_cpu;
 #[path = "../import_readers/chromium_secrets/linux.rs"]
 pub(crate) mod chromium_secrets;
+#[path = "../system_contrast/linux.rs"]
+pub(crate) mod contrast_portal;
 #[path = "../system_contrast/desktop.rs"]
 pub(crate) mod desktop_contrast;
 #[path = "../library_actions/unix/linux.rs"]
@@ -35,4 +37,16 @@ pub(crate) mod sync_keys;
 #[path = "../system_probe/linux.rs"]
 pub(crate) mod system_probe;
 
+#[path = "../linux_update_kind.rs"]
+pub mod linux_update_kind;
+#[path = "../linux_updates.rs"]
+pub mod linux_updates;
+
+pub(crate) mod launch {
+    pub use super::{linux_update_kind, linux_updates};
+    pub use crate::boot::platform::*;
+}
+
 pub(crate) const DESKTOP_OS: Option<ardia_platform::OsKind> = Some(ardia_platform::OsKind::Linux);
+
+pub(crate) use contrast_portal::follow as observe_contrast;

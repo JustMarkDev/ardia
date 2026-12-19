@@ -1,15 +1,15 @@
 use std::path::Path;
 
-use super::Shared;
+use crate::context_menu_share::Shared;
 use crate::coordinator::AppCoordinator;
 
 #[cfg(unix)]
-pub(super) fn clone_checked(_: &std::fs::File, _: &Path, _: u64) -> Option<bool> {
+pub(crate) fn clone_checked(_: &std::fs::File, _: &Path, _: u64) -> Option<bool> {
     None
 }
 
 impl AppCoordinator {
-    pub(super) fn show_share_picker(
+    pub(crate) fn show_share_picker(
         &self,
         tab: &ardia_state::TabId,
         item: Shared,

@@ -1,9 +1,5 @@
 #[cfg(not(kani))]
-#[cfg_attr(target_os = "macos", path = "acted_full_screen/macos.rs")]
-mod platform;
-
-#[cfg(not(kani))]
-pub use platform::*;
+pub use crate::platform::acted_full_screen::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {

@@ -2,10 +2,14 @@
 pub(crate) mod content_rules;
 #[path = "downloads/platform.rs"]
 pub(crate) mod downloads;
+#[path = "dropdown.rs"]
+pub mod dropdown;
 #[path = "host/platform.rs"]
 pub(crate) mod host;
 #[path = "platform/locale.rs"]
 pub(crate) mod locale;
+#[path = "notification_hub.rs"]
+pub mod notification_hub;
 #[path = "notification_workers/platform.rs"]
 pub(crate) mod notification_workers;
 #[path = "page_file/platform.rs"]

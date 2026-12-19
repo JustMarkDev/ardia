@@ -5,8 +5,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject};
 use objc2::{AnyThread, MainThreadMarker, class, define_class, msg_send};
 
-use super::{LOCATION_ASKED, SettingsNotice, SystemAccess, location_outcome, note_location_access};
 use crate::coordinator::AppCoordinator;
+use crate::system_permissions::{
+    LOCATION_ASKED, SettingsNotice, SystemAccess, location_outcome, note_location_access,
+};
 use ardia_state::WindowId;
 
 #[link(name = "CoreLocation", kind = "framework")]
@@ -134,7 +136,7 @@ pub fn ask_for_notifications() {
 }
 
 impl AppCoordinator {
-    pub(super) fn point_to_settings(&self, window: Option<WindowId>, notice: SettingsNotice) {
+    pub(crate) fn point_to_settings(&self, window: Option<WindowId>, notice: SettingsNotice) {
         use ardia_engine::macos::dialogs::Alert;
         let alert = Alert::confirm(
             notice.title,

@@ -96,10 +96,7 @@ pub fn browser_to_focus(front_to_back: &[BrowserShown]) -> Option<usize> {
         .or_else(|| (!front_to_back.is_empty()).then_some(0))
 }
 
-#[cfg_attr(target_os = "macos", path = "pip_activation/macos.rs")]
-mod platform;
-
-pub use platform::*;
+pub use crate::platform::pip_activation::*;
 
 #[cfg(test)]
 mod tests {

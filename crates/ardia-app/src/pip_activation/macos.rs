@@ -9,9 +9,9 @@ use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::{NSArray, NSString};
 
-use super::*;
 use crate::coordinator::AppCoordinator;
 use crate::little_handoff::recent::RecentApps;
+use crate::pip_activation::*;
 
 const COMMAND_FLAG: usize = 1 << 20;
 

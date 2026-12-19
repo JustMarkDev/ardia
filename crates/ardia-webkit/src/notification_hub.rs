@@ -65,11 +65,6 @@ pub fn post_once_authorized(center: impl AuthorizationCenter, post: Then) {
     }));
 }
 
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-pub use macos::{activate_on_click, install_hub, post_rich, post_rich_reporting};
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;

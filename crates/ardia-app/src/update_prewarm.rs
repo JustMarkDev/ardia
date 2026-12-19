@@ -6,16 +6,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::{Condvar, Mutex};
 
+#[path = "update_prewarm/claim_guard.rs"]
 mod claim_guard;
+#[path = "update_prewarm/pending.rs"]
 mod pending;
 
 use claim_guard::ClaimGuard;
 pub(crate) use claim_guard::refresh_for_intent;
 pub use claim_guard::{warm, warm_for_prompt};
-#[cfg(test)]
-pub use pending::hold_for_test;
-use pending::{InstallCallback, PendingSlot};
-pub use pending::{InstallHold, InstallOutcome, PendingInstall};
+pub use pending::*;
 
 pub const TIMEOUT: Duration = Duration::from_secs(90);
 pub const INSTALL_HOLD: Duration = Duration::from_secs(15);

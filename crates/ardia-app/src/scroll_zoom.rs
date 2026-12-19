@@ -1,7 +1,4 @@
-#[cfg_attr(target_os = "macos", path = "scroll_zoom/macos.rs")]
-mod platform;
-
-pub use platform::*;
+pub use crate::platform::scroll_zoom::*;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -255,7 +252,7 @@ fn wheel() -> &'static Mutex<WheelZoom> {
     WHEEL.get_or_init(|| Mutex::new(WheelZoom::default()))
 }
 
-fn coordinator() -> &'static OnceLock<Weak<AppCoordinator>> {
+pub(crate) fn coordinator() -> &'static OnceLock<Weak<AppCoordinator>> {
     static COORDINATOR: OnceLock<Weak<AppCoordinator>> = OnceLock::new();
     &COORDINATOR
 }

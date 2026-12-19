@@ -8,10 +8,10 @@ use ardia_state::WindowId;
 use ardia_ui::host::UtilityWindowKind;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{
-    CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE, gpui_window_handle, linux_corner_sample,
-};
 use crate::coordinator::AppCoordinator;
+use crate::host_window::{CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE};
+use crate::platform::gpui_window_handle;
+use crate::platform::window_corners::linux_corner_sample;
 
 pub fn capabilities() -> HostCapabilities {
     HostCapabilities::for_os(OsKind::Linux)

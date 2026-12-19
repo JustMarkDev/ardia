@@ -258,6 +258,8 @@ def eval_cfg(predicate, os_name, test=None):
         if predicate[1] == "windows":
             hit = os_name == "windows"
             return hit, not hit
+        if predicate[1] in ("popover_shim", "translate_shim"):
+            return (True, True) if os_name == "macos" else (False, True)
         return True, True
     if kind == "=":
         key, value = predicate[1], predicate[2]

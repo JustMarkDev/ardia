@@ -9,7 +9,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use ardia_engine::NativeWindowHandle;
 
-use super::{Rect, WindowBook};
+use crate::acted_full_screen::{self, Rect, WindowBook};
 
 #[repr(C)]
 struct DispatchQueue {
@@ -147,7 +147,7 @@ fn watch(window: *mut AnyObject) -> Rc<Cell<u64>> {
 }
 
 pub fn transitions(handle: NativeWindowHandle) -> u64 {
-    if !super::plausible_object(handle) || !on_main_thread() {
+    if !acted_full_screen::plausible_object(handle) || !on_main_thread() {
         return 0;
     }
     watch(handle.0.cast::<AnyObject>()).get()
@@ -160,7 +160,8 @@ pub fn join_full_screen_spaces(handle: NativeWindowHandle) {
 unsafe fn join_spaces(window: *mut AnyObject) {
     unsafe {
         let behavior: usize = msg_send![window, collectionBehavior];
-        let _: () = msg_send![window, setCollectionBehavior: super::joined_behavior(behavior)];
+        let _: () =
+            msg_send![window, setCollectionBehavior: acted_full_screen::joined_behavior(behavior)];
     }
 }
 
@@ -173,7 +174,7 @@ pub fn move_to_display(handle: NativeWindowHandle, display: String) {
 }
 
 fn later(handle: NativeWindowHandle, placement: Placement) {
-    if !super::plausible_object(handle) {
+    if !acted_full_screen::plausible_object(handle) {
         return;
     }
     let window = handle.0 as usize;
@@ -296,7 +297,7 @@ unsafe fn onto_display(window: *mut AnyObject, display: &str) {
             return;
         }
         let frame: NSRect = msg_send![window, frame];
-        let placed = super::on_screen(rect(frame), &frames, index, visible);
+        let placed = acted_full_screen::on_screen(rect(frame), &frames, index, visible);
         let _: () = msg_send![window, setFrame: ns(placed), display: false];
     }
 }

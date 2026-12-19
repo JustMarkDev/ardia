@@ -16,6 +16,12 @@ mod taskbar;
 #[cfg_attr(not(windows), path = "linux.rs")]
 mod backend;
 
+pub(super) mod api {
+    #[cfg(test)]
+    pub use super::loaded_by;
+    pub use super::{apply_to_windows, current, load, note, saved_by};
+}
+
 pub fn current() -> &'static str {
     super::checked(saved().as_deref())
 }

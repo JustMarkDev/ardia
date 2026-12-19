@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::control_scope::{ControlScope, PerScope};
 use crate::coordinator::AppCoordinator;
+use crate::platform::control_signals as platform;
 
 const UNKNOWN: u8 = 0;
 const ACTIVE: u8 = 1;
@@ -224,9 +225,6 @@ pub fn watch_user_idle(thresholds: BTreeSet<i64>) {
 pub fn start() {
     platform::observe();
 }
-
-#[cfg_attr(target_os = "macos", path = "control_signals/macos.rs")]
-mod platform;
 
 #[cfg(test)]
 mod tests {

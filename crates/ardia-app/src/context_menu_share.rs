@@ -1,5 +1,5 @@
-#[cfg_attr(target_os = "macos", path = "context_menu_share/macos.rs")]
-mod platform;
+#[cfg(unix)]
+use crate::platform::context_menu_share as platform;
 
 #[cfg(unix)]
 #[path = "context_menu_share/unix.rs"]

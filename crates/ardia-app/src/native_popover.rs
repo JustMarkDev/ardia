@@ -23,7 +23,7 @@ pub fn prepare() -> bool {
     }
 }
 
-#[cfg(all(target_os = "macos", popover_shim))]
+#[cfg(popover_shim)]
 mod swift {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::sync::OnceLock;

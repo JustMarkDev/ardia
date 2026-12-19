@@ -9,11 +9,4 @@ pub(crate) fn reduce_motion() -> bool {
     false
 }
 
-cfg_select! {
-    target_os = "linux" => {
-        pub(crate) use crate::platform::desktop_contrast::portal::follow as observe;
-    }
-    _ => {
-        pub(crate) fn observe(_: std::sync::Weak<crate::coordinator::AppCoordinator>) {}
-    }
-}
+pub(crate) use crate::platform::observe_contrast as observe;

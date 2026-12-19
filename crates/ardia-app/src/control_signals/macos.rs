@@ -51,15 +51,15 @@ fn add_observer(center: &AnyObject, name: &str, run: impl Fn() + 'static) {
 pub fn observe() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
-        super::note_app_active(app_active());
+        crate::control_signals::note_app_active(app_active());
         let center: Option<Retained<AnyObject>> =
             msg_send![class!(NSNotificationCenter), defaultCenter];
         if let Some(center) = center {
             add_observer(&center, "NSApplicationDidBecomeActiveNotification", || {
-                super::note_app_active(true)
+                crate::control_signals::note_app_active(true)
             });
             add_observer(&center, "NSApplicationDidResignActiveNotification", || {
-                super::note_app_active(false)
+                crate::control_signals::note_app_active(false)
             });
         }
         let workspace: Option<Retained<AnyObject>> =
@@ -70,10 +70,10 @@ pub fn observe() {
         let center: Option<Retained<AnyObject>> = msg_send![&*workspace, notificationCenter];
         if let Some(center) = center {
             add_observer(&center, "NSWorkspaceWillSleepNotification", || {
-                super::note_sleep(true)
+                crate::control_signals::note_sleep(true)
             });
             add_observer(&center, "NSWorkspaceDidWakeNotification", || {
-                super::note_sleep(false)
+                crate::control_signals::note_sleep(false)
             });
         }
     });

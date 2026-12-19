@@ -3,8 +3,8 @@ use std::sync::{Mutex, OnceLock, Weak};
 
 use ardia_state::TabId;
 
-use super::{Phase, Scroll, ScrollDevice, arm, coordinator, scrolled, wheel_delta};
 use crate::coordinator::AppCoordinator;
+use crate::scroll_zoom::{Phase, Scroll, ScrollDevice, arm, coordinator, scrolled, wheel_delta};
 
 fn tab_in_window(
     window: &objc2::runtime::AnyObject,

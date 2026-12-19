@@ -1,7 +1,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use super::{
+use crate::bundle_icon::{
     FINDER_INFO, HAS_CUSTOM_ICON_BIT, HAS_CUSTOM_ICON_BYTE, finder_info_has_custom_icon,
     has_custom_icon,
 };

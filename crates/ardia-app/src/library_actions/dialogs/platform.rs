@@ -94,3 +94,7 @@ impl AppCoordinator {
         Some(self.ask_confirmation(Some(window.clone()), question, cancel))
     }
 }
+
+pub(crate) fn ask_extension_link() -> Option<impl Future<Output = Option<String>> + Send> {
+    None::<std::future::Ready<Option<String>>>
+}

@@ -12,8 +12,8 @@ use objc2::{class, msg_send, sel};
 use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE};
 use crate::coordinator::AppCoordinator;
+use crate::host_window::{CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE};
 use crate::window_roles::{FLOATING_LEVEL, NORMAL_LEVEL, utility_level};
 
 pub const FULL_SCREEN_MASK: usize = 1 << 14;

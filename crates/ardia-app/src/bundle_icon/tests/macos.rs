@@ -1,4 +1,4 @@
-use super::super::*;
+use crate::bundle_icon::*;
 
 #[test]
 fn a_bare_flag_repair_clears_only_the_flag_and_never_while_an_icon_file_exists() {

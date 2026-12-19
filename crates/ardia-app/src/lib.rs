@@ -105,10 +105,6 @@ pub mod link_clicks;
 pub mod link_sources;
 pub mod links;
 pub mod linux_page_keys;
-#[cfg(target_os = "linux")]
-pub mod linux_update_kind;
-#[cfg(target_os = "linux")]
-pub mod linux_updates;
 #[cfg(test)]
 mod little_ardia_prompts_tests;
 pub mod little_handoff;
@@ -244,16 +240,14 @@ pub mod webui_pages;
 #[cfg(test)]
 mod webui_pages_tests;
 
-pub use boot::platform::*;
 pub use boot::run;
 pub use coordinator::{
     AppCoordinator, CoordinatorConfig, HostedWindow, Presentation, PumpReport, ShellEffect,
 };
+pub use platform::launch::*;
 pub(crate) mod desktop_update_worker;
 pub mod synthetic_input;
 pub mod update_cadence;
-#[cfg(target_os = "macos")]
-pub mod update_prewarm;
 pub mod updater;
 pub mod updater_progress;
 pub mod user_scripts;

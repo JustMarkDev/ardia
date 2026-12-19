@@ -2,6 +2,16 @@ use ardia_engine::NativeViewHandle;
 
 use super::{Evaluated, PageSpec, PathBuf, Pictured, Rgba, TabId};
 
+#[cfg(any(test, feature = "test-hooks"))]
+#[path = "paint.rs"]
+mod paint;
+
+pub(super) mod presentation {
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub use super::paint::PaintMark;
+    pub use super::{page_frame, show_unpainted};
+}
+
 pub fn open(spec: PageSpec) -> Option<NativeViewHandle> {
     let _ = spec;
     None

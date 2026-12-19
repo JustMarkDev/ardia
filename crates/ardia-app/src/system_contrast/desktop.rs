@@ -1,18 +1,18 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct DesktopAccess {
-    increase_contrast: bool,
-    reduce_motion: bool,
+pub(super) struct DesktopAccess {
+    pub(super) increase_contrast: bool,
+    pub(super) reduce_motion: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct DesktopReadings {
-    contrast: Option<u32>,
-    reduced_motion: Option<u32>,
-    gnome_animations: Option<bool>,
-    kde_animation_factor: Option<f64>,
+pub(super) struct DesktopReadings {
+    pub(super) contrast: Option<u32>,
+    pub(super) reduced_motion: Option<u32>,
+    pub(super) gnome_animations: Option<bool>,
+    pub(super) kde_animation_factor: Option<f64>,
 }
 
-fn desktop_access(readings: DesktopReadings) -> DesktopAccess {
+pub(super) fn desktop_access(readings: DesktopReadings) -> DesktopAccess {
     let reduce_motion = match readings.reduced_motion {
         Some(value) => value == 1,
         None => {
@@ -27,10 +27,6 @@ fn desktop_access(readings: DesktopReadings) -> DesktopAccess {
         reduce_motion,
     }
 }
-
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
-pub(crate) mod portal;
 
 #[cfg(test)]
 mod tests {

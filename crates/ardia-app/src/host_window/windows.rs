@@ -16,11 +16,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsZoomed, SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
 };
 
-use super::windows_frame::{WindowBorderOffset, client_pixels};
-use super::{
-    CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE, gpui_window_handle, state_geometry,
-};
 use crate::coordinator::AppCoordinator;
+use crate::host_window::windows_frame::{WindowBorderOffset, client_pixels};
+use crate::host_window::{CornerSample, KeyWindowOcclusion, MAX_FRAME_COORDINATE, state_geometry};
+use crate::platform::gpui_window_handle;
 
 const FIRST_ROUNDED_BUILD: u32 = 22000;
 const ROUNDED_RADIUS: f64 = 8.0;

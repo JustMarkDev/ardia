@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use super::Shared;
+use crate::context_menu_share::Shared;
 use crate::coordinator::AppCoordinator;
 
-pub(super) fn clone_checked(from: &std::fs::File, file: &Path, limit: u64) -> Option<bool> {
+pub(crate) fn clone_checked(from: &std::fs::File, file: &Path, limit: u64) -> Option<bool> {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::io::AsRawFd;
     let folder = std::fs::File::open(file.parent()?).ok()?;
@@ -22,7 +22,7 @@ pub(super) fn clone_checked(from: &std::fs::File, file: &Path, limit: u64) -> Op
 }
 
 impl AppCoordinator {
-    pub(super) fn show_share_picker(
+    pub(crate) fn show_share_picker(
         &self,
         tab: &ardia_state::TabId,
         item: Shared,
