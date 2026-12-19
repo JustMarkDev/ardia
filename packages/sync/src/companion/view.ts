@@ -15,7 +15,7 @@ type Kind = "mac" | "phone";
 type ProfileRecord = { n?: unknown; c?: unknown; i?: unknown; d?: unknown; th?: unknown };
 
 type ViewDevice = { id: string; name: string; kind: Kind; lastSeen: number | null; isCurrent: boolean; canReceiveTabs: boolean };
-type ViewDeviceTabs = { deviceId: string; deviceName: string; kind: Kind; tabs: { url: string; title: string }[] };
+type ViewDeviceTabs = { deviceId: string; deviceName: string; kind: Kind; tabs: { url: string; title: string }[]; lastSeen: number | null };
 type ViewPinnedTab = { key: string; title: string; url: string; icon: string | null };
 type ViewPinnedTile = ViewPinnedTab & { folder: ViewPinnedTab[] | null };
 type ViewPinnedSection = { tab: ViewPinnedTab } | { group: ViewPinnedGroup };
@@ -89,7 +89,7 @@ function deviceTabs(scope: ScopeState | undefined, me: string, devices: Map<stri
       tabs.push({ url, title });
     }
     if (!tabs.length) continue;
-    out.push({ deviceId, deviceName: device.name || str(value.n) || "Unknown Device", kind: value.k ? kindOf(value.k) : device.kind, tabs });
+    out.push({ deviceId, deviceName: device.name || str(value.n) || "Unknown Device", kind: value.k ? kindOf(value.k) : device.kind, tabs, lastSeen: device.lastSeen });
   }
   return out.sort((a, z) => (devices.get(z.deviceId)!.lastSeen ?? 0) - (devices.get(a.deviceId)!.lastSeen ?? 0) || (a.deviceId < z.deviceId ? -1 : 1));
 }

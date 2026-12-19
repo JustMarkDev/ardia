@@ -126,6 +126,7 @@ pub struct ViewDeviceTabs {
     pub device_name: String,
     pub kind: DeviceKind,
     pub tabs: Vec<ViewTab>,
+    pub last_seen: Option<i64>,
 }
 
 #[uniffi::remote(Enum)]

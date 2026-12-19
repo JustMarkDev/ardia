@@ -15,7 +15,7 @@ import Testing
   private func profile(_ id: String, pinned: ViewPinned, bookmarks: [ViewBookmark], isDefault: Bool) -> ViewProfile {
     ViewProfile(
       syncId: id, name: id, color: nil, icon: nil, isDefault: isDefault, theme: nil, sendTargets: [],
-      deviceTabs: [ViewDeviceTabs(deviceId: "mac", deviceName: "Mac", kind: .mac, tabs: [ViewTab(url: "https://open.example/", title: "Open")])],
+      deviceTabs: [ViewDeviceTabs(deviceId: "mac", deviceName: "Mac", kind: .mac, tabs: [ViewTab(url: "https://open.example/", title: "Open")], lastSeen: 1_700_000_000_000)],
       pinned: pinned, bookmarks: bookmarks, history: [], loginsOwner: id)
   }
 

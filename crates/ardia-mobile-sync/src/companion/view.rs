@@ -56,6 +56,7 @@ pub struct ViewDeviceTabs {
     pub device_name: String,
     pub kind: DeviceKind,
     pub tabs: Vec<ViewTab>,
+    pub last_seen: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +253,7 @@ fn device_tabs(
             device_name,
             kind,
             tabs,
+            last_seen: device.last_seen,
         });
     }
     out.sort_by(|a, z| by_last_seen_then_id(devices, &a.device_id, &z.device_id));

@@ -93,7 +93,7 @@ class SyncedSpaceRowsTest {
     @Test
     fun macTabsCollapseUntilShowAll() {
         val tabs = (0 until COLLAPSED_DEVICE_TABS + 2).map { ViewTab(url = "https://t$it.example/", title = "t$it") }
-        val devices = listOf(ViewDeviceTabs(deviceId = "mac", deviceName = "MacBook Pro", kind = DeviceKind.MAC, tabs = tabs))
+        val devices = listOf(ViewDeviceTabs(deviceId = "mac", deviceName = "MacBook Pro", kind = DeviceKind.MAC, tabs = tabs, lastSeen = null))
         val collapsed = shape(spaceRows(profile(devices = devices), SpaceOpen()))
         assertEquals(listOf("header:MacBook Pro") + (0 until COLLAPSED_DEVICE_TABS).map { "link:t$it@0" } + "more:${tabs.size}", collapsed)
         val expanded = shape(spaceRows(profile(devices = devices), SpaceOpen(expanded = setOf("mac"))))

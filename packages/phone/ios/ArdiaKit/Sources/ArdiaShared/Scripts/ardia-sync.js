@@ -2918,7 +2918,7 @@ const MAX_BOOKMARK_DEPTH = 100;
                                                                                           
 
                                                                                                                                  
-                                                                                                                   
+                                                                                                                                            
                                                                                       
                                                                          
                                                                              
@@ -2992,7 +2992,7 @@ function deviceTabs(scope                        , me        , devices          
       tabs.push({ url, title });
     }
     if (!tabs.length) continue;
-    out.push({ deviceId, deviceName: device.name || str(value.n) || "Unknown Device", kind: value.k ? kindOf(value.k) : device.kind, tabs });
+    out.push({ deviceId, deviceName: device.name || str(value.n) || "Unknown Device", kind: value.k ? kindOf(value.k) : device.kind, tabs, lastSeen: device.lastSeen });
   }
   return out.sort((a, z) => (devices.get(z.deviceId) .lastSeen ?? 0) - (devices.get(a.deviceId) .lastSeen ?? 0) || (a.deviceId < z.deviceId ? -1 : 1));
 }

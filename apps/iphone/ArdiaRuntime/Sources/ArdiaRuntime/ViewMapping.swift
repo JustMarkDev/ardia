@@ -69,8 +69,9 @@ nonisolated enum ViewMapping {
       }
       let devices = profile.deviceTabs.map { device in
         SpaceDevice(
-          id: device.deviceId, name: device.deviceName, kind: device.kind == .phone ? .phone : .laptop,
-          links: device.tabs.enumerated().map { link($1.url, title: $1.title, key: "\(device.deviceId)-\($0)") })
+          id: device.deviceId, name: device.deviceName, kind: device.kind == .phone ? .phone : .mac(named: device.deviceName),
+          links: device.tabs.enumerated().map { link($1.url, title: $1.title, key: "\(device.deviceId)-\($0)") },
+          lastSeen: device.lastSeen.map { Date(timeIntervalSince1970: TimeInterval($0) / 1_000) })
       }
       let icon = LiveDeckSource.parsedIcon(profile.icon)
       return SpacePage(
