@@ -1,5 +1,5 @@
 name: Rust build environment
-description: Restores the pinned Rust toolchain main cached and the Cargo cache while rustup installs anything missing with retries, decides whether the run saves it, optional Linux dev packages with the mold or lld linker, macOS Metal toolchain, cargo-nextest, and cached source timestamps.
+description: Restores Cargo artifacts while rustup installs missing components, preferring main's matching lockfile over a PR cache. Supports Linux dev packages, mold, lld, Metal, cargo-nextest and source timestamps.
 inputs:
   cache_prefix:
     required: true
@@ -39,9 +39,9 @@ inputs:
     default: "target/gpui-source-times.json"
 outputs:
   cache_hit:
-    value: ${{ steps.cache.outputs.cache-hit }}
+    value: ${{ steps.cache.outputs.cache-hit || steps.main-cache.outputs.cache-hit }}
   matched_key:
-    value: ${{ steps.cache.outputs.cache-matched-key }}
+    value: ${{ steps.main-cache.outputs.cache-matched-key || steps.cache.outputs.cache-matched-key }}
   xcode_build:
     value: ${{ steps.xcode.outputs.build }}
   key_prefix:
@@ -184,12 +184,7 @@ runs:
         export RUST_TOOLCHAIN_LOG="$RUNNER_TEMP/rust-toolchain.log"
         export RUST_TOOLCHAIN_STATUS="$RUNNER_TEMP/rust-toolchain.status"
         rm -f "$RUST_TOOLCHAIN_STATUS" "$RUST_TOOLCHAIN_STATUS.part"
-        if [ "$RUNNER_OS" = Windows ]; then
-          RUST_TOOLCHAIN_BASH=$(cygpath -w "$BASH") RUST_TOOLCHAIN_SCRIPT=$(cygpath -w "$GITHUB_ACTION_PATH/toolchain.sh") \
-            pwsh -NoProfile -NonInteractive -Command 'Start-Process -FilePath $env:RUST_TOOLCHAIN_BASH -ArgumentList ("`"" + $env:RUST_TOOLCHAIN_SCRIPT + "`"") -WorkingDirectory $env:GITHUB_WORKSPACE -WindowStyle Hidden'
-        else
-          nohup bash "$GITHUB_ACTION_PATH/toolchain.sh" >/dev/null 2>&1 </dev/null &
-        fi
+        nohup bash "$GITHUB_ACTION_PATH/toolchain.sh" >/dev/null 2>&1 </dev/null &
     - name: Start the Metal toolchain install
       if: runner.os == 'macOS' && inputs.metal == 'true'
       shell: bash
@@ -204,14 +199,21 @@ runs:
           printf "%s\n" "$rc" >"$2.part"
           mv "$2.part" "$2"
         ' metal-toolchain "$log" "$status" >/dev/null 2>&1 </dev/null &
+    - id: main-cache
+      if: inputs.restore_cargo_cache == 'true' && github.event_name == 'pull_request'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ inputs.cache_path }}
+        key: ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-latest
+        restore-keys: ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-
     - id: cache
-      if: inputs.restore_cargo_cache == 'true'
+      if: inputs.restore_cargo_cache == 'true' && steps.main-cache.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ${{ inputs.cache_path }}
         key: ${{ steps.key.outputs.base }}-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, inputs.lock_hash) || steps.key.outputs.main_scope }}
         restore-keys: |
-          ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-
+          ${{ github.event_name != 'pull_request' && format('{0}-main-{1}-', steps.key.outputs.base, inputs.lock_hash) || '' }}
           ${{ steps.key.outputs.base }}-main-
           ${{ steps.key.outputs.legacy }}-main-
           ${{ steps.key.outputs.fallback_base && format('{0}-main-{1}-', steps.key.outputs.fallback_base, inputs.lock_hash) || '' }}
@@ -221,8 +223,8 @@ runs:
       env:
         BASE: ${{ steps.key.outputs.base }}
         LOCK: ${{ inputs.lock_hash }}
-        HIT: ${{ steps.cache.outputs.cache-hit }}
-        MATCHED: ${{ steps.cache.outputs.cache-matched-key }}
+        HIT: ${{ steps.cache.outputs.cache-hit || steps.main-cache.outputs.cache-hit }}
+        MATCHED: ${{ steps.main-cache.outputs.cache-matched-key || steps.cache.outputs.cache-matched-key }}
         EVENT: ${{ github.event_name }}
         SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         RESTORE_CARGO_CACHE: ${{ inputs.restore_cargo_cache }}
@@ -265,7 +267,7 @@ runs:
                 why="GitHub-hosted pull requests restore main's cache read-only"
               elif [ "$SAME_REPO" != true ]; then
                 why="forks cannot save"
-              elif [[ "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
+              elif [ "$main_lock_hit" = true ]; then
                 why="main already has a cache of this lockfile"
               elif [ -z "$MATCHED" ]; then
                 save=true

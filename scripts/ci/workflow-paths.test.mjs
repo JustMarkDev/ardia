@@ -421,12 +421,16 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.match(restore.at(-3), /outputs\.legacy/);
   assert.match(restore.at(-2), /fallback_base && format\('\{0\}-main-\{1\}-', steps.key.outputs.fallback_base, inputs.lock_hash\)/);
   assert.match(restore.at(-1), /fallback_base && format\('\{0\}-main-', steps.key.outputs.fallback_base\)/);
-  const policy = (MATCHED, SAME_REPO = "true") => run("policy", {
-    BASE: base, MATCHED, EVENT: "pull_request", SAME_REPO, HIT: "false", RESTORE_CARGO_CACHE: "true",
+  const policy = (MATCHED, env = {}) => run("policy", {
+    BASE: base, MATCHED, EVENT: "pull_request", SAME_REPO: "true", HIT: "false", RESTORE_CARGO_CACHE: "true", ...env,
   });
-  assert.deepEqual(policy(`${fallback_base}-main-abc-tree`), { save: "true", main_lock_hit: "false" });
   assert.deepEqual(policy(`${base}-main-abc-tree`), { save: "false", main_lock_hit: "true" });
-  assert.equal(policy(`${fallback_base}-main-abc-tree`, "false").save, "false");
+  assert.deepEqual(policy(`${base}-pr-11811-abc`, { HIT: "true" }), { save: "false", main_lock_hit: "false" });
+  for (const key of ["", `${base}-main-other-tree`, `${fallback_base}-main-abc-tree`]) {
+    assert.deepEqual(policy(key), { save: "true", main_lock_hit: "false" });
+    assert.equal(policy(key, { SAME_REPO: "false" }).save, "false");
+    assert.equal(policy(key, { RUNNER_ENVIRONMENT: "github-hosted" }).save, "false");
+  }
 });
 
 test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requires it", () => {
@@ -1871,6 +1875,17 @@ for (const file of desktopWorkflows) test(`${file} bounds every checkout and pas
       }
     }
   }
+});
+
+test("Windows starts the detached Rust worker before either Cargo restore and joins after both", () => {
+  const { steps } = YAML.parse(repoFile(".github/actions/rust-env/action.yml")).runs;
+  const start = steps.findIndex((step) => step.name === "Start the Rust toolchain install");
+  const wait = steps.findIndex((step) => step.name === "Rust toolchain");
+  assert.equal(steps[start].shell, "bash");
+  assert.doesNotMatch(steps[start].run, /pwsh|Start-Process/i);
+  assert.match(steps[start].run, /export RUST_TOOLCHAIN_LOG="\$RUNNER_TEMP\/rust-toolchain\.log"/);
+  assert.match(steps[start].run, /export RUST_TOOLCHAIN_STATUS="\$RUNNER_TEMP\/rust-toolchain\.status"/);
+  assert.deepEqual(steps.slice(start + 1, wait).filter((step) => step.with?.path === "${{ inputs.cache_path }}").map((step) => step.id), ["main-cache", "cache"]);
 });
 
 test("GPUI Windows overlaps bounded Defender setup with checkout and the shard download", () => {

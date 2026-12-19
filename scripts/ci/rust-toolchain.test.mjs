@@ -288,10 +288,8 @@ test("GPUI Windows starts retried rustup alongside Cargo without a serial toolch
   assert.match(step(/- id: rustup-key\n/).text, /if: inputs.cache_toolchain == 'true'/);
   assert.doesNotMatch(ACTION, /rust-toolchain\.tar|windows_toolchain_archive/);
   const start = step(/name: Start the Rust toolchain install\n/);
-  const cargo = step(/- id: cache\n/);
-  assert.ok(start.index < cargo.index && cargo.index < step(/name: Rust toolchain\n/).index);
-  assert.match(start.text, /Start-Process .*RUST_TOOLCHAIN_SCRIPT/);
-  assert.doesNotMatch(start.text, /-Wait|^      if:/m);
+  assert.doesNotMatch(start.text, /pwsh|Start-Process|^      if:/im);
+  assert.match(start.text, /nohup bash "\$GITHUB_ACTION_PATH\/toolchain\.sh" >\/dev\/null 2>&1 <\/dev\/null &$/m);
   const env = { RUNNER_OS: "Windows" };
   const cold = run({ env, fails: { install: 1 } });
   assert.equal(cold.status, "0", cold.log);
@@ -300,6 +298,37 @@ test("GPUI Windows starts retried rustup alongside Cargo without a serial toolch
   const warm = run({ env, installed: true, components: ["rustfmt", "clippy"] });
   assert.equal(warm.status, "0", warm.log);
   assert.equal(warm.installs, 0);
+});
+
+test("the Windows launch step releases its pipes before rustup can finish and publishes the worker result", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rust worker-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const status = join(dir, "rust-toolchain.status");
+  writeFileSync(status, "stale");
+  writeExecutable(join(dir, "rustup"), `#!/bin/bash
+until [ -f release ]; do
+  (( SECONDS < 10 )) || exit 99
+  sleep 0.05
+done
+echo "worker released" >&2
+exit 42
+`);
+  const options = {
+    cwd: dir, encoding: "utf8", timeout: 5000,
+    env: {
+      PATH: `${dir}:/usr/bin:/bin`, HOME: dir, RUNNER_OS: "Windows", RUNNER_TEMP: dir,
+      GITHUB_ACTION_PATH: join(REPO, ".github/actions/rust-env"), RUST_TOOLCHAIN_RETRY_DELAYS: "",
+    },
+  };
+  const start = spawnSync("bash", ["-c", runBlock(step(/name: Start the Rust toolchain install\n/).text)], options);
+  assert.equal(start.status, 0, start.error?.message || start.stderr);
+  assert.equal(existsSync(status), false);
+  writeFileSync(join(dir, "release"), "");
+  const wait = spawnSync("bash", ["-c", runBlock(step(/name: Rust toolchain\n/).text)], options);
+  assert.equal(wait.status, 1, wait.error?.message || wait.stderr);
+  assert.equal(readFileSync(status, "utf8").trim(), "42");
+  assert.match(readFileSync(join(dir, "rust-toolchain.log"), "utf8"), /worker released/);
+  assert.match(wait.stdout, /worker released[\s\S]*install failed with exit code 42/);
 });
 
 test("rust-env restores the pinned nextest binary and only saves main push misses", () => {

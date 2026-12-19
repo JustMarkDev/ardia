@@ -27,6 +27,55 @@ test("no untrusted run in this repository can write a cache a trusted run restor
   assert.deepEqual(checkRepo(ROOT), []);
 });
 
+test("a matching main lock skips the immutable PR key and only a miss enables the PR restore", () => {
+  const action = (name) => parse(readFileSync(new URL(`../../.github/actions/${name}/action.yml`, import.meta.url), "utf8"));
+  const rust = action("rust-env");
+  const save = action("rust-cache-save").runs.steps.find((step) => step.uses?.startsWith("actions/cache/save@"));
+  const restores = rust.runs.steps.filter((step) => step.with?.path === "${{ inputs.cache_path }}");
+  assert.deepEqual(restores.map((step) => step.id), ["main-cache", "cache"]);
+  const [main, direct] = restores;
+  assert.match(main.uses, /^actions\/cache\/restore@/);
+  assert.equal(direct.uses, main.uses);
+  const prefix = "${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-";
+  assert.equal(main.with.key, prefix + "latest");
+  assert.equal(main.with["restore-keys"], prefix);
+  assert.equal(direct.with.key, "${{ steps.key.outputs.base }}-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, inputs.lock_hash) || steps.key.outputs.main_scope }}");
+  assert.equal(save.with.key, direct.with.key.replace("steps.key.outputs.base", "inputs.key_prefix")
+    .replace("inputs.lock_hash", "inputs.lock").replace("steps.key.outputs.main_scope", "inputs.main_scope"));
+  assert.equal(save.if, "inputs.save == 'true'");
+  const [lock, toolchain, legacy, ...fallback] = direct.with["restore-keys"].trim().split("\n");
+  assert.equal(lock, "${{ github.event_name != 'pull_request' && format('{0}-main-{1}-', steps.key.outputs.base, inputs.lock_hash) || '' }}");
+  assert.equal(toolchain, "${{ steps.key.outputs.base }}-main-");
+  assert.equal(legacy, "${{ steps.key.outputs.legacy }}-main-");
+  for (const key of fallback) assert.match(key, /format\('\{0\}-main-/);
+  function enabled(event, matched, restore = "true") {
+    return restores.map((step) => evaluate(step.if.replace("inputs.restore_cargo_cache", `'${restore}'`)
+      .replace("steps.main-cache.outputs.cache-matched-key", `'${matched}'`), event));
+  }
+  const pr = "gpui-pr-11811-abc";
+  const fresh = "gpui-main-abc-new";
+  function restorePR(newestFirst) {
+    const lockPrefix = main.with["restore-keys"].replace("${{ steps.key.outputs.base }}", "gpui").replace("${{ inputs.lock_hash }}", "abc");
+    const matched = newestFirst.find((key) => key.startsWith(lockPrefix)) ?? "";
+    const [probe, fallback] = enabled("pull_request", matched);
+    assert.equal(probe, true);
+    assert.equal(fallback, matched === "");
+    return fallback && newestFirst.includes(pr) ? pr : matched;
+  }
+  assert.equal(restorePR([fresh, pr, "gpui-main-abc-old"]), fresh);
+  assert.equal(restorePR(["gpui-main-other-new", pr]), pr);
+  for (const event of ["push", "workflow_dispatch", "workflow_call"]) {
+    assert.deepEqual(enabled(event, ""), [false, true]);
+  }
+  for (const event of ["push", "pull_request"]) assert.deepEqual(enabled(event, "", "false"), [false, false]);
+  const policy = rust.runs.steps.find((step) => step.id === "policy");
+  assert.equal(policy.env.MATCHED, "${{ steps.main-cache.outputs.cache-matched-key || steps.cache.outputs.cache-matched-key }}");
+  assert.equal(policy.env.HIT, "${{ steps.cache.outputs.cache-hit || steps.main-cache.outputs.cache-hit }}");
+  assert.equal(rust.outputs.matched_key.value, policy.env.MATCHED);
+  assert.equal(rust.outputs.cache_hit.value, policy.env.HIT);
+  assert.equal(rust.outputs.save.value, "${{ steps.policy.outputs.save }}");
+});
+
 test("GPUI macOS lint uses its own main cache under the Rust save policy", () => {
   const { jobs } = parse(readFileSync(new URL("../../.github/workflows/gpui.yml", import.meta.url), "utf8"));
   const { steps } = jobs["macos-lint"];

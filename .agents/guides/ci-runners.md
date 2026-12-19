@@ -96,11 +96,14 @@ execution environment.
   and the wrapper once per build file hash, excluding local build outputs. Pull requests restore read-only.
 - `core-rs` keeps its Cargo registry and `target` in the Actions cache, keyed by the toolchain and lockfiles.
 - The GPUI jobs keep their Cargo registry and `target` through `.github/actions/rust-env` and `rust-cache-save`, keyed
-  `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC day or source tree> | pr-<N>-<lockfiles hash>}`. A run restores
-  main's cache of its own lockfile first and then main's newest cache of the same toolchain (`<prefix>-rust-<toolchain>-main-`,
-  never a pull request's), so a `Cargo.lock` bump rebuilds only the crates it changed. `rust-env` picks the save policy
-  from `RUNNER_ENVIRONMENT`. Blacksmith runners (Linux, macOS and Windows x64) don't report `github-hosted`, so they save on every
-  new `main` source tree and on pull requests that change the lockfile. Blacksmith's Linux and Windows runners keep those in
+  `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC day or source tree> | pr-<N>-<lockfiles hash>}`.
+  Pull requests first restore the newest matching `main-<lock>-*` cache. The unsaved `-latest` key forces a prefix
+  match because an exact PR key would otherwise win even after main publishes fresher artifacts. Only a miss tries
+  the PR's own immutable key, then main's newest same-toolchain cache, the legacy main key and any fallback job's
+  main keys. Pushes, dispatches and reusable workflow runs keep one restore with a main key and only main prefixes.
+  A matching main cache sets `main_lock_hit=true` even on a prefix hit. Neither that hit nor an exact PR hit saves
+  a PR cache. Only same-repository PRs on Blacksmith can save their own key after both miss. Forks are read-only.
+  Blacksmith saves each new main source tree. Its Linux and Windows runners keep those caches in
   Blacksmith's own cache, and its macOS runners keep them in GitHub's repository cache (30 GB since December 2026).
   GitHub-hosted runners (`windows-11-arm`, `core-rs`) share that cache, so there pull requests only restore, and `main` saves one cache per UTC day and
   lockfile (keyed by day, so concurrent `main` runs race for one entry and the loser skips). The Windows GPUI
@@ -108,7 +111,9 @@ execution environment.
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`), and deletes the
   GPUI Linux prefixes outright (`--drop-prefix`), since only Blacksmith saves those now.
   Paid Windows GPUI test and packaging builds set `cache_toolchain: "false"` so retried rustup runs alongside the
-  Cargo restore. Keep the ARM64 target on the cross-build. The job log's `Cargo cache:` line explains the save decision.
+  Cargo restore. Launch the worker directly with Git Bash and `nohup`, redirecting all three standard streams so
+  the launch step can return immediately. The worker writes its own log and atomically publishes the status that
+  the join step checks. Keep the ARM64 target on the cross-build. The job log's `Cargo cache:` line explains the save decision.
 - On warm focused macOS builds, `attached_macos` runs while Cargo compiles the rest of the batch. Join it before
   running nextest, WebKit, headless or foreground tests so Core Animation can service its run loop on time.
   Keep tests that can take focus or show foreground windows in the serial group.
