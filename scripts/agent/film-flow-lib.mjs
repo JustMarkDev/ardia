@@ -19,6 +19,24 @@ export const LAUNCHSERVICES_HELPER = fileURLToPath(new URL("../lib/launchservice
 
 const INSTALLED_ROOTS = [/^\/applications(\/|$)/i, /^\/system(\/|$)/i];
 
+const swipeAt = { x: 700, y: 420 };
+const swipeStep = (phase, dx) => ({ type: "scroll", native: true, ...swipeAt, dx, phase });
+const holdSwipeBack = (label) => [
+  {
+    type: "rpc",
+    method: "input",
+    params: { actions: [swipeStep("mayBegin", 0), swipeStep("began", 6), ...Array.from({ length: 4 }, () => swipeStep("changed", 8))] },
+    label: `${label}-touch`,
+  },
+  { type: "wait", ms: 120, label: `${label}-track` },
+  {
+    type: "rpc",
+    method: "input",
+    params: { actions: Array.from({ length: 10 }, () => swipeStep("changed", 8)) },
+    label: `${label}-pull`,
+  },
+];
+
 export const SCENARIOS = Object.freeze({
   omnibox: {
     name: "omnibox",
@@ -249,6 +267,43 @@ export const SCENARIOS = Object.freeze({
       { label: "single", atSec: 0.2 },
       { label: "split", atSec: 0.75 },
       { label: "resized", atSec: 1.2 },
+    ],
+  },
+  "swipe-history": {
+    name: "swipe-history",
+    description: "Hold a two-finger swipe back until the history list opens and never lift, as when macOS drops the gesture's end, then press Escape; hold it open again and switch tabs",
+    route: "https://example.com/",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "toolbar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-start" },
+      { type: "rpc", method: "new_tab", params: { url: "https://example.com/", background: true }, saveAs: "other", label: "open-other-tab" },
+      { type: "rpc", method: "new_tab", params: { url: "https://example.com/" }, saveAs: "swiped", label: "open-swiped-tab" },
+      { type: "wait", ms: 1200, label: "settle-first-page" },
+      { type: "rpc", method: "navigate", params: { tab: "$swiped.tab", url: "https://example.org/" }, label: "visit-second-page" },
+      { type: "wait", ms: 1500, label: "settle-second-page" },
+      { type: "rpc", method: "navigate", params: { tab: "$swiped.tab", url: "https://example.net/" }, label: "visit-third-page" },
+      { type: "wait", ms: 2000, label: "settle-history", capture: "page" },
+      ...holdSwipeBack("first-swipe"),
+      { type: "wait", ms: 1200, label: "settle-list", capture: "list-held" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "escape" }] }, label: "press-escape" },
+      { type: "wait", ms: 1200, label: "settle-escape", capture: "after-escape" },
+      ...holdSwipeBack("second-swipe"),
+      { type: "wait", ms: 1200, label: "settle-list-again", capture: "list-held-again" },
+      { type: "rpc", method: "activate_tab", params: { tab: "$other.tab" }, label: "switch-tab" },
+      { type: "wait", ms: 1200, label: "settle-switch", capture: "after-tab-switch" },
+    ],
+    keyframes: [
+      { label: "page", atSec: 6.0 },
+      { label: "list-held", atSec: 7.4 },
+      { label: "after-escape", atSec: 8.6 },
+      { label: "list-held-again", atSec: 9.95 },
+      { label: "after-tab-switch", atSec: 11.15 },
     ],
   },
   "page-overlays": {

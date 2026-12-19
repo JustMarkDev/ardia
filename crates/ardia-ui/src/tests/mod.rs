@@ -183,6 +183,7 @@ mod strip_reflow;
 mod strip_reveal;
 mod strip_telemetry;
 pub(crate) mod support;
+mod swipe_list_dismiss;
 mod switch_hold;
 mod switch_to_other_window;
 mod switcher_extras;

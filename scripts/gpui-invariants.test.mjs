@@ -4161,3 +4161,36 @@ test("product strings reuse the resource bundle result for unchanged text", () =
   const lookup = block(source, /bool GetLocalizedString\([^{]*\{([\s\S]*?)\n  \}/, "localized strings");
   assert.match(lookup, /RenameProduct\(\*value\);\s*return true;/);
 });
+
+test("every SwipeOverlay owner dismisses a stuck history list on Escape, page press, tab or profile change and window blur", () => {
+  const holds = /^\s*(?:pub(?:\([a-z]+\))?\s+)?\w+:\s*(?:crate::window::swipe_overlay::)?SwipeOverlay,$/m;
+  const owners = {
+    "crates/ardia-ui/src/window/browser_window.rs": {
+      abandon: "abandon_swipe",
+      escape: /pub\(crate\) fn dismiss\(&mut self, window: &mut Window, cx: &mut Context<Self>\) \{\s*if self\.abandon_swipe\(cx\) \{\s*return;/,
+      press: /take_page_press\(&self\.window_id\)\s*&& \(self\.overlay_state\.occludes_page \|\| self\.swipe\.engaged\(\)\)/,
+    },
+    "crates/ardia-ui/src/little_ardia/mod.rs": {
+      abandon: "abandon_history_swipe",
+      escape: /Msg::CloseOverlays => \{\s*if self\.abandon_history_swipe\(cx\)/,
+      press: /HostTopics::PAGE_PRESSED\)\s*&& self\.host\.take_page_press\(&self\.window_id\)\s*\{\s*self\.abandon_history_swipe\(cx\);/,
+    },
+  };
+  const holders = files("crates/ardia-ui/src", (path) => path.endsWith(".rs") && !path.endsWith("swipe_overlay.rs"))
+    .filter((path) => holds.test(withoutComments(read(path))));
+  assert.deepEqual(holders, Object.keys(owners).sort(), "every view holding a SwipeOverlay is checked for dismissal");
+  for (const [path, { abandon, escape, press }] of Object.entries(owners)) {
+    const swipes = path.replace(/(?:\/mod)?\.rs$/, "/swipes.rs");
+    const text = withoutComments(read(path)) + withoutComments(read(swipes));
+    assert.match(text, new RegExp(`fn ${abandon}\\(&mut self, cx: &mut Context<Self>\\) -> bool \\{[^}]*?\\.abandon\\(`), `${path} abandons through SwipeOverlay::abandon`);
+    assert.match(text, escape, `${path} dismisses the swipe on Escape`);
+    assert.match(text, press, `${path} dismisses the swipe on a page press`);
+    const activation = block(text, /observe_window_activation\(window, \|this, window, cx\| \{([\s\S]*?)\n            \}\),/, `${path} activation observer`);
+    assert.match(activation, new RegExp(`if !window\\.is_window_active\\(\\) \\{\\s*this\\.${abandon}\\(cx\\);`), `${path} dismisses the swipe when the window resigns key`);
+    assert.match(text, new RegExp(`let swipe_outlived = self\\s*\\.(?:history_)?swipe\\s*\\.outlived_by\\(&self\\.state, &next, &self\\.window_id\\);\\s*self\\.state = next;\\s*if swipe_outlived \\{\\s*self\\.${abandon}\\(cx\\);`), `${path} dismisses the swipe when the tab or profile changes`);
+  }
+  const tracker = withoutComments(read("crates/ardia-ui/src/window/swipe_tracker.rs"));
+  assert.match(tracker, /pub fn scroll\([^)]*\) -> Handled \{\s*if self\.state == State::Tracking && Self::outlives_gesture\(input\) \{\s*self\.dropped = self\.emit\(SwipePhase::Cancelled/, "a dropped Ended or Cancelled is replaced by a Cancelled on the next input");
+  const pageSwipe = withoutComments(read("crates/ardia-app/src/page_swipe/mod.rs"));
+  assert.match(pageSwipe, /let dropped = dropped\.map\([^\n]*\n\s*let emitted = emitted\.map/, "the stale Cancelled is queued ahead of the new gesture");
+});

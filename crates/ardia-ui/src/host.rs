@@ -957,7 +957,7 @@ pub trait UiHost: Send + Sync + 'static {
         Vec::new()
     }
 
-    fn note_swipe_list(&self, _window_id: &WindowId, _open: bool) {}
+    fn note_swipe_list(&self, _: &WindowId, _: crate::window::swipe_overlay::SwipeList) {}
 
     fn take_user_zooms(&self, _window_id: &WindowId) -> Vec<TabId> {
         Vec::new()

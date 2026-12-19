@@ -1802,8 +1802,12 @@ impl UiHost for AppCoordinator {
         self.take_page_swipes_of(window_id)
     }
 
-    fn note_swipe_list(&self, window_id: &WindowId, open: bool) {
-        self.note_swipe_list_of(window_id, open);
+    fn note_swipe_list(
+        &self,
+        window_id: &WindowId,
+        list: ardia_ui::window::swipe_overlay::SwipeList,
+    ) {
+        self.note_swipe_list_of(window_id, list);
     }
 
     fn take_user_zooms(&self, window_id: &WindowId) -> Vec<TabId> {

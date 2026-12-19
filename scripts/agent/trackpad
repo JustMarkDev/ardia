@@ -9,6 +9,7 @@ responsive scrolling tracks these like a finger, so a list really scrolls, coast
 devSimulate hands events straight to NSApp instead: a scroll view only shows the elastic part of those.
 
   scripts/agent/trackpad <pid> <window-number> <x> <y> <dy-per-step> <steps> [end|hold|continue|momentum]
+  ARDIA_TRACKPAD_AXIS=x scripts/agent/trackpad …   posts the same deltas sideways, as a two-finger history swipe does
   scripts/agent/trackpad <pid> <window-number> <x> <y> <dy-per-step> <steps> retouch <x2> <y2> <dy2> <steps2> [gap-ms]
 
 Deltas are at most 10000 points a step and steps at most 10000; anything else, or a value that isn't a number, is a
@@ -23,6 +24,7 @@ which it posted the lift and the second touch's MayBegin and Began.
 """
 
 let args = CommandLine.arguments
+let sideways = ProcessInfo.processInfo.environment["ARDIA_TRACKPAD_AXIS"] == "x"
 if args.count < 7 || args.contains("-h") || args.contains("--help") {
   print(usage)
   exit(args.count < 7 && !args.contains("-h") && !args.contains("--help") ? 2 : 0)
@@ -78,13 +80,14 @@ let setWindowLocation = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventS
 
 @discardableResult
 func post(_ dy: Double, phase: CGScrollPhase?, momentum: CGMomentumScrollPhase?) -> UInt64 {
-  guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0) else {
+  let whole = Int32(dy.rounded())
+  guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: sideways ? 0 : whole, wheel2: sideways ? whole : 0, wheel3: 0) else {
     FileHandle.standardError.write("trackpad: could not create a scroll event\n".data(using: .utf8)!)
     exit(1)
   }
   event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-  event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: dy)
-  event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(dy.rounded()))
+  event.setDoubleValueField(sideways ? .scrollWheelEventFixedPtDeltaAxis2 : .scrollWheelEventFixedPtDeltaAxis1, value: dy)
+  event.setIntegerValueField(sideways ? .scrollWheelEventPointDeltaAxis2 : .scrollWheelEventPointDeltaAxis1, value: Int64(dy.rounded()))
   if let phase { event.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue)) }
   if let momentum { event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue)) }
   event.location = CGPoint(x: originX + localPoint.x, y: originY + localPoint.y)

@@ -38,6 +38,7 @@ pub mod keep_on_top;
 mod page_focus;
 mod panel;
 pub mod small_chrome;
+mod swipes;
 
 pub use extensions::field_anchor;
 use extensions::{bar_profile, field_trailing};
@@ -121,7 +122,7 @@ pub struct LittleArdiaWindowView {
     pinch: crate::primitives::pinch::PinchTracker,
     zoom: gestures::LittleZoom,
     swipe: gestures::LittleSwipe,
-    history_swipe: crate::window::swipe_overlay::SwipeOverlay,
+    pub(crate) history_swipe: crate::window::swipe_overlay::SwipeOverlay,
     history_menu: PaneOverlays,
     swipe_closing: bool,
     leaving: bool,
@@ -176,6 +177,9 @@ impl LittleArdiaWindowView {
                 crate::scale::sync(&this.state, cx);
             }),
             cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.abandon_history_swipe(cx);
+                }
                 this.sync(Topics::ALL, window, cx)
             }),
             cx.on_release(|this, cx| this.release(cx)),
@@ -190,6 +194,7 @@ impl LittleArdiaWindowView {
         let host_link = crate::host_data::HostLink::new(
             host.host_signal(),
             crate::host_data::HostTopics::PAGE
+                | crate::host_data::HostTopics::PAGE_PRESSED
                 | crate::host_data::HostTopics::SITE
                 | crate::host_data::HostTopics::MENU_CLOSED
                 | crate::host_data::HostTopics::EXTENSIONS,
@@ -285,7 +290,14 @@ impl LittleArdiaWindowView {
         if self.removed {
             return;
         }
-        self.state = self.host.store().snapshot();
+        let next = self.host.store().snapshot();
+        let swipe_outlived = self
+            .history_swipe
+            .outlived_by(&self.state, &next, &self.window_id);
+        self.state = next;
+        if swipe_outlived {
+            self.abandon_history_swipe(cx);
+        }
         crate::scale::sync(&self.state, cx);
         crate::window::client_frame::follow_decorations(
             self.state.settings.window_buttons,
@@ -699,7 +711,7 @@ impl LittleArdiaWindowView {
         self.run_panel_outcome(outcome, window, cx);
     }
 
-    fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
         let Some(msg) = msg.deliver(&*self.host, Some(&self.window_id), cx) else {
             self.menu = None;
             self.sync(Topics::ALL, window, cx);
@@ -722,7 +734,8 @@ impl LittleArdiaWindowView {
                 | PaneOverlayMsg::ShowFullHistory),
             ) => self.history(msg, cx),
             Msg::CloseOverlays => {
-                if self.history_menu.close_history()
+                if self.abandon_history_swipe(cx)
+                    || self.history_menu.close_history()
                     || self.menu.take().is_some()
                     || self.close_extension_popup()
                 {
@@ -1098,6 +1111,11 @@ impl LittleArdiaWindowView {
         if topics.contains(crate::host_data::HostTopics::MENU_CLOSED) && self.page_focus_parked {
             cx.notify();
         }
+        if topics.contains(crate::host_data::HostTopics::PAGE_PRESSED)
+            && self.host.take_page_press(&self.window_id)
+        {
+            self.abandon_history_swipe(cx);
+        }
         if topics.contains(crate::host_data::HostTopics::PAGE) {
             self.on_page_swipes(window, cx);
             self.redraw_for_replace_note(cx);
@@ -1107,49 +1125,6 @@ impl LittleArdiaWindowView {
         ) {
             cx.notify();
         }
-    }
-
-    fn on_page_swipes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for swipe in self.host.take_page_swipes(&self.window_id) {
-            let can_go_back = self
-                .state
-                .tab(swipe.tab.as_str())
-                .is_some_and(|tab| tab.live.can_go_back);
-            if matches!(
-                swipe.phase,
-                crate::window::swipe_overlay::SwipePhase::Began
-                    | crate::window::swipe_overlay::SwipePhase::Swipe
-            ) {
-                self.swipe_closing =
-                    gestures::swipe_closes(swipe.direction, can_go_back, window.is_fullscreen());
-            }
-            if self.swipe_closing {
-                self.take_swipe(&swipe, can_go_back, window, cx);
-            } else {
-                self.history_swipe(&swipe, window, cx);
-            }
-        }
-    }
-
-    fn history_swipe(
-        &mut self,
-        swipe: &crate::window::swipe_overlay::PageSwipe,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let host = Arc::clone(&self.host);
-        let items = crate::window::swipe_overlay::items_for(host.as_ref(), &swipe.tab);
-        let height = self.history_swipe.pane_height();
-        let out = self
-            .history_swipe
-            .on_swipe(swipe, height, items, motion_clock::now());
-        let state = Arc::clone(&self.state);
-        for msg in
-            crate::window::swipe_overlay::effects_msgs(&state, host.as_ref(), &self.window_id, out)
-        {
-            self.handle(msg, window, cx);
-        }
-        cx.notify();
     }
 
     fn take_swipe(
