@@ -228,7 +228,8 @@ class CoverageTest(unittest.TestCase):
     def test_macos_serial_groups_and_process_global_tests_run_alone(self):
         serial = ["bundle_script::one", "tests::bundle_script::two", "tests::secret_service_read"]
         isolated = ["dev_hot_tokens::reload", "profile_move_decline::dialog", "pip_auto_reopen::one", "pip_document_window::two"]
-        ordinary = [f"ordinary_{i}" for i in range(9)]
+        isolated += ["race_lab::one", "race_lab::two"]
+        ordinary = [f"ordinary_{i}" for i in range(48)]
         names = serial + isolated + ordinary
         standard = [("ardia-app", "integration", ("test",), Path("app"), self.reports)]
         with patch.object(gpui, "list_libtests", side_effect=lambda *a, ignored=False: [] if ignored else names):
@@ -237,8 +238,10 @@ class CoverageTest(unittest.TestCase):
         self.assertCountEqual([name for job in jobs for name in job.names], names)
         for name in isolated:
             self.assertIn([name], [job.names for job in jobs if not job.race])
-        self.assertTrue(any(len(job.names) > 1 for job in jobs))
-        self.assertTrue(all(len(job.names) <= gpui.LIBTEST_CHUNK_TESTS for job in jobs))
+        self.assertEqual([len(job.names) for job in jobs if len(job.names) > 1], [24, 24])
+        with patch.object(gpui, "list_libtests", side_effect=[[], ordinary]):
+            linux, _, _ = gpui.linux_libtest_jobs(standard, ["ardia-app"])
+        self.assertEqual([len(job.names) for job in linux], [4] * 12)
         self.assertEqual(expected, {f"ardia-app/integration/{name}" for name in names})
         self.assertFalse(ignored)
 
@@ -1871,9 +1874,13 @@ class RunnerTest(unittest.TestCase):
             raise ValueError("harness one failed")
 
         finished = []
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()) as log:
             with self.assertRaisesRegex(ValueError, "harness one failed"):
-                gpui.run_lanes([[broken], [lambda: finished.append("two") or ""]], beside=lambda: finished.append("doc"))
+                gpui.run_lanes(
+                    [[lambda: "earlier harness passed\n", broken], [lambda: finished.append("two") or ""]],
+                    beside=lambda: finished.append("doc"),
+                )
+        self.assertIn("earlier harness passed", log.getvalue())
         self.assertEqual(sorted(finished), ["doc", "two"])
 
     def test_macos_harnesses_have_distinct_objc_classes_and_relaunch_with_a_selector(self):
@@ -1916,7 +1923,7 @@ class RunnerTest(unittest.TestCase):
         for key in ("expected", "passed"):
             self.assertCountEqual(result[key], [f"ardia-app/{name}/@harness" for name in names])
 
-    def test_macos_runs_each_webkit_harness_in_its_own_lane_beside_libtest(self):
+    def test_macos_joins_attached_then_overlaps_serial_webkit_headless_and_libtest(self):
         targets = gpui.expected_macos_harnesses(
             ["ardia-app", "ardia-engine", "ardia-ui"], run_visual=True, run_attached=True,
         )
@@ -1930,57 +1937,64 @@ class RunnerTest(unittest.TestCase):
         self.assertIn(("ardia-app", "hosted_input"), serial)
         self.assertIn(("ardia-app", "native_windows"), serial)
 
-        concurrent = threading.Barrier(len(own_lane) + 1, timeout=5)
-        clippy_started = threading.Event()
-        attached_started = threading.Event()
+        concurrent = threading.Barrier(len(own_lane) + 2, timeout=5)
+        foreground = [name for _, name in serial]
         headless_started = threading.Barrier(len(headless) + 1, timeout=5)
         scale_session = gpui.os.environ.get("ARDIA_SCALE_SESSION_DIR")
         standard = [("ardia-app", "ardia_app", ("lib",), Path("app"), self.scratch)]
 
         def libtest(*args, **kwargs):
+            self.assertEqual(kwargs, {"workers": 3, "race_limit": 1})
             headless_started.wait()
             concurrent.wait()
             self.note(("libtest",))
             return {"ardia-app/ardia_app/a"}
 
         def harness(exe, manifest_dir, selector=None, **options):
-            if selector in ("webkit_native", "webkit_tab_stores"):
+            name = selector or exe.name
+            if name in ("webkit_native", "webkit_tab_stores", foreground[0]):
                 concurrent.wait()
-                self.assertTrue(clippy_started.wait(5), "Clippy waited for WebKit")
             if exe.name in ("scale", "shots"):
                 part = options.get("env_extra", {}).get("ARDIA_SCALE_PART")
                 if exe.name == "scale":
                     self.note(("scale part", part))
                 if part in (None, "owner"):
                     headless_started.wait()
-                self.assertTrue(attached_started.wait(5), "headless blocked the attached harness")
-            self.note(("harness", selector or exe.name))
-            if exe.name == "attached_macos":
-                attached_started.set()
+            self.note(("harness", name))
             return ""
 
         def start_clippy(crates):
             self.note(("clippy",))
-            clippy_started.set()
             return "lint"
 
+        run_lanes = gpui.run_lanes
+
+        def check_lanes(lanes, *, beside):
+            self.assertEqual(self.events, [("clippy",), ("ffmpeg",), ("harness", "attached_macos")])
+            self.assertEqual([len(lane) for lane in lanes if len(lane) > 1], [len(serial)])
+            return run_lanes(lanes, beside=beside)
+
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            stack.enter_context(patch.object(gpui.os, "cpu_count", return_value=6))
+            stack.enter_context(patch.object(gpui, "run_lanes", side_effect=check_lanes))
             stack.enter_context(patch.object(gpui, "build_all_tests", return_value=(executables, standard)))
             stack.enter_context(patch.object(gpui, "list_libtests", side_effect=[[], ["a"]]))
             stack.enter_context(patch.object(gpui, "run_libtest_jobs", side_effect=libtest))
             stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=harness))
             stack.enter_context(patch.object(gpui, "start_clippy", side_effect=start_clippy))
-            stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=lambda lint: self.note(("finished",))))
+            stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=lambda lint, cancel=False: self.note(("finished",))))
             stack.enter_context(patch.object(gpui, "wait_for_ffmpeg", side_effect=lambda: self.note(("ffmpeg",))))
             gpui.run_macos(
                 ["ardia-app", "ardia-engine", "ardia-ui"], self.scratch / "macos.json",
                 all_tests=True, run_visual=True, run_attached=True, macos_clippy=True,
             )
         order = [e[1] if e[0] == "harness" else e[0] for e in self.events if e[0] != "scale part"]
-        self.assertEqual(order[0], "clippy")
-        self.assertCountEqual(order[1:4], ["libtest", "webkit_native", "webkit_tab_stores"])
-        foreground = [*(name for _, name in serial), "ffmpeg", "attached_macos"]
-        self.assertEqual(order[4:4 + len(foreground)], foreground)
+        self.assertEqual(order[:3], ["clippy", "ffmpeg", "attached_macos"])
+        self.assertEqual([name for name in order if name in foreground], foreground)
+        self.assertCountEqual(order[3:-1], [
+            "libtest", "webkit_native", "webkit_tab_stores", *foreground, "shots",
+            *(["scale"] * (1 if scale_session is not None else len(gpui.MACOS_SCALE_PARTS))),
+        ])
         self.assertEqual(order[-1], "finished")
         parts = sorted(e[1] for e in self.events if e[0] == "scale part")
         self.assertEqual(parts, [None] if scale_session is not None else sorted(gpui.MACOS_SCALE_PARTS))
@@ -2036,7 +2050,7 @@ class RunnerTest(unittest.TestCase):
                             ("interrupt", KeyboardInterrupt), ("attached", ValueError)):
             with self.subTest(case=case), contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
                 together = threading.Barrier(2, timeout=5)
-                overlap = threading.Barrier(len(parallel) + 1, timeout=5)
+                overlap = threading.Barrier(len(parallel) + 2, timeout=5)
                 finished = threading.Event()
                 self.events.clear()
 
@@ -2059,16 +2073,19 @@ class RunnerTest(unittest.TestCase):
                         if case == "attached":
                             raise ValueError("attached failed")
                         finished.set()
-                    elif exe.name in ("rebuilt", serial[1]):
+                    elif exe.name == "rebuilt":
                         self.assertTrue(finished.is_set())
                         self.note(exe.name)
                     else:
                         self.assertTrue(finished.is_set(), exe.name)
+                        if exe.name == serial[1]:
+                            self.note(exe.name)
                         overlap.wait()
                     return ""
 
                 def libtest(args, *rest, **options):
                     self.assertTrue(finished.is_set(), "libtest")
+                    self.assertEqual(options["workers"], 1)
                     self.assertEqual([job.exe for job in args], [Path("app")])
                     self.note("libtest")
                     overlap.wait()
@@ -2077,6 +2094,7 @@ class RunnerTest(unittest.TestCase):
                     return selected.copy()
 
                 stack.enter_context(patch.dict(os.environ, GPUI_MACOS_WARM="true"))
+                stack.enter_context(patch.object(gpui.os, "cpu_count", return_value=2))
                 stack.enter_context(patch.object(gpui, "expected_macos_harnesses", return_value=pairs))
                 stack.enter_context(patch.object(gpui, "workspace_packages", return_value={}))
                 stack.enter_context(patch.object(gpui, "focused_selectors", return_value={"ardia-app": None}))
@@ -2106,10 +2124,8 @@ class RunnerTest(unittest.TestCase):
                 capture.assert_not_called()
                 if case == "changed":
                     expected.append("rebuilt")
-                expected.extend(["clippy", "libtest"])
-                if not error:
-                    expected.append(serial[1])
-                self.assertEqual(self.events, expected)
+                self.assertEqual(self.events[:-2], [*expected, "clippy"])
+                self.assertCountEqual(self.events[-2:], ["libtest", serial[1]])
                 if error:
                     finish.assert_called_once_with("lint", cancel=True)
                     self.assertFalse(output.exists())
@@ -2178,6 +2194,8 @@ class RunnerTest(unittest.TestCase):
 
             def lanes(lanes, beside):
                 result = beside()
+                self.assertEqual(len(lanes), 1)
+                gpui.run_lane(lanes[0])
                 events.append("lanes finished")
                 if fails:
                     raise ValueError("lane failed")
@@ -2188,13 +2206,13 @@ class RunnerTest(unittest.TestCase):
                 stack.enter_context(patch.object(gpui, "build_all_tests", return_value=({serial: ("exe", "manifest")}, [])))
                 stack.enter_context(patch.object(gpui, "discover_selectors", return_value={}))
                 stack.enter_context(patch.object(gpui, "run_lanes", side_effect=lanes))
-                stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=lambda *a: events.append("serial")))
+                stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=lambda *a, **k: events.append("serial") or ""))
                 if fails:
                     with self.assertRaisesRegex(ValueError, "lane failed"):
                         gpui.run_macos(["ardia-app"], self.scratch / "failed.json")
                 else:
                     gpui.run_macos(["ardia-app"], self.scratch / "success.json")
-            self.assertEqual(events, ["lanes finished"] if fails else ["lanes finished", "serial"])
+            self.assertEqual(events, ["serial", "lanes finished"])
 
     def test_macos_runs_every_test_of_a_crate_only_macos_builds(self):
         name = "ardia-hotpatch/ardia-hotpatch/ast_guard::tests::body_only_edits_are_patchable"
@@ -2273,7 +2291,7 @@ class RunnerTest(unittest.TestCase):
             ))
             stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=lambda lint, cancel=False: self.note(("clippy end", cancel))))
             stack.enter_context(patch.object(gpui, "wait_for_ffmpeg", side_effect=lambda: self.note(("ffmpeg",))))
-            stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=lambda exe, *a, **k: self.note(("harness", exe.name))))
+            stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=lambda exe, *a, **k: self.note(("harness", exe.name)) or ""))
             gpui.run_macos(["ardia-ui", "ardia-app", "ardia-engine", "gpui_macos"], self.scratch / "macos.json", macos_clippy=True)
         self.assertEqual(
             self.events,
@@ -2281,9 +2299,9 @@ class RunnerTest(unittest.TestCase):
                 ("build",),
                 ("list",),
                 ("clippy start",),
-                ("harness", "native_windows"),
                 ("ffmpeg",),
                 ("harness", "attached_macos"),
+                ("harness", "native_windows"),
                 ("clippy end", False),
             ],
         )

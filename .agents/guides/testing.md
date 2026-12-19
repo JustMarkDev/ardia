@@ -280,8 +280,9 @@ Release preflight requires a passing full run for the commit being built, or, wh
 because it touches none of those paths, for the newest main commit before it with the same GPUI sources.
 
 macOS lists the compiled test binaries directly. Linux and Windows shards list the archived binaries.
-All three run small exact-name libtest chunks on one worker per core. On macOS, keep tests that change
-process-wide state in `MACOS_ISOLATED_TESTS`. The `secret_service` and `bundle_script::` tests share
+All three run exact-name libtest chunks. macOS groups up to 24 tests per process, Linux and Windows up to four.
+On macOS, keep tests that change process-wide state in `MACOS_ISOLATED_TESTS`. These and
+`race_lab::` tests each get a fresh process. The `secret_service` and `bundle_script::` tests share
 one serial lane across build batches. Focused macOS reports keep every test in each selected target
 in the inventory so the coverage job catches any portable test missing from Linux.
 The shard scheduler assigns heavier chunks first to the least loaded shard, accounting for serial tests
@@ -319,9 +320,12 @@ elapsed time for the whole chunk. Split suspected outliers before attributing th
 The ten macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p ardia-app --test macos_harnesses -- <name>`. Each invocation starts a separate
 process on its own AppKit main thread. A harness that relaunches itself must pass its name to the child.
-macOS runs `webkit_native`, `webkit_tab_stores` and each `scale` part (`ARDIA_SCALE_PART`: owner with
-4x, auto-hiding sidebar, tabs on top) in a lane of its own beside the libtest chunks, runs the
-other standalone harnesses after it one at a time, and runs Clippy beside the test build (after it on a runner
+Finish `attached_macos` before starting any test lanes. Run `webkit_native`, `webkit_tab_stores` and
+each `scale` part (`ARDIA_SCALE_PART` selects owner with 4x, auto-hiding sidebar or tabs on top)
+in separate lanes alongside libtest and one sequential lane for the remaining foreground harnesses.
+Reserve one core per foreground lane including WebKit, with at least one libtest worker.
+Harness logs are buffered by lane, so their print order does not show when processes started.
+macOS runs Clippy beside the test build (after it on a runner
 with fewer than 6 cores, and stopped at once when the build fails) into
 `$RUNNER_TEMP/clippy-target`, cached under its own `gpui-macos-clippy-` key so the shared `target` cache stays
 lean. Add a harness to a parallel lane only when it uses its own scratch dir and port and never

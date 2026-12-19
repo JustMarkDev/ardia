@@ -96,6 +96,7 @@ MACOS_ISOLATED_TESTS = (
     "gpui_macos/gpui_macos/window::layout_writes::",
 )
 LIBTEST_CHUNK_TESTS = 4
+LIBTEST_MACOS_CHUNK_TESTS = 24
 LIBTEST_RACE_CHUNK_TESTS = 1
 CONTROL_WRITE_ORDERINGS = "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"
 WINDOWS_RACE_WEIGHTS = {CONTROL_WRITE_ORDERINGS: 5400}
@@ -1514,7 +1515,14 @@ def run_doctests(pkg_flags, packages, *, root=REPO):
 
 
 def run_lane(jobs):
-    return "".join(job() for job in jobs)
+    output = []
+    try:
+        for job in jobs:
+            output.append(job())
+    except (OSError, ValueError, subprocess.SubprocessError, KeyboardInterrupt):
+        print("".join(output), end="", flush=True)
+        raise
+    return "".join(output)
 
 
 def run_lanes(lanes, *, beside=None):
@@ -1696,6 +1704,7 @@ def macos_libtest_jobs(standard, packages, *, focused=False, selectors=None):
 
 def unix_libtest_jobs(standard, packages, *, macos, selectors=None):
     serial_patterns = nextest_serial_groups(serial_bundle_script=macos).values()
+    chunk_size = LIBTEST_MACOS_CHUNK_TESTS if macos else LIBTEST_CHUNK_TESTS
     allowed = set(packages)
     custom = {(pkg, target) for pkg in packages for target in manifest_custom_harnesses(pkg)}
     jobs, expected, ignored = [], set(), set()
@@ -1728,7 +1737,7 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None):
             for chunk in libtest_chunks(serial, LIBTEST_RACE_CHUNK_TESTS)
         ]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, [name]) for name in singletons]
-        jobs += [LibtestJob(pkg, target, exe, manifest_dir, chunk) for chunk in libtest_chunks(rest, LIBTEST_CHUNK_TESTS)]
+        jobs += [LibtestJob(pkg, target, exe, manifest_dir, chunk) for chunk in libtest_chunks(rest, chunk_size)]
     if not expected and not macos:
         raise ValueError(
             f"linux: zero tests listed across {runnable} test binaries of {', '.join(sorted(allowed))}"
@@ -2759,29 +2768,26 @@ def run_macos_tests(
 
     clippy_crates = planner_cfg_helpers().macos_clippy_crates(packages) if macos_clippy and clippy_target_dir is None else []
     macos_linting = None
+    foreground_lanes = [[harness_job(harnesses, pair)] for pair in own_lane]
+    if serial:
+        foreground_lanes.append([harness_job(harnesses, pair) for pair in serial])
 
     def run_selected():
-        actual = run_libtest_jobs(jobs, workers=os.cpu_count() or 4, race_limit=1) if jobs else set()
+        workers = max(1, (os.cpu_count() or 4) - len(foreground_lanes))
+        actual = run_libtest_jobs(jobs, workers=workers, race_limit=1) if jobs else set()
         if actual != selected:
             raise ValueError(f"macos: missing {sorted(selected - actual)}, unexpected {sorted(actual - selected)}")
         return actual
 
-    def run_foreground():
-        webkit = [[harness_job(harnesses, pair)] for pair in own_lane]
-        passed = run_lanes(webkit, beside=run_selected)
-        for pair in serial:
-            run_harness_binary(*harnesses[pair])
+    try:
+        if clippy_crates:
+            macos_linting = start_clippy(clippy_crates)
         if attached and not pending:
             wait_for_ffmpeg()
             for pair in attached:
                 run_harness_binary(*harnesses[pair])
-        return passed
-
-    try:
-        if clippy_crates:
-            macos_linting = start_clippy(clippy_crates)
-        lanes = headless_lanes(harnesses, headless)
-        passed = run_lanes(lanes, beside=run_foreground) if lanes else run_foreground()
+        lanes = foreground_lanes + headless_lanes(harnesses, headless)
+        passed = run_lanes(lanes, beside=run_selected)
     finally:
         if macos_linting is not None:
             failure = sys.exc_info()[0]
