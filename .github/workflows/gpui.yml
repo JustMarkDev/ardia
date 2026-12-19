@@ -1421,7 +1421,7 @@ jobs:
           python -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
       - name: Build the tests once, pack them and run the doctests
         env:
-          UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.windows_unify_crates_csv || '' }}
+          UNIFY_CRATES: ${{ needs.plan.outputs.full != 'true' && (steps.env.outputs.main_lock_hit == 'true' || (github.event_name == 'push' && needs.plan.outputs.windows_tests == 'focused')) && needs.plan.outputs.windows_unify_crates_csv || '' }}
           FULL_WINDOWS: ${{ needs.plan.outputs.full }}
           PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}
         run: |

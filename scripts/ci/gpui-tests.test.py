@@ -4304,6 +4304,32 @@ class WindowsArchiveTest(unittest.TestCase):
             self.assertEqual(artifacts["shared"]["features"], ["warm"])
             self.assertEqual([name for name, row in artifacts.items() if row["profile"]["test"]], ["app"])
 
+    def test_windows_focused_cache_seed_preserves_full_build_features_and_fresh_tests(self):
+        self.put("Cargo.toml", b'[workspace]\nresolver="2"\nmembers=["crates/*"]\n')
+        self.feature_unifier('shared = { path = "../shared", features = ["warm"] }')
+        for name, deps in {
+            "shared": '[features]\nwarm=[]',
+            "gpui_windows": '[dependencies]\nshared={path="../shared"}',
+            "other": '[dev-dependencies]\nshared={path="../shared", features=["warm"]}',
+        }.items():
+            self.put(f"crates/{name}/Cargo.toml", (
+                f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n{deps}\n'
+            ).encode())
+            self.put(f"crates/{name}/src/lib.rs", b"#[test] fn runs() {}")
+        cargo = self.scratch_cargo([])
+        command = ["cargo", "test", "--locked", "--no-run", "--message-format=json", "--lib",
+                   "-p", "gpui_windows", "-p", "other"]
+        with patch.dict(os.environ, CARGO_INCREMENTAL="0", CARGO_PROFILE_TEST_DEBUG="0"), \
+                patch.object(gpui, "capture", side_effect=cargo), patch.object(gpui, "pack_windows_tests", return_value=""), \
+                patch.object(gpui, "windows_harnesses", return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+            cargo(command)
+            for prune in (False, True):
+                gpui.build_windows_tests(["gpui_windows"], self.root / "artifact", root=self.root,
+                                         run_harnesses="focused", unify_packages=["other"], prune_stale=prune)
+                artifacts = [row for row in map(json.loads, cargo(command).splitlines()) if row["reason"] == "compiler-artifact"]
+                self.assertEqual({row["target"]["name"] for row in artifacts}, {"gpui_windows", "other", "shared"})
+                self.assertEqual([row["target"]["name"] for row in artifacts if not row["fresh"]], [])
+
     def test_doctest_candidates_include_nested_docs_and_ambiguous_rust_sources(self):
         manifest = self.put("crates/demo/Cargo.toml", b'[package]\nname = "demo"\n')
         self.put("crates/demo/src/lib.rs", b"mod nested;")
@@ -4527,7 +4553,7 @@ class WindowsArchiveTest(unittest.TestCase):
         packed = {entry[3] for entry in standard} | {exe for exe, _ in executables.values()}
         self.assertEqual(set(pack.call_args.args[0]), packed)
         prune.assert_called_once()
-        self.assertEqual(prune.call_args.kwargs["focused_packages"], set(packages + extra + ["gpui_platform"]))
+        self.assertEqual(prune.call_args.kwargs["focused_packages"], set(packages + ["gpui_platform"]))
         self.assertTrue(any(path.suffix == ".rlib" for path in prune.call_args.args[0]))
         self.assertTrue(packed <= prune.call_args.args[0])
 
@@ -5702,8 +5728,10 @@ class WindowsArchiveTest(unittest.TestCase):
         originals = f"build/ardia-app/*/out/{app.name}"
 
         def artifacts(*args):
-            records = [json.loads(line) for line in cargo(["cargo", *args, "--message-format=json"]).splitlines()
-                       if line.startswith("{")]
+            env = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("CARGO_PROFILE_DEV_", "CARGO_PROFILE_TEST_"))}
+            output = cargo(["cargo", *args, "--message-format=json"], env=env)
+            records = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
             return [record for record in records if record["reason"] == "compiler-artifact"]
 
         profiles = {f"CARGO_PROFILE_{name}_{key}": value for name in ("DEV", "TEST")

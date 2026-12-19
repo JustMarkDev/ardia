@@ -1686,12 +1686,6 @@ jobs:
           set -euo pipefail
           repo="$RUNNER_TEMP/linux-flatpak-repo"
           export ARDIA_FLATPAK_STATE_DIR="$HOME/.cache/ardia-flatpak-state"
-          if [ "$CPU" = x64 ]; then
-            timeout -k 10s 3m docker pull -q ubuntu:24.04 &
-            ubuntu_pid=$!
-            timeout -k 10s 3m docker pull -q fedora:43 &
-            fedora_pid=$!
-          fi
           if ! timeout -k 1m 20m scripts/linux/release.sh "$VERSION" --cpu "$CPU" --engine "$ENGINE_DIR" \
             --app-lib "$RUNNER_TEMP/linux-bins/libardia_app_host.so" --update-verify "$RUNNER_TEMP/linux-bins/ardia-update-verify" \
             --ubo-dir "${{ steps.ubo.outputs.ext_dir }}" --out "$RUNNER_TEMP/flatpak-stage" --flatpak-only "$repo" \
@@ -1707,40 +1701,17 @@ jobs:
           print(f"chromium={data.get('chromium_version') or 'unknown'}")
           PY
           cat "$RUNNER_TEMP/flatpak-build.log"
-          if [ "$CPU" = x64 ]; then
-            prefetched=()
-            if wait "$ubuntu_pid"; then prefetched+=(ubuntu:24.04); fi
-            if wait "$fedora_pid"; then prefetched+=(fedora:43); fi
-            echo "ARDIA_PREFETCHED_IMAGES=${prefetched[*]}" >> "$GITHUB_ENV"
-          fi
-          if [ "$CPU" = arm64 ] && [ -d "$repo" ]; then
+          if [ -d "$repo" ]; then
             tar -cf "$RUNNER_TEMP/flatpak-repo.tar" -C "$repo" .
           fi
-      - if: env.CPU == 'arm64'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: linux-flatpak-export-arm64
+          name: linux-flatpak-export-${{ env.CPU }}
           overwrite: true
           path: |
             ${{ runner.temp }}/flatpak-build.log
             ${{ runner.temp }}/flatpak-engine.txt
             ${{ runner.temp }}/flatpak-repo.tar
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-      - name: Bundle and install-test x64 Flatpak
-        if: env.CPU == 'x64'
-        run: &bundle_flatpak |
-          scripts/linux/bundle-release.sh "$RUNNER_TEMP/linux-flatpak-repo" "$RUNNER_TEMP/flatpak"
-          if [ -f "$RUNNER_TEMP/flatpak-engine.txt" ]; then
-            cp "$RUNNER_TEMP/flatpak-engine.txt" "$RUNNER_TEMP/flatpak/flatpak-engine.txt"
-          fi
-      - if: env.CPU == 'x64'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: &flatpak_result
-          name: linux-flatpak-result-${{ env.CPU }}
-          overwrite: true
-          path: ${{ runner.temp }}/flatpak
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -1767,15 +1738,16 @@ jobs:
     env: *release_arm64
     steps: *release_flatpak_steps
 
-  release-bundle-arm64:
-    name: Linux GPUI release bundle (arm64)
-    needs: [identity, release-flatpak-arm64]
-    if: ${{ !cancelled() && inputs.version != '' && !inputs.defer_flatpak && needs.release-flatpak-arm64.result == 'success' }}
+  release-bundle-x64:
+    name: Linux GPUI release bundle (x64)
+    needs: [identity, release-flatpak-x64]
+    if: ${{ !cancelled() && inputs.version != '' && needs.release-flatpak-x64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    env: *release_arm64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+    env: *release_x64
+    steps: &release_bundle_steps
+      - &flatpak_checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
         with:
           persist-credentials: false
@@ -1783,25 +1755,113 @@ jobs:
           sparse-checkout: |
             scripts/lib
             scripts/linux
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - &flatpak_consumer_tools
+        name: Install Flatpak tools during the repository download
+        run: |
+          nohup bash -s >"$RUNNER_TEMP/apt-release.log" 2>&1 <<'EOF' &
+          tool=flatpak
+          if [ -n "${IMAGE:-}" ]; then tool=ostree; fi
+          rc=0
+          scripts/linux/apt-install.sh "$tool" || rc=optional
+          echo "$rc" >"$RUNNER_TEMP/apt-release.status.part"
+          mv "$RUNNER_TEMP/apt-release.status.part" "$RUNNER_TEMP/apt-release.status"
+          EOF
+      - &flatpak_download
+        id: repository
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         continue-on-error: true
         with:
-          name: linux-flatpak-export-arm64
+          name: linux-flatpak-export-${{ env.CPU }}
           path: ${{ runner.temp }}/export
-      - name: Restore the arm64 repository on x64
+      - &flatpak_consumer_wait
+        name: Wait for Flatpak tools
+        id: tools
+        if: steps.repository.outcome == 'success'
+        env:
+          FLATPAK_ONLY: "true"
+        run: *release_apt_wait
+      - name: Restore the repository on x64
+        if: steps.tools.outputs.installed == 'true'
         run: |
-          if [ -f "$RUNNER_TEMP/export/flatpak-repo.tar" ] && scripts/linux/apt-install.sh flatpak; then
+          if [ -f "$RUNNER_TEMP/export/flatpak-repo.tar" ]; then
             mkdir -p "$RUNNER_TEMP/linux-flatpak-repo"
             if ! tar -xf "$RUNNER_TEMP/export/flatpak-repo.tar" -C "$RUNNER_TEMP/linux-flatpak-repo"; then
               rm -rf "$RUNNER_TEMP/linux-flatpak-repo"
             fi
           fi
+      - name: Bundle the exported Flatpak
+        run: |
+          scripts/linux/bundle-release.sh "$RUNNER_TEMP/linux-flatpak-repo" "$RUNNER_TEMP/flatpak"
           if [ -f "$RUNNER_TEMP/export/flatpak-engine.txt" ]; then
-            cp "$RUNNER_TEMP/export/flatpak-engine.txt" "$RUNNER_TEMP/flatpak-engine.txt"
+            cp "$RUNNER_TEMP/export/flatpak-engine.txt" "$RUNNER_TEMP/flatpak/flatpak-engine.txt"
           fi
-      - run: *bundle_flatpak
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: *flatpak_result
+        with:
+          name: linux-flatpak-result-${{ env.CPU }}
+          overwrite: true
+          path: ${{ runner.temp }}/flatpak
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release-bundle-arm64:
+    name: Linux GPUI release bundle (arm64)
+    needs: [identity, release-flatpak-arm64]
+    if: ${{ !cancelled() && inputs.version != '' && !inputs.defer_flatpak && needs.release-flatpak-arm64.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env: *release_arm64
+    steps: *release_bundle_steps
+
+  release-flatpak-ubuntu:
+    name: Linux GPUI release Flatpak install (x64 Ubuntu DRM)
+    needs: release-flatpak-x64
+    if: &flatpak_install_if ${{ !cancelled() && inputs.version != '' && needs.release-flatpak-x64.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CPU: x64
+      IMAGE: ubuntu:24.04
+    outputs: &flatpak_install_outputs
+      passed: ${{ steps.install.outcome == 'success' }}
+    steps: &flatpak_install_steps
+      - name: Pull the test image during checkout and repository download
+        run: |
+          nohup bash -s >"$RUNNER_TEMP/pull.log" 2>&1 <<'EOF' &
+          timeout -k 10s 3m docker pull -q "$IMAGE" && touch "$RUNNER_TEMP/pulled"
+          EOF
+      - *flatpak_checkout
+      - *flatpak_consumer_tools
+      - *flatpak_download
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: steps.repository.outcome == 'success'
+        continue-on-error: true
+        with: *flatpak_cache_restore
+      - *flatpak_consumer_wait
+      - id: install
+        if: steps.tools.outputs.finished == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          repo="$RUNNER_TEMP/linux-flatpak-repo"
+          mkdir -p "$repo"
+          tar -xf "$RUNNER_TEMP/export/flatpak-repo.tar" -C "$repo"
+          if [ -f "$RUNNER_TEMP/pulled" ]; then export ARDIA_PREFETCHED_IMAGES="$IMAGE"; fi
+          args=(--cpu "$CPU" "$repo" "$IMAGE")
+          if [ "$IMAGE" = ubuntu:24.04 ]; then args=(--drm "${args[@]}"); fi
+          timeout -k 1m 30m scripts/linux/flatpak-install-test.sh "${args[@]}"
+
+  release-flatpak-fedora:
+    name: Linux GPUI release Flatpak install (x64 Fedora)
+    needs: release-flatpak-x64
+    if: *flatpak_install_if
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CPU: x64
+      IMAGE: fedora:43
+    outputs: *flatpak_install_outputs
+    steps: *flatpak_install_steps
 
   release-native-x64:
     name: Linux GPUI native artifacts (x64)
@@ -1906,7 +1966,7 @@ jobs:
 
   release-assemble-x64:
     name: Linux GPUI release artifacts (x64)
-    needs: [identity, release-native-x64, release-flatpak-x64]
+    needs: [identity, release-native-x64, release-bundle-x64, release-flatpak-ubuntu, release-flatpak-fedora]
     if: ${{ always() && !cancelled() && inputs.version != '' && needs.identity.result == 'success' && needs.release-native-x64.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -1915,7 +1975,8 @@ jobs:
       SUFFIX: ""
       VERSION: ${{ needs.identity.outputs.version }}
       FLATPAK_EXPORT_OK: "false"
-      FLATPAK_RESULT_OK: ${{ needs.release-flatpak-x64.result == 'success' }}
+      FLATPAK_RESULT_OK: ${{ needs.release-bundle-x64.result == 'success' }}
+      FLATPAK_INSTALL_OK: ${{ needs.release-flatpak-ubuntu.outputs.passed == 'true' && needs.release-flatpak-fedora.outputs.passed == 'true' }}
     steps: &release_assemble_steps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -1956,7 +2017,13 @@ jobs:
               "$(awk '/^engine key / { print $3; exit }' provenance.txt)" \
               "$(awk '/^engine source commit / { print $4; exit }' provenance.txt)" \
               "$(awk '/^chromium / { print $2; exit }' provenance.txt)")
-            if [ ! -f flatpak-engine.txt ] || [ "$(cat flatpak-engine.txt)" != "$native_engine" ]; then
+            if [ "$CPU" = x64 ] && [ "${FLATPAK_INSTALL_OK:-}" != true ]; then
+              rm -f Ardia-*-linux-*.flatpak Ardia-*-linux-*.flatpak.sha256
+              reason="it failed scripts/linux/flatpak-install-test.sh in run $GITHUB_RUN_ID"
+              echo "flatpak dropped: $reason" >flatpak-provenance.txt
+              echo "::error::$reason, so the release ships without the Flatpak"
+              echo "- Linux: the Flatpak is left out ($reason)" >>"$GITHUB_STEP_SUMMARY"
+            elif [ ! -f flatpak-engine.txt ] || [ "$(cat flatpak-engine.txt)" != "$native_engine" ]; then
               rm -f Ardia-*-linux-*.flatpak Ardia-*-linux-*.flatpak.sha256
               echo "flatpak dropped: engine identity did not match the native release in run ${GITHUB_RUN_ID:-unknown}" >flatpak-provenance.txt
             fi

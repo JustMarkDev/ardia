@@ -177,9 +177,9 @@ package job red after almost every merge.
   through [`browser_slot.py`](browser_slot.py), which lets half the CPUs' worth of Ardias run at once (two
   here) and queues the rest. Started all at once, six Ardias starve each other's control servers and page loads.
   `browser-slot.test.mjs` fails any background `smoke-gpui.mjs` or `drm-check.mjs` launch that skips it.
-  The x64 export job also runs the Flatpak install and DRM tests alongside bundling. The arm64 export job passes
-  its repository to `release-bundle-arm64`. The assembly jobs join the results and record the bundle checksum or
-  omission in provenance. The release caller checks the arm64 bundle before publishing.
+  Each export job sends its repository to `release-bundle-<cpu>`. Two more free x64 runners install the same
+  x64 export on Ubuntu 24.04 with Widevine and on Fedora 43. Assembly requires both install steps to pass before
+  accepting the x64 bundle and records its checksum or omission in provenance. The release caller checks the arm64 bundle before publishing.
 - **Packaging and verification.** The free jobs run these checks according to the selected depth and CPU.
   1. Restore uBlock Origin and fetch the exact engine for a release or the nearest for CI.
   2. Run `scripts/linux/package.py --out <engine> --app-lib <libardia_app_host.so>

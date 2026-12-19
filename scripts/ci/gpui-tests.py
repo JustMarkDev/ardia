@@ -2843,7 +2843,7 @@ def build_windows_tests(
     doctests = pack_with_doctests(pack_windows_tests, files, archive, root, pkg_flags, doc_packages, root)
     if prune_stale:
         active.update(path for path in files if path.suffix == ".exe")
-        focused_packages = runtime_pkgs | extra_packages if focused else set()
+        focused_packages = set(runtime_pkgs) if focused else set()
         if run_harnesses in ("all", "mixed"):
             portable = allowed if run_harnesses == "all" else set(portable_packages)
             retired = portable_windows_tests(standard, portable, root)
