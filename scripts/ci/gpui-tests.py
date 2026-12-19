@@ -2106,14 +2106,28 @@ def windows_tests_manifest(packages, harnesses, executables, standard, doctests,
     }
 
 
+LIBRARY_KINDS = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+
+
 def focused_named_batches(workspace, unified, named, *, include_lib, platform, root):
     targets = set().union(*named.values())
     blocked = {pair: set() for pair in targets}
+    disabled_libs = set()
     for pkg in unified:
+        own = named.get(pkg, ())
         for target in workspace[pkg]["targets"]:
-            for kind in target["kind"]:
+            kinds = target["kind"]
+            disabled = target.get("test") is False
+            if disabled and LIBRARY_KINDS.intersection(kinds):
+                disabled_libs.add(pkg)
+            if "bin" in kinds and ("--bins",) in targets and ("--bins",) not in own:
+                blocked[("--bins",)].add(pkg)
+            for kind in kinds:
                 pair = (f"--{kind}", target["name"])
-                if pair not in targets or pair in named.get(pkg, ()):
+                if pair not in targets or pair in own:
+                    continue
+                if disabled or (kind == "bin" and ("--bins",) in own):
+                    blocked[pair].add(pkg)
                     continue
                 path = repo_relative(target["src_path"], root)
                 if planner_cfg_helpers().platform_path(path) not in (None, platform) or (
@@ -2121,7 +2135,7 @@ def focused_named_batches(workspace, unified, named, *, include_lib, platform, r
                 ):
                     blocked[pair].add(pkg)
 
-    batches = {frozenset(unified): [("--lib",)]} if include_lib else {}
+    batches = {frozenset(unified - disabled_libs): [("--lib",)]} if include_lib else {}
     for pair in sorted(targets):
         batch = frozenset(unified - blocked[pair])
         batches.setdefault(batch, []).append(pair)
@@ -2131,12 +2145,25 @@ def focused_named_batches(workspace, unified, named, *, include_lib, platform, r
 def focused_test_batches(workspace, packages, harnesses, selectors, *, platform, root=REPO):
     allowed = set(packages)
     libs = set()
+    defaults = set()
+    unified = set()
     named = {}
     for pkg, target in harnesses:
         named.setdefault(pkg, set()).add(("--test", target))
     for pkg, selected in selectors.items():
+        targets = workspace[pkg]["targets"]
+        enabled = [target for target in targets if target.get("test") is not False]
+        gated = selected is None and pkg in allowed and any(
+            "bin" in target["kind"] and target.get("required-features") for target in enabled
+        )
+        if gated and any("bin" in target["kind"] and target.get("test") is False for target in targets):
+            defaults.add(pkg)
+            named.pop(pkg, None)
+            continue
+        if selected is None and enabled:
+            unified.add(pkg)
         custom = manifest_custom_harnesses(pkg, root=root) if pkg in allowed else set()
-        for target in workspace[pkg]["targets"]:
+        for target in enabled:
             name, kinds = target["name"], target["kind"]
             if not focused_target(selected, name):
                 continue
@@ -2145,12 +2172,14 @@ def focused_test_batches(workspace, packages, harnesses, selectors, *, platform,
                     named.setdefault(pkg, set()).add(("--test", name))
             elif "bin" in kinds:
                 if pkg in allowed:
-                    flag = ("--bins",) if selected is None and target.get("required-features") else ("--bin", name)
+                    flag = ("--bins",) if gated else ("--bin", name)
                     named.setdefault(pkg, set()).add(flag)
-            elif set(kinds).intersection({"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}):
+            elif LIBRARY_KINDS.intersection(kinds):
                 libs.add(pkg)
 
-    unified = libs | set(named) | {pkg for pkg, selected in selectors.items() if selected is None}
+    unified.update(libs, named)
+    if defaults:
+        yield frozenset(defaults), [], [pair for pair in harnesses if pair[0] in defaults]
     batches = focused_named_batches(workspace, unified, named, include_lib=bool(libs & allowed), platform=platform, root=root)
     for batch, targets in batches.items():
         expected = [pair for pair in harnesses if pair[0] in batch and ("--test", pair[1]) in targets]
@@ -2171,14 +2200,14 @@ def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), porta
     standard = []
     executables = {}
     allowed = set(packages)
-    library_flags = []
+    library_packages = set(portable_packages)
     runtime = options.get("runtime")
     for batch, targets, expected in focused_test_batches(
         workspace, packages, harnesses, selectors, platform="windows", root=root,
     ):
         flags = package_flags(batch, [pair for pair in WINDOWS_HARNESSES if pair[0] in batch])
-        if "--lib" in targets:
-            library_flags = flags
+        if not targets or "--lib" in targets:
+            library_packages.update(batch)
         built, entries = build_all_tests(
             flags, expected, target_flags=targets, manifest_names=manifest_names, **options,
         )
@@ -2191,6 +2220,7 @@ def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), porta
                 standard.append(entry)
             elif runtime is not None:
                 runtime.discard(exe)
+    library_flags = package_flags(library_packages, [pair for pair in WINDOWS_HARNESSES if pair[0] in library_packages])
     return executables, standard, library_flags
 
 

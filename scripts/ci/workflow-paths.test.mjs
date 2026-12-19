@@ -305,8 +305,23 @@ test("GPUI planner, lint, macOS and Linux build jobs share their checkout", () =
   const sources = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["sparse-checkout"];
   const paths = jobs.macos.steps.find((step) => step.env?.MACOS_SOURCES).env.MACOS_SOURCES;
   assert.ok(paths);
-  for (const id of ["planner-tests", "linux", "bundle", "windows-lint"]) {
+  for (const id of ["planner-tests", "lint", "linux", "bundle", "windows-lint"]) {
     assert.equal(sources(id), paths, id);
+  }
+  for (const path of ["tools/lint-rules", "scripts", "crates", "third_party"]) assert.ok(paths.split("\n").includes(path));
+  const [first, retry] = jobs.lint.steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.equal(first.with["fetch-depth"], 2);
+  assert.equal(first["continue-on-error"], true);
+  assert.equal(retry.if, "steps.checkout.outcome == 'failure'");
+  assert.equal(retry["continue-on-error"], undefined);
+  assert.deepEqual(first.with, retry.with);
+  for (const step of [first, retry]) assert.equal(step["timeout-minutes"], 6);
+  assert.ok(jobs.lint.steps.some((step) => step.env?.ARDIA_DESIGN_BASE === "HEAD^1"));
+  const check = jobs["windows-lint"].steps.find((step) => step.name === "Check workspace");
+  const result = spawnSync("bash", ["-ec", 'cargo() { echo "$*"; }\n' + check.run], { env: { GPUI_CRATES: "ardia-app" }, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of ["ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"]) {
+    assert.ok(result.stdout.trim().split("--exclude ").slice(1).map((arg) => arg.trim()).includes(name));
   }
 });
 
@@ -373,9 +388,13 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   const inputs = (job) => job.steps.find((step) => step.id === "env").with;
   assert.equal(inputs(bundle).fallback_cache_prefix, inputs(macos).cache_prefix);
   assert.equal(inputs(bundle).lock_hash, inputs(macos).lock_hash);
-  for (const name of ["CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_DEV_OPT_LEVEL", "CARGO_PROFILE_DEV_CODEGEN_UNITS"]) {
+  for (const name of ["CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_DEV_OPT_LEVEL", "CARGO_PROFILE_DEV_CODEGEN_UNITS", "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS"]) {
     assert.equal(macos.env[name], bundle.env[name], name);
   }
+  assert.equal(macos.env.CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS, "-C link-arg=-Wl,-no_deduplicate");
+  const windows = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
+  assert.equal(windows.env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, "-C link-arg=/DEBUG:NONE");
+  assert.doesNotMatch(repoFile(".github/actions/rust-env/action.yml"), /CARGO_TARGET_(AARCH64_APPLE_DARWIN|X86_64_PC_WINDOWS_MSVC)_RUSTFLAGS=/);
   assert.match(macos.steps.find((step) => step.env?.GPUI_MACOS_WARM).run, /MACOSX_DEPLOYMENT_TARGET=.*app_version_setting ARDIA_MIN_MACOS/);
 
   const action = YAML.parse(repoFile(".github/actions/rust-env/action.yml"));
@@ -608,7 +627,6 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   assert.ok(plan.indexOf("      - id: draft\n") < plan.indexOf("      - id: scope\n"), "the label step runs before the plan reads it");
   assert.match(plan, /case "\$labels" in \*'"full-ci"'\*\) full_ci=true ;; esac/);
   assert.match(plan, /^          FULL_CI: \$\{\{ steps\.draft\.outputs\.full_ci \}\}$/m);
-  assert.match(plan, /if \[ "\$GITHUB_EVENT_NAME" = pull_request \] && \[ "\$FULL_CI" != true \]; then\n +extra=\(\)\n +\[ "\$LAND" = true \] && extra\+=\(--land\)\n +python3 -I scripts\/ci\/gpui-plan\.py --base HEAD\^1 \$\{extra\[@\]\+"\$\{extra\[@\]\}"\}\n +else\n +python3 -I scripts\/ci\/gpui-plan\.py --full/);
   assert.match(text, /^      windows_tests: \$\{\{ steps\.draft\.outputs\.macos == 'true' && steps\.scope\.outputs\.windows_tests \|\| 'none' \}\}$/m);
   for (const job of [build, windows]) {
     assert.match(job, /^      PORTABLE_CRATES: \$\{\{ needs\.plan\.outputs\.windows_portable_crates_csv \}\}$/m);
@@ -666,13 +684,39 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
   assert.equal(coverage.steps[0].env.NEED_PLANNER_TESTS, "${{ needs.plan.outputs.run_planner_tests }}");
   const dir = mkdtempSync(join(tmpdir(), "gpui-scope-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(plan.steps.find((step) => step.id === "scope").env.BEFORE, "${{ github.event.before }}");
+  const sha = "a".repeat(40);
+  for (const [ref, before, local, fetch, full, scoped] of [
+    ["heads/main", sha, true, false, false, true],
+    ["heads/main", sha, false, true, false, true],
+    ["heads/main", sha, false, false, false, false],
+    ["heads/main", "0".repeat(40), true, true, false, false],
+    ["heads/main", sha, true, true, true, false],
+    ["tags/v1", sha, true, true, false, false],
+  ]) {
+    const script = [
+      'git() { [[ $1 == cat-file ]] && "$LOCAL"; }',
+      'timeout() { echo "$*" >&2; "$FETCH"; }',
+      'python3() { echo "$*"; }',
+      scope,
+    ].join("\n");
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+      encoding: "utf8", env: { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/" + ref, BEFORE: before,
+        FULL_CI: String(full), LOCAL: String(local), FETCH: String(fetch), GITHUB_OUTPUT: join(dir, "output") },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr.trim(), local ? "" : "45 git fetch --no-tags --depth=1 origin " + sha);
+    assert.equal(result.stdout.trim(), "-I scripts/ci/gpui-plan.py " + (scoped ? "--base " + sha + " --land" : "--full"));
+  }
   const commands = [
     'git() { case "$*" in "rev-parse --verify HEAD^2") ;; "diff --name-only HEAD^1 HEAD") echo "$CHANGED" ;; *) return 1 ;; esac; }',
     'python3() { echo "$*"; }',
     scope,
   ].join("\n");
-  for (const [event, changed, run] of [
-    ["push", "", true],
+  for (const [event, changed, run, override = "", expected = "--base HEAD^1"] of [
+    ["push", "", true, "", "--full"],
+    ["pull_request", "crates/example", true, "LAND", "--base HEAD^1 --land"],
+    ["pull_request", "crates/example", true, "FULL_CI", "--full"],
     ["pull_request", "Cargo.lock\ncrates/ardia-ui/src/lib.rs", true],
     ["pull_request", "scripts/ci/gpui-plan.py", true],
     ["pull_request", ".github/workflows/gpui.yml", true],
@@ -681,10 +725,10 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
     const output = join(dir, "output");
     writeFileSync(output, "");
     const result = spawnSync("bash", ["-eo", "pipefail", "-c", commands], {
-      encoding: "utf8", env: { GITHUB_EVENT_NAME: event, CHANGED: changed, GITHUB_OUTPUT: output },
+      encoding: "utf8", env: { GITHUB_EVENT_NAME: event, CHANGED: changed, GITHUB_OUTPUT: output, LAND: String(override === "LAND"), FULL_CI: String(override === "FULL_CI") },
     });
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), `-I scripts/ci/gpui-plan.py ${event === "push" ? "--full" : "--base HEAD^1"}`);
+    assert.equal(result.stdout.trim(), `-I scripts/ci/gpui-plan.py ${expected}`);
     assert.equal(readFileSync(output, "utf8").trim(), `run_planner_tests=${run}`, changed);
   }
 });
@@ -1231,7 +1275,10 @@ test("Windows shards overlap source checkout with artifact download and join bef
   const map = steps.findIndex((step) => step.name?.startsWith("Map the build workspace"));
   assert.ok(steps.indexOf(checkout) < start && start < download && download < finish && finish < map);
   assert.ok(map < steps.findIndex((step) => step.name === "Tests and harnesses"));
-  assert.match(steps[start].run, /git sparse-checkout set --no-cone --stdin/);
+  assert.match(steps[start].run, /sparse-checkout set --no-cone --stdin/);
+  assert.match(steps[start].run, /timeout -k 5 55/);
+  assert.equal(steps[start].run, build.steps.find((step) => step.env?.WINDOWS_SOURCES).run);
+  assert.equal(steps[start].run, YAML.parse(workflow("gpui.yml")).jobs.macos.steps.find((step) => step.env?.MACOS_SOURCES).run);
   const dir = mkdtempSync(join(tmpdir(), "shard checkout "));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const run = (script) => spawnSync("bash", ["-c", script], {
@@ -1240,6 +1287,7 @@ test("Windows shards overlap source checkout with artifact download and join bef
   const failure = run(steps[start].run + "\n" + steps[finish].run);
   assert.equal(failure.status, 1, failure.stderr);
   assert.match(failure.stdout, /::error::Windows source checkout failed/);
+  assert.equal(failure.stdout.match(/Sparse checkout attempt/g)?.length, 3);
   const setup = run(`
     set -e
     git init -q
@@ -1248,11 +1296,20 @@ test("Windows shards overlap source checkout with artifact download and join bef
     git add .
     git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -qm fixture
     git sparse-checkout set --no-cone --stdin <<< "${checkout.with["sparse-checkout"]}"
+    touch .git/index.lock .git/info/sparse-checkout.lock
   `);
   assert.equal(setup.status, 0, setup.stderr);
   assert.ok(!existsSync(join(dir, "crates/ardia-app/src/main.rs")));
-  const success = run(steps[start].run + "\n" + steps[finish].run);
+  writeFileSync(join(dir, "git"), `#!/bin/bash
+if [[ "$1" == sparse-checkout && ! -e retried ]]; then
+  touch retried .git/index.lock .git/info/sparse-checkout.lock
+  exit 142
+fi
+exec "$REAL_GIT" "$@"
+`, { mode: 0o755 });
+  const success = run('export REAL_GIT="$(command -v git)" PATH="$PWD:$PATH"\n' + steps[start].run + "\n" + steps[finish].run);
   assert.equal(success.status, 0, success.stdout + success.stderr);
+  assert.match(success.stdout, /Sparse checkout attempt 1 failed \(142\)/);
   for (const path of ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py", "crates/ardia-app/src/main.rs"]) {
     assert.ok(existsSync(join(dir, path)), path);
   }
@@ -1524,7 +1581,7 @@ test("macOS and Windows check out the build tree alongside cache restore and joi
     const run = (cmd, args, options = {}) => {
       const result = spawnSync(cmd, args, {
         encoding: "utf8", cwd: dir, timeout: 10000,
-        env: { ...process.env, ...steps[start].env, RUNNER_TEMP: dir, GITHUB_SHA: "example" }, ...options,
+        env: { ...process.env, ...steps[start].env, RUNNER_TEMP: dir, GITHUB_SHA: "example", GITHUB_JOB: job === gpui ? "windows-build" : "" }, ...options,
       });
       assert.equal(result.status, 0, result.error?.message ?? result.stdout + result.stderr);
     };
@@ -1886,6 +1943,12 @@ test("gpui.yml runs a main push only on its pull request paths, every release ta
   assert.match(text, /^  push:\n    branches: \[main\]\n    tags: \["v\*"\]\n    paths: \*gpui$/m, "GitHub doesn't apply path filters to tag pushes, so a release tag runs everything");
   assert.match(text, /^  group: gpui-\$\{\{ github\.ref_type == 'tag' && github\.run_id \|\| github\.ref \}\}\n  cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
   const triggers = triggerPaths(text, "pull_request");
+  for (const path of ["apps/iphone/App/Assets.xcassets/Icon.png", "apps/site/icons/file", "apps/phone/android/resources/image", "packages/phone/app.icns"]) {
+    assert.ok(!matched(triggers, path), path);
+  }
+  for (const path of tracked().filter((path) => /^(crates|third_party|engine)\/.*(\/(icons|resources)\/|\.icns$)/.test(path))) {
+    assert.ok(matched(triggers, path), path);
+  }
   for (const path of ["crates/ardia-app/src/probe.rs", "third_party/gpui/gpui/src/probe.rs", "Cargo.lock", ".github/workflows/gpui.yml"]) assert.ok(matched(triggers, path), `${path} starts gpui.yml`);
   for (const path of ["version.env", "apps/site/src/content/release-notes/0.0.0-nightly.1.md", "apps/phone/src/lib/probe.ts"]) assert.ok(!matched(triggers, path), `${path} leaves gpui.yml alone, and release preflight carries the run over`);
   for (const script of ["scripts/build-gpui-macos.sh", "scripts/gpui-checks.sh"]) {

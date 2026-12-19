@@ -23,6 +23,7 @@ class AptInstallTests(unittest.TestCase):
 set -eu
 echo "$*" >> "$CALLS"
 case " $* " in
+  *" dpkg "*" -i "*) exit "${DPKG_RC:-1}" ;;
   *" --with-source "*)
     if [ "${INTERRUPTED:-}" = yes ]; then echo "E: dpkg was interrupted"; exit 100; fi
     echo "Local archives"
@@ -36,6 +37,9 @@ case " $* " in
 esac
 ''')
         sudo.chmod(0o755)
+        query = self.root / "dpkg-query"
+        query.write_text('#!/bin/sh\necho "${PACKAGE_STATUS:-installed}"\n')
+        query.chmod(0o755)
 
     def install(self, *packages, status=0, **options):
         self.log.write_text("")
@@ -81,11 +85,23 @@ esac
         cold = self.install("xauth", "xvfb")
         self.assertLess(cold.index(" update "), cold.index(" install "))
         warm = self.install("xvfb", "xauth", "xvfb")
-        self.assertEqual(len(warm.splitlines()), 1)
+        self.assertEqual(len(warm.splitlines()), 2)
+        self.assertLess(warm.index(" dpkg "), warm.index(" apt-get "))
         self.assertIn("Dir::Etc::sourcelist= -o Dir::Etc::sourceparts= ", warm)
         self.assertEqual(warm.count("--with-source "), 2)
         self.assertIn("--no-remove", warm)
         self.assertNotIn(" update ", warm)
+
+    def test_verified_archives_use_dpkg_and_check_requested_packages(self):
+        cold = self.install("tool")
+        self.assertIn(" install ", cold)
+        self.assertNotIn("--refuse-downgrade", cold)
+        calls = self.install("tool", DPKG_RC="0", ARDIA_APT_NO_DOCS="1")
+        self.assertIn("dpkg --force-unsafe-io --path-exclude=/usr/share/doc/*", calls)
+        self.assertIn(f"--auto-deconfigure --refuse-downgrade -i {self.cache}/debs/lib.deb {self.cache}/debs/tool.deb", calls)
+        self.assertNotIn("apt-get", calls)
+        missing = self.install("tool", DPKG_RC="0", PACKAGE_STATUS="unpacked")
+        self.assertLess(missing.index(" dpkg "), missing.index("--with-source"))
 
     def test_missing_corrupt_stale_and_mismatched_caches_refresh(self):
         self.install("tool")
@@ -98,6 +114,7 @@ esac
                 else:
                     file.write_text(value)
                 calls = self.install("tool")
+                self.assertNotIn(" dpkg ", calls)
                 self.assertNotIn("--with-source", calls)
                 self.assertIn(" update ", calls)
                 self.assertIn("--with-source", self.install("tool"))
@@ -116,6 +133,7 @@ esac
         self.install("tool", "mesa-vulkan-drivers")
         calls = self.install("tool", ARDIA_APT_CACHE_EXTRA="mesa-vulkan-drivers", ARDIA_APT_CACHE_READ_ONLY="true")
         self.assertIn("--with-source", calls)
+        self.assertNotIn(" dpkg ", calls)
         self.assertNotIn("mesa-vulkan-drivers", calls)
         self.assertIn(" update ", self.install("tool", ARDIA_APT_CACHE_READ_ONLY="true"))
         self.assertIn("--with-source", self.install("tool", "mesa-vulkan-drivers"))

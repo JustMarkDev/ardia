@@ -2615,7 +2615,7 @@ class ScopeTest(unittest.TestCase):
                 self.assertFalse(depth["build"], f"{platform}: {path}")
                 self.assertFalse(depth["full"], f"{platform}: {path}")
         for platform in ("linux", "windows"):
-            self.assertTrue(self.planner.package_depth(platform, ["engine/ardiacore/src/ardia/core/view.mm"])["full"])
+            self.assertFalse(self.planner.package_depth(platform, ["engine/ardiacore/src/ardia/core/view.mm"])["build"])
         self.assertTrue(self.planner.package_depth("linux", ["scripts/ci/gpui-tests.py"])["build"])
         self.assertTrue(self.planner.package_depth("linux", ["packages/ardiacore/prebuilt-engines-linux-arm64.tsv"])["arm64"])
         self.assertFalse(self.planner.package_depth("linux", ["scripts/linux/package.py"])["arm64"])
@@ -3004,7 +3004,7 @@ class ScopeTest(unittest.TestCase):
             self.assertFalse(self.plan("third_party/gpui/gpui/Cargo.toml")["run_macos_bundle"])
             self.assertTrue(self.planner.plan(self.packages, ["third_party/gpui/gpui/Cargo.toml"], land=True)["run_macos_bundle"])
             self.assertTrue(self.planner.package_depth("windows", ["crates/ardia-app/src/control_ops/windows.rs"])["build"])
-            self.assertTrue(self.planner.package_depth("windows", ["crates/ardia-app/src/hidden_windows.rs"])["build"])
+            self.assertFalse(self.planner.package_depth("windows", ["crates/ardia-app/src/hidden_windows.rs"])["build"])
             for pkg_os in ("linux", "windows"):
                 out = subprocess.check_output(
                     [sys.executable, str(gpui.REPO / "scripts/ci/gpui-plan.py"), "--package", pkg_os, "--full"],
@@ -4569,6 +4569,53 @@ class WindowsArchiveTest(unittest.TestCase):
             for record in warm:
                 if record["reason"] == "compiler-artifact":
                     self.assertTrue(record["fresh"], record)
+
+    def test_focused_batches_skip_disabled_binaries_and_libraries(self):
+        workspace = {
+            "ardia-app": {"targets": [
+                {"name": "ardia", "kind": ["bin"], "test": False},
+                {"name": "integration", "kind": ["test"], "test": True},
+            ]},
+            "ardia-dev-dylib": {"targets": [{"name": "ardia_dev_dylib", "kind": ["dylib"], "test": False}]},
+            "other": {"targets": [{"name": "other", "kind": ["lib"]}]},
+        }
+        for platform in ("macos", "windows"):
+            batches = list(gpui.focused_test_batches(
+                workspace, list(workspace), [], dict.fromkeys(workspace), platform=platform, root=self.root,
+            ))
+            self.assertEqual(batches, [({"ardia-app", "other"}, ["--lib", "--test", "integration"], [])])
+
+    def test_focused_batches_isolate_opt_outs_from_shared_target_flags(self):
+        workspace = {
+            "ui": {"targets": [
+                {"name": "ui", "kind": ["lib"]},
+                {"name": "preview", "kind": ["bin"], "required-features": ["preview"]},
+            ]},
+            "app": {"targets": [
+                {"name": "app", "kind": ["lib"]},
+                {"name": "app", "kind": ["bin"], "test": False},
+                {"name": "cli", "kind": ["bin"]},
+            ]},
+            "mixed": {"targets": [
+                {"name": "optional", "kind": ["bin"], "required-features": ["extra"]},
+                {"name": "skip", "kind": ["bin"], "test": False},
+            ]},
+            "host": {"targets": [
+                {"name": "host", "kind": ["cdylib", "rlib"], "test": False},
+                {"name": "integration", "kind": ["test"]},
+            ]},
+        }
+        for platform in ("macos", "windows"):
+            batches = list(gpui.focused_test_batches(
+                workspace, list(workspace), [], dict.fromkeys(workspace), platform=platform, root=self.root,
+            ))
+            self.assertEqual(batches, [
+                ({"mixed"}, [], []),
+                ({"ui", "app"}, ["--lib"], []),
+                ({"ui", "app", "host"}, ["--bin", "cli", "--test", "integration"], []),
+                ({"ui", "host"}, ["--bins"], []),
+            ])
+
     def test_cargo_recreates_standalone_app_without_relinking_on_warm_test_build(self):
         manifest = self.put("Cargo.toml", (
             '[package]\nname="ardia-app"\nversion="0.1.0"\nedition="2021"\n'
@@ -4576,13 +4623,15 @@ class WindowsArchiveTest(unittest.TestCase):
         ).encode())
         self.put("src/main.rs", b"fn main() {}")
         self.put("src/lib.rs", b"")
-        self.put("tests/integration.rs", b"#[test] fn runs() {}")
+        self.put("tests/integration.rs", b'#[test] fn runs() { assert!(!env!("CARGO_BIN_EXE_ardia").is_empty()); }')
         cargo = self.scratch_cargo([])
         active = set()
         with patch.object(gpui, "capture", side_effect=cargo) as capture, \
                 patch.object(gpui, "target_root", return_value=self.target.parent):
-            gpui.build_all_tests([], manifest_names={manifest: "ardia-app"}, active_artifacts=active)
+            gpui.build_all_tests([], manifest_names={manifest: "ardia-app"}, target_flags=["--test", "integration"])
             app = self.target / ("ardia.exe" if sys.platform == "win32" else "ardia")
+            self.assertTrue(app.is_file())
+            gpui.build_all_tests([], manifest_names={manifest: "ardia-app"}, active_artifacts=active)
             self.assertIn(app, active)
             self.assertTrue(app.is_file())
             gpui.prune_stale_artifacts(active)

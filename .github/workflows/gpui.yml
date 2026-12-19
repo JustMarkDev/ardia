@@ -25,10 +25,13 @@ on:
       - "scripts/release/windows-*"
       - "scripts/ci/gpui-plan.py"
       - "scripts/ci/gpui-plan.test.py"
-      - "**/resources/**"
-      - "**/icons/**"
-      - "**/*.icns"
-      - "**/*.xcassets/**"
+      - "crates/**/resources/**"
+      - "third_party/**/resources/**"
+      - "crates/**/icons/**"
+      - "crates/**/*.icns"
+      - "engine/chromium/**/*.icns"
+      - "engine/chromium/**/resources/**"
+      - "engine/patches/build/chromium-originals/**/resources/**"
       - "clippy.toml"
       - ".github/workflows/agent-check.yml"
       - ".github/actions/rust-env/**"
@@ -190,6 +193,7 @@ jobs:
         env:
           FULL_CI: ${{ steps.draft.outputs.full_ci }}
           LAND: ${{ steps.draft.outputs.land }}
+          BEFORE: ${{ github.event.before }}
         run: |
           run_planner_tests=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
@@ -204,6 +208,11 @@ jobs:
             extra=()
             [ "$LAND" = true ] && extra+=(--land)
             python3 -I scripts/ci/gpui-plan.py --base HEAD^1 ${extra[@]+"${extra[@]}"}
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && "$FULL_CI" != true &&
+                  "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] &&
+               (git cat-file -e "$BEFORE^{commit}" 2>/dev/null ||
+                GIT_TERMINAL_PROMPT=0 timeout 45 git fetch --no-tags --depth=1 origin "$BEFORE"); then
+            python3 -I scripts/ci/gpui-plan.py --base "$BEFORE" --land
           else
             python3 -I scripts/ci/gpui-plan.py --full
           fi
@@ -238,6 +247,7 @@ jobs:
             packages/sync
             scripts
             third_party
+            tools/lint-rules
       - run: python3 -IB scripts/ci/gpui-plan.test.py
       - run: python3 -IB scripts/ci/gpui-tests.test.py
 
@@ -259,10 +269,18 @@ jobs:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
         timeout-minutes: 6
-        with:
+        continue-on-error: true
+        with: &lint-checkout
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout: *gpui-sources
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 6
+        with: *lint-checkout
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -677,6 +695,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: -C link-arg=-Wl,-no_deduplicate
       GPUI_CRATES: ${{ needs.plan.outputs.macos_crates_csv }}
     steps:
       - name: Parallel checkout
@@ -707,12 +726,32 @@ jobs:
         name: Check out macOS sources during Rust cache restore
         env:
           MACOS_SOURCES: *gpui-sources
-        run: |
+        run: &expand-sources |
           set -euo pipefail
           rm -f "$RUNNER_TEMP/sources.status"
           cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
-          rc=0
-          printf "%s" "$MACOS_SOURCES" | GIT_TERMINAL_PROMPT=0 git sparse-checkout set --cone --stdin || rc=$?
+          export GIT_TERMINAL_PROMPT=0
+          if [[ -n "${MACOS_SOURCES:-}" ]]; then
+            args=(sparse-checkout set --cone --stdin)
+          elif [[ "${GITHUB_JOB:-}" == windows-build ]]; then
+            args=(-c core.sparseCheckoutCone=false sparse-checkout add --stdin)
+          else
+            args=(sparse-checkout set --no-cone --stdin)
+          fi
+          limit=(/usr/bin/timeout -k 5 55)
+          if [[ ! -x /usr/bin/timeout ]]; then
+            limit=(perl -e 'alarm 55; exec @ARGV')
+          fi
+          for attempt in 1 2 3; do
+            rc=0
+            if gitdir=$(git rev-parse --git-dir); then
+              rm -f "$gitdir/index.lock" "$gitdir/info/sparse-checkout.lock"
+            fi
+            "${limit[@]}" git "${args[@]}" <<< "${MACOS_SOURCES:-$WINDOWS_SOURCES}" || rc=$?
+            [[ $rc == 0 ]] && break
+            echo "Sparse checkout attempt $attempt failed ($rc)"
+            [[ $attempt == 3 ]] || sleep "$attempt"
+          done
           echo "$rc" > "$RUNNER_TEMP/sources.part"
           mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
           BASH
@@ -873,6 +912,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_PROFILE_DEV_CODEGEN_UNITS: "128"
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS: -C link-arg=-Wl,-no_deduplicate
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -1086,14 +1126,14 @@ jobs:
       - name: Check workspace
         if: needs.plan.outputs.full == 'true'
         run: |
-          excludes=()
+          excludes=(--exclude ardia-mobile --exclude ardia-mobile-store --exclude ardia-uniffi-bindgen)
           if [ "$GPUI_CRATES" != none ] && [ -n "$GPUI_CRATES" ]; then
             IFS=, read -r -a crates <<<"$GPUI_CRATES"
             for crate in "${crates[@]}"; do
               excludes+=(--exclude "$crate")
             done
           fi
-          cargo xwin check --locked --workspace --all-targets --target x86_64-pc-windows-msvc ${excludes[@]+"${excludes[@]}"}
+          cargo xwin check --locked --workspace --all-targets --target x86_64-pc-windows-msvc "${excludes[@]}"
       - name: Clippy
         env:
           GPUI_CRATES: *warm-lint-crates
@@ -1132,6 +1172,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_PROFILE_TEST_OPT_LEVEL: "0"
       CARGO_PROFILE_TEST_CODEGEN_UNITS: "128"
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C link-arg=/DEBUG:NONE
       GPUI_CRATES: ${{ needs.plan.outputs.windows_test_crates_csv }}
       HARNESSES: ${{ needs.plan.outputs.windows_tests }}
       PORTABLE_CRATES: ${{ needs.plan.outputs.windows_portable_crates_csv }}
@@ -1242,16 +1283,7 @@ jobs:
             /scripts/linux/rpm/*.repo
             /scripts/release/windows-feeds.sh
             /scripts/windows/sign-update.mjs
-        run: |
-          set -euo pipefail
-          rm -f "$RUNNER_TEMP/sources.status"
-          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
-          rc=0
-          GIT_TERMINAL_PROMPT=0 git -c core.sparseCheckoutCone=false sparse-checkout add --stdin <<< "$WINDOWS_SOURCES" || rc=$?
-          echo "$rc" > "$RUNNER_TEMP/sources.part"
-          mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
-          BASH
-          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
+        run: *expand-sources
       - &join-defender
         name: Wait for Windows Defender exclusions
         if: runner.environment == 'github-hosted'
@@ -1381,16 +1413,7 @@ jobs:
             /scripts/linux/install.sh
             /scripts/linux/package.py
             /scripts/linux/linux_formats.py
-        run: |
-          set -euo pipefail
-          rm -f "$RUNNER_TEMP/sources.status"
-          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
-          rc=0
-          GIT_TERMINAL_PROMPT=0 git sparse-checkout set --no-cone --stdin <<< "$WINDOWS_SOURCES" || rc=$?
-          echo "$rc" > "$RUNNER_TEMP/sources.part"
-          mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
-          BASH
-          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
+        run: *expand-sources
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: gpui-windows-tests

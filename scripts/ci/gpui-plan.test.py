@@ -1,5 +1,9 @@
 import importlib.util
 from pathlib import Path
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -15,6 +19,51 @@ class MacosLintTest(unittest.TestCase):
             for name in ("ardia-app", "ardia-engine", "ardia-hotpatch", "ardia-webkit", "ardia-ui")
         }
         self.packages["crates/ardia-app"]["dependencies"].append({"path": str(planner.ROOT / "crates/ardia-ui")})
+
+    def test_planner_changes_run_only_the_planner_and_preserve_mixed_scopes(self):
+        paths = ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-plan.test.py", "scripts/ci/gpui-tests.test.py"]
+        for other in ([], ["crates/ardia-app/src/view_mac.rs"]):
+            self.assertEqual(planner.plan(self.packages, paths + other), planner.plan(self.packages, other))
+        for runtime in ("gpui-tests.py", "gpui-cache-times.py", "gpui-rustdoc.rs"):
+            self.assertTrue(planner.plan(self.packages, [f"scripts/ci/{runtime}"])["full"])
+
+    def test_only_desktop_assets_select_macos_or_bundle(self):
+        for path in ("apps/iphone/View.swift", "apps/phone/View.mm", "apps/iphone/App.xcassets/icon.png",
+                     "packages/phone/resources/file", "apps/site/icons/test.svg", "apps/iphone/app.icns"):
+            scope = planner.plan(self.packages, [path], land=True)
+            self.assertFalse(scope["run_macos"] or scope["run_macos_bundle"], path)
+        for path in ("engine/chromium/app.icns", "third_party/gpui/resources/file", "crates/ardia-app/icons/file",
+                     "engine/chromium/src/components/resources/product_logo.png", "crates/ardia-app/swift/View.swift"):
+            self.assertTrue(planner.plan(self.packages, [path], land=True)["run_macos_bundle"], path)
+
+    def test_package_builds_ignore_test_and_mac_inputs_but_keep_production_sources(self):
+        for platform in ("windows", "linux"):
+            paths = ["crates/ardia-app-host/tests/fake_engine.rs", "crates/ardia-engine/src/tests.rs",
+                     f"crates/ardia-engine/src/{platform}_tests.rs", "engine/ardiacore-linux/tests/test.py",
+                     "crates/ardia-engine/src/macos/bridge.mm", "engine/Panel.swift", "engine/View.mm"]
+            self.assertEqual(planner.package_cfg_candidates(platform, paths), [])
+            self.assertFalse(planner.package_depth(platform, paths)["build"])
+            self.assertTrue(planner.package_depth(platform, paths + ["crates/ardia-engine/src/lib.rs"])["build"])
+            linux = ["engine/ardiacore-linux/src/view.cc"]
+            self.assertEqual(planner.package_depth(platform, linux)["full"], platform == "linux")
+
+    def test_engine_service_registration_is_a_shared_build_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "scripts/ci/gpui-plan.py"
+            script.parent.mkdir(parents=True)
+            script.write_bytes(Path(planner.__file__).read_bytes())
+            path = "engine/chromium/src/chrome/browser/ardia/service.mm"
+            source = Path(directory) / path
+            source.parent.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q"], cwd=directory, check=True)
+            for line in ("one", "two", "AC_ENGINE_CALL(ac_service)"):
+                source.write_text(line + "\n")
+                subprocess.run(["git", "add", "."], cwd=directory, check=True)
+                subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=t@example.com",
+                                "commit", "--no-gpg-sign", "-qm", line], cwd=directory, check=True)
+                if line != "one":
+                    depth = subprocess.check_output([sys.executable, "-IB", script, "--package", "windows", "--base", "HEAD^"])
+                    self.assertEqual(json.loads(depth)["full"], line.startswith("AC_"))
 
     def test_full_scope_lints_only_native_clippy_crates(self):
         scope = planner.plan(planner.cargo_packages(), [], full=True)
