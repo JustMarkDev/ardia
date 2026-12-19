@@ -1504,20 +1504,9 @@
       "source": "release-list",
       "guard": "Android release builds only, in the front; a 10 s deadline and a 1,000,000-character cap on each answer; tags must be refs/tags/android-v<release version> (androidRelease.ts, the parser the release script uses) on the installed build's channel and newer than it, at most 3 looked up a check; a release is offered only when draft is false, its tag_name is that tag, published_at is a real UTC time and an asset in state uploaded named Ardia-<version>.apk has exactly the download URL the app builds itself; stored memory (next check, offered versions, unpublished tags) is re-validated on read; the download request is rebuilt from that URL (updateDownloadRequest) and AppUpdateHandoff.kt checks it again before the DownloadManager or another browser gets it. The shared hostile list runs through every guard and the download request in apps/phone/src/lib/appUpdate.test.ts; the install reads the release's Ardia-<version>.apk.sha256 asset (required for an offer, at the URL the app builds) only as one sha256sum line for that file name, and AppUpdateHandoff.kt installs only a cache copy whose SHA-256 matches it, deleting the download otherwise; GitHub's asset digest is taken only as sha256:<64 lowercase hex> and must agree with the checksum file, standing in for it only when the file can't be reached; the install streams that copy into a PackageInstaller session for Ardia's own package, hashing it again and abandoning the session on a mismatch, and takes the status only from Ardia's own unexported receiver; installer callbacks are taken only for EXTRA_SESSION_ID values Ardia recorded before commit, and the ready notification's install request only with the one-time token it carried",
       "checks": [
-        "apps/phone/src/lib/appUpdate.ts#newerTaggedVersions",
-        "apps/phone/src/lib/appUpdate.ts#publishedRelease",
-        "apps/phone/src/lib/appUpdate.ts#isReleaseDownloadUrl",
-        "apps/phone/src/lib/appUpdate.ts#updateDownloadRequest",
-        "apps/phone/src/lib/appUpdate.ts#parseUnpublished",
-        "apps/phone/src/lib/appUpdate.ts#readGitHubJson",
         "packages/core/src/androidRelease.ts#parseAndroidRelease",
         "packages/phone/android/src/main/java/com/ardia/phone/AppUpdateHandoff.kt#releaseApkName",
-        "apps/phone/src/lib/appUpdate.test.ts#the download action builds its request only from this repo's exact APK address",
-        "apps/phone/src/lib/appUpdate.ts#parseReleaseChecksum",
         "packages/phone/android/src/main/java/com/ardia/phone/AppUpdateHandoff.kt#verifiedCopy",
-        "apps/phone/src/lib/appUpdate.test.ts#the release checksum file is read only in sha256sum's own form",
-        "apps/phone/src/lib/appUpdate.ts#assetDigest",
-        "apps/phone/src/lib/appUpdate.ts#checksumVerdict",
         "packages/phone/android/src/main/java/com/ardia/phone/AppUpdateInstaller.kt#install",
         "packages/phone/android/src/main/java/com/ardia/phone/AppUpdateInstaller.kt#report",
         "packages/phone/android/src/main/java/com/ardia/phone/AppUpdateHandoff.kt#noteInstallRequest"
@@ -1606,7 +1595,6 @@
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/CertificateExceptions.swift#public func allows",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#public func visitDespiteCertificate",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#if method == NSURLAuthenticationMethodServerTrust",
-        "apps/phone/src/lib/addressSecurity.ts#export function pageIsInsecure",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/CertificateExceptionsTests.swift#a site is let through only with the certificate it was refused with"
       ],
       "detected": false
@@ -1616,10 +1604,6 @@
       "source": "page",
       "guard": "Android's base-config permits HTTP and trusts system and user-installed CAs for normal and Incognito WebViews and native clients using platform trust. The domain-config requires HTTPS and system CAs only for Ardia telemetry, OpenAI and ChatGPT accounts, Google Drive sync and GitHub releases, including subdomains, in both WebViews and native clients. Android verifies chains, hostnames and validity. WebViewPageClient cancels reported SSL errors unless the error URL's normalized host and port and the leaf certificate's SHA-256 fingerprint match an in-memory session exception for that tab's normal or Incognito side (approved only after Show Details and a refusal-token-bound Visit Website confirmation); when letting a match through it clears WebView's host-wide SSL preferences so other ports and certificates still hit onReceivedSslError and get default cancellation, marks the host as insecure for the session, and drops Incognito exceptions when private browsing ends.",
       "checks": [
-        "apps/phone/android/app/src/main/AndroidManifest.xml#android:networkSecurityConfig",
-        "apps/phone/android/app/src/main/res/xml/network_security_config.xml#trust-anchors",
-        "apps/phone/android/app/src/main/res/xml/network_security_config.xml#domain-config",
-        "apps/phone/scripts/android-network-security.test.mjs#trustSources",
         "packages/phone/android/src/main/java/com/ardia/browser/WebViewPageClients.kt#override fun onReceivedSslError",
         "packages/phone/android/src/main/java/com/ardia/browser/CertificateExceptions.kt#fun letsThrough",
         "packages/phone/android/src/main/java/com/ardia/browser/CertificateExceptions.kt#fun forgetPrivate",
@@ -1684,19 +1668,12 @@
         "packages/phone/android/src/main/java/com/ardia/phone/PageScrollScripts.kt#HIDE_FIXED",
         "packages/phone/android/src/main/java/com/ardia/phone/PageScrollScripts.kt#DROP",
         "packages/phone/android/src/main/java/com/ardia/phone/PageScrollScripts.kt#ZOOMED",
-        "apps/phone/src/lib/pageScrollScripts.test.ts#cleanup never touches an element the page marked itself",
-        "apps/phone/src/lib/pageScrollScripts.test.ts#without the capture's token nothing is hidden",
-        "apps/phone/src/lib/pageScrollScripts.test.ts#a pinch-zoomed page is refused before it is marked",
-        "apps/phone/src/lib/pageScrollScripts.test.ts#the search's zoom probe reads the visual viewport and changes nothing",
-        "apps/phone/src/lib/telemetrySchema.ts#scrollCaptureCount",
-        "apps/phone/src/lib/telemetrySchema.test.ts#the shared hostile list counts nothing",
         "packages/phone/android/src/main/java/com/ardia/phone/PageScrollCapture.kt#private suspend fun publishable",
         "packages/phone/android/src/main/java/com/ardia/phone/PageScrollScripts.kt#OWNS",
         "packages/phone/android/src/main/java/com/ardia/phone/ScrollCapturePlan.kt#fun presented",
         "packages/phone/android/src/test/java/com/ardia/phone/PageScrollCaptureTest.kt#aRepeatedTileIsNotPublishedOnceTheDocumentReloaded",
         "packages/phone/android/src/test/java/com/ardia/phone/PageScrollCaptureTest.kt#aNavigationDuringThePaintWaitIsNeverPublished",
-        "packages/phone/android/src/test/java/com/ardia/phone/PageScrollCaptureTest.kt#aFrameDroppedOrLostTwiceAnswersEmptyAndEndsTheSession",
-        "apps/phone/src/lib/pageScrollScripts.test.ts#fixed and sticky elements inside open shadow roots"
+        "packages/phone/android/src/test/java/com/ardia/phone/PageScrollCaptureTest.kt#aFrameDroppedOrLostTwiceAnswersEmptyAndEndsTheSession"
       ],
       "detected": false
     },
@@ -1720,10 +1697,6 @@
       "source": "main-world",
       "guard": "The page media script selects an attached fullscreen video before audible media, including muted, silent, short and paused video. WebKit fullscreen events keep only a weak element reference. Native frame selection also prioritizes fullscreen video; commands go only to that frame, and Android carries its playback identity as well. The button shares the media script's page world so its fixed player flags are visible on iPhone; these are page-owned presentation hints, never permissions. Removed and hidden button targets are released. Assistant usage comes only from native fullscreen interactions and maps three fixed actions to consent-gated daily counts, with private or unknown-privacy pages excluded and no media identity, positions or adjustment values",
       "checks": [
-        "apps/phone/scripts/page-media-script.test.mjs#fullscreen video reports and controls stay on the video while another audio element starts",
-        "apps/phone/scripts/page-media-script.test.mjs#fullscreen selects muted, silent, short and never-played videos without audible eligibility",
-        "apps/phone/scripts/video-button.test.mjs#the video button releases its removed target on disconnect and every hide path",
-        "apps/phone/src/state/telemetry/videoAssistant.test.ts#assistant usage admits only fixed counts for non-private sessions and honors consent",
         "packages/phone/android/src/test/java/com/ardia/browser/PageMediaFramesTest.kt#fullscreenVideoKeepsCommandsAndStateWhenAnotherFrameStartsAudio"
       ],
       "detected": false
@@ -1754,8 +1727,7 @@
         "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#commandsNeedTheFramesOwnToken",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#framesAnnounceThemselvesAndLeaveWithTheirToken",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#aPageAnswerIsOnlyEverASmallCount",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#anUndoReportIsOnlyEverSmallCountsForAGeneration",
-        "apps/phone/src/state/media/nowPlaying.ts#mediaFromEvent"
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#anUndoReportIsOnlyEverSmallCountsForAGeneration"
       ],
       "detected": false
     },
@@ -2934,9 +2906,7 @@
         "packages/phone/ios/PageLoginOffer.swift#matches",
         "packages/phone/ios/PageLoginSaveBanner.swift#present",
         "packages/phone/ios/PageViewPasswords.swift#fillPassword",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaPasswordsTests/LoginFocusOfferTests.swift#focusReportParsesOnlyExactFocusAndBlurPayloads",
-        "apps/phone/scripts/page-login-script.test.mjs#ios tracker reports focus and blur only for trusted HTTPS fillable login fields",
-        "apps/phone/scripts/page-login-script.test.mjs#ios tracker supports 2-step username-only and password-only forms while ignoring generic text fields"
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaPasswordsTests/LoginFocusOfferTests.swift#focusReportParsesOnlyExactFocusAndBlurPayloads"
       ],
       "detected": false
     },
@@ -3930,8 +3900,6 @@
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemInputLimits.swift#longestLink",
         "packages/phone/android/src/main/java/com/ardia/phone/LinkKey.kt#matches",
         "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#LONGEST_LINK",
-        "apps/phone/src/state/links/linkRules.ts#actsForThePerson",
-        "apps/phone/src/state/links/linkRules.test.ts#an ardia link from a web page or another app never starts the microphone",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemLinkKeyTests.swift#a signature only verifies for its command and parameters",
         "packages/phone/android/src/test/java/com/ardia/phone/PhoneSystemLinksTest.kt#onlyLinksCarryingThisInstallsKeyCountAsArdiasOwnWidgetsAndShortcuts"
       ]
@@ -3942,9 +3910,7 @@
       "detected": false,
       "guard": "an http(s) link handed to Ardia as the default browser (openURLContexts, ACTION_VIEW) is taken only with an http or https scheme, dropped over 32 KiB of UTF-8 natively, and linkRules refuses one with control characters or over 32 KiB of UTF-8. Default browser links open a new tab in the current mode and are marked fromAnotherApp unless replayed. Android assigns the extension source to a raw share handoff only if the intent carries the install key",
       "checks": [
-        "packages/phone/ios/PhoneSystem.swift#receive(url: URL)",
-        "apps/phone/src/lib/inputLimits.ts#isCleanUrl",
-        "apps/phone/src/state/links/linkRules.test.ts#an over-long or malformed address, tab or download id is ignored"
+        "packages/phone/ios/PhoneSystem.swift#receive(url: URL)"
       ]
     },
     {
@@ -3971,8 +3937,7 @@
       "detected": false,
       "guard": "a Home Screen quick action maps only through the fixed PhoneSystemLinks.quickActions table; on Android the static shortcuts start the unexported ShortcutActivity, which only the launcher acting for Ardia can start, and it adds the link key",
       "checks": [
-        "packages/phone/ios/PhoneSystem.swift#quickActions",
-        "apps/phone/android/app/src/main/java/com/ardia/browser/android/system/ShortcutActivity.kt#LinkKey.EXTRA"
+        "packages/phone/ios/PhoneSystem.swift#quickActions"
       ]
     },
     {
@@ -3981,8 +3946,6 @@
       "detected": false,
       "guard": "App Intent parameters from Siri and Shortcuts: OpenURLInArdiaIntent refuses a non http(s) URL, SearchWithArdiaIntent's query is trimmed and then cut to 2,048 UTF-16 units with control characters flattened by linkRules; Android reads the full ACTION_WEB_SEARCH, ACTION_SEARCH and ACTION_PROCESS_TEXT extra before words() limits it to 65,536 UTF-16 units",
       "checks": [
-        "apps/phone/ios/Ardia/Intents.swift#notWebPage",
-        "apps/phone/src/lib/inputLimits.ts#flatText",
         "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#LONGEST_TEXT"
       ]
     },
@@ -3994,15 +3957,11 @@
       "checks": [
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareInput.swift#public static func resolve",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareInput.swift#static func load",
-        "apps/phone/scripts/share-page.test.mjs#Safari Share preprocessing refuses an oversized URL and caps the title",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#script, file and data links are refused by name",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#a title containing a credentialed URL drops the username and password",
         "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#a provider that never answers can't hold the sheet past the deadline",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemInputLimits.swift#sharedSearch",
-        "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#sharedSearch",
-        "apps/phone/android/app/src/main/java/com/ardia/browser/android/share/PhoneShareActivity.kt#TEXT_LIMIT",
-        "apps/phone/android/app/src/main/java/com/ardia/browser/android/share/PhoneShareActivity.kt#openInMain",
-        "apps/phone/android/app/src/test/java/com/ardia/browser/android/ShareSheetTest.kt#aLongSharedSearchFitsTheIntakeLimitAfterEncodingAndSigning"
+        "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#sharedSearch"
       ]
     },
     {
@@ -4022,9 +3981,7 @@
       "guard": "An open item in the App Group inbox becomes an open link only when SharedLink accepts it. The app keeps the fallback file until JavaScript handles and acknowledges the open. A bounded receipt for the signed request UUID suppresses replays after inbox cleanup. An add stays in the native inbox until the app acknowledges a durable SQLite write, and SQLite retains a deletion receipt through native removal and the queued replay window. linkRules checks http(s), control characters and the 32 KiB limit again before opening a link. phone-share:outbox describes how the store reads and retains queued items.",
       "checks": [
         "packages/phone/ios/PhoneSystem.swift#private func drainInbox",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#an interrupted open survives a restart before JS acknowledges it",
-        "apps/phone/src/state/browse/deckUndo.test.ts#Share Add stays pending in the native inbox when SQLite falls back to memory",
-        "apps/phone/src/state/links/linkRules.ts#isCleanUrl"
+        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#an interrupted open survives a restart before JS acknowledges it"
       ]
     },
     {
@@ -4043,11 +4000,7 @@
       "guard": "the page title in browser state and visit payloads crosses the bridge cut to 1,024 UTF-16 units (PagePayloads.pageTitle on both phones). Tab writes cut titles to 1,024 UTF-16 units before SQLite stores them. New and imported history visits use the same title limit and drop URLs over 32 KiB of UTF-8. Sync can still export longer titles from existing rows",
       "checks": [
         "packages/phone/ios/PagePayloads.swift#pageTitle",
-        "packages/phone/android/src/main/java/com/ardia/phone/PagePayloads.kt#pageTitle",
-        "apps/phone/src/state/history/historyLog.ts#storedTitle",
-        "apps/phone/src/state/store/browserDatabase.ts#clampText",
-        "apps/phone/src/state/legacy/importRules.ts#planVisit",
-        "apps/phone/src/state/history/historyLog.test.ts#a page can't store a megabyte title"
+        "packages/phone/android/src/main/java/com/ardia/phone/PagePayloads.kt#pageTitle"
       ]
     },
     {
@@ -4056,8 +4009,7 @@
       "detected": false,
       "guard": "tabs and history a Mac sends through the sync folder reach the phone's database only with an http(s) address (PhoneBrowsingSource.isSyncable) and their titles are cut to 1,024 characters when the tab is written",
       "checks": [
-        "packages/phone/ios/PhoneSync/Sources/PhoneSync/PhoneBrowsingSource.swift#isSyncable",
-        "apps/phone/src/state/store/browserDatabase.ts#LONGEST_TITLE"
+        "packages/phone/ios/PhoneSync/Sources/PhoneSync/PhoneBrowsingSource.swift#isSyncable"
       ]
     },
     {

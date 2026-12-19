@@ -23,13 +23,13 @@ test("only trusted runs save the Phonon cache main and release builds restore", 
 });
 
 test("a workflow that builds an older commit skips the engine step when that commit has no action", () => {
-  for (const name of ["android-lab-apk.yml", "android-release.yml"]) {
+  for (const name of ["android-release.yml"]) {
     assert.match(readFileSync(join(WORKFLOWS, name), "utf8"), /\n        if: \$\{\{ hashFiles\('\.github\/actions\/phonon-android\/action\.yml'\) != '' \}\}\n        uses: \.\/\.github\/actions\/phonon-android\n/, name);
   }
 });
 
 test("no workflow that builds Phonon runs on pull_request_target", () => {
   const users = readdirSync(WORKFLOWS).filter((name) => readFileSync(join(WORKFLOWS, name), "utf8").includes("uses: ./.github/actions/phonon-android"));
-  assert.ok(users.length >= 3, `the Android workflows build Phonon (found ${users.join(", ")})`);
+  assert.ok(users.length >= 1, `the Android release workflow builds Phonon (found ${users.join(", ")})`);
   for (const name of users) assert.doesNotMatch(readFileSync(join(WORKFLOWS, name), "utf8"), /\n  pull_request_target:/, name);
 });

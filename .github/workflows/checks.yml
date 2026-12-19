@@ -11,7 +11,6 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "apps/site/**"
-      - "apps/phone/**"
       - "apps/android/scripts/android-version.ts"
       - "apps/cli/**"
       - "apps/docs/**"
@@ -93,7 +92,6 @@ jobs:
     outputs:
       code: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.code == 'true' }}
       repo: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.repo == 'true' }}
-      phone: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.phone == 'true' }}
       docs: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.docs == 'true' }}
       pin: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.pin == 'true' }}
       vault: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.vault == 'true' }}
@@ -115,7 +113,6 @@ jobs:
             code:
               - ".gitattributes"
               - "apps/browser/**"
-              - "apps/phone/scripts/**"
               - "apps/site/src/assets/**"
               - "apps/site/src/scripts/meadowApp.ts"
               - "apps/site/src/scripts/meadow/**"
@@ -152,9 +149,7 @@ jobs:
               - "apps/site/**"
               - "apps/cli/**"
               - "apps/docs/**"
-              - "apps/phone/scripts/**"
               - "apps/android/scripts/android-version.ts"
-              - "apps/phone/package.json"
               - "apps/browser/official-plugins.json"
               - "apps/browser/official-plugins-history.json"
               - "apps/browser/assets/offline-game/**"
@@ -180,11 +175,6 @@ jobs:
               - "apps/docs/**"
               - "infra/docs/**"
               - "infra/hexclave-cli/**"
-              - ".github/workflows/checks.yml"
-            phone:
-              - "apps/phone/**"
-              - "packages/phone/**"
-              - "packages/core/**"
               - ".github/workflows/checks.yml"
             pin:
               - "apps/browser/official-plugins.json"
@@ -335,42 +325,6 @@ jobs:
       - name: Vouch and stale tests
         if: ${{ !cancelled() && matrix.shard == 1 }}
         run: node --test --test-concurrency="$(nproc)" .github/vouch/vouch.test.cjs .github/vouch/engine.test.cjs .github/stale/stale.test.cjs .github/cla/cla.test.cjs .github/land/gate.test.cjs .github/land/ui-surface.test.cjs .github/land/json-merge.test.cjs .github/land/merge-main.test.cjs .github/land/shepherd.test.cjs .github/land/nudge.test.cjs
-
-  phone:
-    name: phone typecheck and node tests
-    needs: [gate, changes]
-    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) && (needs.changes.result != 'success' || needs.changes.outputs.phone == 'true') }}
-    concurrency:
-      group: checks-phone-${{ github.ref }}
-      cancel-in-progress: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: apps/phone
-    steps:
-      - name: Parallel checkout
-        working-directory: .
-        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-      - uses: ./.github/actions/tune-runner
-        with:
-          eatmydata: "true"
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: apps/phone/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - name: Typecheck
-        run: pnpm run typecheck
-      - name: Node tests
-        if: ${{ !cancelled() }}
-        run: pnpm test
 
   vault:
     name: Cloud Vault plugin and service

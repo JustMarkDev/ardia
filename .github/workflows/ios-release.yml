@@ -10,9 +10,9 @@ on:
         options: [status, dry-run, upload, device, public-link, listing, app-store, add-tester, expire, certificate]
         default: status
       app:
-        description: dry-run, upload, device, listing and app-store modes only. native archives and preflights the SwiftUI app in apps/iphone under the shipping identity (apps/iphone/Config/release-contract.json); expo archives and preflights apps/phone
+        description: dry-run, upload, device, listing and app-store modes only. native archives and preflights the SwiftUI app in apps/iphone under the shipping identity (apps/iphone/Config/release-contract.json)
         type: choice
-        options: [native, expo]
+        options: [native]
         default: native
       build:
         description: Build number (empty takes the one after the highest uploaded)
@@ -359,16 +359,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - if: inputs.app != 'native'
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-      - if: inputs.app != 'native'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: apps/phone/pnpm-lock.yaml
-      - if: inputs.app == 'native'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
           package-manager-cache: false
@@ -380,7 +371,7 @@ jobs:
             [ -n "$RELEASE_VERSION" ] || echo "RELEASE_VERSION=$pinned" >> "$GITHUB_ENV"
           else
             if [ -n "$RELEASE_VERSION" ] && [ "$RELEASE_VERSION" != "$pinned" ]; then
-              echo "::error::Leave version empty for TestFlight. This workflow uses $pinned from apps/iphone/Config/release-version (apps/phone/ARCHITECTURE.md)."
+              echo "::error::Leave version empty for TestFlight. This workflow uses $pinned from apps/iphone/Config/release-version."
               exit 1
             fi
             echo "RELEASE_VERSION=$pinned" >> "$GITHUB_ENV"
@@ -390,22 +381,21 @@ jobs:
       - name: The app to archive
         run: |
           case "$APP" in
-            expo | native) echo "### Archiving the $APP iPhone app" >> "$GITHUB_STEP_SUMMARY" ;;
-            *) echo "::error::app is expo or native, not '$APP'"; exit 1 ;;
+            native) echo "### Archiving the $APP iPhone app" >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "::error::app must be native, not '$APP'"; exit 1 ;;
           esac
       - id: cas-key
         run: |
           xcode="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
           echo "xcode=$xcode" >> "$GITHUB_OUTPUT"
-          echo "prefix=xcode-cas-${{ inputs.app == 'native' && 'iphone-native' || 'phone' }}-release-$xcode-$(date -u +%Y-%m)-" >> "$GITHUB_OUTPUT"
+          echo "prefix=xcode-cas-iphone-native-release-$xcode-$(date -u +%Y-%m)-" >> "$GITHUB_OUTPUT"
       - id: cas
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/cas
           key: ${{ steps.cas-key.outputs.prefix }}${{ github.sha }}
           restore-keys: ${{ steps.cas-key.outputs.prefix }}
-      - if: inputs.app == 'native'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             .ci/ardia-ui
@@ -415,33 +405,7 @@ jobs:
           restore-keys: |
             mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-
             mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-
-      - if: inputs.app != 'native'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: apps/phone/ios/Pods
-          key: phone-pods-${{ hashFiles('apps/phone/ios/Podfile.lock', 'apps/phone/pnpm-lock.yaml') }}
-          restore-keys: phone-pods-
-      - id: rn-key
-        if: inputs.app != 'native'
-        run: echo "key=$(scripts/ci/pod-install.sh --cache-key)" >> "$GITHUB_OUTPUT"
-      - id: rn-cache
-        if: inputs.app != 'native'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/Library/Caches/ReactNative
-          key: ${{ steps.rn-key.outputs.key }}
-      - if: inputs.app != 'native'
-        uses: ./.github/actions/core-rs-xcframework
-      - if: inputs.app != 'native'
-        name: The Expo app's dependencies and Pods
-        run: |
-          set -euo pipefail
-          (cd apps/phone && pnpm install --frozen-lockfile)
-          scripts/ci/pod-install.sh
-          git diff --exit-code -- apps/phone/ios/Podfile.lock || { echo "::error::pod install changed apps/phone/ios/Podfile.lock: commit the lockfile pod install writes"; exit 1; }
-          git diff --exit-code -- apps/phone/ios ':!apps/phone/ios/Pods' || { echo "::error::pod install rewrote the iPhone project (diff above): run pod install locally and commit what it writes"; exit 1; }
       - id: rust-env
-        if: inputs.app == 'native'
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: mobile-core-macos-v2
@@ -510,12 +474,8 @@ jobs:
             args+=(--lab)
           fi
           export RELEASE_COMPILATION_CACHE_CAS_PATH="$GITHUB_WORKSPACE/.ci/cas"
-          if [ "$APP" = native ]; then
-            export RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm-iphone"
-          fi
-          script=apps/phone/scripts/release-ios
-          [ "$APP" != native ] || script=apps/iphone/scripts/release-ios
-          "$script" "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          export RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm-iphone"
+          apps/iphone/scripts/release-ios "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - if: ${{ !cancelled() && steps.cas.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

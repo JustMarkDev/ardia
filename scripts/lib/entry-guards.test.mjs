@@ -11,9 +11,6 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const GUARDED = [
   "scripts/benchmarks/desktop/seed.mjs",
   "apps/android/scripts/android-version.ts",
-  "apps/phone/scripts/bundle-export.ts",
-  "apps/phone/scripts/bundle-guard.ts",
-  "apps/phone/scripts/phone-sync-relay.mjs",
   "engine/ardiacore-linux/tests/sync_reference.mjs",
   "scripts/lib/release-note.mjs",
   "scripts/benchmarks/desktop/gate-verdict.mjs",
@@ -31,7 +28,6 @@ const GUARDED = [
   "scripts/linux/ubo-seed.mjs",
   "scripts/linux/sign-update.mjs",
   "scripts/windows/sign-update.mjs",
-  "apps/phone/scripts/glass-plate-check.mjs",
   "scripts/ci/parity-tests.mjs",
   "scripts/ci/promises.mjs",
   "scripts/ci/cache-trust.mjs",

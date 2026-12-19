@@ -705,17 +705,16 @@ test("a build that ran, with a job its own condition skipped, is not started aga
 test("the run-ci label re-runs the skipped build of every gated workflow", async () => {
   const github = fakeGithub({
     runs: { s9: [runOf(9, 900)] },
-    androidRuns: { s9: [runOf(9, 950)] },
     linuxEngineRuns: { s9: [runOf(9, 970)] },
     gpuiRuns: { s9: [runOf(9, 990)] },
-    jobs: { 900: GATE_SKIPPED, 950: GATE_SKIPPED, 970: GATE_SKIPPED, 990: [{ name: "gate", conclusion: "success" }, { name: "compile (Debug)", conclusion: "skipped" }] },
+    jobs: { 900: GATE_SKIPPED, 970: GATE_SKIPPED, 990: [{ name: "gate", conclusion: "success" }, { name: "compile (Debug)", conclusion: "skipped" }] },
   });
   await invoke("run", {
     github,
     eventName: "pull_request_target",
     payload: { action: "labeled", label: { name: "run-ci" }, pull_request: pr(9, "stranger", { sha: "s9" }) },
   });
-  assert.deepEqual(github.named("actions.reRunWorkflow").map((call) => call.params.run_id), [900, 950, 970, 990]);
+  assert.deepEqual(github.named("actions.reRunWorkflow").map((call) => call.params.run_id), [900, 970, 990]);
 });
 
 test("Engine CI re-runs when its vouch job let nothing through, whatever its engine gate decided", async () => {

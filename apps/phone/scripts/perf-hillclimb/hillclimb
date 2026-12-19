@@ -1,8 +1,0 @@
-#!/bin/bash
-set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
-if [ $# -lt 1 ] || [ "$1" = "--help" ] || [ "$1" = "-h" ] || [ "$1" = "help" ]; then
-  cat "$here/README.md"
-  [ $# -ge 1 ] && exit 0 || exit 64
-fi
-exec python3 -I "$here/hillclimb.py" "$@"

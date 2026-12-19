@@ -1109,7 +1109,6 @@ test("test-only, doc-only, CI-only and engine changes need no visual proof", () 
     ["crates/ardia-ui/src/tests/a11y_labels.rs", "crates/ardia-ui/src/onboarding/tests.rs", "crates/ardia-ui/src/sidebar/row_test.rs"],
     ["crates/ardia-state/src/tabs.rs", "scripts/agent/land", "engine/chromium/ardia/core.cc", ".github/land/gate.cjs", "README.md"],
     ["apps/site/src/content/release-notes/1.2.0.md", "apps/site/src/data/release.json", "apps/site/src/data/bench.json", "apps/site/src/pages/llms.txt.ts", "apps/site/src/data/paint.test.ts"],
-    ["apps/phone/src/state/tabs/tabs.test.ts", "apps/phone/src/components/__tests__/Bar.tsx", "apps/phone/scripts/build.sh", "apps/phone/ios/ArdiaTests/TabTests.swift", "apps/phone/android/app/src/test/java/com/ardia/TabTest.kt", "apps/phone/app.json", "apps/phone/AGENTS.md"],
     ["apps/browser/src/components/Sidebar.test.tsx", "crates/ardia-ui/src/settings/whats_sent.json", "crates/ardia-theme/src/tests/tokens.rs"],
     ["packages/shaders/scripts/meadow.mjs", "packages/shaders/package.json", "packages/shaders/src/generated/native.ts", "packages/shaders/assets/meadow/posters.json", "packages/shaders/src/meadow.test.tsx"],
   ];
@@ -1124,11 +1123,6 @@ test("UI source in every visible surface needs visual proof", () => {
     "crates/ardia-ui/src/sidebar/row.rs",
     "crates/ardia-theme/src/tokens.rs",
     "apps/browser/src/components/Omnibox.tsx",
-    "apps/phone/src/components/ui/Button.tsx",
-    "apps/phone/ios/Ardia/TabBar.swift",
-    "apps/phone/android/app/src/main/java/com/ardia/TabBar.kt",
-    "apps/phone/android/app/src/main/res/layout/bar.xml",
-    "apps/phone/assets/icon.png",
     "apps/site/src/components/Hero.astro",
     "apps/site/src/styles/global.css",
     "packages/shaders/src/meadow.tsx",
@@ -1282,10 +1276,10 @@ test("a Dependabot PR never pages its changed files, while a PR labelled visual-
 });
 
 test("snapshot images and Android config XML aren't UI changes, while Android resources are", () => {
-  for (const file of ["apps/browser/src/components/__snapshots__/Omnibox.png", "apps/browser/src/components/__snapshots__/Omnibox.tsx.snap", "apps/phone/android/app/src/main/res/xml/backup_rules.xml", "apps/phone/android/app/src/main/res/xml/data_extraction_rules.xml", "packages/phone/android/res-system/xml/backup_rules.xml", "packages/phone/android/src/main/java/com/ardia/sync/SyncJoin.kt", "apps/phone/android/app/src/main/AndroidManifest.xml", "apps/phone/android/app/build.xml"]) {
+  for (const file of ["apps/browser/src/components/__snapshots__/Omnibox.png", "apps/browser/src/components/__snapshots__/Omnibox.tsx.snap", "packages/phone/android/res-system/xml/backup_rules.xml", "packages/phone/android/src/main/java/com/ardia/sync/SyncJoin.kt"]) {
     assert.equal(gate.isUiFile(file), false, file);
   }
-  for (const file of ["apps/phone/android/app/src/main/res/layout-land/bar.xml", "packages/phone/android/res-system/layout/widget_mac_tabs_initial.xml", "packages/phone/android/res-launcher/mipmap-anydpi-v26/ic_launcher.xml", "packages/phone/android/ardia-design/src/main/java/com/ardia/design/Colors.kt", "packages/phone/android/ardia-design/src/main/res/values/strings.xml", "packages/phone/src/materialSchemes.ts", "apps/phone/android/app/src/main/res/drawable-v24/splash.xml", "apps/phone/android/app/src/main/res/values-night/colors.xml", "apps/phone/android/app/src/main/res/color/tint.xml", "apps/phone/android/app/src/main/res/anim/slide.xml", "apps/phone/android/app/src/main/res/menu/tabs.xml", "apps/phone/android/app/src/main/res/navigation/graph.xml", "apps/phone/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml"]) {
+  for (const file of ["packages/phone/android/res-system/layout/widget_mac_tabs_initial.xml", "packages/phone/android/res-launcher/mipmap-anydpi-v26/ic_launcher.xml", "packages/phone/android/ardia-design/src/main/java/com/ardia/design/Colors.kt", "packages/phone/android/ardia-design/src/main/res/values/strings.xml", "packages/phone/src/materialSchemes.ts"]) {
     assert.equal(gate.isUiFile(file), true, file);
   }
 });

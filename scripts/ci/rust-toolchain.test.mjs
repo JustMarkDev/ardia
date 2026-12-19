@@ -385,11 +385,7 @@ test("the checker catches each way a workflow can download Rust without retries"
   }
 });
 
-test("corex's Phonon build ships scripts/ci/rustup.sh with the phone scripts it archives", () => {
-  const corex = readFileSync(join(REPO, "apps/phone/scripts/corex-build"), "utf8");
-  assert.match(corex, /^toolPaths=\(apps\/phone\/scripts [^)]*\)$/m);
-  assert.match(corex, /^if git -C "\$src" cat-file -e "\$head:scripts\/ci\/rustup\.sh" 2>\/dev\/null; then toolPaths\+=\(scripts\/ci\/rustup\.sh\); fi$/m, "build-phonon-android finds the helper at ../ci/rustup.sh, so corex-build archives it whenever the tools commit has it");
-  assert.match(corex, /^for shared in [^;]*\bscripts\/phonon\b[^;]*; do$/m, "build-apk runs build-phonon-android from the archived tools, so corex-build archives scripts/phonon");
+test("Phonon's Android build falls back to rustup when the helper script is absent", () => {
   const phonon = readFileSync(join(REPO, "scripts/phonon/build-phonon-android"), "utf8");
   assert.match(phonon, /^\[ -x "\$retriedRustup" \] \|\| retriedRustup=rustup$/m, "an older tools archive without the helper still builds");
 });

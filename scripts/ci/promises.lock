@@ -2,8 +2,6 @@ issue	hash	file	test
 514	c420bd8d824263bf	packages/sync/src/fileHealth.test.ts	a set-aside file stays given up while it fails, is read once it's whole, and a file read whole leaves nothing in flight
 835	3f4da915e4a92e06	packages/core/src/url.test.ts	fixupUrl reads the host up to the first / ? or #: one trailing dot, a 1-5 digit port, labels never start or end in a hyphen
 851	525ef67b89f32245	packages/core/src/suggest.test.ts	a typed address opens as typed: a saved #fragment of the same page never replaces it
-3339	3ef0ff737108e304	apps/phone/src/state/toasts/placement.test.ts	over a page the toast clears the floating bar by 64 points, and Android's Material You bar, 8 above the safe area and 64 tall, by its top plus a gap (#3339)
 3378	5595004da191dde1	packages/ardiacore/tests/ubo-scriptlets.test.mjs	the bundled proxy wrappers refuse prototype cycles like native functions and never hang
 3378	191d65eb73590817	packages/ardiacore/tests/ubo-scriptlets.test.mjs	the bundled x.com rules leave toString alone and keep the XHR wrapper safe from cycles
 3378	af3df841294d6405	packages/ardiacore/tests/ubo-scriptlets.test.mjs	the patched proxy wrappers refuse prototype cycles like native functions and never hang
-3416	772c532bd9a7dfdb	apps/phone/scripts/one-sqlite-engine.test.mjs	the phone's native code reaches SQLite only through expo-sqlite's engine

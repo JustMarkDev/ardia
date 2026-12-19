@@ -13,7 +13,7 @@ export const CACHE_STAMP = "deps.json";
 export const USERS_DIR = ".users";
 const LINKED_DOT_ENTRIES = new Set([".bin"]);
 const WORKSPACE_SCOPE = "@ardia";
-export const OWN_INSTALLS = ["apps/phone"];
+export const OWN_INSTALLS = [];
 const MARKER_VERSION = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 

@@ -88,7 +88,7 @@ description re-checks it. A file list GitHub can't page to the end (no cursor, a
 changed total count) waits instead of passing.
 
 - **UI files.** `crates/ardia-ui/src/**` and `crates/ardia-theme/src/**` Rust; `apps/browser/src/components/**`;
-  `apps/phone/src`, `assets`, `ios` and `android` source, layouts and images; `apps/site/src/**` pages, components,
+  `apps/iphone` and `apps/android` source, layouts and images; `apps/site/src/**` pages, components,
   styles, scripts and assets; `packages/shaders` `src` (except generated native types), `assets` and `windows`
   source, pages and images. Android XML counts only under UI resource directories (`res/layout*`, `drawable*`,
   `values*`, `color*`, `anim*`, `menu*`, `navigation*`, `mipmap*`, `font*`). Tests and snapshots never

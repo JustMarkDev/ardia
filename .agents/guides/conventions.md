@@ -24,8 +24,7 @@ mismatched engine.
   `crates/ardia-sync`, `crates/ardia-fs`, `crates/ardia-shell`). See `.agents/guides/architecture.md` for the crate map
   and `.agents/skills/ardia-design-system/SKILL.md` for desktop UI tokens, surfaces and component rules (enforced by
   `scripts/gpui-invariants.test.mjs`).
-- **Phone (`apps/phone/src`)**: keeps the React Native folder and import direction rules on review (see
-  `apps/phone/ARCHITECTURE.md`):
+- **Mobile (`apps/iphone`, `apps/android`)**: native SwiftUI and Compose apps backed by `crates/ardia-mobile`:
 
 ```
 App.tsx                 entry point
@@ -83,14 +82,13 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
 ## Workspaces
 
 - Two pnpm workspaces. The root workspace (`pnpm-workspace.yaml`) holds `packages/core` and `packages/sync`; the
-  desktop app is Rust (`crates/`, Cargo). `apps/phone` is its own workspace with `packages/phone`, on Expo and React
-  Native, with its own lockfile (`apps/phone/ARCHITECTURE.md` › Layout). They share only `@ardia/core`, plain TypeScript
+  desktop app is Rust (`crates/`, Cargo), and native iPhone (`apps/iphone`) and Android (`apps/android`) link the shared Rust mobile core (`crates/ardia-mobile`). TypeScript packages share `@ardia/core`
   linked into the phone.
 - A package belongs to one workspace, never both. Install each from its own root under `scripts/agent/locked pod`.
 
 ## Files
 
-- In TypeScript/React Native packages (`apps/phone/src`, `packages/*/src`), components are `PascalCase.tsx`, other
+- In TypeScript packages (`packages/*/src`), components are `PascalCase.tsx`, other
   modules are `camelCase.ts`, and platform twins add their suffix (`.macos`, `.ios`, `.windows`, `.linux`, `.win`,
   `.mac`, `.desktop`, `.web`, `.native`).
 - At most 400 lines per TS/TSX file (`apps/browser/src`, `packages/*/src`), 600 per native file (`crates/**/*.rs`,

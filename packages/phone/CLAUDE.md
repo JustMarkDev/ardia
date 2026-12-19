@@ -1,1 +1,1 @@
-@../../apps/phone/AGENTS.md
+@../../apps/iphone/AGENTS.md

@@ -1,7 +1,7 @@
 # Native iPhone app
 
 Rules and map for `apps/iphone`, `packages/mobile-core` and the `ardia-mobile*` crates. The root `AGENTS.md` still
-applies (no comments in code, no attribution, issues first). `apps/phone/AGENTS.md` covers the Expo app.
+applies (no comments in code, no attribution, issues first).
 
 ## What this is
 
@@ -129,7 +129,7 @@ App identity
 - Isolated is the default for Xcode, CI and every command in this file. It installs beside Expo and cannot see the
   Expo container.
 - Replacement is opt-in only: pass `ARDIA_IDENTITY=replacement` to `xcodebuild`. It matches the shipping Expo app
-  (`apps/phone/ios`): bundle ids `com.ardia.browser.ios` plus `.share`, `.open` and `.widgets`, products `Ardia.app`,
+  the shipping identity: bundle ids `com.ardia.browser.ios` plus `.share`, `.open` and `.widgets`, products `Ardia.app`,
   `ArdiaShare.appex`, `ArdiaOpen.appex` and `ArdiaWidgets.appex`, team `U5L5T3NGVV`, app group
   `group.com.ardia.browser.ios`, `ardia://` links, the `com.ardia.browser.ios.sync` task and the
   `com.ardia.browser.ios.{in-app-logins,chatgpt,control.*}` names. Installing it over Expo keeps Expo's data
@@ -254,7 +254,7 @@ always the replacement identity.
   kinds, purpose strings and the keys Apple refuses in a default browser. `retiredFromExpo` lists what the native app
   drops on purpose.
 - `scripts/release-parity.test.mjs` (Conventions CI, Linux, no Xcode) resolves the generated project's Release
-  settings and plists under `ARDIA_IDENTITY=replacement` and holds them to the contract. While `apps/phone/ios`
+  settings and plists under `ARDIA_IDENTITY=replacement` and holds them to the contract. While the legacy iOS project
   exists it holds the Expo project to the same contract, and checks that purpose strings, extension `NSExtension`
   dictionaries, export options and `release-ios` arguments match Expo's. Change the contract only with the owner's
   agreement: a changed bundle id, app group, scheme, icon name or widget kind strands existing users' data, links,

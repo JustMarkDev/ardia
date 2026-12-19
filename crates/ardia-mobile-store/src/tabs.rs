@@ -3,8 +3,6 @@ pub use ardia_browsing_core::url::is_syncable_url;
 
 pub const POSITION_STEP: f64 = 1024.0;
 pub const UNDO_LIMIT: usize = 20;
-pub const RECENT_TABS_LIMIT: usize = 8;
-pub const ARCHIVE_CARD_THRESHOLD: usize = 8;
 pub const ARCHIVE_RETENTION_MS: i64 = ardia_browsing_core::history::HISTORY_RETENTION_MS;
 pub const ARCHIVE_LIMIT: usize = 2000;
 pub const MOST_MOVED_TABS: usize = 2000;

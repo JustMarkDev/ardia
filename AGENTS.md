@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Ardia is a macOS, windows, linux, ios, android browser (GPUI/Rust desktop app in `crates/`, ArdiaCore Chromium framework in `engine/`, Expo phone app in `apps/phone/`, shared cores in `packages/`).
+Ardia is a macOS, windows, linux, ios, android browser (GPUI/Rust desktop app in `crates/`, ArdiaCore Chromium framework in `engine/`, native iPhone app in `apps/iphone/`, native Android app in `apps/android/`, shared cores in `packages/`).
 
 This file holds universal rules and pointers. Read the domain guide in `.agents/guides/` or the nearest nested `AGENTS.md` before working in that area.
 
@@ -21,7 +21,7 @@ This file holds universal rules and pointers. Read the domain guide in `.agents/
 - **No comments in code.** Never write comments (`//`, `/* */`, `#`, `<!-- -->`, doc comments) in any source, script, or config file. Name things so code reads itself and put the "why" in the commit message. Only tool-read directives stay: shebangs, license headers, compiler/linter/type directives (`@ts-expect-error`, `eslint-disable`, `#pragma`, `swiftlint:`, `# noqa`), and a script's `--help` header. Enforced by `node apps/browser/src/conventions.test.mjs`.
 - **Engine builds are CI-first.** All six desktop engine platforms (`mac-arm64`, `mac-x64`, `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`) build, seed, package, and publish on Blacksmith Engine CI (`.github/workflows/engine-ci.yml`, `.github/workflows/engine-seed.yml`). Local `~/chromium-build` checkouts are not required (local GPUI builds fetch prebuilt engines automatically). When a fix belongs in `engine/`, make it in-branch rather than hacking around it in UI code, verify patch series with `scripts/engine/series-zero-fuzz.py --platform all`, and validate via Engine CI (`/engine` on PRs or push to `main`).
 - **Never steal focus or touch user data.** Launch test builds only as hidden instances (`open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=<short scratch dir under ~> ...`); only behavior that needs Ardia active or a key-window change (auto-PiP on deactivation), or a native surface background mode suppresses (`NSMenu` menus, alerts, open and save panels), is filmed from a visible scratch copy under `scripts/agent/locked pointer` on an unlocked test Mac nobody is using (`.agents/guides/verification.md`). Never touch live profiles, keychain, sync folders, the general pasteboard, `~/Downloads`, `~/Documents`, or `~/Desktop`, and never click system permission dialogs. Scrub `Chromium/Singleton*` and `Chromium/ardia-profile-owner` and disable sync before launching on any copied profile.
-- **AI only through the plugin.** The base browser contains and runs zero AI code. AI ships as an opt-in first-party plugin using public extension points only. Phone exceptions (Browse for Me, Pinch to Summarize) are documented in `apps/phone/`.
+- **AI only through the plugin.** The base browser contains and runs zero AI code. AI ships as an opt-in first-party plugin using public extension points only. Phone exceptions (Browse for Me, Pinch to Summarize) are documented in `apps/iphone/AGENTS.md`.
 - **Keep the CLI backwards compatible.** Preserve existing `ardia` commands and control-socket wire contracts with aliases or fallbacks. Publish nightly CLI builds under `@nightly` so stable users keep working. Errors must distinguish Ardia not running, `cliControl` being off, and a protocol or version mismatch, and tell users how to fix each.
 - **No attribution lines.** Commit messages and PR descriptions carry no `Co-Authored-By: <agent>`, `Generated with ...`, or session-link lines.
 - **No unrequested releases or public deploys.** Never cut/publish a release, deploy outside CI, or post publicly unless explicitly asked. Scheduled/background jobs stop at an open PR for review.
@@ -42,7 +42,7 @@ Every change must look right, run faster, fail gracefully, and pipe cleanly.
 - **Match local checks to the change.**
   - Rust (`crates/`): `scripts/gpui-checks.sh --touched fmt lint clippy test` (via `scripts/agent/run`); also run `--ci --runner ubuntu` when touching `cfg(not(macos))` paths.
   - Shared packages (`packages/`): `node apps/browser/src/conventions.test.mjs`, package tests, and `tsrs` typecheck.
-  - Phone (`apps/phone`, `packages/phone`): build full iOS/Android app targets for native Swift/Kotlin changes; keep iPhone and Android at feature parity (`apps/phone/AGENTS.md`).
+  - Phone (`apps/iphone`, `apps/android`, `packages/phone`): build full iOS/Android app targets for native Swift/Kotlin changes; keep iPhone and Android at feature parity (`apps/iphone/AGENTS.md`, `apps/android/README.md`).
   - Security & telemetry: add boundary rows in `apps/browser/src/boundaries.json` for untrusted inputs, and add consent-gated counts/timings/error events (`crates/ardia-telemetry`) with zero URLs, titles, or free text.
 - **Issues first, clean git hygiene, manual merge on green gate.** Every PR closes an issue (`Closes #N`). Use a git worktree (`scripts/agent/worktree-setup <dir>`) for isolated PRs, keep per-agent `CARGO_TARGET_DIR` inside `target/<name>`, stage only your own hunks, never pipe `git push` through `tail`/`head`, avoid polling GitHub (use `scripts/agent/land --watch <pr>`), label `land` only when completely ready, and merge by hand (`gh pr merge <pr> --squash`) once the Land gate is green.
 - **Human UI sign-off.** PRs that add or move visible desktop UI chrome or Settings controls require `ui-approved` regardless of `bug` labels or external PR scope. Run `node .github/land/ui-surface.cjs --diff origin/main...HEAD` before taking over or landing UI PRs. After reviewing before/after visual proof, any human contributor or maintainer driving the session can approve the change. They can add `ui-approved` or explicitly ask their agent in chat to add it. Agents must never add it on their own. If neither has label access, ask a maintainer who does.
@@ -60,8 +60,8 @@ Load the relevant guide or skill on demand before starting work in that area:
 | Multi-OS test lab on Apple Silicon Macs (macOS arm64/x86_64, Tart Linux X11/Wayland, Windows 11 ARM64 VM) | `.agents/guides/test-lab.md` |
 | Worktrees, opt-in push guard, stacked PRs, PR media, landing, second-opinion reviews | `.agents/guides/git-and-prs.md` |
 | Nightly/stable releases, perf gate, site deploys, symbolication | `.agents/guides/releasing.md` |
-| Phone (iOS + Android) rules & known gaps | `apps/phone/AGENTS.md` |
 | Native iPhone app (SwiftUI + Rust core via UniFFI): layout, build, decisions, gaps | `apps/iphone/AGENTS.md` |
+| Native Android app (Compose + Rust core via UniFFI): layout, build, architecture | `apps/android/README.md` |
 | Ardia maintainer skills (`release`, `stats`, `optimize-ci`, `ardia-design-system`) | `.agents/skills/<name>/SKILL.md` |
 | Personal workflow and generic design, motion, or language skills | Each contributor's own user skills directory, never this repo (repo rules win on any conflict) |
 | CLI & native GUI skills (`ardia`, `cua-driver`) | Installed/updated via `ardia skills install --auto` |
@@ -72,6 +72,6 @@ Load the relevant guide or skill on demand before starting work in that area:
 - `engine/`: ArdiaCore (`engine/chromium` `//chrome/browser/ardia`, `engine/ardiacore` `//ardia/core`, `engine/ardiacore-linux`, `engine/patches`).
 - `spec/`: cross-cutting product specs (`dia-parity.md`, `dia-spec.md`, `privacy.md`, `config.md`, `control-socket.md`, `automation.md`, `cli.md`, `feedback.md`, `omnibox-ux.md`, `peek-motion.md`, `plugins-v3.md`, `onboarding-redesign.md`, `engine/`, `known-issues/`, `research/`).
 - `assets/brand/`: Ardia brand marks and icon build scripts.
-- `apps/phone/`, `packages/phone/`: Expo iOS + Android apps (`apps/phone/AGENTS.md`, `ARCHITECTURE.md`) and native Swift/Kotlin modules.
+- `apps/iphone/`, `apps/android/`, `packages/phone/`: native SwiftUI iPhone app, native Compose Android app, and shared Android/mobile native assets.
 - `apps/browser/` (conventions, boundaries, official-plugins pin), `packages/{ardiacore,core,core-rs,import,sync}`: shared cores, sync, and engine helper scripts.
 - `apps/site/` (`ardia.dev`, with release notes in `src/content/release-notes/`), `apps/docs/` (`ardia.dev/docs`), `apps/dashboard/`, `apps/videos/`, `infra/`, `extras/`, `scripts/`, `patches/`, `version.env`.

@@ -597,22 +597,18 @@ test("preflight --app native reads the SwiftUI app's own Info.plist, privacy man
   assert.match(unknown.stderr, /--app is expo or native, not react/);
 });
 
-test("both apps in the repo pass preflight and share one version pin and first build from apps/iphone/Config", () => {
+test("the native app in the repo passes preflight using apps/iphone/Config", () => {
   const native = spawnSync(process.execPath, [script, "preflight"], { encoding: "utf8" });
   assert.equal(native.status, 0, native.stderr);
   const pinned = readFileSync(fileURLToPath(new URL("../Config/release-version", import.meta.url)), "utf8").trim();
   const floor = readFileSync(fileURLToPath(new URL("../Config/first-iphone-only-build", import.meta.url)), "utf8").trim();
   assert.match(native.stdout, new RegExp(`^preflight passed for the native app: .*version ${pinned.replaceAll(".", "\\.")} from build ${floor}, for iPhone\n$`));
-  const expo = spawnSync(process.execPath, [script, "preflight", "--app", "expo"], { encoding: "utf8" });
-  assert.equal(expo.status, 0, expo.stderr);
-  assert.match(expo.stdout, /^preflight passed for the expo app: /);
-  assert.equal(expo.stdout.replace("expo", "native"), native.stdout);
 });
 
-test("the committed store passes listing --check for both apps without a key or a request", () => {
+test("the committed store passes listing --check for the native app without a key or a request", () => {
   const offline = `globalThis.fetch = () => { throw new Error("listing --check sent a request"); };`;
   const blank = { ASC_KEY: "", ASC_KEY_ID: "", ASC_ISSUER: "", ASC_REVIEW_CONTACT_FIRST_NAME: "", ASC_REVIEW_CONTACT_LAST_NAME: "", ASC_REVIEW_CONTACT_PHONE: "", ASC_REVIEW_CONTACT_EMAIL: "" };
-  for (const app of ["expo", "native"]) {
+  for (const app of ["native"]) {
     const run = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(offline)}`, script, "listing", "--check", "--app", app], {
       encoding: "utf8",
       env: { ...process.env, ...blank },

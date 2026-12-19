@@ -10,9 +10,9 @@ on:
         options: [dry-run, draft]
         default: dry-run
       app:
-        description: native builds the Compose and Rust app in apps/android as the same package, signed with the same key, so it installs over the Expo app as an update; expo builds the legacy Expo app in apps/phone
+        description: native builds the Compose and Rust app in apps/android
         type: choice
-        options: [native, expo]
+        options: [native]
         default: native
       commit:
         description: The commit to build (empty takes the head of the ref the run is dispatched on)
@@ -55,12 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           missing=""
-          needed="apps/android/scripts/android-version.ts packages/core/src/androidRelease.ts apps/android/scripts/sign-release-apk apps/android/scripts/sign-release-apk.test.sh apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh"
-          if [ "$APP" = native ]; then
-            needed="$needed apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py scripts/phonon/phonon-check.py"
-          else
-            needed="$needed apps/phone/scripts/build-apk apps/phone/scripts/check-release-apk apps/phone/test/r8/check-names.py"
-          fi
+          needed="apps/android/scripts/android-version.ts packages/core/src/androidRelease.ts apps/android/scripts/sign-release-apk apps/android/scripts/sign-release-apk.test.sh apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py scripts/phonon/phonon-check.py"
           for file in $needed; do
             [ -f "$file" ] || missing="$missing $file"
           done
@@ -68,16 +63,7 @@ jobs:
             echo "::error::This commit doesn't have the Android release scripts (missing:$missing). Dispatch from a commit that has them."
             exit 1
           fi
-      - if: inputs.app == 'expo'
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
-      - if: inputs.app == 'expo'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: apps/phone/pnpm-lock.yaml
-      - if: inputs.app == 'native'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
           package-manager-cache: false
@@ -120,11 +106,7 @@ jobs:
           target: aarch64-linux-android
       - id: gradle-key
         run: |
-          if [ "$APP" = native ]; then
-            echo "key=mobile-core-gradle-v1-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.gradle*', 'packages/mobile-core/android/**/*.gradle*', 'packages/mobile-core/android/core.properties') }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "key=gradle-phone-${{ hashFiles('apps/phone/android/gradle/wrapper/gradle-wrapper.properties', 'apps/phone/android/**/*.gradle', 'packages/phone/android/build.gradle', 'apps/phone/pnpm-lock.yaml') }}" >> "$GITHUB_OUTPUT"
-          fi
+          echo "key=mobile-core-gradle-v1-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.gradle*', 'packages/mobile-core/android/**/*.gradle*', 'packages/mobile-core/android/core.properties') }}" >> "$GITHUB_OUTPUT"
       - id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -134,18 +116,13 @@ jobs:
           key: ${{ steps.gradle-key.outputs.key }}-${{ steps.plan.outputs.commit }}
           restore-keys: |
             ${{ steps.gradle-key.outputs.key }}-
-            ${{ inputs.app == 'native' && 'mobile-core-gradle-v1-' || 'gradle-phone-' }}
+            mobile-core-gradle-v1-
       - name: The Android SDK parts the build pins
         run: |
           set -euo pipefail
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-          pkgs=("platforms;android-37.0" "build-tools;37.0.0")
-          if [ "$APP" = native ]; then
-            pkgs+=("platforms;android-36" "ndk;$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)")
-          else
-            pkgs+=("ndk;27.1.12297006" "cmake;3.22.1")
-          fi
+          pkgs=("platforms;android-37.0" "build-tools;37.0.0" "platforms;android-36" "ndk;$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)")
           missing=()
           for pkg in "${pkgs[@]}"; do
             dir="$sdk/${pkg//;//}"
@@ -176,20 +153,6 @@ jobs:
           lock: ${{ steps.rust-env.outputs.lock }}
           save: ${{ steps.rust-env.outputs.save }}
           main_scope: ${{ steps.rust-env.outputs.main_scope }}
-      - if: inputs.app == 'expo'
-        name: The phone app's dependencies
-        run: (cd apps/phone && pnpm install --frozen-lockfile)
-      - if: inputs.app == 'expo'
-        name: Build the release APK (lab off, sync not offered)
-        env:
-          COMMIT: ${{ steps.plan.outputs.commit }}
-          VERSION: ${{ steps.plan.outputs.version }}
-          ARDIA_GRADLE_WORKERS: "16"
-        run: |
-          set -euo pipefail
-          export TMPDIR="$RUNNER_TEMP"
-          ARDIA_APK_DIR="$RUNNER_TEMP/android-release" ARDIA_GRADLE_EPHEMERAL=1 \
-            apps/phone/scripts/build-apk "android-$VERSION" --store --commit "$COMMIT" --version "$VERSION"
       - if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -223,13 +186,9 @@ jobs:
         run: |
           set -euo pipefail
           apk="$RUNNER_TEMP/android-release/Ardia-$VERSION.apk"
-          if [ "$APP" = native ]; then
-            updater=required
-            [ "$MODE" = draft ] || updater=optional
-            python3 -I apps/android/scripts/check-release-apk "$apk" --commit "$COMMIT" --version "$VERSION" --signer "$RELEASE_SIGNER" --updater "$updater" | tee -a "$GITHUB_STEP_SUMMARY"
-          else
-            apps/phone/scripts/check-release-apk "$apk" --commit "$COMMIT" --version "$VERSION" --signer "$RELEASE_SIGNER" | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+          updater=required
+          [ "$MODE" = draft ] || updater=optional
+          python3 -I apps/android/scripts/check-release-apk "$apk" --commit "$COMMIT" --version "$VERSION" --signer "$RELEASE_SIGNER" --updater "$updater" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Stamp and checksum
         env:
           COMMIT: ${{ steps.plan.outputs.commit }}

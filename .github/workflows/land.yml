@@ -6,7 +6,6 @@ on:
   workflow_run:
     types: [in_progress, completed]
     workflows:
-      - Android
       - Arch repository
       - Checks
       - CLA

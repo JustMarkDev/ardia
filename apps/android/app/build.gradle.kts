@@ -14,7 +14,6 @@ val nativePackage = when (upgradeTarget) {
     else -> "com.shivamhwp.ardiarust"
 }
 val phoneShared = projectDir.resolve("../../../packages/phone")
-val phoneApp = projectDir.resolve("../../phone")
 
 abstract class GenerateSeededSchemes : DefaultTask() {
     @get:InputFile
@@ -317,8 +316,8 @@ abstract class GenerateMaterialSymbols : DefaultTask() {
 }
 
 val generateMaterialSymbols = tasks.register<GenerateMaterialSymbols>("generateMaterialSymbols") {
-    symbolsJson.set(phoneApp.resolve("assets/material-symbols.json"))
-    sfSymbolNames.set(phoneApp.resolve("src/components/ui/sfSymbolNames.ts"))
+    symbolsJson.set(projectDir.resolve("symbols/material-symbols.json"))
+    sfSymbolNames.set(projectDir.resolve("symbols/sfSymbolNames.ts"))
     destination.set(layout.buildDirectory.dir("generated/material-symbols"))
 }
 
