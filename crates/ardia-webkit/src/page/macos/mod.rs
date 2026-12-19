@@ -28,6 +28,9 @@ use objc2_web_kit::{
     WKWebpagePreferences, WKWebsiteDataStore, WKWindowFeatures,
 };
 
+use super::first_load::{
+    FirstLoad, FirstLoadOutcome, FirstLoadSlot, FirstLoadTarget, SavedHistory, begin_first_load,
+};
 use super::{
     Disposition, Evaluated, FIND_MAX_COUNT, FRAUD_WARNINGS, HIDE_PASSKEYS, PAGE_SCRIPT, PageNote,
     PageSpec, PageTheme, Pictured, Rgba, application_name, clear_types, count_script, default_zoom,
@@ -112,6 +115,7 @@ pub struct Ivars {
     reported_theme: RefCell<Option<String>>,
     sampled_tint_counted: Cell<bool>,
     error_document: Cell<bool>,
+    first_load: FirstLoadSlot,
 }
 
 type DecisionHandler = RcBlock<dyn Fn(WKNavigationActionPolicy, NonNull<WKWebpagePreferences>)>;
@@ -166,6 +170,7 @@ impl Ivars {
             reported_theme: RefCell::new(None),
             sampled_tint_counted: Cell::new(false),
             error_document: Cell::new(false),
+            first_load: FirstLoadSlot::default(),
         }
     }
 }

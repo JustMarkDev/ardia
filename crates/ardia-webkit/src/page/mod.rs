@@ -6,6 +6,8 @@ use sha2::{Digest, Sha256};
 
 use super::WebKitSink;
 
+#[cfg(any(target_os = "macos", test, kani))]
+mod first_load;
 #[cfg_attr(target_os = "macos", path = "macos/mod.rs")]
 mod platform;
 

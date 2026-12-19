@@ -1,0 +1,220 @@
+use std::cell::Cell;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedHistory {
+    pub state: Vec<u8>,
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstLoad {
+    pub url: String,
+    pub history: Option<SavedHistory>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstLoadOutcome {
+    Restored,
+    RestoreFellBack,
+    HistoryCleared,
+    Loaded,
+    Closed,
+    Superseded,
+}
+
+pub trait FirstLoadTarget {
+    fn owned(&self) -> bool;
+    fn armed(&self, ticket: u64) -> bool;
+    fn idle(&self) -> bool;
+    fn disarm(&self);
+    fn history_current(&self, generation: u64) -> bool;
+    fn restore(&self, state: &[u8]) -> bool;
+    fn load(&self, url: &str);
+}
+
+#[derive(Debug, Default)]
+pub struct FirstLoadSlot {
+    armed: Cell<u64>,
+}
+
+impl FirstLoadSlot {
+    pub fn arm(&self) -> u64 {
+        let ticket = NEXT_TICKET.with(|next| {
+            let ticket = next.get().wrapping_add(1).max(1);
+            next.set(ticket);
+            ticket
+        });
+        self.armed.set(ticket);
+        ticket
+    }
+
+    pub fn disarm(&self) {
+        self.armed.set(0);
+    }
+
+    pub fn holds(&self, ticket: u64) -> bool {
+        ticket != 0 && self.armed.get() == ticket
+    }
+}
+
+thread_local! {
+    static NEXT_TICKET: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn finish_first_load(
+    target: &impl FirstLoadTarget,
+    ticket: u64,
+    plan: FirstLoad,
+) -> FirstLoadOutcome {
+    if !target.owned() {
+        return FirstLoadOutcome::Closed;
+    }
+    if !target.armed(ticket) || !target.idle() {
+        return FirstLoadOutcome::Superseded;
+    }
+    target.disarm();
+    match plan.history {
+        Some(history) if target.history_current(history.generation) => {
+            if target.restore(&history.state) {
+                FirstLoadOutcome::Restored
+            } else {
+                target.load(&plan.url);
+                FirstLoadOutcome::RestoreFellBack
+            }
+        }
+        Some(_) => {
+            target.load(&plan.url);
+            FirstLoadOutcome::HistoryCleared
+        }
+        None => {
+            target.load(&plan.url);
+            FirstLoadOutcome::Loaded
+        }
+    }
+}
+
+pub fn begin_first_load<T: FirstLoadTarget>(
+    ticket: u64,
+    plan: FirstLoad,
+    resolve: impl FnOnce() -> Option<T> + 'static,
+    gate: impl FnOnce(Box<dyn FnOnce()>),
+    report: impl FnOnce(FirstLoadOutcome) + 'static,
+) {
+    gate(Box::new(move || {
+        let outcome = match resolve() {
+            Some(target) => finish_first_load(&target, ticket, plan),
+            None => FirstLoadOutcome::Closed,
+        };
+        report(outcome);
+    }));
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    const DISARMED: u8 = 1;
+    const RESTORED: u8 = 2;
+    const LOADED: u8 = 4;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Saved {
+        Cleared,
+        Restores,
+        LeavesNoItem,
+    }
+
+    struct Model {
+        owned: bool,
+        armed: bool,
+        idle: bool,
+        saved: Saved,
+        effects: Cell<u8>,
+    }
+
+    impl Model {
+        fn did(&self, effect: u8) -> bool {
+            self.effects.get() & effect != 0
+        }
+
+        fn note(&self, effect: u8) {
+            self.effects.set(self.effects.get() | effect);
+        }
+    }
+
+    impl FirstLoadTarget for Model {
+        fn owned(&self) -> bool {
+            self.owned
+        }
+        fn armed(&self, _ticket: u64) -> bool {
+            self.armed && !self.did(DISARMED)
+        }
+        fn idle(&self) -> bool {
+            self.idle && !self.did(RESTORED) && !self.did(LOADED)
+        }
+        fn disarm(&self) {
+            self.note(DISARMED);
+        }
+        fn history_current(&self, _generation: u64) -> bool {
+            self.saved != Saved::Cleared
+        }
+        fn restore(&self, _state: &[u8]) -> bool {
+            assert!(self.did(DISARMED));
+            self.note(RESTORED);
+            self.saved == Saved::Restores
+        }
+        fn load(&self, _url: &str) {
+            assert!(self.did(DISARMED));
+            assert!(!self.did(LOADED));
+            self.note(LOADED);
+        }
+    }
+
+    #[kani::proof]
+    fn a_first_load_runs_only_for_an_owned_armed_idle_page_and_never_restores_cleared_history() {
+        let saved = match kani::any::<u8>() % 3 {
+            0 => Saved::Cleared,
+            1 => Saved::Restores,
+            _ => Saved::LeavesNoItem,
+        };
+        let model = Model {
+            owned: kani::any(),
+            armed: kani::any(),
+            idle: kani::any(),
+            saved,
+            effects: Cell::new(0),
+        };
+        let with_history: bool = kani::any();
+        let plan = FirstLoad {
+            url: String::new(),
+            history: with_history.then(|| SavedHistory {
+                state: Vec::new(),
+                generation: 0,
+            }),
+        };
+        let outcome = finish_first_load(&model, 1, plan);
+        let live = model.owned && model.armed && model.idle;
+        assert_eq!(model.did(RESTORED) || model.did(LOADED), live);
+        assert_eq!(model.did(DISARMED), live);
+        if model.did(RESTORED) {
+            assert!(with_history && saved != Saved::Cleared);
+        }
+        if !model.owned {
+            assert_eq!(outcome, FirstLoadOutcome::Closed);
+        }
+        let again = finish_first_load(
+            &model,
+            1,
+            FirstLoad {
+                url: String::new(),
+                history: None,
+            },
+        );
+        if model.owned {
+            assert_eq!(again, FirstLoadOutcome::Superseded);
+        }
+    }
+}

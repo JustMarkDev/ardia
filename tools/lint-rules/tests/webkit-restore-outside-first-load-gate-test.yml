@@ -1,0 +1,9 @@
+id: webkit-restore-outside-first-load-gate
+valid:
+  - 'fn apply_history(web: &WKWebView, state: &[u8]) -> bool { unsafe { let _: () = msg_send![web, setInteractionState: &*data]; } true }'
+  - 'impl FirstLoadTarget for OpeningPage { fn restore(&self, state: &[u8]) -> bool { apply_history(&self.web, state) } }'
+  - 'fn history_to_restore(web: &WKWebView) -> bool { let responds: bool = unsafe { msg_send![web, respondsToSelector: sel!(setInteractionState:)] }; responds }'
+invalid:
+  - 'fn restore_history(web: &WKWebView, data: &AnyObject) { unsafe { let _: () = msg_send![web, setInteractionState: data]; } }'
+  - 'pub fn open(spec: PageSpec) { let restored = apply_history(&web, &state); }'
+  - 'impl Page { fn restore(&self, state: &[u8]) -> bool { apply_history(&self.web, state) } }'

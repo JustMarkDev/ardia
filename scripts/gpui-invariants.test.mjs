@@ -1007,6 +1007,16 @@ test("a pending WebKit navigation waits for the request before sampling the docu
     "wait for the held request because isLoading can be true before it reaches the server");
 });
 
+test("a new WebKit page sends its first request, restored or not, only through the content-rules gate", () => {
+  const source = maskLiterals(withoutComments(read("crates/ardia-webkit/src/page/macos/lifecycle.rs")));
+  const open = functionBody(source, "open");
+  assert.ok(open, "page open is missing");
+  assert.match(open, /\bbegin_first_load\s*\([^;]*\bcontent_rules::when_ready\s*\(/,
+    "queue the first load behind content_rules::when_ready");
+  const direct = open.match(/\b(?:start_loading|apply_history|restore_history)\s*\(|setInteractionState|loadRequest|loadFileURL/);
+  assert.ok(!direct, `open loads before the content rules attach: ${direct?.[0]}`);
+});
+
 const engine = "crates/ardia-engine/src";
 const telemetry = "crates/ardia-telemetry/src";
 const SUBSECOND_POLL_MS = 1000;

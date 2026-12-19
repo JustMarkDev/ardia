@@ -2994,40 +2994,41 @@ fn saved_history(folder: &std::path::Path, tab: &TabId) -> Option<(String, Vec<u
     Some((url.to_owned(), bytes))
 }
 
-fn restore_history(web: &WKWebView, delegate: &PageDelegate, spec: &PageSpec) -> bool {
+fn history_to_restore(web: &WKWebView, spec: &PageSpec) -> Option<SavedHistory> {
     let copied = take_copied_history(spec);
     if spec.private || spec.url.is_empty() {
-        return false;
+        return None;
     }
-    let Some(folder) = history_folder(&spec.profile) else {
-        return false;
-    };
-    let Some((url, bytes)) = copied.or_else(|| saved_history(&folder, &spec.tab)) else {
-        return false;
-    };
+    let folder = history_folder(&spec.profile)?;
+    let generation = history_generation(&folder);
+    let (url, state) = copied.or_else(|| saved_history(&folder, &spec.tab))?;
     if !text::same_page(&url, &spec.url) {
-        return false;
+        return None;
     }
     let responds: bool = unsafe { msg_send![web, respondsToSelector: sel!(setInteractionState:)] };
-    if !responds {
-        return false;
-    }
+    responds.then_some(SavedHistory { state, generation })
+}
+
+fn history_still_current(profile: &str, generation: u64) -> bool {
+    history_folder(profile).is_some_and(|folder| {
+        history_generation(&folder) == generation && !history_marker(&folder, "forgotten").exists()
+    })
+}
+
+fn apply_history(web: &WKWebView, state: &[u8]) -> bool {
     unsafe {
         let data: Retained<AnyObject> = msg_send![
             objc2::class!(NSData),
-            dataWithBytes: bytes.as_ptr().cast::<c_void>(),
-            length: bytes.len()
+            dataWithBytes: state.as_ptr().cast::<c_void>(),
+            length: state.len()
         ];
         let _: () = msg_send![web, setInteractionState: &*data];
     }
     let restored = unsafe { web.backForwardList().currentItem() }.is_some();
     if restored {
         crate::telemetry::note_webkit_count("historyRestored");
-    } else {
-        start_loading(web, &spec.url);
     }
-    let _ = delegate;
-    true
+    restored
 }
 
 fn live_history(web: &WKWebView) -> Option<(String, Vec<u8>)> {

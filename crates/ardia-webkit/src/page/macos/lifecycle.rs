@@ -164,7 +164,11 @@ pub fn open(spec: PageSpec) -> Option<NativeViewHandle> {
     if (zoom - spec.zoom).abs() > 0.001 {
         delegate.emit(WebKitEvent::Zoom(zoom));
     }
-    let restored = restore_history(&web, &delegate, &spec);
+    let plan = FirstLoad {
+        history: history_to_restore(&web, &spec),
+        url: spec.url.clone(),
+    };
+    let ticket = (!plan.url.is_empty()).then(|| delegate.ivars().first_load.arm());
     let handle = handle_of(&web);
     let first = Weak::from_retained(&web);
     PAGES.with(|pages| {
@@ -172,25 +176,72 @@ pub fn open(spec: PageSpec) -> Option<NativeViewHandle> {
             .borrow_mut()
             .insert(spec.tab.clone(), Page { web, delegate })
     });
-    if !restored {
-        let url = spec.url.clone();
+    if let Some(ticket) = ticket {
         let tab = spec.tab;
-        crate::content_rules::when_ready(
-            1.0,
-            Box::new(move || {
-                if let Some(first) = first.load()
-                    && still_idle(&first)
-                {
-                    if owns_view(&tab, &first) {
-                        start_loading(&first, &url);
-                    } else {
-                        ardia_telemetry::counts::count("webkit_first_loads_dropped_after_close");
-                    }
-                }
-            }),
+        begin_first_load(
+            ticket,
+            plan,
+            move || first.load().map(|web| OpeningPage { tab, web }),
+            |run| crate::content_rules::when_ready(1.0, run),
+            note_first_load,
         );
     }
     Some(handle)
+}
+
+struct OpeningPage {
+    tab: TabId,
+    web: Retained<WKWebView>,
+}
+
+impl FirstLoadTarget for OpeningPage {
+    fn owned(&self) -> bool {
+        owns_view(&self.tab, &self.web)
+    }
+
+    fn armed(&self, ticket: u64) -> bool {
+        with_page(&self.tab, |page| {
+            page.delegate.ivars().first_load.holds(ticket)
+        })
+        .unwrap_or(false)
+    }
+
+    fn idle(&self) -> bool {
+        still_idle(&self.web)
+    }
+
+    fn disarm(&self) {
+        with_page(&self.tab, |page| page.delegate.ivars().first_load.disarm());
+    }
+
+    fn history_current(&self, generation: u64) -> bool {
+        profile_of(&self.tab).is_some_and(|profile| history_still_current(&profile, generation))
+    }
+
+    fn restore(&self, state: &[u8]) -> bool {
+        apply_history(&self.web, state)
+    }
+
+    fn load(&self, url: &str) {
+        start_loading(&self.web, url);
+    }
+}
+
+fn note_first_load(outcome: FirstLoadOutcome) {
+    match outcome {
+        FirstLoadOutcome::Closed => {
+            ardia_telemetry::counts::count("webkit_first_loads_dropped_after_close");
+        }
+        FirstLoadOutcome::Superseded => {
+            ardia_telemetry::counts::count("webkit_first_loads_superseded");
+        }
+        FirstLoadOutcome::HistoryCleared => {
+            ardia_telemetry::counts::count("webkit_history_restores_cleared_while_waiting");
+        }
+        FirstLoadOutcome::Restored
+        | FirstLoadOutcome::RestoreFellBack
+        | FirstLoadOutcome::Loaded => {}
+    }
 }
 
 fn owns_view(tab: &TabId, web: &WKWebView) -> bool {

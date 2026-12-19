@@ -4,6 +4,7 @@ pub fn load(tab: &TabId, url: &str) {
     with_page(tab, |page| {
         if !url.is_empty() && NSURL::URLWithString(&NSString::from_str(url)).is_some() {
             cancel_dialogs(&page.delegate);
+            page.delegate.ivars().first_load.disarm();
         }
         start_loading(&page.web, url);
     });
@@ -43,6 +44,7 @@ pub fn reload(tab: &TabId, ignore_cache: bool) {
 
 pub fn stop(tab: &TabId) {
     with_page(tab, |page| {
+        page.delegate.ivars().first_load.disarm();
         unsafe { page.web.stopLoading() };
         reveal_initial_page(&page.web);
     });

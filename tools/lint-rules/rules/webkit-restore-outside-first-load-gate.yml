@@ -1,0 +1,36 @@
+id: webkit-restore-outside-first-load-gate
+language: rust
+severity: error
+message: "setInteractionState: loads the restored page at once. Restore WebKit history only in FirstLoadTarget::restore so begin_first_load waits for the content rules and drops the restore once the page closes or navigates."
+ignores:
+  - third_party/**
+rule:
+  any:
+    - all:
+        - kind: macro_invocation
+          regex: '^msg_send![\s\S]*[,\s]setInteractionState:'
+        - not:
+            inside:
+              stopBy: end
+              kind: function_item
+              has:
+                field: name
+                regex: ^apply_history$
+    - all:
+        - kind: call_expression
+          has:
+            field: function
+            regex: '(^|::)apply_history$'
+        - not:
+            inside:
+              stopBy: end
+              kind: function_item
+              has:
+                field: name
+                regex: ^restore$
+              inside:
+                stopBy: end
+                kind: impl_item
+                has:
+                  field: trait
+                  regex: FirstLoadTarget$
