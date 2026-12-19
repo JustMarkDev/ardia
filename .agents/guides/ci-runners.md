@@ -10,7 +10,7 @@ still need more cores, Xcode 27 or a sticky disk.
 | - | - | - |
 | `ubuntu-24.04-arm` | Native arm64 | reserved for lightweight native ARM64 checks |
 | `ubuntu-24.04` | 4 vCPU, 16 GB | the Land gate, vouch, CLA, stale, the PR shepherd, caches, every `gate`, `changes`, `plan`, `identity`, `coverage`, `tables` and verdict job, `checks.yml`, conventions, deploys, symbolication, the engine bots, `rust.yml`'s Linux jobs, `mobile-core.yml` `rust` and `android` (with `mobile-ci` fast profile and `prebuilt` cache), `gpui.yml`'s `GPUI Linux shards` check, the `linux.yml` and `windows.yml` GPUI jobs of a pull request that skips the package build, the Android app and lab APK, Linux engine fixtures, the Windows source pack, the release's `preflight`, `checks`, `checks-macos`, `linux-sign`, `linux-rpm-sign`, `windows-sign`, `publish` and `aur`, the iPhone release's App Store Connect jobs, `scripts/agent/run --runner ubuntu` |
-| `macos-26` | M1, 3 vCPU, 7 GB | `core-rs (macos-latest)`, `release.yml` `sign-package` (signing, notarization, packaging and symbols) and `intel-sign-package` (signing, notarization, packaging, symbols and Intel Sparkle deltas), `macos-tests` (sync and four root shards when release preflight needs fresh coverage), `scripts/agent/run` on CI (its default `macos` runner) |
+| `macos-26` | M1, 3 vCPU, 7 GB | `core-rs (macos-latest)`, `release.yml` `sign-package` (signing, notarization, packaging and symbols), `appcast-deltas` (arm64 Sparkle deltas and feed generation) and `intel-sign-package` (signing, notarization, packaging, symbols and Intel Sparkle deltas), `macos-tests` (sync and four root shards when release preflight needs fresh coverage), `scripts/agent/run` on CI (its default `macos` runner) |
 | `windows-latest` | 4 vCPU, 16 GB | `gpui.yml` `windows` shards (unpacks and executes the `windows-build` archive via an NTFS junction at the build root), `core-rs (windows-latest)`, `scripts/agent/run --runner windows` |
 | `windows-11-arm` | 4 vCPU, 16 GB | the native Windows Arm64 installer verification (`windows.yml` `gpui-arm64`, downloading the cross-built installer from `gpui-arm64-build`), `scripts/agent/run --runner windows-arm` |
 
@@ -48,7 +48,10 @@ runners with fewer than 6 cores `gpui-tests.py` builds the test binaries before 
 | `blacksmith-2vcpu-ubuntu-2404` | `engine-ci.yml` `keepalive` (Mon/Thu sticky-disk mount without repo checkout) |
 | `blacksmith-8vcpu-windows-2025` | `gpui.yml` `windows-build` (compiles Windows GPUI test binaries once for free `windows-latest` shards), `windows.yml` `gpui-x64-build` (build-only; smoke/packaging/install verification runs on free `windows-latest`), and `windows.yml` `gpui-arm64-build` (cross-compiles `aarch64-pc-windows-msvc` before `gpui-arm64` runs native verification on `windows-11-arm`) |
 | `blacksmith-12vcpu-macos-27` | `ios-release.yml` `release` (App Store Connect polling runs on free `ubuntu-24.04`), `engine-ci.yml` `pr-mac` and `main-mac`, `engine-seed-mac.yml` `chunk`, `engine-series-base.yml` `pack-mac`, `release.yml` `build` and `intel-build` (compile and hand off unsigned archives with dSYMs) |
-| `blacksmith-6vcpu-macos-27` | `gpui.yml` `macos` (gated on PRs to macOS-native/gpui/workspace diffs or `land`/`full-ci`), `mobile-core.yml` `xcframework` (Simulator-only `mobile-ci` + Debug Xcode CAS), `gpui.yml` `bundle` (PR/tag DMG only; skipped on `main` pushes), `release.yml` `appcast-deltas` (arm64 Sparkle deltas and feed generation run alongside smoke and invariant checks after serial `BinaryDelta` on `macos-26` delayed both by 18–30 min, #11803), `release.yml` `intel-launch` (Rosetta 2 launch check: on free `macos-26` the `x86_64` app hung past 180 s with an empty `app.out.log` and an orphaned `Ardia` process, #10622) |
+| `blacksmith-6vcpu-macos-27` | `gpui.yml` `macos` (gated on PRs to macOS-native/gpui/workspace diffs or `land`/`full-ci`), `mobile-core.yml` `xcframework` (Simulator-only `mobile-ci` + Debug Xcode CAS), `gpui.yml` `bundle` (PR/tag DMG only; skipped on `main` pushes), `release.yml` `intel-launch` (Rosetta 2 launch check: on free `macos-26` the `x86_64` app hung past 180 s with an empty `app.out.log` and an orphaned `Ardia` process, #10622) |
+
+Keep arm64 deltas parallel with smoke and invariant checks. Serial `BinaryDelta` on `macos-26` previously
+delayed both by 18–30 minutes (#11803). Update smoke and publication still require the verified feed.
 
 The GPUI Linux jobs moved back to Blacksmith for pull request wall-clock time (#8732). On `ubuntu-24.04` the two
 `GPUI Linux (x64)` shards each compiled every test binary (6m 47s apiece) and `GPUI lint (Linux)` took 10.3 minutes
@@ -119,6 +122,9 @@ execution environment.
   Cargo restore. Launch the worker directly with Git Bash and `nohup`, redirecting all three standard streams so
   the launch step can return immediately. The worker writes its own log and atomically publishes the status that
   the join step checks. Keep the ARM64 target on the cross-build. The job log's `Cargo cache:` line explains the save decision.
+- The native macOS job checks `target/gpui-metal-inputs.sha256` after source checkout and cache restore.
+  Only a main lock hit with matching inputs and an intact shader pair skips installation. If Cargo picks another output directory,
+  the first shader compilation still runs the installer. Lint and bundle jobs install Metal during restore.
 - On warm focused macOS builds, `attached_macos` runs while Cargo compiles the rest of the batch. Join it before
   running libtest chunks, WebKit, headless or foreground tests so Core Animation can service its run loop on time.
   Keep tests that can take focus or show foreground windows in the serial group.
@@ -126,6 +132,7 @@ execution environment.
   deleted test and binary targets. Preserve transitive inputs and targets outside the test selection. A full
   macOS build can drop unselected tests in the packages it built. Cargo reports promoted binaries under
   `debug/` but needs the matching unhashed executable in `build/<crate>/<hash>/out/` to avoid relinking.
+  On macOS, remove inactive promoted binaries only when the corresponding bin output matches byte for byte.
   Remove unhashed test copies only when the hashed original matches. Build scripts can generate files named
   like compiler scratch. Check the per-category MiB logs and the largest inactive binary names before
   treating inactive bytes as savings.

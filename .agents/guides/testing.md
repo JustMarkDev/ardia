@@ -56,8 +56,8 @@ holds the rest.
   every Monday and lists skips past their date, as warnings, in the run's summary.
 - CI runs on GitHub's free hosted runners; the [runner allowlist](ci-runners.md) names the Blacksmith exceptions.
   On fresh Mac releases, `gpui-smoke` and `gpui-invariants` consume the signed ZIP while `appcast-deltas` builds
-  Sparkle updates on `blacksmith-6vcpu-macos-27`. Both `gpui-update-smoke` and `publish` require that feed.
-  `intel-launch` stays on the same Blacksmith tier for Rosetta 2 (#10622).
+  Sparkle updates on `macos-26`. Both `gpui-update-smoke` and `publish` require that feed.
+  `intel-launch` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622).
   Linux x64 uses 8 vCPUs for all `ci-package` builds, including full CI, and 16 vCPUs for versioned releases.
   Each non-release Linux display smoke runs on its own free runner.
 - `linux.yml` starts on what the Linux fixture suites read (the desktop packages' sources, the engine sources, its

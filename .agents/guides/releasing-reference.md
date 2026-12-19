@@ -411,7 +411,7 @@ Engine CI has published the engine and merged its `engine-tables/*` PR if `engin
   `gpui-invariants`, `gpui-smoke` and `appcast-deltas` start in parallel. `intel-sign-package` prefetches earlier
   Intel ZIPs during notarization and generates `appcast-x86_64.xml` inline. Only dry runs may omit notary credentials.
 - **appcast-deltas** uses `release-zip` and the exact base feed and notes from `release-meta` on
-  `blacksmith-6vcpu-macos-27`. It uploads the arm64 deltas, `appcast.xml`, notes and provenance as `release`.
+  `macos-26`. It uploads the arm64 deltas, `appcast.xml`, notes and provenance as `release`.
   Only this job and `intel-sign-package` receive `SPARKLE_ED_PRIVATE_KEY`.
   `signing.sh cleanup` runs even on failure, before uploads. Package checks verify the layout, signatures and
   tickets on the DMG and ZIP app for notarized builds. Sparkle checks verify the ZIP and every delta against

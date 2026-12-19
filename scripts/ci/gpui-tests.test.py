@@ -8,6 +8,7 @@ import os
 import re
 import select
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -2380,6 +2381,64 @@ class RunnerTest(unittest.TestCase):
         listing.assert_not_called()
 
 
+class MetalInputsTest(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("metal_inputs", Path(__file__).with_name("metal-inputs.py"))
+        self.metal = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.metal)
+
+    def test_build_script_inputs(self):
+        source = (gpui.REPO / self.metal.APPLE / "build.rs").read_text()
+        paths = {"Cargo.toml"}
+        for value in re.findall(r'cargo::?rerun-if-changed=([^"]+)', source):
+            if value == "{rel_path}":
+                array = re.search(r'let relative_src_paths = \[(.*?)\];', source, re.S).group(1)
+                paths.update(re.findall(r'"([^"]+)"', array))
+            elif value.startswith("{"):
+                paths.add(re.search(r'let ' + re.escape(value[1:-1]) + r' = "([^"]+)";', source).group(1))
+            else:
+                paths.add(value)
+        self.assertEqual(set(self.metal.FILES), paths)
+        variables = re.findall(r'cargo::?rerun-if-env-changed=([^"]+)', source)
+        self.assertEqual(set(self.metal.ENV), {"XCODE", *variables})
+
+    def test_only_complete_matching_caches_skip_metal(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, XCODE="27A1"):
+            root = Path(directory)
+            with patch.object(self.metal, "ROOT", root), contextlib.redirect_stderr(io.StringIO()):
+                (root / self.metal.APPLE).mkdir(parents=True)
+                files = [root / self.metal.APPLE / name for name in self.metal.FILES]
+                files.extend([root / "Cargo.lock", root / "rust-toolchain.toml"])
+                for path in files:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"input")
+                stamp = root / "target/gpui-metal-inputs.sha256"
+                for layout in ("gpui_apple/abcd", "gpui_apple-abcd"):
+                    out = stamp.parent / "debug/build" / layout / "out"
+                    out.mkdir(parents=True)
+                    pair = [out / name for name in ("shaders.metallib", "shaders.stamp")]
+                    for path in pair:
+                        path.write_bytes(b"shader")
+                    self.assertEqual(self.metal.main("needed", stamp), 0)
+                    self.assertEqual(self.metal.main("record", stamp), 0)
+                    self.assertEqual(self.metal.main("needed", stamp), 1)
+                    for path in files + pair:
+                        data = path.read_bytes()
+                        path.write_bytes(b"changed")
+                        self.assertEqual(self.metal.main("needed", stamp), 0, path)
+                        path.unlink()
+                        self.assertEqual(self.metal.main("needed", stamp), 0, path)
+                        path.write_bytes(data)
+                    for key in self.metal.ENV:
+                        with patch.dict(os.environ, {key: "changed"}):
+                            self.assertEqual(self.metal.main("needed", stamp), 0, key)
+                    for path in pair:
+                        path.write_bytes(b"")
+                        self.assertEqual(self.metal.main("needed", stamp), 0)
+                        self.metal.main("record", stamp)
+                        self.assertFalse(stamp.exists())
+
+
 class CacheTimeTest(unittest.TestCase):
     def test_regular_files_restore_on_hosts_without_symlink_timestamp_support(self):
         spec = importlib.util.spec_from_file_location("gpui_cache_times", Path(__file__).with_name("gpui-cache-times.py"))
@@ -2591,6 +2650,7 @@ class ScopeTest(unittest.TestCase):
                 "scripts/build-gpui-macos.sh", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
             ]),
             ({"macos"}, [
+                "scripts/ci/metal-inputs.py", "scripts/ci/metal-fallback/xcrun",
                 "crates/ardia-app/src/view_mac.rs",
                 "third_party/gpui/gpui_macos/src/lib.rs",
                 "crates/ardia-app/tests/macos_harnesses/native_windows.rs",
@@ -4535,6 +4595,61 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertFalse(orphan.exists())
         for path in (active, untouched, linked, symlink, untracked, nested, alias):
             self.assertTrue(path.exists(), path)
+
+    def test_macos_prunes_only_inactive_matching_promoted_bin_copies(self):
+        active = {self.target / "active"}
+        keep = []
+        for i, name in enumerate(("active", "different", "generated", "linked", "copy", "hard-link"), 1):
+            stem = "run-build-script-build" if name == "generated" else f"bin-{name}"
+            hashed = self.cargo_unit("demo", i, stem)
+            original = self.put(hashed.parent / name.replace("-", "_"), b"app")
+            original.chmod(0o755)
+            promoted = self.target / name
+            if name == "linked":
+                promoted.symlink_to(original)
+            elif name == "hard-link":
+                os.link(original, promoted)
+            else:
+                self.put(promoted, b"alt" if name == "different" else b"app").chmod(0o755)
+            keep.extend([hashed, original])
+            if name not in ("copy", "hard-link"):
+                keep.append(promoted)
+        gpui.prune_compiler_outputs(self.target, test_artifacts=active, macos=True)
+        for path in keep:
+            self.assertTrue(path.exists(), path)
+        for name in ("copy", "hard-link"):
+            self.assertFalse((self.target / name).exists())
+
+    @unittest.skipIf(sys.platform == "win32", "extensionless Cargo executables")
+    def test_cargo_repromotes_copied_inactive_bin_twice_without_recompiling(self):
+        self.put("Cargo.toml", (
+            '[package]\nname="ardia-app"\nversion="0.1.0"\nedition="2021"\n'
+            '[[bin]]\nname="ardia"\npath="src/main.rs"\ntest=false\n'
+        ).encode())
+        self.put("src/main.rs", b'fn main() { println!("ok"); }')
+        self.put("tests/integration.rs", (
+            b'#[test] fn runs() { let output = std::process::Command::new(env!("CARGO_BIN_EXE_ardia")).output().unwrap();'
+            b'assert!(output.status.success()); assert_eq!(output.stdout, b"ok\\n"); }'
+        ))
+        cargo = self.scratch_cargo([])
+        command = ["cargo", "test", "--no-run", "--message-format=json"]
+        cargo(command)
+        app = self.target / "ardia"
+        original, = self.target.glob("build/ardia-app/*/out/ardia")
+        test, = (path for path in self.target.glob("build/ardia-app/*/out/integration-*") if not path.suffix)
+        for _ in range(2):
+            app.unlink()
+            shutil.copy2(original, app)
+            self.assertFalse(original.samefile(app))
+            gpui.prune_compiler_outputs(self.target, test_artifacts={test}, macos=True)
+            self.assertFalse(app.exists())
+            self.assertTrue(original.is_file())
+            records = [json.loads(line) for line in cargo(command).splitlines()]
+            self.assertTrue(any(record.get("executable") == str(app) for record in records))
+            for record in records:
+                if record["reason"] == "compiler-artifact":
+                    self.assertTrue(record["fresh"], record)
+            subprocess.run([test], cwd=self.root, check=True)
 
     def test_macos_prunes_only_unowned_executables_and_compiler_scratch(self):
         deps = self.target / "deps"

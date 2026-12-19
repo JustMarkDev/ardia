@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+if [[ ${1:-} == -sdk && ${3:-} == metal ]]; then
+  "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh"
+fi
+exec /usr/bin/xcrun "$@"

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import YAML from "yaml";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..");
@@ -61,7 +62,7 @@ esac`,
       return [];
     }
   };
-  return { run, read };
+  return { run, read, dir, bin };
 }
 
 test("an installed toolchain is left alone", (t) => {
@@ -92,4 +93,46 @@ test("a download that never mounts fails after 30 s with the Xcode build", (t) =
   assert.equal(result.status, 1);
   assert.match(result.stderr, /didn't mount for Xcode 27A1/);
   assert.equal(read("sleeps").length, 6);
+});
+
+test("the native job skips the installer on verified hits and installs for cold or changed shaders", (t) => {
+  const { dir, bin, read } = stubs(t, {});
+  const config = (file) => YAML.parse(readFileSync(join(repo, ".github", file), "utf8"));
+  const check = config("workflows/gpui.yml").jobs.macos.steps.find((step) => step.run?.includes("metal-inputs.py needed"));
+  const save = config("actions/rust-cache-save/action.yml").runs.steps.find((step) => step.run?.includes("metal-inputs.py record"));
+  const stamp = "target/gpui-metal-inputs.sha256";
+  const output = config("actions/rust-env/action.yml").outputs.metal_stamp.value;
+  assert.ok(output.includes("inputs.metal == 'if-needed'") && output.includes(stamp));
+  for (const name of ["scripts", "third_party", "Cargo.lock", "rust-toolchain.toml"]) symlinkSync(join(repo, name), join(dir, name));
+  assert.equal(check.env.MAIN_LOCK_HIT, "${{ steps.env.outputs.main_lock_hit }}");
+  const env = {
+    ...process.env, PATH: `${bin}:${process.env.PATH}`, XCODE: "27A1", METAL_STAMP: stamp,
+    MAIN_LOCK_HIT: "true", GITHUB_WORKSPACE: dir, GITHUB_PATH: join(dir, "paths"),
+  };
+  const run = (step) => execFileSync("bash", ["-ec", step.run], { cwd: dir, env, encoding: "utf8" });
+  const out = join(dir, "target/debug/build/gpui_apple/abcd/out");
+  mkdirSync(out, { recursive: true });
+  for (const name of ["shaders.metallib", "shaders.stamp"]) writeFileSync(join(out, name), "shader");
+  run(save);
+  assert.match(run(check), /Reusing cached GPUI Metal shaders/);
+  assert.deepEqual(read("calls"), []);
+  const fallback = join(readFileSync(env.GITHUB_PATH, "utf8").trim(), "xcrun");
+  const invoke = (...args) => execFileSync("bash", ["-ec", 'exec() { echo "$@"; }; source "$0"', fallback, ...args], { env, encoding: "utf8" });
+  assert.equal(invoke("--show-sdk-path").trim(), "/usr/bin/xcrun --show-sdk-path");
+  assert.deepEqual(read("calls"), []);
+  assert.equal(invoke("-sdk", "macosx", "metal", "-c").trim(), "/usr/bin/xcrun -sdk macosx metal -c");
+  assert.equal(read("fetches")[0], "1");
+  rmSync(join(dir, "state/mounted"));
+  env.MAIN_LOCK_HIT = "false";
+  run(check);
+  assert.equal(read("fetches")[0], "2");
+  rmSync(join(dir, "state/mounted"));
+  env.MAIN_LOCK_HIT = "true";
+  env.XCODE = "27A2";
+  run(check);
+  assert.equal(read("fetches")[0], "3");
+  rmSync(join(dir, "state/mounted"));
+  rmSync(join(dir, "target"), { recursive: true });
+  run(check);
+  assert.equal(read("fetches")[0], "4");
 });

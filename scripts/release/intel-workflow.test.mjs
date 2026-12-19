@@ -80,7 +80,7 @@ test("only fresh Mac packaging jobs import Developer ID and notarize once per ta
 
 test("arm64 deltas use only the Sparkle key and verify updates before upload", () => {
   const deltas = jobs["appcast-deltas"];
-  assert.equal(deltas["runs-on"], "blacksmith-6vcpu-macos-27");
+  assert.equal(deltas["runs-on"], "macos-26");
   assert.deepEqual(deltas.needs, ["preflight", "sign-package"]);
   assert.equal(deltas.env.APPCAST_DELTA_SKIP_FIRST_APPLY, "1");
   assert.doesNotMatch(JSON.stringify(deltas), /MACOS_CERTIFICATE_P12|MACOS_CERTIFICATE_PASSWORD|MACOS_PROVISIONING_PROFILE|NOTARY_KEY/);

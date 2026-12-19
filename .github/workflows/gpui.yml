@@ -46,6 +46,8 @@ on:
       - "sgconfig.yml"
       - "tools/lint-rules/**"
       - "scripts/agent/deadline"
+      - "scripts/ci/metal-inputs.py"
+      - "scripts/ci/metal-fallback/xcrun"
       - "scripts/ci/metal-toolchain.sh"
       - "scripts/ci/rustup.sh"
       - "scripts/ci/free-disk.sh"
@@ -199,7 +201,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             git rev-parse --verify HEAD^2 >/dev/null
             changed=$(git diff --name-only HEAD^1 HEAD)
-            if ! grep -Eq '^(crates/|scripts/ci/gpui-|\.github/workflows/gpui\.yml$)' <<< "$changed"; then
+            if ! grep -Eq '^(crates/|scripts/ci/(gpui-|metal-)|third_party/gpui/gpui_apple/build\.rs$|\.github/workflows/gpui\.yml$)' <<< "$changed"; then
               run_planner_tests=false
             fi
           fi
@@ -720,6 +722,7 @@ jobs:
             /scripts/ci/gpui-cache-times.py
             /scripts/ci/gpui-film-tools.sh
             /scripts/ci/gpui-tests.py
+            /scripts/ci/metal-inputs.py
             /scripts/ci/metal-toolchain.sh
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
@@ -804,7 +807,7 @@ jobs:
         with:
           cache_prefix: gpui-macos-v3
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          metal: "true"
+          metal: "if-needed"
           restore_times: "false"
       - &finish-macos-sources
         name: Finish macOS checkout and restore source timestamps
@@ -816,6 +819,17 @@ jobs:
           [[ -f "$status" ]] || { echo "::error::macOS source checkout timed out"; exit 1; }
           [[ $(<"$status") == 0 ]] || { echo "::error::macOS source checkout failed"; exit 1; }
           python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
+      - name: Check cached Metal shaders
+        env:
+          XCODE: ${{ steps.env.outputs.xcode_build }}
+          METAL_STAMP: ${{ steps.env.outputs.metal_stamp }}
+          MAIN_LOCK_HIT: ${{ steps.env.outputs.main_lock_hit }}
+        run: |
+          if [[ "$MAIN_LOCK_HIT" != true ]] || python3 -I scripts/ci/metal-inputs.py needed "$METAL_STAMP"; then
+            scripts/ci/metal-toolchain.sh
+          else
+            echo "$GITHUB_WORKSPACE/scripts/ci/metal-fallback" >> "$GITHUB_PATH"
+          fi
       - name: Native tests
         env:
           GPUI_MACOS_WARM: ${{ steps.env.outputs.main_lock_hit }}
@@ -856,6 +870,8 @@ jobs:
       - &save-macos-cache
         uses: ./.github/actions/rust-cache-save
         with:
+          metal_stamp: ${{ steps.env.outputs.metal_stamp }}
+          xcode_build: ${{ steps.env.outputs.xcode_build }}
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}

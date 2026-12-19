@@ -730,6 +730,8 @@ test("GPUI runs planner tests alongside builds on pushes and relevant pull reque
     ["pull_request", "crates/example", true, "FULL_CI", "--full"],
     ["pull_request", "Cargo.lock\ncrates/ardia-ui/src/lib.rs", true],
     ["pull_request", "scripts/ci/gpui-plan.py", true],
+    ["pull_request", "scripts/ci/metal-inputs.py", true],
+    ["pull_request", "third_party/gpui/gpui_apple/build.rs", true],
     ["pull_request", ".github/workflows/gpui.yml", true],
     ["pull_request", "Cargo.lock\nthird_party/gpui/src/lib.rs", false],
   ]) {
@@ -1723,6 +1725,17 @@ test("macOS and Windows check out the build tree alongside cache restore and joi
     assert.ok(start >= 0 && start < restore && restore < finish && finish < build);
     assert.equal(steps[restore].with.restore_times, "false");
     assert.equal(steps[finish].if, steps[start].if);
+    if (job === macos) {
+      const check = steps.findIndex((step) => step.run?.includes("metal-inputs.py needed"));
+      assert.ok(finish < check && check < build);
+      assert.equal(steps[restore].with.metal, "if-needed");
+      assert.equal(steps[check].env.XCODE, "${{ steps.env.outputs.xcode_build }}");
+      assert.equal(steps[check].env.METAL_STAMP, "${{ steps.env.outputs.metal_stamp }}");
+      const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+      assert.equal(save.with.metal_stamp, steps[check].env.METAL_STAMP);
+      assert.equal(save.with.xcode_build, steps[check].env.XCODE);
+      assert.match(steps[check].run, /then\s+scripts\/ci\/metal-toolchain\.sh/);
+    }
     if (job === jobs["gpui-arm64-build"]) continue;
     if (job === gpui) {
       const fast = steps.find((step) => step.name === "Fast Git checkout");
@@ -1745,7 +1758,7 @@ test("macOS and Windows check out the build tree alongside cache restore and joi
     if (job === macos || job === lint) {
       bootstrap.push("Cargo.toml", "rust-toolchain.toml", ".github/actions/rust-env/action.yml",
         ".github/actions/rust-env/toolchain.sh", ".github/actions/tune-runner/action.yml",
-        "scripts/ci/metal-toolchain.sh", "scripts/ci/rustup.sh", "scripts/ci/tune-runner.sh", "scripts/ci/xcode-cache-build.sh");
+        "scripts/ci/metal-inputs.py", "scripts/ci/metal-toolchain.sh", "scripts/ci/rustup.sh", "scripts/ci/tune-runner.sh", "scripts/ci/xcode-cache-build.sh");
     }
     for (const path of [source, ...bootstrap, "version.env", "apps/phone/probe", "engine/ardiacore/probe"]) {
       mkdirSync(dirname(join(dir, path)), { recursive: true });

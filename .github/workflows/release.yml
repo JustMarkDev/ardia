@@ -992,7 +992,7 @@ jobs:
   appcast-deltas:
     needs: [preflight, sign-package]
     if: ${{ needs.preflight.outputs.promoted != 'true' }}
-    runs-on: blacksmith-6vcpu-macos-27
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       ARDIA_ARCH: arm64

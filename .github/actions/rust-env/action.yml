@@ -30,6 +30,7 @@ inputs:
   use_mold:
     default: "false"
   metal:
+    description: "true installs during restore. if-needed returns metal_stamp for the caller to verify after checkout."
     default: "false"
   cache_toolchain:
     default: "true"
@@ -44,6 +45,8 @@ outputs:
     value: ${{ steps.cache.outputs.cache-hit || steps.main-cache.outputs.cache-hit }}
   matched_key:
     value: ${{ steps.main-cache.outputs.cache-matched-key || steps.cache.outputs.cache-matched-key }}
+  metal_stamp:
+    value: ${{ runner.os == 'macOS' && inputs.metal == 'if-needed' && 'target/gpui-metal-inputs.sha256' || '' }}
   xcode_build:
     value: ${{ steps.xcode.outputs.build }}
   key_prefix:

@@ -1,0 +1,58 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+
+ROOT = Path(".")
+APPLE = Path("third_party/gpui/gpui_apple")
+FILES = (
+    "Cargo.toml", "build.rs", "src/fast/rounded_clip_shader.rs", "src/shaders.metal",
+    "src/metal_renderer.rs", "../gpui/src/scene.rs", "../gpui/src/geometry.rs",
+    "../gpui/src/color.rs", "../gpui/src/window.rs", "../gpui/src/platform.rs",
+)
+ENV = ("XCODE", "SDKROOT", "DEVELOPER_DIR")
+
+
+def digest(stamp):
+    if not os.environ.get("XCODE"):
+        return None
+    build = stamp.parent / "debug/build"
+    outputs = {}
+    for pattern in ("gpui_apple/*/out", "gpui_apple-*/out"):
+        for folder in build.glob(pattern):
+            pair = [folder / name for name in ("shaders.metallib", "shaders.stamp")]
+            if all(path.is_file() and path.stat().st_size for path in pair):
+                outputs[str(folder.relative_to(build))] = [hashlib.sha256(path.read_bytes()).hexdigest() for path in pair]
+    if not outputs:
+        return None
+    paths = [Path("Cargo.lock"), Path("rust-toolchain.toml"), *(APPLE / name for name in FILES)]
+    files = {str(path): hashlib.sha256((ROOT / path).read_bytes()).hexdigest() for path in paths}
+    inputs = [files, {name: os.getenv(name) for name in ENV}, outputs]
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def main(command, stamp):
+    try:
+        if command == "needed" and not stamp.is_file():
+            return 0
+        value = digest(stamp)
+        if command == "needed":
+            if value and stamp.read_bytes() == (value + "\n").encode():
+                print("Reusing cached GPUI Metal shaders")
+                return 1
+        elif command == "record":
+            stamp.unlink(missing_ok=True)
+            if value:
+                stamp.write_text(value + "\n")
+        else:
+            raise SystemExit("expected record or needed")
+    except OSError as error:
+        print(f"Cannot verify cached Metal shaders: {error}", file=sys.stderr)
+        if command == "record":
+            stamp.unlink(missing_ok=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1], Path(sys.argv[2])))

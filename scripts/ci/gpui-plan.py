@@ -26,7 +26,7 @@ MAC_ONLY = (
     "*/macos/*", "*_macos.rs", "*_mac.rs",
     *MAC_SOURCES,
     "scripts/build-gpui-macos*", "scripts/ci/gpui-film-tools.sh",
-    "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
+    "scripts/ci/metal-inputs.py", "scripts/ci/metal-fallback/xcrun", "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh",
 )
 LINUX_ONLY = (
     "third_party/gpui/gpui_linux/*", "*/linux/*", "*_linux.rs", "crates/ardia-engine/src/linux.rs",

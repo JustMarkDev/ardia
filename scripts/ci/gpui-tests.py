@@ -628,6 +628,7 @@ def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=
     inactive_exes = Counter()
     inactive_names = Counter()
     duplicates = 0
+    promoted_bytes = 0
     strip_symbols = (
         not macos and test_artifacts and os.environ.get("CARGO_INCREMENTAL") == "0"
         and os.environ.get("CARGO_PROFILE_TEST_DEBUG") == "0"
@@ -654,6 +655,20 @@ def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=
             if compiler_output and any(fingerprint.glob("run-build-script-*")):
                 continue
             test_unit = compiler_output and any(fingerprint.glob("test-*.json"))
+            if macos and compiler_output and not test_unit:
+                for unit in fingerprint.glob("bin-*.json"):
+                    name = unit.stem.removeprefix("bin-")
+                    copy = directory / name
+                    original = folder / name.replace("-", "_")
+                    if copy in test_artifacts or copy.suffix or copy.is_symlink() or original.is_symlink():
+                        continue
+                    if not (copy.is_file() and original.is_file() and os.access(original, os.X_OK) and os.access(copy, os.X_OK)):
+                        continue
+                    if original.samefile(copy) or filecmp.cmp(original, copy, shallow=False):
+                        size = copy.stat().st_size
+                        copy.unlink()
+                        reclaimed += size
+                        promoted_bytes += size
             if not compiler_output and not test_artifacts:
                 continue
         with os.scandir(folder) as entries:
@@ -719,6 +734,8 @@ def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=
         if counts:
             top = ", ".join(f"{ext} {size / 2**20:.1f} MiB" for ext, size in counts.most_common(8))
             print(f"==> {platform} {label}: {top}", flush=True)
+    if promoted_bytes:
+        print(f"==> {platform} removed {promoted_bytes / 2**20:.1f} MiB of duplicate promoted binaries", flush=True)
     if test_artifacts:
         print(f"==> {platform} {executable}: {active_exe_bytes / 2**20:.1f} MiB active, "
               f"{orphan_exe_bytes / 2**20:.1f} MiB orphaned and removed, "
