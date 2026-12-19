@@ -77,6 +77,7 @@ pub struct Ambient<P> {
 
 impl<P: 'static> Render for Ambient<P> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.isolate_view(cx.weak_entity());
         (self.draw)(&self.props, window, cx)
     }
 }

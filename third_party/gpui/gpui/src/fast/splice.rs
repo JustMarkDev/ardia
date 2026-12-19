@@ -374,7 +374,9 @@ impl Window {
             return None;
         }
         let entity = view_entity(id)?;
-        if self.retained_state.notified_entities.contains(&entity) {
+        if self.retained_state.notified_entities.contains(&entity)
+            || self.retained_state.strict_view_stale(entity)
+        {
             return None;
         }
         let previous = self.rendered_frame.retained.find(id)?;
@@ -640,7 +642,9 @@ impl Window {
             return None;
         }
         let entity = view_entity(id)?;
-        if self.retained_state.notified_entities.contains(&entity) {
+        if self.retained_state.notified_entities.contains(&entity)
+            || self.retained_state.strict_view_stale(entity)
+        {
             return None;
         }
         let previous = self.rendered_frame.retained.find(id)?;

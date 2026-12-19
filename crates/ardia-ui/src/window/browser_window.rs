@@ -67,6 +67,8 @@ mod menu_focus;
 mod overlay_catcher;
 mod overlay_claims;
 #[cfg(test)]
+mod probes;
+#[cfg(test)]
 mod quiet_bar_tests;
 mod store_draw;
 mod swipes;
@@ -227,6 +229,8 @@ pub struct BrowserWindowView {
     cover_turns: crate::window::page_full_screen::CoverTurns,
     uncover_tick: Option<Task<()>>,
     root_draw: Entity<()>,
+    #[cfg(test)]
+    root_renders: u64,
     sidebar_pane: PaneSlot<SidebarSpec>,
     strip_pane: PaneSlot<TabStripSpec>,
     card_pane: PaneSlot<CardSpec>,
@@ -373,15 +377,6 @@ fn backdrop_frame(window: &Window, layout: Option<&ChromeLayout>) -> [f32; 4] {
 }
 
 impl BrowserWindowView {
-    #[cfg(test)]
-    pub(crate) fn pane_render_counts(&self, cx: &gpui::App) -> [(u64, u64); 3] {
-        [
-            self.sidebar_pane.render_counts(cx),
-            self.card_pane.render_counts(cx),
-            self.strip_pane.render_counts(cx),
-        ]
-    }
-
     pub fn new(
         host: Arc<dyn UiHost>,
         window_id: WindowId,
@@ -487,6 +482,7 @@ impl BrowserWindowView {
         ];
         subscriptions.push(recovery_interceptor(window, cx));
         subscriptions.push(Self::watch_hot_reload(window, cx));
+        window.splice_only_around_isolated_views(cx.entity_id());
         let extension_paste = crate::window::extension_new_tab_keys::ExtensionPaste::default();
         subscriptions.push(
             crate::window::extension_new_tab_keys::pending_paste_interceptor(
@@ -636,6 +632,8 @@ impl BrowserWindowView {
             cover_turns: Default::default(),
             uncover_tick: None,
             root_draw: cx.new(|_| ()),
+            #[cfg(test)]
+            root_renders: 0,
             sidebar_pane: PaneSlot::new(crate::window::panes::draw_sidebar, cx),
             strip_pane: PaneSlot::new(crate::window::panes::draw_tab_strip, cx),
             card_pane: PaneSlot::new(crate::window::panes::draw_card, cx),
@@ -4245,19 +4243,9 @@ impl BrowserWindowView {
         let recorded = browser.is_full_screen();
         let full = self.window_full_screen(window);
         let now = motion_clock::now();
-        use crate::window::full_screen_restore::{FullScreenRestore, Turn, saved_order};
-        if !cx.default_global::<FullScreenRestore>().armed() {
-            let order = saved_order(&self.state);
-            let focus = self.state.focus_order.first().cloned();
-            cx.global_mut::<FullScreenRestore>().arm(order, focus, now);
-        }
-        let state = Arc::clone(&self.state);
-        cx.global_mut::<FullScreenRestore>()
-            .retain(|id| state.window(id.as_str()).is_some(), now);
-        let turn = cx
-            .global_mut::<FullScreenRestore>()
-            .step(&self.window_id, full, now);
-        if cx.global::<FullScreenRestore>().busy() {
+        use crate::window::full_screen_restore::{Turn, settle_turn};
+        let (turn, busy) = settle_turn(&self.state, &self.window_id, full, now, cx);
+        if busy {
             self.restore_tick = Some(cx.spawn_in(window, async move |view, cx| {
                 cx.background_executor()
                     .timer(FULL_SCREEN_RESTORE_POLL)
@@ -5368,6 +5356,8 @@ pub use super::preview_hooks::{PreviewAlert, PreviewPill};
 impl Render for BrowserWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.root_draw.read(cx);
+        #[cfg(test)]
+        self.count_root_render();
         self.thumbnail_visible.set(false);
         crate::sidebar::drag::note_frame();
         let glows = crate::ntp::GlowPass::begin();

@@ -985,16 +985,15 @@ impl MockUiHost {
 
     pub fn set_page_overlay(&self, tab: TabId, overlay: crate::window::page_overlays::PageOverlay) {
         self.recorded.lock().page_overlays.insert(tab, overlay);
+        self.signal.emit(HostTopics::PAGE);
     }
 
     pub fn set_agent_holds(&self, tab: TabId, held: bool) {
-        let mut recorded = self.recorded.lock();
         if held {
-            recorded.agent_tabs.insert(tab);
+            self.recorded.lock().agent_tabs.insert(tab);
         } else {
-            recorded.agent_tabs.remove(&tab);
+            self.recorded.lock().agent_tabs.remove(&tab);
         }
-        drop(recorded);
         self.signal.emit(HostTopics::PAGE);
     }
 

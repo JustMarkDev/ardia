@@ -1667,3 +1667,78 @@ mod around_cached_parts {
         }
     }
 }
+
+mod isolated_views {
+    use crate::{
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, VisualTestContext, Window, div, px,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    struct Plain;
+
+    impl Render for Plain {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size(px(8.))
+        }
+    }
+
+    struct Isolated;
+
+    impl Render for Isolated {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            window.isolate_view(cx.weak_entity());
+            div().size(px(8.))
+        }
+    }
+
+    struct Root {
+        plain: Entity<Plain>,
+        isolated: Entity<Isolated>,
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl Render for Root {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div()
+                .size_full()
+                .child(self.plain.clone())
+                .child(self.isolated.clone())
+        }
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    fn root_renders<V: 'static>(
+        cx: &mut VisualTestContext,
+        renders: &Rc<Cell<usize>>,
+        notified: &Entity<V>,
+    ) -> usize {
+        let before = renders.get();
+        notified.update(cx, |_, cx| cx.notify());
+        draw(cx);
+        renders.get() - before
+    }
+
+    #[crate::test]
+    fn a_strict_view_is_spliced_only_around_isolated_views(cx: &mut TestAppContext) {
+        let renders = Rc::new(Cell::new(0));
+        let (root, cx) = cx.add_window_view(|_, cx| Root {
+            plain: cx.new(|_| Plain),
+            isolated: cx.new(|_| Isolated),
+            renders: renders.clone(),
+        });
+        let (plain, isolated) =
+            root.read_with(cx, |root, _| (root.plain.clone(), root.isolated.clone()));
+        draw(cx);
+        assert_eq!(root_renders(cx, &renders, &plain), 0);
+        assert_eq!(root_renders(cx, &renders, &isolated), 0);
+        cx.update(|window, _| window.splice_only_around_isolated_views(root.entity_id()));
+        assert_eq!(root_renders(cx, &renders, &isolated), 0);
+        assert_eq!(root_renders(cx, &renders, &plain), 1);
+        assert_eq!(root_renders(cx, &renders, &isolated), 0);
+    }
+}

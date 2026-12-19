@@ -1,7 +1,7 @@
 use super::WindowId;
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Instant(Duration);
 
 impl Instant {

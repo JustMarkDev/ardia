@@ -22,9 +22,9 @@ use crate::fast::dependencies::{DependencyRecording, RecordedDependencies, Rende
 use crate::fast::splice::{Prebuilt, Rebuild, Splice, SplicedPrepaint};
 use crate::window::{PaintIndex, PrepaintStateIndex};
 use crate::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, ElementId, EntityId, GlobalElementId,
-    HitboxId, LayoutId, Pixels, PlatformInputHandler, Size, Style, TextStyle, View, ViewElement,
-    Window,
+    AnyElement, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, ElementId, EntityId,
+    GlobalElementId, HitboxId, LayoutId, Pixels, PlatformInputHandler, Size, Style, TextStyle,
+    View, ViewElement, Window,
 };
 use collections::{FxHashMap, FxHashSet};
 use refineable::Refineable;
@@ -293,6 +293,8 @@ pub(crate) struct RetainedState {
     /// Every entity notified since the last frame was drawn, views or not. A
     /// retained subtree that read any of them is built again.
     pub(crate) notified_entities: FxHashSet<EntityId>,
+    pub(crate) isolated_views: FxHashMap<EntityId, AnyWeakEntity>,
+    pub(crate) strict_views: FxHashSet<EntityId>,
     /// Whether a view that was not notified since the last frame, and read
     /// nothing that was, is drawn again from what it drew then. See
     /// [`Window::set_view_retention`].
@@ -338,6 +340,8 @@ impl RetainedState {
             own_hovers_scratch: Vec::new(),
             prebuilt: FxHashMap::default(),
             notified_entities: FxHashSet::default(),
+            isolated_views: FxHashMap::default(),
+            strict_views: FxHashSet::default(),
             view_retention: std::env::var("GPUI_VIEW_RETENTION").map_or(true, |value| value != "0"),
             splice_keys: FxHashSet::default(),
             retryable_splice: false,
@@ -357,6 +361,15 @@ impl RetainedState {
     pub(crate) fn note_notified(&mut self, entities: &FxHashSet<EntityId>) {
         self.notified_entities.clear();
         self.notified_entities.extend(entities.iter().copied());
+        self.isolated_views.retain(|_, view| view.is_upgradable());
+    }
+
+    pub(crate) fn strict_view_stale(&self, view: EntityId) -> bool {
+        self.strict_views.contains(&view)
+            && self
+                .notified_entities
+                .iter()
+                .any(|notified| !self.isolated_views.contains_key(notified))
     }
 }
 
@@ -703,6 +716,19 @@ pub(crate) fn upstream_work_counter_test(window: &mut Window) {
 }
 
 impl Window {
+    #[allow(missing_docs)]
+    pub fn isolate_view(&mut self, view: impl Into<AnyWeakEntity>) {
+        let view = view.into();
+        self.retained_state
+            .isolated_views
+            .insert(view.entity_id(), view);
+    }
+
+    #[allow(missing_docs)]
+    pub fn splice_only_around_isolated_views(&mut self, view: EntityId) {
+        self.retained_state.strict_views.insert(view);
+    }
+
     /// Sets whether a view is drawn again from what it drew on the last frame
     /// while nothing it depends on has changed, which is the default. A view
     /// depends on itself, on every entity and global read while it was
@@ -766,6 +792,11 @@ impl Window {
             || self.retained_state.dirty_subtrees.contains(id)
             || self.next_frame.retained.by_id.contains_key(id)
             || crate::fast::layers::paint::inside_layer(self)
+        {
+            return None;
+        }
+        if crate::fast::splice::view_entity(id)
+            .is_some_and(|view| self.retained_state.strict_view_stale(view))
         {
             return None;
         }

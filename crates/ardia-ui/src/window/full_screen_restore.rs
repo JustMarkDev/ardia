@@ -20,7 +20,7 @@ pub enum Turn {
     Refocus,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FullScreenRestore {
     armed: bool,
     queue: VecDeque<WindowId>,
@@ -34,7 +34,31 @@ pub struct FullScreenRestore {
 impl gpui::Global for FullScreenRestore {}
 
 #[cfg(not(kani))]
-pub fn saved_order(state: &BrowserState) -> Vec<WindowId> {
+pub fn settle_turn(
+    state: &BrowserState,
+    me: &WindowId,
+    full: bool,
+    now: Instant,
+    cx: &mut gpui::App,
+) -> (Turn, bool) {
+    let unarmed = FullScreenRestore::default();
+    let restore = cx.try_global::<FullScreenRestore>().unwrap_or(&unarmed);
+    let (turn, settled) = restore.settle(
+        || (saved_order(state), state.focus_order.first().cloned()),
+        |id| state.window(id.as_str()).is_some(),
+        me,
+        full,
+        now,
+    );
+    let busy = settled.as_ref().unwrap_or(restore).busy();
+    if let Some(settled) = settled {
+        cx.set_global(settled);
+    }
+    (turn, busy)
+}
+
+#[cfg(not(kani))]
+fn saved_order(state: &BrowserState) -> Vec<WindowId> {
     let mut saved: Vec<_> = state
         .window_order
         .iter()
@@ -53,6 +77,25 @@ impl FullScreenRestore {
 
     pub fn busy(&self) -> bool {
         !self.queue.is_empty() || self.toggled
+    }
+
+    pub fn settle(
+        &self,
+        saved: impl FnOnce() -> (Vec<WindowId>, Option<WindowId>),
+        alive: impl Fn(&WindowId) -> bool,
+        me: &WindowId,
+        full: bool,
+        now: Instant,
+    ) -> (Turn, Option<Self>) {
+        let mut next = self.clone();
+        if !next.armed {
+            let (queue, focus) = saved();
+            next.arm(queue, focus, now);
+        }
+        next.retain(alive, now);
+        let turn = next.step(me, full, now);
+        let changed = next != *self;
+        (turn, changed.then_some(next))
     }
 
     pub fn arm(&mut self, queue: Vec<WindowId>, focus: Option<WindowId>, now: Instant) {
@@ -162,6 +205,20 @@ fn check_restore(now: Instant, front: WindowId, other: WindowId, flags: u8) {
     };
     restore.step(tick, true, later + OPEN_TIMEOUT);
     assert!(!restore.busy());
+    let shape = |r: &FullScreenRestore| {
+        (
+            r.armed,
+            r.queue.len(),
+            r.entering,
+            r.turn_since,
+            r.focus.clone(),
+            r.toggled,
+        )
+    };
+    let before = shape(&restore);
+    let steady = restore.step(tick, true, later + OPEN_TIMEOUT + OPEN_TIMEOUT);
+    assert_eq!(steady, Turn::Record);
+    assert!(shape(&restore) == before);
 }
 
 #[cfg(kani)]
@@ -183,6 +240,38 @@ mod tests {
     fn other_windows_can_finish_restore_when_the_owner_stops_drawing() {
         for flags in 0..32 {
             check_restore(Instant::now(), id("front"), id("other"), flags);
+        }
+    }
+
+    #[test]
+    fn settling_writes_the_restore_only_when_a_turn_moves() {
+        let now = Instant::now();
+        let saved = || (vec![id("old"), id("new")], Some(id("new")));
+        let alive = |_: &WindowId| true;
+        let unarmed = FullScreenRestore::default();
+        let (turn, armed) = unarmed.settle(saved, alive, &id("new"), false, now);
+        assert_eq!(turn, Turn::Hold);
+        let armed = armed.expect("arming is a change");
+        let (turn, held) = armed.settle(saved, alive, &id("new"), false, now);
+        assert_eq!((turn, held), (Turn::Hold, None));
+        let (turn, entering) = armed.settle(saved, alive, &id("old"), false, now);
+        assert_eq!(turn, Turn::Enter);
+        let entering = entering.expect("entering is a change");
+        let (turn, waiting) = entering.settle(saved, alive, &id("old"), false, now);
+        assert_eq!((turn, waiting), (Turn::Hold, None));
+        let mut done = entering;
+        for (me, full) in [("old", true), ("new", false), ("new", true), ("new", true)] {
+            if let (_, Some(next)) = done.settle(saved, alive, &id(me), full, now) {
+                done = next;
+            }
+        }
+        assert!(!done.busy());
+        for me in ["old", "new"] {
+            assert_eq!(
+                done.settle(saved, alive, &id(me), true, now),
+                (Turn::Record, None),
+                "a settled restore is left unwritten on every later render"
+            );
         }
     }
 

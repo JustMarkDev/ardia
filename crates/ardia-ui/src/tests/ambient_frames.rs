@@ -60,8 +60,13 @@ fn step(browser: &Browser, cx: &mut TestAppContext, by: Duration) {
     cx.run_until_parked();
 }
 
+fn root_renders(browser: &Browser, cx: &mut TestAppContext) -> u64 {
+    browser.view(cx, |view| view.root_renders())
+}
+
 struct Cost {
     rows: u64,
+    root_renders: u64,
     sidebar_renders: u64,
     views_built: u64,
     nodes_created: u64,
@@ -82,6 +87,7 @@ fn marquee_frames(browser: &Browser, cx: &mut TestAppContext) -> Cost {
         window.reset_layout_stats();
     });
     let rows = crate::sidebar::tab_row::rows_built();
+    let roots = root_renders(browser, cx);
     let drawn = panes(cx);
     let mut asked = 0;
     for _ in 0..FRAMES {
@@ -98,6 +104,7 @@ fn marquee_frames(browser: &Browser, cx: &mut TestAppContext) -> Cost {
     let after = panes(cx);
     let cost = Cost {
         rows: crate::sidebar::tab_row::rows_built() - rows,
+        root_renders: root_renders(browser, cx) - roots,
         sidebar_renders: after[0].0 - drawn[0].0,
         views_built: stats.views_built,
         nodes_created: stats.nodes_created,
@@ -106,8 +113,9 @@ fn marquee_frames(browser: &Browser, cx: &mut TestAppContext) -> Cost {
         paint: stats.paint_time,
     };
     println!(
-        "PERF\tambient_frames\tmarquee\tframes={FRAMES}\trows_built={}\tsidebar_renders={}\tnodes_created={}\tbuild_us={}\tprepaint_us={}\tpaint_us={}\tviews_built={}\tviews_reused={}\tlayers_composited={}\tlayers_repainted={}\tlayers_demoted={}",
+        "PERF\tambient_frames\tmarquee\tframes={FRAMES}\trows_built={}\troot_renders={}\tsidebar_renders={}\tnodes_created={}\tbuild_us={}\tprepaint_us={}\tpaint_us={}\tviews_built={}\tviews_reused={}\tlayers_composited={}\tlayers_repainted={}\tlayers_demoted={}",
         cost.rows,
+        cost.root_renders,
         cost.sidebar_renders,
         cost.nodes_created,
         cost.build.as_micros(),
@@ -129,12 +137,16 @@ fn a_scrolling_marquee_redraws_only_itself_beside_a_hundred_tabs(cx: &mut TestAp
     let cost = marquee_frames(&browser, cx);
     assert_eq!(cost.rows, 0, "a marquee frame rebuilds no tab rows");
     assert_eq!(
+        cost.root_renders, 0,
+        "a marquee frame splices the browser window around it instead of rendering it"
+    );
+    assert_eq!(
         cost.sidebar_renders, 0,
         "a marquee frame leaves the sidebar pane cached"
     );
     assert!(
-        cost.views_built <= 2 * FRAMES as u64,
-        "a marquee frame builds the marquee and at most the window around it: {} views in {FRAMES} frames",
+        cost.views_built <= FRAMES as u64,
+        "a marquee frame builds only the marquee: {} views in {FRAMES} frames",
         cost.views_built
     );
     assert_eq!(
@@ -198,6 +210,7 @@ fn a_loading_page_fills_its_address_field_without_redrawing_any_pane(cx: &mut Te
     let panes =
         |cx: &mut TestAppContext| browser.update(cx, |view, _, cx| view.pane_render_counts(cx));
     let drawn = panes(cx);
+    let roots = root_renders(&browser, cx);
     let mut filled = 0;
     for _ in 0..FRAMES {
         step(&browser, cx, FRAME);
@@ -216,4 +229,60 @@ fn a_loading_page_fills_its_address_field_without_redrawing_any_pane(cx: &mut Te
         drawn,
         "a load fill frame leaves the sidebar, card and strip panes cached"
     );
+    assert_eq!(
+        root_renders(&browser, cx) - roots,
+        0,
+        "a load fill frame splices the browser window around it instead of rendering it"
+    );
+}
+
+#[gpui::test]
+fn a_steady_window_render_leaves_full_screen_restore_alone(cx: &mut TestAppContext) {
+    use crate::window::full_screen_restore::FullScreenRestore;
+    let browser = Browser::open(cx);
+    browser.redraw(cx);
+    let written = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = std::rc::Rc::clone(&written);
+    let _watch =
+        cx.update(|cx| cx.observe_global::<FullScreenRestore>(move |_| seen.set(seen.get() + 1)));
+    let roots = root_renders(&browser, cx);
+    for _ in 0..3 {
+        browser.redraw(cx);
+    }
+    assert!(
+        root_renders(&browser, cx) - roots >= 3,
+        "each redraw renders the browser window"
+    );
+    assert_eq!(
+        written.get(),
+        0,
+        "a render that changes no full screen turn leaves FullScreenRestore unwritten, so the window root stays spliceable"
+    );
+}
+
+#[gpui::test]
+fn a_pane_redrawn_on_its_own_still_renders_the_browser_window(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    for _ in 0..SETTLE_FRAMES {
+        step(&browser, cx, FRAME);
+    }
+    let shown = browser.update(cx, |view, _, cx| {
+        view.pane_ids()
+            .into_iter()
+            .zip(view.pane_render_counts(cx))
+            .filter(|(_, (renders, _))| *renders > 0)
+            .map(|(pane, _)| pane)
+            .collect::<Vec<_>>()
+    });
+    assert!(shown.len() >= 2, "the sidebar and card panes are shown");
+    for pane in shown {
+        let roots = root_renders(&browser, cx);
+        cx.update(|cx| cx.notify(pane));
+        step(&browser, cx, FRAME);
+        assert!(
+            root_renders(&browser, cx) > roots,
+            "the window reads state its panes change without notifying it, so only an isolated view is spliced around"
+        );
+    }
 }
