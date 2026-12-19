@@ -28,7 +28,7 @@ pub(super) fn did_finish(download: &AnyObject) {
     {
         mark_downloaded(&file, &url, referrer.as_deref(), private);
         with_item(&key, |item| item.staging = None);
-        let placed = settle_staged(&staging, &file, &final_path, replaces, || {}, || {});
+        let placed = settle_staged(&staging, &file, &final_path, replaces, || {});
         with_item(&key, |item| match &placed {
             Ok(placed) => {
                 item.path = placed.to_string_lossy().into_owned();

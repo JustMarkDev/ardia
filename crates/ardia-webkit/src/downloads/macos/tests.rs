@@ -115,6 +115,15 @@ fn a_download_destination_is_never_answered_off_the_main_thread_and_is_cancelled
     );
 }
 
+fn listing(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
 #[test]
 fn a_file_put_in_the_target_after_the_check_is_kept() {
     let dir = tempfile::tempdir().unwrap();
@@ -124,16 +133,10 @@ fn a_file_put_in_the_target_after_the_check_is_kept() {
     let staged = dir.path().join("staged");
     std::fs::write(&staged, "download").unwrap();
     let swap_target = target.clone();
-    let placed = place_checked(
-        &staged,
-        &target,
-        chosen,
-        move || {
-            std::fs::remove_file(&swap_target).unwrap();
-            std::fs::write(&swap_target, "saved meanwhile").unwrap();
-        },
-        || {},
-    );
+    let placed = place_checked(&staged, &target, chosen, move || {
+        std::fs::remove_file(&swap_target).unwrap();
+        std::fs::write(&swap_target, "saved meanwhile").unwrap();
+    });
     assert_eq!(placed, Some(dir.path().join("a (1).txt")));
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "saved meanwhile");
     assert_eq!(
@@ -144,8 +147,25 @@ fn a_file_put_in_the_target_after_the_check_is_kept() {
 }
 
 #[test]
-fn a_file_saved_meanwhile_survives_when_the_replace_cannot_be_undone() {
-    use std::os::unix::fs::PermissionsExt as _;
+fn replacing_a_download_leaves_only_the_download_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Downloads");
+    std::fs::create_dir_all(&folder).unwrap();
+    let target = folder.join("a.txt");
+    std::fs::write(&target, "old").unwrap();
+    let chosen = identity(&target);
+    let staging = folder.join(".ardia-download-s32");
+    std::fs::create_dir_all(&staging).unwrap();
+    let staged = staging.join("a.txt");
+    std::fs::write(&staged, "download").unwrap();
+    let placed = settle_staged(&staging, &staged, &target, chosen, || {});
+    assert_eq!(placed.unwrap(), target);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "download");
+    assert_eq!(listing(&folder), ["a.txt"]);
+}
+
+#[test]
+fn a_file_saved_meanwhile_is_kept_beside_the_download_without_staging_leftovers() {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("Downloads");
     std::fs::create_dir_all(&folder).unwrap();
@@ -157,27 +177,108 @@ fn a_file_saved_meanwhile_survives_when_the_replace_cannot_be_undone() {
     let staged = staging.join("a.txt");
     std::fs::write(&staged, "download").unwrap();
     let swap_target = target.clone();
-    let locked = folder.clone();
-    let placed = settle_staged(
-        &staging,
-        &staged,
-        &target,
-        chosen,
-        move || {
-            std::fs::remove_file(&swap_target).unwrap();
-            std::fs::write(&swap_target, "saved meanwhile").unwrap();
-        },
-        move || {
-            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
-        },
+    let placed = settle_staged(&staging, &staged, &target, chosen, move || {
+        std::fs::remove_file(&swap_target).unwrap();
+        std::fs::write(&swap_target, "saved meanwhile").unwrap();
+    });
+    assert_eq!(placed.unwrap(), folder.join("a (1).txt"));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "saved meanwhile");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("a (1).txt")).unwrap(),
+        "download"
     );
-    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let kept = [staged, folder.join("a (1).txt")]
-        .iter()
-        .any(|p| std::fs::read_to_string(p).ok().as_deref() == Some("saved meanwhile"));
-    assert!(kept, "the file saved meanwhile is still on disk");
-    assert_eq!(placed.unwrap(), target);
-    assert_eq!(std::fs::read_to_string(&target).unwrap(), "download");
+    assert_eq!(listing(&folder), ["a (1).txt", "a.txt"]);
+}
+
+#[test]
+fn a_symlink_put_in_the_target_is_never_replaced_or_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Downloads");
+    std::fs::create_dir_all(&folder).unwrap();
+    let elsewhere = dir.path().join("elsewhere.txt");
+    std::fs::write(&elsewhere, "unrelated").unwrap();
+    let target = folder.join("a.txt");
+    std::fs::write(&target, "old").unwrap();
+    let chosen = identity(&target);
+    let staged = folder.join("staged");
+    std::fs::write(&staged, "download").unwrap();
+    let swap_target = target.clone();
+    let link_to = elsewhere.clone();
+    let placed = place_checked(&staged, &target, chosen, move || {
+        std::fs::remove_file(&swap_target).unwrap();
+        std::os::unix::fs::symlink(&link_to, &swap_target).unwrap();
+    });
+    assert_eq!(placed, Some(folder.join("a (1).txt")));
+    assert!(
+        std::fs::symlink_metadata(&target)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_link(&target).unwrap(), elsewhere);
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "unrelated");
+    assert_eq!(
+        std::fs::read_to_string(folder.join("a (1).txt")).unwrap(),
+        "download"
+    );
+}
+
+#[test]
+fn readers_never_find_a_download_missing_while_it_is_replaced() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct StopOnDrop<'a>(&'a AtomicBool);
+    impl Drop for StopOnDrop<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("a.txt");
+    std::fs::write(&target, "0").unwrap();
+    let replacing = AtomicBool::new(true);
+    let missing = AtomicUsize::new(0);
+    let looked = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let stop_readers = StopOnDrop(&replacing);
+        let readers: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    while replacing.load(Ordering::Acquire) {
+                        match std::fs::symlink_metadata(&target) {
+                            Ok(_) => {}
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                missing.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Err(error) => panic!("reading the download failed: {error}"),
+                        }
+                        looked.fetch_add(1, Ordering::Relaxed);
+                    }
+                })
+            })
+            .collect();
+        for round in 0..16384 {
+            let staged = dir.path().join(format!("staged-{round}"));
+            std::fs::write(&staged, round.to_string()).unwrap();
+            assert_eq!(
+                place(&staged, &target, identity(&target)),
+                Some(target.clone())
+            );
+        }
+        drop(stop_readers);
+        for reader in readers {
+            reader.join().unwrap();
+        }
+    });
+    assert!(looked.into_inner() > 0);
+    assert_eq!(
+        missing.into_inner(),
+        0,
+        "a reader found the download missing while it was replaced"
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "16383");
+    assert_eq!(listing(dir.path()), ["a.txt"]);
 }
 
 #[test]

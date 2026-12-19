@@ -21,7 +21,7 @@ fn write_file(
         return false;
     }
     downloads::mark_downloaded(&staged, source.unwrap_or_default(), None, source.is_none());
-    let placed = downloads::place_checked(&staged, target, replacing, || {}, || {}).is_some();
+    let placed = downloads::place_checked(&staged, target, replacing, || {}).is_some();
     if !placed {
         let _ = std::fs::remove_file(&staged);
     }

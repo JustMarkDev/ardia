@@ -3849,6 +3849,13 @@ test("macOS publishes a live plugin pointer with one rename over it, never RENAM
   assert.doesNotMatch(publish, /RENAME_SWAP|Published::Exchanged/);
 });
 
+test("a confirmed download replacement renames over the live name and never leaves it missing", () => {
+  const place = functionBody(maskLiterals(production(read(`${webkit}/downloads/macos/destination.rs`))), "place_result");
+  assert.match(place, /\bstd::fs::rename\(file,\s*final_path\)/);
+  assert.match(place, /identity\(final_path\)\s*!=\s*replacing/);
+  assert.doesNotMatch(place, /RENAME_SWAP|renamex_np|renameatx_np|remove_file|unlink/);
+});
+
 test("the atomic replacement guard rejects both unlink and claim gaps", () => {
   for (const body of [
     "fs::remove_file(&current)?; symlink(next, &current)?;",

@@ -179,41 +179,31 @@ pub(super) fn ask_where(folder: PathBuf, name: String, done: Box<dyn FnOnce(Opti
 
 #[cfg(test)]
 pub fn place(file: &Path, final_path: &Path, replacing: Option<FileIdentity>) -> Option<PathBuf> {
-    place_checked(file, final_path, replacing, || {}, || {})
+    place_checked(file, final_path, replacing, || {})
 }
 
 pub fn place_checked(
     file: &Path,
     final_path: &Path,
     replacing: Option<FileIdentity>,
-    before_swap: impl FnOnce(),
-    after_swap: impl FnOnce(),
+    before_check: impl FnOnce(),
 ) -> Option<PathBuf> {
-    place_result(file, final_path, replacing, before_swap, after_swap).ok()
+    place_result(file, final_path, replacing, before_check).ok()
 }
 
 fn place_result(
     file: &Path,
     final_path: &Path,
     replacing: Option<FileIdentity>,
-    before_swap: impl FnOnce(),
-    after_swap: impl FnOnce(),
+    before_check: impl FnOnce(),
 ) -> io::Result<PathBuf> {
     let from = CString::new(file.as_os_str().as_bytes())?;
-    if replacing.is_some() && identity(final_path) == replacing {
-        let to = CString::new(final_path.as_os_str().as_bytes())?;
-        before_swap();
-        if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } == 0 {
-            after_swap();
-            if identity(file) == replacing {
-                let _ = std::fs::remove_file(file);
-                return Ok(final_path.to_path_buf());
-            }
+    before_check();
+    if replacing.is_some() {
+        if identity(final_path) != replacing {
             ardia_telemetry::counts::count("webkit_download_replace_targets_changed");
-            if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
-                keep_displaced(file, final_path);
-                return Ok(final_path.to_path_buf());
-            }
+        } else if std::fs::rename(file, final_path).is_ok() {
+            return Ok(final_path.to_path_buf());
         }
     }
     place_numbered(&from, final_path)
@@ -224,23 +214,11 @@ pub fn settle_staged(
     file: &Path,
     final_path: &Path,
     replacing: Option<FileIdentity>,
-    before_swap: impl FnOnce(),
-    after_swap: impl FnOnce(),
+    before_check: impl FnOnce(),
 ) -> io::Result<PathBuf> {
-    let ours = identity(file);
-    let placed = place_result(file, final_path, replacing, before_swap, after_swap);
-    let holds_someone_elses = identity(file).is_some_and(|now| Some(now) != ours);
-    if !holds_someone_elses {
-        let _ = std::fs::remove_dir_all(staging);
-    }
+    let placed = place_result(file, final_path, replacing, before_check);
+    let _ = std::fs::remove_dir_all(staging);
     placed
-}
-
-fn keep_displaced(displaced: &Path, final_path: &Path) -> bool {
-    let Ok(from) = CString::new(displaced.as_os_str().as_bytes()) else {
-        return false;
-    };
-    place_numbered(&from, final_path).is_ok()
 }
 
 fn place_numbered(from: &CString, final_path: &Path) -> io::Result<PathBuf> {
