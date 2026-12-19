@@ -17,6 +17,7 @@ use serde_json::Value;
 
 string_enum!(NewTabPosition { Top = "top", Bottom = "bottom", NextToCurrent = "nextToCurrent" } default Bottom);
 string_enum!(Placement { Top = "top", Bottom = "bottom" } default Bottom);
+string_enum!(CaptionWeight { Regular = "regular", Medium = "medium", Bold = "bold" } default Medium);
 string_enum!(TabStripMode { Classic = "classic", Simple = "simple", Genius = "genius" } default Simple);
 string_enum!(ContainerIndicator { Tint = "tint", Lines = "lines", Glossy = "glossy" } default Tint);
 string_enum!(NewTabOpens { Page = "page", CommandBar = "commandBar" } default Page);
@@ -429,6 +430,11 @@ settings! {
     developer_mode_sites: "developerModeSites" => IndexMap<String, bool> = IndexMap::new(), any, true;
     auto_picture_in_picture: "autoPictureInPicture" => bool = true, any, true;
     pip_close_pauses_video: "pipClosePausesVideo" => bool = false, any, true;
+    pip_caption_size: "pipCaptionSize" => u8 = 100, |v| (75..=140).contains(v), true;
+    pip_caption_opacity: "pipCaptionOpacity" => u8 = 76, |v| *v <= 100, true;
+    pip_caption_weight: "pipCaptionWeight" => CaptionWeight = CaptionWeight::Medium, any, true;
+    pip_caption_position: "pipCaptionPosition" => Placement = Placement::Bottom, any, true;
+    pip_caption_lines: "pipCaptionLines" => u8 = 2, |v| (1..=3).contains(v), true;
     playing_now_across_profiles: "playingNowAcrossProfiles" => bool = false, any, true;
     sidebar_media_controls: "sidebarMediaControls" => bool = true, any, true;
     command_scroll_zoom: "commandScrollZoom" => bool = true, any, true;
@@ -600,6 +606,16 @@ impl SettingsMeta {
 pub struct SettingsPatch(pub Vec<(String, Value)>);
 
 impl SettingsPatch {
+    pub fn reset_pip_captions() -> Self {
+        let defaults = Settings::default();
+        Self::new()
+            .set("pipCaptionSize", defaults.pip_caption_size)
+            .set("pipCaptionOpacity", defaults.pip_caption_opacity)
+            .set("pipCaptionWeight", defaults.pip_caption_weight)
+            .set("pipCaptionPosition", defaults.pip_caption_position)
+            .set("pipCaptionLines", defaults.pip_caption_lines)
+    }
+
     pub fn new() -> Self {
         SettingsPatch(Vec::new())
     }
@@ -884,7 +900,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 155);
+        assert_eq!(SETTINGS.len(), 160);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 
@@ -895,6 +911,23 @@ mod tests {
                 .expect("a setting")
                 .config_file
         );
+    }
+
+    #[test]
+    fn caption_preferences_validate_each_field_and_survive_session_restore() {
+        let mut settings = Settings::default();
+        for (key, value, invalid) in [
+            ("pipCaptionSize", json!(125), json!(141)),
+            ("pipCaptionOpacity", json!(0), json!(-1)),
+            ("pipCaptionWeight", json!("bold"), json!("large")),
+            ("pipCaptionPosition", json!("top"), json!("left")),
+            ("pipCaptionLines", json!(3), json!(0)),
+        ] {
+            settings.set(key, &value).unwrap();
+            assert!(settings.set(key, &invalid).is_err());
+            assert_eq!(settings.get(key), Some(value));
+        }
+        assert_eq!(Settings::from_value(Some(&settings.to_value())), settings);
     }
 
     #[test]

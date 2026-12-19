@@ -36,6 +36,15 @@ fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Valu
     let mut out = doc.clone();
     out["version"] = json!(WRITTEN_SESSION_VERSION);
     if let Some(settings) = out.get_mut("settings").and_then(Value::as_object_mut) {
+        for (key, value) in [
+            ("pipCaptionSize", json!(100)),
+            ("pipCaptionOpacity", json!(76)),
+            ("pipCaptionWeight", json!("medium")),
+            ("pipCaptionPosition", json!("bottom")),
+            ("pipCaptionLines", json!(2)),
+        ] {
+            settings.entry(key).or_insert(value);
+        }
         settings
             .entry("tabStripMode")
             .or_insert_with(|| json!("classic"));

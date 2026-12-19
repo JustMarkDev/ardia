@@ -680,7 +680,95 @@
     lastNowPlaying = null;
     reportNowPlaying();
   };
-  handlers.media = ({ action: asked, seconds }) => {
+  let captionWatch;
+  const watchPictureInPictureCaptions = (session) => {
+    if (typeof session !== "string" || !session) return;
+    captionWatch?.stop();
+    let video, observer, player, previous;
+    const tracks = new Set();
+    const events = ["addtrack", "removetrack", "change"];
+    const detach = () => {
+      if (!video) return;
+      video.removeEventListener("leavepictureinpicture", detach);
+      for (const event of events) video.textTracks.removeEventListener(event, sync);
+      for (const track of tracks) track.removeEventListener("cuechange", update);
+      tracks.clear();
+      observer?.disconnect();
+      video = observer = player = null;
+      if (captionWatch === watch && previous) send("pipCaptions", { session, text: "" });
+      previous = "";
+    };
+    const stop = () => {
+      document.removeEventListener("enterpictureinpicture", attach, true);
+      window.removeEventListener("pagehide", stop, true);
+      captionWatch = null;
+      detach();
+    };
+    const watch = { session, stop };
+    const update = guard(() => {
+      if (captionWatch !== watch || !video) return;
+      if (pictureInPictureMedia(document) !== video) return attach();
+      let text = "";
+      const append = (line, separator = "\n") => {
+        line = line?.trim();
+        if (line) text = (text ? text + separator : "") + line.slice(0, 1024);
+      };
+      for (const track of tracks) {
+        for (const cue of track.activeCues || []) {
+          append(cue.getCueAsHTML?.().textContent ?? cue.text);
+          if (text.length >= 1024) break;
+        }
+        if (text.length >= 1024) break;
+      }
+      if (!text && player && !player.querySelector('.ytp-subtitles-button[aria-pressed="false"]')) {
+        for (const line of player.querySelectorAll("#ytp-caption-window-container .caption-visual-line")) {
+          append(line.textContent, " ");
+          if (text.length >= 1024) break;
+        }
+      }
+      text = text.slice(0, 1024).replace(/[\uD800-\uDBFF]$/, "");
+      if (text === previous) return;
+      previous = text;
+      send("pipCaptions", { session, text });
+    });
+    const sync = guard(() => {
+      for (const track of tracks) track.removeEventListener("cuechange", update);
+      tracks.clear();
+      for (const track of video.textTracks) {
+        if (track.mode !== "showing" || !["captions", "subtitles"].includes(track.kind)) continue;
+        tracks.add(track);
+        track.addEventListener("cuechange", update);
+      }
+      update();
+    });
+    const attach = guard(() => {
+      const target = pictureInPictureMedia(document);
+      if (target === video) return;
+      detach();
+      if (target?.tagName !== "VIDEO") return;
+      video = target;
+      video.addEventListener("leavepictureinpicture", detach);
+      for (const event of events) video.textTracks.addEventListener(event, sync);
+      if (/(^|\.)youtube(-nocookie)?\.com$/i.test(location.hostname)) {
+        player = video.closest("#movie_player, #shorts-player, .html5-video-player");
+        if (player) {
+          observer = new nativeMutationObserver(update);
+          observer.observe(player, { subtree: true, childList: true, characterData: true, attributeFilter: ["aria-pressed"] });
+        }
+      }
+      sync();
+    });
+    captionWatch = watch;
+    window.addEventListener("pagehide", stop, true);
+    document.addEventListener("enterpictureinpicture", attach, true);
+    attach();
+  };
+  handlers.media = ({ action: asked, seconds, session: captionSession }) => {
+    if (asked === "watchPictureInPictureCaptions") return watchPictureInPictureCaptions(captionSession);
+    if (asked === "stopPictureInPictureCaptions") {
+      if (captionWatch?.session === captionSession) captionWatch?.stop();
+      return;
+    }
     if (asked === "report") return refreshNowPlaying();
     const target = mediaCommandTarget(asked, pictureInPictureMedia(document), () => pickMedia() || playableMedia([...document.querySelectorAll("video,audio")]));
     if (!target) return;

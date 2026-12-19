@@ -511,6 +511,7 @@ pub fn main() {
             "on-launch-settings",
             settings::shoot_the_on_launch_choices_in_settings,
         ),
+        ("pip-caption-settings", settings::shoot_pip_caption_settings),
         (
             "launch-tabs-unloaded",
             settings::shoot_a_launch_with_tabs_kept_unloaded,

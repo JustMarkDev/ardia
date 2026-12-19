@@ -660,6 +660,31 @@
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
     },
+    "pipCaptionLines": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-picture-in-picture-overlay",
+      "android": "desktop-only:macos-picture-in-picture-overlay"
+    },
+    "pipCaptionOpacity": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-picture-in-picture-overlay",
+      "android": "desktop-only:macos-picture-in-picture-overlay"
+    },
+    "pipCaptionPosition": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-picture-in-picture-overlay",
+      "android": "desktop-only:macos-picture-in-picture-overlay"
+    },
+    "pipCaptionSize": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-picture-in-picture-overlay",
+      "android": "desktop-only:macos-picture-in-picture-overlay"
+    },
+    "pipCaptionWeight": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:macos-picture-in-picture-overlay",
+      "android": "desktop-only:macos-picture-in-picture-overlay"
+    },
     "pipClosePausesVideo": {
       "desktop": "implemented",
       "iphone": "tracked:#11988",

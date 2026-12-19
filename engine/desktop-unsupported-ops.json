@@ -100,6 +100,10 @@
       "status": "macOS-only",
       "reason": "macOS Liquid Glass Picture in Picture controls material toggle"
     },
+    "engine.setPipCaptionStyle": {
+      "status": "macOS-only",
+      "reason": "macOS video Picture in Picture caption appearance"
+    },
     "engine.setVideoUpscaling": {
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling toggle"
@@ -401,6 +405,10 @@
     "engine.setPictureInPictureGlass": {
       "status": "macOS-only",
       "reason": "macOS Liquid Glass Picture in Picture controls material toggle"
+    },
+    "engine.setPipCaptionStyle": {
+      "status": "macOS-only",
+      "reason": "macOS video Picture in Picture caption appearance"
     },
     "engine.setVideoUpscaling": {
       "status": "macOS-only",

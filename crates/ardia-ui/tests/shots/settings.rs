@@ -1,5 +1,24 @@
 use super::*;
 
+pub(super) fn shoot_pip_caption_settings() {
+    for appearance in ["light", "dark"] {
+        let mut shot = Shot::settings(
+            Pane::Tabs,
+            SettingsPatch::new()
+                .set("appearance", appearance)
+                .set("pipCaptionSize", 109),
+            |_| {},
+        );
+        let (top, _) = reveal(&mut shot, "setting:tabs.pipCaptions");
+        let header = bounds_of(&mut shot, "setting:tabs.pipCaptions");
+        let preview = bounds_of(&mut shot, "pip-caption-preview");
+        assert!(header.bottom() <= preview.top());
+        assert_eq!(header.center().x, preview.center().x);
+        assert!(preview.size.width > header.size.width * 0.9);
+        shot.save(&format!("pip-caption-settings-{appearance}"), top, 480);
+    }
+}
+
 pub(super) fn shoot_the_on_launch_choices_in_settings() {
     for appearance in ["light", "dark"] {
         let mut shot = Shot::settings(

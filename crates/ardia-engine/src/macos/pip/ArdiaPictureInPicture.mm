@@ -217,6 +217,7 @@ bool Attach(ACPiPSource *view, NSString *host, ACPiPStamp *stamp) {
     if (fresh) controller = [[ArdiaPiPController alloc] initWithWindow:window];
     controller.view = view;
     controller.host = host;
+    [view attachCaptionOverlay:controller.overlay];
     [controller roundCorners];
     JoinFullScreenSpaces(window);
     PreventActivation(window);
@@ -383,7 +384,7 @@ BOOL SessionLive(ACPiPSource *view, NSUInteger session) {
 
 void LookForVideoWindow(__weak ACPiPSource *weakView, NSUInteger session, NSString *host, ACPiPStamp *stamp, int tries) {
   ACPiPSource *strongView = weakView;
-  if (!SessionLive(strongView, session) || Attach(strongView, host, stamp) || tries >= 19) return;
+  if (!SessionLive(strongView, session) || strongView.showsDocument || Attach(strongView, host, stamp) || tries >= 19) return;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
     LookForVideoWindow(weakView, session, host, stamp, tries + 1);
   });

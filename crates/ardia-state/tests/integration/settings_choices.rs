@@ -51,7 +51,7 @@ fn the_three_new_settings_take_mains_defaults_values_and_sync_rules() {
     assert_eq!(odd.sleep_unused_tabs_after, SleepUnusedTabsAfter::FourHours);
     assert_eq!(odd.page_scroll_bars, PageScrollBars::System);
     assert!(odd.pinned_tabs_reopen_at_pinned_url);
-    assert_eq!(SETTINGS.len(), 155);
+    assert_eq!(SETTINGS.len(), 160);
 }
 
 #[test]

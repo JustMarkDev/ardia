@@ -30,6 +30,7 @@ typedef NS_ENUM(NSInteger, ArdiaPiPEdge) { ArdiaPiPEdgeNone = 0, ArdiaPiPEdgeLef
 @end
 
 @interface ArdiaPiPOverlay : NSView
+- (void)setCaptionText:(NSString *)text;
 @property (nonatomic, readonly) ArdiaPiPHandle *handle;
 @end
 

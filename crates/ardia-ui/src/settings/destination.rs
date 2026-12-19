@@ -184,6 +184,12 @@ impl SettingsDestination {
             });
         }
         Some(match lower.as_str() {
+            "captions" if ardia_state::platform::Platform::current().is_mac() => {
+                SettingsDestination {
+                    reveal: Some("tabs.pipCaptions"),
+                    ..Self::pane(Pane::Tabs)
+                }
+            }
             "passwords" => SettingsDestination {
                 detail: Some(Detail::Passwords),
                 ..Self::profiles_with(profile)

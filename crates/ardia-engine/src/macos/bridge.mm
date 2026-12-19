@@ -1843,6 +1843,10 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
                     frame:(NSString *)frameId
                      main:(BOOL)main
                    origin:(NSString *)origin {
+  if ([kind isEqualToString:@"pipCaptions"]) {
+    [[ACPiPSource existingForTab:tab] receiveCaptions:json frame:frameId ?: @"" main:main];
+    return;
+  }
   if ([kind isEqualToString:@"nowPlaying"]) ardia_pip::NoteMediaFrame(tab, frameId ?: @"", main);
   Emit(@{
     @"event" : @"pageMessage",
@@ -2643,6 +2647,7 @@ NSDictionary<NSString *, EngineOp> *EngineOps() {
         }
         return nil;
       },
+      @"setPipCaptionStyle" : ENGINE_VOID(ardia_pip::SetCaptionPreferences(a)),
       @"setVideoUpscaling" : ENGINE_VOID([E setVideoUpscaling:Flag(a, @"enabled")]),
       @"setVideoUpscalingTestConditions" : ^id(ArdiaCoreEngine *, NSDictionary *a) {
         NSMutableDictionary<NSString *, NSNumber *> *conditions = [NSMutableDictionary dictionary];

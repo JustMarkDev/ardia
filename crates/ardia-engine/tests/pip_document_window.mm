@@ -16,9 +16,20 @@ uint64_t ACPiPTabIdent(ArdiaCoreTab *tab) { return tab ? 7 : 0; }
 extern "C" bool ardia_bridge_background_guard_installed(void) { return true; }
 
 @interface ACFakeTab : NSObject
+@property(nonatomic, strong) NSDictionary *command;
+@property(nonatomic, strong) NSString *frameCommand;
 @end
 
 @implementation ACFakeTab
+- (void)callPage:(NSString *)kind json:(NSString *)json {
+  self.command = [NSJSONSerialization JSONObjectWithData:[json dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+}
+- (BOOL)hasLiveFrame:(NSString *)frame {
+  return [frame isEqual:@"player"];
+}
+- (void)callFrame:(NSString *)frame kind:(NSString *)kind json:(NSString *)json {
+  self.frameCommand = json;
+}
 - (NSString *)url {
   return @"https://meet.example/";
 }
@@ -250,6 +261,149 @@ static BOOL EmittedDocumentEntry() {
   return NO;
 }
 
+static void CheckVideoCaptions() {
+  NSWindow *window = DocumentWindow();
+  [window.contentView.subviews.firstObject removeFromSuperview];
+  NSView *controls = [[NSView alloc] initWithFrame:window.contentView.bounds];
+  controls.wantsLayer = YES;
+  Class timelineClass = objc_allocateClassPair(NSView.class, "ArdiaPipGlassTimeline", 0);
+  objc_registerClassPair(timelineClass);
+  NSView *timeline = [[timelineClass alloc] initWithFrame:NSMakeRect(16, 6, 288, 38)];
+  [controls addSubview:timeline];
+  [window.contentView addSubview:controls];
+  window.hasShadow = YES;
+  ArdiaCoreTab *tab = (ArdiaCoreTab *)[ACFakeTab new];
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @YES, @"kind" : @"video"});
+  ACFakeTab *fake = (ACFakeTab *)tab;
+  ACPiPSource *source = [ACPiPSource existingForTab:tab];
+  NSString *session = fake.command[@"session"];
+  Expect(session.length && [fake.command[@"action"] isEqual:@"watchPictureInPictureCaptions"], "video requests captions");
+  NSString *cue = [NSString stringWithFormat:@"{\"session\":\"%@\",\"text\":\"Hello\"}", session];
+  ArdiaPiPOverlay *overlay = [ArdiaPiPController forWindow:window].overlay;
+  [source receiveCaptions:cue frame:@"player" main:NO];
+  Expect(overlay.subviews.count == 1, "unknown frame cannot add a caption");
+  [source noteMediaFrame:@"player" main:NO];
+  Expect([fake.frameCommand containsString:session], "late media frame receives the watch");
+  [source receiveCaptions:cue frame:@"player" main:NO];
+  NSTextField *label = nil;
+  for (NSView *child in overlay.subviews)
+    if ([child isKindOfClass:NSTextField.class]) label = (NSTextField *)child;
+  [overlay layoutSubtreeIfNeeded];
+  Expect([label.stringValue isEqual:@"Hello"] && NSMaxY(label.frame) < NSHeight(overlay.bounds) && ![overlay hitTest:label.frame.origin],
+         "caption leaves space below and passes clicks through");
+  [overlay setFrameSize:NSMakeSize(378, 189)];
+  [overlay setCaptionText:@"okay, yes, obviously, yes,"];
+  [overlay layoutSubtreeIfNeeded];
+  Expect(!label.drawsBackground && label.maximumNumberOfLines == 2 && NSHeight(label.frame) <= 20,
+         "short captions fit one line");
+  auto opacity = ^CGFloat(CGFloat x, CGFloat y) {
+    NSBitmapImageRep *rep = [overlay bitmapImageRepForCachingDisplayInRect:overlay.bounds];
+    [overlay cacheDisplayInRect:overlay.bounds toBitmapImageRep:rep];
+    return [rep colorAtX:x * rep.pixelsWide / NSWidth(overlay.bounds) y:y * rep.pixelsHigh / NSHeight(overlay.bounds)].alphaComponent;
+  };
+  Expect(opacity(189, 162) > 0.65 && opacity(189, 162) < 0.9 && opacity(20, 162) == 0 && opacity(189, 180) == 0,
+         "a translucent caption backdrop leaves the timestamps and scrubber clear");
+  ArdiaPiPController *controller = [ArdiaPiPController forWindow:window];
+  NSMenu *captions = [controller.menu itemWithTitle:@"Captions"].submenu;
+  NSMenu *sizes = [captions itemWithTitle:@"Text Size"].submenu;
+  Expect([captions itemWithTitle:@"Classic"].state == NSControlStateValueOn &&
+             [sizes itemWithTitle:@"Medium"].state == NSControlStateValueOn,
+         "video menu shows caption defaults");
+  [sizes performActionForItemAtIndex:[sizes indexOfItemWithTitle:@"Large"]];
+  Expect([gEmitted.lastObject[@"name"] isEqual:@"pictureInPictureCaptionMenu"] &&
+             [gEmitted.lastObject[@"payload"] isEqual:@{@"size" : @115}], "size menu sends a native caption choice");
+  [captions performActionForItemAtIndex:[captions indexOfItemWithTitle:@"Customize Captions…"]];
+  Expect([gEmitted.lastObject[@"payload"] isEqual:@{@"action" : @"customize"}], "menu opens caption customization");
+  NSDictionary *defaults = ardia_pip::CaptionPreferences();
+  CGFloat baseline = NSMaxY(label.frame);
+  CGFloat normalSize = label.font.pointSize;
+  NSMutableDictionary *style = [defaults mutableCopy];
+  style[@"opacity"] = @0;
+  ardia_pip::SetCaptionPreferences(style);
+  [overlay layoutSubtreeIfNeeded];
+  Expect(label.layer.shadowOpacity > 0 && opacity(189, 162) < 0.3, "shadow clears an existing backdrop without a new cue");
+  [style addEntriesFromDictionary:@{@"weight" : @"bold", @"size" : @130, @"opacity" : @100, @"position" : @"top", @"lines" : @1}];
+  ardia_pip::SetCaptionPreferences(style);
+  [overlay layoutSubtreeIfNeeded];
+  Expect(label.font.pointSize > normalSize && NSMaxY(label.frame) < 70 && label.maximumNumberOfLines == 1 &&
+             [label.stringValue isEqual:@"okay, yes, obviously, yes,"], "live settings restyle the current cue in place");
+  NSMenu *updated = [controller.menu itemWithTitle:@"Captions"].submenu;
+  Expect([updated itemWithTitle:@"High Contrast"].state == NSControlStateValueOn &&
+             [[updated itemWithTitle:@"Text Size"].submenu itemWithTitle:@"Extra Large"].state == NSControlStateValueOn,
+         "caption menu reflects settings changes");
+  ardia_pip::SetCaptionPreferences(defaults);
+  [overlay layoutSubtreeIfNeeded];
+  Expect(NSMaxY(label.frame) == baseline && label.font.pointSize == normalSize, "reset restores the current cue");
+  auto showControls = ^(BOOL shown) {
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+      context.duration = 0.2;
+      controls.animator.alphaValue = shown ? 1 : 0;
+    } completionHandler:nil];
+    [overlay layoutSubtreeIfNeeded];
+  };
+  showControls(NO);
+  Expect(NSMaxY(label.frame) >= 176 && opacity(189, 180) > 0.65, "auto-hide lowers the current caption and backdrop without a new cue");
+  showControls(YES);
+  Expect(NSMaxY(label.frame) == baseline, "showing the seek bar raises the same cue");
+  timeline.hidden = YES;
+  [overlay layoutSubtreeIfNeeded];
+  Expect(NSMaxY(label.frame) >= 176, "live streams without a seek bar use the lower position");
+  timeline.hidden = NO;
+  [overlay layoutSubtreeIfNeeded];
+  Expect(NSMaxY(label.frame) == baseline, "restoring the seek bar makes room for the scrubber again");
+  [overlay setCaptionText:@"Turns out, shocker, that opened a lot of doors for me, too."];
+  [overlay layoutSubtreeIfNeeded];
+  Expect(NSHeight(label.frame) > 20 && NSMinY(label.frame) >= 119 && NSMaxY(label.frame) == baseline && baseline <= 165 &&
+             NSMinX(label.frame) >= 66 && NSMaxX(label.frame) <= 312,
+         "two lines clear playback buttons, timestamps and expanded scrubber without moving the bottom edge");
+  [overlay setFrameSize:NSMakeSize(320, 160)];
+  [overlay layoutSubtreeIfNeeded];
+  Expect(NSMinY(label.frame) >= 105 && NSMaxY(label.frame) <= 135, "default window keeps the padded caption below play");
+  [overlay setFrameSize:NSMakeSize(260, 130)];
+  [overlay setCaptionText:@"One line\nAnother line"];
+  [overlay layoutSubtreeIfNeeded];
+  Expect(NSMinX(label.frame) >= 40 && NSMaxX(label.frame) <= 220 && NSMaxY(label.frame) <= 41 && NSHeight(label.frame) > 18,
+         "compact windows keep two lines between the corner buttons and above play");
+  showControls(NO);
+  Expect(NSMaxY(label.frame) >= 120, "compact captions return to the bottom when controls fade");
+  showControls(YES);
+  Expect(NSMaxY(label.frame) <= 41, "compact captions clear the controls when they return");
+  [overlay setFrameSize:NSMakeSize(378, 189)];
+  [overlay setCaptionText:[@"word " stringByPaddingToLength:300 withString:@"word " startingAtIndex:0]];
+  [overlay layoutSubtreeIfNeeded];
+  Expect(NSMinY(label.frame) >= 119 && NSMaxY(label.frame) == baseline, "long cues stay inside the two-line area after resizing");
+  [overlay setFrameSize:NSMakeSize(260, 130)];
+  [style addEntriesFromDictionary:@{@"size" : @140, @"lines" : @3, @"position" : @"bottom"}];
+  ardia_pip::SetCaptionPreferences(style);
+  [overlay layoutSubtreeIfNeeded];
+  Expect(NSMaxY(label.frame) <= 42 && NSMinY(label.frame) >= 0, "large text clears controls in compact PiP");
+  timeline.hidden = YES;
+  [overlay layoutSubtreeIfNeeded];
+  Expect(NSMaxY(label.frame) <= 42 && NSMinY(label.frame) >= 0 && label.maximumNumberOfLines < 3,
+         "live captions avoid the play button even without a seek bar");
+  showControls(NO);
+  Expect(label.maximumNumberOfLines == 3 && NSMaxY(label.frame) >= 120, "hidden controls restore all three lines");
+  timeline.hidden = NO;
+  ardia_pip::SetCaptionPreferences(defaults);
+  NSString *clear = [cue stringByReplacingOccurrencesOfString:@"Hello" withString:@""];
+  [source receiveCaptions:clear frame:@"" main:YES];
+  [source receiveCaptions:[clear stringByReplacingOccurrencesOfString:session withString:@"expired"] frame:@"player" main:NO];
+  Expect(!label.hidden, "another frame or stale session cannot clear the cue");
+  [source receiveCaptions:clear frame:@"player" main:NO];
+  Expect(label.hidden, "empty cue clears the overlay");
+  Expect(opacity(189, 162) == 0, "empty cue removes the backdrop");
+  [source receiveCaptions:cue frame:@"player" main:NO];
+  ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @NO, @"kind" : @"video", @"closedBy" : @"user"});
+  [source receiveCaptions:cue frame:@"player" main:NO];
+  Expect(label.hidden && [fake.command[@"action"] isEqual:@"stopPictureInPictureCaptions"] &&
+             [fake.command[@"session"] isEqual:session] && [fake.frameCommand containsString:@"stopPictureInPictureCaptions"],
+         "exit stops both watches and rejects late cues");
+  NSUInteger events = gEmitted.count;
+  [sizes performActionForItemAtIndex:[sizes indexOfItemWithTitle:@"Large"]];
+  Expect(gEmitted.count == events, "an expired menu cannot change caption settings");
+  [window close];
+}
+
 int main() {
   @autoreleasepool {
     gEmitted = [NSMutableArray array];
@@ -257,6 +411,7 @@ int main() {
     [NSApplication sharedApplication];
     ardia_pip::Install();
     CheckLittleLinkWindow();
+    CheckVideoCaptions();
     NSWindow *window = DocumentWindow();
     ArdiaCoreTab *tab = (ArdiaCoreTab *)[ACFakeTab new];
 
@@ -280,6 +435,7 @@ int main() {
     Expect(fromOtherApp == !NSApp.isActive, "Back to Tab reports whether it came from another app");
 
     ardia_pip::TabChangedPictureInPicture(tab, @{@"active" : @NO, @"kind" : @"document", @"closedBy" : @"user"});
+    Expect(![(ACFakeTab *)tab command], "document PiP never watches captions");
     Expect(!ardia_pip::TabRequestedActivationFor(tab, YES, &fromOtherApp), "a closed document window is not brought back to");
 
     ArdiaCoreTab *videoTab = (ArdiaCoreTab *)[ACFakeTab new];

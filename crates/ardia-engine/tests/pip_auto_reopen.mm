@@ -36,7 +36,7 @@ extern "C" bool ardia_bridge_background_guard_installed(void) { return false; }
   [gTabCalls addObject:shown ? @"shown" : @"hidden"];
 }
 - (void)callPage:(NSString *)kind json:(NSString *)json {
-  [gTabCalls addObject:kind];
+  if (![json containsString:@"PictureInPictureCaptions"]) [gTabCalls addObject:kind];
 }
 - (void)exitPictureInPicture {
   [gTabCalls addObject:@"exit"];

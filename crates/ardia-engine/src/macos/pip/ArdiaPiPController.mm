@@ -328,6 +328,58 @@ NSString *CornerName(int corner) {
   [NSUserDefaults.standardUserDefaults setBool:_keepOnTop forKey:kKeepOnTopDefault];
 }
 
+- (BOOL)hasCaptionSource {
+  return _window.visible && [ArdiaPiPController forWindow:_window] == self &&
+         self.view.tab && self.view.inPictureInPicture && !self.view.showsDocument;
+}
+
+- (void)selectCaptionItem:(NSMenuItem *)item {
+  if (![item isKindOfClass:NSMenuItem.class] || item.target != self || ![self hasCaptionSource]) return;
+  if (item.representedObject != self.view || item.tag != (NSInteger)self.view.pictureInPictureSession) return;
+  NSDictionary *payload = nil;
+  NSString *choice = item.identifier;
+  if ([choice isEqual:@"shadow"]) payload = @{@"style" : @"shadow"};
+  else if ([choice isEqual:@"classic"]) payload = @{@"style" : @"classic"};
+  else if ([choice isEqual:@"contrast"]) payload = @{@"style" : @"contrast"};
+  else if ([choice isEqual:@"small"]) payload = @{@"size" : @85};
+  else if ([choice isEqual:@"medium"]) payload = @{@"size" : @100};
+  else if ([choice isEqual:@"large"]) payload = @{@"size" : @115};
+  else if ([choice isEqual:@"extraLarge"]) payload = @{@"size" : @130};
+  else if ([choice isEqual:@"customize"]) payload = @{@"action" : @"customize"};
+  else if ([choice isEqual:@"reset"]) payload = @{@"action" : @"reset"};
+  if (payload) [self.view emit:@"pictureInPictureCaptionMenu" payload:payload];
+}
+
+- (NSMenu *)captionMenu {
+  NSDictionary *preferences = ardia_pip::CaptionPreferences();
+  NSMenu *captions = [[NSMenu alloc] initWithTitle:@"Captions"];
+  auto add = [&](NSMenu *menu, NSString *title, NSString *choice, BOOL checked) {
+    NSMenuItem *item = [menu addItemWithTitle:title action:@selector(selectCaptionItem:) keyEquivalent:@""];
+    item.target = self;
+    item.identifier = choice;
+    item.representedObject = self.view;
+    item.tag = (NSInteger)self.view.pictureInPictureSession;
+    item.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
+  };
+  NSNumber *opacity = preferences[@"opacity"];
+  BOOL medium = [preferences[@"weight"] isEqual:@"medium"];
+  add(captions, @"Shadow", @"shadow", medium && [opacity isEqual:@0]);
+  add(captions, @"Classic", @"classic", medium && [opacity isEqual:@76]);
+  add(captions, @"High Contrast", @"contrast", [preferences[@"weight"] isEqual:@"bold"] && [opacity isEqual:@100]);
+  [captions addItem:NSMenuItem.separatorItem];
+  NSMenu *sizes = [[NSMenu alloc] initWithTitle:@"Text Size"];
+  [captions addItemWithTitle:sizes.title action:NULL keyEquivalent:@""].submenu = sizes;
+  NSNumber *size = preferences[@"size"];
+  add(sizes, @"Small", @"small", [size isEqual:@85]);
+  add(sizes, @"Medium", @"medium", [size isEqual:@100]);
+  add(sizes, @"Large", @"large", [size isEqual:@115]);
+  add(sizes, @"Extra Large", @"extraLarge", [size isEqual:@130]);
+  [captions addItem:NSMenuItem.separatorItem];
+  add(captions, @"Customize Captions…", @"customize", NO);
+  add(captions, @"Reset to Defaults", @"reset", NO);
+  return captions;
+}
+
 - (NSMenu *)menu {
   NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
   NSMenuItem *back = [menu addItemWithTitle:@"Back to Tab" action:@selector(backToTabFromMenu:) keyEquivalent:@""];
@@ -337,6 +389,10 @@ NSString *CornerName(int corner) {
   NSMenuItem *top = [menu addItemWithTitle:@"Keep Window on Top" action:@selector(toggleKeepOnTop:) keyEquivalent:@""];
   top.target = self;
   top.state = _keepOnTop ? NSControlStateValueOn : NSControlStateValueOff;
+  if ([self hasCaptionSource]) {
+    [menu addItem:NSMenuItem.separatorItem];
+    [menu addItemWithTitle:@"Captions" action:NULL keyEquivalent:@""].submenu = [self captionMenu];
+  }
   return menu;
 }
 

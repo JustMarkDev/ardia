@@ -122,70 +122,8 @@ pub enum Act {
     DeleteProfile,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Custom {
-    AppIcon,
-    NewTabUrl,
-    KeptSites,
-    Version,
-    OfficialPlugins,
-    PasswordManager,
-    AutoUpdate,
-    UpdateChannel,
-    ShareDiagnostics,
-    ProfileFlag(Flag),
-    PluginList,
-    ProfileName,
-    ProfileIcon,
-    ProfileSync,
-    OpenAtLogin,
-    DownloadsFolder,
-    SeparateDownloads,
-    AskWhereToSave,
-    ProfileDownloadsFolder,
-    RestoreSession,
-    SyncSection,
-    SyncSectionPart,
-    InterfaceSize,
-    SidebarTextSize,
-    DefaultPageZoom,
-    ProfileBar,
-    ProfileColour,
-    Containers,
-    TabIndicator,
-    SearchEngine,
-    DefaultProfile,
-    TabLayout,
-    Buttons,
-    Badges,
-    SleepingTabs,
-    NewTabOpens,
-    NewTabPosition,
-    LinksInLittleArdia,
-    PeekOtherSites,
-    CleanUp,
-    GlassTint,
-    HighContrast,
-    AfterClosing,
-    TabStripMode,
-    CommandBarPlacement,
-    CommandBarOnClick,
-    BookmarksBar,
-    PageFrame,
-    FullScreenFrame,
-    TabCorners,
-    CtrlTab,
-    ShortcutList,
-    MemorySaver,
-    BatterySaver,
-    InstalledExtensions,
-    ExportBookmarks,
-    BlockCategory,
-    SearchControlled,
-    EngineMode,
-    PageEngine,
-    WebsiteEngines,
-}
+mod custom;
+pub use custom::Custom;
 
 pub type Options = &'static [(&'static str, &'static str)];
 pub type Cards = &'static [(&'static str, &'static str, &'static str)];
@@ -944,6 +882,24 @@ pub const ROWS: &[Row] = &[
     row("tabs.videoUpscaling", Tabs, "Media", "Video upscaling", Toggle("videoUpscaling"))
         .says("Sharpens low-resolution video in the tab you're watching, on Apple silicon.")
         .keys("super resolution sharpen video quality")
+        .when(When::MacOnly, ""),
+    row("tabs.pipCaptions", Tabs, "Picture in Picture captions", "Preview", Control::Custom(C::CaptionPreview))
+        .keys("pip captions subtitles closed captions preview reset defaults")
+        .when(When::MacOnly, ""),
+    row("tabs.pipCaptionSize", Tabs, "Picture in Picture captions", "Text size", Control::Custom(C::CaptionSize))
+        .keys("pip captions subtitles closed captions font size scale")
+        .when(When::MacOnly, ""),
+    row("tabs.pipCaptionOpacity", Tabs, "Picture in Picture captions", "Background opacity", Control::Custom(C::CaptionOpacity))
+        .keys("pip captions subtitles closed captions transparency background")
+        .when(When::MacOnly, ""),
+    row("tabs.pipCaptionWeight", Tabs, "Picture in Picture captions", "Text weight", Segmented("pipCaptionWeight", &[("regular", "Regular"), ("medium", "Medium"), ("bold", "Bold")]))
+        .keys("pip captions subtitles closed captions font weight bold")
+        .when(When::MacOnly, ""),
+    row("tabs.pipCaptionPosition", Tabs, "Picture in Picture captions", "Position", Segmented("pipCaptionPosition", &[("top", "Top"), ("bottom", "Bottom")]))
+        .keys("pip captions subtitles closed captions placement top bottom")
+        .when(When::MacOnly, ""),
+    row("tabs.pipCaptionLines", Tabs, "Picture in Picture captions", "Maximum lines", Control::Custom(C::CaptionLines))
+        .keys("pip captions subtitles closed captions line limit")
         .when(When::MacOnly, ""),
     row("tabs.newTabOpens", Tabs, "New tabs", "New tab opens", Control::Custom(C::NewTabOpens))
         .says("Command Bar opens over the page when you press ⌘T, like Arc.")
@@ -2139,10 +2095,20 @@ mod tests {
     fn mac_only_tab_controls_are_available_and_searchable_together() {
         let system = System::default();
         let settings = Settings::default();
-        let upscaling = row("tabs.videoUpscaling");
         let mac = ardia_state::platform::Platform::current().is_mac();
-        assert_eq!(upscaling.shown_in(&settings, &system), mac);
-        assert_eq!(found_by_title(upscaling, &settings, &system), mac);
+        for id in [
+            "tabs.videoUpscaling",
+            "tabs.pipCaptions",
+            "tabs.pipCaptionSize",
+            "tabs.pipCaptionOpacity",
+            "tabs.pipCaptionWeight",
+            "tabs.pipCaptionPosition",
+            "tabs.pipCaptionLines",
+        ] {
+            let control = row(id);
+            assert_eq!(control.shown_in(&settings, &system), mac, "{id}");
+            assert_eq!(found_by_title(control, &settings, &system), mac, "{id}");
+        }
     }
 
     #[test]

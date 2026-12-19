@@ -697,6 +697,66 @@
   "synced": true
  },
  {
+  "key": "pipCaptionSize",
+  "schema": {
+   "type": "integer",
+   "minimum": 75,
+   "maximum": 140
+  },
+  "default": 100,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "pipCaptionOpacity",
+  "schema": {
+   "type": "integer",
+   "minimum": 0,
+   "maximum": 100
+  },
+  "default": 76,
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "pipCaptionWeight",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "regular",
+    "medium",
+    "bold"
+   ]
+  },
+  "default": "medium",
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "pipCaptionPosition",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "top",
+    "bottom"
+   ]
+  },
+  "default": "bottom",
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "pipCaptionLines",
+  "schema": {
+   "type": "integer",
+   "minimum": 1,
+   "maximum": 3
+  },
+  "default": 2,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "playingNowAcrossProfiles",
   "schema": {
    "type": "boolean"

@@ -298,6 +298,13 @@ pub enum GlobalCommand {
     SetPictureInPictureGlass {
         glass: bool,
     },
+    SetPipCaptionStyle {
+        size: u8,
+        opacity: u8,
+        weight: String,
+        position: String,
+        lines: u8,
+    },
     SetVideoUpscaling {
         enabled: bool,
     },

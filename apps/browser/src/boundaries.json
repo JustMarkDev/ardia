@@ -194,6 +194,16 @@
       "checks": []
     },
     {
+      "id": "chromium-page-message:pipCaptions",
+      "detected": false,
+      "source": "frame",
+      "guard": "macOS consumes captions locally for the active video PiP session from the main or a known live media frame. JSON is capped at 8192 UTF-16 units and plain text at 1024. A displayed cue stays bound to its sender until cleared.",
+      "checks": [
+        "crates/ardia-engine/src/macos/pip/ACPiPHost.mm",
+        "crates/ardia-engine/tests/pip_document_window.mm"
+      ]
+    },
+    {
       "id": "chromium-page-message:nowPlaying",
       "source": "frame",
       "guard": "Held with a byte cap; drives the media UI only",
