@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use parking_lot::Mutex;
 
@@ -19,9 +18,6 @@ pub fn bundle_id(browser: &str) -> Option<&'static str> {
 }
 
 static PATHS: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
-type PidIcons = HashMap<(i32, u32), Option<Arc<gpui::Image>>>;
-
-static PIDS: Mutex<Option<PidIcons>> = Mutex::new(None);
 
 pub fn browser_app_path(browser: &str) -> Option<String> {
     app_path_for_bundle(bundle_id(browser)?)
@@ -35,22 +31,6 @@ pub fn app_path_for_bundle(bundle: &str) -> Option<String> {
     }
     let found = platform::app_path(bundle);
     cache.insert(bundle.to_owned(), found.clone());
-    found
-}
-
-pub fn running_app_icon(pid: i32, points: f32) -> Option<Arc<gpui::Image>> {
-    let key = (pid, points.round() as u32);
-    let mut guard = PIDS.lock();
-    let cache = guard.get_or_insert_with(HashMap::new);
-    if let Some(known) = cache.get(&key) {
-        return known.clone();
-    }
-    let found = platform::running_icon(pid, f64::from(points))
-        .map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
-    if cache.len() > 256 {
-        cache.clear();
-    }
-    cache.insert(key, found.clone());
     found
 }
 

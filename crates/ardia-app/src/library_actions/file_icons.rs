@@ -10,6 +10,34 @@ pub const MAX_WAITING_FILE_ICONS: usize = 32;
 pub const FILE_ICON_RETRY: Duration = Duration::from_secs(10);
 
 pub(crate) type DrawFileIcon = fn(&str, f64) -> Option<Vec<u8>>;
+pub(crate) type DrawRunningAppIcon = fn(i32, f64) -> Option<Vec<u8>>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum IconKey {
+    File(String, u32),
+    RunningApp(i32, u32),
+}
+
+pub(crate) enum IconSubject {
+    File(String, DrawFileIcon),
+    RunningApp(i32, DrawRunningAppIcon),
+}
+
+impl IconSubject {
+    fn key(&self, points: f32) -> IconKey {
+        match self {
+            IconSubject::File(path, _) => IconKey::File(path.clone(), points.to_bits()),
+            IconSubject::RunningApp(pid, _) => IconKey::RunningApp(*pid, points.to_bits()),
+        }
+    }
+
+    fn draw(&self, points: f32) -> Option<Vec<u8>> {
+        match self {
+            IconSubject::File(path, draw) => draw(path, f64::from(points)),
+            IconSubject::RunningApp(pid, draw) => draw(*pid, f64::from(points)),
+        }
+    }
+}
 
 enum FileIconEntry {
     Waiting(u64),
@@ -18,11 +46,10 @@ enum FileIconEntry {
 }
 
 pub(crate) struct FileIconJob {
-    key: String,
-    path: String,
+    key: IconKey,
+    subject: IconSubject,
     points: f32,
     request: u64,
-    draw: DrawFileIcon,
 }
 
 struct FileIconAsk {
@@ -32,7 +59,7 @@ struct FileIconAsk {
 
 #[derive(Default)]
 pub struct FileIcons {
-    entries: HashMap<String, FileIconEntry>,
+    entries: HashMap<IconKey, FileIconEntry>,
     waiting: VecDeque<crate::counted::Counted<FileIconJob>>,
     drawing: bool,
     requests: u64,
@@ -44,7 +71,7 @@ enum IconLookup {
 }
 
 impl FileIcons {
-    fn look(&self, key: &str, now: Instant) -> IconLookup {
+    fn look(&self, key: &IconKey, now: Instant) -> IconLookup {
         match self.entries.get(key) {
             Some(FileIconEntry::Drawn(icon)) => IconLookup::Hit(Some(Arc::clone(icon))),
             Some(FileIconEntry::Waiting(_)) => IconLookup::Hit(None),
@@ -83,11 +110,11 @@ impl FileIcons {
         }
     }
 
-    fn waits_for(&self, key: &str, request: u64) -> bool {
+    fn waits_for(&self, key: &IconKey, request: u64) -> bool {
         matches!(self.entries.get(key), Some(FileIconEntry::Waiting(waiting)) if *waiting == request)
     }
 
-    fn forget_waiting(&mut self, key: &str, request: u64) {
+    fn forget_waiting(&mut self, key: &IconKey, request: u64) {
         if self.waits_for(key, request) {
             self.entries.remove(key);
         }
@@ -111,7 +138,7 @@ impl FileIcons {
 
     fn drawn(
         &mut self,
-        key: String,
+        key: IconKey,
         request: u64,
         icon: Option<Arc<gpui::Image>>,
         now: Instant,
@@ -137,13 +164,30 @@ impl AppCoordinator {
         self.file_icon_drawn_by(path, points, crate::native_ui::file_icon_png)
     }
 
+    pub fn cached_running_app_icon(&self, pid: i32, points: f32) -> Option<Arc<gpui::Image>> {
+        self.running_app_icon_drawn_by(pid, points, crate::platform::app_icons::running_icon)
+    }
+
     pub(crate) fn file_icon_drawn_by(
         &self,
         path: &str,
         points: f32,
         draw: DrawFileIcon,
     ) -> Option<Arc<gpui::Image>> {
-        let key = format!("{path}@{points}");
+        self.system_icon(IconSubject::File(path.to_owned(), draw), points)
+    }
+
+    pub(crate) fn running_app_icon_drawn_by(
+        &self,
+        pid: i32,
+        points: f32,
+        draw: DrawRunningAppIcon,
+    ) -> Option<Arc<gpui::Image>> {
+        self.system_icon(IconSubject::RunningApp(pid, draw), points)
+    }
+
+    fn system_icon(&self, subject: IconSubject, points: f32) -> Option<Arc<gpui::Image>> {
+        let key = subject.key(points);
         let now = self.clock_now();
         let asked = {
             let mut bridge = self.bridge.lock();
@@ -152,10 +196,9 @@ impl AppCoordinator {
             }
             bridge.file_icons.queue(FileIconJob {
                 key,
-                path: path.to_owned(),
+                subject,
                 points,
                 request: 0,
-                draw,
             })
         };
         if asked.dropped > 0 {
@@ -180,7 +223,7 @@ impl AppCoordinator {
                         return;
                     };
                     let drawn = job.run(|job| {
-                        let png = (job.draw)(&job.path, f64::from(job.points));
+                        let png = job.subject.draw(job.points);
                         let Some(coordinator) = me.upgrade() else {
                             return false;
                         };
@@ -199,7 +242,7 @@ impl AppCoordinator {
         }
     }
 
-    fn file_icon_drawn(&self, key: String, request: u64, png: Option<Vec<u8>>) {
+    fn file_icon_drawn(&self, key: IconKey, request: u64, png: Option<Vec<u8>>) {
         let icon = png.map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
         let now = self.clock_now();
         let shown = self.bridge.lock().file_icons.drawn(key, request, icon, now);
@@ -216,13 +259,17 @@ impl AppCoordinator {
 
     #[cfg(test)]
     pub(crate) fn file_icon_kept(&self, path: &str, points: f32) -> Option<bool> {
-        match self
-            .bridge
-            .lock()
-            .file_icons
-            .entries
-            .get(&format!("{path}@{points}"))?
-        {
+        self.system_icon_kept(&IconKey::File(path.to_owned(), points.to_bits()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn running_app_icon_kept(&self, pid: i32, points: f32) -> Option<bool> {
+        self.system_icon_kept(&IconKey::RunningApp(pid, points.to_bits()))
+    }
+
+    #[cfg(test)]
+    fn system_icon_kept(&self, key: &IconKey) -> Option<bool> {
+        match self.bridge.lock().file_icons.entries.get(key)? {
             FileIconEntry::Drawn(_) => Some(true),
             FileIconEntry::Waiting(_) | FileIconEntry::Failed(_) => Some(false),
         }
@@ -230,12 +277,18 @@ impl AppCoordinator {
 
     #[cfg(test)]
     pub(crate) fn file_icon_failed(&self, path: &str, points: f32) -> bool {
+        self.system_icon_failed(&IconKey::File(path.to_owned(), points.to_bits()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn running_app_icon_failed(&self, pid: i32, points: f32) -> bool {
+        self.system_icon_failed(&IconKey::RunningApp(pid, points.to_bits()))
+    }
+
+    #[cfg(test)]
+    fn system_icon_failed(&self, key: &IconKey) -> bool {
         matches!(
-            self.bridge
-                .lock()
-                .file_icons
-                .entries
-                .get(&format!("{path}@{points}")),
+            self.bridge.lock().file_icons.entries.get(key),
             Some(FileIconEntry::Failed(_))
         )
     }
@@ -245,9 +298,12 @@ impl AppCoordinator {
 mod tests {
     use std::time::Instant;
 
-    use super::{FILE_ICON_RETRY, FileIconJob, FileIcons, IconLookup};
+    use super::{FILE_ICON_RETRY, FileIconJob, FileIcons, IconKey, IconLookup, IconSubject};
 
-    const KEY: &str = "/retry/a.pdf@16";
+    fn retry_key() -> IconKey {
+        IconKey::File("/retry/a.pdf".to_owned(), 16.0f32.to_bits())
+    }
+
     const DEPTH: usize = 8;
 
     #[derive(Clone, Copy, Debug)]
@@ -285,20 +341,19 @@ mod tests {
         }
 
         fn ask(&mut self) -> bool {
-            if let IconLookup::Hit(found) = self.icons.look(KEY, self.now) {
+            if let IconLookup::Hit(found) = self.icons.look(&retry_key(), self.now) {
                 assert!(found.is_none(), "a failing icon is never drawn");
                 return false;
             }
             self.icons.queue(FileIconJob {
-                key: KEY.to_owned(),
-                path: "/retry/a.pdf".to_owned(),
+                key: retry_key(),
+                subject: IconSubject::File("/retry/a.pdf".to_owned(), never_drawn),
                 points: 16.0,
                 request: 0,
-                draw: never_drawn,
             });
             let job = self.icons.next().expect("the asked icon is queued");
             let job = job.into_inner();
-            assert_eq!(job.key, KEY);
+            assert_eq!(job.key, retry_key());
             self.in_flight = Some(job.request);
             self.failed_at = None;
             self.draws += 1;
@@ -320,7 +375,7 @@ mod tests {
                 }
                 Step::FailureLands => {
                     if let Some(request) = self.in_flight.take() {
-                        let shown = self.icons.drawn(KEY.to_owned(), request, None, self.now);
+                        let shown = self.icons.drawn(retry_key(), request, None, self.now);
                         assert!(!shown, "a failure shows nothing");
                         self.failed_at = Some(self.now);
                     }
@@ -365,5 +420,74 @@ mod tests {
         let mut retried = 0;
         walk(&mut Vec::new(), Instant::now(), &mut retried);
         assert!(retried > 0, "the walk reaches a retry");
+    }
+
+    fn no_app_icon(_: i32, _: f64) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn app_job(pid: i32) -> FileIconJob {
+        let subject = IconSubject::RunningApp(pid, no_app_icon);
+        FileIconJob {
+            key: subject.key(32.0),
+            subject,
+            points: 32.0,
+            request: 0,
+        }
+    }
+
+    fn app_key(pid: i32) -> IconKey {
+        IconKey::RunningApp(pid, 32.0f32.to_bits())
+    }
+
+    #[test]
+    fn a_running_app_icon_being_drawn_is_asked_for_once() {
+        let mut icons = FileIcons::default();
+        let now = Instant::now();
+        assert!(matches!(icons.look(&app_key(7), now), IconLookup::Miss));
+        assert!(icons.queue(app_job(7)).start_drawing);
+        assert!(matches!(
+            icons.look(&app_key(7), now),
+            IconLookup::Hit(None)
+        ));
+        assert!(!icons.queue(app_job(8)).start_drawing);
+        assert_eq!(icons.waiting.len(), 2);
+        assert!(matches!(
+            icons.look(&IconKey::RunningApp(7, 16.0f32.to_bits()), now),
+            IconLookup::Miss
+        ));
+        assert!(matches!(
+            icons.look(&IconKey::File("7".to_owned(), 32.0f32.to_bits()), now),
+            IconLookup::Miss
+        ));
+    }
+
+    #[test]
+    fn a_worker_that_never_started_leaves_nothing_waiting_so_the_next_ask_retries() {
+        let mut icons = FileIcons::default();
+        let now = Instant::now();
+        assert!(icons.queue(app_job(7)).start_drawing);
+        assert!(!icons.queue(app_job(8)).start_drawing);
+        icons.stop_drawing();
+        assert!(icons.waiting.is_empty());
+        assert!(matches!(icons.look(&app_key(7), now), IconLookup::Miss));
+        assert!(matches!(icons.look(&app_key(8), now), IconLookup::Miss));
+        assert!(icons.queue(app_job(7)).start_drawing);
+    }
+
+    #[test]
+    fn a_running_app_icon_drawn_for_a_cleared_ask_is_not_put_back() {
+        let mut icons = FileIcons::default();
+        let now = Instant::now();
+        icons.queue(app_job(7));
+        let first = icons.next().expect("queued").into_inner();
+        icons.stop_drawing();
+        icons.queue(app_job(7));
+        let image = std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1]));
+        assert!(!icons.drawn(first.key, first.request, Some(image), now));
+        assert!(matches!(
+            icons.look(&app_key(7), now),
+            IconLookup::Hit(None)
+        ));
     }
 }

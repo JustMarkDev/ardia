@@ -6,6 +6,8 @@ valid:
   - 'async fn fetch() { prepare_in_background(pool, name, move || parse_list(&value, false)).await; }'
   - 'fn install_icon() { prepare_in_background(pool, name, move || encoded_data_uri(&uri).is_some()); }'
   - 'fn menu_image() { NSImage::initWithCGImage_size(NSImage::alloc(), &pixels, size); }'
+  - 'fn app_icon_for_pid() { self.cached_running_app_icon(pid, points) }'
+  - 'fn start_drawing_file_icons() { crate::counted::thread_under(name, token, move || { job.subject.draw(job.points); running_icon(pid, points); }); }'
 invalid:
   - 'fn build_extension_list() { with_action_states(&visible, &states); }'
   - 'fn prepare_action_icons() { state.icon.as_deref().and_then(image_of); }'
@@ -22,3 +24,7 @@ invalid:
   - 'fn app_icons() { downscale_png(bytes, side); }'
   - 'fn choices() { render_preview(variant, bits); }'
   - 'fn choices() { VARIANTS.iter().map(|variant| preview(variant.id)).collect() }'
+  - 'fn app_icon_for_pid() { crate::app_icons::running_app_icon(pid, points) }'
+  - 'fn app_icon_for_pid() { platform::running_icon(pid, f64::from(points)) }'
+  - 'fn card_glyph() { crate::platform::app_icons::running_icon(pid, 32.0) }'
+  - 'fn file_icon() { crate::native_ui::file_icon_png(path, f64::from(points)) }'

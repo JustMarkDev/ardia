@@ -599,6 +599,95 @@ mod icons {
         assert!(ask(&lab).is_some());
     }
 
+    static APP_ICON_DRAWN_ON: std::sync::Mutex<Option<std::thread::ThreadId>> =
+        std::sync::Mutex::new(None);
+    static APP_ICON_OPEN: AtomicBool = AtomicBool::new(false);
+    static APP_ICON_DRAWS: AtomicUsize = AtomicUsize::new(0);
+
+    fn draw_running_app_icon_when_let_go(_: i32, _: f64) -> Option<Vec<u8>> {
+        *APP_ICON_DRAWN_ON.lock().expect("drawn on") = Some(std::thread::current().id());
+        APP_ICON_DRAWS.fetch_add(1, Ordering::AcqRel);
+        hold(&APP_ICON_OPEN);
+        Some(PNG.to_vec())
+    }
+
+    #[test]
+    fn a_running_app_icon_is_drawn_once_off_the_calling_thread_and_announced() {
+        let lab = Lab::new(LabOptions::default());
+        let (announce, announced) = std::sync::mpsc::channel();
+        let _listening =
+            lab.app
+                .signal
+                .subscribe(ardia_ui::host_data::HostTopics::FILE_ICONS, move |_| {
+                    let _ = announce.send(());
+                });
+        let ask = |lab: &Lab| {
+            lab.app
+                .running_app_icon_drawn_by(4242, 32.0, draw_running_app_icon_when_let_go)
+        };
+        assert!(
+            ask(&lab).is_none(),
+            "a cold share card returns at once and draws the icon elsewhere"
+        );
+        lab.settle_until("the icon starts drawing", |_| {
+            APP_ICON_DRAWS.load(Ordering::Acquire) == 1
+        });
+        for _ in 0..8 {
+            assert!(ask(&lab).is_none(), "the card keeps its fallback meanwhile");
+        }
+        assert_eq!(lab.app.file_icons_waiting(), 0, "repeat asks don't queue");
+        APP_ICON_OPEN.store(true, Ordering::Release);
+        lab.settle_until("the icon is cached", |lab| {
+            lab.app.running_app_icon_kept(4242, 32.0) == Some(true)
+        });
+        assert!(ask(&lab).is_some());
+        assert!(
+            announced.try_recv().is_ok(),
+            "the window hears the icon landed"
+        );
+        assert_eq!(APP_ICON_DRAWS.load(Ordering::Acquire), 1, "drawn once");
+        let drawn_on = APP_ICON_DRAWN_ON
+            .lock()
+            .expect("drawn on")
+            .expect("the icon was drawn");
+        assert_ne!(drawn_on, std::thread::current().id());
+    }
+
+    static APP_ICON_FAILS_LEFT: AtomicUsize = AtomicUsize::new(1);
+    static APP_ICON_TRIES: AtomicUsize = AtomicUsize::new(0);
+
+    fn draw_running_app_icon_after_one_failure(_: i32, _: f64) -> Option<Vec<u8>> {
+        APP_ICON_TRIES.fetch_add(1, Ordering::AcqRel);
+        if APP_ICON_FAILS_LEFT.swap(0, Ordering::AcqRel) > 0 {
+            return None;
+        }
+        Some(PNG.to_vec())
+    }
+
+    #[test]
+    fn a_running_app_icon_that_failed_falls_back_then_is_tried_again_later() {
+        let lab = Lab::new(LabOptions::default());
+        let time = lab.hold_time();
+        let ask = |lab: &Lab| {
+            lab.app
+                .running_app_icon_drawn_by(5151, 16.0, draw_running_app_icon_after_one_failure)
+        };
+        assert!(ask(&lab).is_none());
+        lab.settle_until("the failure is recorded", |lab| {
+            lab.app.running_app_icon_failed(5151, 16.0)
+        });
+        assert!(ask(&lab).is_none(), "a failed icon shows the fallback");
+        assert_eq!(lab.app.file_icons_waiting(), 0);
+        assert_eq!(APP_ICON_TRIES.load(Ordering::Acquire), 1);
+        time.advance(&lab, FILE_ICON_RETRY);
+        assert!(ask(&lab).is_none());
+        lab.settle_until("the icon is drawn on a later try", |lab| {
+            lab.app.running_app_icon_kept(5151, 16.0) == Some(true)
+        });
+        assert_eq!(APP_ICON_TRIES.load(Ordering::Acquire), 2);
+        assert!(ask(&lab).is_some());
+    }
+
     static LATE_OPEN: AtomicBool = AtomicBool::new(false);
     static LATE_STARTED: AtomicBool = AtomicBool::new(false);
 

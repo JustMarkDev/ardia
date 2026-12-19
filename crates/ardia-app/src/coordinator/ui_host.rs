@@ -1747,7 +1747,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn app_icon_for_pid(&self, pid: i32, points: f32) -> Option<Arc<gpui::Image>> {
-        crate::app_icons::running_app_icon(pid, points)
+        self.cached_running_app_icon(pid, points)
     }
 
     fn tab_preview(&self, tab_id: &TabId, priority: bool) -> Option<Arc<gpui::Image>> {
