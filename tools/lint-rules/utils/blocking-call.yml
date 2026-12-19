@@ -16,16 +16,9 @@ rule:
     - pattern: $X.block_on($$$)
     - pattern: std::thread::sleep($$$)
     - pattern: thread::sleep($$$)
-    - pattern: get_generic_password($$$)
-    - pattern: set_generic_password($$$)
-    - pattern: delete_generic_password($$$)
-    - pattern: SecretStore::keychain()
+    - matches: os-secret-call
     - pattern: $S.read_to_string($$$)
     - pattern: std::process::Command::new($$$).output()
     - pattern: std::process::Command::new($$$).status()
     - pattern: Command::new($$$).output()
     - pattern: Command::new($$$).status()
-    - kind: call_expression
-      has:
-        field: function
-        regex: ^(\w+::)*SecItem\w+$

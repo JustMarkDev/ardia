@@ -43,6 +43,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/version_info/version_info.h"
 #include "content/public/browser/browser_thread.h"
+#include "crypto/apple/keychain_v2.h"
 #include "ardia/core/ac_browser.h"
 #include "ardia/core/ac_browser_window.h"
 #include "ardia/core/ac_cast_dialog.h"
@@ -262,6 +263,7 @@ extern "C" __attribute__((visibility("default"))) int ArdiaCoreMain(
   AppShortcutManager::SuppressShortcutsForTesting();
 
   WarmICloudKeychainAnswerForPrefDefaults();
+  crypto::apple::KeychainV2::WarmTokenWatcher();
   int rv = ChromeMain(argc, argv);
   g_delegate = nil;
   return rv;

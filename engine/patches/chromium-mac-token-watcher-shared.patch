@@ -1,0 +1,65 @@
+Every KeychainV2::GetTokenIDs call made a new TKTokenWatcher, whose init sends a synchronous XPC to ctkd (#11935).
+UnexportableKeyProfileGarbageCollectionServiceFactory builds with every profile, including off-the-record ones, and on
+macOS it asks GetUnexportableKeyProvider whether the Secure Enclave is there, so each cold profile paid that XPC on the
+UI thread: 10.66 ms before a 4.77 ms frame on a 120 Hz swipe. One watcher now serves the process and keeps its token
+list current as tokens come and go. ArdiaCore warms it on a utility queue before ChromeMain, so the UI thread only
+reads it. Remove when Chromium keeps one watcher itself.
+
+--- a/crypto/apple/keychain_v2.h
++++ b/crypto/apple/keychain_v2.h
+@@ -28,6 +28,7 @@
+   KeychainV2();
+ 
+   static KeychainV2& GetInstance();
++  static void WarmTokenWatcher();
+ 
+   KeychainV2(const KeychainV2&) = delete;
+   KeychainV2& operator=(const KeychainV2&) = delete;
+--- a/crypto/apple/keychain_v2.mm
++++ b/crypto/apple/keychain_v2.mm
+@@ -6,6 +6,7 @@
+ 
+ #import <CryptoTokenKit/CryptoTokenKit.h>
+ #import <Foundation/Foundation.h>
++#import <dispatch/dispatch.h>
+ 
+ #include "base/apple/bridging.h"
+ #include "base/apple/foundation_util.h"
+@@ -23,6 +24,19 @@
+ namespace crypto::apple {
+ 
+ static KeychainV2* g_keychain_instance_override = nullptr;
++
++namespace {
++
++TKTokenWatcher* SharedTokenWatcher() {
++  static TKTokenWatcher* watcher = nil;
++  static dispatch_once_t once;
++  dispatch_once(&once, ^{
++    watcher = [[TKTokenWatcher alloc] init];
++  });
++  return watcher;
++}
++
++}
+ 
+ // static
+ KeychainV2& KeychainV2::GetInstance() {
+@@ -48,8 +62,16 @@
+ KeychainV2::KeychainV2() = default;
+ KeychainV2::~KeychainV2() = default;
+ 
++void KeychainV2::WarmTokenWatcher() {
++  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
++    @autoreleasepool {
++      SharedTokenWatcher();
++    }
++  });
++}
++
+ NSArray* KeychainV2::GetTokenIDs() {
+-  return [[TKTokenWatcher alloc] init].tokenIDs;
++  return SharedTokenWatcher().tokenIDs;
+ }
+ 
+ base::apple::ScopedCFTypeRef<SecKeyRef> KeychainV2::KeyCreateRandomKey(
