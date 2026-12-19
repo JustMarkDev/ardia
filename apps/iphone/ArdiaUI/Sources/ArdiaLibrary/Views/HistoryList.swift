@@ -4,10 +4,11 @@ import ArdiaShell
 import SwiftUI
 
 struct HistoryList: View {
+  let query: String
+
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
   @State private var visits: [HistoryVisit]?
-  @State private var query = ""
 
   var body: some View {
     Group {
@@ -35,7 +36,6 @@ struct HistoryList: View {
         Color.clear
       }
     }
-    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search History")
     .task(id: query) {
       if !query.isEmpty {
         do { try await Task.sleep(for: .milliseconds(120)) } catch { return }

@@ -6,13 +6,14 @@ import SwiftUI
 struct ReadingListView: View {
   static let loadLimit = 500
 
+  let query: String
+
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
   @State private var load: ReadingListLoad = .loading
   @State private var loadAttempt = 0
   @State private var failedEdit: ReadingListEdit?
   @State private var filter: ReadingListFilter = .unread
-  @State private var query = ""
 
   var body: some View {
     VStack(spacing: 0) {
@@ -26,7 +27,6 @@ struct ReadingListView: View {
         .frame(maxHeight: .infinity)
     }
     .background(Color(.systemGroupedBackground))
-    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Reading List")
     .task(id: loadAttempt) {
       let result = await ReadingListLoad.fetch(from: store.source, limit: Self.loadLimit)
       guard !Task.isCancelled else { return }
