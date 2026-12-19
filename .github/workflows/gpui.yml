@@ -885,6 +885,7 @@ jobs:
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-macos-clippy-v2
+          cache_window_hours: "2"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           components: clippy
           metal: "true"

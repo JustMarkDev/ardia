@@ -210,7 +210,7 @@ class CoverageTest(unittest.TestCase):
         ]])
         self.assertEqual(lists, builds)
         self.assertCountEqual(runs, builds)
-        prune.assert_called_once_with(active)
+        prune.assert_called_once_with(active, focused_packages=set(), test_cache=True)
         compiler.assert_called_once_with(gpui.target_root() / "debug", test_artifacts=active, macos=True)
         self.assertEqual(len(active), 1)
         harness_run.assert_called_once()
@@ -1999,7 +1999,7 @@ class RunnerTest(unittest.TestCase):
             stack.enter_context(patch.object(gpui, "start_clippy", side_effect=start))
             stack.enter_context(patch.object(gpui, "run_nextest", side_effect=nextest))
             stack.enter_context(patch.object(gpui, "finish_clippy", side_effect=lambda lint: self.note("finished")))
-            stack.enter_context(patch.object(gpui, "prune_stale_artifacts", side_effect=lambda active: self.note("prune")))
+            stack.enter_context(patch.object(gpui, "prune_stale_artifacts", side_effect=lambda active, **kwargs: self.note("prune")))
             gpui.run_macos(packages, self.scratch / "macos.json", macos_clippy=True, prune_stale=True)
         self.assertEqual(self.events, ["clippy", "finished", "prune"])
         self.assertEqual(len(set(paths)), 2)
@@ -4536,6 +4536,7 @@ class WindowsArchiveTest(unittest.TestCase):
         nested = self.cargo_unit("demo", 6).with_suffix(".exe")
         self.put(nested)
         alias = self.put(deps / "demo-0000000000000006.exe")
+        self.put(self.target / "build/demo/0000000000000003/out/leftover.d")
         active.write_bytes(b"x" * 2**20)
         orphan.write_bytes(b"x" * 2**19)
         gpui.prune_compiler_outputs(self.target)
@@ -4575,6 +4576,89 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertIn("macOS compiler outputs", output.getvalue())
         self.assertIn("macOS retained inactive executables", output.getvalue())
         self.assertIn("orphaned and removed", output.getvalue())
+
+    def test_native_cache_retires_deleted_targets_and_keeps_focused_and_full_builds_fresh(self):
+        self.put("Cargo.toml", b'[workspace]\nresolver="2"\nmembers=["app","other"]\n')
+        for package in ("app", "other"):
+            self.put(f"{package}/Cargo.toml", (
+                f'[package]\nname="{package}"\nversion="0.1.0"\nedition="2021"\n'
+                '[lib]\ncrate-type=["rlib","cdylib"]\n[features]\nnew=[]\n'
+            ).encode())
+            self.put(f"{package}/src/lib.rs", b"")
+            self.put(f"{package}/tests/keep-me.rs", b"")
+            self.put(f"{package}/build.rs", (
+                'fn main() { let dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());'
+                'std::fs::write(dir.join("generated.d"), "required").unwrap(); }'
+            ).encode())
+        with (self.root / "app/Cargo.toml").open("a") as manifest:
+            manifest.write('[[test]]\nname="gated"\nrequired-features=["new"]\n')
+        self.put("app/tests/gated.rs", b"")
+        self.put("app/src/bin/live-bin.rs", b'fn main() { println!("{}", cfg!(feature="new")); }')
+        deleted = [self.put("app/tests/old.rs", b""), self.put("app/src/bin/old-bin.rs", b"fn main() {}")]
+        cargo = self.scratch_cargo([])
+
+        def build(*flags, warm=False):
+            active = set()
+            for line in cargo(["cargo", "test", "--no-run", "--message-format=json", *flags]).splitlines():
+                message = json.loads(line)
+                gpui.collect_artifacts(message, active)
+                if warm and message["reason"] == "compiler-artifact":
+                    self.assertTrue(message["fresh"], message)
+            self.assertTrue(active)
+            return active
+
+        with patch.object(gpui, "capture", side_effect=cargo), patch.object(gpui, "target_root", return_value=self.target.parent), \
+                patch.dict(os.environ, CARGO_INCREMENTAL="0"), contextlib.redirect_stdout(io.StringIO()) as log:
+            build("-p", "app", "--features", "new")
+            build("--workspace")
+            retired = [path.parent.parent for path in self.target.glob("build/app/*/fingerprint/*-old*.json")]
+            self.assertEqual(len(retired), 6)
+            gated = next(self.target.glob("build/app/*/fingerprint/test-integration-test-gated.json"))
+            for path in deleted:
+                path.unlink()
+            baseline = build("--workspace")
+            for focused in (True, False):
+                flags = ["-p", "app", "--test", "keep-me"] if focused else ["--workspace"]
+                active = build(*flags)
+                exe = next(path for path in active if gpui.HASHED_EXECUTABLE.fullmatch(path.name)
+                           and path.name.startswith("keep_me-"))
+                copy = exe.with_name("keep_me" + exe.suffix)
+                os.link(exe, copy)
+                untouched = list(self.target.glob("build/other/*/fingerprint/*.json"))
+                self.assertTrue(untouched)
+                gpui.prune_stale_artifacts(active, focused_packages=set() if focused else {"app", "other"}, test_cache=True)
+                gpui.prune_compiler_outputs(self.target, test_artifacts=active, macos=sys.platform != "win32")
+                self.assertFalse(copy.exists())
+                self.assertEqual(gated.exists(), focused)
+                self.assertFalse(any(path.exists() for path in retired))
+                self.assertTrue(all(path.exists() for path in [*baseline, *active, *untouched]))
+                for path in baseline:
+                    if path.name == "out":
+                        self.assertEqual((path / "generated.d").read_text(), "required")
+                self.assertEqual(build(*flags, warm=True), active)
+                self.assertEqual(build("--workspace", warm=True), baseline)
+            self.assertEqual(len(list(self.target.glob("build/app/*/fingerprint/bin-live-bin.json"))), 1)
+            for category in ("deleted targets", "superseded", "unselected"):
+                sizes = re.findall(category + r" ([0-9.]+) MiB", log.getvalue())
+                self.assertTrue(any(float(size) > 0 for size in sizes), log.getvalue())
+            self.assertIn("duplicate test copies removed", log.getvalue())
+
+    def test_windows_prunes_only_matching_duplicate_test_executables(self):
+        live = self.cargo_unit("demo", 1, "test-lib-demo").with_suffix(".exe")
+        self.put(live, b"x" * 2**20)
+        duplicate = self.put(live.parent / "demo.exe", live.read_bytes())
+        other = self.cargo_unit("other", 2, "test-lib-other").with_suffix(".exe")
+        self.put(other)
+        different = self.put(other.parent / "other.exe", b"keep")
+        script = self.cargo_unit("generated", 3, "run-build-script-build").with_suffix(".exe")
+        self.put(script)
+        generated = self.put(script.parent / "generated.exe")
+        with contextlib.redirect_stdout(io.StringIO()) as log:
+            gpui.prune_compiler_outputs(self.target, test_artifacts={live})
+        self.assertIn("1.0 MiB duplicate test copies removed", log.getvalue())
+        self.assertFalse(duplicate.exists())
+        for path in (live, other, different, script, generated):
+            self.assertTrue(path.exists(), path)
 
     def test_windows_compiler_pruning_keeps_host_library_tests_and_build_script_outputs_fresh(self):
         self.check_compiler_cache(macos=False)

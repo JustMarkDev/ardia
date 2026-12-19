@@ -334,7 +334,15 @@ test("gpui.yml combines the draft policy and independent macOS scopes", () => {
 });
 
 test("macOS Clippy runs only in the scoped lint job with Metal and a separate pruned cache", () => {
-  const { plan, macos, "macos-lint": lint, coverage } = YAML.parse(workflow("gpui.yml")).jobs;
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  const { plan, macos, "macos-lint": lint, coverage } = jobs;
+  for (const [id, job] of Object.entries(jobs)) {
+    for (const step of job.steps ?? []) {
+      if (step.uses === "./.github/actions/rust-env") {
+        assert.equal(step.with.cache_window_hours, id === "macos-lint" ? "2" : undefined, id);
+      }
+    }
+  }
   assert.equal(plan.outputs.macos_lint_crates_csv, "${{ steps.scope.outputs.macos_lint_crates_csv }}");
   assert.equal(lint.env.GPUI_CRATES, "${{ needs.plan.outputs.macos_lint_crates_csv }}");
   assert.equal(coverage.steps[0].env.NEED_MACOS_LINT, "${{ needs.plan.outputs.run_macos_lint }}");

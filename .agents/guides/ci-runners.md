@@ -96,7 +96,7 @@ execution environment.
   and the wrapper once per build file hash, excluding local build outputs. Pull requests restore read-only.
 - `core-rs` keeps its Cargo registry and `target` in the Actions cache, keyed by the toolchain and lockfiles.
 - The GPUI jobs keep their Cargo registry and `target` through `.github/actions/rust-env` and `rust-cache-save`, keyed
-  `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC day or source tree> | pr-<N>-<lockfiles hash>}`.
+  `<prefix>-rust-<toolchain>-{main-<lockfiles hash>-<UTC window or source tree> | pr-<N>-<lockfiles hash>}`.
   Pull requests first restore the newest matching `main-<lock>-*` cache. The unsaved `-latest` key forces a prefix
   match because an exact PR key would otherwise win even after main publishes fresher artifacts. Only a miss tries
   the PR's own immutable key, then main's newest same-toolchain cache, the legacy main key and any fallback job's
@@ -105,8 +105,11 @@ execution environment.
   a PR cache. Only same-repository PRs on Blacksmith can save their own key after both miss. Forks are read-only.
   Blacksmith saves each new main source tree. Its Linux and Windows runners keep those caches in
   Blacksmith's own cache, and its macOS runners keep them in GitHub's repository cache (30 GB since December 2026).
-  GitHub-hosted runners (`windows-11-arm`, `core-rs`) share that cache, so there pull requests only restore, and `main` saves one cache per UTC day and
-  lockfile (keyed by day, so concurrent `main` runs race for one entry and the loser skips). The Windows GPUI
+  GitHub-hosted runners share that cache. Pull requests only restore, and `main` saves one cache per lockfile
+  per UTC day by default. Only the `macos-lint` job in `gpui.yml` sets `cache_window_hours` to `"2"` so the
+  first eligible save in each two-hour UTC window refreshes `gpui-macos-clippy-v2`. The window must divide 24.
+  Daily keys end in `YYYYMMDD` and shorter windows append their zero-padded starting hour, such as `-08`
+  for 08:00 through 09:59 UTC. The Windows GPUI
   tests compile once in `GPUI Windows (x64) build` on `blacksmith-8vcpu-windows-2025`, which alone restores and saves that cache; its shards unpack the build's archive on free `windows-latest`. The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`), and deletes the
   GPUI Linux prefixes outright (`--drop-prefix`), since only Blacksmith saves those now.
@@ -117,8 +120,13 @@ execution environment.
 - On warm focused macOS builds, `attached_macos` runs while Cargo compiles the rest of the batch. Join it before
   running nextest, WebKit, headless or foreground tests so Core Animation can service its run loop on time.
   Keep tests that can take focus or show foreground windows in the serial group.
-  On cache saves, use Cargo's active artifacts and fingerprints to identify orphan binaries. A focused run omits
-  other valid test binaries, and build-script output directories can contain generated files named like compiler scratch.
+  On macOS and Windows test cache saves, compare Cargo fingerprint stems with workspace metadata to retire
+  deleted test and binary targets. Preserve transitive inputs and targets outside the test selection. A full
+  macOS build can drop unselected tests in the packages it built. Cargo reports promoted binaries under
+  `debug/` but needs the matching unhashed executable in `build/<crate>/<hash>/out/` to avoid relinking.
+  Remove unhashed test copies only when the hashed original matches. Build scripts can generate files named
+  like compiler scratch. Check the per-category MiB logs and the largest inactive binary names before
+  treating inactive bytes as savings.
 - `scripts/agent/run` on CI restores the Cargo cache the GPUI workflow saved on `main` for the same runner. On
   `ubuntu-24.04` the GPUI Linux job's cache now lives in Blacksmith's cache, out of its reach, so that run builds from
   scratch like it already relinked everything (the GPUI job's linker flag is part of every crate's fingerprint). The

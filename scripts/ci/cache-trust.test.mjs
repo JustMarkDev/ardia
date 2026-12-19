@@ -81,6 +81,7 @@ test("GPUI macOS lint uses its own main cache under the Rust save policy", () =>
   const { steps } = jobs["macos-lint"];
   const rust = steps.find((step) => step.uses === "./.github/actions/rust-env");
   assert.equal(rust.with.cache_prefix, "gpui-macos-clippy-v2");
+  assert.equal(rust.with.cache_window_hours, "2");
   assert.equal(rust.with.fallback_cache_prefix, undefined);
   const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
   for (const key of ["key_prefix", "lock", "save", "main_scope"]) {

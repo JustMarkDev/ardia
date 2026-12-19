@@ -311,17 +311,35 @@ def prune_stale_executables(active_executables):
 LEGACY_ARTIFACT = re.compile(r"-([0-9a-f]{16})(?:\.(?:rlib|rmeta|d|dylib|so|a|exe|dll|(?:dll\.)?lib|(?:.+\.)?rcgu\.o))?$")
 
 
-def cargo_units(directory, active, *, full_windows=False):
+TEST_TARGETS = ("test-lib-", "test-bin-", "test-integration-test-")
+
+
+def workspace_executable_targets():
+    declared = {}
+    for package, metadata in workspace_packages().items():
+        stems = set()
+        for target in metadata["targets"]:
+            name = target["name"]
+            if "test" in target["kind"]:
+                stems.add("test-integration-test-" + name)
+            elif "bin" in target["kind"]:
+                stems.update(("bin-" + name, "test-bin-" + name))
+            else:
+                stems.add("test-lib-" + name)
+        declared[package] = stems
+    return declared
+
+
+def cargo_units(directory, active):
     outputs = {path if path.name == "out" else path.parent for path in active}
     promoted = {
         "lib-" + path.stem.removeprefix("lib"): path for path in active
         if path.parent == directory and path.suffix == ".rlib"
     }
-    if full_windows:
-        promoted.update({
-            "bin-" + path.stem: path for path in active
-            if path.parent == directory and path.suffix == ".exe"
-        })
+    promoted.update({
+        "bin-" + path.stem: path for path in active
+        if path.parent == directory and path.suffix in ("", ".exe")
+    })
     deps = {
         match[1] for path in active
         if path.parent == directory / "deps" and (match := LEGACY_ARTIFACT.search(path.name))
@@ -334,7 +352,7 @@ def cargo_units(directory, active, *, full_windows=False):
                 package, digest = unit.parent.name, unit.name
                 selected = unit / "out" in outputs
                 if artifact := promoted.get(path.stem):
-                    copy = unit / "out" / artifact.name
+                    copy = unit / "out" / artifact.name.replace("-", "_")
                     selected = selected or (copy.is_file() and (
                         copy.samefile(artifact) or filecmp.cmp(copy, artifact, shallow=False)
                     ))
@@ -360,13 +378,13 @@ def cargo_units(directory, active, *, full_windows=False):
             yield unit, key, fingerprint, dependencies, selected, path
 
 
-def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, full_windows=False):
+def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, full_windows=False, declared=None):
     units = {}
     current = set()
     replaced = set()
     newest = {}
     for directory in directories:
-        for unit, key, fingerprint, dependencies, selected, path in cargo_units(directory, active, full_windows=full_windows):
+        for unit, key, fingerprint, dependencies, selected, path in cargo_units(directory, active):
             if unit in units:
                 raise ValueError(f"ambiguous Cargo fingerprint {unit}")
             units[unit] = (key, fingerprint, dependencies)
@@ -384,43 +402,59 @@ def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, 
     if full_windows and not current:
         raise ValueError("no active Windows Cargo units found")
     candidates = {}
+    reasons = {}
     needed = []
     for unit, (key, fingerprint, dependencies) in units.items():
         _, package, target, _, _ = key
-        unused = package in focused_packages and target.startswith(("test-lib-", "test-bin-", "test-integration-test-"))
-        if (full_windows or key in replaced or unused) and unit not in current:
+        deleted = (declared and package in declared and target.startswith((*TEST_TARGETS, "bin-"))
+                   and target not in declared[package])
+        unused = package in focused_packages and target.startswith(TEST_TARGETS)
+        if (full_windows or key in replaced or unused or deleted) and unit not in current:
+            reasons[unit] = "deleted targets" if deleted else "superseded" if key in replaced else "unselected"
             candidates.setdefault(fingerprint, []).append(unit)
         else:
             needed.extend(dependencies)
     while needed:
         for unit in candidates.pop(needed.pop(), ()):
             needed.extend(units[unit][2])
-    return {unit for group in candidates.values() for unit in group}
+    return {unit: reasons[unit] for group in candidates.values() for unit in group}
 
 
-def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cutoff=None, full_windows=False):
+def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cutoff=None, full_windows=False, test_cache=False):
     if not active and cutoff is None:
         return
     debug = target_root() / "debug"
     try:
         stale = stale_cargo_units(
             directories or [debug], active, focused_packages, cutoff=cutoff, full_windows=full_windows,
+            declared=workspace_executable_targets() if test_cache else None,
         )
+        removed = Counter()
+
+        def remove_tree(path, reason):
+            if test_cache:
+                removed[reason] += sum(
+                    (Path(root) / name).lstat().st_size
+                    for root, _, files in os.walk(path) for name in files
+                )
+            shutil.rmtree(path)
+
         legacy = {}
-        for unit in stale:
+        for unit, reason in stale.items():
             if unit.parent.name == ".fingerprint":
                 directory = unit.parent.parent
-                legacy.setdefault(directory / "deps", set()).add(unit.name.rsplit("-", 1)[1])
+                legacy.setdefault(directory / "deps", {})[unit.name.rsplit("-", 1)[1]] = reason
                 build = directory / "build" / unit.name
                 if build.is_dir() and build.resolve() == build:
-                    shutil.rmtree(build)
-            shutil.rmtree(unit)
+                    remove_tree(build, reason)
+            remove_tree(unit, reason)
         for deps, hashes in legacy.items():
             if not deps.is_dir() or deps.resolve() != deps:
                 continue
             for path in deps.iterdir():
                 match = LEGACY_ARTIFACT.search(path.name)
                 if match and match[1] in hashes and path.is_file() and not path.is_symlink():
+                    removed[hashes[match[1]]] += path.stat().st_size
                     path.unlink()
         if cutoff is not None:
             for directory in directories or [debug]:
@@ -430,9 +464,14 @@ def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cuto
             if app in active and app.is_file() and any(
                 output.is_file() for output in debug.glob(f"build/ardia-app/*/out/{name}")
             ):
+                removed["promoted app"] += app.stat().st_size
                 app.unlink()
-        print(f"==> pruned {len(stale)} superseded Cargo units", flush=True)
-    except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+        print(f"==> pruned {len(stale)} stale Cargo units", flush=True)
+        if test_cache:
+            detail = ", ".join(f"{reason} {removed[reason] / 2**20:.1f} MiB"
+                               for reason in ("deleted targets", "superseded", "unselected", "promoted app"))
+            print(f"==> removed Cargo artifacts: {detail}", flush=True)
+    except (OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as error:
         print(f"==> stopped Cargo cache pruning: {error}", flush=True)
 
 
@@ -577,6 +616,8 @@ def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=
     other = Counter()
     sidecars = Counter()
     inactive_exes = Counter()
+    inactive_names = Counter()
+    duplicates = 0
     strip_symbols = (
         not macos and test_artifacts and os.environ.get("CARGO_INCREMENTAL") == "0"
         and os.environ.get("CARGO_PROFILE_TEST_DEBUG") == "0"
@@ -587,20 +628,22 @@ def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=
     live_hashes = None
     if test_artifacts and fingerprints.is_dir() and fingerprints.resolve() == fingerprints:
         live_hashes = {path.name.rsplit("-", 1)[-1] for path in fingerprints.iterdir()}
-        live_hashes.update(folder.parent.name for folder in folders[1:])
+        live_hashes.update(path.parent.parent.name for path in directory.glob("build/*/*/fingerprint/*.json"))
     if package_artifacts is not None or macos:
         folders.append(directory)
     for folder in folders:
         if not folder.is_dir() or folder.resolve() != folder:
             continue
         compiler_output = True
+        test_unit = False
         if folder.name == "out":
             fingerprint = folder.parent / "fingerprint"
             if os.path.lexists(folder.parent / "run") or fingerprint.is_symlink() or folder in (test_artifacts or ()):
                 continue
             compiler_output = fingerprint.is_dir()
-            if macos and compiler_output and any(fingerprint.glob("run-build-script-*")):
+            if compiler_output and any(fingerprint.glob("run-build-script-*")):
                 continue
+            test_unit = compiler_output and any(fingerprint.glob("test-*.json"))
             if not compiler_output and not test_artifacts:
                 continue
         with os.scandir(folder) as entries:
@@ -622,7 +665,18 @@ def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=
                         orphan_exe_bytes += size
                         continue
                     elif compiler_output:
-                        inactive_exes["hashed" if HASHED_EXECUTABLE.fullmatch(entry.name) else "unhashed"] += size
+                        match = HASHED_EXECUTABLE.fullmatch(entry.name)
+                        if test_unit and not match:
+                            original = folder / f"{path.stem}-{folder.parent.name}{path.suffix}"
+                            if original.is_file() and not original.is_symlink() and (
+                                original.samefile(path) or filecmp.cmp(original, path, shallow=False)
+                            ):
+                                path.unlink()
+                                reclaimed += size
+                                duplicates += size
+                                continue
+                        inactive_names[match[1] if match else entry.name] += size
+                        inactive_exes["hashed" if match else "unhashed"] += size
                 if not compiler_output:
                     continue
                 if strip_symbols and suffix in {".pdb", ".ilk", ".exp"}:
@@ -650,13 +704,15 @@ def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=
     print(f"==> {platform} compiler outputs in {directory}: pruned {reclaimed / 2**20:.1f} MiB, retained {retained}", flush=True)
     for label, counts in (
         ("retained other", other), ("removed test sidecars", sidecars), (f"retained inactive {executable}", inactive_exes),
+        ("largest inactive binaries", inactive_names),
     ):
         if counts:
             top = ", ".join(f"{ext} {size / 2**20:.1f} MiB" for ext, size in counts.most_common(8))
             print(f"==> {platform} {label}: {top}", flush=True)
     if test_artifacts:
         print(f"==> {platform} {executable}: {active_exe_bytes / 2**20:.1f} MiB active, "
-              f"{orphan_exe_bytes / 2**20:.1f} MiB orphaned and removed", flush=True)
+              f"{orphan_exe_bytes / 2**20:.1f} MiB orphaned and removed, "
+              f"{duplicates / 2**20:.1f} MiB duplicate test copies removed", flush=True)
 
 
 def collect_artifacts(message, active):
@@ -2312,7 +2368,7 @@ def build_windows_tests(
             focused_packages.update(portable)
         prune_stale_artifacts(
             active, [target_root(root) / "debug"], focused_packages=focused_packages,
-            full_windows=full_windows and run_harnesses == "focused",
+            full_windows=full_windows and run_harnesses == "focused", test_cache=True,
         )
         try:
             prune_compiler_outputs(target_root(root) / "debug", test_artifacts=active)
@@ -2743,7 +2799,7 @@ def run_macos_tests(
                         raise
 
     if prune_stale:
-        prune_stale_artifacts(active)
+        prune_stale_artifacts(active, focused_packages=set(packages) if all_tests else set(), test_cache=True)
         try:
             prune_compiler_outputs(target_root() / "debug", test_artifacts=active, macos=True)
         except OSError as error:
