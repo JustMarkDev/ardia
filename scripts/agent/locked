@@ -45,8 +45,12 @@
 #   - --take records WHO and an expiry (default 60 min); --as WHO runs the taker's own commands (one
 #     at a time) and pushes the expiry back. An expired take counts as abandoned. Taking again what
 #     WHO already holds just renews it;
-#   - the old /tmp/ac-<name>.lock directory is still created while held, so agents on the mkdir
-#     pattern keep waiting for us. One of theirs is never removed: we wait and say so.
+#   - the old /tmp/ac-<name>.lock directory is still created while held, next to its holder record. One that has a
+#     holder record, or has files in it, is never removed: we wait and say so. An empty one with no holder record is
+#     what a holder killed between its mkdir and its record leaves behind, so it is removed once it is a minute old
+#     rather than blocking a lock or a cargo slot until every waiter times out (#12140). Nothing takes these locks
+#     with a bare `until mkdir …; rmdir` any more, and such a lock is not honoured past that minute: use this script.
+#     A holder's cleanup removes the directory and record only while the record is still its own.
 # Nested calls: a command run under `locked <name>` may call `locked <name>` again (a build script that takes
 # chromium, run by a caller already holding it). If an enclosing call already holds that
 # lock, the inner command runs straight through. --as WHO is passed down too (AC_LOCKED_AS), so under
@@ -77,6 +81,7 @@ if [[ "$(uname -s)" == Linux ]]; then
   edit_in_place() { sed -i "$@"; }
   clock_of() { date -d "@$1" '+%H:%M:%S'; }
   modified_at() { stat -c %y "$1" | cut -d. -f1; }
+  modified_epoch() { stat -c %Y "$1"; }
   hold_kernel() { local secs=$1 path=$2; shift 2; flock -o -w "$secs" -E 75 "$path" "$@"; }
   cpu_count() { nproc; }
 else
@@ -85,6 +90,7 @@ else
   edit_in_place() { sed -i '' "$@"; }
   clock_of() { date -r "$1" '+%H:%M:%S'; }
   modified_at() { stat -f %Sm "$1"; }
+  modified_epoch() { stat -f %m "$1"; }
   hold_kernel() { local secs=$1 path=$2; shift 2; lockf -s -k -t "$secs" "$path" "$@"; }
   cpu_count() { sysctl -n hw.ncpu; }
 fi
@@ -152,6 +158,7 @@ fi
 kernel=$root/ac-$lock.lockf
 legacy=$root/ac-$lock.lock
 holder=$root/ac-$lock.holder
+legacy_grace=60
 now() { date +%s; }
 pid_alive() { local why; [[ "$1" =~ ^[1-9][0-9]{0,9}$ ]] && (( $1 <= 2147483647 )) || return 1; why=$(LC_ALL=C; kill -0 "$1" 2>&1) || [[ "$why" == *"Operation not permitted"* ]]; }
 
@@ -165,8 +172,25 @@ describe() {
   elif [[ -s "$holder" ]]; then
     echo "held by pid $(head -1 "$holder" | cut -d' ' -f2-)"
   elif [[ -d "$legacy" ]]; then
-    echo "held since $(modified_at "$legacy") by an agent using the old mkdir lock; if nothing is building, the owner can rmdir $legacy"
+    recordless_note "$legacy"
   fi
+}
+
+recordless_note() {
+  if [[ -n "$(ls -A "$1" 2>/dev/null)" ]]; then
+    echo "blocked since $(modified_at "$1") by $1, which has no holder record and has files in it; if nothing is building, the owner can remove it"
+  else
+    echo "blocked since $(modified_at "$1") by $1, which has no holder record; the next caller removes it once it is ${legacy_grace}s old"
+  fi
+}
+
+recordless_age() {
+  local dir=$1 record=$2 kind born
+  kind=$(awk '{print $1; exit}' "$record" 2>/dev/null)
+  [[ $kind != pid && $kind != take ]] || return 1
+  born=$(modified_epoch "$dir" 2>/dev/null) || return 1
+  [[ $born =~ ^[0-9]+$ ]] || return 1
+  echo $(($(now) - born))
 }
 
 held_file() { printf '%s.held' "${1%.lockf}"; }
@@ -281,7 +305,11 @@ slot_jobs() {
 }
 
 slot_holder() {
-  local file=$root/ac-$1.holder pid
+  local file=$root/ac-$1.holder dir=$root/ac-$1.lock pid
+  if recordless_age "$dir" "$file" >/dev/null; then
+    recordless_note "$dir"
+    return
+  fi
   [[ -s "$file" ]] || { echo free; return; }
   pid=$(awk '$1 == "pid" {print $2; exit}' "$file")
   if [[ -n "$pid" ]] && ! pid_alive "$pid"; then echo free; return; fi
@@ -496,6 +524,10 @@ while ! mkdir "$legacy" 2>/dev/null; do
     rm -rf "$legacy"
     continue
   fi
+  if age=$(recordless_age "$legacy" "$holder") && ((age >= legacy_grace)) && rmdir "$legacy" 2>/dev/null; then
+    echo "locked: removed stale $legacy: it had no holder record for ${age}s, left by a holder killed before it recorded itself or after it cleared its record" >&2
+    continue
+  fi
   if [[ $(now) -ge $deadline ]]; then
     [[ -n "${AC_LOCKED_QUIET_BUSY:-}" ]] || echo "locked: $name lock still busy after ${wait}s; $(describe)" >&2
     exit 76
@@ -510,12 +542,18 @@ if [[ -n "$take" ]]; then
   exit 0
 fi
 
+recorded=0
+own_hold() { [[ "$(awk '$1 == "keeper" {print $3; exit}' "$holder" 2>/dev/null)" == "$$" ]]; }
 cleanup() {
-  rm -f "$holder"
+  if ((recorded)); then own_hold || return 0; fi
   rmdir "$legacy" 2>/dev/null
+  ((recorded)) && own_hold && rm -f "$holder"
 }
 trap cleanup EXIT
-record() { printf 'pid %s since %s%s in %s: %s\nkeeper %s %s %s\n' "$1" "$(date '+%H:%M:%S')" "${as:+ by $as}" "$PWD" "$cmd" "$1" "$$" "$PPID" >"$holder"; }
+record() {
+  printf 'pid %s since %s%s in %s: %s\nkeeper %s %s %s\n' "$1" "$(date '+%H:%M:%S')" "${as:+ by $as}" "$PWD" "$cmd" "$1" "$$" "$PPID" >"$holder"
+  recorded=1
+}
 cmd="$*"
 on_start=record
 if [[ ${#rw[@]} -gt 0 ]]; then set -- "${rw[@]}" "$(rw_timeout)" "$@"; fi
