@@ -36,7 +36,13 @@ holds the rest.
   Every job runs if the diff is unavailable, the second parent differs from the PR head, a push is forced, a PR
   has at least 3,000 files, or `which checks run` fails. `scripts/ci/workflow-paths.test.mjs` keeps the
   trigger paths and the filters in step, follows the meadow check's site imports, and fails when a Linux fixture or a
-  root test names a file its job doesn't start on. A newer push cancels superseded jobs on `main` too.
+  root test names a file its job doesn't start on. On a scoped PR, `select-root-tests.mjs --plan` and `--run` also add
+  every root test whose source names a changed file or one of its folders (`namedPaths`), and every file
+  `gpui-invariants.test.mjs` scans (its pub item corpus and AppKit sources) selects that test.
+  `scripts/ci/select-root-tests.test.mjs` fails when a root test names or scans a file that doesn't run it or start
+  Checks. List a root file a test only writes into a temporary repo in its `FIXTURE_NAMES`, and build a folder you
+  only use as a fixture with a template (`${top}/${folder}/`) so it does not route.
+  A newer push cancels superseded jobs on `main` too.
 - Checks runs the full root suite on four Ubuntu shards. Scoped PRs use one or two. When changing the full count,
   update both coverage checks in `release.yml`. Refresh `HEAVY_SECONDS` in `scripts/ci/select-root-tests.mjs` from
   the median per-file timings in several full runs. Each shard computes the whole partition independently, so the

@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, posix, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import YAML from "yaml";
-import { chooseShards, fileWeight, globToRegExp, partitionFiles, readRootTestGlobs, selectGlobs, shardOnePenalty } from "./select-root-tests.mjs";
+import { chooseShards, fileWeight, globToRegExp, namedPaths, namesFile, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty } from "./select-root-tests.mjs";
 
 const allGlobs = readRootTestGlobs();
 const fullShards = [1, 2, 3, 4];
@@ -66,8 +66,10 @@ test("Checks scopes a local merge and push without a PR files API or a second ch
   check("push", { before: merge }, ["repo", "translate"]);
   const manifest = commit("third_party/gpui/Cargo.toml");
   check("push", { before: translate }, ["repo"]);
-  commit("apps/vault/nested/日本語 file");
-  check("push", { before: manifest }, ["vault"]);
+  const vault = commit("apps/vault/nested/日本語 file");
+  check("push", { before: manifest }, ["repo", "vault"]);
+  commit("infra/vault/nested/日本語 file");
+  check("push", { before: vault }, ["vault"]);
 });
 
 test("full runs and unavailable file lists plan four shards", () => {
@@ -132,46 +134,117 @@ test("Checks forwards the planned matrix and falls back to four free runners", (
   assert.equal(env.SHARDS, "${{ strategy.job-total }}");
 });
 
-const NAMED_PATH_TESTS = ["scripts/gpui-invariants.test.mjs"];
+const rootTests = () => globSync(allGlobs).map((file) => file.replace(/\\/g, "/")).sort();
 const trackedFiles = () => execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
+const CONTRACT_TEST = "scripts/ci/select-root-tests.test.mjs";
+const FIXTURE_NAMES = {
+  "engine/engine-key.test.mjs": [".gitignore", "README.md"],
+  "packages/ardiacore/tests/engine-match.test.mjs": [".gitignore"],
+  "scripts/agent/guard-git-stack.test.mjs": ["README.md"],
+  "scripts/agent/guard-git.test.mjs": [".gitignore", "README.md"],
+  "scripts/agent/run.test.mjs": [".gitignore"],
+  "scripts/agent/warm-main.test.mjs": [".gitignore"],
+  "scripts/ci/linux-fixture-scope.test.mjs": ["spec/control-socket.md"],
+  "scripts/ci/workflow-paths.test.mjs": ["AGENTS.md", "LICENSE", "NOTICE", "rustfmt.toml", "sgconfig.yml"],
+  "scripts/lib/worktree-deps.test.mjs": [".gitignore", "pnpm-lock.yaml", "pnpm-workspace.yaml"],
+  "scripts/release/site-version.test.mjs": ["README.md"],
+};
 
 function namedRepoFiles(testFile, source, tracked) {
-  const files = new Set(tracked);
-  const named = new Set();
-  for (const [, double, single, template] of source.matchAll(/"([^"\n]*)"|'([^'\n]*)'|`([^`$\n]*)`/g)) {
-    const literal = double ?? single ?? template;
-    if (!literal || literal.includes("*")) continue;
-    const path = posix.normalize(/^\.\.?\//.test(literal) ? posix.join(posix.dirname(testFile), literal) : literal).replace(/\/+$/, "");
-    if (files.has(path)) named.add(path);
-    else if (path.includes("/") && !path.startsWith("../")) for (const file of tracked) if (file.startsWith(`${path}/`)) named.add(file);
-  }
-  return [...named].sort();
+  const named = namedPaths(testFile, source);
+  return tracked.filter((file) => namesFile(named, file)).sort();
 }
 
-function namedPathGaps(testFile, named) {
+function routing(tests, sources) {
+  const named = new Map(tests.map((testFile) => [testFile, namedPaths(testFile, sources.get(testFile) ?? readFileSync(testFile, "utf8"))]));
+  const expand = (globs) => {
+    const patterns = globs.map(globToRegExp);
+    return tests.filter((testFile) => patterns.some((pattern) => pattern.test(testFile)));
+  };
+  return (file) => {
+    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
+    return full ? tests : scopedTestFiles({ globs, allGlobs, changedFiles: [file], expand, namedPathsOf: (testFile) => named.get(testFile) });
+  };
+}
+
+function checksGaps(files) {
   const { on, jobs } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8"));
   const triggers = on.pull_request.paths.map(globToRegExp);
   const repo = JSON.parse(jobs.changes.steps.find((step) => step.id === "filter").env.FILTERS).repo.map(globToRegExp);
-  return named.flatMap((file) => {
-    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
-    return [
-      ...(full || globs.some((glob) => globToRegExp(glob).test(testFile)) ? [] : [`${file} leaves ${testFile} out of the scoped run`]),
-      ...(triggers.some((pattern) => pattern.test(file)) ? [] : [`${file} never starts Checks`]),
-      ...(repo.some((pattern) => pattern.test(file)) ? [] : [`${file} never starts the repository job`]),
-    ];
-  });
+  return files.flatMap((file) => [
+    ...(triggers.some((pattern) => pattern.test(file)) ? [] : [`${file} never starts Checks`]),
+    ...(repo.some((pattern) => pattern.test(file)) ? [] : [`${file} never starts the repository job`]),
+  ]);
 }
 
-test("a pull request that changes a file a named-path test reads runs that test", () => {
+function namedPathGaps(testFile, named, { tests = [testFile], sources = new Map(), fixtures = [] } = {}) {
+  const route = routing(tests, sources);
+  return named.flatMap((file) => [
+    ...(route(file).includes(testFile) ? [] : [`${file} leaves ${testFile} out of the scoped run`]),
+    ...(fixtures.includes(file) ? [] : checksGaps([file])),
+  ]);
+}
+
+test("a pull request that changes a file any root test names runs that test", () => {
   const tracked = trackedFiles();
-  for (const testFile of NAMED_PATH_TESTS) {
-    const named = namedRepoFiles(testFile, readFileSync(testFile, "utf8"), tracked);
-    for (const path of [".github/land/gate.cjs", "tools/lint-rules/design-system.cjs", "packages/core/src/appUrls.ts", "clippy.toml", "version.env", "scripts/gpui-invariants-baseline.json"]) {
-      assert.ok(named.includes(path), `${testFile} still names ${path}`);
+  const tests = rootTests();
+  const sources = new Map(tests.map((testFile) => [testFile, readFileSync(testFile, "utf8")]));
+  assert.ok(tests.length > 150 && tests.includes("scripts/gpui-invariants.test.mjs") && tests.includes("apps/browser/src/boundaries.test.mjs"));
+  const route = routing(tests, sources);
+  const routes = new Map();
+  const gaps = [];
+  for (const testFile of tests) {
+    const named = namedRepoFiles(testFile, sources.get(testFile), tracked);
+    const fixtures = FIXTURE_NAMES[testFile] ?? [];
+    for (const fixture of fixtures) {
+      assert.ok(named.includes(fixture), `${testFile} no longer names ${fixture}, so drop it from FIXTURE_NAMES`);
+      assert.notDeepEqual(checksGaps([fixture]), [], `${fixture} starts Checks now, so drop it from FIXTURE_NAMES`);
     }
-    assert.ok(named.some((path) => path.startsWith("third_party/gpui/gpui_macos/src/window/")), `${testFile} still reads the GPUI fork`);
-    assert.deepEqual(namedPathGaps(testFile, named), []);
+    for (const file of named) {
+      if (!routes.has(file)) routes.set(file, route(file));
+      if (!routes.get(file).includes(testFile)) gaps.push(`${file} leaves ${testFile} out of the scoped run`);
+    }
+    if (testFile === CONTRACT_TEST) continue;
+    gaps.push(...checksGaps(named.filter((file) => !fixtures.includes(file))).map((gap) => `${gap} though ${testFile} reads it`));
   }
+  for (const [testFile, path] of [
+    ["scripts/gpui-invariants.test.mjs", ".github/land/gate.cjs"],
+    ["scripts/gpui-invariants.test.mjs", "tools/lint-rules/design-system.cjs"],
+    ["scripts/gpui-invariants.test.mjs", "scripts/gpui-invariants-baseline.json"],
+    ["scripts/engine/op-coverage.test.mjs", "spec/engine/desktop-tab-ops.json"],
+    ["scripts/release/preflight.test.mjs", "apps/browser/official-plugins.json"],
+    ["scripts/windows/engine/tests/launch_features.test.mjs", "crates/ardia-engine/src/page_script.js"],
+  ]) {
+    assert.ok(namedRepoFiles(testFile, sources.get(testFile), tracked).includes(path), `${testFile} still names ${path}`);
+  }
+  assert.deepEqual(gaps, []);
+});
+
+function scannedFiles(source, tracked) {
+  const corpus = source.match(/const corpusPaths = tracked\(([^)]*)\)\s*\.filter\(\(path\) => \/(.+?)\/\.test\(path\)/);
+  const appKit = source.match(/"ls-files", "-z", "--", ((?:"\*\.\w+",?\s*)+)\]/);
+  assert.ok(corpus && appKit, "scripts/gpui-invariants.test.mjs no longer scans the pub item corpus or AppKit sources the way this contract reads them");
+  const roots = [...corpus[1].matchAll(/"([^"]+)"/g)].map(([, root]) => root);
+  const corpusExtension = new RegExp(corpus[2]);
+  const appKitExtensions = [...appKit[1].matchAll(/"\*(\.\w+)"/g)].map(([, extension]) => extension);
+  return tracked.filter((file) => (roots.some((root) => file.startsWith(`${root}/`)) && corpusExtension.test(file))
+    || appKitExtensions.some((extension) => file.endsWith(extension)));
+}
+
+test("a pull request that changes a file gpui-invariants scans without naming runs it", () => {
+  const testFile = "scripts/gpui-invariants.test.mjs";
+  const tracked = trackedFiles();
+  const scanned = scannedFiles(readFileSync(testFile, "utf8"), tracked);
+  for (const prefix of [["apps", "iphone"], ["apps", "android"], ["apps", "dashboard"], ["packages", "core"], ["scripts", "agent"], ["extras", "plugins"]].map(([top, folder]) => `${top}/${folder}/`)) {
+    assert.ok(scanned.some((file) => file.startsWith(prefix)), `${testFile} still scans ${prefix}`);
+  }
+  const gaps = [];
+  for (const file of scanned) {
+    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
+    if (!full && !globs.includes(testFile)) gaps.push(`${file} leaves ${testFile} out of the scoped run`);
+  }
+  gaps.push(...checksGaps(scanned).map((gap) => `${gap} though ${testFile} scans it`));
+  assert.deepEqual(gaps, []);
 });
 
 test("the named-path contract reads literal, relative and folder paths and flags each gap", () => {
@@ -182,13 +255,77 @@ test("the named-path contract reads literal, relative and folder paths and flags
     "README.md", "apps/site/src/assets/app-icon.svg", "assets/brand/ardia/source/app-icon.svg", "scripts/a-baseline.json", "spec/x/one.md", "spec/x/two.md",
   ]);
   assert.deepEqual(namedPathGaps(testFile, ["assets/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg"]), []);
-  assert.deepEqual(namedPathGaps(testFile, ["apps/iphone/Ardia/App.swift", "notes/b.txt"]), [
-    "apps/iphone/Ardia/App.swift leaves scripts/gpui-invariants.test.mjs out of the scoped run",
-    "apps/iphone/Ardia/App.swift never starts Checks",
-    "apps/iphone/Ardia/App.swift never starts the repository job",
+  assert.deepEqual(namedPathGaps(testFile, ["apps/iphone/Ardia/App.swift", "notes/b.txt", "README.md"], { fixtures: ["README.md"] }), [
     "notes/b.txt never starts Checks",
     "notes/b.txt never starts the repository job",
   ]);
+  const opCoverage = "scripts/engine/op-coverage.test.mjs";
+  const sources = new Map([[opCoverage, 'readFileSync("spec/engine/desktop-tab-ops.json"); scan("scripts/windows/engine/src/ardia/win")']]);
+  assert.deepEqual(namedPathGaps(opCoverage, ["spec/engine/desktop-tab-ops.json", "scripts/windows/engine/src/ardia/win/tab.cc"], { sources }), []);
+  assert.deepEqual(namedPathGaps(opCoverage, ["spec/engine/desktop-tab-ops.json"], { sources: new Map([[opCoverage, ""]]) }), [
+    `spec/engine/desktop-tab-ops.json leaves ${opCoverage} out of the scoped run`,
+  ]);
+  assert.equal(namesFile(new Set(["spec"]), "spec/engine/build.md"), false);
+  assert.equal(namesFile(new Set(["spec/engine"]), "spec/engine/build.md"), true);
+  assert.equal(namesFile(new Set(["spec/engine/build"]), "spec/engine/build.md"), false);
+});
+
+test("the gpui-invariants scan contract follows the test's own corpus roots and extensions", () => {
+  const tracked = ["apps/iphone/App.swift", "apps/iphone/logo.png", "infra/tool.swift", "infra/x.ts", "crates/a/src/lib.rs", "spec/x.md"];
+  const source = 'const corpusPaths = tracked("crates", "apps")\n    .filter((path) => /\\.(?:rs|swift)$/.test(path) && ok);\nexecFileSync("git", ["ls-files", "-z", "--", "*.rs", "*.swift"])';
+  assert.deepEqual(scannedFiles(source, tracked), ["apps/iphone/App.swift", "infra/tool.swift", "crates/a/src/lib.rs"]);
+});
+
+test("Checks plans scoped shards from the same test sources the run reads", () => {
+  const { steps } = YAML.parse(readFileSync(".github/workflows/checks.yml", "utf8")).jobs.changes;
+  const sparse = steps[0].with["sparse-checkout"].trim().split("\n");
+  for (const glob of allGlobs) assert.ok(sparse.includes(`/${glob}`), `the which-checks-run checkout leaves out ${glob}, so --plan cannot read those tests`);
+});
+
+test("--run adds the root tests that name a changed path and only those", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "checks-named-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args,
+  ], { cwd, encoding: "utf8" }).trim();
+  const write = (path, text) => {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), text);
+  };
+  git("init", "-q", "-b", "base");
+  write("package.json", JSON.stringify({ scripts: { "test:root": 'node --test "scripts/**/*.test.mjs"' } }));
+  write("spec/engine/desktop-tab-ops.json", "{}");
+  write("spec/engine/unread.json", "{}");
+  const pass = 'import { test } from "node:test"; test("ok", () => {});';
+  write("scripts/engine/op-coverage.test.mjs", `const spec = "spec/engine/desktop-tab-ops.json";\n${pass}`);
+  write("scripts/agent/other.test.mjs", `const spec = "spec/engine/other.json";\n${pass}`);
+  git("add", ".");
+  git("commit", "-qm", "base");
+  git("checkout", "-qb", "topic");
+  const run = (changed) => {
+    git("checkout", "-q", "-B", "topic", "base");
+    write(changed, `{"v":${Date.now()}}`);
+    git("commit", "-qam", "change");
+    const head = git("rev-parse", "HEAD");
+    git("checkout", "-q", "base");
+    git("checkout", "-q", "-B", "merge");
+    git("merge", "-q", "--no-ff", "--no-edit", "topic");
+    const env = {
+      PATH: process.env.PATH, EVENT_NAME: "pull_request", GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_EVENT_PATH: join(cwd, ".event"), GITHUB_OUTPUT: join(cwd, ".output"), SHARD: "1", SHARDS: "1",
+    };
+    writeFileSync(env.GITHUB_EVENT_PATH, JSON.stringify({ pull_request: { head: { sha: head } } }));
+    writeFileSync(env.GITHUB_OUTPUT, "");
+    const script = resolve("scripts/ci/select-root-tests.mjs");
+    const plan = execFileSync(process.execPath, [script, "--plan"], { cwd, env, encoding: "utf8" });
+    const output = execFileSync(process.execPath, [script, "--run"], { cwd, env, encoding: "utf8" });
+    return { plan, ran: [...output.matchAll(/^PASS (\S+)/gm)].map(([, file]) => file) };
+  };
+  assert.deepEqual(run("spec/engine/desktop-tab-ops.json"), {
+    plan: "Planned root tests: full=false files=1 shards=[1]\n",
+    ran: ["scripts/engine/op-coverage.test.mjs"],
+  });
+  assert.deepEqual(run("spec/engine/unread.json").ran, []);
 });
 
 test("a change to the Linux ELF checks official-plugins.py imports runs the official plugins tests", () => {

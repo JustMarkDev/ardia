@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const FULL_RUN_SHARDS = [1, 2, 3, 4];
@@ -58,10 +59,12 @@ const FULL_RUN_FILES = new Set([
 
 const TEST_FILE_PATTERN = /\.test\.[cm]?[jt]sx?$|(?:-test\.mjs|Tests\.swift|Test\.kt)$|(?:^|\/)test_[^/]+\.py$/;
 const GPUI_CORE_PATTERN = /^(?:crates|third_party\/gpui)\//;
-const GPUI_MANIFEST_FILES = new Set(["Cargo.toml", "Cargo.lock", "clippy.toml", "version.env"]);
+const GPUI_MANIFEST_FILES = new Set(["Cargo.toml", "Cargo.lock", "clippy.toml", "rust-toolchain.toml", "version.env"]);
+const GPUI_INVARIANTS_SCAN_PATTERN = /^(?:(?:crates|engine|packages|apps|scripts|third_party\/gpui)\/.*\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)|.*\.(?:rs|mm?|swift))$/s;
 const OFFICIAL_PLUGINS_LINUX_IMPORTS = new Set(["scripts/linux/runtime_files.py", "scripts/linux/elf_fixture.py"]);
 const UBO_SOURCE_PATTERN = /^crates\/(?:ardia-app\/resources\/ubo\.sh|ardia-app\/src\/content_blocker\/|ardia-ui\/src\/settings\/data\.rs)/;
 const MOBILE_OR_CLI_PATTERN = /^apps\/(?:phone|android|iphone|cli)\//;
+const SCANNED_ONLY_APP_PATTERN = /^apps\/(?:bot|dashboard|videos)\//;
 const DOT_CONFIG_PATTERN = /^\.(?:github|agents|claude|config)\//;
 
 export function readRootTestGlobs(pkgPath = "package.json") {
@@ -96,6 +99,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
     if (FULL_RUN_FILES.has(file) || file.startsWith("scripts/lib/") || file.startsWith("scripts/ci/")) {
       return { full: true, globs: allGlobs };
     }
+    if (GPUI_INVARIANTS_SCAN_PATTERN.test(file)) selected.add("scripts/gpui-invariants.test.mjs");
     if (TEST_FILE_PATTERN.test(file)) {
       selected.add("scripts/ci/parity-tests.test.mjs");
       selected.add("scripts/ci/promises.test.mjs");
@@ -156,6 +160,8 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
       selected.add("scripts/ci/parity-tests.test.mjs");
       selected.add("scripts/ci/promises.test.mjs");
       selected.add("scripts/ci/workflow-paths.test.mjs");
+    } else if (SCANNED_ONLY_APP_PATTERN.test(file)) {
+      continue;
     } else if (file.startsWith("extras/")) {
       selected.add("extras/raycast-ardia/src/scripts.test.ts");
       selected.add("scripts/gpui-invariants.test.mjs");
@@ -199,6 +205,47 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
     }
   }
   return { full: false, globs: [...selected] };
+}
+
+export function namedPaths(testFile, source) {
+  const named = new Set();
+  for (const [, double, single, template] of source.matchAll(/"([^"\n]*)"|'([^'\n]*)'|`([^`$\n]*)`/g)) {
+    const literal = double ?? single ?? template;
+    if (!literal || literal.includes("*")) continue;
+    const path = posix.normalize(/^\.\.?\//.test(literal) ? posix.join(posix.dirname(testFile), literal) : literal).replace(/\/+$/, "");
+    if (path !== "." && !path.startsWith("../")) named.add(path);
+  }
+  return named;
+}
+
+export function namesFile(named, file) {
+  if (named.has(file)) return true;
+  for (let end = file.lastIndexOf("/"); end > 0; end = file.lastIndexOf("/", end - 1)) {
+    const folder = file.slice(0, end);
+    if (folder.includes("/") && named.has(folder)) return true;
+  }
+  return false;
+}
+
+export function scopedTestFiles({ globs, allGlobs, changedFiles, expand, namedPathsOf }) {
+  const selected = expand(globs);
+  const all = expand(allGlobs);
+  if (!selected || !all) return null;
+  const files = new Set(selected);
+  for (const testFile of all) {
+    if (files.has(testFile)) continue;
+    const named = namedPathsOf(testFile);
+    if (changedFiles.some((file) => namesFile(named, file))) files.add(testFile);
+  }
+  return [...files].sort();
+}
+
+function namedPathsOnDisk(testFile) {
+  try {
+    return namedPaths(testFile, readFileSync(testFile, "utf8"));
+  } catch {
+    return new Set();
+  }
 }
 
 function readChangedFiles() {
@@ -342,7 +389,7 @@ function runPlan() {
     allGlobs,
     changedFiles,
   });
-  const files = full ? null : expandFromGitTree(globs);
+  const files = full ? null : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromGitTree, namedPathsOf: namedPathsOnDisk });
   const shards = chooseShards({ full, files });
   console.log(`Planned root tests: full=${full} files=${files ? files.length : "all"} shards=${JSON.stringify(shards)}`);
   if (process.env.GITHUB_OUTPUT) {
@@ -359,7 +406,7 @@ async function runTests() {
     allGlobs,
     changedFiles,
   });
-  const files = expandFromDisk(globs);
+  const files = full ? expandFromDisk(globs) : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromDisk, namedPathsOf: namedPathsOnDisk });
   const shard = Math.max(1, Number.parseInt(process.env.SHARD ?? "1", 10) || 1);
   const totalShards = Math.max(1, Number.parseInt(process.env.SHARDS ?? "1", 10) || 1);
   const concurrency = Math.max(1, Number.parseInt(process.env.TEST_CONCURRENCY ?? "", 10) || availableParallelism());
