@@ -1532,10 +1532,9 @@ fn show_error_page(
         s.error_title = page.title.clone();
     });
     let base = NSURL::URLWithString(&ns(failing));
-    unsafe {
-        let _: Option<Retained<AnyObject>> =
-            msg_send![web, loadHTMLString: &*ns(&page.html), baseURL: base.as_deref()];
-    }
+    let shown: Option<Retained<WKNavigation>> =
+        unsafe { msg_send![web, loadHTMLString: &*ns(&page.html), baseURL: base.as_deref()] };
+    note_sent(delegate, shown);
 }
 
 fn error_parts(error: &NSError) -> (String, i64, Option<String>) {
@@ -1717,10 +1716,9 @@ fn present_interstitial(
         s.showing_error = true;
     });
     let base = NSURL::URLWithString(&ns(url));
-    unsafe {
-        let _: Option<Retained<AnyObject>> =
-            msg_send![web, loadHTMLString: &*ns(&html), baseURL: base.as_deref()];
-    }
+    let shown: Option<Retained<WKNavigation>> =
+        unsafe { msg_send![web, loadHTMLString: &*ns(&html), baseURL: base.as_deref()] };
+    note_sent(delegate, shown);
     emit_security(delegate);
     delegate.queue_navigation();
 }
@@ -1799,20 +1797,14 @@ fn show_strict_block(delegate: &PageDelegate, web: &WKWebView, url: &str) {
     });
     let html = text::strict_block_page(url, &token);
     let base = NSURL::URLWithString(&ns(url));
-    unsafe {
-        let _: Option<Retained<AnyObject>> =
-            msg_send![web, loadHTMLString: &*ns(&html), baseURL: base.as_deref()];
-    }
+    let shown: Option<Retained<WKNavigation>> =
+        unsafe { msg_send![web, loadHTMLString: &*ns(&html), baseURL: base.as_deref()] };
+    note_sent(delegate, shown);
     crate::telemetry::note_webkit_count("blockerStrictBlocked");
     delegate.queue_navigation();
 }
 
-fn page_action(
-    delegate: &PageDelegate,
-    web: &WKWebView,
-    action: &WKNavigationAction,
-    url: &str,
-) -> bool {
+fn page_action(delegate: &PageDelegate, action: &WKNavigationAction, url: &str) -> bool {
     if !url.starts_with(&format!("{}:", text::PAGE_ACTION_SCHEME)) {
         return false;
     }
@@ -1827,54 +1819,49 @@ fn page_action(
         return true;
     }
     match name.as_str() {
-        "reload" => {
-            reload_error(delegate, web);
-        }
-        "back" => leave_interstitial(delegate, web),
-        "proceed" => proceed_through_interstitial(delegate, web),
+        "reload" => queue_delegate_step(delegate, Step::Reload { from_origin: false }),
+        "back" => queue_delegate_step(delegate, Step::LeaveError),
+        "proceed" => queue_delegate_step(delegate, Step::ProceedThroughError),
         _ => {}
     }
     true
 }
 
-fn reload_error(delegate: &PageDelegate, web: &WKWebView) -> bool {
-    let target = with_safety(delegate, |s| {
-        s.showing_error.then(|| s.error_url.clone()).flatten()
-    });
-    let Some(target) = target else {
-        return false;
-    };
-    with_safety(delegate, |s| s.showing_error = false);
-    start_loading(web, &target);
-    true
+fn error_reload_waiting(delegate: &PageDelegate) -> bool {
+    with_safety(delegate, |s| s.showing_error && s.error_url.is_some())
 }
 
-fn leave_interstitial(delegate: &PageDelegate, web: &WKWebView) {
-    if unsafe { web.canGoBack() } {
-        unsafe { web.goBack() };
-        return;
-    }
+fn take_error_reload(delegate: &PageDelegate) -> Option<String> {
+    with_safety(delegate, |s| {
+        let target = s.showing_error.then(|| s.error_url.clone()).flatten();
+        if target.is_some() {
+            s.showing_error = false;
+        }
+        target
+    })
+}
+
+fn leave_error(delegate: &PageDelegate) {
     with_safety(delegate, |s| {
         s.interstitial = None;
         s.showing_error = false;
     });
-    start_loading(web, "about:blank");
 }
 
-fn proceed_through_interstitial(delegate: &PageDelegate, web: &WKWebView) {
-    let Some(blocked) = with_safety(delegate, |s| s.interstitial.clone()) else {
-        return;
-    };
-    let Some(print) = blocked.fingerprint.clone().filter(|_| blocked.overridable) else {
-        return;
-    };
+fn take_proceed(delegate: &PageDelegate) -> Option<String> {
+    let blocked = with_safety(delegate, |s| {
+        s.interstitial.clone().filter(|blocked| {
+            proceed_still_warning(s.showing_error, s.error_url.as_deref(), &blocked.url)
+        })
+    })?;
+    let print = blocked
+        .fingerprint
+        .clone()
+        .filter(|_| blocked.overridable)?;
     let (store, private) = store_key(delegate);
     certs::allow(&store, private, &blocked.host, &print, &blocked.errors);
-    with_safety(delegate, |s| {
-        s.interstitial = None;
-        s.showing_error = false;
-    });
-    start_loading(web, &blocked.url);
+    leave_error(delegate);
+    Some(blocked.url)
 }
 
 fn adjust_snapshot(delegate: &PageDelegate, nav: &mut WebKitNavigation) {

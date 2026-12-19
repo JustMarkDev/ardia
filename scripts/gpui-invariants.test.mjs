@@ -1036,14 +1036,91 @@ test("a typed WebKit URL waits for the content-rules gate and the newest navigat
   const direct = load.match(/\b(?:start_loading|apply_history)\s*\(|loadRequest|loadFileURL/);
   assert.ok(!direct, `page load sends its request before the content rules attach: ${direct?.[0]}`);
   for (const name of ["go_back", "go_forward"]) {
-    assert.match(functionBody(commands, name), /\bfirst_load\s*\.\s*disarm\s*\(\)/,
-      `${name} must drop a typed URL still waiting for the content rules`);
+    assert.match(functionBody(commands, name), /\bqueue_page_step\s*\(/,
+      `${name} must replace a typed URL still waiting for the content rules with its own ticket`);
   }
   const lifecycle = maskLiterals(withoutComments(read("crates/ardia-webkit/src/page/macos/lifecycle.rs")));
   const queue = functionBody(lifecycle, "queue_navigation");
   assert.ok(queue, "queue_navigation is missing");
   assert.match(queue, /\bbegin_navigation\s*\([^;]*\bcontent_rules::when_ready\s*\(\s*1\.0\b/,
     "queue typed URLs behind content_rules::when_ready with the first load's 1 s cap");
+});
+
+function braceSpans(code, opener) {
+  const spans = [];
+  for (const match of code.matchAll(opener)) {
+    const open = code.indexOf("{", match.index + match[0].length - 1);
+    const stop = code.indexOf(";", match.index);
+    if (open < 0 || (stop >= 0 && stop < open)) continue;
+    for (let at = open, depth = 0; at < code.length; at++) {
+      if (code[at] === "{") depth++;
+      else if (code[at] === "}" && --depth === 0) {
+        spans.push({ name: match[1], header: code.slice(match.index, open), start: open, end: at });
+        break;
+      }
+    }
+  }
+  return spans;
+}
+
+function innermost(spans, index) {
+  return spans.filter((span) => span.start < index && index < span.end).sort((a, b) => b.start - a.start)[0];
+}
+
+const webkitRequestCall = /(?<!\bfn\s+)\bstart_loading\s*\(|\.\s*(?:loadRequest|loadFileURL_allowingReadAccessToURL|goBack|goForward|reload|reloadFromOrigin|goToBackForwardListItem)\s*\(|msg_send!\s*\[[^\]]*?[\s,](?:(?:goBack|goForward|reload|reloadFromOrigin)\s*\]|(?:goToBackForwardListItem|loadRequest|loadFileURL)\s*:)|\bsel!\(\s*(?:goBack|goForward|reload|reloadFromOrigin|goToBackForwardListItem:|loadRequest:|loadFileURL:allowingReadAccessToURL:)\s*\)/g;
+
+test("every WebKit request, even one inside define_class!, is sent only from the content-rules gate's load or step", () => {
+  const offenders = [];
+  for (const path of rust(webkit)) {
+    const code = maskLiterals(production(read(path)));
+    const fns = braceSpans(code, /\bfn\s+(\w+)\b/g);
+    const impls = braceSpans(code, /\bimpl\b(?:<[^>{]*>)?\s+([\w:]+)[^{;]*/g);
+    for (const call of code.matchAll(webkitRequestCall)) {
+      const fn = innermost(fns, call.index);
+      const impl = innermost(impls, call.index);
+      const trait = impl?.header.match(/\bimpl\b(?:<[^>{]*>)?\s+([\w:]+)\s+for\b/)?.[1] ?? "";
+      const raw = /^start_loading$/.test(fn?.name ?? "") && /loadRequest|loadFileURL/.test(call[0]);
+      const gatedLoad = fn?.name === "load" && /FirstLoadTarget$/.test(trait) && /start_loading/.test(call[0]);
+      const gatedStep = fn?.name === "step" && /StepTarget$/.test(trait);
+      if (!raw && !gatedLoad && !gatedStep) {
+        const line = code.slice(0, call.index).split("\n").length;
+        offenders.push(`${path}:${line} ${call[0].replace(/\s+/g, " ")} in fn ${fn?.name ?? "?"}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], "send WebKit requests only from FirstLoadTarget::load or StepTarget::step behind content_rules::when_ready");
+  const delegate = maskLiterals(production(read("crates/ardia-webkit/src/page/macos/delegate.rs")));
+  const loadUrl = delegate.match(/#\[unsafe\(method\(ardiaLoadUrl:\)\)\]\s*fn\s+(\w+)/);
+  assert.ok(loadUrl, "the strict-blocker proceed selector ardiaLoadUrl: is missing");
+  assert.match(functionBody(delegate, loadUrl[1]), /\bqueue_delegate_load\s*\(/,
+    "ardiaLoadUrl: must queue its URL behind the content rules with queue_delegate_load");
+  const gate = maskLiterals(production(read("crates/ardia-webkit/src/page/macos/gate.rs")));
+  assert.match(functionBody(gate, "queue_step"), /\bbegin_step\s*\([^;]*\bcontent_rules::when_ready\s*\(\s*1\.0\b/,
+    "queue reloads and history moves behind content_rules::when_ready with the first load's 1 s cap");
+  assert.match(functionBody(gate, "delegate_ticket"), /\bfirst_load\s*\.\s*arm\s*\(\)/,
+    "a request from the page delegate must arm a fresh ticket so the newest navigation wins");
+  const commands = maskLiterals(production(read("crates/ardia-webkit/src/page/macos/commands.rs")));
+  for (const name of ["go_back", "go_forward", "reload"]) {
+    assert.match(functionBody(commands, name), /\bqueue_page_step\s*\(/, `${name} must queue its step behind the content rules`);
+  }
+  assert.match(functionBody(commands, "queue_page_step"), /\bfirst_load\s*\.\s*arm\s*\(\)[^]*\bqueue_step\s*\(/,
+    "arm a fresh ticket and queue the step with queue_step");
+  const safety = maskLiterals(production(read("crates/ardia-webkit/src/page_safety.rs")));
+  const action = functionBody(safety, "page_action");
+  assert.ok(action, "page_action is missing");
+  assert.equal((action.match(/\bqueue_delegate_step\s*\(/g) ?? []).length, 3,
+    "error-page reload, back and proceed must each queue a step behind the content rules");
+  for (const sample of [
+    "fn go_back(tab: &TabId) { with_page(tab, |page| unsafe { page.web.goBack(); }); }",
+    "define_class!( impl D { #[unsafe(method(ardiaLoadUrl:))] fn load_url_later(&self, url: &NSString) { start_loading(&web, &url.to_string()); } } );",
+    "fn again(web: &WKWebView) { let _: () = unsafe { msg_send![web, reload] }; }",
+    "fn request(web: &WKWebView) { let _: Option<Retained<WKNavigation>> = unsafe { msg_send![web, loadRequest: &request] }; }",
+    "fn item(web: &WKWebView) { let _: Option<Retained<WKNavigation>> = unsafe { msg_send![web, goToBackForwardListItem: &item] }; }",
+    "fn file(web: &WKWebView) { let _: Option<Retained<WKNavigation>> = unsafe { msg_send![web, loadFileURL: &target, allowingReadAccessToURL: &folder] }; }",
+    "fn later(page: &PageDelegate) { unsafe { msg_send![page, performSelector: sel!(goBack), withObject: None::<&AnyObject>, afterDelay: 0.0f64] } }",
+  ]) {
+    assert.ok([...sample.matchAll(webkitRequestCall)].length > 0, `the request scan must see ${sample}`);
+  }
 });
 
 test("a WebKit notification worker page loads only behind the content-rules gate and answers WebKit once", () => {

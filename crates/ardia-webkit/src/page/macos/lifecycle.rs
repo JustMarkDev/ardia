@@ -95,19 +95,17 @@ pub(super) fn still_idle(web: &WKWebView) -> bool {
     unsafe { web.URL().is_none() && !web.isLoading() }
 }
 
-pub(super) fn start_loading(web: &WKWebView, url: &str) {
+pub(super) fn start_loading(web: &WKWebView, url: &str) -> Option<Retained<WKNavigation>> {
     if url.is_empty() {
-        return;
+        return None;
     }
-    let Some(target) = NSURL::URLWithString(&NSString::from_str(url)) else {
-        return;
-    };
+    let target = NSURL::URLWithString(&NSString::from_str(url))?;
     unsafe {
         if target.isFileURL() {
             let folder: Retained<NSURL> = msg_send![&*target, URLByDeletingLastPathComponent];
-            web.loadFileURL_allowingReadAccessToURL(&target, &folder);
+            web.loadFileURL_allowingReadAccessToURL(&target, &folder)
         } else {
-            web.loadRequest(&NSURLRequest::requestWithURL(&target));
+            web.loadRequest(&NSURLRequest::requestWithURL(&target))
         }
     }
 }
@@ -192,9 +190,9 @@ pub(super) fn queue_navigation(tab: TabId, web: &Retained<WKWebView>, ticket: u6
     );
 }
 
-struct OpeningPage {
-    tab: TabId,
-    web: Retained<WKWebView>,
+pub(super) struct OpeningPage {
+    pub(super) tab: TabId,
+    pub(super) web: Retained<WKWebView>,
 }
 
 impl FirstLoadTarget for OpeningPage {
@@ -222,11 +220,18 @@ impl FirstLoadTarget for OpeningPage {
     }
 
     fn restore(&self, state: &[u8]) -> bool {
-        apply_history(&self.web, state)
+        let restored = apply_history(&self.web, state);
+        if restored && let Some(delegate) = delegate_of(&self.tab) {
+            note_restoring(&delegate);
+        }
+        restored
     }
 
     fn load(&self, url: &str) {
-        start_loading(&self.web, url);
+        let sent = start_loading(&self.web, url);
+        if let Some(delegate) = delegate_of(&self.tab) {
+            note_sent(&delegate, sent);
+        }
     }
 }
 

@@ -1,13 +1,40 @@
 id: webkit-load-outside-rules-gate
 language: rust
 severity: error
-message: "start_loading sends a WebKit request at once. Load only in FirstLoadTarget::load so begin_first_load or begin_navigation waits for content_rules::when_ready and drops the load once the page closes or a newer navigation wins."
-note: "A typed URL called start_loading straight from page::load while the content rules were still compiling, so its request and subresources went out unfiltered (#12135). Queue the load with queue_navigation (or begin_first_load for a new page) instead."
+message: "This sends a WebKit request at once. Load only in FirstLoadTarget::load and move history or reload only in StepTarget::step, so begin_first_load, begin_navigation or begin_step waits for content_rules::when_ready and drops the request once the page closes, stops or a newer navigation wins."
+note: "A typed URL called start_loading straight from page::load while the content rules were still compiling, so its request and subresources went out unfiltered (#12135). Reloads, back and forward, error-page and interstitial loads, and the strict-blocker proceed in ardiaLoadUrl: inside define_class! did the same (#12188). Queue a URL with queue_navigation or queue_delegate_load and a reload or history move with queue_step or queue_delegate_step."
 files:
   - crates/ardia-webkit/src/**/*.rs
 ignores:
   - crates/**/tests/**
   - crates/**/tests.rs
+utils:
+  in-gated-load:
+    inside:
+      stopBy: end
+      kind: function_item
+      has:
+        field: name
+        regex: ^load$
+      inside:
+        stopBy: end
+        kind: impl_item
+        has:
+          field: trait
+          regex: FirstLoadTarget$
+  in-gated-step:
+    inside:
+      stopBy: end
+      kind: function_item
+      has:
+        field: name
+        regex: ^step$
+      inside:
+        stopBy: end
+        kind: impl_item
+        has:
+          field: trait
+          regex: StepTarget$
 rule:
   any:
     - all:
@@ -16,18 +43,9 @@ rule:
             field: function
             regex: '(^|::)start_loading$'
         - not:
-            inside:
-              stopBy: end
-              kind: function_item
-              has:
-                field: name
-                regex: ^load$
-              inside:
-                stopBy: end
-                kind: impl_item
-                has:
-                  field: trait
-                  regex: FirstLoadTarget$
+            matches: in-gated-load
+        - not:
+            matches: in-gated-step
     - all:
         - kind: call_expression
           has:
@@ -36,6 +54,28 @@ rule:
             has:
               field: field
               regex: ^(loadRequest|loadFileURL_allowingReadAccessToURL)$
+        - not:
+            inside:
+              stopBy: end
+              kind: function_item
+              has:
+                field: name
+                regex: ^start_loading$
+    - all:
+        - kind: call_expression
+          has:
+            field: function
+            kind: field_expression
+            has:
+              field: field
+              regex: ^(goBack|goForward|reload|reloadFromOrigin|goToBackForwardListItem)$
+        - not:
+            matches: in-gated-step
+    - all:
+        - kind: macro_invocation
+          regex: '\bstart_loading\s*\(|\b(loadRequest|loadFileURL|loadFileURL_allowingReadAccessToURL|goBack|goForward|reloadFromOrigin|goToBackForwardListItem)\b|\.\s*reload\s*\(|[\[,]\s*reload\s*\]|sel!\(\s*reload\s*\)'
+        - not:
+            matches: in-gated-step
         - not:
             inside:
               stopBy: end

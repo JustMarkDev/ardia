@@ -20,37 +20,36 @@ pub fn load(tab: &TabId, url: &str) {
 }
 
 pub fn go_back(tab: &TabId) {
-    with_page(tab, |page| unsafe {
-        if page.web.canGoBack() {
-            cancel_dialogs(&page.delegate);
-            page.delegate.ivars().first_load.disarm();
-        }
-        page.web.goBack();
-    });
+    queue_page_step(tab, Step::Back, |page| unsafe { page.web.canGoBack() });
 }
 
 pub fn go_forward(tab: &TabId) {
-    with_page(tab, |page| unsafe {
-        if page.web.canGoForward() {
-            cancel_dialogs(&page.delegate);
-            page.delegate.ivars().first_load.disarm();
-        }
-        page.web.goForward();
+    queue_page_step(tab, Step::Forward, |page| unsafe {
+        page.web.canGoForward()
     });
 }
 
 pub fn reload(tab: &TabId, ignore_cache: bool) {
-    with_page(tab, |page| unsafe {
-        cancel_dialogs(&page.delegate);
-        if reload_error(&page.delegate, &page.web) {
-            return;
-        }
-        if ignore_cache {
-            page.web.reloadFromOrigin();
-        } else {
-            page.web.reload();
-        }
+    let step = Step::Reload {
+        from_origin: ignore_cache,
+    };
+    queue_page_step(tab, step, |page| {
+        error_reload_waiting(&page.delegate) || !still_idle(&page.web)
     });
+}
+
+fn queue_page_step(tab: &TabId, step: Step, wanted: impl FnOnce(&Page) -> bool) {
+    let armed = with_page(tab, |page| {
+        if !wanted(page) {
+            return None;
+        }
+        cancel_dialogs(&page.delegate);
+        Some((page.web.clone(), page.delegate.ivars().first_load.arm()))
+    })
+    .flatten();
+    if let Some((web, ticket)) = armed {
+        queue_step(tab.clone(), &web, ticket, step);
+    }
 }
 
 pub fn stop(tab: &TabId) {

@@ -79,7 +79,8 @@ impl FirstLoadTarget for WorkerPage {
     }
 
     fn load(&self, url: &str) {
-        start_loading(&self.web, url);
+        let sent = start_loading(&self.web, url);
+        with_worker_page(&self.web, |delegate| note_sent(delegate, sent));
     }
 }
 
