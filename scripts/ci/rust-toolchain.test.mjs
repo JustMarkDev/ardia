@@ -334,13 +334,14 @@ exit 42
 test("rust-env restores the pinned nextest binary and only saves main push misses", () => {
   const { steps } = YAML.parse(ACTION).runs;
   const index = steps.findIndex((step) => step.id === "nextest-cache");
-  const [restore, install, save] = steps.slice(index, index + 3);
+  const [restore, install, stage, save] = steps.slice(index, index + 4);
   assert.match(restore.uses, /^actions\/cache\/restore@/);
   assert.equal(restore.if, "inputs.nextest == 'true'");
   assert.match(install.uses, /^taiki-e\/install-action@/);
   assert.match(install.with.tool, /^cargo-nextest@\d+\.\d+\.\d+$/);
   assert.equal(restore.with.key, "nextest-v1-${{ runner.os }}-${{ runner.arch }}-" + install.with.tool.split("@")[1]);
   assert.equal(install.if, "inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true'");
+  assert.equal(stage.if, install.if);
   assert.match(save.uses, /^actions\/cache\/save@/);
   assert.equal(save.if, install.if + " && github.event_name == 'push' && github.ref == 'refs/heads/main'");
   assert.equal(save.with.path, restore.with.path);

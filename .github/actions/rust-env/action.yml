@@ -410,6 +410,18 @@ runs:
       uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
       with:
         tool: cargo-nextest@0.9.114
+    - name: Stage cargo-nextest for caching
+      if: inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        binary=cargo-nextest
+        if [ "$RUNNER_OS" = Windows ]; then binary+=.exe; fi
+        installed=$(command -v "$binary")
+        mkdir -p "$HOME/.cargo/bin"
+        if [[ ! "$installed" -ef "$HOME/.cargo/bin/$binary" ]]; then
+          cp "$installed" "$HOME/.cargo/bin/$binary"
+        fi
     - if: inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:

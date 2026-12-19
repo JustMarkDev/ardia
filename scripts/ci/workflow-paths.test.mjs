@@ -2246,6 +2246,35 @@ test("Rust sparse checkouts include each job's actions, build inputs and cross-p
   }
 });
 
+test("rust-env stages the installed nextest executable at the cache path before saving", (t) => {
+  const { steps } = YAML.parse(repoFile(".github/actions/rust-env/action.yml")).runs;
+  const index = steps.findIndex((step) => step.id === "nextest-cache");
+  const [restore, install, stage, save] = steps.slice(index, index + 4);
+  assert.match(install.uses, /^taiki-e\/install-action@/);
+  assert.equal(stage.shell, "bash");
+  assert.match(save.uses, /^actions\/cache\/save@/);
+  assert.equal(save.with.path, restore.with.path);
+  assert.equal(save.with.path, "~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}");
+  const dir = mkdtempSync(join(tmpdir(), "nextest-cache-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const os of ["macOS", "Linux", "Windows"]) {
+    const home = join(dir, os);
+    const bin = join(home, ".install-action", "bin");
+    const name = os === "Windows" ? "cargo-nextest.exe" : "cargo-nextest";
+    const cargo = join(home, ".cargo", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, name), os, { mode: 0o755 });
+    for (const source of [bin, cargo]) {
+      const result = spawnSync("bash", ["-c", stage.run], {
+        encoding: "utf8", env: { ...process.env, HOME: home, RUNNER_OS: os, PATH: source + ":/usr/bin:/bin" },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(join(cargo, name), "utf8"), os);
+      assert.ok(statSync(join(cargo, name)).mode & 0o111);
+    }
+  }
+});
+
 test("Rust restores pinned nextest binaries and fills misses only on main pushes", () => {
   const { jobs } = YAML.parse(workflow("rust.yml"));
   for (const id of ["core-linux", "core-windows"]) {

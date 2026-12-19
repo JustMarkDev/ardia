@@ -844,7 +844,8 @@ def plan(packages, paths, full=False, changes=None, land=False):
     engine_macos = (full or land) and any(path.startswith("crates/ardia-engine/") and impacts_platform(path, only, changes, "macos") for path in shared)
     webkit_macos = (full or land) and any(path.startswith("crates/ardia-webkit/") and impacts_platform(path, only, changes, "macos") for path in shared)
     ui_macos = (full or land) and any(path.startswith("crates/ardia-ui/") and impacts_platform(path, only, changes, "macos") for path in shared)
-    macos = workspace or gpui_macos or "macos" in native or engine_macos or webkit_macos or ui_macos
+    host_stub = "crates/ardia-app-host/src/unsupported.rs" in paths
+    macos = workspace or gpui_macos or "macos" in native or engine_macos or webkit_macos or ui_macos or host_stub
     bundle = full or (
         land and any(
             only[path] in (None, "macos") and not matches(path, ("*/tests/*",)) and matches(path, MAC_BUNDLE)
@@ -867,6 +868,10 @@ def plan(packages, paths, full=False, changes=None, land=False):
 
     def names_for(platform, scope):
         excluded = set().union(*BACKENDS.values()) - BACKENDS[platform]
+        if platform != "macos":
+            excluded.add("ardia-dev-dylib")
+        elif not host_stub:
+            excluded.add("ardia-app-host")
         return {packages[p]["name"] for p in scope} - excluded
 
     dirty_all = set().union(*(roots[path] for path in paths)) if paths else set()
@@ -913,7 +918,7 @@ def plan(packages, paths, full=False, changes=None, land=False):
         "linux_crates_csv": ",".join(sorted(linux_names)),
         "linux_unify_crates_csv": ",".join(sorted(linux_unify_names)),
         "linux_shards": linux_shards,
-        "main_lint_crates_csv": lint_crates_csv(workspace_names),
+        "main_lint_crates_csv": lint_crates_csv(names_for("linux", packages)),
         "main_macos_lint_crates_csv": ",".join(macos_clippy_crates(workspace_names)) or "none",
         "macos_lint_crates_csv": ",".join(macos_lint) or "none",
         "macos_crates_csv": ",".join(sorted(macos_names)),

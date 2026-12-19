@@ -2698,6 +2698,16 @@ class ScopeTest(unittest.TestCase):
                 self.assertNotEqual(scope[focused_key], full[focused_key])
                 self.assertEqual(scope[main_key], full[focused_key])
 
+    def test_host_stub_edit_builds_the_macos_library_without_the_fake_engine(self):
+        scope = self.planner.plan(self.planner.cargo_packages(), ["crates/ardia-app-host/src/unsupported.rs"])
+        packages = scope["macos_crates_csv"].split(",")
+        harnesses = gpui.expected_macos_harnesses(packages)
+        with patch.object(gpui, "build_all_tests", return_value=({}, [])) as build:
+            gpui.build_macos_tests(packages, harnesses, scope["macos_all_tests"], None, None, None)
+        build.assert_called_once()
+        self.assertIn("ardia-app-host", build.call_args.args[0])
+        self.assertEqual(build.call_args.kwargs["target_flags"], ["--lib"])
+
     def test_focused_windows_reuses_main_features_and_splits_app_work_only(self):
         packages = self.planner.cargo_packages()
         full = self.planner.plan(packages, [], full=True)
@@ -2726,9 +2736,9 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(scope["run_linux_portable"])
         self.assertEqual(scope["linux_crates_csv"], "ardia-app,ardia-app-host,ardia-engine,ardia-sync,ardia-ui,ardia-webkit")
         self.assertEqual(scope["windows_test_crates_csv"],
-                         "ardia-app,ardia-app-host,ardia-dev-dylib,ardia-shell,ardia-ui,gpui,gpui_platform,gpui_windows")
+                         "ardia-app,ardia-app-host,ardia-shell,ardia-ui,gpui,gpui_platform,gpui_windows")
         self.assertEqual(scope["windows_tests"], "mixed")
-        self.assertEqual(scope["windows_portable_crates_csv"], "ardia-dev-dylib,ardia-shell,gpui,gpui_platform")
+        self.assertEqual(scope["windows_portable_crates_csv"], "ardia-shell,gpui,gpui_platform")
         self.assertEqual(scope["windows_shards"], [1, 2])
         windows = scope["windows_test_crates_csv"].split(",")
         portable = scope["windows_portable_crates_csv"].split(",")

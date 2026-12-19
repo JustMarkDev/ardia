@@ -70,6 +70,28 @@ class MacosLintTest(unittest.TestCase):
         self.assertTrue(scope["run_macos_lint"])
         self.assertEqual(scope["macos_lint_crates_csv"], "ardia-app,ardia-engine,ardia-hotpatch,ardia-webkit")
 
+    def test_macos_only_builds_the_host_for_direct_stub_edits(self):
+        packages = planner.cargo_packages()
+        stub = "crates/ardia-app-host/src/unsupported.rs"
+        for paths in ([], ["crates/ardia-app/src/view_mac.rs"], ["crates/ardia-ui/src/lib.rs"],
+                      ["third_party/gpui/gpui/src/lib.rs"], [stub], [stub, "crates/ardia-ui/src/lib.rs"]):
+            with self.subTest(paths=paths):
+                scope = planner.plan(packages, paths, full=not paths, land=True)
+                self.assertTrue(scope["run_macos"])
+                for key in ("macos_crates_csv", "macos_unify_crates_csv"):
+                    names = scope[key].split(",")
+                    self.assertEqual("ardia-app-host" in names, stub in paths)
+                    if stub not in paths:
+                        self.assertIn("ardia-app", names)
+
+    def test_non_macos_scopes_keep_the_host_and_skip_the_dev_dylib(self):
+        scope = planner.plan(planner.cargo_packages(), [], full=True)
+        self.assertIn("ardia-dev-dylib", scope["macos_crates_csv"].split(","))
+        for key in ("linux_crates_csv", "linux_unify_crates_csv", "windows_test_crates_csv",
+                    "windows_unify_crates_csv", "windows_lint_crates_csv", "crates_csv", "main_lint_crates_csv"):
+            self.assertIn("ardia-app-host", scope[key].split(","), key)
+            self.assertNotIn("ardia-dev-dylib", scope[key].split(","), key)
+
     def test_app_only_lint_can_reuse_the_main_package_set_without_expanding_tests(self):
         scope = planner.plan(self.packages, ["crates/ardia-app/src/view_mac.rs"])
         self.assertEqual(scope["macos_lint_crates_csv"], "ardia-app")
