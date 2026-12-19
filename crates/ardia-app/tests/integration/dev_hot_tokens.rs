@@ -21,8 +21,6 @@ fn ceiling() -> Duration {
         LOCAL_CEILING
     }
 }
-#[cfg(target_os = "macos")]
-const GIVE_UP: Duration = Duration::from_secs(2);
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -46,6 +44,8 @@ fn report(what: &str, samples: &[Duration]) -> Duration {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_saved_tokens_file_applies_and_wakes_a_reload_within_the_ceiling() {
+    const GIVE_UP: Duration = Duration::from_secs(2);
+
     let _alone = ONE_AT_A_TIME.lock();
     let folder = tempfile::tempdir().expect("scratch folder");
     let path = folder.path().join(dev_hot_tokens::FILE_NAME);

@@ -11,7 +11,6 @@ use crate::coordinator::AppCoordinator;
 
 mod coordinator;
 #[cfg_attr(target_os = "macos", path = "control_doorbell/macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "control_doorbell/desktop.rs")]
 mod prompt;
 mod queue;
 mod transport;

@@ -1259,19 +1259,22 @@ mod mac {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub use mac::watch;
-
-#[cfg(not(target_os = "macos"))]
-pub fn watch(
-    _window: &gpui::Window,
-    _window_id: ardia_state::WindowId,
-    _watch: Option<(
-        SidebarEdgeWatch,
-        ardia_ui::sidebar::edge_peek::SidebarEdgeSink,
-    )>,
-    _background: bool,
-) {
+cfg_select! {
+    target_os = "macos" => {
+        pub use mac::watch;
+    }
+    _ => {
+        pub fn watch(
+            _window: &gpui::Window,
+            _window_id: ardia_state::WindowId,
+            _watch: Option<(
+                SidebarEdgeWatch,
+                ardia_ui::sidebar::edge_peek::SidebarEdgeSink,
+            )>,
+            _background: bool,
+        ) {
+        }
+    }
 }
 
 #[cfg(test)]

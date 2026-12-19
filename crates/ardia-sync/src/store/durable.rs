@@ -15,11 +15,7 @@ mod flush;
 #[path = "durable/flush_folder.rs"]
 mod flush;
 
-#[cfg(target_os = "macos")]
-#[path = "durable/macos.rs"]
-mod sync;
-#[cfg(not(target_os = "macos"))]
-#[path = "durable/sync_all.rs"]
+#[cfg_attr(target_os = "macos", path = "durable/macos.rs")]
 mod sync;
 
 use flush::{flush_dir, open_to_flush};

@@ -27,18 +27,21 @@ pub fn locked(coordinator: &AppCoordinator, cx: &mut App) {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn observe(locked: impl Fn() + 'static) {
-    use crate::note_center::{Center, Queue, observe_forever};
-    let block =
-        block2::RcBlock::new(move |_: std::ptr::NonNull<objc2::runtime::AnyObject>| locked());
-    observe_forever(
-        Center::Distributed,
-        "com.apple.screenIsLocked",
-        Queue::Main,
-        &block,
-    );
+cfg_select! {
+    target_os = "macos" => {
+        fn observe(locked: impl Fn() + 'static) {
+            use crate::note_center::{Center, Queue, observe_forever};
+            let block =
+                block2::RcBlock::new(move |_: std::ptr::NonNull<objc2::runtime::AnyObject>| locked());
+            observe_forever(
+                Center::Distributed,
+                "com.apple.screenIsLocked",
+                Queue::Main,
+                &block,
+            );
+        }
+    }
+    _ => {
+        fn observe(_locked: impl Fn() + 'static) {}
+    }
 }
-
-#[cfg(not(target_os = "macos"))]
-fn observe(_locked: impl Fn() + 'static) {}

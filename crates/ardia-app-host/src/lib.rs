@@ -10,13 +10,9 @@ use ardia_engine::engine_api::{
     ArdiaAppStartFn, ArdiaAppStopFn, ArdiaEngineApi,
 };
 
-#[cfg(any(test, target_os = "linux", target_os = "windows"))]
+#[cfg(any(test, target_os = "linux", windows))]
 mod launch;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-#[path = "desktop.rs"]
-mod platform;
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
-#[path = "unsupported.rs"]
+#[cfg_attr(not(any(target_os = "linux", windows)), path = "unsupported.rs")]
 mod platform;
 
 #[cfg(windows)]

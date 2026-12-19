@@ -5,6 +5,7 @@ use super::{
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod native;
 #[cfg(windows)]
+#[path = "windows.rs"]
 mod windows;
 
 #[derive(Clone, Debug, PartialEq)]

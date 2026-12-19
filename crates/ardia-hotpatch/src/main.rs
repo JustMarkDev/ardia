@@ -1,8 +1,4 @@
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod platform;
-#[cfg(not(target_os = "macos"))]
-#[path = "unsupported.rs"]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
 mod platform;
 
 fn main() -> std::process::ExitCode {

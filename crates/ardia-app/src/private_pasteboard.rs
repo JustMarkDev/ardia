@@ -16,17 +16,16 @@ pub fn redirected(name: &str) -> Option<&'static str> {
     (name == GENERAL_NAME).then(private_name).flatten()
 }
 
-#[cfg(target_os = "macos")]
 pub fn isolate(name: String) -> bool {
-    if PRIVATE_NAME.set(name).is_err() {
-        return private_name().is_some();
+    cfg_select! {
+        target_os = "macos" => {
+            if PRIVATE_NAME.set(name).is_err() {
+                return private_name().is_some();
+            }
+            mac::install()
+        }
+        _ => PRIVATE_NAME.set(name).is_ok(),
     }
-    mac::install()
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn isolate(name: String) -> bool {
-    PRIVATE_NAME.set(name).is_ok()
 }
 
 #[cfg(target_os = "macos")]

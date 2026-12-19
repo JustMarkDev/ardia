@@ -31,7 +31,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     ("control_doorbell/macos.rs present block", "per-event"),
     (
-        "control_doorbell/desktop.rs present executor",
+        "control_doorbell/prompt.rs present executor",
         "token-captured",
     ),
     (

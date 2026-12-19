@@ -1,5 +1,4 @@
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "notify_backend.rs")]
 mod backend;
 mod paths;
 #[cfg(any(test, not(target_os = "macos")))]

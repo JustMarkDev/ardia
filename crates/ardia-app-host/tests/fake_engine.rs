@@ -1,14 +1,11 @@
-#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 fn main() {
-    eprintln!("fake_engine: the app library is hosted by the Linux and Windows engines only");
+    cfg_select! {
+        any(target_os = "linux", windows) => fake_engine::run(),
+        _ => eprintln!("fake_engine: the app library is hosted by the Linux and Windows engines only"),
+    }
 }
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn main() {
-    fake_engine::run();
-}
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(target_os = "linux", windows))]
 mod fake_engine {
     use std::ffi::{CStr, CString, c_char, c_void};
     use std::path::PathBuf;
@@ -20,7 +17,7 @@ mod fake_engine {
     use ardia_engine::engine_api::*;
     use serde_json::{Value, json};
 
-    #[cfg_attr(target_os = "linux", path = "linux.rs")]
+    #[cfg_attr(unix, path = "linux.rs")]
     #[cfg_attr(windows, path = "windows.rs")]
     mod platform;
 
@@ -353,7 +350,7 @@ mod fake_engine {
     }
 
     pub fn run() {
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         if std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
             assert!(
                 std::env::var_os("GPUI_ATTACHED_REQUIRE_DISPLAY").is_none(),
@@ -618,7 +615,7 @@ mod fake_engine {
         );
         drop(held);
         TASKS.lock().unwrap().clear();
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         platform::assert_no_watches();
         let quiet = Instant::now() + Duration::from_millis(300);
         while Instant::now() < quiet {

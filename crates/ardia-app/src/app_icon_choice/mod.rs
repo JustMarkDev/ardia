@@ -1,13 +1,16 @@
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "desktop.rs")]
 mod platform;
 #[cfg(any(windows, all(test, not(target_os = "macos"))))]
 mod taskbar;
 
-#[cfg(all(test, not(target_os = "macos")))]
-pub use platform::loaded_by;
-#[cfg(not(target_os = "macos"))]
-pub use platform::{apply_to_windows, load};
+cfg_select! {
+    not(target_os = "macos") => {
+        #[cfg(test)]
+        pub use platform::loaded_by;
+        pub use platform::{apply_to_windows, load};
+    }
+    _ => {}
+}
 pub use platform::{current, note, saved_by};
 
 use std::collections::HashMap;

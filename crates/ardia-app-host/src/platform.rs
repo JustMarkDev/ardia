@@ -5,11 +5,8 @@ use ardia_engine::engine_api::ArdiaEngineApi;
 
 use crate::launch::{check_profile_folder, launch_args};
 
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
-mod backend;
-#[cfg(target_os = "windows")]
-#[path = "windows.rs"]
+#[cfg_attr(unix, path = "linux.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod backend;
 
 pub(crate) use backend::remember_wide_failure;

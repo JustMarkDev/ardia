@@ -158,10 +158,9 @@ pub(crate) fn active_theme_preview_png(side: u32) -> Option<Vec<u8>> {
         platform_bundle_icon_name().as_deref(),
         active_theme_key(),
     )?;
-    ardia_ui::winter_icon::rasterize_themed_mac_icon_png(key.accent(), key.dark, side)
+    themed_icon_png(key, side)
 }
 
-#[cfg(any(target_os = "macos", test))]
 pub(crate) fn themed_icon_png(key: WinterIconThemeKey, size: u32) -> Option<Vec<u8>> {
     ardia_ui::winter_icon::rasterize_themed_mac_icon_png(key.accent(), key.dark, size)
 }

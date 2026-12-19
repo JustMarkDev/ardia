@@ -1,5 +1,3 @@
-#![cfg(any(test, target_os = "macos"))]
-
 use ardia_state::Action;
 
 use super::{GestureAction, Route, Site, little_target, route};

@@ -287,48 +287,47 @@ pub fn launch_mark_properties(
     props
 }
 
-#[cfg(target_os = "macos")]
 pub fn watch_appkit() {
-    use block2::RcBlock;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
-    use objc2_foundation::NSString;
+    #[cfg(target_os = "macos")]
+    {
+        use block2::RcBlock;
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        use objc2_foundation::NSString;
 
-    static WATCHING: AtomicBool = AtomicBool::new(false);
-    if WATCHING.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let center: Option<Retained<AnyObject>> =
-        unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
-    let Some(center) = center else {
-        return;
-    };
-    let observe = |name: &str, mark: fn()| {
-        let name = NSString::from_str(name);
-        let carried = crate::counted::carried();
-        let block = RcBlock::new(move |_: *mut AnyObject| {
-            let _counting = carried.enter();
-            mark();
-        });
-        let observer: Option<Retained<AnyObject>> = unsafe {
-            msg_send![&*center, addObserverForName: &*name, object: std::ptr::null::<AnyObject>(), queue: std::ptr::null::<AnyObject>(), usingBlock: &*block]
+        static WATCHING: AtomicBool = AtomicBool::new(false);
+        if WATCHING.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let center: Option<Retained<AnyObject>> =
+            unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] };
+        let Some(center) = center else {
+            return;
         };
-        std::mem::forget(observer);
-        std::mem::forget(block);
-    };
-    observe(
-        "NSApplicationWillFinishLaunchingNotification",
-        mark_appkit_will_finish,
-    );
-    observe(
-        "NSApplicationDidFinishLaunchingNotification",
-        mark_appkit_did_finish,
-    );
+        let observe = |name: &str, mark: fn()| {
+            let name = NSString::from_str(name);
+            let carried = crate::counted::carried();
+            let block = RcBlock::new(move |_: *mut AnyObject| {
+                let _counting = carried.enter();
+                mark();
+            });
+            let observer: Option<Retained<AnyObject>> = unsafe {
+                msg_send![&*center, addObserverForName: &*name, object: std::ptr::null::<AnyObject>(), queue: std::ptr::null::<AnyObject>(), usingBlock: &*block]
+            };
+            std::mem::forget(observer);
+            std::mem::forget(block);
+        };
+        observe(
+            "NSApplicationWillFinishLaunchingNotification",
+            mark_appkit_will_finish,
+        );
+        observe(
+            "NSApplicationDidFinishLaunchingNotification",
+            mark_appkit_did_finish,
+        );
+    }
 }
-
-#[cfg(not(target_os = "macos"))]
-pub fn watch_appkit() {}
 
 #[cfg(test)]
 mod tests {

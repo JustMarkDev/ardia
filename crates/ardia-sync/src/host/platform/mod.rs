@@ -1,14 +1,6 @@
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
-mod native;
-#[cfg(target_os = "macos")]
-#[path = "macos.rs"]
-mod native;
-#[cfg(windows)]
-#[path = "windows.rs"]
-mod native;
-#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
-#[path = "other.rs"]
+#[cfg_attr(target_os = "linux", path = "linux.rs")]
+#[cfg_attr(target_os = "macos", path = "macos.rs")]
+#[cfg_attr(windows, path = "windows.rs")]
 mod native;
 
 pub(super) use native::computer_name;

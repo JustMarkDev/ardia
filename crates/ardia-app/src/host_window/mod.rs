@@ -13,7 +13,6 @@ use crate::coordinator::AppCoordinator;
 
 #[cfg_attr(target_os = "macos", path = "macos.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
-#[cfg_attr(not(any(target_os = "macos", windows)), path = "linux.rs")]
 pub(crate) mod backend;
 #[cfg(any(windows, test))]
 mod windows_frame;

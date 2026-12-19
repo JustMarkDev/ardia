@@ -3927,15 +3927,15 @@ test("folder_watch only attaches RecursiveMode::Recursive through streams::watch
   const recursiveSites = rust(app).filter((path) => /\bRecursiveMode::Recursive\b/.test(production(read(path))));
   assert.deepEqual(
     recursiveSites,
-    [`${app}/folder_watch/notify_backend.rs`],
+    [`${app}/folder_watch/backend.rs`],
     "do not attach RecursiveMode::Recursive directly; route watches through folder_watch::streams::watches so missing ancestors stay NonRecursive",
   );
-  const backend = production(read(`${app}/folder_watch/notify_backend.rs`));
+  const backend = production(read(`${app}/folder_watch/backend.rs`));
   const restart = functionBody(backend, "restart");
-  assert.ok(restart, "notify_backend::restart exists");
-  assert.match(restart, /super::streams::watches\(&state\.roots\)/, "notify_backend::restart must plan watches through streams::watches");
-  assert.match(restart, /watcher\.watch\(&watch\.path,\s*recursive_mode\(watch\.mode\)\)/, "notify_backend::restart must translate WatchMode via recursive_mode");
-  assert.doesNotMatch(restart, /\bRecursiveMode::Recursive\b/, "notify_backend::restart must never hardcode RecursiveMode::Recursive");
+  assert.ok(restart, "backend::restart exists");
+  assert.match(restart, /super::streams::watches\(&state\.roots\)/, "backend::restart must plan watches through streams::watches");
+  assert.match(restart, /watcher\.watch\(&watch\.path,\s*recursive_mode\(watch\.mode\)\)/, "backend::restart must translate WatchMode via recursive_mode");
+  assert.doesNotMatch(restart, /\bRecursiveMode::Recursive\b/, "backend::restart must never hardcode RecursiveMode::Recursive");
   const streams = production(read(`${app}/folder_watch/streams.rs`));
   const streamMode = functionBody(streams, "stream_mode");
   assert.ok(streamMode, "streams::stream_mode exists");
@@ -3943,7 +3943,7 @@ test("folder_watch only attaches RecursiveMode::Recursive through streams::watch
   const ancestors = functionBody(streams, "ancestor_paths");
   assert.ok(ancestors, "streams::ancestor_paths exists");
   assert.doesNotMatch(ancestors, /WatchMode::Recursive\s*,/, "ancestor watches stay NonRecursive");
-  assert.match(restart, /state\.gaps = plan\.len\(\)/, "notify_backend::restart must count every planned watch as a gap until it is registered");
+  assert.match(restart, /state\.gaps = plan\.len\(\)/, "backend::restart must count every planned watch as a gap until it is registered");
   assert.match(functionBody(backend, "watching"), /state\.covered\(\)/, "watching() must report false while any planned root or ancestor watch is missing");
   assert.match(functionBody(backend, "set_roots"), /!state\.covered\(\)/, "set_roots must retry the same roots while any planned watch is missing");
 });
