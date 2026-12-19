@@ -179,7 +179,7 @@ function authorsWords(body) {
 }
 
 function hasMedia(body) {
-  const text = authorsWords(body).replace(CODE_SPAN, "");
+  const text = authorsWords(String(body || "").replace(CODE_SPAN, ""));
   return MEDIA_PATTERNS.some((pattern) => pattern.test(text));
 }
 

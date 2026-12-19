@@ -1375,6 +1375,10 @@ test("markup quoted in code is not the author's media", () => {
   assert.ok(vouch.hasMedia(`${words}A stray \` backtick.\n\n${SHOT}\n\nThen \`code\`.`));
   assert.ok(vouch.hasMedia(`${words}Inline \`\`\` fence text.\n\n${SHOT}`));
   assert.ok(!vouch.hasMedia(`${words}\`\`\`\nunclosed\n${SHOT}`));
+  const footer = "<!-- codesmith:footer -->\n<img alt=\"Prove it works\" src=\"https://pr-comments-assets.blacksmith.sh/proof.png\">\n<!-- /codesmith:footer -->";
+  assert.ok(vouch.hasMedia(`${words}Vouch drops the \`<!-- codesmith:footer -->\` block.\n\n${SHOT}\n\n${footer}`));
+  assert.ok(vouch.hasMedia(`${words}Quoting \`<!-- greptile_comment -->\` here.\n\n${SHOT}`));
+  assert.ok(!vouch.hasMedia(`${words}Vouch drops the \`<!-- codesmith:footer -->\` block.\n\n${footer}`));
 });
 
 test("closing references use the Land gate's rule", () => {
