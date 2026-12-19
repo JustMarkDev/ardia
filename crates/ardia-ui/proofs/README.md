@@ -14,6 +14,7 @@ The small proof crate compiles the production modules by path. It supplies scala
 | Harness | Scope |
 | --- | --- |
 | frame_progress | Four events over a visible window with an initially paused link. Includes request, commit, draw, miss, chrome draw, visibility, detach, parking, resize, retry, pause, display notification and pending acquisition. A pending commit at 64 Hz must wait exactly two refresh intervals. A second yield at the deadline must still allow a layer commit. |
+| chrome_completion_budget | Every refresh interval, deferred owner and frame kind, with an optional 16-bit millisecond override. At standard refresh only owned chrome completions skip the wait by default. |
 | acquisition_budget | Every resize, frame driver and pending state with symbolic failure counts. |
 | monitor_ownership | Five monitor deliveries. A page hit and the GPUI delivery of the same begin must have one owner. |
 | released_page_flick | Both directions and both orders of the first update and overscroll after the begin ACK. Includes interrupted and uninterrupted releases. |

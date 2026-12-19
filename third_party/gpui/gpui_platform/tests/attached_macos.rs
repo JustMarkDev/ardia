@@ -737,6 +737,11 @@ mod macos {
         let points = |x: f32, y: f32, width: f32, height: f32| {
             scaled(x * scale, y * scale, width * scale, height * scale)
         };
+        let present = |scene: &Scene| {
+            if window.draw(scene) {
+                finish_single_present(&*window);
+            }
+        };
         let draw = |with_sidebar: bool| {
             let mut scene = Scene::default();
             if with_sidebar {
@@ -747,14 +752,14 @@ mod macos {
             scene.insert_liquid_glass(region(3, points(40., 450., 60., 60.), Some(5)));
             scene.insert_liquid_glass(region(4, points(120., 450., 60., 60.), Some(5)));
             scene.finish();
-            window.draw(&scene);
+            present(&scene);
         };
 
         let mut bare = Scene::default();
         bare.insert_primitive(page_view(0, points(0., 0., 800., 600.)));
         bare.finish();
         window.set_native_view_corner_radius(page_id, px(0.).into());
-        window.draw(&bare);
+        present(&bare);
         assert_eq!(
             shown_classes(content_view),
             [
@@ -789,7 +794,7 @@ mod macos {
             Hsla::default(),
         ));
         transparent_scene.finish();
-        window.draw(&transparent_scene);
+        present(&transparent_scene);
         assert!(
             shown_classes(content_view)
                 .iter()
@@ -809,7 +814,7 @@ mod macos {
                 "transparent native container is not opaque"
             );
         }
-        window.draw(&bare);
+        present(&bare);
         unsafe {
             let hit: *const AnyObject =
                 msg_send![content_view, hitTest: Point { x: 400., y: 300. }];
@@ -880,8 +885,8 @@ mod macos {
         );
 
         let empty = Scene::default();
-        window.draw(&empty);
-        window.draw(&empty);
+        present(&empty);
+        present(&empty);
         let pooled = subviews(content_view)
             .into_iter()
             .filter(|view| class_name(*view).starts_with("GPUILiquidGlass"))
@@ -3515,16 +3520,20 @@ mod macos {
         let mut handed_off = 0;
         for x in positions {
             handed_off += usize::from(objc2::rc::autoreleasepool(|_| step(x)));
+            let state = window.debug_state();
+            let renderer = &state["renderer"];
+            assert_eq!(
+                renderer["transaction_presents_handed_off"], handed_off,
+                "at {x}"
+            );
+            assert_eq!(
+                renderer["deferred_presents_presented"], handed_off,
+                "at {x}"
+            );
+            assert_eq!(renderer["deferred_presents_pending"], 0, "at {x}");
+            assert_eq!(renderer["layouts_held_for_present"], 0, "at {x}");
+            assert_eq!(renderer["deferred_presents_superseded"], 0, "at {x}");
         }
-        let state = window.debug_state();
-        let renderer = &state["renderer"];
-        assert!(
-            handed_off < positions.len(),
-            "every draw waited a run-loop turn"
-        );
-        assert_eq!(renderer["deferred_presents_presented"], handed_off);
-        assert_eq!(renderer["layouts_held_for_present"], 0);
-        assert_eq!(renderer["deferred_presents_superseded"], 0);
         let stall = gpui_macos::stall_gpu_queue(&*window).expect("stall the first steady frame");
         draw(9., true);
         let during_handoff = layer_contents(layer);
@@ -3587,6 +3596,15 @@ mod macos {
         }
     }
 
+    fn finish_single_present(window: &dyn PlatformWindow) {
+        let pending = || window.debug_state()["renderer"]["deferred_presents_pending"].clone();
+        if pending() != 0 {
+            assert_eq!(pending(), 1);
+            gpui_macos::wait_for_last_frame(window).expect("rendered deferred frame");
+            assert!(run_main_queue_until(|| pending() == 0));
+        }
+    }
+
     fn own_window_presents_material_changes_with_the_transaction() {
         let platform = MacPlatform::new_attached();
         let handle = WindowHandle::<Blank>::new(WindowId::from(63)).into();
@@ -3628,6 +3646,7 @@ mod macos {
         let mut count = before;
         for (step, glass, material, added) in steps {
             draw(glass, material);
+            finish_single_present(&*window);
             count += added;
             assert_eq!(presents(&*window), count, "{step}");
         }
@@ -3673,6 +3692,7 @@ mod macos {
         let mut count = before;
         for (step, x, added) in steps {
             draw_at(x);
+            finish_single_present(&*window);
             count += added;
             assert_eq!(presents(&*window), count, "{step}");
         }
@@ -5345,6 +5365,10 @@ mod macos {
             scene
         };
         assert!(window.draw(&sliding_fade(SLIDE_STEPS - 2, scale)));
+        if window.debug_state()["renderer"]["deferred_presents_pending"] == 1 {
+            assert_eq!(placed(&*window), 0);
+        }
+        finish_single_present(&*window);
         assert_eq!(
             placed(&*window),
             1,
@@ -5597,6 +5621,9 @@ mod macos {
         ];
         for (step, glass, fails, drew, added, shown) in steps {
             assert_eq!(draw(glass, fails), drew, "{step}: submitted");
+            if drew {
+                finish_single_present(&*window);
+            }
             assert_eq!(
                 presents(),
                 before + added,

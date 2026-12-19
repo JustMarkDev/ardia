@@ -96,3 +96,32 @@ mod load;
 fn acquisition_budget() {
     frame_sequences::acquisition(kani::any(), kani::any(), kani::any(), kani::any());
 }
+
+#[path = "../../../third_party/gpui/gpui_apple/src/metal_renderer/transaction_wait.rs"]
+mod transaction_wait;
+
+#[kani::proof]
+fn chrome_completion_budget() {
+    use std::time::Duration;
+    let deferred = kani::any();
+    let chrome = kani::any();
+    let interval: f64 = kani::any();
+    let wait = kani::any::<bool>().then(|| Duration::from_millis(kani::any::<u16>().into()));
+    let actual = transaction_wait::budget(deferred, chrome, interval, wait);
+    if let Some(wait) = wait {
+        assert_eq!(actual, wait);
+    } else if !deferred {
+        assert_eq!(actual, Duration::from_millis(50));
+    } else if interval.is_finite() && interval >= 1.0 / 60.5 {
+        assert_eq!(
+            actual,
+            if chrome {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(8)
+            }
+        );
+    } else {
+        assert_eq!(actual, Duration::from_millis(2));
+    }
+}

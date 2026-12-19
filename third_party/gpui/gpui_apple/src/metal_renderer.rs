@@ -6,7 +6,10 @@ use fast_frame::EncoderState;
 
 mod frame_tap;
 mod pipeline_archive;
+mod transaction_wait;
 mod uber;
+
+pub use transaction_wait::is_standard_refresh_interval;
 
 #[cfg(test)]
 thread_local! {
@@ -373,17 +376,9 @@ impl Drop for GpuQueueStall {
     }
 }
 
-const TRANSACTION_SCHEDULE_WAIT: Duration = Duration::from_millis(50);
-const DEFERRED_TRANSACTION_SCHEDULE_WAIT: Duration = Duration::from_millis(2);
-const STANDARD_REFRESH_TRANSACTION_SCHEDULE_WAIT: Duration = Duration::from_millis(8);
 const TRANSACTION_SCHEDULE_WAIT_OVERRIDE: &str = "ARDIA_GPUI_TX_WAIT_MS";
 
-#[allow(missing_docs)]
-pub fn is_standard_refresh_interval(interval: f64) -> bool {
-    interval.is_finite() && interval >= 1.0 / 60.5
-}
-
-fn transaction_schedule_wait(deferred: bool, refresh_interval: f64) -> Duration {
+fn transaction_schedule_wait(deferred: bool, chrome: bool, refresh_interval: f64) -> Duration {
     static OVERRIDE: OnceLock<Option<Duration>> = OnceLock::new();
     let wait_override = *OVERRIDE.get_or_init(|| {
         parse_transaction_schedule_wait(
@@ -392,29 +387,12 @@ fn transaction_schedule_wait(deferred: bool, refresh_interval: f64) -> Duration 
                 .as_deref(),
         )
     });
-    choose_transaction_schedule_wait(deferred, refresh_interval, wait_override)
+    transaction_wait::budget(deferred, chrome, refresh_interval, wait_override)
 }
 
 fn parse_transaction_schedule_wait(value: Option<&str>) -> Option<Duration> {
     let millis = value?.trim().parse::<u64>().ok()?;
     Some(Duration::from_millis(millis.min(1000)))
-}
-
-fn choose_transaction_schedule_wait(
-    deferred: bool,
-    refresh_interval: f64,
-    wait_override: Option<Duration>,
-) -> Duration {
-    if let Some(wait) = wait_override {
-        return wait;
-    }
-    if !deferred {
-        TRANSACTION_SCHEDULE_WAIT
-    } else if is_standard_refresh_interval(refresh_interval) {
-        STANDARD_REFRESH_TRANSACTION_SCHEDULE_WAIT
-    } else {
-        DEFERRED_TRANSACTION_SCHEDULE_WAIT
-    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -468,7 +446,7 @@ impl TransactionHandoff {
     fn wait_for_ready(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         let mut state = self.state.lock();
-        while *state == HandoffState::Waiting {
+        while !timeout.is_zero() && *state == HandoffState::Waiting {
             if self.changed.wait_until(&mut state, deadline).timed_out() {
                 break;
             }
@@ -1905,8 +1883,9 @@ impl MetalRenderer {
                 },
             )
         };
+        let chrome = matches!(frame, TransactionFrame::Chrome(_));
         unsafe {
-            if self.uses_chrome_surfaces() {
+            if chrome {
                 command_buffer.addCompletedHandler(RcBlock::as_ptr(&on_ready));
             } else {
                 command_buffer.addScheduledHandler(RcBlock::as_ptr(&on_ready));
@@ -1915,6 +1894,7 @@ impl MetalRenderer {
         command_buffer.commit();
         let wait = transaction_schedule_wait(
             self.deferred_present_ready.is_some(),
+            chrome,
             self.display_refresh_interval,
         );
         if handoff.wait_for_ready(wait) {
@@ -6070,6 +6050,24 @@ mod tests {
     }
 
     #[test]
+    fn zero_wait_assigns_each_completed_frame_to_exactly_one_presenter() {
+        for completed_first in [false, true] {
+            let handoff = TransactionHandoff::default();
+            if completed_first {
+                assert!(!handoff.mark_ready(MTLCommandBufferStatus::Completed));
+            }
+            let immediate = handoff.wait_for_ready(Duration::ZERO);
+            assert_eq!(immediate, completed_first);
+            assert!(!handoff.is_ready_after_hand_off());
+            if !completed_first {
+                assert!(handoff.mark_ready(MTLCommandBufferStatus::Completed));
+            }
+            assert_ne!(immediate, handoff.is_ready_after_hand_off());
+            assert!(!handoff.failed());
+        }
+    }
+
+    #[test]
     fn a_failed_render_releases_the_handoff_without_publishing_its_image() {
         for deferred in [false, true] {
             let handoff = TransactionHandoff::default();
@@ -6262,31 +6260,7 @@ mod tests {
     }
 
     #[test]
-    fn transaction_waits_stay_short_when_an_owner_takes_late_presents() {
-        for hz in [30., 59.94, 60., 60.5] {
-            assert_eq!(
-                choose_transaction_schedule_wait(true, 1. / hz, None),
-                Duration::from_millis(8)
-            );
-        }
-        for interval in [0., -1., f64::NAN, f64::INFINITY, 1. / 60.51, 1. / 120.] {
-            assert_eq!(
-                choose_transaction_schedule_wait(true, interval, None),
-                Duration::from_millis(2)
-            );
-        }
-        assert_eq!(
-            choose_transaction_schedule_wait(false, 1. / 120., None),
-            Duration::from_millis(50)
-        );
-        assert_eq!(
-            choose_transaction_schedule_wait(true, 1. / 120., Some(Duration::from_millis(7))),
-            Duration::from_millis(7)
-        );
-        assert_eq!(
-            choose_transaction_schedule_wait(false, 1. / 60., Some(Duration::ZERO)),
-            Duration::ZERO
-        );
+    fn transaction_wait_overrides_are_bounded() {
         assert_eq!(
             parse_transaction_schedule_wait(Some(" 4 ")),
             Some(Duration::from_millis(4))

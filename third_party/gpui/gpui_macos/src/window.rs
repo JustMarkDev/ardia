@@ -2472,7 +2472,7 @@ impl MacWindow {
         scene: &gpui::Scene,
         mut native_view_layout: native_views::Layout,
     ) -> bool {
-        if this.renderer.presents_with_transaction() {
+        if this.renderer.presents_with_transaction() || this.renderer.uses_chrome_surfaces() {
             let interval = this.cached_refresh_interval();
             this.renderer.set_display_refresh_interval(interval);
         }
