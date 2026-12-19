@@ -1,0 +1,14 @@
+id: ambient-loop-frame-request
+valid:
+  - "fn prepaint(window: &mut Window, cx: &mut App, wake: Wake) { match wake { Wake::Done => {} Wake::Frame => ambient::frame(window, cx) } }"
+  - "fn fade(window: &mut Window, running: bool) { if running { window.request_animation_frame(); } }"
+  - "fn spin() -> Animation { Animation::new(PERIOD).repeat().with_max_fps(AMBIENT_FPS) }"
+  - "fn once() -> Animation { Animation::new(PERIOD) }"
+  - "fn row(at: usize, count: usize) -> usize { (at + 1) % count }"
+  - "#[cfg(test)] mod tests { fn pump(window: &mut Window, wake: Wake) { match wake { Wake::Frame => window.request_animation_frame(), _ => {} } } }"
+invalid:
+  - "fn prepaint(window: &mut Window, wake: Wake) { match wake { Wake::Done => {} Wake::Frame => window.request_animation_frame() } }"
+  - "fn flow(window: &mut Window, since: f32) { let phase = (since / PERIOD).fract(); if phase >= 0.0 { window.request_animation_frame(); } }"
+  - "fn pulse(window: &mut Window, ms: u64) -> u64 { window.request_animation_frame(); ms % PERIOD_MS }"
+  - "fn spin() -> Animation { Animation::new(PERIOD).repeat() }"
+  - "fn spin() -> Animation { gpui::Animation::new(Duration::from_millis(SPINNER_PERIOD_MS)).repeat() }"

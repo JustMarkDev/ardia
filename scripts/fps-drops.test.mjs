@@ -139,6 +139,20 @@ test("local reads skip history, malformed rows and arbitrary context while keepi
   assert.doesNotMatch(lines.join(" "), /secret|private|https/);
 });
 
+test("drops show the wait before the draw only when it fits inside the gap", (t) => {
+  const { dir, file, reader, lines } = fixture(t);
+  mkdirSync(dir);
+  const scan = reader();
+  writeFileSync(file, record(start + 1, { frame_gap_us: 25000, work_us: 9440, pre_draw_wait_us: 15560, between_frames_us: 14000 })
+    + record(start + 1, { activity: "scroll", pre_draw_wait_us: 99999, between_frames_us: 1 })
+    + record(start + 1, { activity: "drag", pre_draw_wait_us: 100, between_frames_us: 200 }));
+  scan();
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /gap 25\.00 ms  work 9\.44 ms  wait 15\.56 ms \(between frames 14\.00 ms\)  missed 1/);
+  assert.doesNotMatch(lines[1], /wait/);
+  assert.doesNotMatch(lines[2], /wait/);
+});
+
 test("retention delivers only fresh records at the last millisecond, including identical diagnostics", (t) => {
   const { dir, file, reader, lines } = fixture(t);
   mkdirSync(dir);
@@ -403,6 +417,7 @@ test("production uses one bounded aggregate query and displays only validated me
     return [
       ["app_fps_drop", "settings", "animation", "submitted", 60, "15", 30, 33333, 5100, "settings"],
       ["app_fps_drop", "main", "animation", "displayed", 120, "3", 60, 16667, 1000, "secret"],
+      ["app_fps_drop", "main", "profile_swipe", "displayed", 120, "21", 54.2, 25000, 11110, "media", 13890],
       ["app_slow_frame", "main", "keyboard", "", 120, "12", null, null, 18200, "omnibox"],
       ["app_suspected_dead_click", "import", "button", "no_dispatch", 0, "2", null, null, null],
       ["app_fps_drop", "main", "secret", "displayed", 120, "10", 60, 16667, 1234],
@@ -414,8 +429,9 @@ test("production uses one bounded aggregate query and displays only validated me
   assert.equal(calls, 1);
   assert.match(output, /animation settings submitted 60 Hz  15 bursts  median 30.0 FPS  p95 gap 33.33 ms  p95 work 5.10 ms  settings/);
   assert.match(output, /keyboard main 120 Hz  12 slow frames  p95 work 18.20 ms  omnibox/);
+  assert.match(output, /profile_swipe main displayed 120 Hz  21 bursts  median 54.2 FPS  p95 gap 25.00 ms  p95 work 11.11 ms  p95 wait 13.89 ms  media/);
   assert.match(output, /import button no_dispatch  2 suspected dead clicks/);
-  assert.equal(output.split("\n").length, 4);
+  assert.equal(output.split("\n").length, 5);
   assert.doesNotMatch(output, /secret/);
   assert.match(await production(async () => []), /No production FPS drops/);
 });

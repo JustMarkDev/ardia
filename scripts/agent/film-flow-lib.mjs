@@ -38,6 +38,18 @@ const holdSwipeBack = (label) => [
   },
 ];
 
+const MEDIA_PAGE = new URL("./film-flow-media.html", import.meta.url).href;
+const tabListAt = { x: 130, y: 360 };
+const listStep = (phase, dy) => ({ type: "scroll", native: true, ...tabListAt, dx: 0, dy, phase });
+const scrollTabList = (label) => [
+  { type: "rpc", method: "input", params: { actions: [listStep("mayBegin", 0), listStep("began", -4)] }, label: `${label}-touch` },
+  ...Array.from({ length: 20 }, (_, n) => [
+    { type: "wait", ms: 100, label: `${label}-hold-${n}` },
+    { type: "rpc", method: "input", params: { actions: [listStep("changed", n < 10 ? -10 : 10)] }, label: `${label}-move-${n}` },
+  ]).flat(),
+  { type: "rpc", method: "input", params: { actions: [listStep("ended", 0)] }, label: `${label}-lift` },
+];
+
 export const SCENARIOS = Object.freeze({
   omnibox: {
     name: "omnibox",
@@ -361,6 +373,40 @@ export const SCENARIOS = Object.freeze({
       { label: "sidebar", atSec: 0.3 },
       { label: "toolbar", atSec: 0.85 },
       { label: "restored", atSec: 1.3 },
+    ],
+  },
+  "media-marquee": {
+    name: "media-marquee",
+    description: "Play a silent clip with a long title in a background tab so the sidebar player's title scrolls, then scroll the tab list: an ambient loop holds still through the gesture and resumes where it stopped",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "sidebar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1200, label: "settle-start" },
+      ...Array.from({ length: 16 }, (_, n) => ({
+        type: "rpc",
+        method: "new_tab",
+        params: { url: "ardia://newtab", background: true },
+        label: `open-filler-${n}`,
+      })),
+      { type: "rpc", method: "new_tab", params: { url: MEDIA_PAGE }, saveAs: "media", label: "open-media" },
+      { type: "wait", ms: 1500, label: "settle-media" },
+      { type: "rpc", method: "tabs.click", params: { tab: "$media.tab", x: 320, y: 240, force: true }, label: "play" },
+      { type: "wait", ms: 600, label: "settle-play" },
+      { type: "rpc", method: "activate_tab", params: { tab: "tab-ff-1" }, label: "background-media" },
+      { type: "wait", ms: 3500, label: "marquee-scrolling", capture: "scrolling" },
+      ...scrollTabList("tab-list"),
+      { type: "wait", ms: 2500, label: "settle-resumed", capture: "resumed" },
+    ],
+    keyframes: [
+      { label: "scrolling", atSec: 6.3 },
+      { label: "held", atSec: 8.0 },
+      { label: "resumed", atSec: 10.5 },
     ],
   },
 });

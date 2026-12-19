@@ -5217,7 +5217,6 @@ impl Window {
         self.rendered_frame.hit_test_count(position)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     #[allow(missing_docs)]
     pub fn holds_interactive_motion(&self) -> bool {
         self.input_rate_tracker.borrow().is_interactive()

@@ -93,3 +93,9 @@ process-wide-mutable-static crates/ardia-app/src/dev_hot_tokens/macos.rs one deb
 process-wide-mutable-static crates/ardia-app/src/dev_hot_tokens/mod.rs the debug-only relay feeds the process-wide ardia_theme::dev_tokens store
 no-raw-color-literal crates/ardia-shell/src/style.rs the plugin class compiler maps the CSS keywords white and black and the shadow-* presets to fixed colors; they are plugin author vocabulary, not Ardia chrome, until shadow-* resolves through ardia_theme::tokens::shadow
 no-raw-duration crates/ardia-ui/src/sidebar/tile_transition.rs the pinned tile hand-off times its drain, fill and fades per cell; they move onto duration tokens once the hand-off curve is tuned against Dia captures
+ambient-loop-frame-request crates/ardia-ui/src/onboarding/tour.rs the tool tour overlay moves to an isolated ambient view (#11960)
+ambient-loop-frame-request crates/ardia-ui/src/onboarding/source.rs the import flow loop moves to an isolated ambient view (#11960)
+ambient-loop-frame-request crates/ardia-ui/src/live/card.rs the CI pending pulse gets with_max_fps (#11961)
+ambient-loop-frame-request crates/ardia-ui/src/live/views.rs the calendar refresh pulse gets with_max_fps (#11961)
+ambient-loop-frame-request crates/ardia-ui/src/sidebar/live_folders/glyphs.rs the live-folder spinner is throttled after the live_folders rework in #11922 (#11961)
+ambient-loop-frame-request crates/ardia-ui/src/settings/strip_mode_previews.rs the strip-mode preview loops get with_max_fps (#11962)

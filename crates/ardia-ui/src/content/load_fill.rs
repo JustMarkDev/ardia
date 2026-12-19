@@ -5,7 +5,7 @@ use crate::primitives::tokens::{duration, ease};
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use gpui::{
-    App, ElementId, Hsla, IntoElement, ParentElement, RenderOnce, Styled, Window, div,
+    AnyElement, App, ElementId, Hsla, IntoElement, ParentElement, Styled, Window, div,
     prelude::FluentBuilder,
 };
 
@@ -661,7 +661,7 @@ pub fn edge_layers(
         })
 }
 
-#[derive(IntoElement)]
+#[derive(Clone, PartialEq)]
 pub struct FieldLoadFill {
     pub id: ElementId,
     pub loading: bool,
@@ -672,31 +672,38 @@ pub struct FieldLoadFill {
     pub radius: f32,
 }
 
-impl RenderOnce for FieldLoadFill {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let now = motion_clock::now();
-        let still = cx.reduce_motion();
-        let state = window.use_keyed_state(self.id, cx, |_, _| LoadFill::new(now));
-        let (frame, shown, animating) = state.update(cx, |fill, _| {
-            fill.sync(self.loading, self.progress, self.width, now, still);
-            (fill.frame(now), fill.shown(now), fill.animating(now))
-        });
-        if animating {
-            window.request_animation_frame();
-        }
-        div()
-            .absolute()
-            .inset_0()
-            .when(shown && frame.opacity > 0.0, |this| {
-                this.child(layers(
-                    frame,
-                    self.color,
-                    self.width,
-                    self.height,
-                    self.radius,
-                ))
-            })
+impl IntoElement for FieldLoadFill {
+    type Element = crate::primitives::ambient::Isolated<FieldLoadFill>;
+
+    fn into_element(self) -> Self::Element {
+        let style = gpui::StyleRefinement::default().absolute().inset_0();
+        crate::primitives::ambient::isolated(self.id.clone(), style, self, draw_field_fill)
     }
+}
+
+fn draw_field_fill(field: &FieldLoadFill, window: &mut Window, cx: &mut App) -> AnyElement {
+    let now = motion_clock::now();
+    let still = cx.reduce_motion();
+    let state = window.use_keyed_state(field.id.clone(), cx, |_, _| LoadFill::new(now));
+    let (frame, shown, animating) = state.update(cx, |fill, _| {
+        fill.sync(field.loading, field.progress, field.width, now, still);
+        (fill.frame(now), fill.shown(now), fill.animating(now))
+    });
+    if animating {
+        crate::primitives::ambient::frame(window, cx);
+    }
+    div()
+        .size_full()
+        .when(shown && frame.opacity > 0.0, |this| {
+            this.child(layers(
+                frame,
+                field.color,
+                field.width,
+                field.height,
+                field.radius,
+            ))
+        })
+        .into_any_element()
 }
 
 #[cfg(test)]

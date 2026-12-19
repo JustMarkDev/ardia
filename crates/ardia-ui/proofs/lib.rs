@@ -91,6 +91,11 @@ fn frame_progress() {
     frame_sequences::check(kani::any());
 }
 
+#[path = "../src/primitives/ambient/hold.rs"]
+mod ambient_hold;
+#[path = "../../ardia-profile/src/record/cadence/waits.rs"]
+mod frame_waits;
+
 #[path = "../src/window/swipe_overlay/activity.rs"]
 mod activity;
 #[path = "../src/window/profile_pager/intent.rs"]

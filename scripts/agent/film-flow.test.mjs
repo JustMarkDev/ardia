@@ -51,6 +51,7 @@ const EXPECTED_SCENARIOS = [
   "swipe-history",
   "page-overlays",
   "update-button",
+  "media-marquee",
 ];
 
 function makeShortFixtureHome() {

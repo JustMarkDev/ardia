@@ -6,6 +6,7 @@ mod a11y_scenes_onboarding;
 mod a11y_scenes_settings;
 mod activation_cost;
 mod adaptive_dark_tint;
+mod ambient_frames;
 mod backdrop_fallback;
 mod bar_key_loss;
 mod bars_motion;

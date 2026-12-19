@@ -31,5 +31,7 @@ The small proof crate compiles the production modules by path. It supplies scala
 | pane_focus | Clicked and active tab identities, including an absent active tab and a replacement root. |
 | hoisted_tops_match_a_full_rescan | Zero to three listed rows, a symbolic dragged row, every gap kind and an arbitrary probe row. The gap anchor resolved once must open and lift the probe exactly as rescanning every row does. `group_tail` is stubbed with a last-match lookup so CBMC skips its string prefixes; the Rust sweep `hoisted_tops_match_a_full_rescan_across_every_small_list` covers the real group tail, NaN and infinite tops bit for bit. |
 | hoisted_tops_match_for_every_listed_row | The same with the first row as the dragged row and every listed row as the probe. |
+| ambient_hold_resumes_after_every_gesture | Four frames of any gesture pattern, byte-sized clock steps and every requested wake. A held ambient loop keeps its elapsed time, wakes on a timer instead of a frame, and resumes on the first frame without a gesture from where it stopped. |
+| frame_wait_attribution | Every 64-bit frame gap, draw time, previous submission and draw start. The wait before a draw never wraps, never exceeds the gap, and the time between frames never exceeds that wait. |
 
 Progress assumes the run loop runs again. Kani checks the sequential decisions, including the eligibility of a fallback. It cannot establish timer delivery, GPU presentation, pixel freshness, callback cadence or thread scheduling. A chrome frame here means the renderer reported a successful draw.

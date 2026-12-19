@@ -1,4 +1,5 @@
 mod counters;
+mod waits;
 
 use super::{Deciding, began_in_period, current_period, ns_at};
 use crate::FrameSlot;
@@ -176,6 +177,8 @@ struct Demand {
     work_ns: u64,
     period: u64,
     at_ns: u64,
+    end_ns: u64,
+    waits: waits::FrameWaits,
 }
 
 #[derive(Clone, Copy)]
@@ -243,6 +246,9 @@ impl DropEvent {
         );
         fields.insert("fps".into(), rate(1, self.gap_us).into());
         fields.insert("frame_gap_us".into(), self.gap_us.into());
+        let waits = self.frame.waits;
+        fields.insert("pre_draw_wait_us".into(), waits.pre_draw_us.into());
+        fields.insert("between_frames_us".into(), waits.between_frames_us.into());
         fields.insert("missed_refreshes".into(), self.missed.into());
         fields
     }
@@ -385,6 +391,7 @@ impl Stream {
         Some((
             Demand {
                 site: frame.site.or(previous.site),
+                waits: waits::of_ns(gap_ns / 1_000, frame.work_ns, previous.end_ns, frame.at_ns),
                 ..frame
             },
             activity,
@@ -497,6 +504,8 @@ impl FrameCadence {
             work_ns: u64::try_from(active.as_nanos()).unwrap_or(u64::MAX),
             period,
             at_ns,
+            end_ns: stamp,
+            waits: waits::FrameWaits::default(),
         };
         stream.active = true;
         if demand.work_ns <= budget_ns {
@@ -1015,6 +1024,48 @@ mod tests {
         assert_eq!(fields["profile_swipe_frame_budget_ms"], 8.333);
         assert_eq!(fields["profile_swipe_fps_source"], "submitted");
         assert_eq!(fields["profile_swipe_missed_refreshes"], 1);
+    }
+
+    #[test]
+    fn a_drop_splits_its_gap_into_draw_work_and_the_main_thread_wait_before_it() {
+        let _guard = crate::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        record::reset_for_tests();
+        let clock = record::freeze_clock(1_000_000);
+        let mut reporter = Telemetry::new(clock.now());
+        let mut tick = || reporter.tick(Some("a"), clock.now(), TELEMETRY_INTERVAL);
+        assert!(tick().is_empty());
+        let cadence = FrameCadence::new(FrameSlot::Main);
+        let draw = |us| {
+            let start = clock.now();
+            let work = Duration::from_micros(us);
+            cadence.submit_frame(
+                Some(Duration::from_nanos(8_333_333)),
+                FrameActivity::ProfileSwipe,
+                false,
+                None,
+                (start..clock.advance(work), work),
+                None,
+            );
+        };
+        draw(2_000);
+        clock.advance(Duration::from_micros(14_000));
+        draw(9_440);
+        let events = tick();
+        let (_, drop) = events
+            .iter()
+            .find(|(name, _)| *name == FPS_EVENT)
+            .expect("the stall drops a frame");
+        assert_eq!(drop["frame_gap_us"], 23_440);
+        assert_eq!(drop["work_us"], 9_440);
+        assert_eq!(drop["pre_draw_wait_us"], 14_000);
+        assert_eq!(drop["between_frames_us"], 14_000);
+        let (_, slow) = events
+            .iter()
+            .find(|(name, _)| *name == crate::report::SLOW_FRAME_EVENT)
+            .expect("the long draw is a slow frame");
+        assert!(!slow.contains_key("pre_draw_wait_us"));
     }
 
     #[test]
