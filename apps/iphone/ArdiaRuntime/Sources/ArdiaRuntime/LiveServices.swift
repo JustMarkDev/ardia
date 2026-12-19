@@ -117,6 +117,9 @@ public final class LiveServices {
     web.loginVault = vault
     web.hiddenElements = LiveHiddenElements(runtime: runtime)
     web.sites = sites
+    web.configureWebView = { [weak nightShade] webView, isPrivate in
+      nightShade?.install(in: webView, isPrivate: isPrivate)
+    }
     web.opensAppLinks = { [weak settings] in settings?.choice(.appLinks, as: AppLinks.self) == .app }
     web.summarizer = OnDeviceSummarizer(isEnabled: { [weak settings] in
       settings?.bool(.pageSummaries) ?? UserDefaults.standard.bool(forKey: OnDeviceSummarizer.enabledKey)
@@ -174,9 +177,11 @@ public final class LiveServices {
   private func watchPrivateBrowsingEnd() {
     guard let model else { return }
     let web = web
+    let nightShade = nightShade
     privateBrowsingWatch = Task {
       for await hasPrivate in Observations({ model.tabs.tabs.contains(where: \.isPrivate) }) where !hasPrivate {
         web.sync(with: model.tabs)
+        nightShade.endPrivateBrowsing()
       }
     }
   }

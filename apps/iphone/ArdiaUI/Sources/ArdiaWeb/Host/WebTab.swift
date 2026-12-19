@@ -451,6 +451,7 @@ public final class WebTab: NSObject {
     refresh.addTarget(self, action: #selector(pulledToRefresh(_:)), for: .valueChanged)
     view.scrollView.refreshControl = refresh
     apply(insets, to: view, previousTop: 0)
+    session.configureWebView?(view, isPrivate)
     edgeSwipe = PastHistorySwipe(tab: self, view: view)
     loadedView = view
     observe(view)

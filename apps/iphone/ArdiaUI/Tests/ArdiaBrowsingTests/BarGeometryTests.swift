@@ -92,6 +92,11 @@ import Testing
     #expect(PageStatusColor.color(themeColor: theme, backgroundColor: under, failed: true, painted: true, fullscreen: false) == nil)
     #expect(PageStatusColor.color(themeColor: theme, backgroundColor: under, failed: false, painted: true, fullscreen: true) == nil)
   }
+
+  @Test func `night shade replaces a light page band with dark grey`() {
+    #expect(PageStatusColor.color(themeColor: theme, backgroundColor: under, failed: false, painted: true, fullscreen: false, nightShade: true) == PageStatusColor.nightShadeSurface)
+    #expect(PageStatusColor.color(themeColor: theme, backgroundColor: under, failed: false, painted: false, fullscreen: false, nightShade: true) == nil)
+  }
 }
 
 @Suite struct BarPresentationTests {

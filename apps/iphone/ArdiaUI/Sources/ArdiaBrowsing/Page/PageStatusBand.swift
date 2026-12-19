@@ -13,7 +13,8 @@ struct PageStatusBand: View {
       backgroundColor: page.backgroundColor,
       failed: page.failure != nil,
       painted: page.hasPainted,
-      fullscreen: page.isFullscreen
+      fullscreen: page.isFullscreen,
+      nightShade: page.isNightShadeActive
     )
     Rectangle()
       .fill(color.map { Color(rgb: $0) } ?? .clear)

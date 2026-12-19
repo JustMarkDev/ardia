@@ -208,8 +208,12 @@ public struct BrowsingRoot: View {
       let slotTab = isCurrent ? tab : session.existingTab(core.id)
       ZStack {
         PageSlot(core: core, tab: slotTab, isCurrent: isCurrent, snapshots: session.snapshots, topInset: safeTop, bottomInset: bottomInset)
-        if #unavailable(iOS 26), let slotTab {
-          PageStatusBand(page: slotTab.state, height: safeTop)
+        if let slotTab {
+          if #unavailable(iOS 26) {
+            PageStatusBand(page: slotTab.state, height: safeTop)
+          } else if slotTab.state.isNightShadeActive {
+            PageStatusBand(page: slotTab.state, height: safeTop)
+          }
         }
         if isCurrent, let failure = tab.state.failure {
           PageFailureView(failure: failure, isRetrying: tab.state.isRetrying, retry: { tab.reload() }, visitAnyway: { tab.visitDespiteCertificate() })

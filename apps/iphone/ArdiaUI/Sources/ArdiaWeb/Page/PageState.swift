@@ -25,6 +25,7 @@ public final class PageState {
   public internal(set) var tone: PageTone?
   public internal(set) var themeColor: RGB?
   public internal(set) var backgroundColor: RGB?
+  public var isNightShadeActive = false
   public internal(set) var hasPainted = false
   public internal(set) var isOnScreen = false
   public internal(set) var isFindPresented = false
@@ -72,6 +73,7 @@ public final class PageState {
 
   public var barTone: PageTone? {
     guard failure == nil else { return nil }
+    if isNightShadeActive { return .dark }
     return tone ?? backgroundColor.map { PageTone.of(red: $0.red, green: $0.green, blue: $0.blue) }
   }
 
