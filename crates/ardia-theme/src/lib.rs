@@ -3,6 +3,7 @@
 pub mod color;
 pub mod dev_tokens;
 pub mod favicon_lift;
+pub mod fit;
 pub mod grain;
 pub mod icon_theme;
 pub mod json;

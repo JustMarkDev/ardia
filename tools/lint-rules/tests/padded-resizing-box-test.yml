@@ -1,0 +1,11 @@
+id: padded-resizing-box
+valid:
+  - "fn list(height: f32) -> Div { div().h(px(height)).overflow_hidden().pb(px(fit_inset(height, BELOW, 1))) }"
+  - "fn list(height: f32) -> Div { div().h(px(height)).overflow_hidden().pb(px(ardia_theme::fit::fit_inset(height, BELOW, 1))) }"
+  - "fn row() -> Div { div().h(px(ROW)).overflow_hidden().py(px(PAD)) }"
+  - "fn row(height: f32) -> Div { div().h(px(height)).py(px(PAD)) }"
+  - "fn card(height: f32) -> Div { div().h(px(height)).overflow_hidden().px(px(PAD)) }"
+invalid:
+  - "fn list(height: f32) -> Div { div().h(px(height)).overflow_hidden().pb(px(list_below(variant))) }"
+  - "fn list(list: f32) -> Div { div().flex_none().h(px(list)).py(px(LIST_PAD)).overflow_y_scroll() }"
+  - "fn list(shown: f32) -> Div { div().overflow_hidden().max_h(px(shown)).pt(px(GAP)) }"

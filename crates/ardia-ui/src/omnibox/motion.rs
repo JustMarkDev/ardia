@@ -74,6 +74,7 @@ pub const MORPH: Spec = Spec {
     close: Drive::timed(ardia_theme::motion::FAST_MS),
     from_field: true,
     resize: Drive::timed(ardia_theme::motion::FAST_MS),
+    rows_out_ms: ardia_theme::motion::FAST_MS,
     ..CURRENT
 };
 
@@ -465,7 +466,8 @@ pub(crate) fn panel_layer_with_owner(
                     m.rows_out = m
                         .ghost
                         .as_ref()
-                        .map(|old| (old.result.items[n..].to_vec(), now));
+                        .and_then(|old| old.result.items.get(n..))
+                        .map(|rows| (rows.to_vec(), now));
                     if m.rows_in.is_some_and(|(from, _)| from >= n) {
                         m.rows_in = None;
                     }
@@ -492,7 +494,6 @@ pub(crate) fn panel_layer_with_owner(
             ghost = m.ghost.take();
         }
         let shown = m.presence.value(now);
-        let list_height = m.list.value(now).min(room);
         let rows_in = m
             .rows_in
             .map(|(from, since)| (from, fade_in(since, spec.rows_in_ms, now)))
@@ -515,6 +516,23 @@ pub(crate) fn panel_layer_with_owner(
                 (Vec::new(), 1.0)
             }
         };
+        let mut list_height = m.list.value(now).min(room);
+        if open {
+            let painted =
+                view::list_height(c, variant, panel.result.items.len() + rows_out.len()).min(room);
+            if let Some(fitted) = ardia_theme::fit::overhang(list_height, painted) {
+                list_height = fitted;
+                let target = m.list.target();
+                m.list = Follow::at(fitted, now);
+                m.list.go(
+                    target,
+                    spec.resize,
+                    Duration::from_millis(spec.resize.ms),
+                    now,
+                );
+            }
+        }
+        let list_moving = m.list.moving(now);
         let moving = m.presence.moving(now) || list_moving || rows_in.is_some();
         let look_list = ListLook {
             height: list_height,
@@ -614,6 +632,22 @@ mod tests {
             last = v;
         }
         assert_eq!(f.value(mid + Duration::from_millis(400)), 120.0);
+    }
+
+    #[test]
+    fn every_animated_resize_keeps_the_rows_it_drops_painted_until_the_box_closes_over_them() {
+        for variant in [
+            Variant::Floating,
+            Variant::Panel,
+            Variant::Hero,
+            Variant::Dropdown,
+        ] {
+            let spec = spec_of(variant);
+            if !spec.resize.instant() {
+                assert!(spec.rows_out_ms > 0, "{variant:?} {spec:?}");
+                assert!(spec.rows_out_ms <= spec.resize.ms, "{variant:?} {spec:?}");
+            }
+        }
     }
 
     #[test]

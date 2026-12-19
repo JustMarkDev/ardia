@@ -29,6 +29,9 @@ pub(super) fn suggestion_list(
         || list_height(c, variant, shown).min(list_room(c, variant)),
         |look| look.height,
     );
+    if super::snap(c, height) <= 0.0 {
+        return None;
+    }
     if live && (panel.scroll.bounds().size.height - px(height)).abs() > gpui::px(0.01) {
         panel.scroll.scroll_to_item(selected);
     }
@@ -45,7 +48,11 @@ pub(super) fn suggestion_list(
         .when(live, |this| this.overflow_y_scroll())
         .track_scroll(&panel.scroll)
         .px(px(if dropdown { DROPDOWN_LIST_X } else { LIST_X }))
-        .pb(px(list_below(variant)))
+        .pb(px(ardia_theme::fit::fit_inset(
+            height,
+            list_below(variant),
+            1,
+        )))
         .children(panel.result.items.iter().enumerate().map(|(index, s)| {
             let row = suggestion_row(
                 c,

@@ -99,3 +99,5 @@ no-raw-duration crates/ardia-ui/src/sidebar/group_list/motion.rs::FOLD_TIMED_FOR
 no-raw-duration crates/ardia-ui/src/sidebar/mod.rs::STALL_GAP_MS a scroll telemetry stall threshold, not motion
 no-raw-duration crates/ardia-ui/src/window/page_full_screen.rs::SLOW_PAGE_FULL_SCREEN_START a full-screen telemetry slow-start threshold, not motion
 no-raw-alpha-const crates/ardia-ui/src/content/peek_overlay.rs::LEAST_SHOWN_OPACITY the alpha below which the peek counts as hidden, a threshold rather than a wash
+padded-resizing-box crates/ardia-ui/src/content/pane_handle.rs::pane_handle the top padding places the capsule inside its strip; fitting it into the strip is #11860
+padded-resizing-box crates/ardia-ui/src/bookmarks_bar/menus.rs::render_panels the folder list is never shorter than three rows, which hold both row insets

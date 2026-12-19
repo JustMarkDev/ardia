@@ -1,0 +1,71 @@
+id: padded-resizing-box
+language: rust
+severity: error
+message: "Vertical padding on a box whose height is computed can hold it taller than that height: a list that shrinks to 0pt stays as tall as its padding."
+note: "Fit the padding into the height with ardia_theme::fit::fit_inset(height, padding, edges), or leave the box out while its height is 0."
+ignores:
+  - third_party/**
+  - crates/**/tests/**
+utils:
+  sized-by-value:
+    kind: call_expression
+    all:
+      - has:
+          field: function
+          kind: field_expression
+          has:
+            field: field
+            regex: ^(h|max_h)$
+      - has:
+          field: arguments
+          stopBy: end
+          kind: identifier
+          not:
+            regex: ^(px|rems|relative|[A-Z][A-Z0-9_]*)$
+  clipped:
+    kind: call_expression
+    has:
+      field: function
+      kind: field_expression
+      has:
+        field: field
+        regex: ^(overflow_hidden|overflow_y_scroll|overflow_y_hidden|overflow_scroll)$
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: ^(pt|pb|py)$
+    - not:
+        has:
+          field: arguments
+          stopBy: end
+          kind: identifier
+          regex: ^fit_inset$
+    - any:
+        - has:
+            field: function
+            has:
+              field: value
+              stopBy: end
+              matches: sized-by-value
+        - inside:
+            stopBy: end
+            kind: call_expression
+            matches: sized-by-value
+    - any:
+        - has:
+            field: function
+            has:
+              field: value
+              stopBy: end
+              matches: clipped
+        - inside:
+            stopBy: end
+            kind: call_expression
+            matches: clipped
+    - not:
+        matches: in-test-code

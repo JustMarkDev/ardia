@@ -483,7 +483,7 @@ impl Render for GroupPanel {
                     .debug_selector(|| "group-panel-list".into())
                     .flex_none()
                     .h(px(list))
-                    .py(px(LIST_PAD))
+                    .py(px(ardia_theme::fit::fit_inset(list, LIST_PAD, 2)))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .when(rows.is_empty(), |this| {
