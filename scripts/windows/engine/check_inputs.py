@@ -18,7 +18,8 @@ series_win.py takes them, and lists every problem with the file and line it come
   Each path is judged by engine-key.py's own plan, so the declaration is normalized and excluded as the key does it.
   A test tree engine/engine-key.test-paths names may ride along with a layer the build copies whole, as the shared
   layer's tests do: the key leaves it out, so the build may list its folders and copy its files, but read none of
-  them otherwise (engine-key.py refuses a build file that names one).
+  them otherwise (engine-key.py refuses a build file that names one). The key must not hash this check or its
+  accepted lists either: no build reads them, so accepting a list would move the key without changing the engine.
 - the engine/ardiacore-linux files //ardia/win compiles as they are (the WebUI shell) all exist and are
   accepted-linux-sources.txt, and linux-probe.gn still makes the compile probe's BUILD.gn.
 
@@ -48,6 +49,7 @@ import series_win as build
 ACCEPTED_PATCHES = os.path.join(build.HERE, 'accepted-patches.txt')
 ACCEPTED_SOURCES = os.path.join(build.HERE, 'accepted-layer-sources.txt')
 ACCEPTED_LINUX = os.path.join(build.HERE, 'accepted-linux-sources.txt')
+ACCEPTED_LISTS = (ACCEPTED_PATCHES, ACCEPTED_SOURCES, ACCEPTED_LINUX)
 CALL = re.compile(r'^AC_(?:PROFILE|ARGS|ENGINE)_CALL\((ac_\w+)', re.M)
 
 
@@ -305,6 +307,10 @@ def declared_inputs(problems):
     for script in sorted(script_inputs(key)):
         if not hashed(script):
             problems.append(f'{where}: a Windows build step runs or sources {script}, which the Windows key does not hash')
+    for check_only in sorted(filter(None, map(repo_rel, (os.path.abspath(__file__), *ACCEPTED_LISTS)))):
+        if hashed(check_only):
+            problems.append(f'{where}: the Windows key hashes {check_only}, which only this check reads, so accepting '
+                            'a list would move the key without changing the engine: exclude it')
     observed = observed_reads(problems)
     if observed is None:
         return

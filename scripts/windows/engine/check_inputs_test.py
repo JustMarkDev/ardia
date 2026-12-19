@@ -160,6 +160,28 @@ class AcceptTest(unittest.TestCase):
         self.assertIn('the Windows build reads engine/chromium/src/chrome/browser/ardia/BUILD.gn, which the Windows key does not hash',
                       result.stdout)
 
+    def test_key_inputs_that_hash_the_accepted_lists_or_this_check_are_refused(self):
+        lists = [f'scripts/windows/engine/{name}' for name in
+                 ('accepted-layer-sources.txt', 'accepted-linux-sources.txt', 'accepted-patches.txt')]
+        self.declare(lambda declared: declared.update(
+            excluded=[path for path in declared['excluded'] if path != 'scripts/windows/engine/check_inputs.py'],
+            excluded_patterns=[pattern for pattern in declared['excluded_patterns'] if 'accepted' not in pattern]))
+        result = self.accept()
+        self.assertNotEqual(result.returncode, 0)
+        for path in ['scripts/windows/engine/check_inputs.py', *lists]:
+            self.assertIn(f'the Windows key hashes {path}, which only this check reads', result.stdout)
+        self.assertIn('nothing accepted', result.stdout)
+
+    def test_the_accepted_lists_stay_out_of_the_windows_key(self):
+        paths = subprocess.run([os.path.join(self.root, 'engine', 'engine-key.sh'), '--platform', 'win', '--paths'],
+                               capture_output=True, text=True, cwd=self.root)
+        self.assertEqual(paths.returncode, 0, paths.stderr)
+        for name in ('accepted-layer-sources.txt', 'accepted-linux-sources.txt', 'accepted-patches.txt'):
+            self.assertIn(f':(exclude)scripts/windows/engine/{name}', paths.stdout.split('\n'))
+        result = self.accept()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('which only this check reads', result.stdout)
+
     def test_the_test_trees_a_layer_copy_carries_stay_out_of_the_windows_key(self):
         paths = subprocess.run([os.path.join(self.root, 'engine', 'engine-key.sh'), '--platform', 'win', '--paths'],
                                capture_output=True, text=True, cwd=self.root)

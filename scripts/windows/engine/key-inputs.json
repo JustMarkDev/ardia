@@ -56,5 +56,5 @@
     "scripts/windows/engine/check_inputs.py",
     "scripts/windows/engine/prebuilt.json"
   ],
-  "excluded_patterns": ["scripts/windows/engine/*_test.py"]
+  "excluded_patterns": ["scripts/windows/engine/*_test.py", "scripts/windows/engine/accepted-*.txt"]
 }
