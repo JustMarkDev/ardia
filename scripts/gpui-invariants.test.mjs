@@ -1051,6 +1051,47 @@ test("the gesture clock rule rejects the wall-clock wrappers it targets", () => 
   assert.doesNotMatch(production(wrapper.replace("Instant::now()", "now")), wallClock);
 });
 
+const wallInstant = String.raw`(?:std\s*::\s*time\s*::\s*)?Instant\s*::\s*now\s*\(\s*\)`;
+
+function wallClockFutures(text) {
+  const code = withoutComments(text);
+  const offenders = [];
+  for (const sum of code.matchAll(new RegExp(String.raw`${wallInstant}\s*\+`, "g"))) {
+    const line = code.slice(0, sum.index).split("\n").length;
+    const bound = /\blet\s+(\w+)\s*=\s*$/.exec(code.slice(code.lastIndexOf("\n", sum.index) + 1, sum.index));
+    if (!bound) {
+      offenders.push(line);
+      continue;
+    }
+    const name = bound[1];
+    const rest = code.slice(code.indexOf(";", sum.index) + 1).split(/\bfn\s/)[0];
+    const uses = [...rest.matchAll(new RegExp(String.raw`\b${name}\b`, "g"))].length;
+    const waits = [...rest.matchAll(new RegExp(String.raw`${wallInstant}\s*[<>]=?\s*${name}\b|\b${name}\s*[<>]=?\s*${wallInstant}`, "g"))].length;
+    if (uses !== waits) offenders.push(line);
+  }
+  return offenders;
+}
+
+test("race lab tests read the wall clock only as a wait deadline, never as a time handed to the app", () => {
+  const lab = `${app}/race_lab`;
+  const offenders = readdirSync(join(root, lab)).filter((name) => name.endsWith(".rs"))
+    .flatMap((name) => wallClockFutures(read(`${lab}/${name}`)).map((line) => `${lab}/${name}:${line}`));
+  assert.deepEqual(offenders, [], "move the app's injected clock with lab.hold_time() and HeldTime::advance instead of handing it Instant::now() + a delay, so a loaded runner cannot land work after the made-up time was taken");
+});
+
+test("the race lab wall-clock rule rejects made-up future times and allows wait deadlines", () => {
+  const faked = "fn t(lab: &Lab) {\n    let later = Instant::now() + FILE_ICON_RETRY;\n    lab.app.file_icon_drawn_by(path, 16.0, draw, later);\n}\n";
+  assert.deepEqual(wallClockFutures(faked), [2]);
+  assert.deepEqual(wallClockFutures("fn t(lab: &Lab) {\n    lab.app.ask(std::time::Instant::now() + RETRY);\n}\n"), [2]);
+  const deadline = "fn t() {\n    let deadline = std::time::Instant::now() + Duration::from_secs(5);\n    while !done() && Instant::now() < deadline {}\n    assert!(deadline > Instant::now());\n}\nfn u(later: Instant) { use_it(later); }\n";
+  assert.deepEqual(wallClockFutures(deadline), []);
+});
+
+test("the file icon cache reads time only from the app's injected clock", () => {
+  assert.doesNotMatch(production(read(`${app}/library_actions/file_icons.rs`)), wallClock,
+    "take `now` from self.clock_now() so a race lab's held clock, not when the drawing thread's post lands, decides when a failed icon is retried");
+});
+
 const ownedElementState = /(?:\.|\bWindow::)with_(?:optional_)?element_state\s*(?:::<[\s\S]*?>)?\s*\(/;
 const rustLiteral = /\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g;
 const ownedElementStateCalls = (text) => ownedElementState.test(production(text).replace(rustLiteral, (token) => token.replace(/[^\n]/g, " ")));

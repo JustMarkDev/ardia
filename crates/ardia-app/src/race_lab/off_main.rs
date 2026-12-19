@@ -465,7 +465,7 @@ mod icons {
         let path = "/off-main/report.pdf";
         let ask = |lab: &Lab| {
             lab.app
-                .file_icon_drawn_by(path, 16.0, draw_and_note_the_thread, Instant::now())
+                .file_icon_drawn_by(path, 16.0, draw_and_note_the_thread)
         };
         assert!(
             ask(&lab).is_none(),
@@ -508,10 +508,9 @@ mod icons {
     fn file_icons_draw_one_at_a_time_from_a_bounded_queue() {
         let lab = Lab::new(LabOptions::default());
         let asked = MAX_WAITING_FILE_ICONS + 24;
-        let now = Instant::now();
         assert!(
             lab.app
-                .file_icon_drawn_by("/queue/0.pdf", 16.0, draw_in_line, now)
+                .file_icon_drawn_by("/queue/0.pdf", 16.0, draw_in_line)
                 .is_none()
         );
         let started = Instant::now() + Duration::from_secs(5);
@@ -527,7 +526,7 @@ mod icons {
             let path = format!("/queue/{n}.pdf");
             assert!(
                 lab.app
-                    .file_icon_drawn_by(&path, 16.0, draw_in_line, now)
+                    .file_icon_drawn_by(&path, 16.0, draw_in_line)
                     .is_none()
             );
         }
@@ -572,42 +571,32 @@ mod icons {
     #[test]
     fn a_file_icon_that_failed_to_draw_is_tried_again_later() {
         let lab = Lab::new(LabOptions::default());
+        let time = lab.hold_time();
         let path = "/retry/a.pdf";
-        let now = Instant::now();
-        assert!(
+        let ask = |lab: &Lab| {
             lab.app
-                .file_icon_drawn_by(path, 16.0, draw_after_one_failure, now)
-                .is_none()
-        );
-        lab.settle_until("the first try fails", |lab| {
-            FAIL_TRIES.load(Ordering::Acquire) == 1 && lab.app.file_icons_waiting() == 0
+                .file_icon_drawn_by(path, 16.0, draw_after_one_failure)
+        };
+        assert!(ask(&lab).is_none());
+        lab.settle_until("the first try's failure is recorded", |lab| {
+            lab.app.file_icon_failed(path, 16.0)
         });
-        lab.settle();
-        assert!(
-            lab.app
-                .file_icon_drawn_by(path, 16.0, draw_after_one_failure, now)
-                .is_none()
-        );
-        lab.settle();
+        assert!(ask(&lab).is_none());
+        time.advance(&lab, FILE_ICON_RETRY - Duration::from_millis(1));
+        assert!(ask(&lab).is_none());
         assert_eq!(
-            FAIL_TRIES.load(Ordering::Acquire),
-            1,
-            "a failure isn't retried on every ask"
+            lab.app.file_icons_waiting(),
+            0,
+            "a failure isn't retried before its retry passes"
         );
-        let later = Instant::now() + FILE_ICON_RETRY;
-        assert!(
-            lab.app
-                .file_icon_drawn_by(path, 16.0, draw_after_one_failure, later)
-                .is_none()
-        );
+        assert_eq!(FAIL_TRIES.load(Ordering::Acquire), 1);
+        time.advance(&lab, Duration::from_millis(1));
+        assert!(ask(&lab).is_none());
         lab.settle_until("the icon is drawn on a later try", |lab| {
             lab.app.file_icon_kept(path, 16.0) == Some(true)
         });
-        assert!(
-            lab.app
-                .file_icon_drawn_by(path, 16.0, draw_after_one_failure, later)
-                .is_some()
-        );
+        assert_eq!(FAIL_TRIES.load(Ordering::Acquire), 2);
+        assert!(ask(&lab).is_some());
     }
 
     static LATE_OPEN: AtomicBool = AtomicBool::new(false);
@@ -624,14 +613,13 @@ mod icons {
     #[test]
     fn a_late_file_icon_does_not_return_after_the_cache_was_cleared() {
         let lab = Lab::new(LabOptions::default());
-        let now = Instant::now();
         let mut filled = 0;
         while filled < MAX_FILE_ICONS - 1 {
             let batch = (filled..(filled + MAX_WAITING_FILE_ICONS).min(MAX_FILE_ICONS - 1))
                 .map(|n| format!("/late/fill-{n}.pdf"))
                 .collect::<Vec<_>>();
             for path in &batch {
-                lab.app.file_icon_drawn_by(path, 16.0, draw_late, now);
+                lab.app.file_icon_drawn_by(path, 16.0, draw_late);
             }
             lab.settle_until("a batch is drawn", |lab| {
                 batch
@@ -641,12 +629,12 @@ mod icons {
             filled += batch.len();
         }
         let slow = "/late/slow.pdf";
-        lab.app.file_icon_drawn_by(slow, 16.0, draw_late, now);
+        lab.app.file_icon_drawn_by(slow, 16.0, draw_late);
         lab.settle_until("the slow icon is drawing", |_| {
             LATE_STARTED.load(Ordering::Acquire)
         });
         lab.app
-            .file_icon_drawn_by("/late/overflow.pdf", 16.0, draw_late, now);
+            .file_icon_drawn_by("/late/overflow.pdf", 16.0, draw_late);
         assert_eq!(
             lab.app.file_icon_kept(slow, 16.0),
             None,

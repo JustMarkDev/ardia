@@ -134,12 +134,7 @@ impl FileIcons {
 
 impl AppCoordinator {
     pub fn cached_file_icon(&self, path: &str, points: f32) -> Option<Arc<gpui::Image>> {
-        self.file_icon_drawn_by(
-            path,
-            points,
-            crate::native_ui::file_icon_png,
-            Instant::now(),
-        )
+        self.file_icon_drawn_by(path, points, crate::native_ui::file_icon_png)
     }
 
     pub(crate) fn file_icon_drawn_by(
@@ -147,9 +142,9 @@ impl AppCoordinator {
         path: &str,
         points: f32,
         draw: DrawFileIcon,
-        now: Instant,
     ) -> Option<Arc<gpui::Image>> {
         let key = format!("{path}@{points}");
+        let now = self.clock_now();
         let asked = {
             let mut bridge = self.bridge.lock();
             if let IconLookup::Hit(found) = bridge.file_icons.look(&key, now) {
@@ -206,11 +201,8 @@ impl AppCoordinator {
 
     fn file_icon_drawn(&self, key: String, request: u64, png: Option<Vec<u8>>) {
         let icon = png.map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
-        let shown = self
-            .bridge
-            .lock()
-            .file_icons
-            .drawn(key, request, icon, Instant::now());
+        let now = self.clock_now();
+        let shown = self.bridge.lock().file_icons.drawn(key, request, icon, now);
         if shown {
             self.signal
                 .emit(ardia_ui::host_data::HostTopics::FILE_ICONS);
@@ -234,5 +226,144 @@ impl AppCoordinator {
             FileIconEntry::Drawn(_) => Some(true),
             FileIconEntry::Waiting(_) | FileIconEntry::Failed(_) => Some(false),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn file_icon_failed(&self, path: &str, points: f32) -> bool {
+        matches!(
+            self.bridge
+                .lock()
+                .file_icons
+                .entries
+                .get(&format!("{path}@{points}")),
+            Some(FileIconEntry::Failed(_))
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::{FILE_ICON_RETRY, FileIconJob, FileIcons, IconLookup};
+
+    const KEY: &str = "/retry/a.pdf@16";
+    const DEPTH: usize = 8;
+
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Ask,
+        FailureLands,
+        HalfTheRetryPasses,
+    }
+
+    const STEPS: [Step; 3] = [Step::Ask, Step::FailureLands, Step::HalfTheRetryPasses];
+
+    fn never_drawn(_: &str, _: f64) -> Option<Vec<u8>> {
+        None
+    }
+
+    struct World {
+        icons: FileIcons,
+        now: Instant,
+        in_flight: Option<u64>,
+        failed_at: Option<Instant>,
+        draws: usize,
+    }
+
+    impl World {
+        fn started(now: Instant) -> Self {
+            let mut world = Self {
+                icons: FileIcons::default(),
+                now,
+                in_flight: None,
+                failed_at: None,
+                draws: 0,
+            };
+            assert!(world.ask(), "the first ask draws the icon");
+            world
+        }
+
+        fn ask(&mut self) -> bool {
+            if let IconLookup::Hit(found) = self.icons.look(KEY, self.now) {
+                assert!(found.is_none(), "a failing icon is never drawn");
+                return false;
+            }
+            self.icons.queue(FileIconJob {
+                key: KEY.to_owned(),
+                path: "/retry/a.pdf".to_owned(),
+                points: 16.0,
+                request: 0,
+                draw: never_drawn,
+            });
+            let job = self.icons.next().expect("the asked icon is queued");
+            let job = job.into_inner();
+            assert_eq!(job.key, KEY);
+            self.in_flight = Some(job.request);
+            self.failed_at = None;
+            self.draws += 1;
+            true
+        }
+
+        fn step(&mut self, step: Step, path: &[Step]) {
+            match step {
+                Step::Ask => {
+                    let due = self.in_flight.is_none()
+                        && self
+                            .failed_at
+                            .is_some_and(|at| self.now >= at + FILE_ICON_RETRY);
+                    assert_eq!(
+                        self.ask(),
+                        due,
+                        "an ask retries exactly when the recorded failure is a full retry old: {path:?}"
+                    );
+                }
+                Step::FailureLands => {
+                    if let Some(request) = self.in_flight.take() {
+                        let shown = self.icons.drawn(KEY.to_owned(), request, None, self.now);
+                        assert!(!shown, "a failure shows nothing");
+                        self.failed_at = Some(self.now);
+                    }
+                }
+                Step::HalfTheRetryPasses => self.now += FILE_ICON_RETRY / 2,
+            }
+        }
+    }
+
+    fn walk(path: &mut Vec<Step>, start: Instant, retried: &mut usize) {
+        let mut world = World::started(start);
+        for (at, step) in path.iter().enumerate() {
+            world.step(*step, &path[..=at]);
+        }
+        assert!(
+            world.icons.waiting.is_empty(),
+            "every ask was taken to draw"
+        );
+        if world.draws > 1 {
+            *retried += 1;
+        }
+        if path.len() == DEPTH {
+            let mut settled = world;
+            settled.step(Step::FailureLands, path);
+            settled.step(Step::HalfTheRetryPasses, path);
+            settled.step(Step::HalfTheRetryPasses, path);
+            assert!(
+                settled.ask(),
+                "a failure that lands at any point is tried again once a retry passes: {path:?}"
+            );
+            return;
+        }
+        for step in STEPS {
+            path.push(step);
+            walk(path, start, retried);
+            path.pop();
+        }
+    }
+
+    #[test]
+    fn a_failed_icon_is_retried_once_its_retry_passes_whenever_the_failure_lands() {
+        let mut retried = 0;
+        walk(&mut Vec::new(), Instant::now(), &mut retried);
+        assert!(retried > 0, "the walk reaches a retry");
     }
 }
