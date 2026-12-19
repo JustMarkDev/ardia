@@ -157,3 +157,32 @@ fn every_platform_installs_a_plugin_folder_never_the_standalone_command() {
         }
     }
 }
+
+#[test]
+fn a_pinned_windows_plugin_folder_is_offered_with_its_release_url() {
+    let mut doc: serde_json::Value = serde_json::from_str(PIN_TEXT).unwrap();
+    let cli = doc["plugins"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|plugin| plugin["name"] == "cli")
+        .unwrap();
+    let version = cli["version"].as_str().unwrap().to_owned();
+    let release = cli["release"].as_str().unwrap().to_owned();
+    for platform in ["windows-x64", "windows-arm64"] {
+        cli["artifacts"][platform] = serde_json::json!({
+            "file": format!("cli-plugin-{version}-{platform}.tar.gz"),
+            "sha256": "a".repeat(64),
+        });
+    }
+    let text = doc.to_string();
+    for platform in ["windows-x64", "windows-arm64"] {
+        let entry = parse_pin_for(&text, platform)
+            .into_iter()
+            .find(|entry| entry.name == "cli")
+            .unwrap_or_else(|| panic!("Command Line pinned for {platform} isn't offered there"));
+        let expected = format!("{release}/cli-plugin-{version}-{platform}.tar.gz");
+        assert_eq!(entry.url.as_deref(), Some(expected.as_str()));
+        assert!(entry.v3 && entry.reserved_programs.iter().any(|p| p == "ardia"));
+    }
+}

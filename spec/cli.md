@@ -8,8 +8,8 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
 ## How Ardia ships it
 
 - **The pin.** `apps/browser/official-plugins.json` names each official plugin Ardia bundles: its version, the GitHub
-  release it comes from and the SHA-256 of each artifact (`macos-arm64`, the plugin folder; `linux-x64`, the command's
-  tarball; `installer`, `install.sh`). A `null` SHA-256 means not published yet, and every release step that needs it
+  release it comes from and the SHA-256 of each artifact (`macos-arm64`, `linux-x64`, `linux-arm64`, `windows-x64` and
+  `windows-arm64`, the plugin folders; `<platform>-standalone`, the command's tarballs; `installer`, `install.sh`). A `null` SHA-256 means not published yet, and every release step that needs it
   refuses. `scripts/release/official-plugins.py pin cli <version>` writes the hashes of a published release, and
   `check` (in the tests) holds the file well formed and `apps/cli/install.sh` equal to the pinned installer. The app's
   official catalogue (`state/plugins/official.ts`) is held equal to it by a test.
@@ -25,6 +25,13 @@ is what Ardia does for it: how it ships, how it's installed, and the contract th
   with that top folder, the name the Linux engine's installer (`ac_linux_cli.cc`) expects; `scripts/linux/package.py`
   puts it in `lib/ardia/cli/` with `apps/cli/install.sh` and its digest. The smoke's `cli-install` checks that the
   installed `ardia --version` prints a version (the command's own, not the app's).
+- **Windows** installs the same way as macOS and Linux, from the `windows-x64` or `windows-arm64` plugin folder (its
+  manifest runs `bin/ardia.exe`; `fetch` refuses a Windows folder whose programs don't end in `.exe`, `.com`, `.cmd` or
+  `.bat` or aren't in the archive). The app lists Command Line on Windows only once the pin has that folder, so it
+  ships in two steps: the plugins repo's `cli-release.yml` publishes `cli-plugin-<version>-windows-{x64,arm64}.tar.gz`
+  and `ardia-cli-<version>-windows-{x64,arm64}.tar.gz` (tag `cli-v<version>`), then `official-plugins.py pin cli
+  <version>` here pins all four alongside the macOS and Linux ones. After a release pins them, every later
+  `pin cli` requires them.
 - **`apps/cli/install.sh`** is the one file of the command kept here: the engine's Linux packaging test
   (`engine/patches/build/tests/test_linux_release.py`) reads it, and moving it would change the engine key. It is a copy
   of the pinned release's `install.sh`; when the engine is next rebuilt, that test can read the fetched installer and

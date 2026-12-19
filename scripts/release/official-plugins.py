@@ -31,9 +31,19 @@ ARTIFACTS = {
     "linux-arm64-standalone": "the Linux arm64 standalone command",
     "linux-x64": "the plugin folder Ardia fetches on Install on Linux",
     "linux-x64-standalone": "the standalone command's tarball the Linux package bundles",
+    "windows-x64": "the plugin folder Ardia fetches on Install on Windows x64",
+    "windows-x64-standalone": "the Windows x64 standalone command",
+    "windows-arm64": "the plugin folder Ardia fetches on Install on Windows arm64",
+    "windows-arm64-standalone": "the Windows arm64 standalone command",
     "installer": "install.sh",
 }
-PLUGIN_FOLDERS = {"macos-arm64", "linux-x64", "linux-arm64"}
+PLUGIN_FOLDERS = {"macos-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64"}
+WINDOWS_FOLDERS = {key for key in PLUGIN_FOLDERS if key.startswith("windows-")}
+WINDOWS_RUNNABLE = (".exe", ".com", ".cmd", ".bat")
+CLI_SIBLINGS = {
+    "linux-x64": ("linux-arm64", "windows-x64", "windows-arm64"),
+    "linux-x64-standalone": ("linux-arm64-standalone", "windows-x64-standalone", "windows-arm64-standalone"),
+}
 STANDALONE = {key for key in ARTIFACTS if key.endswith("-standalone")}
 LIMIT = 512 * 1024 * 1024
 DEFAULT_PIN_JOBS = 6
@@ -53,7 +63,8 @@ one, a plugin folder that isn't <name>/ with its plugin.json, and a standalone c
   check                         the pin file is well formed, and apps/cli/install.sh is the pinned installer
   published <name> <artifact>   exits 0 when that artifact has a pinned SHA-256, 1 while it isn't published yet
   describe                      one provenance line per pinned plugin: name, version and the macOS folder's SHA-256
-  fetch <name> <artifact> <out> one pinned plugin folder, standalone command or installer, verified
+  fetch <name> <artifact> <out> one pinned plugin folder, standalone command or installer, verified (a
+                                windows-* plugin folder must name only programs Windows runs: .exe, .com, .cmd, .bat)
   fixtures <out dir>            every published macos-arm64 artifact, verified, under its own file name: the local
                                 copy the release smoke hands a hidden instance (ARDIA_INSTANCE officialPluginsFrom)
   signed-pin                    prints the pin as export-sign.sh puts it in Info.plist (ArdiaOfficialPlugins): the
@@ -66,7 +77,9 @@ one, a plugin folder that isn't <name>/ with its plugin.json, and a standalone c
   registry                      prints the program registry (reserved names, legacy installs) the pin implies, the
                                 JSON export-sign.sh puts in Info.plist as ArdiaProgramRegistry
   verify-registry <json>        checks a recorded registry against the pin
-  pin [--jobs N] [--write-installer <path>] <name> <version>  writes the SHA-256s of <version>'s artifacts into the pin file
+  pin [--jobs N] [--write-installer <path>] <name> <version>  writes the SHA-256s of <version>'s artifacts into the pin file;
+                                for cli it also pins the linux-arm64 and windows-x64/arm64 archives once a release
+                                publishes them, and requires them in every later release
   linux-cli [--cpu x64|arm64] <app version> <out> the pinned standalone ardia command, verified and renamed ardia-cli-<app version>, the
                                 name and top folder the Linux engine's installer expects (ac_linux_cli.cc)
 
@@ -321,8 +334,11 @@ def layout_problem(plugin, key, path):
         with tarfile.open(path, "r:gz") as archive:
             names = []
             manifest = None
+            files = set()
             for member in archive:
                 names.append(member.name)
+                if member.isfile():
+                    files.add(member.name)
                 if key in PLUGIN_FOLDERS and member.name == f"{top}/plugin.json" and member.isfile():
                     manifest = archive.extractfile(member).read(1 << 20)
     except (OSError, tarfile.TarError) as error:
@@ -344,6 +360,20 @@ def layout_problem(plugin, key, path):
         return f"has a {top}/plugin.json that isn't manifest 3 with an id, as the pin says"
     if declared.get("id", declared.get("name")) != plugin["name"] or declared.get("version") != plugin["version"]:
         return f"has a {top}/plugin.json that isn't {plugin['name']} {plugin['version']}"
+    if key in WINDOWS_FOLDERS:
+        return windows_program_problem(top, declared, files)
+    return None
+
+
+def windows_program_problem(top, declared, files):
+    contributes = declared.get("contributes")
+    programs = contributes.get("programs") if isinstance(contributes, dict) else None
+    for program in programs if isinstance(programs, list) else []:
+        path = program.get("path") if isinstance(program, dict) else None
+        if not isinstance(path, str) or not path.lower().endswith(WINDOWS_RUNNABLE):
+            return f"declares the program {path!r} in {top}/plugin.json, which Windows can't run: it must end in {', '.join(WINDOWS_RUNNABLE)}"
+        if f"{top}/{path}" not in files:
+            return f"declares the program {path!r} in {top}/plugin.json, and {top}/{path} isn't in it"
     return None
 
 
@@ -527,9 +557,11 @@ def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=D
     artifacts = plugin["artifacts"]
     candidates = {key: dict(artifact) for key, artifact in artifacts.items()}
     if name == "cli":
-        for key in ("linux-x64", "linux-x64-standalone"):
+        for key, siblings in CLI_SIBLINGS.items():
             if key in artifacts:
-                candidates.setdefault(key.replace("x64", "arm64"), {"file": artifacts[key]["file"].replace("linux-x64", "linux-arm64")})
+                for sibling in siblings:
+                    platform = sibling.removesuffix("-standalone")
+                    candidates.setdefault(sibling, {"file": artifacts[key]["file"].replace("linux-x64", platform)})
     pin_path = Path(path)
     installer_target = None
     if write_installer is not None:
