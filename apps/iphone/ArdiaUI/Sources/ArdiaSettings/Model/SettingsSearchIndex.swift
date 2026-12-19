@@ -34,9 +34,10 @@ public struct SettingsSearchIndex: SettingsSearching {
     for list in services.filterLists where includeCustomLists || !list.isCustom {
       nested.append(SettingsRootRow(page: .filterList(list.id), keywords: list.group, label: list.title))
     }
-    rows = SettingsRootRow.rows(offers) + nested.filter {
+    let pages = SettingsRootRow.rows(offers) + nested.filter {
       $0.page.isOffered(offers) && ($0.page != .theme || services.themes != nil)
     }
+    rows = pages + SettingsItem.allCases.filter { $0.isShown(in: services) }.map(SettingsRootRow.init)
   }
 
   public func suggestions(for query: String) -> [SettingsSearchResult] {
@@ -45,7 +46,7 @@ public struct SettingsSearchIndex: SettingsSearching {
       return [SettingsSearchResult(page: nil, title: settings, path: nil, systemImage: "gearshape.fill")]
     }
     return matches(query).prefix(2).map {
-      SettingsSearchResult(page: $0.page.routeName, title: $0.title, path: $0.path, systemImage: $0.systemImage)
+      SettingsSearchResult(page: $0.route, title: $0.title, path: $0.path, systemImage: $0.systemImage)
     }
   }
 
@@ -55,6 +56,8 @@ public struct SettingsSearchIndex: SettingsSearching {
       terms.removeFirst()
     }
     guard !terms.isEmpty else { return [] }
+    let phrase = terms.joined(separator: " ")
+    var exact: [SettingsRootRow] = []
     var titles: [SettingsRootRow] = []
     var related: [SettingsRootRow] = []
     for row in rows {
@@ -65,12 +68,14 @@ public struct SettingsSearchIndex: SettingsSearching {
         titleOnly = false
         if !row.keywords.localizedStandardContains(term) { unmatched.append(term) }
       }
-      if titleOnly {
+      if titleOnly, title.compare(phrase, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
+        exact.append(row)
+      } else if titleOnly {
         titles.append(row)
       } else if unmatched.count < terms.count && unmatched.allSatisfy({ row.path.localizedStandardContains($0) }) {
         related.append(row)
       }
     }
-    return titles + related
+    return exact + titles + related
   }
 }

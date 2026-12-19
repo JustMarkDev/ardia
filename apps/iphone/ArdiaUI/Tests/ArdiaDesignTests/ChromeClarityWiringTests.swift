@@ -9,7 +9,6 @@ nonisolated struct ChromeClarityWiringTests {
     "ArdiaDeck/Views/DeckHeaderRow.swift",
     "ArdiaStart/StartBar.swift",
     "ArdiaSearch/Stage/SearchStage.swift",
-    "ArdiaSettings/Views/SettingsRoot.swift",
     "ArdiaBrowsing/Overlays/MiniPlayer.swift",
   ]
 

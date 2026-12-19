@@ -15,8 +15,8 @@ public struct SettingsRoot: View {
 
   private var services: any SettingsServices { injected ?? demo }
 
-  private var rootPage: SettingsPage? {
-    if case .settings(let name) = route, let name { return SettingsPage(name: name) }
+  private var destination: SettingsRootRow? {
+    if case .settings(let name) = route, let name { return SettingsRootRow(route: name) }
     return nil
   }
 
@@ -32,7 +32,7 @@ public struct SettingsRoot: View {
       }
       .presentationDetents([.medium])
     default:
-      SettingsStack(services: services, page: rootPage)
+      SettingsStack(services: services, destination: destination)
         .environment(\.settingsActions, SettingsActions(services: services, model: model))
     }
   }
@@ -48,12 +48,14 @@ private struct SettingsStack: View {
   let services: any SettingsServices
   @Environment(AppModel.self) private var model
   @State private var path: [SettingsPage]
+  @State private var focus: SettingsFocus?
 
-  init(services: any SettingsServices, page: SettingsPage?) {
+  init(services: any SettingsServices, destination: SettingsRootRow?) {
     self.services = services
-    let destination = SettingsDemo.argument("ArdiaSettingsPush").flatMap(SettingsPage.init(name:)) ?? page
-    if let destination, destination.isOffered(services.offers) {
-      _path = State(initialValue: destination.parents + [destination])
+    let destination = SettingsDemo.argument("ArdiaSettingsPush").flatMap(SettingsRootRow.init(route:)) ?? destination
+    if let destination, destination.page.isOffered(services.offers) {
+      _path = State(initialValue: destination.page.parents + [destination.page])
+      _focus = State(initialValue: destination.item.flatMap { $0.isShown(in: services) ? SettingsFocus(item: $0) : nil })
     } else {
       _path = State(initialValue: [])
     }
@@ -61,11 +63,14 @@ private struct SettingsStack: View {
 
   var body: some View {
     NavigationStack(path: $path) {
-      SettingsHome(services: services)
-        .toolbar { doneButton }
-        .navigationDestination(for: SettingsPage.self) { destination in
-          SettingsPageView(page: destination, services: services, path: $path)
-        }
+      SettingsHome(services: services) { row in
+        focus = row.item.map { SettingsFocus(item: $0) }
+        path.append(row.page)
+      }
+      .toolbar { doneButton }
+      .navigationDestination(for: SettingsPage.self) { destination in
+        SettingsPageView(page: destination, services: services, path: $path, focus: $focus)
+      }
     }
   }
 
@@ -111,8 +116,33 @@ struct SettingsPageView: View {
   let page: SettingsPage
   let services: any SettingsServices
   @Binding var path: [SettingsPage]
+  @Binding var focus: SettingsFocus?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
+    ScrollViewReader { proxy in
+      content
+        .environment(\.settingsFocus, focus?.item.page == page ? focus : nil)
+        .task(id: focus?.item) {
+          guard let item = focus?.item, item.page == page else { return }
+          do {
+            try await Task.sleep(for: SettingsFocus.settle)
+            if reduceMotion {
+              proxy.scrollTo(item, anchor: .center)
+            } else {
+              withAnimation(Motion.layout.animation) { proxy.scrollTo(item, anchor: .center) }
+            }
+            focus?.isLit = true
+            try await Task.sleep(for: SettingsFocus.hold)
+            focus?.isLit = false
+            try await Task.sleep(for: SettingsFocus.settle)
+          } catch {}
+          focus = nil
+        }
+    }
+  }
+
+  @ViewBuilder private var content: some View {
     switch page {
     case .general: GeneralPage(services: services)
     case .privacy: PrivacyPage(services: services)
@@ -147,10 +177,9 @@ struct SettingsPageView: View {
 
 struct SettingsHome: View {
   let services: any SettingsServices
-  @Environment(\.glassClarity) private var clarity
+  let open: (SettingsRootRow) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var query = ""
-  @FocusState private var searchFocused: Bool
   var metrics = SettingsTileMetrics()
 
   var body: some View {
@@ -159,7 +188,9 @@ struct SettingsHome: View {
     ScrollView {
       LazyVStack(spacing: 0) {
         ForEach(rows) { row in
-          NavigationLink(value: row.page) {
+          Button {
+            open(row)
+          } label: {
             HStack(spacing: Spacing.tight) {
               rowLabel(row, searching: searching)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,17 +235,15 @@ struct SettingsHome: View {
       }
       .sharedBackgroundVisibility(.hidden)
     }
-    .safeAreaInset(edge: .bottom, spacing: 0) {
-      searchField
-        .padding(.horizontal, Spacing.page)
-        .padding(.vertical, Spacing.hairline)
-    }
+    .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search Settings"))
+    .textInputAutocapitalization(.never)
+    .autocorrectionDisabled()
   }
 
   @ViewBuilder private func rowLabel(_ row: SettingsRootRow, searching: Bool) -> some View {
     let label = TileLabel(
       title: row.title, systemImage: row.systemImage, tint: SettingsTiles.color(row.tint),
-      detail: searching && !row.page.parents.isEmpty ? row.path : nil,
+      detail: searching && (row.item != nil || !row.page.parents.isEmpty) ? row.path : nil,
       appIcon: row.page == .appIcon ? services.appIcon : nil
     )
     .foregroundStyle(SemanticColor.text.scheme.style)
@@ -229,39 +258,6 @@ struct SettingsHome: View {
     } else {
       label
     }
-  }
-
-  private var searchField: some View {
-    HStack(spacing: Spacing.tight) {
-      Image(systemName: "magnifyingglass")
-        .accessibilityHidden(true)
-      TextField("Search Settings", text: $query)
-        .foregroundStyle(SemanticColor.text.scheme.style)
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-        .submitLabel(.search)
-        .focused($searchFocused)
-        .onSubmit { searchFocused = false }
-        .frame(minHeight: HitTarget.minimum)
-      if !query.isEmpty {
-        Button {
-          query = ""
-        } label: {
-          Image(systemName: "xmark.circle.fill")
-            .frame(width: HitTarget.minimum, height: HitTarget.minimum)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.ardiaGlyphOnGlass)
-        .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
-        .accessibilityLabel("Clear Search")
-      }
-    }
-    .textRole(.body)
-    .foregroundStyle(SemanticColor.supporting.scheme.style)
-    .padding(.leading, Spacing.page)
-    .padding(.trailing, query.isEmpty ? Spacing.page : Spacing.hairline)
-    .animation(reduceMotion ? Motion.fade : Motion.snap.animation, value: query.isEmpty)
-    .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
   }
 
   @ViewBuilder private var syncStatus: some View {

@@ -166,28 +166,54 @@ nonisolated public enum SettingsPage: Hashable, Sendable {
 
 nonisolated public struct SettingsRootRow: Hashable, Sendable, Identifiable {
   public var page: SettingsPage
-  public var systemImage: String { page.tile.systemImage }
-  public var tint: String { page.tile.tint }
+  var item: SettingsItem?
+  public var systemImage: String { item?.tile.systemImage ?? page.tile.systemImage }
+  public var tint: String { item?.tile.tint ?? page.tile.tint }
   var keywords = ""
   var label: String?
   var path: String {
-    ([String(localized: "Settings")] + page.parents.map(\.title)).joined(separator: " › ")
+    let pages = page.parents + (item == nil ? [] : [page])
+    return ([String(localized: "Settings")] + pages.map(\.title)).joined(separator: " › ")
   }
 
-  public var id: SettingsPage { page }
-  var title: String { label ?? (page == .sync ? String(localized: "Sync With Mac") : page.title) }
+  public var id: String { route }
+  var route: String { item.map { SettingsItem.routePrefix + $0.rawValue } ?? page.routeName ?? "" }
+  var title: String { label ?? item?.title ?? (page == .sync ? String(localized: "Sync With Mac") : page.title) }
+
+  init(page: SettingsPage, keywords: String = "", label: String? = nil) {
+    self.page = page
+    self.keywords = keywords
+    self.label = label
+  }
+
+  init(_ item: SettingsItem) {
+    page = item.page
+    self.item = item
+    keywords = item.keywords
+  }
+
+  init?(route: String) {
+    if route.hasPrefix(SettingsItem.routePrefix) {
+      guard let item = SettingsItem(rawValue: String(route.dropFirst(SettingsItem.routePrefix.count))) else { return nil }
+      self.init(item)
+    } else if let page = SettingsPage(name: route) {
+      self.init(page: page)
+    } else {
+      return nil
+    }
+  }
 
   public static func rows(_ offers: SettingsOffers) -> [SettingsRootRow] {
     [
       SettingsRootRow(page: .sync, keywords: "devices folder name iCloud Drive stop syncing"),
-      SettingsRootRow(page: .general, keywords: "open app links in browsing night shade swipe to navigate collapse bottom bar set up Ardia again" + (offers.pinchToSummarize ? " pinch to summarize summary" : "")),
-      SettingsRootRow(page: .appearance, keywords: "color light dark mode interface style glass clarity classic match bar to page tint new tab menu start page"),
-      SettingsRootRow(page: .tabs, keywords: "tab view grid stack archive inactive archived export open"),
-      SettingsRootRow(page: .search, keywords: "engine suggestions"),
-      SettingsRootRow(page: .privacy, keywords: "content blocking blockers adblock ads trackers cookie banners clear data on exit share anonymous usage stats"),
-      SettingsRootRow(page: .passwords, keywords: "autofill fill save logins face ID passcode never saved sites"),
-      SettingsRootRow(page: .siteSettings, keywords: "websites domains per site permissions camera microphone location zoom desktop mode"),
-      SettingsRootRow(page: .pictureInPicture, keywords: "PiP automatic pop out popout video when switching tabs keep playing in the background mini player skip length"),
+      SettingsRootRow(page: .general, keywords: "links browsing"),
+      SettingsRootRow(page: .appearance, keywords: "color interface style glass classic"),
+      SettingsRootRow(page: .tabs),
+      SettingsRootRow(page: .search, keywords: "engine"),
+      SettingsRootRow(page: .privacy, keywords: "content blocking blockers"),
+      SettingsRootRow(page: .passwords, keywords: "logins"),
+      SettingsRootRow(page: .siteSettings, keywords: "websites domains per site permissions camera microphone location zoom desktop mode night shade"),
+      SettingsRootRow(page: .pictureInPicture, keywords: "PiP video"),
     ].filter { $0.page.isOffered(offers) }
   }
 

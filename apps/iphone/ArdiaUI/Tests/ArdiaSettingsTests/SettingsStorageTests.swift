@@ -67,10 +67,10 @@ import Testing
       SettingsRootRow.rows(matching: query, in: services).map(\.page)
     }
     #expect(results("  ") == SettingsRootRow.rows(services.offers).map(\.page))
-    #expect(results("  ENGINE  search ") == [.searchEngine, .search])
+    #expect(results("  ENGINE  search ") == [.searchEngine, .search, .search])
     #expect(results("google") == [.searchEngine])
     #expect(results("site searches") == [.siteSearches])
-    #expect(results("clear history") == [.clearData])
+    #expect(results("clear history") == [.clearData, .privacy])
     #expect(results("glass clarity") == [.appearance])
     #expect(results("recovery phrase") == [.syncWords])
     #expect(results("sync QR code") == [.syncConnect])

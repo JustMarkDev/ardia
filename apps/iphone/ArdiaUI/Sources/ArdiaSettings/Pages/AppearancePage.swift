@@ -30,7 +30,7 @@ struct AppearancePage: View {
             services.set(.color, to: .text(choice))
           }
         }
-        Picker(selection: Binding(
+        SettingPicker(.lightOrDark, selection: Binding(
           get: { SchemeChoice.shown(services.choice(.schemeChoice, as: SchemeChoice.self), syncs: services.offers.sync) },
           set: { choice in
             var transaction = Transaction()
@@ -49,42 +49,29 @@ struct AppearancePage: View {
           ForEach(SchemeChoice.offered(syncs: services.offers.sync)) { choice in
             Text(choice.title).tag(choice)
           }
-        } label: {
-          TileLabel(title: String(localized: "Light or Dark"), systemImage: "circle.lefthalf.filled", tint: SettingsTint.indigo)
         }
-        .pickerStyle(.menu)
-        .tint(SemanticColor.supporting.color)
         if services.themes != nil {
           SettingsPageLink(page: .theme, title: String(localized: "Edit Theme"))
           if let editedPreset {
             SettingsActionRow(title: String(localized: "Reset to \(editedPreset.name)"), systemImage: "arrow.counterclockwise") { services.resetPresetTheme(editedPreset) }
           }
         }
-        if services.sync.isEnabled {
-          Toggle(isOn: Binding(get: { services.value(.color) == .unset }, set: { services.matchMyMac($0, shown: look) })) {
-            TileLabel(title: String(localized: "Match My Mac"), systemImage: "macbook", tint: SettingsTint.blue)
-          }
+        if SettingsItem.matchMyMac.isShown(in: services) {
+          SettingToggle(.matchMyMac, isOn: Binding(get: { services.value(.color) == .unset }, set: { services.matchMyMac($0, shown: look) }))
         }
       }
       Section {
         StylePictures(selected: style, look: look) { services.setChoice(.interfaceStyle, $0) }
-        if style == .glass {
+        if SettingsItem.glassClarity.isShown(in: services) {
           ClaritySlider(stored: storedClarity, draft: $clarityDraft) { services.set(.glassClarity, to: .number($0.value)) }
             .disabled(reduceTransparency)
+            .setting(.glassClarity)
         }
-        Toggle(isOn: services.binding(.barMatchesPage)) {
-          TileLabel(title: String(localized: "Match Bar to Page"), systemImage: "paintbrush.fill", tint: SettingsTint.indigo)
-        }
-        Picker(selection: services.choiceBinding(.barTint, as: BarTint.self)) {
+        SettingToggle(.matchBarToPage, isOn: services.binding(.barMatchesPage))
+        SettingPicker(.barTint, selection: services.choiceBinding(.barTint, as: BarTint.self)) {
           ForEach(BarTint.allCases) { Text($0.title).tag($0) }
-        } label: {
-          TileLabel(title: String(localized: "Bar Tint"), systemImage: "drop.fill", tint: SettingsTint.teal)
         }
-        .pickerStyle(.menu)
-        .tint(SemanticColor.supporting.color)
-        Toggle(isOn: services.binding(.tintNewTabMenu)) {
-          TileLabel(title: String(localized: "Tint New Tab Menu"), systemImage: "plus.circle.fill", tint: SettingsTint.purple)
-        }
+        SettingToggle(.tintNewTabMenu, isOn: services.binding(.tintNewTabMenu))
       } header: {
         Text("Bar")
       } footer: {
@@ -118,7 +105,7 @@ struct ClaritySlider: View {
       }
       .accessibilityHidden(true)
       Slider(value: Binding(get: { shown.value }, set: { draft = GlassClarity($0) })) {
-        Text("Glass Clarity")
+        Text(SettingsItem.glassClarity.title)
       } onEditingChanged: { editing in
         if !editing { settle() }
       }

@@ -182,6 +182,12 @@ UI
   `Glass.clear` gets a veil that thins to nothing at Clear. Use `clarityGlass` or `materializedGlass` in
   `ArdiaDesign` for app glass. Reduce Transparency disables the slider and drops both shade and veil.
 - The paste row detects clipboard patterns without reading them and reads only on tap, so no paste banner appears.
+- Settings search finds single settings as well as pages. `SettingsItem` (`ArdiaSettings/Model`) declares each one
+  once: its page, title, tile, search keywords and when it is shown. Pages draw them with `SettingToggle`,
+  `SettingPicker`, `SettingsActionRow(_:)` or `.setting(_:)`, and `SettingsSearchIndex` reads the same list, so the
+  Settings search field and the main search bar agree. A result's route is `setting:<name>`; opening it pushes the
+  item's page, scrolls to the row and flashes it once. `SettingsItemTests` fails when a page gains a raw `Toggle` or
+  `Picker`; rows that are not app settings (per-site, rule editors, lists) stay in its `unindexedControls` baseline.
 - Archive Inactive Tabs defaults to Never.
 - Keep Playing in the Background defaults on. WebKit owns audio playback under the app's `audio` background mode.
   Leave the native audio session to voice search and Talk to Me. Setting its category to playback did not prevent

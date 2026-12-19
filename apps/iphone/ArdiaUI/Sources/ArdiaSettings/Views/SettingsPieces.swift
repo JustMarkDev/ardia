@@ -67,6 +67,99 @@ struct TileLabel: View {
   }
 }
 
+extension TileLabel {
+  init(_ item: SettingsItem, systemImage: String? = nil, detail: String? = nil) {
+    self.init(title: item.title, systemImage: systemImage ?? item.tile.systemImage, tint: SettingsTiles.color(item.tile.tint), detail: detail)
+  }
+}
+
+struct SettingsFocus: Equatable {
+  static let settle: Duration = .milliseconds(500)
+  static let hold: Duration = .milliseconds(900)
+
+  var item: SettingsItem
+  var isLit = false
+}
+
+extension EnvironmentValues {
+  @Entry var settingsFocus: SettingsFocus?
+}
+
+private struct SettingFlash: View {
+  let isLit: Bool
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    ZStack {
+      Color(.secondarySystemGroupedBackground)
+      SemanticColor.pressed.color
+        .opacity(isLit ? 1 : 0)
+        .animation((isLit ? Motion.snap : Motion.stage).animation(reduceMotion: reduceMotion), value: isLit)
+    }
+  }
+}
+
+private struct SettingAnchor: ViewModifier {
+  let item: SettingsItem
+  @Environment(\.settingsFocus) private var focus
+
+  func body(content: Content) -> some View {
+    content
+      .id(item)
+      .listRowBackground(focus?.item == item ? SettingFlash(isLit: focus?.isLit == true) : nil)
+  }
+}
+
+extension View {
+  func setting(_ item: SettingsItem) -> some View {
+    modifier(SettingAnchor(item: item))
+  }
+}
+
+struct SettingToggle: View {
+  let item: SettingsItem
+  var detail: String?
+  @Binding var isOn: Bool
+
+  init(_ item: SettingsItem, detail: String? = nil, isOn: Binding<Bool>) {
+    self.item = item
+    self.detail = detail
+    _isOn = isOn
+  }
+
+  var body: some View {
+    Toggle(isOn: $isOn) {
+      TileLabel(item, detail: detail)
+    }
+    .setting(item)
+  }
+}
+
+struct SettingPicker<Choice: Hashable, Options: View>: View {
+  let item: SettingsItem
+  var systemImage: String?
+  @Binding var selection: Choice
+  @ViewBuilder var options: Options
+
+  init(_ item: SettingsItem, systemImage: String? = nil, selection: Binding<Choice>, @ViewBuilder options: () -> Options) {
+    self.item = item
+    self.systemImage = systemImage
+    _selection = selection
+    self.options = options()
+  }
+
+  var body: some View {
+    Picker(selection: $selection) {
+      options
+    } label: {
+      TileLabel(item, systemImage: systemImage)
+    }
+    .pickerStyle(.menu)
+    .tint(SemanticColor.supporting.color)
+    .setting(item)
+  }
+}
+
 struct SettingsPageLink: View {
   let page: SettingsPage
   var title: String?
@@ -189,12 +282,21 @@ struct SettingsActionRow: View {
   var isBusy = false
   var role: ButtonRole?
   let action: () -> Void
+  var item: SettingsItem?
   @Environment(\.isEnabled) private var isEnabled
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
+    if let item {
+      row.setting(item)
+    } else {
+      row
+    }
+  }
+
+  private var row: some View {
     let loading = LoadingPresentation(isLoading: isBusy, reduceMotion: reduceMotion)
-    Button(role: role, action: action) {
+    return Button(role: role, action: action) {
       HStack(spacing: Spacing.tight) {
         let shownTitle = isBusy ? (busyTitle ?? title) : title
         if let systemImage {
@@ -214,6 +316,12 @@ struct SettingsActionRow: View {
     .buttonStyle(.ardiaRow)
     .opacity(loading.chromeOpacity(isEnabled: isEnabled))
     .disabled(loading.blocksActivation)
+  }
+}
+
+extension SettingsActionRow {
+  init(_ item: SettingsItem, action: @escaping () -> Void) {
+    self.init(title: item.title, systemImage: item.tile.systemImage, action: action, item: item)
   }
 }
 

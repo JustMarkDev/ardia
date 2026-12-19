@@ -23,13 +23,9 @@ struct GeneralPage: View {
         if SettingsPage.defaultBrowser.isOffered(services.offers) {
           SettingsPageLink(page: .defaultBrowser)
         }
-        Picker(selection: services.choiceBinding(.appLinks, as: AppLinks.self)) {
+        SettingPicker(.appLinks, selection: services.choiceBinding(.appLinks, as: AppLinks.self)) {
           ForEach(AppLinks.allCases) { Text($0.title).tag($0) }
-        } label: {
-          TileLabel(title: String(localized: "Open App Links In"), systemImage: "link", tint: SettingsTint.blue)
         }
-        .pickerStyle(.menu)
-        .tint(SemanticColor.supporting.color)
         SettingsPageLink(page: .airTraffic)
       } header: {
         Text("Links")
@@ -38,32 +34,20 @@ struct GeneralPage: View {
           .textRole(.tiny)
       }
       Section(String(localized: "Browsing")) {
-        Picker(selection: services.choiceBinding(.swipeNavigation, as: SwipeNavigation.self)) {
+        SettingPicker(.swipeNavigation, selection: services.choiceBinding(.swipeNavigation, as: SwipeNavigation.self)) {
           ForEach(SwipeNavigation.allCases) { Text($0.title).tag($0) }
-        } label: {
-          TileLabel(title: String(localized: "Swipe to Navigate"), systemImage: "hand.draw.fill", tint: SettingsTint.blue)
         }
-        .pickerStyle(.menu)
-        .tint(SemanticColor.supporting.color)
-        Toggle(isOn: services.binding(.collapseBottomBar)) {
-          TileLabel(title: String(localized: "Collapse Bottom Bar"), systemImage: "chevron.down.square.fill", tint: SettingsTint.blue)
-        }
-        Picker(selection: services.choiceBinding(.nightShade, as: NightShadeMode.self)) {
+        SettingToggle(.collapseBottomBar, isOn: services.binding(.collapseBottomBar))
+        SettingPicker(.nightShade, selection: services.choiceBinding(.nightShade, as: NightShadeMode.self)) {
           ForEach(NightShadeMode.allCases) { Text($0.title).tag($0) }
-        } label: {
-          TileLabel(title: String(localized: "Night Shade"), systemImage: "moon.fill", tint: SettingsTint.indigo)
         }
-        .pickerStyle(.menu)
-        .tint(SemanticColor.supporting.color)
         SettingsPageLink(page: .notifications)
-        if services.offers.pinchToSummarize {
-          Toggle(isOn: services.binding(.pageSummaries)) {
-            TileLabel(title: String(localized: "Pinch to Summarize"), systemImage: "sparkles", tint: SettingsTint.purple)
-          }
+        if SettingsItem.pinchToSummarize.isShown(in: services) {
+          SettingToggle(.pinchToSummarize, isOn: services.binding(.pageSummaries))
         }
       }
       Section(String(localized: "About")) {
-        SettingsActionRow(title: String(localized: "Set Up Ardia Again"), systemImage: "arrow.counterclockwise") { actions.run(.setUpAgain) }
+        SettingsActionRow(.setUpAgain) { actions.run(.setUpAgain) }
         SettingsPageLink(page: .about)
       }
     }
@@ -77,23 +61,15 @@ struct PrivacyPage: View {
   var body: some View {
     Form {
       Section(String(localized: "Content Blocking")) {
-        Toggle(isOn: services.binding(.blockingAds)) {
-          TileLabel(title: String(localized: "Block Ads"), systemImage: "hand.raised.fill", tint: SettingsTint.red)
-        }
-        Toggle(isOn: services.binding(.blockingTrackers)) {
-          TileLabel(title: String(localized: "Block Trackers"), systemImage: "eye.slash.fill", tint: SettingsTint.purple)
-        }
-        Toggle(isOn: services.binding(.blockingCookieBanners)) {
-          TileLabel(title: String(localized: "Block Cookie Banners"), systemImage: "rectangle.slash.fill", tint: SettingsTint.orange)
-        }
+        SettingToggle(.blockAds, isOn: services.binding(.blockingAds))
+        SettingToggle(.blockTrackers, isOn: services.binding(.blockingTrackers))
+        SettingToggle(.blockCookieBanners, isOn: services.binding(.blockingCookieBanners))
         SettingsPageLink(page: .filterLists, value: services.filterLists.filter(\.isOn).count.formatted())
         SettingsPageLink(page: .trustedSites, value: SettingsCopy.trustedValue(services.trustedHosts))
       }
       Section {
         SettingsPageLink(page: .clearData)
-        Toggle(isOn: services.binding(.clearDataOnExit)) {
-          TileLabel(title: String(localized: "Clear Data on Exit"), systemImage: "rectangle.portrait.and.arrow.right", tint: SettingsTint.red)
-        }
+        SettingToggle(.clearDataOnExit, isOn: services.binding(.clearDataOnExit))
       } header: {
         Text("Browsing Data")
       } footer: {
@@ -101,9 +77,7 @@ struct PrivacyPage: View {
           .textRole(.tiny)
       }
       Section(String(localized: "Usage Stats")) {
-        Toggle(isOn: services.binding(.telemetrySharing)) {
-          TileLabel(title: String(localized: "Anonymous Stats"), systemImage: "chart.bar.fill", tint: SettingsTint.blue)
-        }
+        SettingToggle(.anonymousStats, isOn: services.binding(.telemetrySharing))
         SettingsPageLink(page: .whatsSent)
       }
     }
@@ -118,28 +92,20 @@ struct TabsPage: View {
   var body: some View {
     Form {
       Section {
-        Picker(selection: Binding(
+        SettingPicker(.tabView, systemImage: services.bool(.deckGrid) ? "square.grid.2x2.fill" : nil, selection: Binding(
           get: { services.bool(.deckGrid) ? TabViewStyle.grid : .stack },
           set: { services.setBool(.deckGrid, $0 == .grid) }
         )) {
           ForEach(TabViewStyle.allCases) { Text($0.title).tag($0) }
-        } label: {
-          TileLabel(title: String(localized: "Tab View"), systemImage: services.bool(.deckGrid) ? "square.grid.2x2.fill" : "square.stack.fill", tint: SettingsTint.orange)
         }
-        .pickerStyle(.menu)
-        .tint(SemanticColor.supporting.color)
-        Picker(selection: services.choiceBinding(.autoArchiveInterval, as: TabArchiveInterval.self)) {
+        SettingPicker(.archiveInactiveTabs, selection: services.choiceBinding(.autoArchiveInterval, as: TabArchiveInterval.self)) {
           ForEach(TabArchiveInterval.allCases) { Text($0.title).tag($0) }
-        } label: {
-          TileLabel(title: String(localized: "Archive Inactive Tabs"), systemImage: "clock.arrow.circlepath", tint: SettingsTint.orange)
         }
-        .pickerStyle(.menu)
-        .tint(SemanticColor.supporting.color)
         Button {
           actions.open(.archive)
         } label: {
           HStack {
-            TileLabel(title: String(localized: "Archived Tabs"), systemImage: "archivebox.fill", tint: SettingsTint.orange)
+            TileLabel(.archivedTabs)
               .foregroundStyle(SemanticColor.text.scheme.style)
             Spacer()
             Image(systemName: "chevron.forward")
@@ -152,9 +118,10 @@ struct TabsPage: View {
         }
         .buttonStyle(.ardiaRow)
         .accessibilityHint(Text("Opens your archived tabs"))
+        .setting(.archivedTabs)
       }
       Section {
-        SettingsActionRow(title: String(localized: "Export Open Tabs"), systemImage: "square.and.arrow.up") { actions.run(.exportTabs) }
+        SettingsActionRow(.exportTabs) { actions.run(.exportTabs) }
       }
     }
     .settingsChrome(SettingsPage.tabs.title)
@@ -168,32 +135,20 @@ struct PictureInPicturePage: View {
   var body: some View {
     Form {
       Section {
-        Toggle(isOn: services.binding(.keepsPlaying)) {
-          TileLabel(title: String(localized: "Keep Playing in the Background"), systemImage: "play.fill", tint: SettingsTint.green)
+        SettingToggle(.keepPlaying, isOn: services.binding(.keepsPlaying))
+        SettingToggle(.miniPlayer, isOn: services.binding(.miniPlayer))
+        if SettingsItem.popOutVideo.isShown(in: services) {
+          SettingToggle(.popOutVideo, isOn: services.binding(.autoPictureInPicture))
         }
-        Toggle(isOn: services.binding(.miniPlayer)) {
-          TileLabel(title: String(localized: "Mini Player"), systemImage: "pip.fill", tint: SettingsTint.green)
+        if SettingsItem.miniPlayerEverySpace.isShown(in: services) {
+          SettingToggle(.miniPlayerEverySpace, isOn: services.binding(.miniPlayerEverySpace))
         }
-        if services.bool(.miniPlayer) {
-          Toggle(isOn: services.binding(.autoPictureInPicture)) {
-            TileLabel(title: String(localized: "Pop Out Video When Switching Tabs"), systemImage: "pip.enter", tint: SettingsTint.green)
-          }
-        }
-        if services.offers.spacesSplit, services.bool(.miniPlayer) {
-          Toggle(isOn: services.binding(.miniPlayerEverySpace)) {
-            TileLabel(title: String(localized: "Show in Every Space"), systemImage: "square.stack.3d.up.fill", tint: SettingsTint.purple)
-          }
-        }
-        Picker(selection: Binding(
+        SettingPicker(.skipLength, selection: Binding(
           get: { SkipLength(rawValue: Int(services.number(.mediaSkipSeconds))) ?? .fifteen },
           set: { services.set(.mediaSkipSeconds, to: .number(Double($0.rawValue))) }
         )) {
           ForEach(SkipLength.allCases) { Text($0.title).tag($0) }
-        } label: {
-          TileLabel(title: String(localized: "Skip Length"), systemImage: "forward.fill", tint: SettingsTint.blue)
         }
-        .pickerStyle(.menu)
-        .tint(SemanticColor.supporting.color)
       }
     }
     .animation(reduceMotion ? nil : Motion.layout.animation, value: services.bool(.miniPlayer))
@@ -210,9 +165,7 @@ struct SearchPage: View {
     Form {
       Section {
         SettingsPageLink(page: .searchEngine, value: services.syncedEngine ?? SettingsCopy.searchEngineName(services.text(.searchEngine) ?? "google", engines: services.engines))
-        Toggle(isOn: services.binding(.searchSuggestions)) {
-          TileLabel(title: String(localized: "Search Engine Suggestions"), systemImage: "text.magnifyingglass", tint: SettingsTint.blue)
-        }
+        SettingToggle(.searchSuggestions, isOn: services.binding(.searchSuggestions))
         SettingsPageLink(page: .siteSearches, value: SiteSearchCopy.summary(siteSearchCount))
       } footer: {
         Text(SiteSearchCopy.footer)
@@ -270,9 +223,7 @@ struct ExperimentalPage: View {
     Form {
       if services.offers.pinchToSummarize {
         Section {
-          Toggle(isOn: services.binding(.pageSummaries)) {
-            TileLabel(title: String(localized: "Pinch to Summarize"), systemImage: "sparkles", tint: SettingsTint.purple)
-          }
+          SettingToggle(.pinchToSummarize, isOn: services.binding(.pageSummaries))
         } footer: {
           Text("Pinch in to summarize a page on this iPhone.")
             .textRole(.tiny)

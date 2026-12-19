@@ -59,20 +59,16 @@ struct PasswordsPage: View {
   var body: some View {
     let state = services.passwords
     Form {
-      if state.supported {
+      if SettingsItem.fillPasswords.isShown(in: services) {
         Section {
-          Toggle(isOn: Binding(get: { state.enabled }, set: { actions.run(.setPasswordsEnabled($0)) })) {
-            TileLabel(title: String(localized: "Fill Passwords"), systemImage: SettingsPage.passwords.tile.systemImage, tint: SettingsTint.blue, detail: SettingsCopy.passwordsReady(state))
-          }
+          SettingToggle(.fillPasswords, detail: SettingsCopy.passwordsReady(state), isOn: Binding(get: { state.enabled }, set: { actions.run(.setPasswordsEnabled($0)) }))
         } footer: {
           Text(SettingsCopy.passwordsFillFooter)
             .textRole(.tiny)
         }
-        if state.enabled {
+        if SettingsItem.offerToSavePasswords.isShown(in: services) {
           Section {
-            Toggle(isOn: Binding(get: { state.offerToSave }, set: { actions.run(.setOfferToSave($0)) })) {
-              TileLabel(title: String(localized: "Offer to Save Passwords"), systemImage: "square.and.arrow.down.fill", tint: SettingsTint.green)
-            }
+            SettingToggle(.offerToSavePasswords, isOn: Binding(get: { state.offerToSave }, set: { actions.run(.setOfferToSave($0)) }))
             if state.neverSaved > 0 {
               SettingsActionRow(title: String(localized: "Clear Never-Saved Sites"), systemImage: "trash.fill") { actions.run(.clearNeverSaved) }
             }
