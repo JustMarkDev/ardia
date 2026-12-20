@@ -404,7 +404,7 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
       constant: trailing.isEmpty ? 0 : -style.tileGap)
     reach.priority = .defaultHigh
     reach.isActive = true
-    let rowHeight = max(style.downloadHeight, ceil(text.fittingSize.height) + style.tileGap)
+    let rowHeight = max(style.downloadHeight, 2 * ceil((ceil(text.fittingSize.height) + style.tileGap) / 2))
     let row = DownloadRow(
       content: content, status: status, bar: bar, icon: icon, item: item,
       style: style, rowHeight: rowHeight, verify: verify)
