@@ -1,5 +1,7 @@
 {
-  "date": "2026-11-13",
+  "valid": true,
+  "failures": [],
+  "date": "2026-12-20",
   "machine": {
     "model": "Mac mini (Mac16,10)",
     "chip": "Apple M4",
@@ -8,12 +10,31 @@
     "macOS": "27.2.1 (26B131)"
   },
   "harness": 1,
+  "profile": "full",
+  "warnings": [
+    "dia strip state unknown",
+    "helium strip state unknown",
+    "chrome strip state unknown"
+  ],
   "browsers": {
     "ardia": {
+      "version": "0.2.52",
+      "build": "166",
+      "cdhash": "e2d0d78e1e9f7309cca4f6dc203fa1752acb1ace",
+      "ubo": "1.77.4.45",
+      "displayHz": 60,
+      "chromiumVersion": "159.0.8154.112",
+      "bundleBytes": {
+        "MacOS": 76550144,
+        "Frameworks": 338456576,
+        "Resources": 43319296
+      },
+      "signing": "ad hoc",
+      "stripState": "stripped",
+      "engineMatch": "local",
       "name": "Ardia",
-      "version": "main (6bd2319)",
-      "chromium": "157.0.8103.50",
-      "measured": "2026-11-13"
+      "chromium": "159.0.8154.112",
+      "measured": "2026-12-20"
     },
     "dia": {
       "name": "Dia",
@@ -44,13 +65,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 515,
-          "min": 483,
-          "max": 578,
-          "n": 10,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 785,
+          "min": 724,
+          "max": 819,
+          "n": 6,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -84,7 +105,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "ardia"
+      "best": "helium",
+      "kind": "link",
+      "comparisons": {}
     },
     {
       "id": "launch-window",
@@ -94,13 +117,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 278,
-          "min": 258,
-          "max": 301,
-          "n": 10,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 313,
+          "min": 305,
+          "max": 336,
+          "n": 6,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -134,7 +157,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "ardia"
+      "best": "ardia",
+      "kind": "restore",
+      "comparisons": {}
     },
     {
       "id": "launch-restore",
@@ -144,13 +169,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 351,
-          "min": 331,
-          "max": 385,
-          "n": 10,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 702,
+          "min": 676,
+          "max": 707,
+          "n": 6,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -185,7 +210,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "ardia"
+      "best": "chrome",
+      "kind": "restore",
+      "comparisons": {}
     },
     {
       "id": "newtab",
@@ -195,13 +222,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 63,
-          "min": 62.7,
-          "max": 63.6,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 47.9,
+          "min": 47.3,
+          "max": 54.3,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -235,7 +262,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "ardia"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "switch",
@@ -245,13 +274,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 13,
-          "min": 10.5,
-          "max": 14.5,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 15,
+          "min": 15,
+          "max": 15,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -285,7 +314,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "ardia"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "newwindow",
@@ -295,13 +326,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 79.4,
-          "min": 73,
-          "max": 87.2,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 72.2,
+          "min": 70.2,
+          "max": 78.9,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -335,23 +366,34 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "ardia"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "memory-1",
       "label": "Memory, 1 tab",
-      "unit": "MB",
+      "unit": "MiB",
       "lowerIsBetter": true,
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 240,
-          "min": 240,
-          "max": 242,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 261,
+          "min": 260,
+          "max": 265,
+          "n": 3,
+          "groups": {
+            "browser": 108.06426239013672,
+            "gpu": 31.5167236328125,
+            "network": 10.188369750976562,
+            "storage": 5.7352447509765625,
+            "extensions": 72.3921127319336,
+            "renderers": 33.252357482910156,
+            "N": 7
+          },
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -385,23 +427,34 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "chrome"
+      "best": "chrome",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "memory-10",
       "label": "Memory, 10 tabs",
-      "unit": "MB",
+      "unit": "MiB",
       "lowerIsBetter": true,
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 504,
-          "min": 496,
-          "max": 504,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 334,
+          "min": 334,
+          "max": 338,
+          "n": 3,
+          "groups": {
+            "browser": 121.28301239013672,
+            "gpu": 54.9698486328125,
+            "network": 10.688369750976562,
+            "storage": 5.7664947509765625,
+            "extensions": 73.22021484375,
+            "renderers": 68.03365325927734,
+            "N": 7
+          },
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -435,23 +488,34 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "chrome"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "memory-20",
       "label": "Memory, 20 tabs",
-      "unit": "MB",
+      "unit": "MiB",
       "lowerIsBetter": true,
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 734,
-          "min": 731,
-          "max": 741,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 377,
+          "min": 377,
+          "max": 380,
+          "n": 3,
+          "groups": {
+            "browser": 131.3612060546875,
+            "gpu": 52.1573486328125,
+            "network": 11.500892639160156,
+            "storage": 5.907142639160156,
+            "extensions": 73.9546127319336,
+            "renderers": 101.98682403564453,
+            "N": 7
+          },
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -485,23 +549,34 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "chrome"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "memory-closed",
       "label": "Memory, back to 1 tab after 20",
-      "unit": "MB",
+      "unit": "MiB",
       "lowerIsBetter": true,
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 281,
-          "min": 277,
-          "max": 282,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 297,
+          "min": 296,
+          "max": 302,
+          "n": 3,
+          "groups": {
+            "browser": 123.7987060546875,
+            "gpu": 29.422996520996094,
+            "network": 10.907142639160156,
+            "storage": 5.938392639160156,
+            "extensions": 74.6264877319336,
+            "renderers": 53.48682403564453,
+            "N": 7
+          },
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -535,7 +610,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "chrome"
+      "best": "chrome",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "idle-cpu-1",
@@ -545,13 +622,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 0.25,
-          "min": 0.21,
-          "max": 0.27,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 0.18,
+          "min": 0.14,
+          "max": 0.2,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -585,7 +662,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "helium"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "idle-cpu-20",
@@ -595,13 +674,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 0.77,
-          "min": 0.74,
-          "max": 0.86,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 0.47,
+          "min": 0.37,
+          "max": 0.5,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -635,7 +714,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "chrome"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "idle-wakeups-1",
@@ -645,13 +726,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 9.33,
-          "min": 7.07,
-          "max": 9.98,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 4.78,
+          "min": 4.48,
+          "max": 4.86,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -685,7 +766,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "chrome"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "idle-wakeups-20",
@@ -695,13 +778,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 20.06,
-          "min": 19.53,
-          "max": 20.62,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 4.46,
+          "min": 4.41,
+          "max": 4.61,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -735,7 +818,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "ardia"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "idle-cpu-1-steady",
@@ -745,13 +830,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 0.09,
-          "min": 0.08,
-          "max": 0.11,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 0.05,
+          "min": 0.04,
+          "max": 0.05,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -785,7 +870,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "helium"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "idle-cpu-20-steady",
@@ -795,13 +882,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 0.4,
-          "min": 0.29,
-          "max": 0.44,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 0.25,
+          "min": 0.17,
+          "max": 0.25,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -835,7 +922,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "helium"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "idle-wakeups-1-steady",
@@ -845,13 +934,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 5.29,
-          "min": 5.18,
-          "max": 5.71,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 2.2,
+          "min": 2.18,
+          "max": 2.21,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -885,7 +974,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "ardia"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "idle-wakeups-20-steady",
@@ -895,13 +986,13 @@
       "browsers": {
         "ardia": {
           "name": "Ardia",
-          "version": "main (6bd2319)",
-          "chromium": "157.0.8103.50",
-          "median": 14.85,
-          "min": 12.48,
-          "max": 16.27,
-          "n": 5,
-          "measured": "2026-11-13"
+          "version": "0.2.52",
+          "chromium": "159.0.8154.112",
+          "median": 3.73,
+          "min": 3.73,
+          "max": 3.73,
+          "n": 3,
+          "measured": "2026-12-20"
         },
         "dia": {
           "name": "Dia",
@@ -935,7 +1026,9 @@
           "measured": "2026-11-13"
         }
       },
-      "best": "ardia"
+      "best": "ardia",
+      "kind": "session",
+      "comparisons": {}
     },
     {
       "id": "speedometer",
@@ -1232,9 +1325,5 @@
     "Ardia and Helium both run as ad-hoc signed copies (a Developer ID signature adds about 30 ms to a cold launch on macOS 27), measured in the same session.",
     "Speedometer 3: six runs each in turn on 0.2.38-nightly.7 (Chromium 155.0.8059.84), the same engine as nightly.8.",
     "Power: macOS's own per-process energy counter (ri_energy_nj), summed over every process of the browser, with 11 public, logged-out sites open, two runs each, interleaved, the same day."
-  ],
-  "forced": [
-    "different machine (model: stored \"MacBook Pro (Mac17,9)\", this Mac \"Mac mini (Mac16,10)\")",
-    "different machine (chip: stored \"Apple M5 Pro\", this Mac \"Apple M4\")"
   ]
 }
