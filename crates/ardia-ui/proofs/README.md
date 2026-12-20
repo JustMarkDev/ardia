@@ -13,6 +13,7 @@ The small proof crate compiles the production modules by path. It supplies scala
 
 | Harness | Scope |
 | --- | --- |
+| hidden_frame_quiescence | Every combination of pending demand, an incoming event and a callback requesting another frame for one window. The Rust test also enumerates every two-window pending, incoming and redraw set. A single timer serves all requests, the batch drains before callbacks and a new request wakes an idle scheduler. |
 | frame_progress | Four events over a visible window with an initially paused link. Includes request, commit, draw, miss, chrome draw, visibility, detach, parking, resize, retry, pause, display notification and pending acquisition. A pending commit at 64 Hz must wait exactly two refresh intervals. A second yield at the deadline must still allow a layer commit. |
 | chrome_completion_budget | Every refresh interval, deferred owner and frame kind, with an optional 16-bit millisecond override. At standard refresh only owned chrome completions skip the wait by default. |
 | acquisition_budget | Every resize, frame driver and pending state with symbolic failure counts. |

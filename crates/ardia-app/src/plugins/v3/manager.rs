@@ -24,6 +24,9 @@ pub const CLOSING: &str = "Ardia is closing";
 pub const STALE_REVIEW: &str =
     "It changed while you were reviewing it. Check What it gets on its page, then turn it on.";
 
+#[cfg(test)]
+#[path = "manager_launch_tests.rs"]
+mod launch_tests;
 #[path = "manager_ops.rs"]
 mod ops;
 #[path = "manager_park.rs"]
@@ -139,7 +142,11 @@ impl Drop for WorkGuard {
 }
 
 impl Manager {
-    pub fn new(config: ManagerConfig, env: Arc<dyn V3Env>, ui: Arc<dyn UiSink>) -> Arc<Manager> {
+    pub(super) fn prepare(
+        config: ManagerConfig,
+        env: Arc<dyn V3Env>,
+        ui: Arc<dyn UiSink>,
+    ) -> Arc<Self> {
         let book = if config.persist_grants {
             GrantBook::load(&config.data_dir)
         } else {
@@ -160,7 +167,7 @@ impl Manager {
         let tree_hashes_before = crate::plugins::official::tree_hashes_beneath(
             &discovery::roots(&config.data_dir, &config.config_dir)[1].0,
         );
-        let manager = Arc::new(Manager {
+        Arc::new(Manager {
             config,
             env,
             ui,
@@ -193,9 +200,7 @@ impl Manager {
             tree_hashes_before: AtomicUsize::new(tree_hashes_before),
             #[cfg(test)]
             hashes_during_discovery: AtomicUsize::new(0),
-        });
-        manager.start_journal_watch();
-        manager
+        })
     }
 
     #[cfg(test)]
@@ -206,25 +211,6 @@ impl Manager {
     #[cfg(test)]
     pub fn settled(&self) -> bool {
         self.pending_work.load(Ordering::Acquire) == 0
-    }
-
-    #[cfg(test)]
-    pub fn intact_hash_passes(&self) -> usize {
-        crate::plugins::official::tree_hashes_beneath(&self.official_root())
-            - self.tree_hashes_before.load(Ordering::Acquire)
-    }
-
-    #[cfg(test)]
-    pub fn intact_hash_passes_during_discovery(&self) -> usize {
-        self.hashes_during_discovery.load(Ordering::Acquire)
-    }
-
-    #[cfg(test)]
-    pub fn reset_intact_hash_passes(&self) {
-        self.tree_hashes_before.store(
-            crate::plugins::official::tree_hashes_beneath(&self.official_root()),
-            Ordering::Release,
-        );
     }
 
     #[cfg(test)]
@@ -319,7 +305,7 @@ impl Manager {
         });
     }
 
-    pub(super) fn start_journal_watch(self: &Arc<Self>) {
+    pub(crate) fn start_journal_watch(self: &Arc<Self>) {
         if self.closing() || self.journal_watch.lock().is_some() {
             return;
         }

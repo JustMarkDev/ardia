@@ -10,3 +10,8 @@ export function sideLaunchEnv(shared, controlOnly, role, instance = []) {
     libraries: side.filter((e) => e.startsWith(LIBRARIES)).map((e) => e.slice(LIBRARIES.length)),
   };
 }
+
+export function startupTrace(gpui, categories, file) {
+  const flags = [`--trace-startup=${categories}`, `--trace-startup-file=${file}`, "--trace-startup-duration=4", "--trace-startup-format=json"];
+  return gpui ? { args: flags, env: [] } : { args: [], env: [`ARDIA_INSTANCE=chromiumSwitches=${flags.join(" ")}`] };
+}

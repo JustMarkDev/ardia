@@ -1,0 +1,67 @@
+id: idle-wakeup
+language: rust
+severity: error
+message: "Unconditional fast polling or deferring work on every render keeps the browser awake"
+note: "Wait for an event or guard the work on pending demand. Document bounded exceptions by function in tools/lint-rules/allow.txt."
+files:
+  - crates/ardia-app/src/**/*.rs
+  - crates/ardia-engine/src/**/*.rs
+  - crates/ardia-ui/src/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/src/bin/**
+  - crates/ardia-app/src/plugins/test_processes.rs
+  - crates/ardia-app/src/control_events/regressions.rs
+  - crates/ardia-app/src/new_tab_links_routes.rs
+rule:
+  all:
+    - kind: call_expression
+    - any:
+        - all:
+            - pattern: cx.defer($$$)
+            - inside:
+                stopBy:
+                  any:
+                    - kind: if_expression
+                    - kind: match_arm
+                    - kind: closure_expression
+                    - kind: async_block
+                kind: function_item
+                has:
+                  field: name
+                  regex: ^(render(_root)?|probe_files_after_draw)$
+        - all:
+            - has:
+                field: function
+                regex: '(^|::|\.)(sleep|park_timeout|recv_timeout|wait_for|timer|after|interval)$'
+            - has:
+                field: arguments
+                has:
+                  kind: call_expression
+                  has:
+                    field: function
+                    regex: '(^|::)Duration::from_millis$'
+                  all:
+                    - has:
+                        field: arguments
+                        has:
+                          kind: integer_literal
+                          regex: '^(0_*)*([0-9]|[1-9]_*[0-9]|1_*[0-9]_*[0-9]|2_*[0-4]_*[0-9])(_*u64)?$'
+            - any:
+                - has:
+                    field: function
+                    regex: '(^|::)interval$'
+                - inside:
+                    stopBy:
+                      any:
+                        - kind: if_expression
+                        - kind: match_arm
+                        - kind: closure_expression
+                        - kind: async_block
+                    any:
+                      - kind: loop_expression
+                      - pattern: while true { $$$ }
+    - not:
+        matches: in-test-code

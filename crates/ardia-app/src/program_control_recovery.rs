@@ -68,7 +68,7 @@ fn launch(data: &Path, telemetry: bool) -> Launch {
         _telemetry: telemetry,
     };
     run.pump();
-    run.app.start_plugins(&run.data, true);
+    run.app.start_plugins(&run.data, true, None);
     run.pump();
     run
 }

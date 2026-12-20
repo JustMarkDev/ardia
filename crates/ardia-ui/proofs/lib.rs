@@ -101,6 +101,8 @@ mod activity;
 #[path = "../src/window/profile_pager/intent.rs"]
 mod intent;
 
+#[path = "../../ardia-app/src/hidden_frames/batch.rs"]
+mod hidden_frames;
 #[path = "../../ardia-app/src/history_sync/load.rs"]
 mod load;
 

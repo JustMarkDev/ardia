@@ -1,5 +1,5 @@
 use super::{
-    App, AppCoordinator, DownloadsChoice, DownloadsQuestion, Shell, ShellEffect, UnboundedReceiver,
+    App, AppCoordinator, DownloadsChoice, DownloadsQuestion, Shell, ShellEffect, WakeReceiver,
 };
 
 use crate::platform::shell_backend as native;
@@ -41,10 +41,10 @@ impl Shell {
 
     pub(super) async fn wait_for_pump(
         &mut self,
-        wakes: &mut UnboundedReceiver<()>,
+        wakes: &mut WakeReceiver,
         _: impl FnMut(&mut Self),
     ) -> bool {
-        futures::StreamExt::next(wakes).await.is_some()
+        wakes.recv().await.is_some()
     }
 
     fn choose_sync_folder(&self, id: uuid::Uuid, prompt: &'static str, cx: &mut App) {

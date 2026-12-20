@@ -1,12 +1,11 @@
-use std::time::Instant;
-
 use ardia_state::model::TabLayout;
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::Popover;
 use gpui::{Modifiers, TestAppContext, point, px};
 
-use super::support::Browser;
+use super::support::{Browser, SteppedClock};
 use crate::mock::HostCall;
+use crate::sidebar::motion_clock;
 use crate::sidebar::tab_strip::{PEEK_CLOSE_DEBOUNCE, PEEK_IN, with_peek};
 
 fn finished_download() -> ardia_state::downloads::Download {
@@ -53,6 +52,7 @@ fn peek_out(browser: &Browser) -> bool {
 fn downloads_opened_from_the_peeked_strip_point_at_its_button_and_hold_the_peek(
     cx: &mut TestAppContext,
 ) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     browser.set_tab_layout(cx, TabLayout::Top);
     browser.patch(cx, SettingsPatch::new().set("autoHideTabs", true));
@@ -63,11 +63,12 @@ fn downloads_opened_from_the_peeked_strip_point_at_its_button_and_hold_the_peek(
     browser
         .visual(cx)
         .simulate_mouse_move(point(px(200.0), px(2.0)), None, Modifiers::none());
-    with_peek(&browser.window, |peek| {
-        assert!(peek.out, "hovering the top edge peeks the hidden strip");
-        peek.moved_at = Some(Instant::now() - PEEK_IN);
-    });
-    browser.redraw(cx);
+    assert!(
+        peek_out(&browser),
+        "hovering the top edge peeks the hidden strip"
+    );
+    motion_clock::advance(PEEK_IN);
+    browser.land_downloads(cx);
     let button = browser.drawn(cx, "downloads-button");
 
     browser.set_popover(cx, Some(Popover::Downloads));
@@ -89,11 +90,7 @@ fn downloads_opened_from_the_peeked_strip_point_at_its_button_and_hold_the_peek(
         position: point(px(1100.0), px(-4.0)),
         ..Default::default()
     });
-    with_peek(&browser.window, |peek| {
-        if peek.leave_at.is_some() {
-            peek.leave_at = Some(Instant::now() - PEEK_CLOSE_DEBOUNCE);
-        }
-    });
+    motion_clock::advance(PEEK_CLOSE_DEBOUNCE);
     browser.redraw(cx);
     browser.redraw(cx);
     assert!(

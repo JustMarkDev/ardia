@@ -349,7 +349,7 @@ impl AppCoordinator {
         if changed {
             self.redraw_tab(tab);
             if report.active {
-                self.keep_readers_in_sync();
+                self.keep_readers_in_sync(&shown_tabs(&self.store.snapshot()));
             }
         }
     }
@@ -554,7 +554,9 @@ impl AppCoordinator {
             }
         }
         self.push_reader_look();
-        for tab in shown_tabs(&state) {
+        let shown = shown_tabs(&state);
+        self.keep_readers_in_sync(&shown);
+        for tab in shown {
             if self.wants_reader_check(&state, &tab) {
                 self.schedule_reader_check(&tab);
             }
@@ -584,11 +586,11 @@ impl AppCoordinator {
         }
     }
 
-    fn keep_readers_in_sync(&self) {
+    fn keep_readers_in_sync(&self, shown: &HashSet<TabId>) {
         {
             let mut bridge = self.bridge.lock();
             let book = &mut bridge.readers;
-            if book.syncing || !book.any_active() {
+            if book.syncing || !shown.iter().any(|tab| book.status(tab).active) {
                 return;
             }
             book.syncing = true;
@@ -607,15 +609,18 @@ impl AppCoordinator {
         let active: Vec<(TabId, String)> = {
             let mut bridge = self.bridge.lock();
             let book = &mut bridge.readers;
-            if !book.any_active() {
+            let active: Vec<_> = shown
+                .into_iter()
+                .filter_map(|tab| {
+                    let known = book.tabs.get(&tab).filter(|known| known.active)?;
+                    Some((tab, known.url.clone()))
+                })
+                .collect();
+            if active.is_empty() {
                 book.syncing = false;
                 return;
             }
-            book.tabs
-                .iter()
-                .filter(|(tab, known)| known.active && shown.contains(*tab))
-                .map(|(tab, known)| (tab.clone(), known.url.clone()))
-                .collect()
+            active
         };
         for (tab, url) in active {
             let document = self.bridge.lock().readers.document(&tab);
@@ -668,6 +673,39 @@ mod tests {
             crate::CoordinatorConfig::default(),
         );
         (app, tab)
+    }
+
+    #[test]
+    fn reader_sync_parks_while_hidden_and_resumes_on_activation() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(1);
+        let app = &world.app;
+        let tab = world.hidden[0].clone();
+        {
+            let mut bridge = app.bridge.lock();
+            bridge.readers.tabs.insert(
+                tab.clone(),
+                ReaderTab {
+                    url: app
+                        .store()
+                        .snapshot()
+                        .tab(tab.as_str())
+                        .unwrap()
+                        .url
+                        .clone(),
+                    active: true,
+                    available: true,
+                },
+            );
+            bridge.readers.syncing = true;
+        }
+        app.sync_readers();
+        assert!(!app.bridge.lock().readers.syncing);
+        app.tend_readers();
+        assert!(!app.bridge.lock().readers.syncing);
+        app.dispatch_action(Action::ActivateTab { tab }).unwrap();
+        app.tend_readers();
+        assert!(app.bridge.lock().readers.syncing);
     }
 
     #[test]

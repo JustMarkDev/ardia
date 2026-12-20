@@ -1,8 +1,6 @@
-use crate::shell::{
-    App, AppCoordinator, MenuCommand, Shell, ShellMode, UnboundedReceiver, WindowId,
-};
+use crate::shell::{App, AppCoordinator, MenuCommand, Shell, ShellMode, WakeReceiver, WindowId};
+use futures::FutureExt as _;
 use futures::future::{Fuse, FusedFuture};
-use futures::{FutureExt as _, StreamExt as _};
 use std::time::Duration;
 
 const PAGER_RECHECK: Duration = Duration::from_millis(100);
@@ -88,19 +86,19 @@ impl Shell {
 
     pub(in crate::platform::app_shell) async fn wait_for_pump(
         &mut self,
-        wakes: &mut UnboundedReceiver<()>,
+        wakes: &mut WakeReceiver,
         mut flush: impl FnMut(&mut Self),
     ) -> bool {
         while let Some(pending) = &mut self.menus.pending
             && !pending.timer.is_terminated()
         {
             futures::select_biased! {
-                wake = wakes.next().fuse() => return wake.is_some(),
+                wake = wakes.recv().fuse() => return wake.is_some(),
                 () = &mut pending.timer => {}
             }
             flush(self);
         }
-        wakes.next().await.is_some()
+        wakes.recv().await.is_some()
     }
 }
 

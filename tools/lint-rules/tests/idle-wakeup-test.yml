@@ -1,0 +1,17 @@
+id: idle-wakeup
+valid:
+  - 'fn run() { loop { std::thread::sleep(Duration::from_millis(250)); } }'
+  - 'fn run() { loop { if dragging { wait.timer(Duration::from_millis(16)).await; } } }'
+  - 'fn run() { std::thread::sleep(Duration::from_millis(100)); }'
+  - 'fn render() { if dirty { cx.defer(flush); } }'
+  - 'fn render() { div().on_click(|cx| cx.defer(flush)) }'
+  - '#[test] fn test_probe() { loop { thread::sleep(Duration::from_millis(2)); } }'
+invalid:
+  - 'fn run() { loop { probe(); std::thread::sleep(std::time::Duration::from_millis(249)); } }'
+  - 'fn run() { while true { thread::sleep(Duration::from_millis(2)); } }'
+  - 'async fn run() { loop { cx.background_executor().timer(Duration::from_millis(16)).await; } }'
+  - 'fn run() { loop { rx.recv_timeout(Duration::from_millis(100u64)); } }'
+  - 'fn run() { let ticker = tokio::time::interval(Duration::from_millis(50)); }'
+  - 'fn render() { cx.defer(probe_waiting_files); div() }'
+  - 'fn render_root() { cx.defer(move |cx| cx.refresh_windows()); }'
+  - 'fn probe_files_after_draw(cx: &mut App) { cx.defer(probe_waiting_files); }'

@@ -101,3 +101,13 @@ no-raw-alpha-const crates/ardia-ui/src/content/peek_overlay.rs::LEAST_SHOWN_OPAC
 padded-resizing-box crates/ardia-ui/src/content/pane_handle.rs::pane_handle the top padding places the capsule inside its strip; fitting it into the strip is #11860
 padded-resizing-box crates/ardia-ui/src/bookmarks_bar/menus.rs::render_panels the folder list is never shorter than three rows, which hold both row insets
 active-window-from-main-window-alone third_party/gpui/gpui_macos/src/window.rs::open a new sheet hangs off the main window, and automatic tabbing joins the main window's tab group
+idle-wakeup crates/ardia-app/src/plugins/official/fetch.rs::download active plugin transfer cancellation and stall watchdog
+idle-wakeup crates/ardia-app/src/plugins/v3/host/fs.rs::print_file active print command with a deadline and plugin cancellation
+idle-wakeup crates/ardia-app/src/control_ops/logpoints.rs::held_for opening an inspection session until OPENING_WAIT
+idle-wakeup crates/ardia-app/src/intro_music/macos.rs::ramp finite intro volume fade
+idle-wakeup crates/ardia-app/src/update_prewarm.rs::end_group process teardown until its deadline
+idle-wakeup crates/ardia-app/src/ipc/unix/connection.rs::wait_until_at_most backpressure only above the active request limit with peer checks
+idle-wakeup crates/ardia-app/src/sync_engine/actions/platform/mod.rs::pick_folder checks shutdown while a native folder panel is open
+idle-wakeup crates/ardia-app/src/sync_engine/actions/platform/mod.rs::save_panel checks shutdown while the recovery kit save panel is open
+idle-wakeup crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs::ask_engine active authentication prompt cancellation
+idle-wakeup crates/ardia-app/src/control_ops/challenge.rs::challenge waits for an in-flight inspection until BUDGET

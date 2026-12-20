@@ -730,10 +730,10 @@ fn a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again(
         }
     }
     app.take_effects();
-    let (sender, wakes) = futures::channel::mpsc::unbounded();
+    let (sender, wakes) = super::wake_channel();
     let backlog = sender.clone();
     app.set_waker(move || {
-        let _ = sender.unbounded_send(());
+        let _ = sender.try_send(());
     });
     let shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
     let runs = Arc::new(AtomicUsize::new(0));
@@ -750,7 +750,7 @@ fn a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again(
         other_turn.load(Ordering::SeqCst) && first < BUSY_JOBS,
         "a pump that ends busy yields before pumping again, so other main-thread work runs ({first} busy jobs ran first)"
     );
-    let first_backlog = backlog.len();
+    let first_backlog = backlog.max_capacity() - backlog.capacity();
     let mut before = first;
     for _ in 0..3 {
         cx.executor().advance_clock(super::pump::PLATFORM_TURN);
@@ -761,9 +761,9 @@ fn a_pump_that_stays_busy_gives_the_platform_a_turn_before_pumping_again(
             "each turn pumps once more and yields again ({before} then {after})"
         );
         assert!(
-            backlog.len() <= first_backlog,
+            backlog.max_capacity() - backlog.capacity() <= first_backlog,
             "busy turns drain the wakes they already served ({} queued, {first_backlog} after the first turn)",
-            backlog.len()
+            backlog.max_capacity() - backlog.capacity()
         );
         before = after;
     }
@@ -781,16 +781,24 @@ fn an_idle_shell_waits_for_a_wake_and_stops_when_the_channel_closes() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(0);
     let mut shell = super::Shell::new(world.app, super::ShellMode::Standalone);
-    let (sender, mut wakes) = futures::channel::mpsc::unbounded();
+    let (sender, mut wakes) = super::wake_channel();
     let mut next = || {
         shell
             .wait_for_pump(&mut wakes, |_| panic!("no menu is pending"))
             .now_or_never()
     };
     assert_eq!(next(), None);
-    sender.unbounded_send(()).unwrap();
-    assert_eq!(next(), Some(true));
-    assert_eq!(next(), None);
+    for _ in 0..4 {
+        sender.try_send(()).unwrap();
+        for _ in 0..1024 {
+            assert!(matches!(
+                sender.try_send(()),
+                Err(tokio::sync::mpsc::error::TrySendError::Full(()))
+            ));
+        }
+        assert_eq!(next(), Some(true));
+        assert_eq!(next(), None);
+    }
     drop(sender);
     assert_eq!(next(), Some(false));
 }

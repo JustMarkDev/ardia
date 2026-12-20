@@ -1216,7 +1216,7 @@ impl AppCoordinator {
         }
         self.push_memory_saver();
         self.update_battery_saver(false, true);
-        self.load_profiles_eagerly();
+        self.after_first_windows(AppCoordinator::load_profiles_eagerly);
         let launched_at = ardia_state::store::now_ms();
         delay_then(self.weak(), RECENT_TABS_AFTER, move |app| {
             app.reload_recent_tabs(launched_at)

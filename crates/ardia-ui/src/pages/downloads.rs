@@ -516,6 +516,7 @@ impl RenderOnce for DownloadsPage {
                 .find(|download| download.id.as_str() == id)?;
             Some(download_menu_popover(&ctx, download, at))
         });
+        probe_files_after_draw(cx);
         page_frame_with("downloads-page", header, body, menu)
     }
 }

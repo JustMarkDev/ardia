@@ -3,7 +3,6 @@ use std::ffi::OsString;
 use std::sync::Arc;
 
 use ardia_engine::BrowserEngine;
-use futures::channel::mpsc::unbounded;
 
 use crate::boot::{HostedBoot, QUIT_DRAIN, drain_profile_writers_by, hosted_coordinator};
 use crate::cli::{self, CliOutcome, LaunchConfig};
@@ -107,9 +106,9 @@ pub fn start(
         coordinator,
         once_owned,
     } = hosted_coordinator(&config, engine, false, Vec::new())?;
-    let (sender, wakes) = unbounded();
+    let (sender, wakes) = shell::wake_channel();
     coordinator.set_waker(move || {
-        let _ = sender.unbounded_send(());
+        let _ = sender.try_send(());
     });
     let mut kept = once_owned();
     kept.extend(native_messaging);

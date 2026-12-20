@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use ardia_ui::UtilityWindowKind;
 
 use super::{AppCoordinator, PLUGIN_START_MS, ShellEffect};
+use crate::plugins::v3::Launch;
 
 impl AppCoordinator {
     pub fn start_user_scripts(self: &Arc<Self>, data_dir: &std::path::Path) {
@@ -28,7 +29,12 @@ impl AppCoordinator {
         }
     }
 
-    pub fn start_plugins(self: &Arc<Self>, data_dir: &std::path::Path, scratch: bool) {
+    pub(crate) fn start_plugins(
+        self: &Arc<Self>,
+        data_dir: &std::path::Path,
+        scratch: bool,
+        loading: Option<std::thread::JoinHandle<Launch>>,
+    ) {
         let started = std::time::Instant::now();
         crate::plugins::after_update::take_quit_stops(
             data_dir,
@@ -38,7 +44,13 @@ impl AppCoordinator {
         );
         let config_dir = crate::plugins::folders::config_dir_for(data_dir, scratch);
         crate::control_events::record_launch(&self.store().snapshot());
-        self.start_plugins_v3(data_dir, scratch);
+        let launch = loading
+            .map(|task| {
+                task.join()
+                    .unwrap_or_else(|error| std::panic::resume_unwind(error))
+            })
+            .unwrap_or_else(|| Launch::loader(self, data_dir, scratch)());
+        self.start_plugins_v3(data_dir, launch);
         crate::config_problems::start(self);
         crate::config_theme::start(self, config_dir);
         ardia_telemetry::counts::add(
@@ -47,13 +59,17 @@ impl AppCoordinator {
         );
     }
 
-    fn start_plugins_v3(self: &Arc<Self>, data_dir: &std::path::Path, scratch: bool) {
-        let manager = crate::plugins::v3::create(self, data_dir, scratch);
+    fn start_plugins_v3(
+        self: &Arc<Self>,
+        data_dir: &std::path::Path,
+        Launch { manager, active }: Launch,
+    ) {
+        manager.start_journal_watch();
         let previous = self.plugins_v3.lock().replace(Arc::clone(&manager));
         if let Some(previous) = previous {
             previous.shutdown();
         }
-        let safe_mode = crate::plugins::v3::launch_safe_mode(self, &manager, data_dir);
+        let safe_mode = crate::plugins::v3::launch_safe_mode(self, active, data_dir);
         crate::plugins::v3::start_in_background(&manager, safe_mode);
     }
 
@@ -103,16 +119,18 @@ impl AppCoordinator {
         crate::system_probe::note_instance(self.config.scratch);
         self.load_app_icon();
         self.after_first_windows(AppCoordinator::restore_app_icon);
-        crate::system_probe::prewarm_login_item();
+        self.after_first_windows(|_| crate::system_probe::prewarm_login_item());
         let launch_consent = crate::counted::token();
-        crate::system_probe::prewarm_default_browser_then(move |is_default| {
-            if is_default {
-                ardia_telemetry::counts::add_for(
-                    launch_consent.as_ref(),
-                    "launches_as_default_browser",
-                    1,
-                );
-            }
+        self.after_first_windows(move |_| {
+            crate::system_probe::prewarm_default_browser_then(move |is_default| {
+                if is_default {
+                    ardia_telemetry::counts::add_for(
+                        launch_consent.as_ref(),
+                        "launches_as_default_browser",
+                        1,
+                    );
+                }
+            })
         });
         crate::held_keys::install();
         crate::mouse_shortcuts::install(self.weak());

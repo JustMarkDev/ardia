@@ -169,7 +169,9 @@ fn run_probes(waiting: Vec<Probe>) -> Vec<(Probe, bool)> {
 }
 
 pub fn probe_files_after_draw(cx: &mut App) {
-    cx.defer(probe_waiting_files);
+    if WAITING.with(|waiting| !waiting.borrow().is_empty()) {
+        cx.defer(probe_waiting_files);
+    }
 }
 
 fn probe_waiting_files(cx: &mut App) {

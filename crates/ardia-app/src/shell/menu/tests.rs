@@ -80,10 +80,10 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
         });
         cx.run_until_parked();
     };
-    let (sender, mut wakes) = futures::channel::mpsc::unbounded();
+    let (sender, mut wakes) = crate::shell::wake_channel();
     let flush = |shell: &mut super::Shell,
                  cx: &mut gpui::TestAppContext,
-                 wakes: &mut super::UnboundedReceiver<()>| {
+                 wakes: &mut super::WakeReceiver| {
         use futures::FutureExt as _;
         shell
             .wait_for_pump(wakes, |shell| sync(shell, cx))
@@ -112,7 +112,7 @@ fn hosted_menu_coalesces_switches_and_reuses_only_current_shortcuts(cx: &mut gpu
     assert_eq!(flush(&mut shell, cx, &mut wakes), None);
     assert_eq!(installs.get(), 1);
     advance(cx, 1);
-    sender.unbounded_send(()).unwrap();
+    sender.try_send(()).unwrap();
     assert_eq!(flush(&mut shell, cx, &mut wakes), Some(true));
     assert_eq!(installs.get(), 1);
     assert_eq!(flush(&mut shell, cx, &mut wakes), None);

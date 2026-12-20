@@ -10,7 +10,6 @@ use ardia_ui::look::system_dark;
 use ardia_ui::primitives::theme_bridge::hsla;
 use ardia_ui::primitives::tokens::typography::TextRole;
 use ardia_ui::{OpenWindowTarget, UiHost, UtilityWindowKind};
-use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, ExternalWindowHandle, IntoElement,
     ParentElement, Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds,
@@ -25,6 +24,7 @@ mod downloads;
 mod effects;
 mod images;
 mod pump;
+pub(crate) use pump::{WakeReceiver, wake_channel};
 mod utility;
 
 pub(crate) use backend::ShellBackend;
@@ -435,7 +435,7 @@ pub const WINDOWS_APP_NAME: &str = "Ardia";
 pub fn install(
     cx: &mut App,
     coordinator: Arc<AppCoordinator>,
-    wakes: UnboundedReceiver<()>,
+    wakes: WakeReceiver,
     mode: ShellMode,
 ) {
     Shell::install_identity(cx);
