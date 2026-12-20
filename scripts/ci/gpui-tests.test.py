@@ -3664,6 +3664,24 @@ class ScopeTest(unittest.TestCase):
                 self.assertNotEqual(scope[focused_key], full[focused_key])
                 self.assertEqual(scope[main_key], full[focused_key])
 
+    def test_macos_precomputed_selectors_match_inline_discovery_only_for_this_checkout_and_scope(self):
+        packages = ["ardia-sync", "ardia-fs", "gpui_macos"]
+        expected = gpui.focused_selectors(packages, "macos", gpui.MACOS_ONLY_TEST_CRATES)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, GITHUB_SHA="revision"):
+            path = Path(tmp) / "selectors.json"
+            with patch.dict(os.environ, GPUI_MACOS_SELECTORS=str(path)):
+                self.assertEqual(gpui.macos_selectors(packages), expected)
+                subprocess.run([
+                    sys.executable, "-I", str(gpui.REPO / "scripts/ci/gpui-tests.py"),
+                    "macos-selectors", str(path), "--crates", ",".join(packages),
+                ], check=True)
+                with patch.object(gpui, "focused_selectors", side_effect=AssertionError):
+                    self.assertEqual(gpui.macos_selectors(packages), expected)
+                self.assertEqual(gpui.macos_selectors(["ardia-sync"]), {"ardia-sync": expected["ardia-sync"]})
+                with patch.dict(os.environ, GITHUB_SHA="other"), patch.object(gpui, "focused_selectors", return_value={}) as scan:
+                    self.assertEqual(gpui.macos_selectors(packages), {})
+                    scan.assert_called_once()
+
     def test_host_stub_edit_builds_the_macos_library_without_the_fake_engine(self):
         scope = self.planner.plan(self.planner.cargo_packages(), ["crates/ardia-app-host/src/unsupported.rs"])
         packages = scope["macos_crates_csv"].split(",")

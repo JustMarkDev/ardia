@@ -737,6 +737,17 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   }
 });
 
+test("native macOS discovers focused tests after source checkout during cache restore", () => {
+  const { steps } = YAML.parse(workflow("gpui.yml")).jobs.macos;
+  const start = steps.findIndex((step) => step.env?.GPUI_SOURCES);
+  const scan = steps.findIndex((step) => step.id === "selectors");
+  const restore = steps.findIndex((step) => step.id === "env");
+  assert.ok(start < scan && scan < restore);
+  assert.equal(steps[scan].if, "needs.plan.outputs.macos_all_tests != 'true'");
+  assert.match(steps[scan].run, /sources\.status[\s\S]*== 0[\s\S]*gpui-tests\.py macos-selectors .*--crates "\$GPUI_CRATES"[\s\S]*nohup .*&\s*$/);
+  assert.equal(steps.find((step) => step.name === "Native tests").env.GPUI_MACOS_SELECTORS, "${{ steps.selectors.outputs.path }}");
+});
+
 test("GPUI macOS and Windows prune every Cargo cache save, including focused test scopes", () => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   for (const name of ["macos", "windows-build"]) {
@@ -2344,6 +2355,44 @@ test("Windows starts Peek after smoke navigation, joins both processes and repor
     assert.ok(result.stdout.includes(`peek-clicks (exit ${peekCode})`), result.stdout);
     assert.equal(readFileSync(summary, "utf8"), "smoke-gpui\npeek-clicks\n");
   }
+});
+
+test("native macOS saves long-distance zstd frames readable by plain unzstd and warm Cargo", (t) => {
+  const { steps } = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs;
+  const save = steps.findIndex((step) => step.uses?.startsWith("actions/cache/save@"));
+  const setup = steps[save - 1];
+  assert.equal(setup.if, "runner.os == 'macOS' && inputs.save == 'true' && startsWith(inputs.key_prefix, 'gpui-macos-v3-')");
+  const temp = mkdtempSync(join(tmpdir(), "gpui-macos-save-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const dir = join(temp, "workspace");
+  mkdirSync(dir);
+  const env = { ...process.env, GITHUB_PATH: join(temp, "path"), RUNNER_TEMP: temp, RUNNER_OS: "macOS",
+    CARGO_TARGET_DIR: join(dir, "target"), CARGO_INCREMENTAL: "1", CARGO_NET_OFFLINE: "true" };
+  const run = (command, args) => {
+    const result = spawnSync(command, args, { cwd: dir, encoding: "utf8", env });
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    return result.stdout;
+  };
+  run("bash", ["-ec", setup.run]);
+  const bin = readFileSync(env.GITHUB_PATH, "utf8").trim();
+  assert.match(readFileSync(join(bin, "zstdmt"), "utf8"), /--long=27/);
+  env.PATH = bin + ":" + env.PATH;
+  const tar = process.platform === "darwin" ? "gtar" : "tar";
+  if (spawnSync("bash", ["-c", "command -v cargo && command -v zstd && command -v unzstd && command -v " + tar]).status === 0) {
+    writeFileSync(join(dir, "Cargo.toml"), '[package]\nname="warm"\nversion="0.1.0"\n[lib]\npath="lib.rs"\n');
+    writeFileSync(join(dir, "lib.rs"), "#[test] fn warm() {}");
+    writeFileSync(join(dir, "build.rs"), "fn main() {}");
+    const build = () => run("cargo", ["test", "--no-run", "--message-format=json"]).trim().split("\n")
+      .map((line) => JSON.parse(line)).filter((m) => m.reason === "compiler-artifact").map((m) => m.fresh);
+    assert.deepEqual(build(), [false, false, false]);
+    run("bash", ["-ec", steps.find((step) => step.name === "Prune transient Cargo artifacts").run]);
+    run(tar, ["--posix", "-I", "zstdmt", "-cf", "../cache.tzst", "target"]);
+    rmSync(env.CARGO_TARGET_DIR, { recursive: true });
+    run(tar, ["-I", "unzstd", "-xf", "../cache.tzst"]);
+    assert.deepEqual(build(), [true, true, true]);
+  }
+  run("bash", ["-ec", steps[save + 1].run]);
+  assert.ok(!existsSync(join(bin, "zstdmt")));
 });
 
 for (const os of ["macOS", "Windows"]) test(`${os} cache saves prune transient artifacts without disk usage walks and preserve generated outputs`, (t) => {

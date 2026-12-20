@@ -524,7 +524,7 @@ test("GitHub-hosted main keys rotate at UTC window boundaries and default to dai
 echo "$STAMP"
 `, { mode: 0o755 });
     const scope = (stamp, hours = action.inputs.cache_window_hours.default) => mainScopeOutputs(dir, {
-      RUNNER_ENVIRONMENT: "github-hosted", CACHE_WINDOW_HOURS: hours, STAMP: stamp, PATH: dir + ":" + process.env.PATH,
+      RUNNER_ENVIRONMENT: "github-hosted", COMPONENTS: lint.components, CACHE_WINDOW_HOURS: hours, STAMP: stamp, PATH: dir + ":" + process.env.PATH,
     }).main_scope;
     for (const [stamp, bucket] of [["2026121908", "08"], ["2026121909", "08"], ["2026121910", "10"], ["2026121923", "22"], ["2026122000", "00"]]) {
       const daily = "main-deadbeef-" + stamp.slice(0, 8);
@@ -539,7 +539,7 @@ echo "$STAMP"
   }
 });
 
-test("rust-env keys Blacksmith main caches by Rust workspace git tree OIDs and keeps GitHub-hosted daily", () => {
+test("rust-env rotates Blacksmith and GitHub-hosted Clippy main keys with the Rust workspace", () => {
   const dir = mkdtempSync(join(tmpdir(), "rust-env-scope-"));
   try {
     const git = (...args) => {
@@ -565,7 +565,11 @@ test("rust-env keys Blacksmith main caches by Rust workspace git tree OIDs and k
     git("add", "rust-toolchain.toml", "Cargo.toml", "crates/demo/lib.rs", "apps/site/index.html");
     git("commit", "-qm", "initial");
 
+    const clippyScopes = () => ["clippy", "clippy rustfmt"].map((COMPONENTS) => mainScopeOutputs(dir, {
+      RUNNER_ENVIRONMENT: "github-hosted", COMPONENTS, CACHE_WINDOW_HOURS: "2",
+    }).main_scope);
     const first = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    assert.deepEqual(clippyScopes(), [first.main_scope, first.main_scope]);
     assert.match(first.main_scope, /^main-deadbeef-[0-9a-f]{12}$/, "Blacksmith hashes git tree/blob OIDs into a 12-char hex suffix");
     const ghInRepo = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "github-hosted" });
     assert.match(ghInRepo.main_scope, /^main-deadbeef-\d{8}$/, "github-hosted still uses daily scope in a git repo");
@@ -579,6 +583,7 @@ test("rust-env keys Blacksmith main caches by Rust workspace git tree OIDs and k
     git("sparse-checkout", "init", "--cone");
     git("sparse-checkout", "set", "crates");
     const sparse = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    assert.deepEqual(clippyScopes(), [first.main_scope, first.main_scope]);
     assert.equal(sparse.main_scope, first.main_scope, "sparse checkouts resolve the same HEAD:<path> OIDs");
 
     writeFileSync(join(dir, "crates/demo/lib.rs"), "pub fn b() {}\n");
@@ -586,6 +591,8 @@ test("rust-env keys Blacksmith main caches by Rust workspace git tree OIDs and k
     git("commit", "-qm", "crate change");
     const afterCrate = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
     assert.match(afterCrate.main_scope, /^main-deadbeef-[0-9a-f]{12}$/);
+    assert.deepEqual(clippyScopes(), [afterCrate.main_scope, afterCrate.main_scope]);
+    assert.equal(YAML.parse(ACTION).runs.steps.find((step) => step.id === "key").env.COMPONENTS, "${{ inputs.components }}");
     assert.notEqual(afterCrate.main_scope, first.main_scope, "a crate change immediately rotates Blacksmith main_scope");
   } finally {
     rmSync(dir, { recursive: true, force: true });

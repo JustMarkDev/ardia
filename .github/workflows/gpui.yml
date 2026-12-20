@@ -813,6 +813,19 @@ jobs:
         env:
           GPUI_SOURCES: *gpui-sources
         run: *expand-sources
+      - id: selectors
+        name: Discover focused macOS tests during cache restore
+        if: needs.plan.outputs.macos_all_tests != 'true'
+        run: |
+          path="$(mktemp -d "$RUNNER_TEMP/mac-selectors.XXXXXX")/selectors.json"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+          cat > "$RUNNER_TEMP/mac-selectors.sh" <<'BASH'
+          status="$RUNNER_TEMP/sources.status"
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
+          [[ -f "$status" && $(<"$status") == 0 ]] || exit 1
+          exec python3 -I scripts/ci/gpui-tests.py macos-selectors "$1" --crates "$GPUI_CRATES"
+          BASH
+          nohup bash "$RUNNER_TEMP/mac-selectors.sh" "$path" > "$RUNNER_TEMP/mac-selectors.log" 2>&1 </dev/null &
       - id: brew-meta
         if: needs.plan.outputs.macos_attached == 'true'
         run: |
@@ -882,6 +895,7 @@ jobs:
           fi
       - name: Native tests
         env:
+          GPUI_MACOS_SELECTORS: ${{ steps.selectors.outputs.path }}
           GPUI_TESTS_DEADLINE: 2400
           ALL_TESTS: ${{ needs.plan.outputs.macos_all_tests == 'true' && '--all-tests' || '' }}
           VISUAL: ${{ needs.plan.outputs.macos_visual == 'true' && '--visual' || '' }}

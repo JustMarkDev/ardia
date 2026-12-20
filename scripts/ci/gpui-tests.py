@@ -3243,6 +3243,20 @@ def headless_lanes(executables, headless, **options):
     return lanes
 
 
+def macos_selectors(packages):
+    path = os.environ.get("GPUI_MACOS_SELECTORS")
+    if path and Path(path).is_file():
+        revision, selectors = json.loads(Path(path).read_text())
+        if revision == os.environ.get("GITHUB_SHA") and set(selectors) == set(packages):
+            print("Reusing macOS test discovery from cache restore", flush=True)
+            return {
+                pkg: None if targets is None else {
+                    target: (set(prefixes), set(map(tuple, tests))) for target, (prefixes, tests) in targets.items()
+                } for pkg, targets in selectors.items()
+            }
+    return focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
+
+
 def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, streaming):
     options = {"active_artifacts": active}
     if streaming:
@@ -3256,7 +3270,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
     bins = workspace_bins(workspace)
-    selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
+    selectors = macos_selectors(packages)
     if streaming:
         streaming.selectors = selectors
     executables = {}
@@ -3635,6 +3649,10 @@ def main():
     windows_build_cmd.add_argument("--prune-stale-executables", action="store_true")
     windows_build_cmd.add_argument("--full-windows", action="store_true")
 
+    selectors_cmd = subparsers.add_parser("macos-selectors")
+    selectors_cmd.add_argument("output", type=Path)
+    selectors_cmd.add_argument("--crates", required=True)
+
     macos_cmd = subparsers.add_parser("macos")
     macos_cmd.add_argument("report", type=Path)
     macos_cmd.add_argument("--crates", required=True)
@@ -3706,6 +3724,12 @@ def dispatch(args):
             prune_stale=args.prune_stale_executables,
             full_windows=args.full_windows,
         )
+    elif args.command == "macos-selectors":
+        packages = [c for c in args.crates.split(",") if c]
+        selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
+        temp = args.output.with_suffix(".part")
+        temp.write_text(json.dumps([os.environ["GITHUB_SHA"], selectors], default=sorted))
+        temp.replace(args.output)
     elif args.command == "macos":
         run_macos(
             [c for c in args.crates.split(",") if c],
