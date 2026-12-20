@@ -32,6 +32,16 @@ impl Default for Applied {
     }
 }
 
+impl Applied {
+    pub fn for_fresh_page(zoom: f64, kept: Applied) -> Self {
+        Self {
+            zoom,
+            asleep: kept.asleep,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabSwitchTicket {
     pub tab: TabId,
