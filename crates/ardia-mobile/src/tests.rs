@@ -951,6 +951,24 @@ async fn deck_snapshot_matches_snapshot_and_deck_order_in_one_read() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_empty_refresh_shares_the_warm_index_with_readers() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    crate::omnibox::refresh_index(&core.inner).unwrap();
+    let reader = core.inner.omnibox.read_index();
+    let inner = Arc::clone(&core.inner);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let refresh = std::thread::spawn(move || {
+        tx.send(crate::omnibox::refresh_index(&inner)).unwrap();
+    });
+    let result = rx.recv_timeout(std::time::Duration::from_secs(2));
+    drop(reader);
+    refresh.join().unwrap();
+    assert_eq!(result, Ok(Ok(())));
+    core.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn visits_patch_the_live_index_into_what_a_rebuild_produces() {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::open(config(dir.path(), None)).await.unwrap();
