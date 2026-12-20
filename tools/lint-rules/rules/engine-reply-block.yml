@@ -1,0 +1,18 @@
+id: engine-reply-block
+language: rust
+severity: error
+message: "[ardia perf] Reply::block parks the thread until Chromium answers, and Chromium answers on the main thread's run loop"
+note: "Called on the main thread it never returns, because the reply it waits for is delivered by the run loop it is blocking; called anywhere else it parks a worker for as long as the main thread is busy. Await the Reply in cx.spawn or a background task, or poll it with try_take from a timer. Tests are not flagged."
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/test_support.rs
+  - third_party/**
+rule:
+  all:
+    - pattern: $REPLY.block()
+    - not:
+        matches: in-test-code

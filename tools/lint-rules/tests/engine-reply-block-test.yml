@@ -1,0 +1,39 @@
+id: engine-reply-block
+valid:
+  - |
+    fn load(engine: &dyn BrowserEngine, cx: &mut App) {
+        let reply = engine.load_profile("Work");
+        cx.spawn(async move |_| reply.await).detach();
+    }
+  - |
+    fn wait(executor: &BackgroundExecutor, task: Task<()>) {
+        executor.block(task);
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn loads() {
+            let profile = engine.load_profile("Work").block().unwrap();
+        }
+    }
+  - |
+    #[test]
+    fn asks() {
+        assert!(engine.ask_before_leaving(tab).block().unwrap());
+    }
+invalid:
+  - |
+    fn open_profile(engine: &dyn BrowserEngine, cx: &mut App) {
+        let profile = engine.load_profile("Work").block();
+    }
+  - |
+    impl Render for V {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let leave = self.engine.ask_before_leaving(self.tab).block().unwrap_or(false);
+            div()
+        }
+    }
+  - |
+    fn worker(reply: Reply<bool>) -> bool {
+        reply.block().unwrap_or(false)
+    }
