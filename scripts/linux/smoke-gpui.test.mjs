@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { FIELD_COLOR, PAGE_COLOR, X11_COMMAND_BAR_SHOTS, X11_MENU_SHOTS, verifyX11CommandBar, backtraceCommand, displayLaunch, isTransientStartupTimeout, menuBoxOverPage, pagePressAway, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
@@ -909,7 +909,7 @@ test("a signal while the launcher runs reaches it, SIGINT included, and the comp
 const ON_PATH = (tool) => spawnSync("sh", ["-c", `command -v ${tool}`]).status === 0;
 const REAL_X = ON_PATH("xvfb-run") && ON_PATH("xcompmgr") && ON_PATH("python3");
 const NEEDS_REAL_X = { skip: !REAL_X && "needs xvfb-run, xcompmgr and python3 (the Linux workflow installs them)" };
-const SELECTION_OWNED = `import ctypes, sys
+const SELECTION_OWNED = `import ctypes, sys, time
 x = ctypes.CDLL("libX11.so.6")
 x.XOpenDisplay.restype = ctypes.c_void_p
 x.XOpenDisplay.argtypes = [ctypes.c_char_p]
@@ -919,8 +919,18 @@ x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
 x.XGetSelectionOwner.restype = ctypes.c_ulong
 x.XGetSelectionOwner.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
 display = x.XOpenDisplay(None)
+if not display:
+    sys.stderr.write("selection-owned: can't open the X display $DISPLAY names\\n")
+    sys.exit(2)
 name = ("_NET_WM_CM_S%d" % x.XDefaultScreen(display)).encode()
-sys.exit(0 if x.XGetSelectionOwner(display, x.XInternAtom(display, name, 0)) else 1)
+atom = x.XInternAtom(display, name, 0)
+wait = sys.argv[1] if len(sys.argv) > 1 else ""
+for attempt in range(200 if wait else 1):
+    if bool(x.XGetSelectionOwner(display, atom)) == (wait != "unowned"):
+        sys.exit(0)
+    if wait:
+        time.sleep(0.05)
+sys.exit(1)
 `;
 
 function onRealX(t, script, screens = "-screen 0 640x480x24") {
@@ -947,15 +957,58 @@ test("on a real X server a compositor already running is reused, and one that re
   const external = (launcher) =>
     onRealX(
       t,
-      `xcompmgr -n & C=$!; export C; for attempt in $(seq 1 200); do python3 -I "$1" && break; sleep 0.05; done; "$0" sh -c '${launcher}' sh "$1"; status=$?; kill "$C" 2>/dev/null; exit "$status"`,
+      `xcompmgr -n & C=$!; export C; python3 -I "$1" owned || { status=$?; kill "$C" 2>/dev/null; exit "$status"; }; "$0" sh -c '${launcher}' sh "$1"; status=$?; kill "$C" 2>/dev/null; exit "$status"`,
     );
   const steady = external('test -z "$(pgrep -P "$PPID" -x xcompmgr)" && python3 -I "$1"');
   assert.equal(steady.status, 0, steady.output);
   const restarted = external(
-    'kill "$C"; for attempt in $(seq 1 200); do python3 -I "$1" || break; sleep 0.05; done; (xcompmgr -n &); for attempt in $(seq 1 200); do python3 -I "$1" && exit 0; sleep 0.05; done; exit 3',
+    'kill "$C"; python3 -I "$1" unowned || exit; (xcompmgr -n &); python3 -I "$1" owned || exit 3',
   );
   assert.equal(restarted.status, 71, restarted.output);
   assert.match(restarted.output, /went away while the command ran \(it exited 0\)/);
+});
+
+test("the selection probe names a missing display once and stops instead of retrying it", NEEDS_REAL_X, (t) => {
+  const probe = join(makeTempDir(t), "selection-owned.py");
+  writeFileSync(probe, SELECTION_OWNED);
+  for (const wait of ["owned", "unowned", ""]) {
+    const started = Date.now();
+    const run = spawnSync("python3", ["-I", probe, ...(wait ? [wait] : [])], { encoding: "utf8", timeout: 20000, env: { ...process.env, DISPLAY: ":4093" } });
+    assert.equal(run.status, 2, `${wait || "probe"}: ${run.signal ?? ""} ${run.stderr}`);
+    assert.equal(run.stderr.match(/can't open the X display/g)?.length, 1, run.stderr);
+    assert.ok(Date.now() - started < 5000, `${wait || "probe"} retried a display that isn't there`);
+  }
+});
+
+test("every X11 helper checks that XOpenDisplay opened the display before using it", () => {
+  const sources = [
+    ["the selection probe", SELECTION_OWNED],
+    ...readdirSync(new URL(".", import.meta.url), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && !entry.name.endsWith(".mjs"))
+      .map((entry) => entry.name)
+      .map((name) => [name, readFileSync(new URL(`./${name}`, import.meta.url), "utf8")])
+      .filter(([, source]) => source.includes("XOpenDisplay(")),
+  ];
+  assert.ok(sources.length >= 4, sources.map(([name]) => name).join(", "));
+  for (const [name, source] of sources) {
+    const lines = source.split("\n");
+    const calls = lines.filter((line) => line.includes("XOpenDisplay(")).length;
+    const opens = lines.flatMap((line, index) => {
+      const opened = line.match(/^\s*([\w.]+) = \w+\.XOpenDisplay\(/);
+      return opened ? [[opened[1], index]] : [];
+    });
+    assert.ok(opens.length > 0, `${name} no longer opens a display; drop it from this check`);
+    assert.equal(opens.length, calls, `${name} calls XOpenDisplay in a form this check can't follow; assign it to a handle on its own line`);
+    for (const [handle, index] of opens) {
+      const guard = lines[index + 1] ?? "";
+      assert.match(guard, new RegExp(`^\\s*if not ${handle.replace(".", "\\.")}:`), `${name} uses ${handle} without checking XOpenDisplay returned one`);
+      const depth = guard.match(/^\s*/)[0].length;
+      const rest = lines.slice(index + 2).filter((line) => line.trim());
+      const end = rest.findIndex((line) => line.match(/^\s*/)[0].length <= depth);
+      const branch = end === -1 ? rest : rest.slice(0, end);
+      assert.ok(branch.some((line) => /^\s*(raise\b|return\b|sys\.exit\()/.test(line)), `${name} goes on using ${handle} after XOpenDisplay failed; raise, return or exit in that branch`);
+    }
+  }
 });
 
 test("displayLaunch passes the debugging port to the first launch only, never to hand-offs", () => {
