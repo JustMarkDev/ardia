@@ -148,6 +148,14 @@ impl Shell {
             }
         };
         crate::window_watch::utility_opened(handle, kind, cx);
+        if kind == UtilityWindowKind::Settings {
+            let _ = handle.update(cx, |_, window, _| {
+                crate::mouse_shortcuts::note_settings_window(
+                    handle.window_id(),
+                    crate::mouse_shortcuts::native_number_of(window),
+                );
+            });
+        }
         self.observe_utility(kind, handle, cx);
         crate::window_roles::restack_utilities(&self.coordinator, cx);
         self.utility.insert(kind, handle);

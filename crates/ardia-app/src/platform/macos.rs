@@ -194,6 +194,8 @@ mod plugin_process_tests;
 pub(crate) mod plugin_secrets;
 #[path = "../plugins/v3/host/net/stream/unix/socket.rs"]
 pub(crate) mod plugin_socket;
+#[path = "../pointer/macos.rs"]
+pub(crate) mod pointer_input;
 #[path = "../policy/macos.rs"]
 pub mod policy;
 #[path = "../popup_host/macos.rs"]

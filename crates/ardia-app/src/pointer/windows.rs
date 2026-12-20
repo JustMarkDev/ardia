@@ -1,73 +1,108 @@
 use std::time::Instant;
 
-use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HC_ACTION, HHOOK, MSG, PM_REMOVE, SetWindowsHookExW, WH_GETMESSAGE, WM_KEYDOWN,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMBUTTONDOWN, WM_NCRBUTTONDOWN,
-    WM_NCXBUTTONDOWN, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDBLCLK,
-    WM_XBUTTONDOWN, WM_XBUTTONUP,
+    CallNextHookEx, GA_ROOT, GetAncestor, HC_ACTION, HHOOK, MSG, PM_REMOVE, SetWindowsHookExW,
+    WH_GETMESSAGE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+    WM_NCMBUTTONDOWN, WM_NCMBUTTONUP, WM_NCRBUTTONDOWN, WM_NCXBUTTONDOWN, WM_NCXBUTTONUP, WM_NULL,
+    WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
+    WM_XBUTTONUP, XBUTTON1, XBUTTON2,
 };
 
-use crate::peek_links::{KEY_COMMAND, KEY_CONTROL, KEY_OPTION, KEY_SHIFT};
+use crate::pointer::{PointerButton, PointerKey, PointerKeys, PointerPhase};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Input {
-    LeftPress,
-    LeftRelease,
-    Other,
+    Button(PointerPhase, PointerButton),
+    Key,
 }
 
-pub fn input_of(message: u32) -> Option<Input> {
+fn x_button(wparam: WPARAM) -> Option<PointerButton> {
+    match ((wparam >> 16) & 0xffff) as u16 {
+        XBUTTON1 => Some(PointerButton::Back),
+        XBUTTON2 => Some(PointerButton::Forward),
+        _ => None,
+    }
+}
+
+pub fn input_of(message: u32, wparam: WPARAM) -> Option<Input> {
+    use PointerButton::{Left, Middle, Right};
+    use PointerPhase::{Down, Up};
     Some(match message {
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
-            Input::LeftPress
+            Input::Button(Down, Left)
         }
-        WM_LBUTTONUP | WM_NCLBUTTONUP => Input::LeftRelease,
-        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_NCRBUTTONDOWN | WM_MBUTTONDOWN
-        | WM_MBUTTONDBLCLK | WM_MBUTTONUP | WM_NCMBUTTONDOWN | WM_XBUTTONDOWN
-        | WM_XBUTTONDBLCLK | WM_XBUTTONUP | WM_NCXBUTTONDOWN | WM_KEYDOWN | WM_SYSKEYDOWN => {
-            Input::Other
+        WM_LBUTTONUP | WM_NCLBUTTONUP => Input::Button(Up, Left),
+        WM_RBUTTONDOWN | WM_RBUTTONDBLCLK | WM_NCRBUTTONDOWN => Input::Button(Down, Right),
+        WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_NCMBUTTONDOWN => Input::Button(Down, Middle),
+        WM_MBUTTONUP | WM_NCMBUTTONUP => Input::Button(Up, Middle),
+        WM_XBUTTONDOWN | WM_XBUTTONDBLCLK | WM_NCXBUTTONDOWN => {
+            Input::Button(Down, x_button(wparam)?)
         }
+        WM_XBUTTONUP | WM_NCXBUTTONUP => Input::Button(Up, x_button(wparam)?),
+        WM_KEYDOWN | WM_SYSKEYDOWN => Input::Key,
         _ => return None,
     })
 }
 
-pub fn keys_held(held: impl Fn(u16) -> bool) -> u8 {
-    let mut keys = 0;
-    if held(VK_SHIFT) {
-        keys |= KEY_SHIFT;
-    }
-    if held(VK_MENU) {
-        keys |= KEY_OPTION;
-    }
-    if held(VK_LWIN) || held(VK_RWIN) {
-        keys |= KEY_COMMAND;
-    }
-    if held(VK_CONTROL) {
-        keys |= KEY_CONTROL;
-    }
-    keys
+pub fn keys_held(held: impl Fn(u16) -> bool) -> PointerKeys {
+    PointerKeys::of(|key| match key {
+        PointerKey::Shift => held(VK_SHIFT),
+        PointerKey::Alt => held(VK_MENU),
+        PointerKey::Platform => held(VK_LWIN) || held(VK_RWIN),
+        PointerKey::Control => held(VK_CONTROL),
+    })
 }
 
 fn held_now(key: u16) -> bool {
     unsafe { GetKeyState(i32::from(key)) < 0 }
 }
 
-pub fn note(message: u32, at: Instant) {
-    match input_of(message) {
-        Some(Input::LeftPress) => crate::peek_links::note_mouse_down(),
-        Some(Input::LeftRelease) => crate::peek_links::note_mouse_up(keys_held(held_now), at),
-        Some(Input::Other) => crate::link_clicks::note_input(at),
-        None => {}
+fn in_settings(hwnd: HWND) -> bool {
+    !hwnd.is_null()
+        && crate::mouse_shortcuts::is_settings_window(unsafe { GetAncestor(hwnd, GA_ROOT) } as isize)
+}
+
+pub fn shortcut_button(button: PointerButton) -> bool {
+    matches!(
+        button,
+        PointerButton::Middle | PointerButton::Back | PointerButton::Forward
+    )
+}
+
+pub fn note(seen: &MSG, at: Instant) -> bool {
+    match input_of(seen.message, seen.wParam) {
+        Some(Input::Button(phase, button)) => {
+            let keys = keys_held(held_now);
+            crate::pointer::note_button(phase, button, keys, at);
+            shortcut_button(button)
+                && crate::mouse_shortcuts::handle(
+                    phase,
+                    button,
+                    keys,
+                    in_settings(seen.hwnd),
+                    None,
+                    || None,
+                )
+        }
+        Some(Input::Key) => {
+            crate::pointer::note_input(at);
+            false
+        }
+        None => false,
     }
 }
 
-pub fn install() -> HHOOK {
+pub(crate) fn install() {
+    hook();
+}
+
+pub fn hook() -> HHOOK {
     let hook = unsafe {
         SetWindowsHookExW(
             WH_GETMESSAGE,
@@ -85,8 +120,15 @@ pub fn install() -> HHOOK {
 
 unsafe extern "system" fn message_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && wparam == PM_REMOVE as WPARAM && lparam != 0 {
-        let seen = unsafe { std::ptr::read_unaligned(lparam as *const MSG) };
-        note(seen.message, Instant::now());
+        let message = lparam as *mut MSG;
+        let seen = unsafe { std::ptr::read_unaligned(message) };
+        if note(&seen, Instant::now()) {
+            let swallowed = MSG {
+                message: WM_NULL,
+                ..seen
+            };
+            unsafe { std::ptr::write_unaligned(message, swallowed) };
+        }
     }
     unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
 }
@@ -95,7 +137,9 @@ unsafe extern "system" fn message_hook(code: i32, wparam: WPARAM, lparam: LPARAM
 mod tests {
     use super::*;
     use crate::control_scope::ControlScope;
-    use crate::peek_links::{LinkAction, decide, last_mouse_up};
+    use crate::peek_links::{
+        KEY_COMMAND, KEY_CONTROL, KEY_OPTION, KEY_SHIFT, LinkAction, decide, last_mouse_up,
+    };
     use ardia_state::TabId;
     use serde_json::json;
     use windows_sys::Win32::Foundation::HWND;
@@ -187,28 +231,46 @@ mod tests {
     }
 
     #[test]
-    fn only_a_left_release_records_the_keys_a_peek_checks() {
-        assert_eq!(input_of(WM_LBUTTONUP), Some(Input::LeftRelease));
-        assert_eq!(input_of(WM_NCLBUTTONUP), Some(Input::LeftRelease));
-        assert_eq!(input_of(WM_LBUTTONDOWN), Some(Input::LeftPress));
-        assert_eq!(input_of(WM_LBUTTONDBLCLK), Some(Input::LeftPress));
-        assert_eq!(input_of(WM_RBUTTONDOWN), Some(Input::Other));
-        assert_eq!(input_of(WM_SYSKEYDOWN), Some(Input::Other));
-        assert_eq!(input_of(WM_MOUSEMOVE), None);
+    fn every_button_message_maps_to_one_pointer_event() {
+        use PointerButton::{Back, Forward, Left, Middle, Right};
+        use PointerPhase::{Down, Up};
+        let x1 = (XBUTTON1 as WPARAM) << 16;
+        let x2 = (XBUTTON2 as WPARAM) << 16;
+        for (message, wparam, input) in [
+            (WM_LBUTTONDOWN, 0, Some(Input::Button(Down, Left))),
+            (WM_LBUTTONDBLCLK, 0, Some(Input::Button(Down, Left))),
+            (WM_LBUTTONUP, 0, Some(Input::Button(Up, Left))),
+            (WM_NCLBUTTONUP, 0, Some(Input::Button(Up, Left))),
+            (WM_RBUTTONDOWN, 0, Some(Input::Button(Down, Right))),
+            (WM_MBUTTONDOWN, 0, Some(Input::Button(Down, Middle))),
+            (WM_MBUTTONUP, 0, Some(Input::Button(Up, Middle))),
+            (WM_NCMBUTTONUP, 0, Some(Input::Button(Up, Middle))),
+            (WM_XBUTTONDOWN, x1, Some(Input::Button(Down, Back))),
+            (WM_XBUTTONDOWN, x2, Some(Input::Button(Down, Forward))),
+            (WM_XBUTTONUP, x1, Some(Input::Button(Up, Back))),
+            (WM_NCXBUTTONUP, x2, Some(Input::Button(Up, Forward))),
+            (WM_XBUTTONDOWN, 0, None),
+            (WM_SYSKEYDOWN, 0, Some(Input::Key)),
+            (WM_MOUSEMOVE, 0, None),
+        ] {
+            assert_eq!(input_of(message, wparam), input, "message {message:#x}");
+        }
+        assert!(shortcut_button(Middle) && shortcut_button(Back) && shortcut_button(Forward));
+        assert!(!shortcut_button(Left) && !shortcut_button(Right));
     }
 
     #[test]
     fn windows_keys_map_to_the_page_scripts_key_names() {
-        assert_eq!(keys_held(|key| key == VK_SHIFT), KEY_SHIFT);
-        assert_eq!(keys_held(|key| key == VK_MENU), KEY_OPTION);
-        assert_eq!(keys_held(|key| key == VK_RWIN), KEY_COMMAND);
-        assert_eq!(keys_held(|key| key == VK_CONTROL), KEY_CONTROL);
+        assert_eq!(keys_held(|key| key == VK_SHIFT).link_keys(), KEY_SHIFT);
+        assert_eq!(keys_held(|key| key == VK_MENU).link_keys(), KEY_OPTION);
+        assert_eq!(keys_held(|key| key == VK_RWIN).link_keys(), KEY_COMMAND);
+        assert_eq!(keys_held(|key| key == VK_CONTROL).link_keys(), KEY_CONTROL);
         assert_eq!(
-            keys_held(|key| key == VK_MENU || key == VK_CONTROL),
+            keys_held(|key| key == VK_MENU || key == VK_CONTROL).link_keys(),
             KEY_OPTION | KEY_CONTROL,
             "AltGr is Ctrl+Alt, which the page never peeks with"
         );
-        assert_eq!(keys_held(|_| false), 0);
+        assert_eq!(keys_held(|_| false), PointerKeys::NONE);
     }
 
     #[test]
@@ -216,7 +278,7 @@ mod tests {
         let scope = ControlScope::fresh();
         let page = Page::open();
         assert!(!page.0.is_null());
-        let hook = Hook(install());
+        let hook = Hook(hook());
         assert!(!hook.0.is_null(), "the click hook installs on this thread");
         let tab = TabId::new("tab");
 
@@ -268,7 +330,7 @@ mod tests {
     fn a_plain_click_or_a_new_press_does_not_open_a_shift_peek() {
         let scope = ControlScope::fresh();
         let page = Page::open();
-        let _hook = Hook(install());
+        let _hook = Hook(hook());
         let tab = TabId::new("tab");
         let mut state = state();
         std::sync::Arc::make_mut(&mut state.settings).peek_modifier =

@@ -2,11 +2,15 @@ use std::sync::Weak;
 
 use crate::coordinator::AppCoordinator;
 use crate::host_window::backend::ns_window_of;
-use crate::mouse_shortcuts::{MouseEventKind, coordinator, handle};
+use crate::mouse_shortcuts::{coordinator, handle, is_settings_window};
 
 pub fn window_number_of(window: &gpui::Window) -> Option<isize> {
     let ns_window = ns_window_of(window)?;
     Some(unsafe { objc2::msg_send![&*ns_window, windowNumber] })
+}
+
+pub fn native_number_of(window: &gpui::Window) -> Option<isize> {
+    window_number_of(window)
 }
 
 pub fn install(coordinator_ref: Weak<AppCoordinator>) {
@@ -16,30 +20,31 @@ pub fn install(coordinator_ref: Weak<AppCoordinator>) {
     use objc2::{class, msg_send};
     use objc2_app_kit::{NSEvent, NSEventType};
 
+    use crate::platform::pointer_input::{button_of, keys_of, phase_of};
+
     if coordinator().set(coordinator_ref).is_err() {
         return;
     }
     let handler = RcBlock::new(|event: std::ptr::NonNull<NSEvent>| -> *mut NSEvent {
         let shown = unsafe { event.as_ref() };
-        let kind = match shown.r#type() {
-            NSEventType::OtherMouseDown => MouseEventKind::Down,
-            NSEventType::OtherMouseDragged => MouseEventKind::Dragged,
-            NSEventType::OtherMouseUp => MouseEventKind::Up,
-            _ => return event.as_ptr(),
+        let kind = shown.r#type();
+        let other = matches!(
+            kind,
+            NSEventType::OtherMouseDown
+                | NSEventType::OtherMouseDragged
+                | NSEventType::OtherMouseUp
+        );
+        let (Some(phase), Some(button), true) = (phase_of(kind), button_of(shown), other) else {
+            return event.as_ptr();
         };
-        let button = shown.buttonNumber() as i64;
-        let flags = shown.modifierFlags().0 as u64;
+        let keys = keys_of(shown.modifierFlags());
         let window: Option<Retained<AnyObject>> = unsafe { msg_send![shown, window] };
-        let in_settings = window.as_ref().is_some_and(|window| {
-            let title: Option<Retained<objc2_foundation::NSString>> =
-                unsafe { msg_send![&**window, title] };
-            title.is_some_and(|title| title.to_string() == "Settings")
-        });
         let number: isize = unsafe { msg_send![shown, windowNumber] };
         let window_number = (number > 0).then_some(number);
+        let in_settings = window_number.is_some_and(is_settings_window);
         let at = shown.locationInWindow();
         let lands_on = || crate::webkit::page::page_under_press(window.as_deref(), at);
-        if handle(kind, button, flags, in_settings, window_number, lands_on) {
+        if handle(phase, button, keys, in_settings, window_number, lands_on) {
             std::ptr::null_mut()
         } else {
             event.as_ptr()

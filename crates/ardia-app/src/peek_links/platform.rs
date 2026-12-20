@@ -1,4 +1,3 @@
 pub(crate) fn install() {
-    #[cfg(windows)]
-    crate::mouse_watch::install();
+    crate::platform::pointer_hook::install();
 }

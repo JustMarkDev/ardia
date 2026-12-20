@@ -789,3 +789,117 @@ fn a_little_ardia_gesture_whose_window_closed_runs_nothing() {
     };
     assert!(!app.app.run_mouse_gesture(&drawn_on, action("back")));
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Move {
+    PressOnPage,
+    PressOffPage,
+    Drag,
+    Release { enabled: bool, there: bool },
+    Cancel,
+    Clear,
+    Watch { held: bool },
+}
+
+const MOVES: [Move; 10] = [
+    Move::PressOnPage,
+    Move::PressOffPage,
+    Move::Drag,
+    Move::Release {
+        enabled: true,
+        there: true,
+    },
+    Move::Release {
+        enabled: false,
+        there: true,
+    },
+    Move::Release {
+        enabled: true,
+        there: false,
+    },
+    Move::Cancel,
+    Move::Clear,
+    Move::Watch { held: false },
+    Move::Watch { held: true },
+];
+
+#[test]
+fn every_gesture_sequence_up_to_five_moves_ends_or_abandons_its_press() {
+    for code in 0..MOVES.len().pow(5) {
+        let mut rest = code;
+        let moves: [Move; 5] = std::array::from_fn(|_| {
+            let found = MOVES[rest % MOVES.len()];
+            rest /= MOVES.len();
+            found
+        });
+        let mut tracker = Tracker::default();
+        let mut tracking = false;
+        let mut cancelled = false;
+        let mut released_since: Option<f64> = None;
+        let mut x = origin().x;
+        for (step, found) in moves.into_iter().enumerate() {
+            let now = step as f64;
+            match found {
+                Move::PressOnPage | Move::PressOffPage => {
+                    let on_page = matches!(found, Move::PressOnPage);
+                    x = origin().x;
+                    let verdict =
+                        tracker.press(now, on_page.then(|| site("t")), origin(), origin(), false);
+                    assert_eq!(verdict == Verdict::Pass, !on_page, "{moves:?}");
+                    tracking = on_page;
+                    cancelled = false;
+                    released_since = None;
+                }
+                Move::Drag => {
+                    x -= 60.0;
+                    let verdict = tracker.drag(Point::new(x, origin().y));
+                    assert_eq!(verdict == Verdict::Pass, !tracking, "{moves:?}");
+                    if tracking && cancelled {
+                        assert_eq!(verdict, Verdict::Swallow, "{moves:?}");
+                    }
+                }
+                Move::Release { enabled, there } => {
+                    let release =
+                        tracker.release(now, Point::new(x, origin().y), enabled, |_, _| there);
+                    let expected_pass = !tracking;
+                    assert_eq!(release == Release::Pass, expected_pass, "{moves:?}");
+                    if tracking && (cancelled || !enabled) {
+                        assert_eq!(release, Release::Cancelled, "{moves:?}");
+                    } else if tracking && !there {
+                        assert_eq!(release, Release::PageGone, "{moves:?}");
+                    }
+                    tracking = false;
+                }
+                Move::Cancel => {
+                    assert_eq!(tracker.cancel(), tracking && !cancelled, "{moves:?}");
+                    cancelled |= tracking;
+                }
+                Move::Clear => {
+                    tracker.clear();
+                    tracking = false;
+                    assert_eq!(tracker.queued_replays(), 0);
+                }
+                Move::Watch { held } => {
+                    let abandoned = tracker.watch(now, held);
+                    let expected = tracking
+                        && !held
+                        && released_since.is_some_and(|since| now - since > LOST_RELEASE_SECONDS);
+                    assert_eq!(abandoned, expected, "{moves:?}");
+                    if tracking {
+                        released_since = match (held, released_since) {
+                            (true, _) => None,
+                            (false, None) => Some(now),
+                            (false, since) => since,
+                        };
+                    }
+                    if abandoned {
+                        tracking = false;
+                        assert_eq!(tracker.outcome(), &Outcome::Abandoned);
+                    }
+                }
+            }
+            assert_eq!(tracker.is_tracking(), tracking, "{moves:?} at {step}");
+            assert!(tracker.queued_replays() <= 2);
+        }
+    }
+}

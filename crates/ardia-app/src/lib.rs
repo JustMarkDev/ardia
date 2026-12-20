@@ -129,8 +129,6 @@ pub mod menu_tracking;
 pub mod middle_click_autoscroll;
 pub mod mouse_gestures;
 pub mod mouse_shortcuts;
-#[cfg(windows)]
-pub mod mouse_watch;
 #[cfg(unix)]
 pub use platform::messaging as native_messaging;
 pub mod native_popover;
@@ -169,6 +167,7 @@ pub mod pip_telemetry;
 #[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
 mod platform;
 pub mod plugins;
+pub mod pointer;
 pub mod pointer_hold;
 pub use platform::policy;
 pub mod popup_host;

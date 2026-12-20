@@ -156,6 +156,7 @@ fn open_placeholder_with_focus(
 fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
     cx.on_window_closed(move |cx, closed| {
         crate::window_watch::closed(closed);
+        crate::mouse_shortcuts::forget_settings_window(closed);
         Shell::window_closed(&coordinator, closed);
         if let Some(window) = coordinator.state_window_for_gpui(closed) {
             coordinator.unregister_gpui_window(window);

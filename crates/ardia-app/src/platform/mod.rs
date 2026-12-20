@@ -119,6 +119,9 @@ pub(crate) mod plugin_dialog;
 #[cfg(unix)]
 #[path = "../plugins/v3/host/process/posix.rs"]
 pub(crate) mod plugin_process;
+#[cfg_attr(windows, path = "../pointer/windows.rs")]
+#[cfg_attr(not(windows), path = "../pointer/desktop.rs")]
+pub(crate) mod pointer_hook;
 #[path = "../policy.rs"]
 pub mod policy;
 #[path = "../private_pasteboard/platform.rs"]

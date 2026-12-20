@@ -1,0 +1,25 @@
+id: pointer-core-native-input
+language: rust
+severity: error
+message: "the shared pointer core reads a native input API: translate NSEvent, Win32 or X11 input into crate::pointer's PointerPhase, PointerButton and PointerKeys in a platform adapter and hand the shared core only those"
+note: "Mouse gestures, mouse-button shortcuts and Shift/Alt-click Peek share one core (crate::pointer, crate::mouse_shortcuts, crate::mouse_gestures, crate::peek_links) on macOS, Windows and Linux. Native event types, modifier bits and hooks belong in the thin adapters (pointer/macos.rs, pointer/windows.rs, pointer/desktop.rs, mouse_gestures/mac.rs, mouse_shortcuts/macos.rs, peek_links/macos.rs), so a fix to the core reaches every platform at once (#12390)."
+files:
+  - crates/ardia-app/src/pointer/mod.rs
+  - crates/ardia-app/src/pointer/tests.rs
+  - crates/ardia-app/src/mouse_shortcuts/mod.rs
+  - crates/ardia-app/src/mouse_gestures.rs
+  - crates/ardia-app/src/mouse_gestures/strokes.rs
+  - crates/ardia-app/src/mouse_gestures/dispatch.rs
+  - crates/ardia-app/src/peek_links.rs
+rule:
+  any:
+    - kind: use_declaration
+      regex: '(^use|[\s{(,])\s*(objc2\w*|block2|windows_sys|windows|x11rb|x11|xcb|wayland_client)::'
+    - kind: scoped_identifier
+      regex: '^(objc2\w*|block2|windows_sys|windows|x11rb|x11|xcb|wayland_client)::'
+    - kind: attribute_item
+      regex: 'cfg\w*\(.*\b(target_os|windows|unix|target_family)\b'
+    - any:
+        - kind: identifier
+        - kind: type_identifier
+      regex: '^(NSEvent\w*|HWND|HHOOK|MSG|WPARAM|LPARAM|GetKeyState|GetAsyncKeyState|SetWindowsHookExW|XButtonEvent|VK_[A-Z0-9_]+|WM_[A-Z]*BUTTON[A-Z]*)$'

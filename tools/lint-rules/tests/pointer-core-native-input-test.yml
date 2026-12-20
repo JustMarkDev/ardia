@@ -1,0 +1,16 @@
+id: pointer-core-native-input
+valid:
+  - "use ardia_state::windows::WindowKind;"
+  - "pub fn note_button(phase: PointerPhase, button: PointerButton, keys: PointerKeys, at: Instant) {\n    crate::peek_links::note_mouse_up(keys.link_keys(), at);\n}"
+  - "#[cfg(test)]\nmod tests;"
+  - "#[cfg(kani)]\n#[kani::proof]\nfn proof() {}"
+  - "fn handle(phase: PointerPhase, button: PointerButton) -> bool {\n    claims.feed(phase, button, || None, || None, |_| true) == ClaimVerdict::Pass\n}"
+invalid:
+  - "use windows_sys::Win32::UI::WindowsAndMessaging::MSG;"
+  - "use objc2_app_kit::{NSEvent, NSEventType};"
+  - "fn keys(flags: u64) -> bool {\n    flags & objc2_app_kit::NSEventModifierFlags::Shift.0 as u64 != 0\n}"
+  - "#[cfg(windows)]\nfn install() {}"
+  - "#[cfg(target_os = \"macos\")]\nfn install() {}"
+  - "fn kind(message: u32) -> bool {\n    message == WM_XBUTTONDOWN\n}"
+  - "fn held() -> bool {\n    unsafe { GetKeyState(VK_SHIFT as i32) < 0 }\n}"
+  - "fn button(event: &NSEvent) -> i64 {\n    event.buttonNumber() as i64\n}"

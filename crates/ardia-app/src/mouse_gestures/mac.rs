@@ -65,9 +65,9 @@ fn notification_center() -> Option<Retained<AnyObject>> {
     unsafe { msg_send![class!(NSNotificationCenter), defaultCenter] }
 }
 
-fn observe(name: &str, object: Option<&AnyObject>) -> Option<Retained<AnyObject>> {
+fn observe(name: &str, object: Option<&AnyObject>, then: fn()) -> Option<Retained<AnyObject>> {
     let center = notification_center()?;
-    let block = RcBlock::new(|_: NonNull<AnyObject>| cancel_on_main());
+    let block = RcBlock::new(move |_: NonNull<AnyObject>| then());
     crate::note_center::observe_on(
         &center,
         name,
@@ -78,7 +78,11 @@ fn observe(name: &str, object: Option<&AnyObject>) -> Option<Retained<AnyObject>
 }
 
 fn observe_resign_active() {
-    std::mem::forget(observe("NSApplicationDidResignActiveNotification", None));
+    std::mem::forget(observe(
+        "NSApplicationDidResignActiveNotification",
+        None,
+        crate::pointer::focus_lost,
+    ));
 }
 
 fn stop_observing_close() {
@@ -208,7 +212,7 @@ fn began(me: &AppCoordinator, event: NonNull<NSEvent>) -> bool {
     CLOSING.set(
         window
             .as_deref()
-            .and_then(|w| observe("NSWindowWillCloseNotification", Some(w))),
+            .and_then(|w| observe("NSWindowWillCloseNotification", Some(w), cancel_on_main)),
     );
     WINDOW.set(window);
     let serial = GESTURE.get().wrapping_add(1);

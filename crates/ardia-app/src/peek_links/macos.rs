@@ -1,8 +1,7 @@
 use std::time::Instant;
 
-use crate::peek_links::{
-    KEY_COMMAND, KEY_CONTROL, KEY_OPTION, KEY_SHIFT, note_mouse_down, note_mouse_up,
-};
+use crate::platform::pointer_input::keys_of;
+use crate::pointer::{PointerButton, PointerPhase, note_button, note_input};
 
 pub(crate) fn install() {
     use block2::RcBlock;
@@ -15,7 +14,12 @@ pub(crate) fn install() {
         let shown = unsafe { event.as_ref() };
         match shown.r#type() {
             NSEventType::LeftMouseDown => {
-                note_mouse_down();
+                note_button(
+                    PointerPhase::Down,
+                    PointerButton::Left,
+                    keys_of(shown.modifierFlags()),
+                    Instant::now(),
+                );
                 if shown
                     .modifierFlags()
                     .contains(NSEventModifierFlags::Control)
@@ -33,26 +37,20 @@ pub(crate) fn install() {
                     ardia_ui::press_telemetry::note_page_press(tab.as_str());
                 }
             }
-            NSEventType::LeftMouseUp => {
-                let flags = shown.modifierFlags();
-                let mut keys = 0u8;
-                if flags.contains(NSEventModifierFlags::Shift) {
-                    keys |= KEY_SHIFT;
-                }
-                if flags.contains(NSEventModifierFlags::Option) {
-                    keys |= KEY_OPTION;
-                }
-                if flags.contains(NSEventModifierFlags::Command) {
-                    keys |= KEY_COMMAND;
-                }
-                if flags.contains(NSEventModifierFlags::Control) {
-                    keys |= KEY_CONTROL;
-                }
-                note_mouse_up(keys, Instant::now());
-            }
+            NSEventType::LeftMouseUp => note_button(
+                PointerPhase::Up,
+                PointerButton::Left,
+                keys_of(shown.modifierFlags()),
+                Instant::now(),
+            ),
             NSEventType::RightMouseDown => {
                 let now = Instant::now();
-                crate::link_clicks::note_input(now);
+                note_button(
+                    PointerPhase::Down,
+                    PointerButton::Right,
+                    keys_of(shown.modifierFlags()),
+                    now,
+                );
                 let at = shown.locationInWindow();
                 crate::content_blocker::menu_pick::note_right_press(
                     shown.windowNumber(),
@@ -60,7 +58,7 @@ pub(crate) fn install() {
                     now,
                 );
             }
-            _ => crate::link_clicks::note_input(Instant::now()),
+            _ => note_input(Instant::now()),
         }
         event.as_ptr()
     });
