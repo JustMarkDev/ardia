@@ -1,0 +1,41 @@
+id: no-sync-heavy-in-pressure-or-trim
+language: rust
+severity: error
+message: "[ardia perf] synchronous heavy trim, fs::write, or serde_json::to_vec inside memory-pressure, trim, or render path stalls the main thread"
+note: "Move allocator trims (malloc_trim, HeapCompact, malloc_zone_pressure_relief), disk writes, and JSON serialization off the main thread onto a low-priority background thread."
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/test_support.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: std::fs::write($$$)
+        - pattern: fs::write($$$)
+        - pattern: serde_json::to_vec($$$)
+        - pattern: serde_json::to_vec_pretty($$$)
+        - pattern: libc::malloc_trim($$$)
+        - pattern: malloc_trim($$$)
+        - pattern: HeapCompact($$$)
+        - pattern: malloc_zone_pressure_relief($$$)
+    - any:
+        - matches: render-scope
+        - inside:
+            stopBy: end
+            kind: function_item
+            has:
+              field: name
+              regex: '(memory_pressure|memory_trim|trim_process_memory|trim_memory|on_memory_warning|sweep_if_due|lifecycle_tick)'
+    - not:
+        inside:
+          stopBy: end
+          kind: call_expression
+          has:
+            field: function
+            regex: '(background_spawn|background_executor\(\)\.spawn|thread::spawn|thread::Builder::new\(\)[\s\S]*\.spawn)$'
+    - not:
+        matches: in-deferred-closure
+    - not:
+        matches: in-test-code

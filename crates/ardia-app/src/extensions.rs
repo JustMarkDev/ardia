@@ -1807,10 +1807,29 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("dropped_crx_refused");
             return;
         }
-        for path in ardia_ui::host_data::crx_paths(paths) {
-            ardia_telemetry::counts::count("dropped_crx_from_pages");
-            self.stage_crx_install(&profile, Some(tab), &path);
+        let paths = ardia_ui::host_data::looks_like_crx_paths(paths);
+        if paths.is_empty() {
+            return;
         }
+        let me = self.weak();
+        let carried = crate::counted::carried();
+        let _ = std::thread::Builder::new()
+            .name("ardia-crx-drop-check".into())
+            .spawn(move || {
+                let _counting = carried.enter();
+                let verified = ardia_ui::host_data::crx_paths(&paths);
+                if verified.is_empty() {
+                    return;
+                }
+                if let Some(me) = me.upgrade() {
+                    me.post(move |app| {
+                        for path in verified {
+                            ardia_telemetry::counts::count("dropped_crx_from_pages");
+                            app.stage_crx_install(&profile, Some(tab), &path);
+                        }
+                    });
+                }
+            });
     }
 
     fn install_staged_crx(

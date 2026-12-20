@@ -517,6 +517,11 @@ impl AtlasTextureCache {
         self.len = 0;
     }
 
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
+
     #[inline(always)]
     pub(super) fn get(
         &mut self,

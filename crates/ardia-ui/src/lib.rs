@@ -73,6 +73,16 @@ pub use pages::InternalPage;
 pub use pages::reader::ReaderStatus;
 pub use window::browser_window::BrowserWindowView;
 
+pub fn trim_memory_caches(
+    aggressive: bool,
+    active_tabs: &std::collections::HashSet<ardia_state::TabId>,
+    active_profiles: &std::collections::HashSet<ardia_state::ProfileId>,
+) -> usize {
+    primitives::favicon::trim_caches(aggressive, active_tabs)
+        + winter_icon::trim_caches(aggressive)
+        + sidebar::trim_page_snapshots(active_profiles)
+}
+
 #[cfg(target_os = "macos")]
 use gpui_macos as _;
 

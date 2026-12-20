@@ -108,7 +108,7 @@ pub(crate) fn pinned_site_mark(
     let shown = shown.map(str::trim).filter(|icon| !icon.is_empty());
     PINNED_SITE_ICONS.with(|memo| {
         let memo = memo.borrow();
-        let known = &memo.entries.get(tab)?.value.pinned;
+        let known = &memo.peek(tab)?.pinned;
         if known.host != home
             || (shown.is_some()
                 && shown == known.icon.as_deref()

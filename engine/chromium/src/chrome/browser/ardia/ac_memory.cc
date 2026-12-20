@@ -36,7 +36,8 @@ double ReclaimAllocatorMemory() {
   ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
 #endif
 #if BUILDFLAG(IS_MAC)
-  malloc_zone_pressure_relief(nullptr, 0);
+  constexpr size_t kBoundedPressureReliefGoal = 16u << 20;
+  malloc_zone_pressure_relief(nullptr, kBoundedPressureReliefGoal);
 #endif
   g_trim_pending.store(false);
   return timer.Elapsed().InMillisecondsF();

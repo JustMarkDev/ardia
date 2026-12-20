@@ -874,6 +874,12 @@ impl Platform for MacPlatform {
         Some(MacWindow::ordered_windows())
     }
 
+    fn trim_memory(&self) {
+        MacWindow::trim_memory_all();
+        let renderer_context = self.0.lock().renderer_context.clone();
+        renderer_context.lock().shrink_if_every_user_idle();
+    }
+
     fn open_window(
         &self,
         handle: AnyWindowHandle,

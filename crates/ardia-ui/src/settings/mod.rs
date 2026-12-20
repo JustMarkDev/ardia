@@ -2690,6 +2690,7 @@ impl SettingsWindowView {
         self.sub.memo.frame = Default::default();
         self.note_blocker_outage();
         self.menu_viewport = window.viewport_size();
+        extras::pairing_probe::ensure_pairing_probe(self, cx);
         let blocks = panes::content(self);
         div()
             .id("settings-window")

@@ -263,6 +263,7 @@ pub enum IconRequest {
 }
 
 struct ReadyIcon {
+    url: Arc<str>,
     entry: IconEntry,
     colors: HashSet<[u8; 4]>,
 }
@@ -288,7 +289,8 @@ impl IconCache {
     }
 
     pub fn inked(&mut self, url: &str, color: [u8; 4]) -> Option<Arc<RenderImage>> {
-        let key = (Arc::<str>::from(url), color);
+        let key_url = self.ready.get(url).map(|ready| Arc::clone(&ready.url))?;
+        let key = (key_url, color);
         let image = if let Some(found) = self.inked.remove(&key) {
             found
         } else {
@@ -303,6 +305,30 @@ impl IconCache {
             ready.colors.remove(&color);
         }
         Some(image)
+    }
+
+    pub fn trim_cold(
+        &mut self,
+        active_urls: &HashSet<&str>,
+        keep_page_icon: impl Fn(&str) -> bool,
+    ) -> usize {
+        let mut evicted = Vec::new();
+        self.ready.retain(|key, ready| {
+            if active_urls.contains(key.as_ref())
+                || key.strip_prefix("page|").is_some_and(&keep_page_icon)
+            {
+                return true;
+            }
+            for &color in &ready.colors {
+                evicted.push((Arc::clone(key), color));
+            }
+            false
+        });
+        let removed = evicted.len();
+        for pair in evicted {
+            self.inked.remove(&pair);
+        }
+        removed
     }
 
     fn remove_variants(&mut self, url: Arc<str>, ready: ReadyIcon) {
@@ -388,11 +414,13 @@ impl IconCache {
                 self.revision = self.revision.wrapping_add(1);
                 self.failed.remove(url);
                 self.remove_ready(url);
+                let url_arc: Arc<str> = Arc::from(url);
                 let ready = ReadyIcon {
+                    url: Arc::clone(&url_arc),
                     entry,
                     colors: HashSet::new(),
                 };
-                if let Some((old, evicted)) = self.ready.insert(Arc::from(url), ready) {
+                if let Some((old, evicted)) = self.ready.insert(url_arc, ready) {
                     self.remove_variants(old, evicted);
                 }
             }
@@ -1662,5 +1690,41 @@ pub(crate) mod tests {
                 black_box(white_glyph_image(&icons[i]).unwrap());
             }),
         );
+    }
+
+    #[test]
+    fn trim_cold_preserves_retained_page_icon_templates_and_evicts_stale_ones() {
+        let now = Instant::now();
+        let white_png = png(8, 8, |_, _| [255, 255, 255, 255]);
+        let active_entry = prepare(&white_png).expect("template favicon");
+        let cold_entry = prepare(&white_png).expect("template favicon");
+        let literal_entry = prepare(&white_png).expect("template favicon");
+
+        let mut cache = IconCache::default();
+        let kept_page_key = "default|https://active.example/";
+        let cold_page_key = "default|https://cold.example/";
+        let kept_inked_key = format!("page|{kept_page_key}");
+        let cold_inked_key = format!("page|{cold_page_key}");
+        let literal_url = "https://active.example/favicon.svg";
+
+        cache.settle(&kept_inked_key, Some(active_entry), now);
+        cache.settle(&cold_inked_key, Some(cold_entry), now);
+        cache.settle(literal_url, Some(literal_entry), now);
+
+        let color = [20, 40, 200, 255];
+        assert!(cache.inked(&kept_inked_key, color).is_some());
+        assert!(cache.inked(&cold_inked_key, color).is_some());
+
+        let active_urls: HashSet<&str> = HashSet::from([literal_url]);
+        let retained_page_icons: HashSet<&str> = HashSet::from([kept_page_key]);
+        cache.trim_cold(&active_urls, |page_key| {
+            retained_page_icons.contains(page_key)
+        });
+
+        assert!(cache.get(literal_url).is_some());
+        assert!(cache.get(&kept_inked_key).is_some());
+        assert!(cache.inked(&kept_inked_key, color).is_some());
+        assert!(cache.get(&cold_inked_key).is_none());
+        assert!(cache.inked(&cold_inked_key, color).is_none());
     }
 }

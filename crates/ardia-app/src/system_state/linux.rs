@@ -19,8 +19,31 @@ const POWER_POLL_WAIT_MS: u64 = 5_000;
 
 pub fn trim_process_memory(_engine_trimmed: bool) {
     #[cfg(target_env = "gnu")]
-    unsafe {
-        libc::malloc_trim(0);
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static TRIM_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+        struct TrimInFlightGuard;
+        impl Drop for TrimInFlightGuard {
+            fn drop(&mut self) {
+                TRIM_IN_FLIGHT.store(false, Ordering::Release);
+            }
+        }
+        if TRIM_IN_FLIGHT.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let carried = crate::counted::carried();
+        let spawned = std::thread::Builder::new()
+            .name("ardia-memory-trim".into())
+            .spawn(move || {
+                let _counting = carried.enter();
+                let _guard = TrimInFlightGuard;
+                unsafe {
+                    libc::malloc_trim(0);
+                }
+            });
+        if spawned.is_err() {
+            TRIM_IN_FLIGHT.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -307,6 +330,9 @@ impl Watcher {
         loop {
             self.sample_psi();
             if let Some(hub) = crate::system_state::WatchHub::existing() {
+                if let Some(level) = psi_pressure() {
+                    hub.refresh_memory_pressure(level);
+                }
                 hub.refresh_with(read);
             }
             let deadline = Instant::now() + Duration::from_millis(self.next_timeout_ms());

@@ -1,6 +1,4 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::hash::Hash;
 use std::sync::Arc;
 
 use crate::scale::px;
@@ -23,147 +21,8 @@ pub const MAX_WHITE_GLYPHS_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_DATA_URI: usize = 256 * 1024;
 pub const DATA_URI_SIDE: u32 = 256;
 
-struct LruEntry<V> {
-    value: V,
-    bytes: usize,
-    last_used: u64,
-}
-
-pub(crate) struct BoundedLru<K, V> {
-    cap: usize,
-    max_bytes: usize,
-    total_bytes: usize,
-    clock: u64,
-    entries: HashMap<K, LruEntry<V>>,
-}
-
-impl<K: Eq + Hash + Clone, V> BoundedLru<K, V> {
-    pub(crate) fn new(cap: usize) -> Self {
-        Self::with_max_bytes(cap, usize::MAX)
-    }
-
-    pub(crate) fn with_max_bytes(cap: usize, max_bytes: usize) -> Self {
-        Self {
-            cap: cap.max(1),
-            max_bytes,
-            total_bytes: 0,
-            clock: 0,
-            entries: HashMap::new(),
-        }
-    }
-
-    pub(crate) fn get(&mut self, key: &K) -> Option<&V> {
-        let entry = self.entries.get_mut(key)?;
-        self.clock = self.clock.wrapping_add(1);
-        entry.last_used = self.clock;
-        Some(&entry.value)
-    }
-
-    pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
-        let removed = self.entries.remove(key)?;
-        self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
-        Some(removed.value)
-    }
-
-    pub(crate) fn insert(&mut self, key: K, value: V) {
-        self.insert_sized(key, value, 0);
-    }
-
-    pub(crate) fn insert_evicting(&mut self, key: K, value: V, on_evict: impl FnMut(V)) {
-        self.insert_sized_evicting(key, value, 0, on_evict);
-    }
-
-    pub(crate) fn insert_sized(&mut self, key: K, value: V, bytes: usize) {
-        self.insert_sized_evicting(key, value, bytes, |_| {});
-    }
-
-    pub(crate) fn insert_sized_evicting(
-        &mut self,
-        key: K,
-        value: V,
-        bytes: usize,
-        mut on_evict: impl FnMut(V),
-    ) {
-        if let Some(previous) = self.entries.remove(&key) {
-            self.total_bytes = self.total_bytes.saturating_sub(previous.bytes);
-            on_evict(previous.value);
-        }
-        if bytes > self.max_bytes {
-            on_evict(value);
-            return;
-        }
-        if self.entries.len() >= self.cap {
-            self.evict_oldest_batch(&mut on_evict);
-        }
-        if self.total_bytes > self.max_bytes - bytes {
-            self.evict_for_bytes(bytes, &mut on_evict);
-        }
-        self.clock = self.clock.wrapping_add(1);
-        self.total_bytes = self.total_bytes.saturating_add(bytes);
-        self.entries.insert(
-            key,
-            LruEntry {
-                value,
-                bytes,
-                last_used: self.clock,
-            },
-        );
-    }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn total_bytes(&self) -> usize {
-        self.total_bytes
-    }
-
-    #[cfg(test)]
-    pub(crate) fn clear(&mut self) {
-        self.entries.clear();
-        self.total_bytes = 0;
-        self.clock = 0;
-    }
-
-    fn evict_oldest_batch(&mut self, on_evict: &mut impl FnMut(V)) {
-        let target_evict = (self.cap / 4).max(1).min(self.entries.len());
-        let mut stamps: Vec<(u64, K)> = self
-            .entries
-            .iter()
-            .map(|(k, entry)| (entry.last_used, k.clone()))
-            .collect();
-        let pivot = target_evict - 1;
-        stamps.select_nth_unstable_by_key(pivot, |&(stamp, _)| stamp);
-        for (_, key) in stamps.into_iter().take(target_evict) {
-            if let Some(removed) = self.entries.remove(&key) {
-                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
-                on_evict(removed.value);
-            }
-        }
-    }
-
-    fn evict_for_bytes(&mut self, incoming: usize, on_evict: &mut impl FnMut(V)) {
-        let max_kept = self.max_bytes - incoming;
-        let target = (self.max_bytes - self.max_bytes / 4).min(max_kept);
-        let mut stamps: Vec<(u64, K)> = self
-            .entries
-            .iter()
-            .map(|(k, entry)| (entry.last_used, k.clone()))
-            .collect();
-        stamps.sort_unstable_by_key(|&(stamp, _)| stamp);
-        for (_, key) in stamps {
-            if self.total_bytes <= target {
-                break;
-            }
-            if let Some(removed) = self.entries.remove(&key) {
-                self.total_bytes = self.total_bytes.saturating_sub(removed.bytes);
-                on_evict(removed.value);
-            }
-        }
-    }
-}
+mod lru;
+pub(crate) use lru::BoundedLru;
 
 mod pinned_site_icons;
 pub(crate) use pinned_site_icons::pinned_site_mark;
@@ -605,6 +464,39 @@ thread_local! {
             MAX_TAB_FAVICONS,
             MAX_TAB_FAVICONS_BYTES,
         ));
+}
+
+pub fn trim_caches(
+    aggressive: bool,
+    pinned_tabs: &std::collections::HashSet<ardia_state::TabId>,
+) -> usize {
+    let mut evicted = data_uri::trim(aggressive) + encoded::trim(aggressive);
+    let (tab_cap, tab_bytes, glyph_cap, glyph_bytes, tone_cap) = if aggressive {
+        (
+            MAX_TAB_FAVICONS / 4,
+            MAX_TAB_FAVICONS_BYTES / 4,
+            WHITE_GLYPHS_KEPT / 4,
+            MAX_WHITE_GLYPHS_BYTES / 4,
+            FAVICON_TONES_KEPT / 4,
+        )
+    } else {
+        (
+            MAX_TAB_FAVICONS / 2,
+            MAX_TAB_FAVICONS_BYTES / 2,
+            WHITE_GLYPHS_KEPT / 2,
+            MAX_WHITE_GLYPHS_BYTES / 2,
+            FAVICON_TONES_KEPT / 2,
+        )
+    };
+    evicted += TAB_FAVICONS.with_borrow_mut(|cache| {
+        cache.trim_to_budget(tab_cap, tab_bytes, |id| pinned_tabs.contains(id), |_| {})
+    });
+    evicted += WHITE_GLYPHS
+        .with_borrow_mut(|cache| cache.trim_to_budget(glyph_cap, glyph_bytes, |_| false, |_| {}));
+    evicted += favicon_tones()
+        .lock()
+        .trim_to_budget(tone_cap, usize::MAX, |_| false, |_| {});
+    evicted
 }
 
 pub fn tab_favicon_of(tab: &ardia_state::tabs::Tab) -> Favicon {
@@ -1744,5 +1636,25 @@ mod tests {
             &oldest_redecoded,
             first_image.as_ref().unwrap()
         ));
+    }
+
+    #[test]
+    fn bounded_lru_trim_preserves_pinned_active_entries_and_evicts_coldest() {
+        let mut cache = BoundedLru::with_max_bytes(16, 1600);
+        for key in 0u64..12 {
+            cache.insert_sized(key, key * 10, 100);
+        }
+        assert_eq!(cache.get(&1), Some(&10));
+        let mut evicted = Vec::new();
+        let count = cache.trim_to_budget(4, 400, |key| *key == 0 || *key == 2, |v| evicted.push(v));
+        assert_eq!(count, 8);
+        assert_eq!(cache.len(), 4);
+        assert_eq!(cache.total_bytes(), 400);
+        assert_eq!(cache.get(&0), Some(&0));
+        assert_eq!(cache.get(&2), Some(&20));
+        assert_eq!(cache.get(&1), Some(&10));
+        assert_eq!(cache.get(&11), Some(&110));
+        assert_eq!(cache.get(&3), None);
+        assert_eq!(evicted.len(), 8);
     }
 }

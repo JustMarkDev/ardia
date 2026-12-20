@@ -2599,6 +2599,46 @@ impl MacWindow {
         }
     }
 
+    pub fn trim_memory_all() {
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            if app.is_null() {
+                return;
+            }
+            let windows: *mut AnyObject = msg_send![app, windows];
+            if windows.is_null() {
+                return;
+            }
+            let count: NSUInteger = msg_send![windows, count];
+            let mut states = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                let window: *mut AnyObject = msg_send![windows, objectAtIndex:i];
+                if let Some(window_state) = normal_window_state(window) {
+                    states.push(window_state);
+                }
+            }
+            for window_state in states {
+                let Some(mut lock) = window_state.try_lock() else {
+                    continue;
+                };
+                if lock.closed.load(Ordering::Acquire)
+                    || lock.in_frame_callback
+                    || lock.in_commit_frame
+                    || lock.in_link_step
+                {
+                    continue;
+                }
+                let hidden = !lock.is_occlusion_visible()
+                    || lock.native_window().isMiniaturized()
+                    || !lock.native_window().isVisible();
+                if hidden {
+                    lock.park_drawables();
+                }
+                lock.renderer.trim_unused_memory();
+            }
+        }
+    }
+
     pub fn get_user_tabbing_preference() -> Option<UserTabbingPreference> {
         unsafe {
             let defaults: *mut AnyObject = msg_send![class!(NSUserDefaults), standardUserDefaults];

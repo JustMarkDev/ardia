@@ -109,6 +109,21 @@ pub fn start_data_uri_decoder(
     .detach();
 }
 
+pub(super) fn trim(aggressive: bool) -> usize {
+    let keep_entries = if aggressive {
+        MAX_CACHED / 4
+    } else {
+        MAX_CACHED / 2
+    };
+    let keep_bytes = if aggressive {
+        MAX_DECODED_BYTES / 4
+    } else {
+        MAX_DECODED_BYTES / 2
+    };
+    DECODED
+        .with_borrow_mut(|cache| cache.trim_to_budget(keep_entries, keep_bytes, |_| false, |_| {}))
+}
+
 pub fn prime_data_uri(uri: &str) {
     remember_data_icon(data_key(uri), decode_icon(uri));
 }

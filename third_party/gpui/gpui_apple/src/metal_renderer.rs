@@ -1520,6 +1520,9 @@ impl MetalRenderer {
         if clear_layers {
             self.fast_layers.clear();
             self.visible_tiles.clear();
+            if size.width.0 == 1 && size.height.0 == 1 {
+                self.release_active_caches_for_park();
+            }
         }
         if size.width.0 == 1 && size.height.0 == 1 {
             if clear_layers {
@@ -1534,22 +1537,39 @@ impl MetalRenderer {
         }
     }
 
+    pub fn trim_unused_memory(&mut self) -> usize {
+        for frame in self.chrome_surfaces.0.borrow_mut().iter_mut() {
+            frame.spares.clear();
+        }
+        self.sprite_atlas.trim()
+    }
+
+    fn release_active_caches_for_park(&mut self) {
+        if self.sprite_atlas.gpu_reads().outstanding_reads() != 0 {
+            return;
+        }
+        let untracked = self.has_untracked_work();
+        self.atlas_cache.clear();
+        self.release_idle_instance_ring();
+        self.release_transient_targets(untracked);
+    }
+
     fn set_purgeable_volatile(&mut self) {
         if self.parked || self.sprite_atlas.gpu_reads().outstanding_reads() != 0 {
             return;
         }
+        let untracked = self.has_untracked_work();
         self.parked = true;
         if let Some(render_pass) = &mut self.render_pass {
             render_pass.clear_texture();
         }
-        self.atlas_cache.clear();
         for frame in self.chrome_surfaces.0.borrow_mut().iter_mut() {
             frame.spares.clear();
         }
         self.core_video_texture_cache = None;
-        let untracked = self.has_untracked_work();
         self.release_idle_instance_ring();
         self.release_transient_targets(untracked);
+        self.sprite_atlas.trim();
     }
 
     fn release_transient_targets(&mut self, untracked: bool) {
@@ -6944,6 +6964,66 @@ mod tests {
                 .wrapping_sub(renderer.instance_ring.head)
                 < RING_SLOTS
         );
+        Ok(())
+    }
+
+    #[test]
+    fn upgrading_idle_park_to_occlusion_releases_active_caches() -> Result<()> {
+        use gpui::PlatformAtlas as _;
+        let mut renderer =
+            MetalRenderer::new_headless(Arc::new(Mutex::new(InstanceBufferPool::default())))?;
+        let extent = size(DevicePixels(16), DevicePixels(16));
+        let key = gpui::AtlasKey::Glyph(gpui::RenderGlyphParams {
+            font_id: gpui::FontId(1),
+            glyph_id: gpui::GlyphId(42),
+            font_size: gpui::px(14.),
+            subpixel_variant: Default::default(),
+            scale_factor: 2.0,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation: 0,
+        });
+        let tile = renderer
+            .sprite_atlas
+            .get_or_insert_with(key, &mut || {
+                Ok(Some((
+                    size(DevicePixels(4), DevicePixels(4)),
+                    vec![255u8; 16].into(),
+                )))
+            })?
+            .expect("glyph tile");
+        let mut scene = Scene::default();
+        scene.monochrome_sprites.push(gpui::MonochromeSprite {
+            order: 1,
+            bounds: Bounds {
+                origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+                size: size(ScaledPixels(8.), ScaledPixels(8.)),
+            },
+            content_mask: ContentMask {
+                bounds: Bounds {
+                    origin: point(ScaledPixels(0.), ScaledPixels(0.)),
+                    size: size(ScaledPixels(16.), ScaledPixels(16.)),
+                },
+            },
+            color: gpui::hsla(0.2, 0.7, 0.5, 1.),
+            tile,
+            transformation: Default::default(),
+            animation: Default::default(),
+        });
+        let _ = renderer.render_scene_to_image(&scene, extent)?;
+        let _ = renderer
+            .atlas_cache
+            .get(&renderer.sprite_atlas, tile.texture_id);
+        assert!(renderer.atlas_cache.len() > 0);
+
+        renderer.set_drawable_size(size(DevicePixels(1), DevicePixels(1)), false);
+        assert!(renderer.parked);
+        assert!(renderer.atlas_cache.len() > 0);
+
+        renderer.update_drawable_size(size(DevicePixels(1), DevicePixels(1)));
+        assert!(renderer.parked);
+        assert_eq!(renderer.atlas_cache.len(), 0);
+        assert!(renderer.instance_ring.buffer.is_none());
         Ok(())
     }
 }

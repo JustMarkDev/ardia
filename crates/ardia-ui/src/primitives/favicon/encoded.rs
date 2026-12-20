@@ -19,6 +19,22 @@ fn encoded_data_uris() -> &'static EncodedDataUris {
     })
 }
 
+pub(super) fn trim(aggressive: bool) -> usize {
+    let keep_entries = if aggressive {
+        ENCODED_DATA_URIS_KEPT / 4
+    } else {
+        ENCODED_DATA_URIS_KEPT / 2
+    };
+    let keep_bytes = if aggressive {
+        MAX_ENCODED_DATA_URI_BYTES / 4
+    } else {
+        MAX_ENCODED_DATA_URI_BYTES / 2
+    };
+    encoded_data_uris()
+        .lock()
+        .trim_to_budget(keep_entries, keep_bytes, |_| false, |_| {})
+}
+
 pub fn encoded_data_uri(uri: &str) -> Option<Arc<Image>> {
     let key = super::data_uri::data_key(uri);
     if let Some(known) = encoded_data_uris().lock().get(&key) {

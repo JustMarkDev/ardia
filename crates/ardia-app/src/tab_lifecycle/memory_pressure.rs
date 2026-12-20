@@ -1,5 +1,5 @@
-use std::collections::HashMap;
-use std::sync::Weak;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use ardia_state::model::Millis;
@@ -302,9 +302,44 @@ impl AppCoordinator {
             crate::counted::token(),
             wait,
             move |coordinator| {
-                let _guard = guard;
                 if !coordinator.is_shutting_down() {
-                    coordinator.run_memory_trim();
+                    coordinator.run_memory_trim_with_guard(Some(guard));
+                }
+            },
+        );
+    }
+
+    pub(super) fn sweep_unused_if_due(&self, now: Millis) {
+        let state = self.store().snapshot();
+        let wanted = super::unused_after_ms(&state.settings).is_some();
+        if self.bridge.lock().lifecycle.unused_sweep_due(wanted, now) {
+            self.sleep_unused_tabs(now);
+        }
+    }
+
+    pub(super) fn sleep_unused_tabs_budgeted(&self, now: Millis, budget: usize) -> Vec<TabId> {
+        let pressure = self.bridge.lock().lifecycle.last_pressure;
+        let slice_ms = super::pressure_budget::PressureSlicePolicy::slice_budget_ms(pressure);
+        self.sleep_unused_tabs_with_slice(now, budget, slice_ms)
+    }
+
+    pub(super) fn schedule_unused_sweep_continuation(
+        &self,
+        min_now: Millis,
+        remaining: usize,
+        consent: Option<ardia_telemetry::Consent>,
+    ) {
+        if remaining == 0 {
+            return;
+        }
+        self.later_under(
+            "ardia-unused-sweep-slice",
+            consent,
+            Duration::from_millis(super::pressure_budget::SLICE_YIELD_DELAY_MS),
+            move |coordinator| {
+                if !coordinator.is_shutting_down() {
+                    let now = ardia_state::store::now_ms().max(min_now);
+                    let _ = coordinator.sleep_unused_tabs_budgeted(now, remaining);
                 }
             },
         );
@@ -314,12 +349,92 @@ impl AppCoordinator {
         self.bridge.lock().lifecycle.memory_trim.pending = false;
     }
 
-    pub(super) fn run_memory_trim(&self) {
+    pub(crate) fn trim_cold_caches(&self, aggressive: bool) {
+        let state = self.store().snapshot();
+        let active_profiles: HashSet<&ardia_state::ProfileId> = state
+            .windows
+            .values()
+            .map(|window| &window.profile_id)
+            .collect();
+        let active_urls: HashSet<&str> = state
+            .windows
+            .values()
+            .filter_map(|window| window.active_tab())
+            .filter_map(|tab_id| state.tab(tab_id.as_str()))
+            .filter_map(|tab| tab.favicon.as_deref())
+            .collect();
+        let active_page_keys: HashSet<Arc<str>> = state
+            .tabs
+            .values()
+            .filter(|tab| active_profiles.contains(&tab.profile_id) && !tab.url.is_empty())
+            .map(|tab| crate::page_icons::page_icon_key(&tab.profile_id, tab.url.as_str()))
+            .collect();
+        let keep_backdrops = if aggressive {
+            crate::backdrop::MAX_BACKDROPS / 4
+        } else {
+            crate::backdrop::MAX_BACKDROPS / 2
+        };
+        let mut bridge = self.bridge.lock();
+        let mut page_icons_evicted = false;
+        bridge.page_icons.retain(|key, _| {
+            let keep = active_page_keys.contains(key);
+            if !keep {
+                page_icons_evicted = true;
+            }
+            keep
+        });
+        if page_icons_evicted {
+            bridge.page_icons_revision = bridge.page_icons_revision.wrapping_add(1);
+        }
+        let crate::coordinator::Bridge {
+            icons,
+            page_icons,
+            backdrops,
+            ..
+        } = &mut *bridge;
+        icons.trim_cold(&active_urls, |page_key| page_icons.contains_key(page_key));
+        backdrops.trim_cold(keep_backdrops);
+    }
+
+    pub(super) fn run_memory_trim_with_guard(&self, guard: Option<TrimPendingGuard>) {
+        let interaction_active = self
+            .bridge
+            .lock()
+            .lifecycle
+            .last_ui_interaction
+            .is_some_and(|at| {
+                at.elapsed() < Duration::from_millis(super::pressure_budget::INTERACTION_QUIET_MS)
+            });
+        if interaction_active {
+            let guard = guard.unwrap_or_else(|| TrimPendingGuard(self.weak()));
+            self.later_under(
+                "ardia-memory-trim-defer",
+                crate::counted::token(),
+                Duration::from_millis(super::pressure_budget::INTERACTION_QUIET_MS),
+                move |coordinator| {
+                    if !coordinator.is_shutting_down() {
+                        coordinator.run_memory_trim_with_guard(Some(guard));
+                    }
+                },
+            );
+            return;
+        }
         {
             let mut bridge = self.bridge.lock();
+            if guard.is_some()
+                && bridge
+                    .lifecycle
+                    .memory_trim
+                    .last_at
+                    .is_some_and(|last| last.elapsed() < MEMORY_TRIM_MIN_GAP)
+            {
+                bridge.lifecycle.memory_trim.pending = false;
+                return;
+            }
             bridge.lifecycle.memory_trim.pending = false;
             bridge.lifecycle.memory_trim.last_at = Some(Instant::now());
         }
+        drop(guard);
         self.effect(crate::coordinator::ShellEffect::TrimMemory);
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             crate::system_state::trim_process_memory(false);

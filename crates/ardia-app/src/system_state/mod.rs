@@ -145,6 +145,17 @@ impl WatchHub {
         }
     }
 
+    pub fn refresh_memory_pressure(&self, pressure: MemoryPressure) {
+        let changed = {
+            let mut guard = self.state.lock();
+            let previous = std::mem::replace(&mut guard.memory_pressure, pressure);
+            previous != pressure
+        };
+        if changed {
+            self.notify_listeners();
+        }
+    }
+
     fn notify_listeners(&self) {
         let targets: Vec<Listener> = self
             .listeners
@@ -428,5 +439,38 @@ mod tests {
         assert_eq!(windows_power_state(0, 2, 18, 1), (true, Some(0.18), true));
         assert_eq!(windows_power_state(1, 255, 100, 1), (false, None, true));
         assert_eq!(windows_power_state(0, 1, 101, 0), (true, None, false));
+    }
+
+    #[test]
+    fn memory_pressure_refresh_updates_pressure_without_touching_power_state() {
+        let initial = SystemState {
+            on_battery: true,
+            battery_level: Some(0.65),
+            low_power_mode: true,
+            memory_pressure: MemoryPressure::Normal,
+            physical_memory: 24 << 30,
+        };
+        let hub = WatchHub::new(initial);
+        hub.active.store(true, Ordering::Release);
+        let hits = Arc::new(AtomicU64::new(0));
+        let counter = Arc::clone(&hits);
+        let _id = hub.subscribe(Arc::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }));
+        hub.refresh_memory_pressure(MemoryPressure::Normal);
+        assert_eq!(hits.load(Ordering::Relaxed), 0);
+        hub.refresh_memory_pressure(MemoryPressure::Warning);
+        assert_eq!(hits.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            hub.snapshot(),
+            SystemState {
+                memory_pressure: MemoryPressure::Warning,
+                ..initial
+            }
+        );
+        hub.refresh_memory_pressure(MemoryPressure::Critical);
+        assert_eq!(hits.load(Ordering::Relaxed), 2);
+        assert_eq!(hub.snapshot().memory_pressure, MemoryPressure::Critical);
+        assert_eq!(hub.snapshot().battery_level, Some(0.65));
     }
 }

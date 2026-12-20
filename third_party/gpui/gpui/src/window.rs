@@ -2051,17 +2051,32 @@ impl Frame {
     }
 
     fn trim_idle_memory(&mut self) {
-        self.element_states.shrink_to_fit();
-        self.accessed_element_states.shrink_to_fit();
-        self.mouse_listeners.shrink_to_fit();
-        self.hitboxes.shrink_to_fit();
-        self.window_control_hitboxes.shrink_to_fit();
-        self.deferred_draws.shrink_to_fit();
-        self.input_handlers.shrink_to_fit();
-        self.tooltip_requests.shrink_to_fit();
-        self.cursor_styles.shrink_to_fit();
-        self.direct_ascii_layouts.shrink_to_fit();
-        self.caught_prepaints.shrink_to_fit();
+        fn trim_vec<T>(vec: &mut Vec<T>) {
+            let keep = vec.len().max(128) * 2;
+            if vec.capacity() > keep * 2 {
+                vec.shrink_to(keep);
+            }
+        }
+        fn trim_map<K, V>(map: &mut collections::FxHashMap<K, V>)
+        where
+            K: Eq + std::hash::Hash,
+        {
+            let keep = map.len().max(128) * 2;
+            if map.capacity() > keep * 2 {
+                map.shrink_to(keep);
+            }
+        }
+        trim_map(&mut self.element_states);
+        trim_vec(&mut self.accessed_element_states);
+        trim_vec(&mut self.mouse_listeners);
+        trim_vec(&mut self.hitboxes);
+        trim_vec(&mut self.window_control_hitboxes);
+        trim_vec(&mut self.deferred_draws);
+        trim_vec(&mut self.input_handlers);
+        trim_vec(&mut self.tooltip_requests);
+        trim_vec(&mut self.cursor_styles);
+        trim_vec(&mut self.direct_ascii_layouts);
+        trim_vec(&mut self.caught_prepaints);
         self.scene.trim_idle_memory();
     }
 

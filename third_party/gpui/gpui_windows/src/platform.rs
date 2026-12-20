@@ -1007,6 +1007,8 @@ impl Platform for WindowsPlatform {
             .iter()
             .map(|window| window.as_raw())
             .collect();
+        let mut trimmed_inactive = false;
+        let mut any_visible = false;
         for hwnd in handles {
             let Some(window) = window_from_hwnd(hwnd) else {
                 continue;
@@ -1014,13 +1016,22 @@ impl Platform for WindowsPlatform {
             let Ok(mut renderer) = window.state.renderer.try_borrow_mut() else {
                 continue;
             };
-            if unsafe { IsIconic(hwnd) }.as_bool() {
+            let minimized = unsafe { IsIconic(hwnd) }.as_bool();
+            let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+            if minimized {
                 renderer.release_for_minimize();
-            } else {
+                trimmed_inactive = true;
+            } else if !visible {
                 renderer.release_cached_resources();
+                trimmed_inactive = true;
+            } else {
+                any_visible = true;
             }
         }
-        if let Some(devices) = self.inner.state.directx_devices.borrow().as_ref() {
+        if trimmed_inactive
+            && !any_visible
+            && let Some(devices) = self.inner.state.directx_devices.borrow().as_ref()
+        {
             unsafe { devices.device_context.Flush() };
             crate::directx_renderer::trim_dxgi_device(&devices.device);
         }

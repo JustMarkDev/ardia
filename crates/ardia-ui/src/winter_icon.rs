@@ -41,6 +41,26 @@ impl<K: Eq, V: Clone> RingCache<K, V> {
         }
         self.entries.push((key, value));
     }
+
+    fn trim_to(&mut self, keep: usize) -> usize {
+        if self.entries.len() <= keep {
+            return 0;
+        }
+        let drop_count = self.entries.len() - keep;
+        self.entries.drain(..drop_count);
+        drop_count
+    }
+}
+
+pub fn trim_caches(aggressive: bool) -> usize {
+    let (svg_keep, mark_keep, png_keep) = if aggressive {
+        (4, 8, 4)
+    } else {
+        (MAX_SVG_CACHE / 2, MAX_MARK_CACHE / 2, MAX_PNG_CACHE / 2)
+    };
+    svg_cache().lock().trim_to(svg_keep)
+        + mark_cache().lock().trim_to(mark_keep)
+        + png_cache().lock().trim_to(png_keep)
 }
 
 type SvgCache = Mutex<RingCache<WinterIconThemeKey, Arc<Image>>>;

@@ -116,6 +116,14 @@ pub(super) fn rest(window: &str, current: &ProfileId, order: &[ProfileId]) {
     PAGE_SNAPSHOTS.with_borrow_mut(|map| keep_at_rest(map, window, current, order));
 }
 
+pub(crate) fn trim_inactive(active_profiles: &std::collections::HashSet<ProfileId>) -> usize {
+    PAGE_SNAPSHOTS.with_borrow_mut(|map| {
+        let before = map.len();
+        map.retain(|_, kept| active_profiles.contains(&kept.profile));
+        before.saturating_sub(map.len())
+    })
+}
+
 fn insert<T>(
     map: &mut HashMap<String, Stamped<T>>,
     slot: String,

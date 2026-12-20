@@ -384,7 +384,7 @@ impl Msg {
             }
             Msg::DropFiles(paths) => match window {
                 Some(window) => {
-                    for path in crate::host_data::crx_paths(&paths) {
+                    for path in crate::host_data::looks_like_crx_paths(&paths) {
                         host.extension_command(crate::host::ExtensionCommand::InstallCrx {
                             window: window.clone(),
                             path,

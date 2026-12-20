@@ -1,0 +1,44 @@
+id: no-sync-heavy-in-pressure-or-trim
+valid:
+  - |
+    pub fn trim_process_memory() {
+        let _ = std::thread::Builder::new()
+            .name("ardia-memory-trim".into())
+            .spawn(|| unsafe { libc::malloc_trim(0); });
+    }
+  - |
+    pub fn trim_process_memory() {
+        let _ = std::thread::spawn(|| unsafe {
+            malloc_zone_pressure_relief(std::ptr::null_mut(), 16 << 20);
+        });
+    }
+  - |
+    impl Render for V {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            cx.background_spawn(async move {
+                let _ = serde_json::to_vec(&42);
+            }).detach();
+            div()
+        }
+    }
+invalid:
+  - |
+    pub fn trim_process_memory() {
+        unsafe { libc::malloc_trim(0); }
+    }
+  - |
+    pub fn trim_process_memory() {
+        unsafe { HeapCompact(heap, 0); }
+    }
+  - |
+    pub fn on_memory_pressure() {
+        let bytes = serde_json::to_vec(&state).unwrap();
+        let _ = std::fs::write("session.json", bytes);
+    }
+  - |
+    impl Render for V {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let _ = serde_json::to_vec(&self.data);
+            div()
+        }
+    }

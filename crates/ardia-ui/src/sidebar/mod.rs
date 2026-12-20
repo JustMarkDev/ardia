@@ -195,6 +195,10 @@ pub fn dock_during(docked: bool, viewport: f32, rows: f32, folding: Option<f32>)
     viewport - rows <= DOCKED_ROW_PAD
 }
 
+pub(crate) fn trim_page_snapshots(active_profiles: &std::collections::HashSet<ProfileId>) -> usize {
+    page_snapshots::trim_inactive(active_profiles)
+}
+
 pub fn visible_slots(position: f32, pages: usize) -> Vec<usize> {
     (0..pages)
         .filter(|slot| (*slot as f32 - position).abs() < 1.0)

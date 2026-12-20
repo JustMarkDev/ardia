@@ -168,8 +168,29 @@ fn run_probes(waiting: Vec<Probe>) -> Vec<(Probe, bool)> {
         .collect()
 }
 
-pub fn probe_files_after_draw(cx: &mut App) {
+fn has_pending_or_unsettled_probes() -> bool {
     if WAITING.with(|waiting| !waiting.borrow().is_empty()) {
+        return true;
+    }
+    FINISHED.with(|finished| {
+        let finished = finished.borrow();
+        if finished.is_empty() {
+            return false;
+        }
+        EXISTS.with(|exists| {
+            let checks = exists.borrow();
+            finished.iter().any(|(_, path)| {
+                !path.is_empty()
+                    && checks
+                        .get(path)
+                        .is_none_or(|check| check.stale && !check.probing)
+            })
+        })
+    })
+}
+
+pub fn probe_files_after_draw(cx: &mut App) {
+    if has_pending_or_unsettled_probes() {
         cx.defer(probe_waiting_files);
     }
 }
