@@ -498,8 +498,11 @@ impl TabHoverCard {
                         )
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .text_size(px(crate::primitives::tokens::type_size::caption()))
                                 .text_color(detail)
+                                .truncate()
                                 .child(crate::i18n::t("This tab needs to reload")),
                         ),
                 )
