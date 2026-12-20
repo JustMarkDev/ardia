@@ -15,6 +15,7 @@ static FORKS: PerScope<ForkLedger<TabId, String>> = PerScope::new();
 const SESSION_PATTERN: &str = "^[A-Za-z0-9._-]{1,64}$";
 const CLONES_OPENED: &str = "cli_tab_clones_opened";
 const CLONES_CLOSED_ON_DISCONNECT: &str = "cli_tab_clones_closed_on_disconnect";
+const CLOSES_MORE: &str = "closing it would also close its window or another tab";
 const STATE_NOT_COPIED: &str = "this engine couldn't copy the page with its history, session storage and scroll position (an unloaded tab, a WebKit page, or Windows until #6646), so no clone was left open; pass preserveState: false to open the same address in a fresh background tab instead";
 
 fn tethered(connection: u64, session: &str) -> String {
@@ -84,12 +85,12 @@ fn removes_only(c: &AppCoordinator, tabs: &[TabId]) -> bool {
             .all(|window| next.windows.contains_key(window))
 }
 
-fn close_quietly(c: &AppCoordinator, tabs: Vec<TabId>) -> bool {
+fn close_quietly(c: &AppCoordinator, tabs: Vec<TabId>) -> Result<(), String> {
     if tabs.is_empty() {
-        return true;
+        return Ok(());
     }
     if !removes_only(c, &tabs) {
-        return false;
+        return Err(CLOSES_MORE.to_owned());
     }
     {
         let mut guard = c.bridge.lock();
@@ -100,12 +101,9 @@ fn close_quietly(c: &AppCoordinator, tabs: Vec<TabId>) -> bool {
                 .map(|page| (page, LeaveState::Confirmed)),
         );
     }
-    if let Err(problem) =
-        crate::close_warnings::without_warnings(|| c.dispatch_action(Action::ForgetTabs { tabs }))
-    {
-        log::debug!("a tab clone stayed open: {problem}");
-    }
-    true
+    crate::close_warnings::without_warnings(|| c.dispatch_action(Action::ForgetTabs { tabs }))
+        .map(drop)
+        .map_err(|problem| format!("closing it failed: {problem}"))
 }
 
 fn clone_tab(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Value, ControlError> {
@@ -146,11 +144,11 @@ fn clone_tab(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Valu
     let copied =
         c.bridge.lock().runtime(&copy).page_origin == crate::coordinator::PageOrigin::EngineCopy;
     if preserve_state && !copied {
-        if close_quietly(c, vec![copy.clone()]) {
+        let Err(kept) = close_quietly(c, vec![copy.clone()]) else {
             return Err(refused(format!(
                 "Tab {source} wasn't cloned: {STATE_NOT_COPIED}."
             )));
-        }
+        };
         let after = c.store().snapshot();
         with_forks(&after, |forks| {
             forks.record(
@@ -161,7 +159,7 @@ fn clone_tab(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Valu
             )
         });
         return Err(refused(format!(
-            "Tab {source} wasn't cloned with its state, and its fresh copy {copy} stays open because closing it would close more; close it with tabs.closeClone once that changes."
+            "Tab {source} wasn't cloned with its state, and its fresh copy {copy} stays open because {kept}; close it with tabs.closeClone once that changes."
         )));
     }
     if copied
@@ -230,9 +228,9 @@ fn close_clone(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Va
         }
         CloseVerdict::OwnClone => {}
     }
-    if !close_quietly(c, vec![tab.clone()]) {
+    if let Err(kept) = close_quietly(c, vec![tab.clone()]) {
         return Err(refused(format!(
-            "Closing tab {id} would also close its window or another tab, so the ardia command leaves it open."
+            "Tab {id} stays open because {kept}, so the ardia command leaves it open."
         )));
     }
     let after = c.store().snapshot();
@@ -247,8 +245,8 @@ pub fn close_clones_of(c: &AppCoordinator, connection: u64) {
     let state = c.store().snapshot();
     let mine = with_forks(&state, |forks| forks.tethered_to(connection));
     for tab in &mine {
-        if !close_quietly(c, vec![tab.clone()]) {
-            log::debug!("tab clone {tab} stays open: closing it would close more than the clone");
+        if let Err(kept) = close_quietly(c, vec![tab.clone()]) {
+            log::debug!("tab clone {tab} stays open: {kept}");
         }
     }
     let after = c.store().snapshot();
@@ -527,7 +525,12 @@ mod tests {
             .expect("open")
             .tab_ids[0]
             .clone();
-        let made = clone_tab(&world.app, 3, &json!({ "tab": source.as_str() })).expect("cloned");
+        let made = clone_tab(
+            &world.app,
+            3,
+            &json!({ "tab": source.as_str(), "untilDisconnect": true }),
+        )
+        .expect("cloned");
         let copy = TabId::new(made["tabId"].as_str().expect("a clone"));
         world.pump();
         world
@@ -565,6 +568,119 @@ mod tests {
         let state = world.app.store().snapshot();
         assert!(state.tab(source.as_str()).is_some());
         assert!(state.window(little.as_str()).is_some());
+    }
+
+    #[test]
+    fn a_disconnect_leaves_a_tethered_clone_that_is_its_windows_last_tab() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(0);
+        let little = world
+            .app
+            .dispatch_action(Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::LittleArdia,
+                profile: None,
+                url: Some("https://little.example/".into()),
+                frame: None,
+            })
+            .expect("Little Ardia")
+            .window
+            .expect("its id");
+        world.pump();
+        let source = world
+            .app
+            .store()
+            .snapshot()
+            .window(little.as_str())
+            .expect("open")
+            .tab_ids[0]
+            .clone();
+        let made = clone_tab(
+            &world.app,
+            3,
+            &json!({ "tab": source.as_str(), "untilDisconnect": true }),
+        )
+        .expect("cloned");
+        let copy = TabId::new(made["tabId"].as_str().expect("a clone"));
+        world.pump();
+        let normal = world.app.store().snapshot().tabs[&world.front]
+            .window_id
+            .clone();
+        world.app.dispatch_quietly(Action::MoveTab {
+            tab: source.clone(),
+            window: normal,
+            index: 0,
+        });
+        world.pump();
+        assert!(!removes_only(&world.app, std::slice::from_ref(&copy)));
+        close_clones_of(&world.app, 3);
+        world.pump();
+        let state = world.app.store().snapshot();
+        assert!(state.tab(copy.as_str()).is_some(), "the clone stays");
+        assert_eq!(
+            with_forks(&state, |forks| forks.tethered_to(3)),
+            vec![copy.clone()],
+            "and stays this connection's"
+        );
+        assert!(
+            state.tab(source.as_str()).is_some(),
+            "the person's tab stays"
+        );
+        assert!(state.window(little.as_str()).is_some(), "its window stays");
+        let again = close_clone(&world.app, 3, &json!({ "tab": copy.as_str() }))
+            .expect_err("still owned, still refused for the same reason");
+        assert!(again.message.contains(CLOSES_MORE), "{}", again.message);
+    }
+
+    #[test]
+    fn a_close_the_quitting_store_rejects_is_reported_as_kept() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().expect("a data dir");
+        let (store, _) = ardia_state::BrowserStore::open(
+            ardia_state::DataDir::new(dir.path()),
+            Default::default(),
+        )
+        .expect("a store");
+        let app = AppCoordinator::new(
+            std::sync::Arc::new(store),
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started()),
+            crate::CoordinatorConfig::default(),
+        );
+        let window = app
+            .dispatch_action(Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .expect("a window")
+            .window
+            .expect("its id");
+        for url in ["https://kept.example/", "https://other.example/"] {
+            app.dispatch_quietly(Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some(url.into()),
+                    ..Default::default()
+                },
+            });
+        }
+        let kept = app
+            .store()
+            .snapshot()
+            .tabs
+            .values()
+            .find(|tab| tab.url == "https://kept.example/")
+            .map(|tab| tab.id.clone())
+            .expect("the tab");
+        assert!(removes_only(&app, std::slice::from_ref(&kept)));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        assert!(app.store().save_and_close_by(deadline).succeeded);
+        let answer = close_quietly(&app, vec![kept.clone()]);
+        assert!(
+            answer.as_ref().is_err_and(|why| why.contains("quitting")),
+            "{answer:?}"
+        );
+        assert!(app.store().snapshot().tab(kept.as_str()).is_some());
     }
 
     #[test]
