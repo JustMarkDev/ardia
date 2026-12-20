@@ -710,30 +710,44 @@ fn reopening_shared_apps_respects_a_synced_unpin_in_an_open_space() {
         "dataId": "default", "shareTopApps": true
     });
     session["profileOrder"] = json!(["default", "work", "other"]);
-    let initial = hydrate_session(session);
-    for name in ["other", "work"] {
-        let mut w = World::from_state(initial.clone());
-        let profile = ProfileId::new(name);
-        w.act(Action::OpenWindow {
-            kind: WindowKind::Main,
-            profile: Some(profile.clone()),
-            url: None,
-            frame: None,
-        });
-        w.act(Action::CloseWindow {
-            window: WindowId::new("w1"),
-        });
-        sync_unpin_tile(&mut w, &profile);
-        w.act(Action::ReopenClosed { window: None });
-        assert_eq!(w.state.windows.len(), 2);
-        assert!(
-            w.state
-                .tabs
-                .values()
-                .all(|t| t.profile_id != profile || t.pin != Some(TabPin::TILE)),
-            "{name}"
-        );
-        check_invariants(&w.state);
+    let mut personal_active = session.clone();
+    personal_active["windows"][0]["profileId"] = json!("default");
+    personal_active["windows"][0]["activeTabIds"]["default"] = json!("background");
+    for (initial, active) in [(session, "work"), (personal_active, "default")] {
+        let initial = hydrate_session(initial);
+        for name in ["other", "work"] {
+            let mut w = World::from_state(initial.clone());
+            let profile = ProfileId::new(name);
+            w.act(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: None,
+                frame: None,
+            });
+            w.act(Action::CloseWindow {
+                window: WindowId::new("w1"),
+            });
+            sync_unpin_tile(&mut w, &profile);
+            let closed = w.state.clone();
+            let id = closed.closed.windows.last().unwrap().id.clone();
+            for action in [
+                Action::ReopenClosed { window: None },
+                Action::RestoreClosed { id, window: None },
+            ] {
+                w.state = closed.clone();
+                let restored = w.act(action).window.unwrap();
+                assert_eq!(w.state.windows.len(), 2);
+                assert_eq!(w.state.windows[&restored].profile_id.as_str(), active);
+                assert!(
+                    w.state
+                        .tabs
+                        .values()
+                        .all(|t| t.profile_id != profile || t.pin != Some(TabPin::TILE)),
+                    "{name} with {active} active"
+                );
+                check_invariants(&w.state);
+            }
+        }
     }
 }
 

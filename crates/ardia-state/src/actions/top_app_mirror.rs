@@ -402,9 +402,16 @@ impl Tx<'_> {
                     .or_else(|| edits.next())
             };
             let source = edit.as_ref().map(|(i, _, _)| *i);
-            let restore = self
-                .window_restore
-                .filter(|_| circle.iter().any(|p| restored.contains(p)));
+            let in_restored_window = |m: &Member| {
+                m.window
+                    .as_ref()
+                    .is_some_and(|w| !prev.windows.contains_key(w))
+            };
+            let restore = self.window_restore.filter(|mode| {
+                circle.iter().any(|p| restored.contains(p))
+                    || (matches!(mode, WindowRestore::History)
+                        && members.iter().any(in_restored_window))
+            });
             let receives = |i: usize| {
                 source.is_some()
                     || turned_on
