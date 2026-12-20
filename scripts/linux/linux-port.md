@@ -1466,11 +1466,14 @@ longer reached from the GPUI app.
     they leave with the sidebar and come back in its peek (as Traffic lights and Hidden always did); in the toolbar
     they fit inside its row (a compact or developer bar lifts them) and fade out with a toolbar that hides while
     scrolling, returning in its peek; a hidden top strip's peek then carries them. While the sidebar or top strip
-    slides, its buttons are clipped to the chrome the page card leaves uncovered, so the sliding page passes over
-    them. No plate cuts a hole in the page for them. Two tests in
+    slides, its buttons are clipped to the chrome the page card leaves uncovered, measured before an extension side
+    panel or a plugin dock rail takes its room (`ChromeLayout::unreserved_card`), so the sliding page, side panel and
+    rails all pass over them. The toolbar's corner buttons move with the card when a right or top rail takes room.
+    No plate cuts a hole in the page for them. Three tests in
     `crates/ardia-ui/src/tests/window_buttons.rs` check every combination:
-    `linux_window_buttons_never_sit_on_the_page_on_any_desktop` and
-    `linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar`.
+    `linux_window_buttons_never_sit_on_the_page_on_any_desktop`,
+    `linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar` and
+    `linux_window_buttons_never_sit_on_a_side_panel_or_dock_rail`.
   - **Who draws the title bar.** The browser, Settings and Little Ardia ask for client decorations for Native and
     Traffic lights and server decorations for From the desktop (`hidden`). A setting change updates every open window
     (`wanted_decorations` and `follow_decorations` in `crates/ardia-ui/src/window/client_frame.rs`). From the desktop

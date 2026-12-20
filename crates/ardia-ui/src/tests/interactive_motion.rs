@@ -951,7 +951,7 @@ fn set_dt(b: &Browser, tab: &TabId, kind: u8, span: f64, (w, h): (f64, f64)) {
     b.host.set_devtools_layout(tab.clone(), Some(dt));
 }
 
-fn open_dock(
+pub(crate) fn open_dock(
     b: &Browser,
     e: DockEdge,
     id: &str,

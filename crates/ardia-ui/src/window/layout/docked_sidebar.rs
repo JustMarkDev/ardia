@@ -85,6 +85,18 @@ impl ChromeLayout {
         Some(Rect::new(left, 0., (right - left).max(0.), self.height))
     }
 
+    pub fn chrome_beside_card(&self) -> Rect {
+        let card = self.unreserved_card;
+        if self.strip.is_some() {
+            Rect::new(0.0, 0.0, self.width, card.y.max(0.0))
+        } else if self.trailing {
+            let left = card.right().min(self.width);
+            Rect::new(left, 0.0, self.width - left, self.height)
+        } else {
+            Rect::new(0.0, 0.0, card.x.max(0.0), self.height)
+        }
+    }
+
     pub fn sidebar_uncovered(&self) -> bool {
         self.sidebar
             .zip(self.sidebar_clip)
@@ -97,6 +109,11 @@ impl ChromeLayout {
                 x: 0.0,
                 w: 0.0,
                 ..layout.card
+            },
+            unreserved_card: Rect {
+                x: 0.0,
+                w: 0.0,
+                ..layout.unreserved_card
             },
             held: HeldPageSpans::new(Rect::default(), 0.0),
             lights: None,

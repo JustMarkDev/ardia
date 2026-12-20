@@ -81,6 +81,7 @@ pub struct ChromeLayout {
     pub header: f32,
     pub first_row_top: f32,
     pub card: Rect,
+    pub unreserved_card: Rect,
     pub(crate) held: HeldPageSpans,
     pub toolbar_place: ToolbarPlace,
     pub toolbar: f32,
@@ -110,17 +111,6 @@ impl ChromeLayout {
             self.card.w,
             (self.card.h - self.toolbar).max(0.0),
         )
-    }
-
-    pub fn chrome_beside_card(&self) -> Rect {
-        if self.strip.is_some() {
-            Rect::new(0.0, 0.0, self.width, self.card.y.max(0.0))
-        } else if self.trailing {
-            let left = self.card.right().min(self.width);
-            Rect::new(left, 0.0, self.width - left, self.height)
-        } else {
-            Rect::new(0.0, 0.0, self.card.x.max(0.0), self.height)
-        }
     }
 
     pub(crate) fn reserve_side_panel_room(&mut self, room: f32) {
@@ -184,6 +174,11 @@ impl ChromeLayout {
             inner_w,
             (card.h - top - bottom).max(0.0),
         );
+        if let Some(corner) = self.caption_corner.as_mut().filter(|at| at[1] >= card.y) {
+            corner[0] = (corner[0] - (card.right() - self.card.right()))
+                .max(crate::window::caption_buttons::corner_floor());
+            corner[1] += top;
+        }
         let fit_h = |span| {
             let [l, r] = fit([room(sizes[0]), room(sizes[1])], span);
             [drop_empty(l), drop_empty(r)]
@@ -384,6 +379,7 @@ pub fn chrome_layout_morphing(input: LayoutInput, morph: FloatMorph) -> ChromeLa
         FloatMorph::default(),
     );
     out.card = Rect::new(0.0, 0.0, out.width, out.height);
+    out.unreserved_card = out.card;
     out.toolbar = 0.0;
     out.toolbar_row = 0.0;
     out.custom_bar = false;
@@ -459,6 +455,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             header,
             first_row_top,
             card,
+            unreserved_card: card,
             held: HeldPageSpans::new(card, card.w),
             toolbar_place,
             toolbar,
@@ -568,6 +565,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         header,
         first_row_top,
         card,
+        unreserved_card: card,
         held: HeldPageSpans::new(card, (width - 2.0 * inset).max(0.0)),
         toolbar_place,
         toolbar,
@@ -1379,6 +1377,55 @@ mod tests {
 
     fn rects_overlap(a: Rect, b: Rect) -> bool {
         a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
+    }
+
+    #[test]
+    fn chrome_beside_the_card_leaves_out_side_panels_and_dock_rails_through_a_slide() {
+        for layout in [
+            EffectiveLayout::Sidebar,
+            EffectiveLayout::ArcSidebar,
+            EffectiveLayout::TopStrip,
+        ] {
+            for trailing in [false, true] {
+                for width in [1512.0, 820.0, 520.0] {
+                    for (docks, side_room) in [
+                        ([0.0, 0.0, 0.0, 0.0], 372.0),
+                        ([220.0, 0.0, 0.0, 0.0], 0.0),
+                        ([0.0, 220.0, 0.0, 0.0], 0.0),
+                        ([0.0, 0.0, 220.0, 0.0], 0.0),
+                        ([220.0, 260.0, 180.0, 160.0], 372.0),
+                    ] {
+                        for step in 0..=20 {
+                            let dock = step as f32 / 20.0;
+                            let mut laid = chrome_layout(LayoutInput {
+                                width,
+                                trailing,
+                                dock,
+                                ..input(layout, 9.0)
+                            });
+                            let (rails, side) =
+                                laid.reserve_docks_and_side_panels(docks, side_room);
+                            let beside = laid.chrome_beside_card();
+                            let case = format!(
+                                "{layout:?}, trailing {trailing}, {width} wide, docks {docks:?}, \
+                                 side room {side_room}, dock {dock}: chrome beside the card {beside:?}"
+                            );
+                            assert!(
+                                !rects_overlap(beside, laid.page()),
+                                "{case} reaches the page"
+                            );
+                            for covering in rails.into_iter().chain([side]).flatten() {
+                                let across =
+                                    beside.right().min(covering.right()) - beside.x.max(covering.x);
+                                let down = beside.bottom().min(covering.bottom())
+                                    - beside.y.max(covering.y);
+                                assert!(across.min(down) <= 0.01, "{case} reaches {covering:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

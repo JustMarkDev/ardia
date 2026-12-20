@@ -7,7 +7,7 @@ use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext};
 
 use super::support::{AnyWindow, Browser, OpenWindow};
 use crate::UiHost;
-use crate::window::caption_buttons::draw_as;
+use crate::window::caption_buttons::{corner_in_strip, draw_as};
 
 const LIGHT: f32 = 14.0;
 const LIGHT_PITCH: f32 = 23.0;
@@ -2061,6 +2061,173 @@ fn linux_window_buttons_never_sit_on_the_page_on_any_desktop(cx: &mut TestAppCon
         }
     }
     frame_decorations(browser.handle.into(), cx, false);
+}
+
+const BESIDE_THE_CARD: [&str; 5] = [
+    "extension-side-panel",
+    "dock-rail-left",
+    "dock-rail-right",
+    "dock-rail-top",
+    "dock-rail-bottom",
+];
+
+fn assert_off_panels_and_rails(browser: &Browser, cx: &mut TestAppContext, case: &str) {
+    let page = page_rect(browser, cx);
+    let in_strip = browser.view(cx, |view| view.layout.is_some_and(|l| corner_in_strip(&l)));
+    let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+    visual.run_until_parked();
+    let groups: Vec<(&str, Bounds<Pixels>)> = WINDOW_BUTTON_GROUPS
+        .into_iter()
+        .filter_map(|group| visual.debug_bounds(group).map(|at| (group, at)))
+        .filter(|(group, at)| {
+            *group == "window-controls" || (!in_strip && at.size.width <= page.size.width)
+        })
+        .collect();
+    if let Some((_, controls)) = groups.iter().find(|(group, _)| *group == "window-controls") {
+        assert!(
+            !overlap(*controls, page),
+            "{case}: the window buttons' clip {controls:?} reaches the web page {page:?}"
+        );
+    }
+    let shown: Vec<(&str, Bounds<Pixels>)> = ON_THE_PAGE_NEVER
+        .into_iter()
+        .filter_map(|selector| visual.debug_bounds(selector).map(|at| (selector, at)))
+        .flat_map(|(selector, at)| {
+            groups
+                .iter()
+                .filter(move |(_, group)| overlap(at, *group))
+                .map(move |(_, group)| (selector, at.intersect(group)))
+        })
+        .collect();
+    for panel in BESIDE_THE_CARD {
+        let Some(covering) = visual.debug_bounds(panel) else {
+            continue;
+        };
+        for (group, at) in &groups {
+            assert!(
+                !overlap(*at, covering),
+                "{case}: {group} {at:?} reaches the {panel} {covering:?}"
+            );
+        }
+        for (selector, at) in &shown {
+            assert!(
+                !overlap(*at, covering),
+                "{case}: {selector} {at:?} sits on the {panel} {covering:?}"
+            );
+        }
+    }
+}
+
+const WINDOW_BUTTON_GROUPS: [&str; 3] =
+    ["window-controls", "caption-corner", "caption-corner-plate"];
+
+#[gpui::test]
+fn linux_window_buttons_never_sit_on_a_side_panel_or_dock_rail(cx: &mut TestAppContext) {
+    use ardia_state::docks::DockEdge;
+    let _linux = DrawnAsLinux::on();
+    let _clock = super::support::SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://example.com/");
+    with_a_native_page(&browser);
+    let covers: [(&str, bool, &[DockEdge]); 5] = [
+        ("side panel", true, &[]),
+        ("left rail", false, &[DockEdge::Left]),
+        ("right rail", false, &[DockEdge::Right]),
+        ("top rail", false, &[DockEdge::Top]),
+        (
+            "side panel and every rail",
+            true,
+            &[
+                DockEdge::Left,
+                DockEdge::Right,
+                DockEdge::Top,
+                DockEdge::Bottom,
+            ],
+        ),
+    ];
+    for (cover, side_panel, edges) in covers {
+        if side_panel {
+            browser.host.set_side_panel(
+                browser.window.clone(),
+                Some(crate::host_data::SidePanelView {
+                    extension_id: "a".into(),
+                    title: "Alpha".into(),
+                    icon: None,
+                    view: None,
+                }),
+            );
+        }
+        let rails: Vec<_> = edges
+            .iter()
+            .map(|edge| {
+                super::interactive_motion::open_dock(&browser, *edge, edge.as_str(), 220.0, cx)
+            })
+            .collect();
+        for _ in 0..4 {
+            crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(400));
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(400));
+            browser.redraw(cx);
+        }
+        if side_panel {
+            browser.drawn(cx, "extension-side-panel");
+        }
+        for edge in edges.iter() {
+            assert!(
+                browser
+                    .view(cx, |view| view.layout)
+                    .is_some_and(|layout| layout.card != layout.unreserved_card),
+                "{cover}: the {} rail takes room from the card",
+                edge.as_str()
+            );
+        }
+        for (desktop, layout) in [DESKTOP_LAYOUTS[1], DESKTOP_LAYOUTS[2]] {
+            let _desktop = desktop_layout(layout);
+            for style in ["native", "trafficLights", "hidden"] {
+                set(&browser, cx, "windowButtons", style);
+                for (tabs, address) in [
+                    ("sidebar", "sidebar"),
+                    ("sidebar", "toolbar"),
+                    ("top", "toolbar"),
+                ] {
+                    set(&browser, cx, "tabLayout", tabs);
+                    set(&browser, cx, "addressBar", address);
+                    for side in ["left", "right"] {
+                        set(&browser, cx, "sidebarSide", side);
+                        for width in [1500.0, 820.0] {
+                            cx.simulate_window_resize(
+                                browser.handle.into(),
+                                gpui::size(gpui::px(width), gpui::px(900.0)),
+                            );
+                            for (hidden, dock) in (0..=10)
+                                .rev()
+                                .map(|step| step as f32 / 10.0)
+                                .map(|dock| (dock < 1.0, dock))
+                                .chain(
+                                    (0..=10)
+                                        .map(|step| step as f32 / 10.0)
+                                        .map(|dock| (dock <= 0.0, dock)),
+                                )
+                            {
+                                dock_sidebar_at(&browser, cx, hidden, dock);
+                                let case = format!(
+                                    "{cover}, {desktop}, {style}, {tabs} tabs, address in the \
+                                     {address}, sidebar on the {side}, {width} wide, sidebar \
+                                     hidden {hidden} at dock {dock}"
+                                );
+                                assert_off_panels_and_rails(&browser, cx, &case);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        browser.host.set_side_panel(browser.window.clone(), None);
+        for rail in rails {
+            cx.update(|cx| rail.dispose(cx));
+        }
+        browser.redraw(cx);
+    }
 }
 
 #[gpui::test]
