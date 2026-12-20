@@ -1,0 +1,17 @@
+id: pinned-saved-raw-url
+valid:
+  - "fn f(t: &Tab) -> TabSnapshot { TabSnapshot { url: t.saved_url().to_owned(), pinned_url: t.pinned_url.clone() } }"
+  - "fn f(t: &Tab) -> Row { Row { url: t.url.clone(), title: t.title.clone() } }"
+  - "impl Tab { fn live_snapshot(&self) -> TabSnapshot { TabSnapshot { url: self.url.clone(), ..self.snapshot() } } }"
+  - "fn f(kept: &mut ParkedTab, t: &Tab) { kept.snapshot.url = t.saved_url().to_owned(); }"
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f(t: &Tab) -> TabSnapshot { TabSnapshot { url: t.url.clone(), pinned_url: t.pinned_url.clone() } }
+    }
+invalid:
+  - "fn f(t: &Tab) -> TabSnapshot { TabSnapshot { url: t.url.clone(), pinned_url: t.pinned_url.clone() } }"
+  - "fn f(p: &ParkedTab) -> PinInfo { PinInfo { key: p.id.clone(), url: p.snapshot.url.clone(), pinned_url: p.snapshot.pinned_url.clone() } }"
+  - "impl Tab { fn snapshot(&self) -> TabSnapshot { TabSnapshot { url: self.url.clone(), title: self.title.clone(), pinned_url: self.pinned_url.clone() } } }"
+  - "fn f(kept: &mut ParkedTab, t: &Tab) { kept.snapshot.url = t.url.clone(); }"
+  - "fn f(kept: &mut ParkedTab, t: &Tab) { kept.snapshot.url.clone_from(&t.url); }"

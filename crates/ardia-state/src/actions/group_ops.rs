@@ -215,7 +215,7 @@ impl Tx<'_> {
                     TabSnapshot {
                         pin: None,
                         last_active_at: None,
-                        ..t.snapshot()
+                        ..t.live_snapshot()
                     },
                 )
             })

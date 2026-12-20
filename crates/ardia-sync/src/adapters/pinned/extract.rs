@@ -81,7 +81,7 @@ impl Area {
 fn info_of_tab(t: &ardia_state::tabs::Tab) -> PinInfo {
     PinInfo {
         key: t.pin_key().to_owned(),
-        url: t.url.clone(),
+        url: t.saved_url().to_owned(),
         title: t.title.clone(),
         custom_title: t.custom_title.clone(),
         custom_icon: t.custom_icon.clone(),
@@ -93,7 +93,7 @@ fn info_of_tab(t: &ardia_state::tabs::Tab) -> PinInfo {
 fn info_of_parked(p: &ardia_state::closed::ParkedTab) -> PinInfo {
     PinInfo {
         key: p.id.clone(),
-        url: p.snapshot.url.clone(),
+        url: p.snapshot.saved_url().to_owned(),
         title: p.snapshot.title.clone(),
         custom_title: p.snapshot.custom_title.clone(),
         custom_icon: p.snapshot.custom_icon.clone(),
@@ -254,7 +254,7 @@ pub fn pinned_values(
             None => t
                 .pinned_url
                 .clone()
-                .filter(|u| !u.is_empty())
+                .filter(|u| !ardia_state::tabs::is_blank_address(u))
                 .unwrap_or_else(|| t.url.clone()),
         };
         let g = if waiting {
@@ -423,4 +423,40 @@ pub fn extract_pinned(
             settle_choices(&cycle, &profile, published);
         });
     Some(extraction)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardia_state::closed::ParkedPins;
+    use ardia_state::persistence::session::{LoadOptions, SessionData};
+    use std::sync::Arc;
+
+    const HOME: &str = "https://chat.example/channels/@me";
+
+    #[test]
+    fn a_parked_pin_in_a_folder_syncs_its_home_over_a_blank_address() {
+        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
+        let profile = ProfileId::new("profile");
+        for blank in ["", "about:blank"] {
+            let parked: ParkedPins = serde_json::from_value(json!({
+                "tabs": [{
+                    "id": "parked-top-app", "url": blank, "pinnedUrl": HOME,
+                    "profileId": profile.as_str(), "pin": { "as": "tile" }, "groupId": "folder",
+                }],
+                "groups": [{ "id": "folder", "name": "Work" }],
+            }))
+            .unwrap();
+            Arc::make_mut(&mut state.persisted)
+                .parked_pins
+                .insert(profile.clone(), parked);
+            let values = pinned_values(&state, &profile, &|_| None, &HashMap::new(), 0);
+            let synced: Vec<&Value> = values
+                .iter()
+                .filter(|(key, _)| key.ends_with("parked-top-app"))
+                .map(|(_, value)| &value["u"])
+                .collect();
+            assert_eq!(synced, [&json!(HOME)], "{blank:?} synced without its home");
+        }
+    }
 }

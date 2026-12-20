@@ -929,7 +929,7 @@ impl Tx<'_> {
         let snapshot = TabSnapshot {
             pin: None,
             engine: page_holder.engine,
-            ..tab.snapshot()
+            ..tab.live_snapshot()
         };
         let new = self.new_tab(
             &window,

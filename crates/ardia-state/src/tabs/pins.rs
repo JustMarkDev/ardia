@@ -98,8 +98,56 @@ pub(crate) fn pin_address(url: &str) -> Option<String> {
 }
 
 pub(crate) fn blank_pin_home(pinned: bool, url: &str, home: Option<&str>) -> Option<String> {
+    pin_home_over_blank(pinned, url, home).map(str::to_owned)
+}
+
+fn pin_home_over_blank<'a>(pinned: bool, url: &str, home: Option<&'a str>) -> Option<&'a str> {
     let home = home.filter(|home| !super::is_blank_address(home))?;
-    (pinned && super::is_blank_address(url)).then(|| home.to_owned())
+    (pinned && super::is_blank_address(url)).then_some(home)
+}
+
+fn saved_address<'a>(pinned: bool, url: &'a str, home: Option<&'a str>) -> &'a str {
+    pin_home_over_blank(pinned, url, home).unwrap_or(url)
+}
+
+impl Tab {
+    pub fn saved_url(&self) -> &str {
+        saved_address(self.is_pinned(), &self.url, self.pinned_url.as_deref())
+    }
+
+    pub(crate) fn saved(&self) -> SavedTab<'_> {
+        SavedTab(self)
+    }
+
+    pub fn live_snapshot(&self) -> super::TabSnapshot {
+        super::TabSnapshot {
+            url: self.url.clone(),
+            ..self.snapshot()
+        }
+    }
+}
+
+impl super::TabSnapshot {
+    pub fn saved_url(&self) -> &str {
+        saved_address(self.pin.is_some(), &self.url, self.pinned_url.as_deref())
+    }
+}
+
+pub(crate) struct SavedTab<'a>(&'a Tab);
+
+impl Serialize for SavedTab<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let tab = self.0;
+        let url = tab.saved_url();
+        if url == tab.url {
+            return tab.serialize(serializer);
+        }
+        Tab {
+            url: url.to_owned(),
+            ..tab.clone()
+        }
+        .serialize(serializer)
+    }
 }
 
 impl crate::closed::ParkedPins {

@@ -209,7 +209,7 @@ pub fn park_back(
             match before.and_then(|b| b.tabs.iter().find(|p| p.id == t.pin_key())) {
                 Some(was) => {
                     let mut kept = was.clone();
-                    if kept.snapshot.url != t.url {
+                    if kept.snapshot.url != t.saved_url() {
                         kept.restore_from = None;
                     }
                     kept.snapshot.copy_link_from(t);

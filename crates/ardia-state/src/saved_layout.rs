@@ -174,7 +174,7 @@ impl SavedLayout {
                     pin_key: state
                         .in_pinned_container(t.id.as_str())
                         .then(|| t.pin_key().to_owned()),
-                    url: t.url.clone(),
+                    url: t.saved_url().to_owned(),
                     title: t.title.clone(),
                     custom_title: t.custom_title.clone(),
                     favicon: t.favicon.clone(),

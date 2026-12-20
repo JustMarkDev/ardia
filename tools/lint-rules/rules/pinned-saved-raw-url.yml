@@ -1,0 +1,26 @@
+id: pinned-saved-raw-url
+language: rust
+severity: error
+message: "A saved copy of a tab that keeps its pinned_url takes the raw url, which is blank while a pinned tab's first page is still loading; copy saved_url() so the save never loses the pinned home (live copies such as duplication use live_snapshot())"
+note: "A pinned Top App whose home never answered was saved to session.json with an empty url even though its pinned_url was known."
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - third_party/**
+rule:
+  all:
+    - any:
+        - kind: struct_expression
+          has:
+            kind: field_initializer_list
+            all:
+              - has:
+                  kind: field_initializer
+                  regex: '^url:\s*[\w.]*\burl\.clone\(\)$'
+              - has:
+                  kind: field_initializer
+                  regex: '^pinned_url:'
+        - pattern: $K.snapshot.url = $T.url.clone()
+        - pattern: $K.snapshot.url.clone_from(&$T.url)
+    - not:
+        matches: in-test-code

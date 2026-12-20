@@ -40,6 +40,7 @@ mod pinned_blank_address;
 mod pinned_grouping;
 mod pinned_homes;
 mod pinned_reopen;
+mod pinned_saved_address;
 mod pinned_split_mirror;
 mod previously_active_frozen;
 mod previously_active_top_app;
