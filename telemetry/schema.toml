@@ -299,19 +299,19 @@ SafeMs = [
 [app_freeze]
 SafeEnum = [
   "action_in_flight", "activity", "app_active", "freeze_duration", "freeze_ongoing", "freeze_thread",
-  "layout", "memory_pressure", "on_battery", "sync_on", "thermal", "uptime",
+  "last_action", "last_activity", "layout", "memory_pressure", "on_battery", "sync_on", "thermal", "uptime",
 ]
 SafeMs = [
-  "freeze_ms", "input_wait_ms",
+  "freeze_ms", "input_ago_ms", "input_wait_ms", "last_action_ago_ms", "unmeasured_ms",
 ]
 SafeCount = [
   "samples", "tabs_floor", "windows",
 ]
 HashedBucket = [
-  "signature",
+  "late_signature", "late_top_signature", "signature", "top_signature",
 ]
 Diagnostic = [
-  "freeze_frames", "freeze_images", "freeze_system_cache",
+  "freeze_frames", "freeze_images", "freeze_late_frames", "freeze_system_cache",
 ]
 
 [app_background_evicted]
