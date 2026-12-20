@@ -147,6 +147,8 @@ const files = {
   'engine/patches/build/ardia-icons/app.png': 'icon\n',
   'engine/patches/build/env.sh': 'export CHROMIUM_VERSION=1.2.3.4\n',
   'engine/patches/build/tests/test_tooling.py': 'pass\n',
+  'engine/patches/build/helium-check-build.py': 'checks a built engine, run by hand\n',
+  'engine/desktop-unsupported-ops.json': '{"linuxApiVersion": 1}\n',
   'engine/chromium/apply.sh': '#!/usr/bin/env bash\n',
   'engine/chromium/src/chrome/app/theme/chromium/product_logo_16.png': 'logo\n',
   [`${ardia}/BUILD.gn`]: build,
@@ -222,6 +224,7 @@ const files = {
   [`${win}/check_inputs_test.py`]: 'check test\n',
   [`${win}/prebuilt_test.py`]: 'prebuilt test\n',
   [`${win}/prebuilt.json`]: '{}\n',
+  [`${win}/syntax_check.py`]: 'compile check, run by hand\n',
   'scripts/windows/engine/inputs/EngineApi.h': 'engine api\n',
   'scripts/windows/engine/inputs/Ardia.ico': 'ico\n',
   'scripts/windows/legacy-ui/App.cpp': 'not in the engine\n',
@@ -433,6 +436,9 @@ const cases = [
   ['a nested shared layer test scenario, which engine-key.test-paths names', `${ardia}/tests/scenarios/scenarios.cc`, { macos: false, linux: false, win: false }],
   ['a shared layer file beside its tests folder', `${ardia}/test_helpers.h`, { macos: true, linux: true, win: true }],
   ['a Windows policy test, which engine-key.test-paths names', `${win}/tests/webui_policy_test.cc`, { macos: false, linux: false, win: false }],
+  ['the desktop op allowlist, which only op-coverage.test.mjs reads', 'engine/desktop-unsupported-ops.json', { macos: false, linux: false, win: false }],
+  ['the post-build Helium check, which no build step runs', 'engine/patches/build/helium-check-build.py', { macos: false, linux: false, win: false }],
+  ['the Windows syntax check, which no build step runs', `${win}/syntax_check.py`, { macos: false, linux: false, win: false }],
 ]
 
 const appendable = new Set([
@@ -468,6 +474,9 @@ const dirtyCases = [
   ['an uncommitted edit to a shared layer test', (fx) => appendFileSync(join(fx.root, ardia, 'tests/harness.h'), 'more\n'), { macos: false, linux: false, win: false }],
   ['a new untracked shared layer test', (fx) => fx.write(`${ardia}/tests/test_new.py`, 'new\n'), { macos: false, linux: false, win: false }],
   ['an uncommitted edit to a Windows policy test', (fx) => appendFileSync(join(fx.root, win, 'tests/webui_policy_test.cc'), 'more\n'), { macos: false, linux: false, win: false }],
+  ['an uncommitted edit to the desktop op allowlist', (fx) => appendFileSync(join(fx.root, 'engine/desktop-unsupported-ops.json'), '\n'), { macos: false, linux: false, win: false }],
+  ['an uncommitted edit to the post-build Helium check', (fx) => appendFileSync(join(fx.root, 'engine/patches/build/helium-check-build.py'), 'more\n'), { macos: false, linux: false, win: false }],
+  ['an uncommitted edit to the Windows syntax check', (fx) => appendFileSync(join(fx.root, win, 'syntax_check.py'), 'more\n'), { macos: false, linux: false, win: false }],
 ]
 
 const shasum = spawnSync('shasum', ['--version']).status === 0
@@ -618,6 +627,55 @@ function pinnedRevisions() {
     }
   }
   return [...revisions]
+}
+
+const ENGINE_TOOLING_FILE = /^(engine\/[^/]+(\/[^/]+)?|engine\/patches\/build\/.+|scripts\/windows\/engine\/(?!src\/|patches\/).+)$/
+
+function notABuildReader(path) {
+  const name = path.split('/').at(-1)
+  return (
+    path.startsWith('engine/engine-key.') ||
+    path === declarationsPath ||
+    /\.mdx?$/.test(path) ||
+    /^(spec|docs)\//.test(path) ||
+    path.split('/').slice(0, -1).includes('tests') ||
+    /\.test\.\w+$|_test\.\w+$|^test_/.test(name)
+  )
+}
+
+async function keyInputsNoBuildNames(root) {
+  const env = { ...gitEnv }
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, env, encoding: 'utf8', maxBuffer: 1 << 28 }).split('\0').filter(Boolean)
+  const hashedBy = new Map()
+  await Promise.all(
+    ['macos', 'linux', 'win'].map(async (platform) => {
+      const { stdout } = await execFileAsync(join(root, 'engine/engine-key.sh'), ['--platform', platform, '--paths'], { cwd: root, env })
+      const specs = stdout.split('\n').filter(Boolean)
+      const { stdout: listed } = await execFileAsync('git', ['ls-files', '-z', '--', ...specs], { cwd: root, env, maxBuffer: 1 << 28 })
+      for (const path of listed.split('\0').filter((path) => ENGINE_TOOLING_FILE.test(path) && !path.endsWith('.patch'))) {
+        hashedBy.set(path, [...(hashedBy.get(path) ?? []), platform])
+      }
+    }),
+  )
+  const named = (name) => new RegExp(`(?<![\\w.@+-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[\\s"'\`)\\]},;:|&>]|\\.(?:$|[\\s"'\`)\\]}]))`, 'm')
+  const unnamed = new Map([...hashedBy.keys()].map((path) => [path, named(path.split('/').at(-1))]))
+  for (const reader of tracked) {
+    if (unnamed.size === 0) break
+    if (notABuildReader(reader)) continue
+    let text
+    try {
+      if (statSync(join(root, reader)).size > 1 << 21) continue
+      text = readFileSync(join(root, reader))
+    } catch {
+      continue
+    }
+    if (text.subarray(0, 8000).includes(0)) continue
+    text = text.toString('utf8')
+    for (const [path, name] of unnamed) {
+      if (reader !== path && name.test(text)) unnamed.delete(path)
+    }
+  }
+  return [...unnamed.keys()].sort().map((path) => `${path} (${hashedBy.get(path).sort().join(', ')})`)
 }
 
 function rows(table) {
@@ -956,6 +1014,62 @@ describe('engine-key', { concurrency: Math.min(availableParallelism(), 6) }, () 
     assert.ok(linux.includes(':(exclude)engine/ardiacore/apply.sh'))
     assert.ok(!linux.includes(`:(exclude)${ardia}/ac_external_apps.h`))
   })
+
+  test('the real checkout keys no engine tooling file that no build file names', async () => {
+    assert.deepEqual(
+      await keyInputsNoBuildNames(repo),
+      [],
+      'no build step names these, so an edit to one would move an engine key without changing the engine: list it in ' +
+        'engine/engine-key.test-paths, or a Windows-only one in key-inputs.json excluded',
+    )
+  })
+
+  test(
+    'a dropped exclusion or a new dev-only file brings back a key input that no build file names',
+    withFixture(async ({ root, write, git }) => {
+      const allowlist = 'engine/desktop-unsupported-ops.json'
+      const heliumCheck = 'engine/patches/build/helium-check-build.py'
+      const syntaxCheck = `${win}/syntax_check.py`
+      const flaggedNow = async () => {
+        await git('add', '-A')
+        await git('commit', '-q', '--allow-empty', '-m', 'state')
+        return keyInputsNoBuildNames(root)
+      }
+      write('scripts/engine/op-coverage.test.mjs', `read("${allowlist}")\n`)
+      const clean = await flaggedNow()
+      for (const path of [allowlist, heliumCheck, syntaxCheck]) {
+        assert.ok(!clean.some((line) => line.startsWith(`${path} `)), clean.join('\n'))
+      }
+
+      const patterns = readFileSync(join(root, 'engine/engine-key.test-paths'), 'utf8')
+      write('engine/engine-key.test-paths', patterns.replace(`${allowlist}\n`, '').replace(`${heliumCheck}\n`, ''))
+      declare(root, write, (declared) => {
+        declared.excluded = declared.excluded.filter((path) => path !== syntaxCheck)
+      })
+      write('engine/new-allowlist.json', '[]\n')
+      write('scripts/engine/new-allowlist.test.mjs', 'read("engine/new-allowlist.json")\n')
+      write('engine/patches/build/01-sync.sh', 'python3 "$(dirname "$0")/chromium-pin.py"\n')
+      write('engine/patches/build/chromium-pin.py', 'pin\n')
+      write('engine/patches/build/pin.py', 'a dev-only pin check\n')
+      write('engine/patches/build/02-gn-args.sh', 'cp "$(dirname "$0")/pin.py.bak" pin.py~ pin.py.-backup .\nrun chromium-pin.py.\n')
+      write('scripts/engine/new-allowlist.test.py', 'open("engine/new-allowlist.json")\n')
+      write('scripts/engine/new-allowlist.test.sh', 'cat engine/new-allowlist.json\n')
+      write('apps/docs/docs/ops.mdx', 'The allowlist is `engine/new-allowlist.json`.\n')
+      write('engine/patches/build/tools/check-symbols.py', 'a dev-only symbol check\n')
+      const dropped = await flaggedNow()
+      assert.ok(dropped.includes(`${allowlist} (linux, macos)`), dropped.join('\n'))
+      assert.ok(dropped.includes(`${heliumCheck} (linux, macos, win)`), dropped.join('\n'))
+      assert.ok(dropped.includes(`${syntaxCheck} (win)`), dropped.join('\n'))
+      assert.ok(dropped.includes('engine/new-allowlist.json (linux, macos)'), dropped.join('\n'))
+      assert.ok(dropped.includes('engine/patches/build/pin.py (linux, macos, win)'), dropped.join('\n'))
+      assert.ok(dropped.includes('engine/patches/build/tools/check-symbols.py (linux, macos, win)'), dropped.join('\n'))
+      assert.ok(!dropped.some((line) => line.startsWith('engine/patches/build/chromium-pin.py ')), dropped.join('\n'))
+
+      write(`${win}/05-build.sh`, 'python3 "$(dirname "$0")/syntax_check.py"\n')
+      const namedByBuild = await flaggedNow()
+      assert.ok(!namedByBuild.some((line) => line.startsWith(`${syntaxCheck} `)), namedByBuild.join('\n'))
+    }),
+  )
 
   test('every workflow names the platform of each engine key it computes', () => {
     const dir = join(repo, '.github/workflows')

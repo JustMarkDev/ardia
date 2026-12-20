@@ -244,9 +244,10 @@ The GPUI app's build (`scripts/build-gpui-macos.sh`) downloads the prebuilt engi
 macos`: one hash of every file the framework is built from, which is `engine/` but for the lines of
 `engine/patches/series` only for other platforms (`linux`, `win`, `linux,win`; read with `series.py`'s parser), their
 patches and layers, and the translation units a `BUILD.gn` lists only under conditions the Mac never takes (`is_linux`,
-`is_win`, `is_linux || is_win`, `!is_mac`), plus `apps/browser/assets/offline-game` with its pipeline; a Linux-only change
-keeps the key, and Linux has its own, as Windows does (`--platform win`, the inputs `scripts/windows/engine/key-inputs.json`
-declares; `spec/engine/build-windows.md`), which adds nothing to the other two; `packages/ardiacore/scripts/fetch-engine.sh`,
+`is_win`, `is_linux || is_win`, `!is_mac`), and the tests and dev-only files `engine/engine-key.test-paths` lists,
+plus `apps/browser/assets/offline-game` with its pipeline; a Linux-only change keeps the key, and Linux has its own,
+as Windows does (`--platform win`, the inputs `scripts/windows/engine/key-inputs.json` declares;
+`spec/engine/build-windows.md`), which adds nothing to the other two; `packages/ardiacore/scripts/fetch-engine.sh`,
 published with each release whose engine changed; `.agents/guides/releasing-reference.md`). After an engine change,
 Engine CI's Mac leg rebuilds incrementally with `scripts/agent/engine-build` (it brings the tree to the checkout's series
 with `sync_tree.py` first, so a patch change needs no separate step 4). Never call `autoninja` directly in a tree: the

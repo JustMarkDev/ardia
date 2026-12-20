@@ -55,7 +55,8 @@
   "excluded": [
     "engine/patches/build/tests",
     "scripts/windows/engine/check_inputs.py",
-    "scripts/windows/engine/prebuilt.json"
+    "scripts/windows/engine/prebuilt.json",
+    "scripts/windows/engine/syntax_check.py"
   ],
   "excluded_patterns": ["scripts/windows/engine/*_test.py", "scripts/windows/engine/accepted-*.txt"]
 }

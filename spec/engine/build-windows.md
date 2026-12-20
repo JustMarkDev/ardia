@@ -21,8 +21,9 @@ which it leaves as they were. It hashes what `scripts/windows/engine/key-inputs.
 patches it applies, in order (the lines of `engine/patches/series` for every platform or naming `win`, then
 `series-win`'s own; a commit from before platform sets, whose `key-inputs.json` still tags `mac` and whose `series-win`
 skips and takes, is keyed as it was then), `engine/chromium/src`, `engine/patches/build` and `series.py`, the ArdiaCore headers and launch
-switches it copies, the offline game, `scripts/windows/engine` (less `check_inputs.py`, `*_test.py` and
-`prebuilt.json`), the app's `EngineApi.h` and the files the resource lists brand with. A Linux-only line, the Linux
+switches it copies, the offline game, `scripts/windows/engine` (less `check_inputs.py` and its `accepted-*.txt`,
+`syntax_check.py`, `*_test.py` and `prebuilt.json`, which no build step reads), the app's `EngineApi.h` and the files
+the resource lists brand with, less what `engine/engine-key.test-paths` lists for every key. A Linux-only line, the Linux
 layer or the rest of `engine/ardiacore` leaves it alone. The resource lists themselves are required and can't be
 excluded. `check_inputs.py` proves the declaration covers the build by watching it. Under an audit hook that records
 every repository file opened, folder listed and path handed to a subprocess, in a scratch tree it removes afterwards,
@@ -41,13 +42,27 @@ points at. The key covers the toolchain's recipe (`toolchain.sh`, `env.sh`), not
 toolchain itself: the Visual Studio tools and Windows SDK it downloads from Microsoft can change under the same
 recipe, so two builds under one key can still differ in the compiler they used. `prebuilt.json` pins it as `key` beside `source`, the commit the engine was built
 from (the release source archive still follows `source`); `prebuilt_test.py` checks that `key` is the Windows key of
-`source`, and that `source` is the one pinned where HEAD meets the base branch, in HEAD's parents and, on a push, at the commit
-the push replaced, or a commit after them, so a stale or mis-merged pull request that moves the pin back fails. On a push the check runs
-after the branch has moved, so it reports a rollback rather than preventing it, and only from a run that completes:
-a later push cancels an earlier push's run, and compares only against its own `before` commit. A
-pin whose `key` is HEAD's own Windows key passes either way, as `commit-tables.sh` pins a reused release by that rule. A new engine release sets both: `source` to the commit built and `key` to
-`engine/engine-key.sh --platform win <source>`. HEAD's key differing from the pinned one means the prebuilt is older
-than this tree's Windows inputs.
+`source` as keyed with this checkout's `engine/engine-key.test-paths` and `source`'s own `key-inputs.json`, and that
+`source` is the one pinned where HEAD meets the base branch, in HEAD's parents and, on a push, at the commit the push
+replaced, or a commit after them, so a stale or mis-merged pull request that moves the pin back fails. On a push the
+check runs after the branch has moved, so it reports a rollback rather than preventing it, and only from a run that
+completes: a later push cancels an earlier push's run, and compares only against its own `before` commit. A pin whose
+`key` is HEAD's own Windows key passes either way, as `commit-tables.sh` pins a reused release by that rule. A new
+engine release sets both: `source` to the commit built and `key` to `engine/engine-key.sh --platform win <source>`. A
+new test path moves `key` and keeps the release; a change to `key-inputs.json` moves HEAD's key but never the pin's,
+since that file is itself a Windows input. HEAD's key differing from the pinned one means the prebuilt is older than
+this tree's Windows inputs. The key `prebuilt_test.py` expects is `source`'s tree with this checkout's test paths put
+in, keyed as a tree. The subshell drops its scratch index on exit, so the shell it runs in keeps its own index:
+
+```sh
+(
+  export GIT_INDEX_FILE=$(mktemp -u)
+  trap 'rm -f "$GIT_INDEX_FILE"' EXIT
+  git read-tree <source>
+  git update-index --add --cacheinfo 100644,$(git hash-object -w engine/engine-key.test-paths),engine/engine-key.test-paths
+  engine/engine-key.sh --platform win "$(git write-tree)"
+)
+```
 
 **State on 2026-11-10/11 (MacBook Pro, M5 Pro, 24 GB).** Proven: the toolchain zip is accepted by the cross build,
 Helium and our series apply, `gn gen` passes, and `base_unittests.exe` and `chrome` link. `chrome.exe` (3.1 MB) and

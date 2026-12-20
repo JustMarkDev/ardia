@@ -23,9 +23,11 @@
 #     unit in the keys of the platforms its block holds on, and a BUILD.gn whose conditions can't be scanned
 #     counts every unit it names for every platform;
 #   - engine/engine-key.* and engine/patches/build/tests, tooling the build never reads.
-#   - the test-only paths engine/engine-key.test-paths lists in the commit keyed (`engine/*/tests/**`, the core-rs
-#     tests), for every platform: a test edit moves no key. A pattern matches whole path segments, `**` only at its
-#     end. A commit without that file is keyed as before it existed, so published engines keep their keys.
+#   - the paths engine/engine-key.test-paths lists in the commit keyed, for every platform: tests (`engine/*/tests/**`,
+#     the core-rs tests) and files no build step reads (a test's allowlist, a checker run by hand), so editing one
+#     moves no key. A pattern matches whole path segments, `**` only at its end. A commit without that file is keyed
+#     as before it existed, so published engines keep their keys. engine-key.test.mjs fails when a key hashes an
+#     engine tooling file that no file names but docs, tests and the key's own lists.
 # The files a layer of this platform copies in (its copies.tsv, source and target per line) count even when they live in
 # the other platform's layer or outside engine/.
 #
@@ -35,11 +37,12 @@
 # still tags mac and whose series-win skips and takes keys as it did then; a series layer Windows would select,
 # untagged or naming win, has no key until the Windows build runs series
 # layers, engine/chromium aside, which it copies itself), its trees
-# (engine/chromium/src, engine/patches/build, the offline game, scripts/windows/engine less its checks, tests and
-# prebuilt.json), its files (series.py, the ArdiaCore headers and launch switches it copies, the app's EngineApi.h) and
-# the resource lists, required and never excluded, with the sources they name. A commit without key-inputs.json is
-# keyed with engine/engine-key.win-v1.json, the first declaration, which keys main from 991f98e9e on. A symlinked input
-# has no key.
+# (engine/chromium/src, engine/patches/build, the offline game, scripts/windows/engine less its checks, their accepted
+# lists, syntax_check.py, tests and prebuilt.json, and less what engine/engine-key.test-paths lists), its files
+# (series.py, the ArdiaCore headers and launch switches it copies, the app's EngineApi.h) and the resource lists,
+# required and never excluded, with the sources they name. A commit without key-inputs.json is keyed with
+# engine/engine-key.win-v1.json, the first declaration, which keys main from 991f98e9e on. A symlinked input has no
+# key.
 #
 # --platform defaults to AC_TARGET_OS (mac or linux), else this OS; the Windows build sets AC_TARGET_OS=mac for the Mac
 # steps it reuses, so a Windows key always needs --platform win.
