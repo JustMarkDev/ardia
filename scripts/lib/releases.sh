@@ -62,6 +62,17 @@ mac_rust_target() {
 mac_engine_cpu() { case "$(mac_arch "${1:-}")" in x86_64) echo x64 ;; *) echo arm64 ;; esac; }
 mac_engine_table() { case "$(mac_arch "${1:-}")" in x86_64) echo "prebuilt-engines-mac-x64.tsv" ;; *) echo "prebuilt-engines.tsv" ;; esac; }
 mac_engine_asset() { echo "ArdiaCore-${1:0:12}$(engine_cpu_suffix "$(mac_engine_cpu "${2:-}")")${3:-}.tar.xz"; }
+
+extract_mac_engine() {
+  local archive="$1" destination="$2"
+  shift 2
+  if [[ "${CI:-}" == true ]] && command -v xz >/dev/null; then
+    xz -T0 -dc "$archive" | { tar -xf - -C "$destination" "$@" && cat >/dev/null; }
+  else
+    tar -xJf "$archive" -C "$destination" "$@"
+  fi
+}
+
 mac_asset_stem() { echo "Ardia-${1#v}$(mac_arch_suffix "${2:-}")"; }
 mac_feed_name() { echo "appcast$(mac_arch_suffix "${1:-}").xml"; }
 mac_feed_url() { echo "${1%/appcast.xml}/$(mac_feed_name "${2:-}")"; }

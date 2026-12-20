@@ -45,6 +45,7 @@ function makeFakeTools(binDir, { failActool = false, build = false, failClone = 
   done
   printf fake-car-%s "$app_icon" > "$out_dir/Assets.car"
   printf fake-icns-%s "$app_icon" > "$out_dir/$app_icon.icns"
+  if [[ -p "$CARGO_TARGET_DIR/icons" ]]; then echo ready > "$CARGO_TARGET_DIR/icons"; fi
   exit 0
 fi
 exit 1`,
@@ -106,6 +107,41 @@ test("Cargo sees all three resource builds and failed downloads still warn and p
   assert.match(stderr, /the HSTS preload list could not be built; WebKit tabs upgrade only known hosts/);
   assert.match(stderr, /uBlock Origin could not be prepared; the app has no content blocker/);
   assert.ok(existsSync(join(app, "Contents/MacOS/ardia")));
+});
+
+test("unsigned releases assemble assets during Cargo and only stage successful compiler outputs", onMac, (t) => {
+  const work = mkdtempSync(join(tmpdir(), "gpui-unsigned-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const bin = join(work, "bin");
+  const out = swapOut(t, join(work, "out"));
+  const target = join(work, "target");
+  const binary = join(target, "release/ardia");
+  mkdirSync(dirname(binary), { recursive: true });
+  mkdirSync(bin);
+  makeFakeTools(bin, { build: true });
+  writeFileSync(binary, "stale", { mode: 0o755 });
+  assert.equal(spawnSync("mkfifo", [join(target, "icons")]).status, 0);
+  writeFileSync(join(bin, "cargo"), `#!/usr/bin/env bash
+set -eu
+cd "$CARGO_TARGET_DIR"
+read -r ready < icons
+if [[ "$CARGO_RESULT" != 0 ]]; then exit "$CARGO_RESULT"; fi
+printf fresh > release/ardia
+printf popovers > release/libardia_popovers.dylib
+`);
+  const build = (code) => spawnSync("bash", [bundler, "--release", "--brand", "release", "--no-framework", "--out", out], {
+    cwd: root, encoding: "utf8", timeout: 30000,
+    env: { ...process.env, CI: "true", CARGO_TARGET_DIR: target, CARGO_RESULT: String(code), ARDIA_DEFER_SIGNING: "1", PATH: `${bin}:${process.env.PATH}` },
+  });
+  const failed = build(42);
+  assert.equal(failed.status, 42, failed.stderr);
+  assert.deepEqual(readdirSync(out), []);
+  const built = build(0);
+  assert.equal(built.status, 0, built.stderr);
+  const contents = join(out, "Ardia.app/Contents");
+  assert.equal(readFileSync(join(contents, "MacOS/ardia"), "utf8"), "fresh");
+  assert.equal(readFileSync(join(contents, "Frameworks/libardia_popovers.dylib"), "utf8"), "popovers");
+  assert.equal(readFileSync(join(contents, "Resources/Assets.car"), "utf8"), "fake-car-AppIcon");
 });
 
 function swapLockOf(out) {

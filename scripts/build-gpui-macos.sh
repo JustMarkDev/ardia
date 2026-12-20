@@ -355,7 +355,7 @@ download_prebuilt() {
     rm -rf "$partial"
     fail "$asset doesn't match its SHA-256 in $prebuilt_table"
   fi
-  if ! tar -xJf "$partial/$asset" -C "$partial" || [[ ! -x "$partial/$framework_name/Chromium Framework" ]]; then
+  if ! extract_mac_engine "$partial/$asset" "$partial" || [[ ! -x "$partial/$framework_name/Chromium Framework" ]]; then
     rm -rf "$partial"
     fail "$asset holds no $framework_name"
   fi
@@ -449,7 +449,7 @@ if [[ $bundle_framework -eq 1 || $print_framework -eq 1 ]]; then
       if [[ -n "$engine_key" ]] && framework="$(resolve_prebuilt "$engine_key")"; then
         if [[ $keyed_by_table -eq 1 ]]; then
           engine_match="nearest"
-        else
+        elif [[ $print_framework -eq 0 ]]; then
           engine_match="$(prebuilt_match)"
         fi
       elif engine_strict; then
@@ -556,6 +556,7 @@ wait_or_prepare() {
   fi
 }
 
+cargo_pid=""
 if [[ $skip_build -eq 0 ]]; then
   say "building ardia-app ($profile${rust_target:+, $rust_target})"
   . "$repo/scripts/lib/cargo-path.sh"
@@ -597,32 +598,52 @@ if [[ $skip_build -eq 0 ]]; then
     "${ubo_command[@]}" &
     ubo_pid=$!
   fi
-  run ${slot[@]+"${slot[@]}"} env ${empty_rustflags_unset[@]+"${empty_rustflags_unset[@]}"} CARGO_TARGET_DIR="$target_dir" ${release_rustflags[@]+"${release_rustflags[@]}"} ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" MACOSX_DEPLOYMENT_TARGET="$deployment_target" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
-fi
-if [[ $dry -eq 0 && ! -x "$binary" ]]; then
-  fail "$binary isn't built; drop --skip-build"
-fi
-has_arch_slice() {
-  [[ " $(lipo -archs "$1" 2>/dev/null) " == *" $2 "* ]]
-}
-if [[ $dry -eq 0 && -n "$arch" ]]; then
-  has_arch_slice "$binary" "$arch" || fail "$binary has no $arch slice ($(lipo -archs "$binary" 2>/dev/null || echo "not Mach-O"))"
-  if [[ $bundle_framework -eq 1 && -x "$framework/Chromium Framework" ]]; then
-    has_arch_slice "$framework/Chromium Framework" "$arch" || fail "$framework has no $arch slice: pass the $engine_cpu engine"
-  fi
-fi
-if [[ $dry -eq 0 && $dev_fast -eq 0 ]]; then
-  if command -v node >/dev/null; then
-    premain_status=0
-    node "$repo/scripts/release/gpui-premain-dylibs.mjs" "$binary" || premain_status=$?
-    [[ $premain_status -ne 1 ]] ||
-      fail "$binary loads a library from outside the OS before main(), which stalls a cold launch (scripts/release/gpui-premain-dylibs.mjs)"
-    [[ $premain_status -eq 0 ]] ||
-      printf 'build-gpui-macos: warning: the pre-main library check could not read %s (exit %s)\n' "$binary" "$premain_status" >&2
+  build_app() {
+    run ${slot[@]+"${slot[@]}"} env ${empty_rustflags_unset[@]+"${empty_rustflags_unset[@]}"} CARGO_TARGET_DIR="$target_dir" ${release_rustflags[@]+"${release_rustflags[@]}"} ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" MACOSX_DEPLOYMENT_TARGET="$deployment_target" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
+  }
+  if [[ $dry -eq 0 && $release -eq 1 && $brand == release && ${ARDIA_DEFER_SIGNING:-0} == 1 ]]; then
+    build_app &
+    cargo_pid=$!
   else
-    printf 'build-gpui-macos: warning: no node, so the pre-main library check (scripts/release/gpui-premain-dylibs.mjs) was skipped\n' >&2
+    build_app
   fi
 fi
+
+stage_binary() {
+  if [[ $dry -eq 0 && ! -x "$binary" ]]; then
+    fail "$binary isn't built; drop --skip-build"
+  fi
+  has_arch_slice() {
+    [[ " $(lipo -archs "$1" 2>/dev/null) " == *" $2 "* ]]
+  }
+  if [[ $dry -eq 0 && -n "$arch" ]]; then
+    has_arch_slice "$binary" "$arch" || fail "$binary has no $arch slice ($(lipo -archs "$binary" 2>/dev/null || echo "not Mach-O"))"
+    if [[ $bundle_framework -eq 1 && -x "$framework/Chromium Framework" ]]; then
+      has_arch_slice "$framework/Chromium Framework" "$arch" || fail "$framework has no $arch slice: pass the $engine_cpu engine"
+    fi
+  fi
+  if [[ $dry -eq 0 && $dev_fast -eq 0 ]]; then
+    if command -v node >/dev/null; then
+      premain_status=0
+      node "$repo/scripts/release/gpui-premain-dylibs.mjs" "$binary" || premain_status=$?
+      [[ $premain_status -ne 1 ]] ||
+        fail "$binary loads a library from outside the OS before main(), which stalls a cold launch (scripts/release/gpui-premain-dylibs.mjs)"
+      [[ $premain_status -eq 0 ]] ||
+        printf 'build-gpui-macos: warning: the pre-main library check could not read %s (exit %s)\n' "$binary" "$premain_status" >&2
+    else
+      printf 'build-gpui-macos: warning: no node, so the pre-main library check (scripts/release/gpui-premain-dylibs.mjs) was skipped\n' >&2
+    fi
+  fi
+  if [[ $dry -eq 1 ]] || ! cp -c "$binary" "$contents/MacOS/ardia" 2>/dev/null; then
+    run cp "$binary" "$contents/MacOS/ardia"
+  fi
+  for shim in libardia_translate.dylib libardia_popovers.dylib; do
+    shim_dylib="$(dirname "$binary")/$shim"
+    if [[ -f "$shim_dylib" ]]; then
+      run cp "$shim_dylib" "$contents/Frameworks/$shim"
+    fi
+  done
+}
 
 swap_lock_for() {
   local canonical="$1"
@@ -649,15 +670,9 @@ fi
 staging="$staging_root/Ardia.app"
 contents="$staging/Contents"
 run mkdir -p "$contents/MacOS" "$contents/Frameworks" "$contents/Resources"
-if [[ $dry -eq 1 ]] || ! cp -c "$binary" "$contents/MacOS/ardia" 2>/dev/null; then
-  run cp "$binary" "$contents/MacOS/ardia"
+if [[ -z "$cargo_pid" ]]; then
+  stage_binary
 fi
-for shim in libardia_translate.dylib libardia_popovers.dylib; do
-  shim_dylib="$(dirname "$binary")/$shim"
-  if [[ -f "$shim_dylib" ]]; then
-    run cp "$shim_dylib" "$contents/Frameworks/$shim"
-  fi
-done
 embed_webkit_rules() {
   if ! wait_or_prepare "$ubol_pid" "${ubol_command[@]}"; then
     printf 'build-gpui-macos: warning: the WebKit content rules could not be built; WebKit tabs have no ad blocking\n' >&2
@@ -777,6 +792,11 @@ if [[ $bundle_framework -eq 1 ]]; then
       done
     fi
   fi
+fi
+
+if [[ -n "$cargo_pid" ]]; then
+  wait "$cargo_pid"
+  stage_binary
 fi
 
 if [[ $dry -eq 1 ]] || ! otool -l "$contents/MacOS/ardia" | grep "@executable_path/../Frameworks" >/dev/null; then

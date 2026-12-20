@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,6 +69,30 @@ function fakeTree(t, { published = false, git = true } = {}) {
   };
   return { work, bin, cache, run, curlCalls };
 }
+
+test("CI verifies the engine before parallel extraction and rejects a decoder failure even after a complete tar stream", (t) => {
+  const { work, bin, cache, run } = fakeTree(t, { published: true });
+  const archive = join(work, "fixture.tar");
+  const source = cacheEngine(work, "source", { key: requested });
+  assert.equal(spawnSync("tar", ["-cf", archive, "-C", dirname(source), framework]).status, 0);
+  writeTool(join(bin, "curl"), 'while [[ "$1" != -o ]]; do shift; done\ncp "$ARCHIVE" "$2"');
+  writeTool(join(bin, "xz"), `[[ "$1 $2" == "-T0 -dc" ]] || exit 1
+touch "$ARCHIVE.decoded"
+cat "$3"
+exit "$DECODER_STATUS"`);
+  const env = { CI: "true", ARCHIVE: archive, DECODER_STATUS: "42" };
+  assert.match(run(["--release"], env).stderr, /doesn't match its SHA-256/);
+  assert.throws(() => readFileSync(archive + ".decoded"), { code: "ENOENT" });
+  const sha = createHash("sha256").update(readFileSync(archive)).digest("hex");
+  writeFileSync(join(work, "repo/packages/ardiacore/prebuilt-engines.tsv"), `${requested}\tengine-fixture\t${sha}\n`);
+  const failed = run(["--release"], env);
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /holds no Chromium Framework/);
+  assert.throws(() => readFileSync(join(cache, requested.slice(0, 12), ".complete")), { code: "ENOENT" });
+  const ok = run(["--release"], { ...env, DECODER_STATUS: "0" });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(readFileSync(join(ok.stdout.trim(), "Chromium Framework"), "utf8"), readFileSync(join(source, "Chromium Framework"), "utf8"));
+});
 
 function seedCache(cache) {
   cacheEngine(cache, "111111111111", { age: 1 });

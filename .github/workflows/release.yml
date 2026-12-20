@@ -523,12 +523,26 @@ jobs:
           persist-credentials: false
           filter: blob:none
           sparse-checkout-cone-mode: false
-          sparse-checkout: &release-build-sources |
-            /*
-            !/apps/videos/
-            !/apps/iphone/
-            !/apps/site/public/release-videos/
-      - *release-videos
+          sparse-checkout: &release-bootstrap |
+            /Cargo.lock
+            /rust-toolchain.toml
+            /version.env
+            /.github/actions/rust-env/
+            /.github/release/mac-setup.sh
+            /scripts/build-gpui-macos.sh
+            /scripts/engine/ci/release-eligible.sh
+            /scripts/lib/
+            /scripts/ci/rustup.sh
+            /scripts/ci/xcode-cache-build.sh
+            /scripts/ci/metal-inputs.py
+            /scripts/ci/metal-toolchain.sh
+            /scripts/ci/metal-fallback/
+            /crates/ardia-app/Cargo.toml
+            /packages/ardiacore/prebuilt-engines.tsv
+            /packages/ardiacore/prebuilt-engines-mac-x64.tsv
+            /packages/ardiacore/ios/page_script.js
+            /packages/core-rs/
+            /engine/
       - &mac-zstd
         name: Ensure zstd is available
         run: command -v zstd >/dev/null || brew install -q zstd
@@ -579,6 +593,19 @@ jobs:
           . .github/release/mac-setup.sh
           export ARDIA_ENGINE_CACHE="$RUNNER_TEMP/engines"
           start_bg engine "$GPUI_TREE/scripts/build-gpui-macos.sh" --release --print-framework
+      - &mac-start-sources
+        name: Check out release sources during engine and Rust setup
+        if: steps.paths.outcome == 'success'
+        env:
+          RELEASE_SOURCES: |
+            /*
+            !/apps/videos/
+            !/apps/iphone/
+            !/apps/site/public/release-videos/
+        run: |
+          set -euo pipefail
+          . .github/release/mac-setup.sh
+          start_bg sources bash -o pipefail -c 'printenv RELEASE_SOURCES | git sparse-checkout set --no-cone --stdin'
       - id: rustup-cache
         if: steps.cargo-inputs.outputs.channel != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -629,7 +656,11 @@ jobs:
         run: |
           set -euo pipefail
           . .github/release/mac-setup.sh
-          (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" restore "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json") &
+          (
+            wait_bg sources
+            cd "$GPUI_TREE"
+            python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" restore "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json"
+          ) &
           p_times=$!
           wait_bg engine
           framework=$(cat "$prep/engine.out")
@@ -658,6 +689,7 @@ jobs:
           wait_bg rustup
           wait_bg metal
           echo "- GPUI port: \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+      - *release-videos
       - name: Build
         run: |
           args=("$VERSION" --phase build)
@@ -1284,8 +1316,7 @@ jobs:
           persist-credentials: false
           filter: blob:none
           sparse-checkout-cone-mode: false
-          sparse-checkout: *release-build-sources
-      - *release-videos
+          sparse-checkout: *release-bootstrap
       - *mac-zstd
       - if: ${{ needs.preflight.outputs.port_sha != github.sha }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -1347,6 +1378,7 @@ jobs:
           echo "ARDIACORE_FRAMEWORK_ENGINE=$key" >> "$GITHUB_ENV"
           export ARDIA_ENGINE_CACHE="$RUNNER_TEMP/engines"
           start_bg engine "$GITHUB_WORKSPACE/scripts/build-gpui-macos.sh" --release --arch x86_64 --engine-commit "$PORT_SHA" --print-framework
+      - *mac-start-sources
       - id: rustup-cache
         if: steps.engine.outputs.available == 'true' && steps.cargo-inputs.outputs.channel != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1393,7 +1425,11 @@ jobs:
           set -euo pipefail
           . .github/release/mac-setup.sh
           key="$ARDIACORE_FRAMEWORK_ENGINE"
-          (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" restore "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json") &
+          (
+            wait_bg sources
+            cd "$GPUI_TREE"
+            python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" restore "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json"
+          ) &
           p_times=$!
           wait_bg engine
           framework=$(cat "$prep/engine.out")
@@ -1416,6 +1452,7 @@ jobs:
           wait "$p_elig"
           wait "$p_sym"
           echo "- Intel Mac: GPUI port \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\` (mac-x64)" >> "$GITHUB_STEP_SUMMARY"
+      - *release-videos
       - name: Build
         if: steps.engine.outputs.available == 'true'
         run: |

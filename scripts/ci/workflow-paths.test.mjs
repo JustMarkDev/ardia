@@ -1064,11 +1064,36 @@ test("appcast generation and Intel launch check out their scripts without build 
 
 test("Mac release checkouts omit unrelated media and restore referenced videos before building", (t) => {
   const { jobs } = YAML.parse(workflow("release.yml"));
-  const selected = sparseSelection(t, (id) => jobs[id].steps.find((s) => s.uses?.startsWith("actions/checkout@")).with);
+  const bootstrap = sparseSelection(t, (id) => jobs[id].steps.find((s) => s.uses?.startsWith("actions/checkout@")).with);
+  const selected = sparseSelection(t, (id) => ({
+    "sparse-checkout-cone-mode": false,
+    "sparse-checkout": jobs[id].steps.find((s) => s.env?.RELEASE_SOURCES).env.RELEASE_SOURCES,
+  }));
+  const setup = [
+    "Cargo.lock", "rust-toolchain.toml", "version.env", "crates/ardia-app/Cargo.toml",
+    ".github/release/mac-setup.sh", ".github/actions/rust-env/toolchain.sh",
+    "scripts/build-gpui-macos.sh", "scripts/lib/releases.sh", "scripts/lib/runtime-shaders.sh", "scripts/lib/cargo-path.sh",
+    "scripts/lib/engine-symbols-published.sh", "scripts/engine/ci/release-eligible.sh",
+    "scripts/ci/rustup.sh", "scripts/ci/xcode-cache-build.sh", "scripts/ci/metal-inputs.py",
+    "scripts/ci/metal-toolchain.sh", "scripts/ci/metal-fallback/xcrun",
+    "packages/ardiacore/prebuilt-engines.tsv", "packages/ardiacore/prebuilt-engines-mac-x64.tsv",
+    ...tracked().filter((path) => path.startsWith("engine/")).flatMap((path) => path.endsWith("/copies.tsv")
+      ? [path, ...repoFile(path).trim().split("\n").map((line) => line.split("\t")[0])] : [path]),
+  ];
   const required = ["Cargo.toml", "rust-toolchain.toml", ".github/release/pack-build.sh", "scripts/release.sh", "apps/site/src/content/release-notes/0.2.46.md", "apps/browser/official-plugins.json", ...embeddedInputs().inputs.flatMap((input) => input.reads)];
   for (const id of ["build", "intel-build"]) {
-    assert.deepEqual(selected(id, [...required, "apps/videos/test.mp4", "apps/site/public/release-videos/release-0246.mp4"]), required);
-    assert.equal(jobs[id].steps[2].run, jobs["sign-package"].steps[2].run);
+    const excluded = ["apps/videos/test.mp4", "apps/iphone/project.yml", "apps/site/public/release-videos/release-0246.mp4"];
+    assert.deepEqual(bootstrap(id, [...setup, "crates/ardia-app/src/main.rs", ...excluded]), setup);
+    assert.deepEqual(selected(id, [...required, ...excluded]), required);
+    const { steps } = jobs[id];
+    const start = steps.findIndex((s) => s.env?.RELEASE_SOURCES);
+    const finish = steps.findIndex((s) => s.run?.includes("wait_bg sources"));
+    const video = steps.findIndex((s) => s.run === jobs["sign-package"].steps[2].run);
+    assert.match(steps[start].run, /start_bg sources .*printenv RELEASE_SOURCES \| git sparse-checkout set --no-cone --stdin/);
+    assert.equal(steps[start].if, "steps.paths.outcome == 'success'");
+    assert.ok(steps.findIndex((s) => s.run?.includes("start_bg engine")) < start && start < steps.findIndex((s) => s.id === "rustup-cache"));
+    assert.ok(steps.findIndex((s) => s.id === "metal") < finish && finish < video && video < steps.findIndex((s) => s.name === "Build"));
+    assert.match(steps[finish].run, /wait_bg sources[\s\S]*gpui-cache-times\.py" restore[\s\S]*p_times=\$![\s\S]*wait "\$p_times"/);
   }
 });
 
@@ -2087,7 +2112,10 @@ function sparseSelections(jobId, job) {
       rules = step.with["sparse-checkout"];
       cone = step.with["sparse-checkout-cone-mode"] !== false;
     }
-    if (step.env?.GPUI_SOURCES) {
+    if (step.env?.RELEASE_SOURCES) {
+      rules = step.env.RELEASE_SOURCES;
+      cone = false;
+    } else if (step.env?.GPUI_SOURCES) {
       rules = step.env.GPUI_SOURCES;
       cone = true;
     } else if (step.env?.WINDOWS_SOURCES) {

@@ -59,7 +59,7 @@ gh release download "$tag" -R "$REPO" -p "$symbols" -D "$work" >/dev/null || die
 mkdir "$work/symbols"
 for row in "${rows[@]}"; do
   IFS=$'\t' read -r uuid arch rel <<<"$row"
-  tar -xJf "$work/$symbols" -C "$work/symbols" "$rel" 2>/dev/null || die "$tag's $symbols has no $rel"
+  extract_mac_engine "$work/$symbols" "$work/symbols" "$rel" 2>/dev/null || die "$tag's $symbols has no $rel"
   found="$(dwarfdump --uuid "$work/symbols/$rel" | awk -v a="($arch)" '/^UUID: / && $3 == a && !found { print tolower($2); found = 1 }')"
   [ "$found" = "$uuid" ] || die "$rel in $tag's $symbols has UUID ${found:-none} for $arch, not $uuid"
   kind="$(otool -hv -arch "$arch" "$work/symbols/$rel" | awk 'END { print $5 }')"
