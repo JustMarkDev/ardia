@@ -251,6 +251,46 @@ fn land_the_hidden_strip(browser: &Browser, cx: &mut TestAppContext) {
     browser.redraw(cx);
 }
 
+#[gpui::test]
+fn hovering_the_top_left_corner_reveals_the_hidden_strip_beside_no_traffic_lights(
+    cx: &mut TestAppContext,
+) {
+    use ardia_state::settings::SettingsPatch;
+    use ardia_state::shortcuts::Platform;
+    use gpui::Modifiers;
+
+    for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+        let _drawn = super::support::DrawnPlatform::on(cx, platform);
+        let browser = Browser::open(cx);
+        browser.set_tab_layout(cx, TabLayout::Top);
+        browser.patch(cx, SettingsPatch::new().set("autoHideTabs", true));
+        land_the_hidden_strip(&browser, cx);
+        assert!(browser.bounds(cx, "strip-peek").is_none());
+        let band = browser.drawn(cx, "strip-peek-edge");
+        let band_left = crate::scale::points(band.left());
+        browser.visual(cx).simulate_mouse_move(
+            gpui::point(crate::scale::px(20.0), crate::scale::px(1.0)),
+            None,
+            Modifiers::none(),
+        );
+        let out = crate::sidebar::tab_strip::with_peek(&browser.window, |peek| peek.out);
+        if platform == Platform::Mac {
+            assert!(
+                band_left >= crate::sidebar::strip_layout::TRAFFIC_LIGHTS_WIDTH,
+                "the band clears the native traffic lights, starts at {band_left}"
+            );
+            assert!(!out, "the traffic-light corner leaves the strip hidden");
+        } else {
+            assert_eq!(band_left, 0.0, "{platform:?}: the band spans the top left");
+            assert!(
+                out,
+                "{platform:?}: hovering the top-left corner opens the peek"
+            );
+        }
+        crate::sidebar::tab_strip::reset_peek(&browser.window);
+    }
+}
+
 fn auto_hidden_top_strip_with_open_peek(cx: &mut TestAppContext) -> Browser {
     use ardia_state::settings::SettingsPatch;
     use gpui::{Modifiers, point, px};

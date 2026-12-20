@@ -4420,7 +4420,7 @@ pub fn tab_strip(c: &Chrome, rect: Rect) -> AnyElement {
         .on_mouse_down(MouseButton::Left, |event, window, _| {
             crate::sidebar::header::titlebar_press(event, window)
         })
-        .child(disarm_peek_at_edge(c.window.id.clone(), c.layout.width))
+        .child(disarm_peek_at_edge(c.window.id.clone(), c.layout))
         .child(crate::sidebar::strip_motion::frame_driver(presence_running))
         .child(strip_body(
             c,
@@ -4772,8 +4772,8 @@ mod tests {
                     let gap = f32::from(px(left)) - green;
                     let expected = (65.25 * scale - 53.0).max(8.0 * scale);
                     assert!((gap - expected).abs() < 0.001);
-                    assert!(!over_peek_edge((green - 0.1) / scale, 1.0, chrome.width));
-                    assert!(over_peek_edge(left, 1.0, chrome.width));
+                    let band = |x| over_peek_edge(x, 1.0, PeekEdge::of(&chrome));
+                    assert!(!band((green - 0.1) / scale) && band(left));
                 }
             });
         }
