@@ -27,7 +27,7 @@ impl AppCoordinator {
     pub(crate) fn capture_visible_page_in(&self, tab: &TabId) -> Result<(), String> {
         let state = self.store.snapshot();
         let listed = state.tab(tab.as_str()).ok_or("there's no tab")?;
-        if !super::captures_page(&listed.url) {
+        if !super::captures_frames(&listed.url) {
             return Err(NOTHING_TO_CAPTURE.to_owned());
         }
         let (Some(engine), Some(engine_tab)) = (self.engine(), self.engine_tab(tab)) else {

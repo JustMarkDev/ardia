@@ -1,0 +1,13 @@
+id: stateful-capture-adapter
+valid:
+  - "pub(crate) static SOURCES: Win32Sources = Win32Sources;"
+  - "pub(crate) static PAGES: AppCopies = AppCopies;"
+  - "const SCROLL_WHEEL: usize = 22;"
+  - "fn listing(&self, listed: Listed) { let done = std::cell::Cell::new(Some(listed)); }"
+invalid:
+  - "static CACHE: Mutex<Option<CaptureCache>> = Mutex::new(None);"
+  - "static CACHE: parking_lot::Mutex<Vec<DisplaySource>> = parking_lot::Mutex::new(Vec::new());"
+  - "static LOADING: AtomicBool = AtomicBool::new(false);"
+  - "static WINDOWS: OnceLock<Vec<DisplaySource>> = OnceLock::new();"
+  - "static mut GENERATION: u64 = 0;"
+  - "thread_local! { static PICKED: RefCell<Option<String>> = const { RefCell::new(None) }; }"

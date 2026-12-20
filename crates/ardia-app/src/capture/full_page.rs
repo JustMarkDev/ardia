@@ -7,6 +7,7 @@ use ardia_state::{Action, TabId, WindowId};
 use base64::Engine as _;
 use serde_json::{Value, json};
 
+use super::{PAGES, PageCapture as _};
 use crate::coordinator::AppCoordinator;
 
 pub const CAPTURING: &str = "Capturing the full page…";
@@ -183,7 +184,7 @@ impl AppCoordinator {
             self.end_capture_in(&window);
         }
         ardia_telemetry::counts::add_for(consent.as_ref(), super::STARTED, 1);
-        if !engine.begin_capture_copy(engine_tab, attempt) {
+        if !PAGES.begin_copy(engine.as_ref(), engine_tab, attempt) {
             self.full_page_done(tab, attempt, consent, None);
             return;
         }
@@ -215,7 +216,7 @@ impl AppCoordinator {
             let shot = match params {
                 Some((params, points)) => {
                     let cover = engine.cover_page(engine_tab, false).await.ok().flatten();
-                    if !engine.capture_copy_is_live(attempt)
+                    if !PAGES.copy_is_live(engine.as_ref(), attempt)
                         || !me.upgrade().is_some_and(|me| {
                             me.bridge.lock().capture.pages.is_current(&tab, attempt)
                         })
@@ -284,11 +285,11 @@ impl AppCoordinator {
         if !self.bridge.lock().capture.pages.is_current(tab, attempt) {
             return;
         }
-        let (Some(engine), Some(png)) = (self.engine(), png) else {
+        let (Some(_), Some(png)) = (self.engine(), png) else {
             self.full_page_done(tab, attempt, consent, None);
             return;
         };
-        let reply = engine.copy_capture_image(png, points, attempt);
+        let reply = PAGES.copy_image(self, png, points, attempt);
         let me = self.weak();
         let tab = tab.clone();
         self.spawn(async move {
@@ -327,8 +328,9 @@ impl AppCoordinator {
                     .as_ref()
                     .map_or(size.clone(), |note| format!("{size} · {note}"));
                 let save = self.keep_capture(&window, run.source, image.png);
+                let copied = super::copied_message(PAGES.reaches_system_clipboard(self));
                 (
-                    format!("{}\n{detail}", super::COPIED),
+                    format!("{copied}\n{detail}"),
                     super::COPIED_SYMBOL,
                     save,
                     OF_PAGES,

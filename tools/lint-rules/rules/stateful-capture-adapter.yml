@@ -1,0 +1,27 @@
+id: stateful-capture-adapter
+language: rust
+severity: error
+message: "a screen or page capture adapter keeps its own state, so picker and session lifecycles drift apart per platform"
+note: "Platform adapters behind DisplaySources and PageCapture only translate OS calls. Keep caches, refresh rounds, loading flags and session handles in the shared core (screen_capture/mod.rs, screen_capture/lifecycle.rs, capture/mod.rs), where the Kani harnesses and the exhaustive lifecycle walk check them for every platform at once (#12450)."
+files:
+  - crates/ardia-app/src/screen_capture/macos.rs
+  - crates/ardia-app/src/screen_capture/linux.rs
+  - crates/ardia-app/src/screen_capture/windows.rs
+  - crates/ardia-app/src/capture/macos.rs
+  - crates/ardia-app/src/capture/platform.rs
+rule:
+  any:
+    - all:
+        - kind: static_item
+        - has:
+            field: type
+            regex: (Mutex|RwLock|OnceLock|OnceCell|LazyLock|Lazy|Cell|RefCell|Atomic\w+)\b
+    - all:
+        - kind: static_item
+        - has:
+            kind: mutable_specifier
+    - all:
+        - kind: macro_invocation
+        - has:
+            field: macro
+            regex: ^thread_local$

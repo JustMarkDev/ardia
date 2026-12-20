@@ -1,0 +1,13 @@
+id: hidden-clipboard-image
+valid:
+  - "pub fn copy_png_here(app: &AppCoordinator, png: Vec<u8>, reaches_clipboard: bool) {\n    if reaches_clipboard {\n        app.effect(crate::coordinator::ShellEffect::CopyImage(png.clone()));\n    } else {\n        log::info!(\"kept in the instance\");\n    }\n}"
+  - "fn copy(app: &AppCoordinator, png: Vec<u8>, hidden: bool) {\n    if !hidden {\n        app.effect(ShellEffect::CopyImage(png));\n    }\n}"
+  - "fn copy(app: &AppCoordinator, png: Vec<u8>) {\n    if !crate::screen_capture::background() {\n        app.effect(ShellEffect::CopyImage(png));\n    }\n}"
+  - "#[cfg(test)]\nmod tests {\n    fn fake(app: &AppCoordinator) {\n        app.effect(ShellEffect::CopyImage(vec![1]));\n    }\n}"
+  - "fn copy_text(app: &AppCoordinator, text: String) {\n    app.effect(ShellEffect::Copy(text));\n}"
+invalid:
+  - "fn copy_png_here(app: &AppCoordinator, png: Vec<u8>) {\n    app.effect(crate::coordinator::ShellEffect::CopyImage(png.clone()));\n}"
+  - "fn copied(me: &AppCoordinator, image: CapturedImage) {\n    me.effect(ShellEffect::CopyImage(image.png));\n}"
+  - "fn unguarded(app: &AppCoordinator, png: Vec<u8>, hidden: bool) {\n    if hidden { log::info!(\"kept in instance\"); }\n    app.effect(ShellEffect::CopyImage(png));\n}"
+  - "fn inverted(app: &AppCoordinator, png: Vec<u8>, hidden: bool) {\n    if hidden {\n        app.effect(ShellEffect::CopyImage(png));\n    }\n}"
+  - "fn otherwise(app: &AppCoordinator, png: Vec<u8>, reaches_clipboard: bool) {\n    if reaches_clipboard {\n        log::info!(\"skipped\");\n    } else {\n        app.effect(ShellEffect::CopyImage(png));\n    }\n}"

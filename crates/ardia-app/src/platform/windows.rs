@@ -47,6 +47,8 @@ pub(crate) mod program_layout;
 mod relaunch_environment;
 #[path = "../plugins/v3/safe_mode/windows.rs"]
 pub(crate) mod safe_mode;
+#[path = "../screen_capture/windows.rs"]
+pub(crate) mod screen_capture;
 #[path = "../system_setup/windows.rs"]
 pub(crate) mod setup_driver;
 #[path = "../shell/platform/native.rs"]

@@ -89,8 +89,59 @@ fn local_parts(at_ms: i64) -> (i32, i32, i32, i32, i32, i32) {
 }
 
 #[cfg(not(unix))]
-fn local_parts(_at_ms: i64) -> (i32, i32, i32, i32, i32, i32) {
-    (1970, 1, 1, 0, 0, 0)
+fn local_parts(at_ms: i64) -> (i32, i32, i32, i32, i32, i32) {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::Storage::FileSystem::FileTimeToLocalFileTime;
+    let Some(ticks) = filetime_ticks(at_ms) else {
+        return civil_parts(at_ms);
+    };
+    let utc = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    let mut local = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    if unsafe { FileTimeToLocalFileTime(&utc, &mut local) } == 0 {
+        return civil_parts(at_ms);
+    }
+    let local_ticks = (u64::from(local.dwHighDateTime) << 32) | u64::from(local.dwLowDateTime);
+    civil_parts(ms_of_filetime_ticks(local_ticks))
+}
+
+#[cfg(any(not(unix), test))]
+const FILETIME_UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+#[cfg(any(not(unix), test))]
+const FILETIME_TICKS_PER_MS: i64 = 10_000;
+
+#[cfg(any(not(unix), test))]
+pub(crate) fn filetime_ticks(at_ms: i64) -> Option<u64> {
+    at_ms
+        .checked_mul(FILETIME_TICKS_PER_MS)?
+        .checked_add(FILETIME_UNIX_EPOCH_TICKS)
+        .and_then(|ticks| u64::try_from(ticks).ok())
+}
+
+#[cfg(any(not(unix), test))]
+pub(crate) fn ms_of_filetime_ticks(ticks: u64) -> i64 {
+    (i64::try_from(ticks).unwrap_or(i64::MAX) - FILETIME_UNIX_EPOCH_TICKS) / FILETIME_TICKS_PER_MS
+}
+
+#[cfg(any(not(unix), test))]
+pub(crate) fn civil_parts(at_ms: i64) -> (i32, i32, i32, i32, i32, i32) {
+    let Ok(at) = jiff::Timestamp::from_millisecond(at_ms) else {
+        return (1970, 1, 1, 0, 0, 0);
+    };
+    let civil = at.to_zoned_datetime(jiff::tz::TimeZone::UTC).datetime();
+    (
+        i32::from(civil.year()),
+        i32::from(civil.month()),
+        i32::from(civil.day()),
+        i32::from(civil.hour()),
+        i32::from(civil.minute()),
+        i32::from(civil.second()),
+    )
 }
 
 fn safe_base(name: &str) -> String {
@@ -266,6 +317,24 @@ impl AppCoordinator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_times_round_trip_through_windows_file_time_and_name_the_moment() {
+        let at_ms = 1_797_766_521_123;
+        let ticks = filetime_ticks(at_ms).expect("after 1601");
+        assert_eq!(ticks, 134_422_401_211_230_000);
+        assert_eq!(ms_of_filetime_ticks(ticks), at_ms);
+        assert_eq!(civil_parts(at_ms), (2026, 12, 20, 11, 35, 21));
+        assert_eq!(filetime_ticks(-11_644_473_600_000), Some(0));
+        assert_eq!(civil_parts(0), (1970, 1, 1, 0, 0, 0));
+        assert_eq!(filetime_ticks(-11_644_473_600_001), None);
+        assert_eq!(filetime_ticks(i64::MAX), None);
+        assert_ne!(
+            local_parts(at_ms),
+            (1970, 1, 1, 0, 0, 0),
+            "a saved capture is named for when it was taken"
+        );
+    }
 
     fn kept(url: &str) -> KeptCapture {
         KeptCapture {

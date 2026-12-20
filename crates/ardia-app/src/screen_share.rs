@@ -609,7 +609,7 @@ impl AppCoordinator {
         }
         let source = source
             .filter(|s| !s.is_empty())
-            .filter(|s| crate::screen_capture::may_capture(s));
+            .filter(|s| crate::screen_capture::may_capture(s, self.hidden_instance()));
         if let Some(window) = source.as_deref().and_then(native_pick) {
             self.pick_natively(tab.clone(), request, window, share_audio);
             return;

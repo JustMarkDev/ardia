@@ -80,6 +80,8 @@ pub(crate) mod relaunch;
 mod relaunch_environment;
 #[path = "../plugins/v3/safe_mode/platform.rs"]
 pub(crate) mod safe_mode;
+#[path = "../screen_capture/linux.rs"]
+pub(crate) mod screen_capture;
 #[path = "../system_setup/linux.rs"]
 pub(crate) mod setup_driver;
 #[path = "../shell/linux.rs"]

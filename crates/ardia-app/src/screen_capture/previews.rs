@@ -4,14 +4,15 @@ use std::time::Instant;
 
 use image::ImageEncoder;
 
-use crate::screen_capture::{Flatness, MAX_CACHED_THUMBS, PREVIEW_REFRESH, THUMB_TTL};
+use super::lifecycle::{FlatPreviews, Rounds};
+use crate::screen_capture::{MAX_CACHED_THUMBS, PREVIEW_REFRESH, THUMB_TTL, overdue};
 
 #[derive(Default)]
 pub(super) struct Cache {
     thumbs: HashMap<String, (Arc<gpui::Image>, Instant)>,
-    thumbs_loading: bool,
+    rounds: Rounds,
+    round_started: Option<Instant>,
     active_limit: usize,
-    generation: u64,
     preview_picker: String,
     previews_counted: std::collections::HashSet<String>,
 }
@@ -55,25 +56,6 @@ impl PreviewBatch {
 
     pub(super) fn failed(&self) {
         ardia_telemetry::counts::add_for(self.consent.as_ref(), "share_preview_failures", 1);
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct FlatPreviews {
-    blank: u64,
-    black: u64,
-}
-
-impl FlatPreviews {
-    pub(super) fn note(&mut self, flatness: Flatness) {
-        match flatness {
-            Flatness::Detailed => {}
-            Flatness::Flat => self.blank += 1,
-            Flatness::Black => {
-                self.blank += 1;
-                self.black += 1;
-            }
-        }
     }
 }
 
@@ -144,8 +126,8 @@ impl Cache {
     pub(super) fn clear(&mut self) {
         self.thumbs.clear();
         self.active_limit = 0;
-        self.thumbs_loading = false;
-        self.generation = self.generation.wrapping_add(1);
+        self.rounds.clear();
+        self.round_started = None;
     }
 
     pub(super) fn prepare(
@@ -163,28 +145,26 @@ impl Cache {
                     .map(|(image, _)| (id.clone(), Arc::clone(image)))
             })
             .collect();
-        let stale = !self.thumbs_loading
-            && active_ids.iter().any(|id| {
-                self.thumbs
-                    .get(id)
-                    .is_none_or(|(_, at)| at.elapsed() >= PREVIEW_REFRESH)
-            });
-        let refresh = stale.then(|| {
-            self.thumbs_loading = true;
-            Refresh {
-                generation: self.generation,
-                batch: PreviewBatch::first_of(self, picker, active_ids),
-            }
+        let stale = active_ids.iter().any(|id| {
+            self.thumbs
+                .get(id)
+                .is_none_or(|(_, at)| at.elapsed() >= PREVIEW_REFRESH)
         });
+        let refresh = self
+            .rounds
+            .begin(stale, overdue(self.round_started))
+            .map(|generation| {
+                self.round_started = Some(Instant::now());
+                Refresh {
+                    generation,
+                    batch: PreviewBatch::first_of(self, picker, active_ids),
+                }
+            });
         (found, refresh)
     }
 
     pub(super) fn finish(&mut self, generation: u64) -> bool {
-        if self.generation != generation {
-            return false;
-        }
-        self.thumbs_loading = false;
-        true
+        self.rounds.finish(generation)
     }
 
     pub(super) fn store(
@@ -194,7 +174,7 @@ impl Cache {
         image: Arc<gpui::Image>,
         now: Instant,
     ) {
-        if self.generation == generation {
+        if self.rounds.is_current(generation) {
             store_thumb(self, id, image, now);
         }
     }
@@ -203,6 +183,7 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screen_capture::Flatness;
     use std::time::Duration;
 
     #[test]
@@ -227,6 +208,30 @@ mod tests {
         cache.store(current, ids[0].clone(), image, Instant::now());
         assert!(cache.finish(current));
         assert!(cache.prepare(&ids, "picker").0.contains_key(&ids[0]));
+    }
+
+    #[test]
+    fn a_round_that_never_answers_gives_way_after_the_deadline() {
+        let mut cache = Cache::default();
+        let ids = previews(&["window:1:0"]);
+        let stuck = cache
+            .prepare(&ids, "picker")
+            .1
+            .expect("first round")
+            .generation;
+        assert!(cache.prepare(&ids, "picker").1.is_none());
+        cache.round_started = Instant::now().checked_sub(crate::screen_capture::ROUND_DEADLINE);
+        let next = cache
+            .prepare(&ids, "picker")
+            .1
+            .expect("an overdue round is replaced")
+            .generation;
+        assert_ne!(stuck, next);
+        let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1]));
+        cache.store(stuck, ids[0].clone(), image, Instant::now());
+        assert!(!cache.finish(stuck));
+        assert!(cache.prepare(&ids, "picker").0.is_empty());
+        assert!(cache.finish(next));
     }
 
     fn previews(ids: &[&str]) -> Vec<String> {

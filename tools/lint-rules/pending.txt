@@ -46,7 +46,7 @@ process-wide-mutable-static crates/ardia-app/src/page_swipe/mod.rs page swipes i
 process-wide-mutable-static crates/ardia-app/src/plugins/official.rs verified official-plugin stamps by path, a disk-verification cache for the process
 process-wide-mutable-static crates/ardia-app/src/pointer_hold.rs pointer holds by window; input state, candidate for control_scope::PerScope
 process-wide-mutable-static crates/ardia-app/src/power_up/mod.rs the power-up animation player and its rendering worker, one renderer per process
-process-wide-mutable-static crates/ardia-app/src/screen_capture/macos.rs screen-capture sources cached from the system
+process-wide-mutable-static crates/ardia-app/src/screen_capture/mod.rs screen-capture sources cached from the system
 process-wide-mutable-static crates/ardia-app/src/scripting/mac.rs the Apple Event command queue, one handler per process
 process-wide-mutable-static crates/ardia-app/src/scroll_zoom.rs the ⌘-scroll zoom in flight and tabs the user zoomed; input state, candidate for control_scope::PerScope
 process-wide-mutable-static crates/ardia-app/src/scroll_zoom/macos.rs trackpad classification cached by system-wide HID sender ID across windows

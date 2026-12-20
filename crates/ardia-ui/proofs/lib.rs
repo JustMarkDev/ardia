@@ -109,6 +109,8 @@ mod intent;
 mod hidden_frames;
 #[path = "../../ardia-app/src/history_sync/load.rs"]
 mod load;
+#[path = "../../ardia-app/src/screen_capture/lifecycle.rs"]
+mod screen_capture_lifecycle;
 
 #[kani::proof]
 fn acquisition_budget() {
