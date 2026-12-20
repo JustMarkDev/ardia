@@ -13,3 +13,16 @@ os-split-outside-adapter crates/ardia-ui/src/settings/panes.rs 2 existing per-OS
 os-split-outside-adapter crates/ardia-ui/src/sidebar/update_button.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
 os-split-outside-adapter crates/ardia-ui/src/window/browser_window/store_draw.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
 os-split-outside-adapter crates/ardia-ui/src/window/page_overlays.rs 2 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+unix-only-test-module crates/ardia-app/src/download_mover.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/plugins/folders.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/plugins/legacy_install.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/plugins/mod.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/plugins/official.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/plugins/v3/mod.rs 4 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/private_folder.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/relaunch/mod.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/shared_folders.rs 2 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/shared_folders/bindings.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/sync_engine/actions.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-app/src/webui_import.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476
+unix-only-test-module crates/ardia-fs/src/opened_file.rs 1 existing Unix-only test module predates the rule; split its Unix-only tests out under #12476

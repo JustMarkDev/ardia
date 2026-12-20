@@ -1,0 +1,15 @@
+id: unix-only-test-module
+language: rust
+severity: error
+message: "#[cfg(all(test, unix))] hides a whole test module from Windows, so a Windows-only bug in the code it covers ships unseen"
+note: "Make the module #[cfg(test)] and gate only the tests that need a Unix-only API (fifos, symlink permissions, modes) with #[cfg(unix)], so the rest run on macOS, Linux and Windows."
+files:
+  - crates/**/*.rs
+ignores:
+  - third_party/**
+rule:
+  all:
+    - kind: attribute_item
+    - regex: "^#\\[\\s*cfg\\s*\\(\\s*all\\s*\\(\\s*(test\\s*,\\s*unix|unix\\s*,\\s*test)\\s*\\)\\s*\\)\\s*\\]"
+    - precedes:
+        kind: mod_item

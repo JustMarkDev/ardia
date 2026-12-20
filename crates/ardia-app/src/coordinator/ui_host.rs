@@ -450,6 +450,10 @@ impl UiHost for AppCoordinator {
         self.effect(ShellEffect::OpenUtility(kind));
     }
 
+    fn intro_closed(&self, was_active: bool) {
+        self.effect(ShellEffect::IntroClosed { was_active });
+    }
+
     fn request_window_close(&self, window_id: WindowId) {
         self.dispatch(Action::CloseWindow { window: window_id });
     }

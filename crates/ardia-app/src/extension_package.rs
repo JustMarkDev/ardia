@@ -356,7 +356,45 @@ fn is_placeholder(value: Option<&Value>) -> bool {
         .is_some_and(|text| text.starts_with("__MSG_") && text.ends_with("__"))
 }
 
-pub fn localized_listing(mut listed: Value, profile_dir: &Path) -> Value {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PackageSource {
+    Listed,
+    Bundled,
+    Store,
+}
+
+fn package_sources(
+    has_listed_path: bool,
+    bundled_blocker: bool,
+) -> impl Iterator<Item = PackageSource> {
+    [
+        has_listed_path.then_some(PackageSource::Listed),
+        bundled_blocker.then_some(PackageSource::Bundled),
+        Some(PackageSource::Store),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+fn listed_messages(folder: &Path) -> Option<Map<String, Value>> {
+    let folder = PackageFolder::open(folder)?;
+    let manifest = load_object(&folder, "manifest.json")?;
+    messages(&folder, &manifest).ok()
+}
+
+pub fn localized_listing(listed: Value, profile_dir: &Path) -> Value {
+    localized_listing_in(
+        listed,
+        profile_dir,
+        crate::content_blocker::bundled_extension,
+    )
+}
+
+fn localized_listing_in(
+    mut listed: Value,
+    profile_dir: &Path,
+    bundled_blocker: impl Fn() -> Option<std::path::PathBuf>,
+) -> Value {
     let rows = listed
         .get_mut("extensions")
         .and_then(Value::as_array_mut)
@@ -368,20 +406,21 @@ pub fn localized_listing(mut listed: Value, profile_dir: &Path) -> Value {
             continue;
         }
         let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
-        let folder = Some(text("path"))
-            .filter(|path| !path.is_empty())
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                crate::new_tab_pages::store_folder(profile_dir, text("id"), Some(text("version")))
-            });
-        let Some(found) = folder
-            .as_deref()
-            .and_then(PackageFolder::open)
-            .and_then(|folder| {
-                let manifest = load_object(&folder, "manifest.json")?;
-                messages(&folder, &manifest).ok()
-            })
-        else {
+        let listed_path = text("path");
+        let id = text("id");
+        let found = package_sources(
+            !listed_path.is_empty(),
+            id == crate::content_blocker::scripts::EXTENSION_ID,
+        )
+        .filter_map(|source| match source {
+            PackageSource::Listed => Some(std::path::PathBuf::from(listed_path)),
+            PackageSource::Bundled => bundled_blocker(),
+            PackageSource::Store => {
+                crate::new_tab_pages::store_folder(profile_dir, id, Some(text("version")))
+            }
+        })
+        .find_map(|folder| listed_messages(&folder));
+        let Some(found) = found else {
             continue;
         };
         for key in LISTED_TEXT {
@@ -393,9 +432,33 @@ pub fn localized_listing(mut listed: Value, profile_dir: &Path) -> Value {
     listed
 }
 
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+fn the_bundled_blocker_folder_is_read_before_the_store_and_only_for_the_blocker() {
+    let has_listed_path: bool = kani::any();
+    let bundled_blocker: bool = kani::any();
+    let mut sources = package_sources(has_listed_path, bundled_blocker);
+    let first = sources.next();
+    let second = sources.next();
+    let third = sources.next();
+    assert!(sources.next().is_none());
+    let order = [first, second, third];
+    let position = |wanted: PackageSource| order.iter().position(|seen| *seen == Some(wanted));
+    assert!(position(PackageSource::Store).is_some());
+    assert_eq!(position(PackageSource::Listed).is_some(), has_listed_path);
+    assert_eq!(position(PackageSource::Bundled).is_some(), bundled_blocker);
+    if has_listed_path {
+        assert_eq!(first, Some(PackageSource::Listed));
+    }
+    if let Some(bundled) = position(PackageSource::Bundled) {
+        assert!(bundled < position(PackageSource::Store).unwrap());
+    }
+}
+
 const LISTED_TEXT: [&str; 2] = ["name", "description"];
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
@@ -523,11 +586,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn every_listing_source_combination_reads_the_bundled_blocker_only_for_its_row() {
+        for has_listed_path in [false, true] {
+            for bundled_blocker in [false, true] {
+                let order: Vec<_> = package_sources(has_listed_path, bundled_blocker).collect();
+                let expected: Vec<_> = [
+                    has_listed_path.then_some(PackageSource::Listed),
+                    bundled_blocker.then_some(PackageSource::Bundled),
+                    Some(PackageSource::Store),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                assert_eq!(order, expected, "{has_listed_path} {bundled_blocker}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_bundled_content_blocker_is_localized_from_the_app_resources() {
+        let profile = folder("bundled-profile");
+        let resources = folder("bundled-resources");
+        let ublock = resources.join("Extensions").join("ublock");
+        localized_package(&ublock);
+        let bundled = crate::content_blocker::bundled_extension_in(&resources);
+        assert_eq!(bundled.as_deref(), Some(ublock.as_path()));
+        let blocker = crate::content_blocker::scripts::EXTENSION_ID;
+        let listed = json!({"extensions": [
+            {"id": blocker, "version": "1.60.0", "location": "COMPONENT", "name": "uBlock Origin", "description": "__MSG_extShortDesc__"},
+            {"id": "f".repeat(32), "version": "1.60.0", "name": "__MSG_extName__", "description": "__MSG_extShortDesc__"},
+        ]});
+        let shown = localized_listing_in(listed.clone(), &profile, || bundled.clone());
+        assert_eq!(shown["extensions"][0]["name"], "uBlock Origin");
+        assert_eq!(
+            shown["extensions"][0]["description"],
+            "Finally, an efficient blocker."
+        );
+        assert_eq!(
+            shown["extensions"][1]["description"], "__MSG_extShortDesc__",
+            "another extension never borrows the bundled blocker's messages"
+        );
+        let unbundled = localized_listing_in(listed, &profile, || None);
+        assert_eq!(
+            unbundled["extensions"][0]["description"],
+            "__MSG_extShortDesc__"
+        );
+        let _ = std::fs::remove_dir_all(&profile);
+        let _ = std::fs::remove_dir_all(&resources);
+    }
+
+    #[cfg(unix)]
     fn fifo(path: &Path) {
         let name = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
     }
 
+    #[cfg(unix)]
     fn within_seconds<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         let (sent, got) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -537,6 +652,7 @@ mod tests {
             .expect("the reader returned instead of waiting on the file")
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_fifo_manifest_locale_or_icon_is_refused_without_waiting_for_a_writer() {
         let dir = folder("fifo");
@@ -560,6 +676,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_manifest_locale_or_icon_is_not_followed_out_of_the_folder() {
         let dir = folder("links");

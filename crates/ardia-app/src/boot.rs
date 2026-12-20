@@ -139,8 +139,6 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
     crate::private_folder::ensure(&config.data_dir)?;
     let dir = DataDir::new(&config.data_dir);
     let saved = documents::load_onboarding(&dir);
-    let mut onboarding =
-        config.startup.onboarding && saved.as_ref().is_none_or(|doc| !doc.completed());
     let (store, report) = {
         let _span = ardia_profile::span(ardia_profile::Span::SessionRestore);
         let config_dir = crate::plugins::folders::config_dir_for(&config.data_dir, config.scratch);
@@ -158,9 +156,16 @@ pub fn open_store(config: &LaunchConfig) -> anyhow::Result<(Arc<BrowserStore>, b
     );
     let has_saved_session = report.source != SessionSource::Fresh;
     let mark_onboarding = saved.is_none() && has_saved_session;
-    if mark_onboarding {
-        onboarding = false;
-    }
+    let onboarding = crate::onboarding_launch::wanted_at_boot(
+        config.startup.onboarding,
+        saved
+            .as_ref()
+            .map(|doc| crate::onboarding_launch::SavedOnboarding {
+                completed: doc.completed(),
+                at_intro: doc.step.as_deref().is_none_or(|step| step == "intro"),
+            }),
+        has_saved_session,
+    );
     log::info!(
         "session from {:?} ({} rows dropped{}), program control {}",
         report.source,

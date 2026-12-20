@@ -1,0 +1,8 @@
+id: unix-only-test-module
+valid:
+  - "#[cfg(test)]\nmod tests {}"
+  - "#[cfg(unix)]\n#[test]\nfn reads_a_fifo() {}"
+  - "#[cfg(all(test, target_os = \"macos\"))]\nmod tests {}"
+invalid:
+  - "#[cfg(all(test, unix))]\nmod tests {}"
+  - "#[cfg(all(unix, test))]\nmod tests {}"

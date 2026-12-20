@@ -1,8 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use ardia_ui::UtilityWindowKind;
-
 use super::{AppCoordinator, PLUGIN_START_MS, ShellEffect};
 use crate::plugins::v3::Launch;
 
@@ -150,21 +148,19 @@ impl AppCoordinator {
         self.effect(ShellEffect::InstallMenu);
         self.start_live();
         self.start_tab_lifecycle();
-        if self.config.onboarding && !self.config.background {
-            let fresh = self
-                .config
-                .data_dir
-                .as_deref()
-                .and_then(crate::onboarding_doc::read)
-                .is_none_or(|record| {
-                    !record.completed && record.step.as_deref().is_none_or(|step| step == "intro")
-                });
+        let saved = self
+            .config
+            .data_dir
+            .as_deref()
+            .and_then(crate::onboarding_doc::read)
+            .map(|record| crate::onboarding_launch::SavedOnboarding::of_record(&record));
+        if let Some(kind) = crate::onboarding_launch::launch_window(
+            self.config.onboarding,
+            self.config.background,
+            saved,
+        ) {
             crate::app_icon_choice::warm_previews();
-            self.effect(ShellEffect::OpenUtility(if fresh {
-                UtilityWindowKind::Intro
-            } else {
-                UtilityWindowKind::Onboarding
-            }));
+            self.effect(ShellEffect::OpenUtility(kind));
         }
         self.schedule_release_notes_after_update();
         self.mark_dirty();

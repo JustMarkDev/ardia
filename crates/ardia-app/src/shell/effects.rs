@@ -74,6 +74,7 @@ impl Shell {
             ShellEffect::OpenOnboardingPicker => {
                 self.show_utility(UtilityWindowKind::Onboarding, false, cx)
             }
+            ShellEffect::IntroClosed { was_active } => self.intro_closed(was_active, cx),
             ShellEffect::UtilityCommand { kind, command } => {
                 if let Some(handle) = self.utility.get(&kind).copied() {
                     let ran = handle.update(cx, |_, window, cx| {

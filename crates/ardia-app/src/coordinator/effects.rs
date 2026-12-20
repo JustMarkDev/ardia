@@ -32,6 +32,9 @@ pub enum ShellEffect {
     },
     OpenUtility(UtilityWindowKind),
     OpenOnboardingPicker,
+    IntroClosed {
+        was_active: bool,
+    },
     UtilityCommand {
         kind: UtilityWindowKind,
         command: String,

@@ -139,6 +139,7 @@ pub mod new_tab_pages;
 pub mod notifications;
 pub mod ntp_extras;
 pub mod onboarding_doc;
+pub mod onboarding_launch;
 pub use ardia_import_readers::opened_file;
 mod mac_switcher_keys;
 pub use platform::os_secrets;
