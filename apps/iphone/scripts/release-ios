@@ -2,7 +2,7 @@
 # Archive the native SwiftUI iPhone app for App Store Connect and send it to TestFlight.
 #
 #   apps/iphone/scripts/release-ios <build number> [--version <release version>] [--commit REV] [--no-upload]
-#                                   [--development [--lab]] [--unsigned] [--no-default-browser] [--out <dir>]
+#                                   [--export-ipa] [--development [--lab]] [--unsigned] [--no-default-browser] [--out <dir>]
 #   apps/iphone/scripts/release-ios -h | --help
 #
 # The native counterpart of apps/phone/scripts/release-ios, with the same arguments, outputs and checks, so
@@ -31,6 +31,7 @@
 #
 # --unsigned archives without signing and stops after the checks: proof without the Apple account.
 # --no-upload signs the archive and stops: nothing reaches App Store Connect.
+# --export-ipa signs the archive and exports an App Store Connect .ipa locally (with symbols); nothing is uploaded.
 # --development signs and exports a development-signed .ipa for the team's registered iPhones; it never uploads.
 # Its build number may carry a dotted suffix, like 22.140.
 # --lab, with --development only, turns the lab on (ArdiaTestBuild YES).
@@ -64,11 +65,12 @@ contract() {
   ' "$contractFile" "$1"
 }
 
-build="" release_version="" rev=HEAD upload=1 development=0 unsigned=0 default_browser=YES out="" lab=NO
+build="" release_version="" rev=HEAD upload=1 export_ipa=0 development=0 unsigned=0 default_browser=YES out="" lab=NO
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help) help ;;
     --no-upload) upload=0; shift ;;
+    --export-ipa) export_ipa=1; upload=0; shift ;;
     --development) development=1; upload=0; shift ;;
     --unsigned) unsigned=1; upload=0; shift ;;
     --lab) lab=YES; shift ;;
@@ -86,12 +88,14 @@ else
   [[ "$build" =~ ^[1-9][0-9]*$ ]] || die "the build number must be a positive integer (apps/iphone/scripts/release-ios --help)"
 fi
 [ "$development" = 0 ] || [ "$unsigned" = 0 ] || die "--development signs the build: it can't go with --unsigned"
+[ "$export_ipa" = 0 ] || [ "$unsigned" = 0 ] || die "--export-ipa signs the build: it can't go with --unsigned"
+[ "$export_ipa" = 0 ] || [ "$development" = 0 ] || die "--export-ipa builds for App Store Connect: it can't go with --development"
 [ "$lab" = NO ] || [ "$development" = 1 ] || die "--lab goes only with --development: a build that can reach App Store Connect keeps the lab off"
 
 [ "$(uname -s)" = Darwin ] || die "archiving the iPhone app needs macOS and Xcode"
 command -v xcodebuild >/dev/null || die "no xcodebuild: install Xcode or set DEVELOPER_DIR"
 
-if [ "$upload" = 1 ]; then
+if [ "$upload" = 1 ] || [ "$export_ipa" = 1 ]; then
   pinned="$(node "$asc" version)" || die "the iPhone's pinned version can't be read (above)"
   firstBuild="$(node "$asc" version --first-build)" || die "the first iPhone-only build can't be read (above)"
   [ -n "$release_version" ] || release_version="$pinned"
@@ -278,6 +282,18 @@ if [ "$development" = 1 ]; then
   ipa="$(find "$out/export" -maxdepth 1 -name '*.ipa' | awk 'NR == 1')"
   [ -n "$ipa" ] || die "the export wrote no .ipa"
   echo "Development-signed for the team's registered devices, nothing sent to App Store Connect: $ipa"
+  exit 0
+fi
+
+if [ "$export_ipa" = 1 ]; then
+  cp "$iphone/Config/ExportOptions-TestFlight.plist" "$options"
+  /usr/libexec/PlistBuddy -c "Set :destination export" "$options"
+  run_logged export xcodebuild -exportArchive \
+    -archivePath "$archive" -exportOptionsPlist "$options" -exportPath "$out/export" \
+    -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}
+  ipa="$(find "$out/export" -maxdepth 1 -name '*.ipa' | awk 'NR == 1')"
+  [ -n "$ipa" ] || die "the export wrote no .ipa"
+  echo "Exported App Store Connect .ipa for Ardia for iPhone (native) $release_version ($build), nothing sent to App Store Connect: $ipa"
   exit 0
 fi
 

@@ -89,6 +89,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ inputs.mode == 'upload' && 'ios-release-upload' || format('ios-release-{0}-{1}', inputs.mode, github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
   status:
     if: inputs.mode == 'status'
@@ -323,13 +327,14 @@ jobs:
 
   release:
     if: inputs.mode == 'dry-run' || inputs.mode == 'upload' || inputs.mode == 'device'
-    runs-on: blacksmith-12vcpu-macos-27
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 30
     concurrency:
       group: ios-release
       cancel-in-progress: false
     outputs:
       build: ${{ steps.plan.outputs.build }}
+      version: ${{ steps.plan.outputs.version }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       ASC_KEY: ${{ github.workspace }}/.ci/asc/AuthKey.p8
@@ -448,6 +453,7 @@ jobs:
           [ -n "$build" ] || build="$(node apps/iphone/scripts/asc.mjs next-build)"
           if [ "$MODE" = device ] && [ -z "$BUILD_INPUT" ]; then build="$build.$GITHUB_RUN_NUMBER"; [ "$GITHUB_RUN_ATTEMPT" = 1 ] || build="$build.$GITHUB_RUN_ATTEMPT"; fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
           echo "### Ardia for iPhone $RELEASE_VERSION, build $build ($MODE)" >> "$GITHUB_STEP_SUMMARY"
       - if: inputs.mode == 'device'
         name: Register the iPhone
@@ -457,14 +463,20 @@ jobs:
           set -euo pipefail
           [ -n "$UDID" ] || { echo "::error::device mode needs udid"; exit 1; }
           node apps/iphone/scripts/asc.mjs register-device --udid "$UDID"
-      - name: Archive, sign${{ inputs.mode == 'upload' && ', upload' || '' }}
+      - name: Archive, sign${{ inputs.mode == 'upload' && ', export' || '' }}
         env:
           BUILD: ${{ steps.plan.outputs.build }}
         run: |
           set -euo pipefail
           args=("$BUILD" --out "$OUT")
           [ -z "$RELEASE_VERSION" ] || args+=(--version "$RELEASE_VERSION")
-          if [ "$MODE" = device ]; then args+=(--development); elif [ "$MODE" != upload ]; then args+=(--no-upload); fi
+          if [ "$MODE" = device ]; then
+            args+=(--development)
+          elif [ "$MODE" = upload ]; then
+            args+=(--export-ipa)
+          else
+            args+=(--no-upload)
+          fi
           [ "$DEFAULT_BROWSER" = true ] || args+=(--no-default-browser)
           if [ "$LAB" = true ]; then
             [ "$MODE" = device ] || { echo "::error::lab goes only with device mode"; exit 1; }
@@ -498,6 +510,14 @@ jobs:
           if [ -f "$keychain" ]; then security delete-keychain "$keychain" || true; fi
           rm -rf "$(dirname "$ASC_KEY")"
           [ ! -e "$ASC_KEY" ] || { echo "::error::couldn't remove the App Store Connect key"; exit 1; }
+      - if: inputs.mode == 'upload'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ios-release-ipa
+          path: ${{ github.workspace }}/.ci/ios-release/export/*.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - if: inputs.mode == 'device'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -516,9 +536,60 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  wait-upload:
+  upload:
     needs: release
     if: ${{ !cancelled() && inputs.mode == 'upload' && needs.release.result == 'success' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ios-release-ipa
+          path: ${{ runner.temp }}/ios-release-ipa
+      - name: Upload to App Store Connect
+        env:
+          ASC_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ASC_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          BUILD: ${{ needs.release.outputs.build }}
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          set -euo pipefail
+          [ -n "$ASC_KEY_P8" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER" ] || { echo "::error::upload requires NOTARY_KEY_P8, NOTARY_KEY_ID and NOTARY_ISSUER"; exit 1; }
+          ipas=()
+          while IFS= read -r file; do
+            [ -n "$file" ] && ipas+=("$file")
+          done < <(find "$RUNNER_TEMP/ios-release-ipa" -type f -name '*.ipa' | sort)
+          [ "${#ipas[@]}" -eq 1 ] || { echo "::error::expected 1 .ipa in ios-release-ipa, found ${#ipas[@]}"; exit 1; }
+          ipa="${ipas[0]}"
+          key_dir="$RUNNER_TEMP/asc-keys"
+          mkdir -p "$key_dir" && chmod 700 "$key_dir"
+          key="$key_dir/AuthKey_${ASC_KEY_ID}.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -d > "$key")
+          grep -q 'BEGIN PRIVATE KEY' "$key" || { echo "::error::NOTARY_KEY_P8 isn't a base64 .p8 key"; exit 1; }
+          log="$RUNNER_TEMP/ios-upload.log"
+          status=0
+          API_PRIVATE_KEYS_DIR="$key_dir" xcrun altool --upload-app \
+            -f "$ipa" -t ios \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER" >"$log" 2>&1 || status=$?
+          perl -pi -e 's/\Q$ENV{ASC_KEY_ID}\E/<key id>/g; s/\Q$ENV{ASC_ISSUER}\E/<issuer>/g' "$log"
+          if [ "$status" != 0 ]; then
+            cat "$log" >&2
+            exit "$status"
+          fi
+          echo "Uploaded Ardia for iPhone (native) $RELEASE_VERSION ($BUILD) to App Store Connect." | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ios-upload-logs
+          path: ${{ runner.temp }}/ios-upload.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  wait-upload:
+    needs: [release, upload]
+    if: ${{ !cancelled() && inputs.mode == 'upload' && needs.release.result == 'success' && needs.upload.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:

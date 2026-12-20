@@ -4090,3 +4090,77 @@ test("release preflight waits boundedly for in-progress checks and engine main-m
   assert.equal(pack.env.PACKED, "${{ steps.publish.outputs.packed }}");
   assert.match(repoFile("scripts/engine/ci/publish.sh"), /AC_LOCK_ROOT=\$dest\/\.locks/);
 });
+
+test("ios-release exports the signed IPA on 6-vCPU Blacksmith, uploads on free macos-26, and gates wait-upload on upload", (t) => {
+  const doc = YAML.parse(workflow("ios-release.yml"));
+  const { release, upload, "wait-upload": waitUpload } = doc.jobs;
+  assert.deepEqual(doc.concurrency, {
+    group: "${{ inputs.mode == 'upload' && 'ios-release-upload' || format('ios-release-{0}-{1}', inputs.mode, github.run_id) }}",
+    "cancel-in-progress": false,
+  });
+  assert.deepEqual(release.concurrency, { group: "ios-release", "cancel-in-progress": false });
+  assert.equal(upload.concurrency, undefined);
+  assert.equal(release["runs-on"], "blacksmith-6vcpu-macos-27");
+  assert.equal(release.outputs.build, "${{ steps.plan.outputs.build }}");
+  assert.equal(release.outputs.version, "${{ steps.plan.outputs.version }}");
+  const archive = release.steps.find((step) => step.run?.includes("apps/iphone/scripts/release-ios"));
+  assert.match(archive.run, /--export-ipa/);
+  assert.match(archive.run, /--development/);
+  assert.match(archive.run, /--no-upload/);
+  const ipaUpload = release.steps.find((step) => step.with?.name === "ios-release-ipa");
+  assert.equal(ipaUpload.if, "inputs.mode == 'upload'");
+  assert.equal(ipaUpload.with["retention-days"], 1);
+  assert.equal(ipaUpload.with["compression-level"], 0);
+  assert.equal(ipaUpload.with["if-no-files-found"], "error");
+  assert.equal(ipaUpload.with.path, "${{ github.workspace }}/.ci/ios-release/export/*.ipa");
+
+  assert.equal(upload["runs-on"], "macos-26");
+  assert.equal(upload.needs, "release");
+  assert.equal(upload.if, "${{ !cancelled() && inputs.mode == 'upload' && needs.release.result == 'success' }}");
+  assert.equal(upload.env, undefined);
+  const download = upload.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
+  assert.equal(download.with.name, "ios-release-ipa");
+  const send = upload.steps.find((step) => step.name === "Upload to App Store Connect");
+  assert.deepEqual(Object.keys(send.env).sort(), ["ASC_ISSUER", "ASC_KEY_ID", "ASC_KEY_P8", "BUILD", "RELEASE_VERSION"]);
+  assert.doesNotMatch(JSON.stringify(upload), /IOS_DEVELOPMENT_P12|ASC_APP_MANAGER/);
+  assert.match(send.run, /xcrun altool --upload-app/);
+
+  assert.deepEqual(waitUpload.needs, ["release", "upload"]);
+  assert.equal(waitUpload.if, "${{ !cancelled() && inputs.mode == 'upload' && needs.release.result == 'success' && needs.upload.result == 'success' }}");
+
+  const dir = mkdtempSync(join(tmpdir(), "ios-upload-step-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "ios-release-ipa"));
+  writeFileSync(join(dir, "ios-release-ipa", "Ardia.ipa"), "ipa");
+  const summary = join(dir, "summary.md");
+  writeFileSync(summary, "");
+  const fakeKey = Buffer.from("-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----\n").toString("base64");
+  const stub = [
+    'xcrun() { [ -f "$API_PRIVATE_KEYS_DIR/AuthKey_${ASC_KEY_ID}.p8" ] || return 9; echo "uploaded $* with $ASC_KEY_ID and $ASC_ISSUER"; }',
+  ].join("\n");
+  const ok = spawnSync("bash", ["--norc", "-c", `${stub}\n${send.run}`], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      RUNNER_TEMP: dir,
+      GITHUB_STEP_SUMMARY: summary,
+      ASC_KEY_P8: fakeKey,
+      ASC_KEY_ID: "KEY1234567",
+      ASC_ISSUER: "11111111-2222-3333-4444-555555555555",
+      BUILD: "42",
+      RELEASE_VERSION: "1.0.2",
+    },
+  });
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(readFileSync(summary, "utf8"), /Uploaded Ardia for iPhone \(native\) 1\.0\.2 \(42\) to App Store Connect\./);
+  assert.ok(!existsSync(join(dir, "asc-keys", "AuthKey_KEY1234567.p8")));
+  const log = readFileSync(join(dir, "ios-upload.log"), "utf8");
+  assert.doesNotMatch(log, /KEY1234567|11111111-2222-3333-4444-555555555555/);
+  assert.match(log, /<key id>.*<issuer>/);
+
+  for (const args of [["42", "--export-ipa", "--unsigned"], ["42", "--export-ipa", "--development"]]) {
+    const refused = spawnSync("bash", [join(REPO, "apps/iphone/scripts/release-ios"), ...args], { encoding: "utf8" });
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /--export-ipa/);
+  }
+});
