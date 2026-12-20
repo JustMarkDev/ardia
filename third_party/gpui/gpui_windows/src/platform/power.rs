@@ -233,6 +233,37 @@ mod tests {
     }
 
     #[test]
+    fn platform_teardown_drops_the_pending_power_task_on_the_main_thread() {
+        let platform = WindowsPlatform::new(true).unwrap();
+        let (registration, changes) =
+            Registration::register(Owned::default(), register, unregister).unwrap();
+        platform
+            .inner
+            .monitor_power_mode(Some((registration, changes)), &platform.foreground_executor);
+        assert!(platform.inner.state.effective_power.borrow().is_some());
+
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let dispatcher_holder = std::thread::Builder::new()
+            .name("VSyncProvider".to_owned())
+            .spawn({
+                let foreground = platform.foreground_executor.to_send();
+                move || {
+                    released.recv().ok();
+                    drop(foreground);
+                }
+            })
+            .unwrap();
+        let inner = Rc::downgrade(&platform.inner);
+        drop(platform);
+        assert!(inner.upgrade().is_none());
+
+        release.send(()).unwrap();
+        dispatcher_holder
+            .join()
+            .expect("the last dispatcher handle may be released off the main thread");
+    }
+
+    #[test]
     fn effective_power_mode_unregister_drains_callbacks() {
         let (registration, mut changes) =
             Registration::register(Owned::default(), register, unregister).unwrap();

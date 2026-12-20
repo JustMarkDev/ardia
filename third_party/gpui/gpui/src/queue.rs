@@ -21,6 +21,14 @@ struct PriorityQueues<T> {
 }
 
 impl<T> PriorityQueues<T> {
+    fn take(&mut self) -> Self {
+        Self {
+            high_priority: std::mem::take(&mut self.high_priority),
+            medium_priority: std::mem::take(&mut self.medium_priority),
+            low_priority: std::mem::take(&mut self.low_priority),
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.high_priority.is_empty()
             && self.medium_priority.is_empty()
@@ -39,29 +47,16 @@ struct PriorityQueueState<T> {
 
 impl<T> PriorityQueueState<T> {
     fn send(&self, priority: Priority, item: T) -> Result<(), SendError<T>> {
-        if self
-            .receiver_count
-            .load(std::sync::atomic::Ordering::Relaxed)
-            == 0
-        {
+        let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.has_receivers() {
             return Err(SendError(item));
         }
-
-        let mut queues = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
         Self::push(&mut queues, priority, item);
         self.condvar.notify_one();
         Ok(())
     }
 
     fn spin_send(&self, priority: Priority, item: T) -> Result<(), SendError<T>> {
-        if self
-            .receiver_count
-            .load(std::sync::atomic::Ordering::Relaxed)
-            == 0
-        {
-            return Err(SendError(item));
-        }
-
         let mut queues = loop {
             match self.queues.try_lock() {
                 Ok(guard) => break guard,
@@ -69,9 +64,18 @@ impl<T> PriorityQueueState<T> {
                 Err(TryLockError::WouldBlock) => std::hint::spin_loop(),
             }
         };
+        if !self.has_receivers() {
+            return Err(SendError(item));
+        }
         Self::push(&mut queues, priority, item);
         self.condvar.notify_one();
         Ok(())
+    }
+
+    fn has_receivers(&self) -> bool {
+        self.receiver_count
+            .load(std::sync::atomic::Ordering::Acquire)
+            != 0
     }
 
     fn push(queues: &mut PriorityQueues<T>, priority: Priority, item: T) {
@@ -427,9 +431,19 @@ impl<T> PriorityQueueReceiver<T> {
 
 impl<T> Drop for PriorityQueueReceiver<T> {
     fn drop(&mut self) {
-        self.state
-            .receiver_count
-            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        let unreceivable = {
+            let mut queues = self
+                .state
+                .queues
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let previous = self
+                .state
+                .receiver_count
+                .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            (previous == 1).then(|| queues.take())
+        };
+        drop(unreceivable);
     }
 }
 
@@ -506,6 +520,144 @@ mod tests {
         assert_eq!(received, [7]);
         for worker in workers {
             worker.join().expect("worker should exit cleanly");
+        }
+    }
+
+    #[derive(Debug)]
+    struct DropSite(Arc<Mutex<Vec<std::thread::ThreadId>>>);
+
+    impl Drop for DropSite {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push(std::thread::current().id());
+        }
+    }
+
+    enum Handle {
+        Receiver(PriorityQueueReceiver<DropSite>),
+        Sender(PriorityQueueSender<DropSite>),
+    }
+
+    fn drop_on(handle: Handle, elsewhere: bool) -> std::thread::ThreadId {
+        if !elsewhere {
+            drop(handle);
+            return std::thread::current().id();
+        }
+        std::thread::scope(|scope| {
+            scope
+                .spawn(move || {
+                    drop(handle);
+                    std::thread::current().id()
+                })
+                .join()
+                .unwrap()
+        })
+    }
+
+    fn permutations(items: Vec<usize>) -> Vec<Vec<usize>> {
+        if items.len() <= 1 {
+            return vec![items];
+        }
+        (0..items.len())
+            .flat_map(|index| {
+                let mut rest = items.clone();
+                let first = rest.remove(index);
+                permutations(rest).into_iter().map(move |mut order| {
+                    order.insert(0, first);
+                    order
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn unreceived_items_drop_on_the_thread_that_drops_the_last_receiver_in_every_order() {
+        let mut cases = 0;
+        for order in permutations(vec![0, 1, 2]) {
+            for placement in 0..8_u8 {
+                let drops = Arc::new(Mutex::new(Vec::new()));
+                let (sender, receiver) = PriorityQueueReceiver::new();
+                let clone = receiver.clone();
+                sender
+                    .send(Priority::Medium, DropSite(drops.clone()))
+                    .unwrap();
+                sender
+                    .send(Priority::High, DropSite(drops.clone()))
+                    .unwrap();
+                let mut handles = [
+                    Some(Handle::Receiver(receiver)),
+                    Some(Handle::Receiver(clone)),
+                    Some(Handle::Sender(sender)),
+                ];
+                let mut receivers_left = 2;
+                let mut last_receiver_thread = None;
+                for index in &order {
+                    let handle = handles[*index].take().unwrap();
+                    let is_receiver = matches!(handle, Handle::Receiver(_));
+                    if let (Handle::Sender(sender), true) = (&handle, receivers_left == 0) {
+                        let returned = sender
+                            .send(Priority::Low, DropSite(drops.clone()))
+                            .expect_err("a queue without receivers refuses new items");
+                        std::mem::forget(returned);
+                    }
+                    let thread = drop_on(handle, placement & (1 << index) != 0);
+                    if is_receiver {
+                        receivers_left -= 1;
+                        if receivers_left == 0 {
+                            last_receiver_thread = Some(thread);
+                            assert_eq!(
+                                *drops.lock().unwrap(),
+                                [thread, thread],
+                                "order {order:?}, placement {placement:#05b}"
+                            );
+                        } else {
+                            assert!(drops.lock().unwrap().is_empty());
+                        }
+                    }
+                }
+                let last_receiver_thread = last_receiver_thread.unwrap();
+                assert_eq!(
+                    *drops.lock().unwrap(),
+                    [last_receiver_thread, last_receiver_thread],
+                    "order {order:?}, placement {placement:#05b}"
+                );
+                cases += 1;
+            }
+        }
+        assert_eq!(cases, 48);
+    }
+
+    #[test]
+    fn a_send_racing_the_last_receiver_drop_is_either_drained_or_refused() {
+        for _ in 0..200 {
+            let drops = Arc::new(Mutex::new(Vec::new()));
+            let (sender, receiver) = PriorityQueueReceiver::new();
+            let started = Arc::new(std::sync::Barrier::new(2));
+            let sending = std::thread::spawn({
+                let drops = drops.clone();
+                let started = started.clone();
+                move || {
+                    started.wait();
+                    let mut accepted = 0_usize;
+                    while accepted < 4096 {
+                        match sender.send(Priority::Medium, DropSite(drops.clone())) {
+                            Ok(()) => accepted += 1,
+                            Err(refused) => {
+                                std::mem::forget(refused);
+                                break;
+                            }
+                        }
+                    }
+                    drop(sender);
+                    accepted
+                }
+            });
+            started.wait();
+            let main = std::thread::current().id();
+            drop(receiver);
+            let accepted = sending.join().unwrap();
+            let drops = drops.lock().unwrap();
+            assert_eq!(drops.len(), accepted);
+            assert!(drops.iter().all(|thread| *thread == main));
         }
     }
 
