@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
+use ardia_browsing_core::tab_lifecycle::{OpenTab, TabCommand, TabScope};
+
 use super::{
-    Delta, IncomingTab, OpenRequest, POSITION_STEP, Received, SharedTab, Tab, TabOrigin, TabPatch,
-    TabSpaces, TabsData, by_position, end_position, insert_sorted, is_syncable_url, most_recent,
-    position_between, recency_order, renumber,
+    Delta, IncomingTab, OpenRequest, Received, SharedTab, Tab, TabOrigin, TabPatch, TabSpaces,
+    TabsData, by_position, insert_sorted, is_syncable_url, most_recent, recency_order,
 };
 
 impl TabsData {
@@ -76,23 +77,10 @@ impl TabsData {
             .cloned()
     }
 
-    fn reselect_for_space(&mut self) {
-        let shown_has = |id: &str| self.space_tabs().any(|t| t.id == id);
-        if let Some(selected) = self.selected_id.as_deref()
-            && (self.is_private_tab(selected) || shown_has(selected))
-        {
-            return;
-        }
-        self.selected_id = most_recent(self.space_tabs()).map(|t| t.id.clone());
-    }
-
     pub fn set_spaces(&mut self, spaces: TabSpaces) -> bool {
-        if self.spaces == spaces {
-            return false;
-        }
-        self.spaces = spaces;
-        self.reselect_for_space();
-        true
+        let mut scratch = Delta::default();
+        self.run_lifecycle(TabCommand::SetSpaceFilter { filter: spaces }, &mut scratch)
+            .changed
     }
 
     pub(super) fn touch(&mut self, id: &str, now: i64, delta: &mut Delta) {
@@ -106,28 +94,23 @@ impl TabsData {
     }
 
     pub fn select(&mut self, id: Option<&str>, now: i64, delta: &mut Delta) {
-        if let Some(current) = self.selected().map(|t| t.id.clone())
-            && Some(current.as_str()) != id
-        {
-            self.touch(&current, now.saturating_sub(1), delta);
-        }
-        self.selected_id = id.map(str::to_owned);
-        if let Some(id) = id {
-            self.touch(id, now, delta);
-        }
+        self.run_lifecycle(
+            TabCommand::Select {
+                id: id.map(str::to_owned),
+                now,
+            },
+            delta,
+        );
     }
 
     pub fn move_to_space(&mut self, id: &str, space: Option<String>, delta: &mut Delta) {
-        let Some(tab) = self.open.iter_mut().find(|t| t.id == id) else {
-            return;
-        };
-        if tab.space_id == space {
-            return;
-        }
-        tab.space_id = space;
-        let copy = tab.clone();
-        delta.put(&copy);
-        self.reselect_for_space();
+        self.run_lifecycle(
+            TabCommand::MoveToSpace {
+                ids: vec![id.to_owned()],
+                space_id: space,
+            },
+            delta,
+        );
     }
 
     pub fn move_tabs_to_space(
@@ -136,17 +119,13 @@ impl TabsData {
         space: Option<&String>,
         delta: &mut Delta,
     ) {
-        let mut moved = false;
-        for tab in &mut self.open {
-            if tab.space_id.as_ref() != space && ids.contains(&tab.id) {
-                tab.space_id = space.cloned();
-                delta.put(tab);
-                moved = true;
-            }
-        }
-        if moved {
-            self.reselect_for_space();
-        }
+        self.run_lifecycle(
+            TabCommand::MoveToSpace {
+                ids: ids.to_vec(),
+                space_id: space.cloned(),
+            },
+            delta,
+        );
     }
 
     #[must_use]
@@ -171,119 +150,13 @@ impl TabsData {
     }
 
     pub fn move_tab(&mut self, id: &str, before: Option<&str>, delta: &mut Delta) {
-        if before == Some(id) {
-            return;
-        }
-        let privately = self.is_private_tab(id);
-        let list = if privately {
-            &self.privates
-        } else {
-            &self.open
-        };
-        let Some(tab_idx) = list.iter().position(|t| t.id == id) else {
-            return;
-        };
-        let mut shown_now: Vec<usize> = if privately {
-            (0..list.len()).collect()
-        } else {
-            list.iter()
-                .enumerate()
-                .filter(|(_, t)| self.spaces.belongs(t.space_id.as_ref()))
-                .map(|(i, _)| i)
-                .collect()
-        };
-        let is_sorted = list.is_sorted_by(|a, b| by_position(a, b) != std::cmp::Ordering::Greater);
-        if !is_sorted {
-            shown_now.sort_by(|&a, &b| match (list.get(a), list.get(b)) {
-                (Some(lhs), Some(rhs)) => by_position(lhs, rhs),
-                _ => std::cmp::Ordering::Equal,
-            });
-        }
-        let shown: Vec<usize> = shown_now
-            .iter()
-            .copied()
-            .filter(|&i| i != tab_idx)
-            .collect();
-        let at = match before {
-            None => Some(shown.len()),
-            Some(before) => shown
-                .iter()
-                .position(|&i| list.get(i).is_some_and(|t| t.id == before)),
-        };
-        let Some(at) = at else {
-            return;
-        };
-        if shown_now.get(at).copied() == Some(tab_idx) {
-            return;
-        }
-        let lower_idx = at.checked_sub(1).and_then(|i| shown.get(i)).copied();
-        let upper_idx = shown.get(at).copied();
-        let between = position_between(
-            lower_idx.and_then(|i| list.get(i)).map(|t| t.position),
-            upper_idx.and_then(|i| list.get(i)).map(|t| t.position),
+        self.run_lifecycle(
+            TabCommand::MoveBefore {
+                id: id.to_owned(),
+                before: before.map(str::to_owned),
+            },
+            delta,
         );
-        let list = if privately {
-            &mut self.privates
-        } else {
-            &mut self.open
-        };
-        if let Some(position) = between {
-            let mut moved = list.remove(tab_idx);
-            moved.position = position;
-            delta.put(&moved);
-            let insert_at = list
-                .iter()
-                .position(|t| t.position > moved.position)
-                .unwrap_or(list.len());
-            list.insert(insert_at, moved);
-            return;
-        }
-        let anchor_id = upper_idx
-            .and_then(|i| list.get(i))
-            .map(|t| (t.id.clone(), true))
-            .or_else(|| {
-                lower_idx
-                    .and_then(|i| list.get(i))
-                    .map(|t| (t.id.clone(), false))
-            });
-        let moved = list.remove(tab_idx);
-        if !is_sorted {
-            list.sort_by(by_position);
-        }
-        let anchor = match anchor_id {
-            Some((target, true)) => list
-                .iter()
-                .position(|t| t.id == target)
-                .unwrap_or(list.len()),
-            Some((target, false)) => list
-                .iter()
-                .position(|t| t.id == target)
-                .map_or(list.len(), |i| i.saturating_add(1)),
-            None => list.len(),
-        };
-        list.insert(anchor.min(list.len()), moved);
-        renumber(list);
-        for t in list.iter() {
-            delta.put(t);
-        }
-    }
-
-    fn place_after(list: &mut [Tab], after: Option<&str>, delta: &mut Delta) -> f64 {
-        let end = end_position(list);
-        let Some(index) = after.and_then(|after| list.iter().position(|t| t.id == after)) else {
-            return end;
-        };
-        let here = list.get(index).map(|t| t.position);
-        let next = list.get(index.saturating_add(1)).map(|t| t.position);
-        if let Some(between) = position_between(here, next) {
-            return between;
-        }
-        renumber(list);
-        for tab in list.iter() {
-            delta.put(tab);
-        }
-        list.get(index)
-            .map_or(end, |t| t.position + POSITION_STEP / 2.0)
     }
 
     pub fn open_tab(
@@ -293,52 +166,73 @@ impl TabsData {
         id: String,
         delta: &mut Delta,
     ) -> Tab {
-        let opener = request
+        let inherited_space = request
             .after
             .as_deref()
             .and_then(|after| self.find(after))
-            .cloned();
-        let after_private = request
-            .after
-            .as_deref()
-            .is_some_and(|after| self.is_private_tab(after));
-        let space_id = match &opener {
-            Some(opener) if !opener.is_private => opener.space_id.clone(),
-            _ => request.space_id.clone(),
-        };
-        let mut tab = Tab {
+            .filter(|opener| !opener.is_private)
+            .map_or_else(
+                || request.space_id.clone(),
+                |opener| opener.space_id.clone(),
+            );
+        let mut lifecycle = self.to_lifecycle();
+        let transition = lifecycle.apply(TabCommand::Open(OpenTab {
+            id: id.clone(),
+            scope: if request.is_private {
+                TabScope::Private
+            } else {
+                TabScope::Regular
+            },
+            after: request.after.clone(),
+            space_id: inherited_space,
+            selecting: request.selecting,
+            now,
+        }));
+        let opened = transition.opened.as_ref();
+        let is_private = opened.is_some_and(|entry| entry.scope == TabScope::Private);
+        let position = opened.map_or(0.0, |entry| entry.position);
+        let space_id = opened.and_then(|entry| entry.space_id.clone());
+
+        self.apply_repositioned(&transition.repositioned, delta);
+
+        let tab = Tab {
             id,
             url: request.url.clone(),
             title: request.title.clone().unwrap_or_default(),
             created_ms: now,
             last_active_ms: now,
             archived_at_ms: None,
-            position: 0.0,
+            position,
             space_id,
             favicon_url: None,
             theme_color: None,
             snapshot_file: None,
             origin: request.origin,
-            received_key: request.received.as_ref().map(|r| r.key.clone()),
-            received_from_device: request
-                .received
-                .as_ref()
-                .and_then(|r| r.from_device.clone()),
-            pinned_key: request.pinned_key.clone(),
-            is_private: false,
+            received_key: if is_private {
+                None
+            } else {
+                request.received.as_ref().map(|r| r.key.clone())
+            },
+            received_from_device: if is_private {
+                None
+            } else {
+                request
+                    .received
+                    .as_ref()
+                    .and_then(|r| r.from_device.clone())
+            },
+            pinned_key: if is_private {
+                None
+            } else {
+                request.pinned_key.clone()
+            },
+            is_private,
         };
-        let after = request.after.as_deref();
-        if request.is_private || after_private {
-            tab.is_private = true;
-            tab.space_id = None;
-            tab.pinned_key = None;
-            tab.received_key = None;
-            tab.received_from_device = None;
-            let mut scratch = Delta::default();
-            tab.position = Self::place_after(&mut self.privates, after, &mut scratch);
+
+        let tab_id = tab.id.clone();
+        if is_private {
             insert_sorted(&mut self.privates, tab.clone());
         } else {
-            tab.position = Self::place_after(&mut self.open, after, delta);
             insert_sorted(&mut self.open, tab.clone());
             if tab.origin == TabOrigin::Sent
                 && let Some(key) = &tab.received_key
@@ -347,10 +241,12 @@ impl TabsData {
             }
             delta.put(&tab);
         }
-        if request.selecting {
-            self.select(Some(&tab.id), now, delta);
+
+        for (touched_id, ts) in &transition.touched {
+            self.touch(touched_id, *ts, delta);
         }
-        self.find(&tab.id).cloned().unwrap_or(tab)
+        self.selected_id = transition.selected_id;
+        self.find(&tab_id).cloned().unwrap_or(tab)
     }
 
     pub fn update(&mut self, id: &str, patch: &TabPatch, delta: &mut Delta) -> bool {
