@@ -70,10 +70,7 @@ impl Tab {
     }
 
     pub fn pin_home(&self) -> &str {
-        [self.pinned_url.as_deref().unwrap_or_default(), &self.url]
-            .into_iter()
-            .find(|u| !super::is_blank_address(u))
-            .unwrap_or_default()
+        first_pin_address(self.pinned_url.as_deref(), &self.url).unwrap_or_default()
     }
 
     pub fn blank_would_drop_pin_home(&self, url: &str) -> bool {
@@ -95,6 +92,16 @@ impl Tab {
 
 pub(crate) fn pin_address(url: &str) -> Option<String> {
     Some(url.to_owned()).filter(|u| !super::is_blank_address(u))
+}
+
+pub(crate) fn pin_home_address(pinned_url: Option<&str>, url: &str) -> Option<String> {
+    first_pin_address(pinned_url, url).map(str::to_owned)
+}
+
+fn first_pin_address<'a>(pinned_url: Option<&'a str>, url: &'a str) -> Option<&'a str> {
+    [pinned_url.unwrap_or_default(), url]
+        .into_iter()
+        .find(|u| !super::is_blank_address(u))
 }
 
 pub(crate) fn blank_pin_home(pinned: bool, url: &str, home: Option<&str>) -> Option<String> {

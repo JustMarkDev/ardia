@@ -270,11 +270,7 @@ impl Tx<'_> {
             origin.pin.clone()
         };
         let pinned_url = pin.as_ref().and_then(|_| {
-            origin
-                .pinned_url
-                .clone()
-                .filter(|u| !u.is_empty())
-                .or_else(|| (!tab.url.is_empty()).then(|| tab.url.clone()))
+            crate::tabs::pins::pin_home_address(origin.pinned_url.as_deref(), &tab.url)
         });
         let pin_key = pin.as_ref().and_then(|_| origin.pin_key.clone());
         if let Some(t) = self.tab_mut(tab_id) {
@@ -363,11 +359,7 @@ impl Tx<'_> {
             self.set_groups(next);
             let pinned_url = target_pinned
                 .then(|| {
-                    origin
-                        .pinned_url
-                        .clone()
-                        .filter(|u| !u.is_empty())
-                        .or_else(|| (!tab.url.is_empty()).then(|| tab.url.clone()))
+                    crate::tabs::pins::pin_home_address(origin.pinned_url.as_deref(), &tab.url)
                 })
                 .flatten();
             let pin_key = target_pinned.then(|| origin.pin_key.clone()).flatten();

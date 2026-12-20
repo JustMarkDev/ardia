@@ -906,12 +906,10 @@ impl Tx<'_> {
                 }
                 Some(t) => {
                     used.insert(t.id.clone());
-                    let pinned_url = src
-                        .pinned_url
-                        .clone()
-                        .filter(|u| !u.is_empty())
-                        .or_else(|| tile.then(|| src.url.clone()))
-                        .filter(|u| !u.is_empty());
+                    let pinned_url = crate::tabs::pins::pin_home_address(
+                        src.pinned_url.as_deref(),
+                        if tile { &src.url } else { "" },
+                    );
                     if let Some(home) = pinned_url.as_deref()
                         && t.pinned_url != pinned_url
                     {
@@ -922,10 +920,11 @@ impl Tx<'_> {
                     } else {
                         src.pinned_url
                             .as_deref()
-                            .filter(|home| !home.is_empty())
+                            .filter(|home| !crate::tabs::is_blank_address(home))
                             .filter(|home| {
                                 t.pinned_url.as_deref().is_some_and(|was| {
-                                    !was.is_empty() && !super::pin_homes::same_address(was, home)
+                                    !crate::tabs::is_blank_address(was)
+                                        && !super::pin_homes::same_address(was, home)
                                 })
                             })
                             .map(str::to_owned)

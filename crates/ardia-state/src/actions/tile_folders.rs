@@ -60,17 +60,15 @@ impl Tx<'_> {
                 let rest = split.without_panes(&HashSet::from([id.clone()]));
                 self.replace_split(&split.id, Some(rest));
             }
-            let home = self.s.tabs.get(id).map(|t| {
-                t.pinned_url
-                    .clone()
-                    .filter(|h| !h.is_empty())
-                    .unwrap_or_else(|| t.url.clone())
-            });
+            let home =
+                self.s.tabs.get(id).and_then(|t| {
+                    crate::tabs::pins::pin_home_address(t.pinned_url.as_deref(), &t.url)
+                });
             if let Some(t) = self.tab_mut(id) {
                 t.pin = Some(TabPin::Tile {
                     folder: Some(folder.clone()),
                 });
-                t.pinned_url = home.filter(|h| !crate::tabs::is_blank_address(h));
+                t.pinned_url = home;
             }
         }
         let window = target.window_id.clone();

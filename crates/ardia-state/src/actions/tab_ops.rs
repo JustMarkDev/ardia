@@ -1,4 +1,5 @@
 use super::*;
+use crate::tabs::pins::pin_address;
 
 impl NewTab {
     pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
@@ -88,8 +89,7 @@ impl Tx<'_> {
             if let Some(home) = spec
                 .pinned_url
                 .as_deref()
-                .map(|u| self.resolve_url(u))
-                .filter(|u| !u.is_empty())
+                .and_then(|u| pin_address(&self.resolve_url(u)))
             {
                 tab.pinned_url = Some(home);
             } else if tab.pinned_url.is_none() {
@@ -984,7 +984,7 @@ impl Tx<'_> {
 
     pub(super) fn return_to_pinned(&mut self, id: &TabId) -> Result<(), ActionError> {
         let tab = self.require_tab(id)?;
-        let Some(home) = tab.pinned_url.clone().filter(|h| !h.is_empty()) else {
+        let Some(home) = tab.pinned_url.as_deref().and_then(pin_address) else {
             return Err(ActionError::Invalid("this tab has no pinned address"));
         };
         if let Some(t) = self.tab_mut(id) {

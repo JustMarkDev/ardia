@@ -50,7 +50,7 @@ pub fn left_home(tab: &Tab) -> bool {
 
 pub fn away_from_home(tab: &Tab) -> bool {
     tab.pinned_url.as_deref().is_some_and(|home| {
-        !home.is_empty() && !tab.url.is_empty() && !same_address(&tab.url, home)
+        !crate::tabs::is_blank_address(home) && !tab.url.is_empty() && !same_address(&tab.url, home)
     })
 }
 

@@ -105,15 +105,10 @@ impl Tx<'_> {
                 }),
             };
             let url = crate::tabs::app_new_tab_address(spec.url.clone());
-            let home = (pin.is_some() || pinned_group)
-                .then(|| {
-                    spec.pinned_url
-                        .clone()
-                        .filter(|home| !home.is_empty())
-                        .unwrap_or_else(|| url.clone())
-                })
-                .filter(|home| !home.is_empty());
             let pinned_entry = pin.is_some() || pinned_group;
+            let home = pinned_entry
+                .then(|| crate::tabs::pins::pin_home_address(spec.pinned_url.as_deref(), &url))
+                .flatten();
             let custom_title = spec
                 .custom_title
                 .clone()

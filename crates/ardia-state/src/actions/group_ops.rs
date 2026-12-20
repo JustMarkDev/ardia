@@ -172,9 +172,9 @@ impl Tx<'_> {
             if let Some(t) = self.tab_mut(id)
                 && t.pin.is_some()
             {
-                let home = t.pin_home().to_owned();
+                let home = crate::tabs::pins::pin_home_address(t.pinned_url.as_deref(), &t.url);
                 t.pin = None;
-                t.pinned_url = Some(home).filter(|h| housed && !h.is_empty());
+                t.pinned_url = home.filter(|_| housed);
             }
         }
     }

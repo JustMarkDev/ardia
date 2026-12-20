@@ -79,12 +79,7 @@ fn parked_tile_tab(p: &ParkedTab, profile: &ProfileId) -> Tab {
     tab.custom_icon = snap.custom_icon.clone();
     tab.tile_letters = snap.tile_letters.clone();
     tab.reopen_at_pinned_url = snap.reopen_at_pinned_url;
-    tab.pinned_url = Some(
-        snap.pinned_url
-            .clone()
-            .filter(|u| !u.is_empty())
-            .unwrap_or_else(|| snap.url.clone()),
-    );
+    tab.pinned_url = crate::tabs::pins::pin_home_address(snap.pinned_url.as_deref(), &snap.url);
     tab.pin_key = Some(p.id.clone());
     tab
 }
@@ -140,12 +135,11 @@ fn parked_entries(old: &[ParkedTab], tiles: &[Item], profile: &ProfileId) -> Vec
             let was = old.iter().find(|p| p.id == id && is_parked_tile(p));
             match was {
                 Some(was)
-                    if was
-                        .snapshot
-                        .pinned_url
-                        .clone()
-                        .filter(|u| !u.is_empty())
-                        .unwrap_or_else(|| was.snapshot.url.clone())
+                    if crate::tabs::pins::pin_home_address(
+                        was.snapshot.pinned_url.as_deref(),
+                        &was.snapshot.url,
+                    )
+                    .unwrap_or_default()
                         == home =>
                 {
                     let mut kept = was.clone();

@@ -2,6 +2,11 @@ id: pinned-home-blank-address
 valid:
   - "fn f(t: &mut Tab, u: String) { t.pinned_url = Some(u).filter(|u| !crate::tabs::is_blank_address(u)); }"
   - "fn f(t: &mut Tab, u: String) { t.title = Some(u).filter(|u| !u.is_empty()); }"
+  - "fn f(t: &mut Tab, s: &Snap) { t.pinned_url = crate::tabs::pins::pin_home_address(s.pinned_url.as_deref(), &s.url); }"
+  - "fn f(t: &Tab) -> bool { t.pinned_url.is_some() && !t.url.is_empty() }"
+  - "fn f(s: &Spec) -> Option<&str> { s.pin_key.as_deref().filter(|k| !k.is_empty()) }"
+  - "fn f(s: &Spec) -> Tab { Tab { pinned_url: pin_address(&s.url), title: s.title.clone().filter(|t| !t.is_empty()) } }"
+  - "fn f(t: &Tab) -> bool { t.pinned_url.as_deref().is_some_and(|home| !crate::tabs::is_blank_address(home) && !t.url.is_empty()) }"
   - |
     #[cfg(test)]
     mod tests {
@@ -10,3 +15,10 @@ valid:
 invalid:
   - "fn f(t: &mut Tab, u: String) { t.pinned_url = Some(u).filter(|u| !u.is_empty()); }"
   - "fn f(t: &mut Tab, h: Option<String>) { t.pinned_url = h.filter(|h| !h.is_empty()); }"
+  - "fn f(s: &Spec) -> Tab { Tab { title: None, pinned_url: s.home.clone().filter(|h| !h.is_empty()) } }"
+  - "fn f(t: &mut Tab, s: &Snap) { t.pinned_url = Some(s.pinned_url.clone().filter(|u| !u.is_empty()).unwrap_or_else(|| s.url.clone())); }"
+  - "fn f(t: &Tab) -> Option<String> { t.pinned_url.clone().filter(|h| !h.is_empty()).or_else(|| Some(t.url.clone())) }"
+  - "fn f(o: &Origin, t: &Tab) -> Option<String> { o.pinned_url.clone().or_else(|| (!t.url.is_empty()).then(|| t.url.clone())) }"
+  - "fn f(t: &Tab) -> bool { t.pinned_url.as_deref().is_some_and(|was| !was.is_empty()) }"
+  - "fn f(s: &Spec, url: String) -> Option<String> { true.then(|| s.pinned_url.clone().unwrap_or(url)).filter(|h| !h.is_empty()) }"
+  - "fn f(o: &Origin) { let pinned_url = o.home.clone().filter(|u| !u.is_empty()); }"
