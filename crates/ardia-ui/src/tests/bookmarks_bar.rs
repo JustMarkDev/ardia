@@ -1276,6 +1276,89 @@ fn new_folder_asks_in_the_window_and_files_the_folder(cx: &mut TestAppContext) {
     assert!(bar_titles(&browser).contains(&"Reading".to_owned()));
 }
 
+fn editor_name(browser: &Browser, cx: &mut TestAppContext) -> Option<String> {
+    browser.update(cx, |view, _, cx| {
+        let ctx = crate::bookmarks_bar::BarCtx::for_window(
+            &view.host,
+            &view.emit,
+            &view.window_id,
+            &view.look.p,
+            false,
+            cx,
+        )?;
+        match ctx.ui.read(cx).dialog.as_ref()? {
+            crate::bookmarks_bar::dialog::Dialog::Editor { fields, .. } => {
+                Some(fields.name.read(cx).text().to_string())
+            }
+            _ => None,
+        }
+    })
+}
+
+#[gpui::test]
+fn closing_the_new_folder_prompt_gives_the_keyboard_back_to_the_open_editor(
+    cx: &mut TestAppContext,
+) {
+    for close in ["escape", "enter"] {
+        let browser = Browser::open(cx);
+        let profile = profile(&browser);
+        show_bar(&browser, cx);
+        seed(&browser);
+        let bar = browser
+            .state()
+            .bookmarks_of(&profile)
+            .map(|tree| tree.bar())
+            .unwrap();
+        browser.update(cx, |view, window, cx| {
+            let ctx = crate::bookmarks_bar::BarCtx::for_window(
+                &view.host,
+                &view.emit,
+                &view.window_id,
+                &view.look.p,
+                false,
+                cx,
+            )
+            .unwrap();
+            crate::bookmarks_bar::dialog::open_editor(
+                &ctx,
+                None,
+                false,
+                Some(bar.clone()),
+                None,
+                window,
+                cx,
+            );
+        });
+        browser.redraw(cx);
+        browser.update(cx, |view, _, cx| {
+            let ctx = crate::bookmarks_bar::BarCtx::for_window(
+                &view.host,
+                &view.emit,
+                &view.window_id,
+                &view.look.p,
+                false,
+                cx,
+            )
+            .unwrap();
+            crate::bookmarks_bar::dialog::prompt_new_folder(&ctx, bar.clone(), None, Some(()), cx);
+        });
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "bookmark-prompt").is_some(), "{close}");
+        browser.typed(cx, "Reading");
+        browser.keys(cx, close);
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "bookmark-prompt").is_none(), "{close}");
+        assert!(browser.bounds(cx, "bookmark-dialog").is_some(), "{close}");
+        browser.typed(cx, "Typed");
+        browser.redraw(cx);
+        assert_eq!(
+            editor_name(&browser, cx).as_deref(),
+            Some("Typed"),
+            "{close}: typing after the prompt closed missed the editor's name field"
+        );
+    }
+}
+
 #[gpui::test]
 fn links_dropped_on_the_bar_become_bookmarks_at_the_spot(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);

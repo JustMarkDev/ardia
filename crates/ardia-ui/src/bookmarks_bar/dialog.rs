@@ -10,7 +10,7 @@ use gpui::{
     Window, anchored, deferred, div, point, prelude::*,
 };
 
-use super::BarCtx;
+use super::{BarCtx, BarUi};
 use crate::content::split_view::visible_pane_rects;
 use crate::content::toolbar::lower_pane_bar;
 use crate::pages::bookmarks::{edits, model, resolved_url, tree_row};
@@ -144,6 +144,7 @@ pub struct Fields {
     pub url: Entity<TextInput>,
     pub folder: Option<BookmarkId>,
     pub expanded: HashSet<BookmarkId>,
+    take_focus: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -293,6 +294,7 @@ pub fn open_editor(
             name: name.clone(),
             url,
             folder: chosen,
+            take_focus: false,
             _subscriptions: subscriptions,
         },
     };
@@ -323,6 +325,7 @@ pub fn open_added(
             name: name.clone(),
             url,
             folder,
+            take_focus: false,
             _subscriptions: subscriptions,
         },
     };
@@ -342,6 +345,7 @@ pub fn open_all_tabs(ctx: &BarCtx, tabs: Vec<(String, String)>, window: &mut Win
             name: name.clone(),
             url,
             folder,
+            take_focus: false,
             _subscriptions: subscriptions,
         },
     };
@@ -540,9 +544,17 @@ pub fn prompt_new_folder_for(
     });
 }
 
+fn take_prompt(ui: &mut BarUi) -> Option<FolderPrompt> {
+    let prompt = ui.prompt.take()?;
+    if let Some(dialog) = ui.dialog.as_mut() {
+        dialog.fields_mut().take_focus = true;
+    }
+    Some(prompt)
+}
+
 pub fn cancel_prompt(ctx: &BarCtx, cx: &mut App) {
     ctx.ui.update(cx, |ui, cx| {
-        ui.prompt = None;
+        take_prompt(ui);
         cx.notify();
     });
 }
@@ -550,7 +562,7 @@ pub fn cancel_prompt(ctx: &BarCtx, cx: &mut App) {
 pub fn submit_prompt(ctx: &BarCtx, cx: &mut App) {
     let Some(prompt) = ctx.ui.update(cx, |ui, cx| {
         cx.notify();
-        ui.prompt.take()
+        take_prompt(ui)
     }) else {
         return;
     };
@@ -764,7 +776,13 @@ pub fn render(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let _ = window;
+    let refocus = ctx.ui.update(cx, |ui, _| {
+        let fields = ui.dialog.as_mut()?.fields_mut();
+        std::mem::take(&mut fields.take_focus).then(|| fields.name.clone())
+    });
+    if let Some(name) = refocus {
+        focus_input(&name, window, cx);
+    }
     let p = ctx.p;
     let ui = ctx.ui.read(cx);
     let dialog = ui.dialog.as_ref()?;
