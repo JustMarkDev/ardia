@@ -17,7 +17,24 @@ case "$1" in
       python3 -I scripts/ci/gpui-tests.py prune-sticky "$root"
     fi
     ;;
-  discard)
+  start-discard)
+    mkdir "$RUNNER_TEMP/gpui-discard"
+    nohup bash "$0" discard-worker "$root" >"$RUNNER_TEMP/gpui-discard/log" 2>&1 </dev/null &
+    ;;
+  discard-worker)
+    rc=0
+    bash "$0" unmount "$root" || rc=$?
+    echo "$rc" > "$RUNNER_TEMP/gpui-discard/result"
+    mv "$RUNNER_TEMP/gpui-discard/result" "$RUNNER_TEMP/gpui-discard/status"
+    ;;
+  discard|unmount)
+    if [[ "$1" == discard && -d "$RUNNER_TEMP/gpui-discard" ]]; then
+      status="$RUNNER_TEMP/gpui-discard/status"
+      until [[ -f "$status" || $SECONDS -ge 120 ]]; do sleep 0.1; done
+      cat "$RUNNER_TEMP/gpui-discard/log"
+      [[ -f "$status" ]] || { echo "::error::Sticky disk unmount timed out"; exit 1; }
+      exit "$(<"$status")"
+    fi
     if findmnt -rn -M "$root" -t overlay -S gpui-disposable; then
       sudo umount -- "$root"
     fi

@@ -496,7 +496,10 @@ mod windows_host {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut msg = MSG::default();
         loop {
-            while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+            for _ in 0..256 {
+                if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    break;
+                }
                 if !windows_pre_translate_message(&msg) {
                     unsafe {
                         _ = TranslateMessage(&msg);

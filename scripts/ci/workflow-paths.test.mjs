@@ -579,6 +579,31 @@ test("sticky disk readers discard overlays before post actions and only writers 
   }
 });
 
+test("Linux readers overlap unmount with upload and propagate the worker result", (t) => {
+  const { steps } = YAML.parse(workflow("gpui.yml")).jobs.linux;
+  const start = steps.findIndex(step => step.run?.includes("gpui-linux-sticky.sh start-discard"));
+  assert.equal(steps[start - 1].name, "Build and archive Linux tests");
+  assert.equal(steps[start].if, "steps.sticky_reader.outcome == 'success'");
+  assert.equal(steps[start + 1].with.name, "gpui-linux-tests");
+  for (const code of [0, 17]) {
+    const dir = mkdtempSync(join(tmpdir(), "gpui-unmount-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    writeFileSync(join(dir, "findmnt"), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(dir, "sudo"), `#!/bin/bash
+echo "$@" >> "$RUNNER_TEMP/calls"
+until [[ -f "$RUNNER_TEMP/upload" || $SECONDS -ge 5 ]]; do sleep 0.05; done
+[[ -f "$RUNNER_TEMP/upload" ]] || exit 1
+exit ${code}
+`, { mode: 0o755 });
+    const result = spawnSync("bash", ["--norc", "-ec", [steps[start].run, 'touch "$RUNNER_TEMP/upload"', steps.at(-1).run].join("\n")], {
+      cwd: REPO, encoding: "utf8", timeout: 10000,
+      env: { PATH: dir + ":" + process.env.PATH, RUNNER_TEMP: dir, CARGO_TARGET_DIR: join(dir, "target") },
+    });
+    assert.equal(result.status, code, result.stdout + result.stderr);
+    assert.equal(readFileSync(join(dir, "calls"), "utf8"), `umount -- ${dir}\n`);
+  }
+});
+
 test("unavailable OverlayFS disables incremental writes and never unmounts the backing disk", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "gpui-overlay-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

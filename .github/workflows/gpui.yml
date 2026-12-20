@@ -537,6 +537,9 @@ jobs:
           [ -n "$UNIFY_CRATES" ] && args+=(--unify-crates "$UNIFY_CRATES")
           [ -n "$PRUNE_STALE" ] && args+=("$PRUNE_STALE")
           python3 -I scripts/ci/gpui-tests.py "${args[@]}"
+      - name: Discard Linux build writes during upload
+        if: steps.sticky_reader.outcome == 'success'
+        run: scripts/ci/gpui-linux-sticky.sh start-discard "${CARGO_TARGET_DIR%/target}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: gpui-linux-tests
@@ -1562,6 +1565,7 @@ jobs:
             try { Add-MpPreference -ExclusionPath @($buildRoot) -ErrorAction Stop } catch {}
           }
       - name: Tests and harnesses
+        timeout-minutes: 18
         env:
           GPUI_TESTS_DEADLINE: 900
           GPUI_ATTACHED_CAPTURE_DIR: ${{ runner.temp }}/gpui-attached-captures

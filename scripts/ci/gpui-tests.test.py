@@ -1809,11 +1809,12 @@ class RunnerTest(unittest.TestCase):
         }
         for name, (stdout, os_name) in listings.items():
             with self.subTest(name), patch.object(gpui.os, "name", os_name), \
-                    patch.object(subprocess, "run", return_value=SimpleNamespace(stdout=stdout)) as run:
+                    patch.object(subprocess, "run", side_effect=lambda *a, **kw: kw["stdout"].write(stdout.encode())) as run:
                 described = gpui.describe_process_tree(7)
                 self.assertIn("a::b", described.splitlines()[-1])
                 self.assertTrue(described.splitlines()[-1].startswith("  8 "))
-                self.assertEqual(run.call_args.kwargs["timeout"], 30)
+                self.assertEqual(run.call_args.kwargs["timeout"], 10)
+                self.assertNotEqual(run.call_args.kwargs["stdout"], subprocess.PIPE)
                 self.assertEqual(run.call_args.args[0][0], "powershell" if os_name == "nt" else "ps")
         with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("ps", 30)):
             self.assertIn("Could not list the processes under 7", gpui.describe_process_tree(7))
@@ -1865,6 +1866,10 @@ class RunnerTest(unittest.TestCase):
                 self.assertIsNotNone(deadline, f"{name} runs GPUI tests without GPUI_TESTS_DEADLINE")
                 self.assertLessEqual(int(deadline.group(1)), limit - 300, name)
                 self.assertGreater(int(deadline.group(1)), gpui.HARNESS_TIMEOUT, name)
+                if name == "windows":
+                    step_limit = int(re.search(r"^        timeout-minutes: (\d+)$", step, re.MULTILINE).group(1)) * 60
+                    self.assertGreater(step_limit, int(deadline.group(1)) + 30)
+                    self.assertLessEqual(step_limit, limit - 300)
                 checked[name] = int(deadline.group(1))
             first = 2 if steps[1] == "*start-defender\n" else 1
             self.assertRegex(steps[first], r"^[&*]job-clock\n", f"{name} must start the deadline clock first")
@@ -1890,29 +1895,118 @@ class RunnerTest(unittest.TestCase):
                 self.assertRaisesRegex(SystemExit, "GPUI_TESTS_JOB_STARTED"):
             gpui.deadline_from_env()
 
-    def test_pipe_bounds_the_producer_wait_by_the_deadline_and_reaps_it_on_timeout(self):
-        for hangs in (False, True):
+    def test_log_read_stops_at_the_size_before_a_descendant_appends(self):
+        with tempfile.TemporaryFile() as log:
+            log.write(b"done")
+            seek = log.seek
+
+            def append_then_seek(offset):
+                log.write(b"late")
+                return seek(offset)
+
+            with patch.object(log, "seek", side_effect=append_then_seek):
+                self.assertEqual(gpui.read_log(log), "done")
+
+    def test_tomllib_fallback_cannot_start_after_the_shard_deadline(self):
+        with patch.object(gpui, "TEST_DEADLINE", gpui.Deadline(0)), patch.object(gpui, "tomllib", None), \
+                patch.object(gpui, "TOML_CMD", ["python3"]), patch.object(subprocess, "run") as run, \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(subprocess.TimeoutExpired):
+            gpui.parse_manifest("")
+        run.assert_not_called()
+
+    def test_windows_shard_contains_descendants_before_dispatch(self):
+        import ctypes
+
+        kernel = unittest.mock.Mock()
+        kernel.CreateJobObjectW.return_value = 42
+        kernel.GetCurrentProcess.return_value = -1
+        with patch.object(ctypes, "WinDLL", return_value=kernel, create=True):
+            gpui.contain_windows_shard()
+        kernel.CreateJobObjectW.assert_called_once_with(None, None)
+        job, info, limits, size = kernel.SetInformationJobObject.call_args.args
+        self.assertEqual((job, info, limits._obj.flags), (42, 9, 0x2000))
+        self.assertEqual(size, 144)
+        kernel.AssignProcessToJobObject.assert_called_once_with(42, -1)
+        kernel.CloseHandle.assert_not_called()
+
+    def test_windows_message_pump_rechecks_time_even_with_a_continuous_backlog(self):
+        source = (gpui.REPO / "third_party/gpui/gpui_platform/tests/attached_windows.rs").read_text()
+        pump = source.split("fn pump_until(", 1)[1].split("fn pump_for(", 1)[0]
+        self.assertRegex(pump, r"(?s)for _ in 0\.\.\d+ \{\s*if !unsafe \{ PeekMessageW.*Instant::now\(\) < deadline")
+
+    def test_watchdog_covers_stuck_joins_and_cleanup_even_when_diagnostics_block(self):
+        timers = []
+        with patch.object(threading, "Timer", side_effect=lambda *a: timers.append(unittest.mock.Mock(args=a)) or timers[-1]):
+            gpui.arm_watchdog(gpui.Deadline())
+            self.assertFalse(timers)
+            gpui.arm_watchdog(gpui.Deadline(900, clock=lambda: 10, elapsed=875))
+        self.assertTrue(all(timer.daemon and timer.start.called for timer in timers))
+        force, dump = timers
+        self.assertEqual([force.args[0], dump.args[0]], [55, 35])
+        blocked = threading.Event()
+        release = threading.Event()
+
+        def stuck(pid):
+            blocked.set()
+            release.wait(10)
+            return "tree"
+
+        with patch.object(gpui, "describe_process_tree", side_effect=stuck), patch.object(gpui.os, "_exit") as exit_now, \
+                patch.object(gpui.faulthandler, "dump_traceback"), contextlib.redirect_stderr(io.StringIO()):
+            worker = threading.Thread(target=dump.args[1])
+            worker.start()
+            try:
+                self.assertTrue(blocked.wait(5))
+                force.args[1]()
+                exit_now.assert_called_once_with(124)
+            finally:
+                release.set()
+                worker.join(5)
+            self.assertFalse(worker.is_alive())
+
+    def test_watchdog_names_workers_and_kills_every_tree(self):
+        children = [unittest.mock.Mock(pid=i) for i in (41, 42)]
+        killed = {child: threading.Event() for child in children}
+        with patch.object(gpui, "ACTIVE_PROCESSES", set(children)), patch.object(gpui, "RUNNING", {
+                child: (f"chunk {child.pid}", 0) for child in children
+        }), patch.object(gpui, "kill_test_tree", side_effect=lambda child: killed[child].set()), \
+                patch.object(gpui, "describe_process_tree", return_value="shard tree") as tree, \
+                patch.object(gpui.faulthandler, "dump_traceback"), contextlib.redirect_stderr(io.StringIO()) as out:
+            gpui.deadline_diagnostics()
+            self.assertTrue(all(event.wait(5) for event in killed.values()))
+            tree.assert_called_once_with(os.getpid())
+            for detail in ("HARD DEADLINE", "chunk 41", "chunk 42", "shard tree"):
+                self.assertIn(detail, out.getvalue())
+
+    def test_pipe_closes_the_read_end_before_waiting_and_reaps_both_sides(self):
+        for hangs in (None, "tar", "zstd"):
             with self.subTest(hangs=hangs), contextlib.ExitStack() as stack:
                 out = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-                stack.enter_context(patch.object(gpui, "TEST_DEADLINE", gpui.Deadline(7)))
+                stack.enter_context(patch.object(gpui, "TEST_DEADLINE", gpui.Deadline(7, clock=lambda: 0)))
                 stack.enter_context(patch.object(gpui, "describe_process_tree", return_value="Process tree under 41:"))
-                stack.enter_context(patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0)))
-                upstream = stack.enter_context(patch.object(subprocess, "Popen")).return_value
-                upstream.pid, upstream.returncode = 41, 0
+                upstream, downstream = [unittest.mock.MagicMock(pid=i, returncode=0) for i in (41, 42)]
+                stack.enter_context(patch.object(subprocess, "Popen", side_effect=[upstream, downstream]))
+                kill = stack.enter_context(patch.object(gpui, "kill_test_tree"))
+
+                def wait(name, timeout):
+                    self.assertEqual(timeout, 7)
+                    upstream.stdout.close.assert_called_once()
+                    self.assertEqual(gpui.ACTIVE_PROCESSES, {upstream, downstream})
+                    if name == hangs:
+                        raise subprocess.TimeoutExpired(name, timeout)
+                    return 0
+
+                upstream.wait.side_effect = lambda timeout: wait("zstd", timeout)
+                downstream.wait.side_effect = lambda timeout: wait("tar", timeout)
                 upstream.poll.return_value = None if hangs else 0
-                upstream.wait.side_effect = [subprocess.TimeoutExpired("zstd", 7), -9] if hangs else [0, 0]
-                if hangs:
-                    with self.assertRaises(subprocess.TimeoutExpired):
-                        gpui.pipe(["zstd", "-d"], ["tar", "-xf", "-"], cwd=self.scratch)
-                else:
+                downstream.poll.return_value = None if hangs == "tar" else 0
+                with self.assertRaises(subprocess.TimeoutExpired) if hangs else contextlib.nullcontext():
                     gpui.pipe(["zstd", "-d"], ["tar", "-xf", "-"], cwd=self.scratch)
-                first = upstream.wait.call_args_list[0].kwargs["timeout"]
-                self.assertLessEqual(first, 7)
-                self.assertGreater(first, 0)
-                self.assertEqual(upstream.wait.call_args_list[-1].kwargs["timeout"], 10)
-                self.assertEqual(upstream.kill.call_count, int(hangs))
-                self.assertEqual("TIMEOUT: zstd | tar (41)" in out.getvalue(), hangs)
-                self.assertEqual("Process tree under 41:" in out.getvalue(), hangs)
+                self.assertFalse(gpui.ACTIVE_PROCESSES)
+                self.assertFalse(gpui.RUNNING)
+                self.assertEqual(kill.call_count, int(bool(hangs)) + int(hangs == "tar"))
+                self.assertEqual("TIMEOUT: zstd | tar (41)" in out.getvalue(), bool(hangs))
+                self.assertEqual("Process tree under 41:" in out.getvalue(), bool(hangs))
 
     def test_chunk_timeout_stops_the_queue_and_wakes_workers_waiting_for_race_slots(self):
         jobs = [gpui.LibtestJob("p", "t", Path("x"), self.scratch, [str(i)], race=True) for i in range(5)]
@@ -4457,9 +4551,17 @@ class WindowsArchiveTest(unittest.TestCase):
             self.assertIn(b"rustdoc", probe)
 
     def test_pack_and_doctests_overlap_and_join_before_publishing_either_manifest(self):
-        for platform, failure in itertools.product(("linux", "windows"), (None, "pack", "docs")):
-            with self.subTest(platform=platform, failure=failure), contextlib.ExitStack() as stack:
-                out = self.root / f"{platform}-{failure}"
+        cases = [
+            ("linux", None, failure) for failure in (None, "pack", "docs")
+        ] + [
+            ("linux", "/usr/bin/strip", failure) for failure in (None, "pack", "docs")
+        ] + [
+            ("windows", None, failure) for failure in (None, "pack", "docs")
+        ]
+        for platform, strip_bin, failure in cases:
+            with self.subTest(platform=platform, strip_bin=strip_bin, failure=failure), contextlib.ExitStack() as stack:
+                tag = "staged" if strip_bin else "plain"
+                out = self.root / f"{platform}-{tag}-{failure}"
                 manifest = out / "manifest.json"
                 together = threading.Barrier(2, timeout=5)
                 finished = []
@@ -4471,7 +4573,9 @@ class WindowsArchiveTest(unittest.TestCase):
                     if task == failure:
                         raise ValueError(task)
 
-                def pack(*args):
+                def pack(*args, **kwargs):
+                    if strip_bin:
+                        self.assertIsNotNone(kwargs.get("stage"))
                     meet("pack")
                     return ""
 
@@ -4480,6 +4584,8 @@ class WindowsArchiveTest(unittest.TestCase):
                     return 89, 10
 
                 stack.enter_context(patch.object(gpui, "build_all_tests", return_value=({}, [])))
+                if platform == "linux":
+                    stack.enter_context(patch.object(gpui, "strip_program", return_value=strip_bin))
                 stack.enter_context(patch.object(gpui, f"pack_{platform}_tests", side_effect=pack))
                 stack.enter_context(patch.object(gpui, "run_doctests", side_effect=docs))
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -4526,6 +4632,7 @@ class WindowsArchiveTest(unittest.TestCase):
             with self.subTest(mode=mode), patch.dict(os.environ, profile), contextlib.redirect_stdout(output), \
                     patch.object(gpui, "capture", side_effect=self.scratch_cargo(commands)), \
                     patch.object(gpui, "WINDOWS_HARNESSES", (("ardia-app", "refusal_dialog_attached"),)), \
+                    patch.object(gpui, "strip_program", return_value=None), \
                     patch.object(gpui, "pack_windows_tests", return_value=""), patch.object(gpui, "pack_linux_tests", return_value=""):
                 if mode == "linux":
                     gpui.build_linux_tests(sorted(expected), out, root=self.root, unify_packages=["ardia-theme", "gpui_platform"])
@@ -4857,6 +4964,7 @@ class WindowsArchiveTest(unittest.TestCase):
         archive = self.root / "out" / "linux-tests.tar.zst"
         strip_calls = []
         staged_contents = {}
+        stripped = threading.Event()
 
         def fake_run(cmd, **kwargs):
             strip_calls.append(cmd)
@@ -4864,6 +4972,7 @@ class WindowsArchiveTest(unittest.TestCase):
             dest = Path(cmd[cmd.index("-o") + 1])
             if src == elf_ok:
                 dest.write_bytes(b"\x7fELFstripped")
+                stripped.set()
                 return subprocess.CompletedProcess(cmd, 0)
             dest.write_bytes(b"partial")
             return subprocess.CompletedProcess(cmd, 1)
@@ -4878,7 +4987,14 @@ class WindowsArchiveTest(unittest.TestCase):
                 patch.object(gpui, "zstd_program", return_value="zstd"), \
                 patch.object(gpui.subprocess, "run", side_effect=fake_run), \
                 patch.object(gpui, "pipe", side_effect=fake_pipe):
-            gpui.pack_linux_tests([elf_ok, elf_fail, plain], archive, self.root)
+            archive.parent.mkdir()
+            with gpui.linux_staging(archive.parent, self.root, {"app"}) as (linked, pack):
+                linked(("app", "test"), (elf_ok, self.root), ("lib",))
+                linked(("app", "test"), (elf_ok, self.root), ("lib",))
+                linked(("other", "test"), (self.root / "absent", self.root), ("lib",))
+                self.assertTrue(stripped.wait(5))
+                pack([elf_ok, elf_fail, plain], archive, self.root)
+            self.assertEqual(list(archive.parent.iterdir()), [archive])
 
         self.assertEqual(len(strip_calls), 2)
         self.assertTrue(all(call[1] == "--strip-unneeded" for call in strip_calls))
@@ -6269,6 +6385,7 @@ class WindowsArchiveTest(unittest.TestCase):
         out = self.root / "artifact"
         with patch.object(gpui, "capture", return_value="\n".join(messages)) as cargo, \
                 patch.object(gpui, "workspace_manifest_names", return_value=manifests), \
+                patch.object(gpui, "strip_program", return_value=None), \
                 patch.object(gpui, "pack_linux_tests", return_value="") as pack, \
                 patch.object(gpui, "run_doctests", return_value=(2, 1)) as docs, contextlib.redirect_stdout(io.StringIO()):
             with patch.object(gpui, "prune_stale_artifacts") as prune:
@@ -6303,6 +6420,8 @@ class WindowsArchiveTest(unittest.TestCase):
 
         def fake_build(flags, expected_harnesses=(), *, runtime=None, **kwargs):
             runtime.add(app_so)
+            kwargs["on_executable"](("ardia-app-host", "fake_engine"), (harness_exe, manifest_host), ("test",))
+            kwargs["on_executable"](("ardia-app-host", "ardia_app_host"), (host_lib, manifest_host), ("lib",))
             return (
                 {
                     ("ardia-app-host", "fake_engine"): (harness_exe, manifest_host),
@@ -6316,9 +6435,11 @@ class WindowsArchiveTest(unittest.TestCase):
 
         with patch.dict(gpui.os.environ, {"CARGO_TARGET_DIR": str(target_dir)}, clear=False), \
                 patch.object(gpui, "build_all_tests", side_effect=fake_build), \
-                patch.object(gpui, "run_doctests", return_value=(0, 0)), \
+                patch.object(gpui, "strip_program", return_value="strip"), \
+                patch.object(gpui, "run_doctests", return_value=(89, 1)) as docs, \
                 contextlib.redirect_stdout(io.StringIO()):
             gpui.build_linux_tests(["ardia-app-host", "gpui_linux"], packed, run_harnesses=True, root=self.root)
+        docs.assert_called_once()
         self.assertTrue((packed / gpui.LINUX_TESTS_ARCHIVE).is_file())
         manifest = json.loads((packed / gpui.LINUX_TESTS_MANIFEST).read_text())
         self.assertEqual(manifest["harnesses"], ["ardia-app-host/fake_engine"])
@@ -6355,6 +6476,8 @@ class WindowsArchiveTest(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()):
                 gpui.run_linux(["ardia-app-host", "gpui_linux"], out, run_harnesses=True, shard=shard, archive=packed)
             compiled.assert_not_called()
+            report = json.loads(out.read_text())
+            self.assertEqual((report["doctests"], report["ignored_doctests"]), (89, 1) if shard[0] == 1 else (0, 0))
         self.assertEqual(ran_harnesses, [((2, 2), "fake_engine-1111111111111111")])
         self.assertTrue((packed / "bin" / "debug" / "libardia_app_host.so").is_file())
         self.assertTrue(race_flags["ardia-app-host/ardia_app_host/secret_service::roundtrip"])
