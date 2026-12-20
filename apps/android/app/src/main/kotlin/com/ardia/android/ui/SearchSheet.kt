@@ -319,7 +319,7 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
                     )
                 }
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp).padding(horizontal = Spacing.page),
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 340.dp).padding(horizontal = Spacing.page),
                     verticalArrangement = Arrangement.spacedBy(Spacing.micro),
                 ) {
                     itemsIndexed(rows, key = { _, row -> row.rowKey() }) { index, row ->
