@@ -619,8 +619,20 @@ proptest! {
                 let tabs: Vec<_> = w.state.tabs.iter().map(|(id, tab)| (id.clone(), (**tab).clone())).collect();
                 (w.state.clone(), tabs)
             });
+            let restored_into = match &action {
+                Action::RestoreLayout { window, .. } if matches!(op, Op::RestoreCrafted(..)) && !has_split_unpinned_group(&w.state, window) => Some(window.clone()),
+                _ => None,
+            };
             match w.try_act(action) {
-                Ok(_) => check_invariants(&w.state),
+                Ok(_) => {
+                    check_invariants(&w.state);
+                    if let Some(window) = restored_into
+                        && !has_split_across_groups(&w.state, &window)
+                        && !has_multiple_splits_with_loose_and_grouped_panes(&w.state, &window)
+                    {
+                        prop_assert!(!has_split_unpinned_group(&w.state, &window), "{} cut a group in two", shown);
+                    }
+                }
                 Err(_) => prop_assert_eq!(&w.state.session_json(), &before, "{} failed but changed the state", shown),
             }
             if let Some((held, tabs)) = held {
@@ -736,6 +748,37 @@ fn restores_each_window_unchanged(ops: &[Op]) -> Result<(), TestCaseError> {
         }
     }
     Ok(())
+}
+
+fn has_split_across_groups(state: &BrowserState, window: &WindowId) -> bool {
+    state
+        .splits
+        .values()
+        .filter(|s| s.window_id == *window)
+        .any(|s| {
+            let panes = s.tab_ids();
+            let mut groups = panes.iter().filter_map(|id| state.group_of(id.as_str()));
+            groups
+                .next()
+                .is_some_and(|first| groups.any(|g| g.id != first.id))
+        })
+}
+
+fn has_multiple_splits_with_loose_and_grouped_panes(
+    state: &BrowserState,
+    window: &WindowId,
+) -> bool {
+    state
+        .splits
+        .values()
+        .filter(|s| s.window_id == *window)
+        .filter(|s| {
+            let panes = s.tab_ids();
+            let grouped = |id: &TabId| state.group_of(id.as_str()).is_some();
+            panes.iter().any(grouped) && !panes.iter().all(grouped)
+        })
+        .nth(1)
+        .is_some()
 }
 
 fn has_split_unpinned_group(state: &BrowserState, window: &WindowId) -> bool {
