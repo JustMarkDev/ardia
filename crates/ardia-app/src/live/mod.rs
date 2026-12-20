@@ -370,9 +370,12 @@ impl LiveHub {
         let Ok(bytes) = serde_json::to_vec(&Value::Object(envelope.clone())) else {
             return false;
         };
-        let temp = dir.join(format!("{CANONICAL_DOC}.tmp"));
-        let written = std::fs::write(&temp, bytes).is_ok()
-            && std::fs::rename(&temp, dir.join(CANONICAL_DOC)).is_ok();
+        let written = ardia_fs::durable::replace(
+            &dir.join(CANONICAL_DOC),
+            &bytes,
+            ardia_fs::durable::Options::PLAIN,
+        )
+        .is_ok();
         if written {
             ardia_telemetry::counts::count("live_saves_written");
             *self.last_saved.lock() = Some(payload);

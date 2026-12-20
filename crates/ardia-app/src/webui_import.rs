@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::sync_engine::store::durable::{Durable, RealFs, write_atomic};
@@ -252,9 +251,7 @@ fn stamp_session(path: &Path) -> std::io::Result<()> {
     {
         fields.insert("version".into(), UNSTAMPED_SESSION_VERSION.into());
         bytes = serde_json::to_vec(&session)?;
-        let mut file = std::fs::File::create(path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
+        ardia_fs::durable::replace(path, &bytes, ardia_fs::durable::Options::PLAIN.private())?;
     }
     ardia_state::persistence::session::usable_session(&bytes)
         .map(drop)

@@ -181,6 +181,15 @@ fn an_earlier_session_with_or_without_a_version_loads_whole_as_the_primary_sessi
         import(engine.path(), data.path(), 4).unwrap();
         let saved: serde_json::Value = serde_json::from_str(&read(data.path(), SESSION)).unwrap();
         assert_eq!(saved["version"], loaded_from);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(data.path().join(SESSION))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600, "the imported session stays private");
+        }
         let (state, report, _) = ardia_state::store::load_state(
             &ardia_state::persistence::DataDir::new(data.path()),
             ardia_state::persistence::session::LoadOptions::default(),

@@ -111,3 +111,15 @@ idle-wakeup crates/ardia-app/src/sync_engine/actions/platform/mod.rs::pick_folde
 idle-wakeup crates/ardia-app/src/sync_engine/actions/platform/mod.rs::save_panel checks shutdown while the recovery kit save panel is open
 idle-wakeup crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs::ask_engine active authentication prompt cancellation
 idle-wakeup crates/ardia-app/src/control_ops/challenge.rs::challenge waits for an in-flight inspection until BUDGET
+raw-state-file-write crates/ardia-app/src/bookmark_actions.rs::export_bookmarks_of writes an export to a file the user picked, not Ardia's own state
+raw-state-file-write crates/ardia-app/src/settings_services.rs::export_bookmarks_for_settings writes an export to a file the user picked, not Ardia's own state
+raw-state-file-write crates/ardia-app/src/settings_services.rs::export_local_copy writes a telemetry export to a folder the user picked, not Ardia's own state
+raw-state-file-write crates/ardia-app/src/report_local.rs::export_for_report writes a throwaway report export rebuilt from the local log on every ask
+raw-state-file-write crates/ardia-app/src/report.rs::gzip_file compresses a throwaway report attachment
+raw-state-file-write crates/ardia-app/src/recorder/macos.rs::frame writes a recording's thumbnail, a media output rebuilt from the recording
+raw-state-file-write crates/ardia-app/src/favicons.rs::write_cached stages a favicon cache entry that is fetched again when missing or unreadable
+raw-state-file-write crates/ardia-app/src/meadow/mod.rs::write_page writes a constant page that is compared and rewritten on every launch
+raw-state-file-write crates/ardia-app/src/middle_click_autoscroll.rs::remember creates an empty marker whose presence is the whole state
+raw-state-file-write crates/ardia-app/src/instance/windows.rs::write_pid_beside writes the running instance's pid, rewritten at each launch
+raw-state-file-write crates/ardia-app/src/plugins/official/fetch.rs::copy_local copies a downloaded plugin archive that is verified by hash before use
+raw-state-file-write crates/ardia-app/src/shared_folders/unix.rs::staged stages a copy inside a private folder that is moved into the shared folder whole

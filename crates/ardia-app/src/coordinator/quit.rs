@@ -553,7 +553,9 @@ impl AppCoordinator {
     }
 
     pub fn flush(&self) -> bool {
-        self.store.flush_before_quit(SHUTDOWN_FLUSH)
+        let session = self.store.flush_before_quit(SHUTDOWN_FLUSH);
+        let state_files = ardia_fs::durable::flush(SHUTDOWN_FLUSH);
+        session && state_files
     }
 }
 

@@ -306,10 +306,5 @@ pub fn digest(path: &Path) -> String {
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let staged = staging_path(path);
-    std::fs::write(&staged, bytes)?;
-    std::fs::rename(&staged, path)
+    ardia_fs::durable::replace(path, bytes, ardia_fs::durable::Options::PLAIN)
 }

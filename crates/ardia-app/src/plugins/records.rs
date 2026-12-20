@@ -101,13 +101,8 @@ pub fn forget_record(data_dir: &Path, name: &str) -> Result<(), String> {
         return Ok(());
     }
     let bytes = serde_json::to_vec(&doc).map_err(|error| error.to_string())?;
-    let staged = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    std::fs::write(&staged, bytes)
-        .and_then(|_| std::fs::rename(&staged, &path))
-        .map_err(|error| {
-            let _ = std::fs::remove_file(&staged);
-            format!("couldn't update {}: {error}", path.display())
-        })
+    ardia_fs::durable::replace(&path, &bytes, ardia_fs::durable::Options::PLAIN)
+        .map_err(|error| format!("couldn't update {}: {error}", path.display()))
 }
 
 #[cfg(test)]

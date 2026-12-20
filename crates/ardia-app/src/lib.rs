@@ -218,6 +218,7 @@ pub(crate) use ardia_fs::sparse_files;
 pub use platform::spawn;
 #[path = "spawn.rs"]
 mod spawn_shared;
+pub mod state_files;
 pub mod strip_follow;
 pub mod symbols;
 pub mod sync_engine;

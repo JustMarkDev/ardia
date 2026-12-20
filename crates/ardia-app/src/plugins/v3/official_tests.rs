@@ -839,9 +839,7 @@ fn an_update_whose_receipt_cant_be_written_puts_the_earlier_copy_back() {
     bench
         .manager
         .set_official_catalog(vec![entry(&second, None)]);
-    let blocker =
-        receipts_path(&bench.data).with_extension(format!("json.{}.tmp", std::process::id()));
-    std::fs::create_dir_all(&blocker).unwrap();
+    let _refused = ardia_fs::durable::refuse_writes_to(&receipts_path(&bench.data));
     let failed = bench
         .manager
         .install_official_archive("cli", &saved(&bench, &second))

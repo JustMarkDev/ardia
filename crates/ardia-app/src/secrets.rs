@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 
@@ -7,6 +7,7 @@ use crate::platform::account_secrets as keychain;
 
 pub const KEYCHAIN_SERVICE: &str = "Ardia Connected Accounts";
 pub const ISOLATED_FILE: &str = "Connected Accounts.json";
+const MAX_ISOLATED_BYTES: u64 = 16 << 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SecretRead {
@@ -50,11 +51,18 @@ impl SecretStore {
         }
     }
 
-    fn load(&self, path: &PathBuf) -> Option<BTreeMap<String, String>> {
-        match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
-            Err(_) => None,
+    fn load(&self, path: &Path) -> Option<BTreeMap<String, String>> {
+        let recovered = crate::state_files::read_recovering(
+            path,
+            MAX_ISOLATED_BYTES,
+            crate::state_files::string_map,
+            crate::state_files::Restore::NowUnderCallersLock,
+        )
+        .ok()?;
+        match recovered.bytes {
+            Some(bytes) => serde_json::from_slice(&bytes).ok(),
+            None if recovered.primary_broken => None,
+            None => Some(BTreeMap::new()),
         }
     }
 
@@ -66,12 +74,16 @@ impl SecretStore {
         }
     }
 
-    fn save(&self, path: &PathBuf, all: &BTreeMap<String, String>) -> bool {
+    fn save(&self, path: &Path, all: &BTreeMap<String, String>) -> bool {
         let Ok(json) = serde_json::to_vec_pretty(all) else {
             return false;
         };
-        let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, json).is_ok() && std::fs::rename(&temp, path).is_ok()
+        ardia_fs::durable::replace(
+            path,
+            &json,
+            ardia_fs::durable::Options::keeping_backup(crate::state_files::string_map).private(),
+        )
+        .is_ok()
     }
 
     #[cfg_attr(debug_assertions, track_caller)]
@@ -161,5 +173,27 @@ mod tests {
         assert!(dir.path().join(ISOLATED_FILE).exists());
         assert!(store.delete("github"));
         assert_eq!(store.get("github"), None);
+    }
+
+    #[test]
+    fn a_torn_isolated_store_keeps_every_secret_from_its_last_good_copy() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let store = SecretStore::isolated(dir.path().to_path_buf());
+        assert!(store.set("github", "tok"));
+        assert!(store.set("gitlab", "lab"));
+        std::fs::write(dir.path().join(ISOLATED_FILE), b"{\"github\": \"to").expect("tear");
+        assert_eq!(store.get("github").as_deref(), Some("tok"));
+        assert!(store.set("linear", "lin"));
+        assert_eq!(store.get("github").as_deref(), Some("tok"));
+        assert_eq!(store.get("linear").as_deref(), Some("lin"));
+    }
+
+    #[test]
+    fn a_torn_isolated_store_without_a_good_copy_refuses_writes_instead_of_wiping_it() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        std::fs::write(dir.path().join(ISOLATED_FILE), b"{\"github\": \"to").expect("tear");
+        let store = SecretStore::isolated(dir.path().to_path_buf());
+        assert_eq!(store.read("github"), SecretRead::Error);
+        assert!(!store.set("linear", "lin"));
     }
 }

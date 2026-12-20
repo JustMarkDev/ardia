@@ -1,0 +1,30 @@
+id: raw-state-file-write
+language: rust
+severity: error
+message: "writes a file in place, so a crash, a full disk or a second writer mid-write leaves it truncated and the state in it is lost"
+note: "Save state through ardia_fs::durable: replace() stages a synced temp beside the file and renames it in, Options::keeping_backup keeps the last good copy that read_recovering falls back to, and save_later moves the write off the UI thread in order. A file the user picked to export to, a cache or a scratch output goes in tools/lint-rules/allow.txt with its reason."
+files:
+  - crates/ardia-state/src/**/*.rs
+  - crates/ardia-app/src/**/*.rs
+  - crates/ardia-telemetry/src/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/test_support.rs
+  - crates/**/*_test.rs
+  - crates/ardia-app/src/race_lab/**
+  - crates/ardia-app/src/control_events/regressions.rs
+  - crates/ardia-app/src/new_tab_links_routes.rs
+  - crates/ardia-app/src/plugins/v3/fake_engine.rs
+  - crates/ardia-telemetry/src/test_client.rs
+rule:
+  all:
+    - any:
+        - pattern: std::fs::write($$$ARGS)
+        - pattern: fs::write($$$ARGS)
+        - pattern: std::fs::File::create($$$ARGS)
+        - pattern: fs::File::create($$$ARGS)
+        - pattern: File::create($$$ARGS)
+    - not:
+        matches: in-test-code

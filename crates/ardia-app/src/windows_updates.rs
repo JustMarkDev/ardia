@@ -954,24 +954,9 @@ fn spawn_writer(mut save: impl FnMut(&str) + Send + 'static) -> Option<Sender<Pr
 }
 
 fn save_atomically(path: &Path, text: &str) {
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    let staged = path.with_file_name(format!("{name}.{}.tmp", uuid::Uuid::new_v4().simple()));
-    let written = path
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&staged)?;
-            file.write_all(text.as_bytes())?;
-            file.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&staged, path));
-    if let Err(problem) = written {
-        std::fs::remove_file(&staged).ok();
+    if let Err(problem) =
+        ardia_fs::durable::replace(path, text.as_bytes(), ardia_fs::durable::Options::PLAIN)
+    {
         log::warn!("[updater] couldn't save the update settings: {problem}");
     }
 }

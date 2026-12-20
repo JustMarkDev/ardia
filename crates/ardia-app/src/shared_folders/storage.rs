@@ -81,17 +81,13 @@ pub fn save_folders(
         .map(|(k, v)| (k, Value::Object(v)))
         .collect();
     let text = json!({"folders": folders, "version": DOC_VERSION}).to_string();
-    let temp = data_dir.join(format!(".{DOC}.{}.tmp", uuid::Uuid::new_v4()));
     let target = data_dir.join(DOC);
-    let replace = || std::fs::write(&temp, &text).and_then(|_| std::fs::rename(&temp, &target));
-    let replaced = match store {
+    let replace =
+        || ardia_fs::durable::replace(&target, text.as_bytes(), ardia_fs::durable::Options::PLAIN);
+    match store {
         Some(store) => store.write_fenced(replace),
         None => replace(),
-    };
-    if replaced.is_err() {
-        let _ = std::fs::remove_file(&temp);
     }
-    replaced
 }
 
 pub(super) fn icloud_drive() -> PathBuf {

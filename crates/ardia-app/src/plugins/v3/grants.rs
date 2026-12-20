@@ -267,12 +267,11 @@ impl GrantBook {
         let written = serde_json::to_vec_pretty(&stored)
             .map_err(std::io::Error::other)
             .and_then(|bytes| {
-                path.parent()
-                    .map_or(Ok(()), std::fs::create_dir_all)
-                    .and_then(|()| {
-                        let staged = path.with_extension("json.tmp");
-                        std::fs::write(&staged, bytes).and_then(|()| std::fs::rename(&staged, path))
-                    })
+                ardia_fs::durable::replace(
+                    path,
+                    &bytes,
+                    ardia_fs::durable::Options::keeping_backup(crate::state_files::json_object),
+                )
             });
         if written.is_ok() {
             self.landed += 1;

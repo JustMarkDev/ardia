@@ -113,7 +113,7 @@ fn migration_writes_one_grant_with_every_opt_in_off() {
     let data = tempfile::tempdir().unwrap();
     let mut failing = GrantBook::load(data.path());
     let folder = data.path().join(super::grants::GRANTS_FOLDER);
-    std::fs::create_dir_all(folder.join("grants.json.tmp")).unwrap();
+    let _refused = ardia_fs::durable::refuse_writes_to(&folder.join(super::grants::GRANTS_FILE));
     assert!(
         migrate::carry_over(
             &mut failing,

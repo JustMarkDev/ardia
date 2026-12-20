@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::coordinator::AppCoordinator;
 
 const MAX_HOOKS_BYTES: u64 = 1 << 20;
+const MAX_APPROVALS_BYTES: u64 = 16 << 20;
 const LAUNCH_UI_WAIT: Duration = Duration::from_millis(50);
 const LAUNCH_UI_WAITS: u32 = 40;
 
@@ -185,10 +186,17 @@ fn read_text(path: &Path, limit: u64) -> Result<String, String> {
 }
 
 fn read_approvals(path: &Path) -> Approvals {
-    crate::opened_file::read_regular(path, u64::MAX, crate::opened_file::Links::Follow)
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .map(|doc| Approvals::from_value(&doc))
-        .unwrap_or_default()
+    crate::state_files::read_recovering(
+        path,
+        MAX_APPROVALS_BYTES,
+        crate::state_files::json_object,
+        crate::state_files::Restore::Queued,
+    )
+    .ok()
+    .and_then(|recovered| recovered.bytes)
+    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+    .map(|doc| Approvals::from_value(&doc))
+    .unwrap_or_default()
 }
 
 fn refresh(loaded: &mut Loaded, config_dir: &Path, data_dir: &Path) {
@@ -232,7 +240,10 @@ fn refresh(loaded: &mut Loaded, config_dir: &Path, data_dir: &Path) {
     }
     let approvals_path = data_dir.join(APPROVALS_DOC);
     let approvals_stamp = stamp_of(&approvals_path);
-    if !loaded.read || approvals_stamp != loaded.approvals_stamp {
+    if !loaded.read
+        || (approvals_stamp != loaded.approvals_stamp
+            && !ardia_fs::durable::is_pending(&approvals_path))
+    {
         loaded.approvals_stamp = approvals_stamp;
         loaded.approvals = read_approvals(&approvals_path);
     }
@@ -521,21 +532,22 @@ impl AppCoordinator {
             return;
         };
         let slot = slot_for(&config, &data);
-        let next = {
+        let path = data.join(APPROVALS_DOC);
+        {
             let mut guard = slot.loaded.lock();
             let loaded = guard.get_or_insert_with(Loaded::default);
             refresh(loaded, &config, &data);
             let offered = self.offered_rules(loaded);
             change(&mut loaded.approvals, &offered);
             loaded.generation += 1;
-            loaded.approvals.to_value()
-        };
-        let path = data.join(APPROVALS_DOC);
-        let written = serde_json::to_vec(&next)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
-        if let Err(problem) = written {
-            log::warn!("[automation] couldn't save the approvals: {problem}");
+            match serde_json::to_vec(&loaded.approvals.to_value()) {
+                Ok(bytes) => ardia_fs::durable::save_later(
+                    path.clone(),
+                    bytes,
+                    ardia_fs::durable::Options::keeping_backup(crate::state_files::json_object),
+                ),
+                Err(problem) => log::warn!("[automation] couldn't save the approvals: {problem}"),
+            }
         }
         let folders = slot.loaded.lock().as_mut().map(|loaded| {
             loaded.approvals_stamp = stamp_of(&path);
@@ -612,6 +624,74 @@ pub(crate) mod tests {
             "another folder's rules never replace this one's snapshot"
         );
         assert_eq!(a.loaded_hooks().len(), 1);
+    }
+
+    fn two_hooks() -> &'static str {
+        r#"{"hooks": [
+            {"name": "Ask", "on": "tab.opening", "match": ["*://ask.test/*"], "run": ["/bin/cat"]},
+            {"name": "Echo", "on": "tab.opening", "match": ["*://echo.test/*"], "run": ["/bin/echo"]}
+        ]}"#
+    }
+
+    fn pending_keys(app: &AppCoordinator) -> Vec<String> {
+        app.automation_rules_view()
+            .pending
+            .iter()
+            .map(|rule| rule.key.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_torn_approvals_file_comes_back_from_its_last_good_copy() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (dir, app) = coordinator_with_hooks(two_hooks());
+        let keys = pending_keys(&app);
+        assert_eq!(keys.len(), 2);
+        app.approve_rule(&keys[0]);
+        assert!(ardia_fs::durable::flush(Duration::from_secs(10)));
+        app.approve_rule(&keys[1]);
+        assert!(ardia_fs::durable::flush(Duration::from_secs(10)));
+        let path = dir.path().join(APPROVALS_DOC);
+        let saved = read_approvals(&path);
+        assert!(keys.iter().all(|key| saved.is_approved(key)));
+        let text = std::fs::read(&path).expect("saved");
+        std::fs::write(&path, &text[..text.len() / 2]).expect("tear");
+        let restored = read_approvals(&path);
+        assert!(
+            restored.is_approved(&keys[0]),
+            "the approval saved before the torn write survives"
+        );
+    }
+
+    #[test]
+    fn approvals_changed_from_many_threads_land_on_disk_as_the_last_change() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (dir, app) = coordinator_with_hooks(two_hooks());
+        let keys = pending_keys(&app);
+        std::thread::scope(|scope| {
+            for round in 0..8 {
+                let (app, keys) = (&app, &keys);
+                scope.spawn(move || {
+                    for step in 0..20 {
+                        let key = &keys[(round + step) % keys.len()];
+                        if step % 2 == 0 {
+                            app.approve_rule(key);
+                        } else {
+                            app.revoke_approved_rule(key);
+                        }
+                    }
+                });
+            }
+        });
+        assert!(ardia_fs::durable::flush(Duration::from_secs(10)));
+        let on_disk = read_approvals(&dir.path().join(APPROVALS_DOC));
+        for key in &keys {
+            assert_eq!(
+                on_disk.is_approved(key),
+                app.is_automation_approved(key),
+                "{key}"
+            );
+        }
     }
 
     #[test]

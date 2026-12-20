@@ -124,8 +124,7 @@ fn interrupted_install_keeps_the_folder_if_recording_fails() {
     let (bench, download, first) = installed_cli();
     let path = receipts_path(&bench.data);
     std::fs::remove_file(&path).unwrap();
-    let blocker = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    std::fs::create_dir(&blocker).unwrap();
+    let _refused = ardia_fs::durable::refuse_writes_to(&path);
     let problem = bench
         .manager
         .install_official("cli", &download)

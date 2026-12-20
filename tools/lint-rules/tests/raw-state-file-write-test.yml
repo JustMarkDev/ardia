@@ -1,0 +1,18 @@
+id: raw-state-file-write
+valid:
+  - "fn save(p: &Path, b: &[u8]) { ardia_fs::durable::replace(p, b, ardia_fs::durable::Options::PLAIN).ok(); }"
+  - "fn later(p: PathBuf, b: Vec<u8>) { ardia_fs::durable::save_later(p, b, Options::PLAIN); }"
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn seed(p: &Path) { std::fs::write(p, b"{}").unwrap(); }
+    }
+  - |
+    #[test]
+    fn seeds() { std::fs::File::create("x").unwrap(); }
+invalid:
+  - "fn save(p: &Path, b: &[u8]) { std::fs::write(p, b).ok(); }"
+  - "fn save(p: &Path, b: &[u8]) { let _ = fs::write(p, b); }"
+  - "fn open(p: &Path) { let f = std::fs::File::create(p); }"
+  - "fn open(p: &Path) { let f = File::create(p)?; }"
+  - "fn open(p: &Path) { let f = fs::File::create(p)?; }"

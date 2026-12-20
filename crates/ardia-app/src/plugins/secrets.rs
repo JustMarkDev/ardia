@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 
@@ -29,6 +29,7 @@ pub fn read_moving_earlier(
 pub const ISOLATED_FILE: &str = "Plugin Secrets.json";
 pub const MAX_KEYS: usize = 64;
 pub const MAX_VALUE_BYTES: usize = 16 * 1024;
+const MAX_ISOLATED_BYTES: u64 = 16 << 20;
 
 pub fn is_secret_key(key: &str) -> bool {
     !key.is_empty()
@@ -67,11 +68,18 @@ impl PluginSecrets {
         }
     }
 
-    fn load(path: &PathBuf) -> Option<BTreeMap<String, String>> {
-        match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(BTreeMap::new()),
-            Err(_) => None,
+    fn load(path: &Path) -> Option<BTreeMap<String, String>> {
+        let recovered = crate::state_files::read_recovering(
+            path,
+            MAX_ISOLATED_BYTES,
+            crate::state_files::string_map,
+            crate::state_files::Restore::NowUnderCallersLock,
+        )
+        .ok()?;
+        match recovered.bytes {
+            Some(bytes) => serde_json::from_slice(&bytes).ok(),
+            None if recovered.primary_broken => None,
+            None => Some(BTreeMap::new()),
         }
     }
 
@@ -94,10 +102,13 @@ impl PluginSecrets {
                     None => all.remove(account),
                 };
                 let json = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
-                let staged = path.with_extension("json.tmp");
-                std::fs::write(&staged, json)
-                    .and_then(|_| std::fs::rename(&staged, path))
-                    .map_err(|e| e.to_string())
+                ardia_fs::durable::replace(
+                    path,
+                    &json,
+                    ardia_fs::durable::Options::keeping_backup(crate::state_files::string_map)
+                        .private(),
+                )
+                .map_err(|e| e.to_string())
             }
             None => match value {
                 Some(value) => keychain::set(account, value),

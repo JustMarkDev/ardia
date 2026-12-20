@@ -81,16 +81,7 @@ fn write_receipts(data_dir: &Path, plugins: BTreeMap<String, Receipt>) -> Result
     serde_json::to_vec_pretty(&stored)
         .map_err(std::io::Error::other)
         .and_then(|bytes| {
-            path.parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| {
-                    let staged = path.with_extension(format!("json.{}.tmp", std::process::id()));
-                    std::fs::write(&staged, bytes)
-                        .and_then(|()| std::fs::rename(&staged, &path))
-                        .inspect_err(|_| {
-                            let _ = std::fs::remove_file(&staged);
-                        })
-                })
+            ardia_fs::durable::replace(&path, &bytes, ardia_fs::durable::Options::PLAIN)
         })
         .map_err(|error| format!("Ardia couldn't record its official plugin copy ({error})"))
 }

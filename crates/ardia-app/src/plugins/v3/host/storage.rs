@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use ardia_platform::OsKind;
@@ -20,18 +20,7 @@ pub const MAX_STORE_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_FILE_READ_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_STORAGE_FILES_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_PLUGIN_STORAGE_BYTES: u64 = 512 * 1024 * 1024;
-const TEMP_FILE_PREFIX: &str = ".ardia-tmp-";
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-fn unique_temp_path(target: &Path) -> PathBuf {
-    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    let name = format!("{TEMP_FILE_PREFIX}{pid}-{seq}");
-    target
-        .parent()
-        .map_or_else(|| PathBuf::from(&name), |parent| parent.join(&name))
-}
-
+const TEMP_FILE_PREFIX: &str = ardia_fs::durable::TEMP_PREFIX;
 pub fn storage_dir(data_dir: &Path, id: &str) -> PathBuf {
     data_dir.join(STORAGE_FOLDER).join(id)
 }
@@ -285,15 +274,12 @@ impl KvStore {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             set_private_dir(parent);
         }
-        let staged = unique_temp_path(&self.path);
-        let written = std::fs::write(&staged, bytes).and_then(|()| {
-            set_private_file(&staged);
-            std::fs::rename(&staged, &self.path)
-        });
-        if written.is_err() {
-            let _ = std::fs::remove_file(&staged);
-        }
-        written.map_err(|error| error.to_string())
+        ardia_fs::durable::replace(
+            &self.path,
+            &bytes,
+            ardia_fs::durable::Options::PLAIN.private(),
+        )
+        .map_err(|error| error.to_string())
     }
 
     pub fn get(&self, key: &str) -> Value {
@@ -670,15 +656,12 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                             MAX_PLUGIN_STORAGE_BYTES,
                         )?;
                         ensure_private_parent(&path)?;
-                        let staged = unique_temp_path(&path);
-                        let written = std::fs::write(&staged, text.as_bytes()).and_then(|()| {
-                            set_private_file(&staged);
-                            std::fs::rename(&staged, &path)
-                        });
-                        if written.is_err() {
-                            let _ = std::fs::remove_file(&staged);
-                        }
-                        written.map_err(|error| error.to_string())?;
+                        ardia_fs::durable::replace(
+                            &path,
+                            text.as_bytes(),
+                            ardia_fs::durable::Options::PLAIN.private(),
+                        )
+                        .map_err(|error| error.to_string())?;
                         Ok(Value::Null)
                     })
                 });
@@ -896,10 +879,7 @@ mod tests {
 
         let report_tmp = resolve_storage_file(dir.path(), None, "report.tmp").unwrap();
         let report_json = resolve_storage_file(dir.path(), None, "report.json").unwrap();
-        let temp_a = unique_temp_path(&report_json);
-        let temp_b = unique_temp_path(&report_json);
-        assert_ne!(temp_a, report_tmp);
-        assert_ne!(temp_a, temp_b);
+        assert_ne!(report_tmp, report_json);
         assert!(resolve_storage_file(dir.path(), None, ".ardia-tmp-1-0").is_err());
 
         let files_root = dir.path().join(FILES_FOLDER);

@@ -9,6 +9,7 @@ pub use beneath_windows as beneath;
 #[cfg(not(any(unix, windows)))]
 #[path = "beneath_unsupported.rs"]
 pub mod beneath;
+pub mod durable;
 pub mod file_coordination;
 pub mod fs_modes;
 pub mod opened_file;

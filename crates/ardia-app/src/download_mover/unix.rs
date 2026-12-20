@@ -277,7 +277,7 @@ impl DownloadMover {
                 None => inner.journal.remove(id),
             };
         }
-        self.save(true);
+        self.save();
     }
 
     fn step(&self, name: &str, staging: &OwnedFd) {
@@ -404,7 +404,7 @@ impl DownloadMover {
                     inner.remember(id, path, staged);
                     inner.relocate_record(id, staged);
                 }
-                self.save(false);
+                self.save();
             }
             self.journal(id, None);
             MoveResult::staged(reason, staged_path)
@@ -520,7 +520,7 @@ impl DownloadMover {
             inner.records.insert(id.to_owned(), event.clone());
             event
         };
-        self.save(false);
+        self.save();
         finish();
         MoveResult::Moved {
             path: final_path,

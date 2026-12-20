@@ -300,7 +300,7 @@ impl DownloadMover {
         self.reconcile_journal(journal)
     }
 
-    fn save(&self, sync: bool) {
+    fn save(&self) {
         let Some(store) = self.store.as_deref() else {
             return;
         };
@@ -312,19 +312,11 @@ impl DownloadMover {
                 "journal": inner.journal,
             })
         };
-        let written = (|| -> std::io::Result<()> {
-            let tmp = store.with_extension("json.tmp");
-            let bytes = serde_json::to_vec(&doc).map_err(std::io::Error::other)?;
-            {
-                use std::io::Write;
-                let mut file = std::fs::File::create(&tmp)?;
-                file.write_all(&bytes)?;
-                if sync {
-                    file.sync_all()?;
-                }
-            }
-            std::fs::rename(&tmp, store)
-        })();
+        let written = serde_json::to_vec(&doc)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| {
+                ardia_fs::durable::replace(store, &bytes, ardia_fs::durable::Options::PLAIN)
+            });
         if let Err(problem) = written {
             log::warn!("[automation] couldn't save the moved downloads: {problem}");
         }
@@ -343,7 +335,7 @@ impl DownloadMover {
             }
             self.inner.lock().journal.remove(id);
         }
-        self.save(true);
+        self.save();
         relocated
     }
 
@@ -356,7 +348,7 @@ impl DownloadMover {
             inner.remember(id, from, to);
             inner.relocate_record(id, to);
         }
-        self.save(false);
+        self.save();
     }
 
     pub fn note_download_event(&self, download: DownloadItem) -> DownloadItem {
