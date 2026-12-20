@@ -1535,7 +1535,7 @@ function dropRepeatedSteps(state            , launch        ) {
       const prior = latest.get(id);
       const alike = prior && !!prior.batch.ok === !!batch.ok && !!prior.batch.r === !!batch.r;
       if (alike && prior.step[0] === step[0] && prior.step[1] === step[1]) {
-        if (batch.r && batch.at > prior.batch.at) {
+        if (batch.at > prior.batch.at) {
           const existing = split.get(prior.batch)?.get(batch.at);
           if (!existing && Object.keys(prior.batch.k).length === 1) prior.batch.at = batch.at;
           else {

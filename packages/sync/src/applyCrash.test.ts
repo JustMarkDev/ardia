@@ -816,6 +816,28 @@ test("extending a repeated key's recovery deadline never extends an unrelated ke
   assert.deepEqual(keptKeys, ["b:t1"]);
 });
 
+test("a repeated unrecovered key outlives its first batch after recovery", async () => {
+  const { b } = await pairWith({ "b:k0": "0", "b:k1": "0", "b:k2": "0" });
+  b.killed();
+  b.tick(UNSEEN_KEPT_MS);
+  const hour = 3_600_000;
+  const step: ApplyBatch["k"][string] = [JSON.stringify("0"), JSON.stringify("1")];
+  b.state.applying = [
+    { id: 1, p: "b:", l: "b-old", at: b.folder.now - 23 * hour, f: 1, k: { "b:k0": step, "b:k1": step } },
+    { id: 2, p: "b:", l: "b-old", at: b.folder.now - hour, f: 1, k: { "b:k0": step, "b:k2": step } },
+  ];
+  b.mode = { ignores: (key) => key.startsWith("b:") };
+  const heldKeys = () => (b.state.applying ?? []).filter((entry) => entry.l === "b-old").flatMap((entry) => Object.keys(entry.k)).sort();
+  await b.sync();
+  assert.deepEqual(heldKeys(), ["b:k0", "b:k1", "b:k2"]);
+  b.tick(2 * hour);
+  await b.sync();
+  assert.deepEqual(heldKeys(), ["b:k0", "b:k2"]);
+  b.tick(21 * hour);
+  await b.sync();
+  assert.deepEqual(heldKeys(), []);
+});
+
 test("equal-id fragments split to preserve a repeated key's deadline stay one atomic recovery hypothesis", async () => {
   const { a, b } = await pairWith({ "b:x": "0", "b:y": "0", "b:z": "0" });
   await remoteChange(a, b, () => {
