@@ -583,7 +583,7 @@ class Browser(
 
     fun swipeLine(privately: Boolean): List<Tab> {
         val snapshot = store.snapshot.value
-        val live = runCatching { store.tabs.deckOrder() }.getOrDefault(snapshot.open + snapshot.privates).filter { it.isPrivate == privately }
+        val live = if (privately) snapshot.privates else store.deckOrderFor(snapshot).filter { !it.isPrivate }
         return SwipeLine.frozen(live, frozenSwipeState.value) { it.id }
     }
 
@@ -769,6 +769,7 @@ class Browser(
             if (cache) add(WebsiteDataKind.Cache)
         }
         if (kinds.isNotEmpty()) runCatching { engine.clearWebsiteData(kinds) }
+        if (cache) runCatching { com.ardia.android.ui.FaviconCache.clear() }
     }
 
     suspend fun clearOnLeaving() {
@@ -912,7 +913,7 @@ class Browser(
             canGoForward = state.canGoForward,
             committedMs = System.currentTimeMillis(),
         )
-        scope.launch {
+        scope.launch(commitDispatcher) {
             try {
                 store.tabs.commitNavigation(commit)
             } catch (error: CoreException) {
@@ -920,6 +921,8 @@ class Browser(
             }
         }
     }
+
+    private val commitDispatcher = kotlinx.coroutines.Dispatchers.IO.limitedParallelism(1)
 
     private fun openPopup(opener: Page, popup: PopupRequest) {
         val url = popup.url ?: "about:blank"

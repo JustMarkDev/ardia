@@ -228,24 +228,53 @@ abstract class GenerateMaterialSymbols : DefaultTask() {
             }
         }
         val extraAliases = mapOf(
-            "archivebox.fill" to "archive",
+            "airplane" to "flight",
+            "apps.iphone.badge.plus" to "add_to_home_screen",
+            "archivebox.fill" to "archive_fill1",
+            "arrow.down.right.and.arrow.up.left" to "close_fullscreen",
+            "arrow.triangle.2.circlepath" to "sync",
+            "arrow.up.forward.square" to "open_in_new",
+            "arrow.up.left.and.arrow.down.right" to "open_in_full",
             "backward.fill" to "skip_previous_fill1",
-            "checkmark.circle.fill" to "check_circle",
-            "checkmark.shield.fill" to "verified_user",
+            "camera" to "photo_camera",
+            "checkmark.circle.fill" to "check_circle_fill1",
+            "checkmark.icloud.fill" to "cloud_done_fill1",
+            "checkmark.shield.fill" to "verified_user_fill1",
+            "circle.lefthalf.filled" to "contrast",
+            "desktopcomputer" to "desktop_mac",
+            "ear" to "hearing",
+            "ear.fill" to "hearing",
+            "eye" to "visibility",
             "forward.fill" to "skip_next_fill1",
-            "gear" to "settings",
-            "hand.raised.fill" to "front_hand",
-            "hand.wave.fill" to "waving_hand",
+            "gear" to "settings_fill1",
+            "gearshape.fill" to "settings_fill1",
+            "hand.raised.fill" to "front_hand_fill1",
+            "hand.wave.fill" to "waving_hand_fill1",
+            "key.fill" to "key_fill1",
+            "laptopcomputer.and.arrow.down" to "laptop_mac_fill1",
             "list.bullet.rectangle" to "list_alt_fill1",
             "macbook" to "laptop_mac",
             "macbook.and.iphone" to "devices",
-            "paperplane.fill" to "send",
+            "paperplane.fill" to "send_fill1",
             "pause.fill" to "pause_fill1",
+            "pip.enter" to "picture_in_picture_alt_fill1",
             "play.fill" to "play_arrow_fill1",
+            "printer" to "print",
+            "rotate.right" to "rotate_right",
+            "sparkles" to "auto_awesome_fill1",
+            "speaker.slash.fill" to "volume_off_fill1",
+            "speaker.wave.2.fill" to "volume_up_fill1",
             "square.and.arrow.up.fill" to "share",
+            "square.fill.on.square.fill" to "tab_group",
+            "square.on.square.dashed" to "tab_group",
+            "stop.circle.fill" to "stop_circle_fill1",
+            "sun.max.fill" to "wb_sunny_fill1",
+            "textformat.size.larger" to "add",
+            "textformat.size.smaller" to "remove",
+            "translate" to "translate",
         )
         for ((sf, mat) in extraAliases) {
-            if (mat in icons && sf !in sfToMat) {
+            if (mat in icons) {
                 sfToMat[sf] = mat
             }
         }
@@ -433,6 +462,7 @@ androidComponents {
 }
 
 dependencies {
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("com.google.android.gms:play-services-auth:21.5.1")
     implementation("androidx.glance:glance-appwidget:1.2.0")
     implementation("androidx.camera:camera-core:1.6.0")

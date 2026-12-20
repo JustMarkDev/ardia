@@ -225,7 +225,7 @@ private fun ClosedTabRow(tab: Tab, shape: Shape, onReopen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Favicon(tab.faviconUrl, tab.url, 24.dp)
+        Favicon(tab.faviconUrl, tab.url, 24.dp, isPrivate = tab.isPrivate)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialType.bodyLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(shownHost(tab.url), style = MaterialType.bodyMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

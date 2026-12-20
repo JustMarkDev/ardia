@@ -131,37 +131,61 @@ internal fun GeneralPane(browser: Browser, open: (SettingsPane) -> Unit) {
     val explicitSettings by browser.store.explicitSettings.collectAsState()
     val appLinks = AppLinks.choice(settings, explicitSettings)
     offeredRole?.let { roles ->
-        SettingsGroup(header = "Default browser") {
+        SettingsGroup {
             item {
-                SettingsNavRow("Default browser", detail = "Make Ardia your default browser.") {
+                SettingsNavRow(
+                    "Default Browser",
+                    leading = { SettingsIconBadge(ArdiaSymbols.safariFill, SettingsBadgeTints.blue) },
+                ) {
                     askDefault.launch(roles.createRequestRoleIntent(RoleManager.ROLE_BROWSER))
                 }
             }
         }
     }
-    SettingsGroup(header = "Links", footer = "Links to apps you have, like YouTube or Maps.") {
-        item { SettingsPickerRow("Open app links in", appLinkChoices, appLinks) { browser.store.setText(SettingKey.APP_LINKS, it) } }
+    SettingsGroup(header = "Links") {
+        item {
+            SettingsPickerRow(
+                "Open App Links In",
+                appLinkChoices,
+                appLinks,
+                leading = { SettingsIconBadge(ArdiaSymbols.arrowUpForwardAppFill, SettingsBadgeTints.blue) },
+            ) { browser.store.setText(SettingKey.APP_LINKS, it) }
+        }
     }
     SettingsGroup(header = "Privacy") {
-        item { SettingsNavRow("Clear browsing data", detail = "History, cookies and cached files.") { open(SettingsPane.ClearData) } }
+        item {
+            SettingsNavRow(
+                "Clear Browsing Data",
+                leading = { SettingsIconBadge(ArdiaSymbols.trash, SettingsBadgeTints.pink) },
+            ) { open(SettingsPane.ClearData) }
+        }
         item {
             SettingsToggleRow(
-                "Clear data on exit",
+                "Clear Data on Exit",
                 clearsOnExit,
-                detail = "Closes all tabs and clears history, archived tabs, cookies and cached files when you leave Ardia.",
+                leading = { SettingsIconBadge(ArdiaSymbols.handRaisedFill, SettingsBadgeTints.pink) },
             ) { browser.store.setFlag(SettingKey.CLEAR_DATA_ON_EXIT, it) }
         }
         usageSharingRows(browser) { open(SettingsPane.WhatsSent) }
     }
     SettingsGroup(header = "About") {
         item {
-            SettingsNavRow("Set up Ardia again", detail = "Shows the welcome screens again.") {
+            SettingsNavRow(
+                "Set Up Ardia Again",
+                leading = { SettingsIconBadge(ArdiaSymbols.handWaveFill, SettingsBadgeTints.blue) },
+            ) {
                 browser.store.set(SettingKey.ONBOARDING_STEP, SettingValue.Unset)
                 browser.store.setFlag(SettingKey.FINISHED_ONBOARDING, false)
                 browser.closeSettings()
             }
         }
-        item { SettingsNavRow("About Ardia", dot = rememberUpdateDot()) { open(SettingsPane.About) } }
+        item {
+            SettingsNavRow(
+                "About Ardia",
+                leading = { SettingsIconBadge(ArdiaSymbols.info, SettingsBadgeTints.blue) },
+                dot = rememberUpdateDot(),
+            ) { open(SettingsPane.About) }
+        }
     }
 }
 
@@ -183,14 +207,24 @@ internal fun TabsPane(browser: Browser) {
     }
     SettingsGroup(header = "Clean up", footer = "Moves tabs you haven't used in this long to the Archive.") {
         item {
-            SettingsPickerRow("Archive inactive tabs", archiveChoices, interval) {
+            SettingsPickerRow(
+                "Archive inactive tabs",
+                archiveChoices,
+                interval,
+                leading = { SettingsIconBadge(ArdiaSymbols.archiveboxFill, SettingsBadgeTints.amber) },
+            ) {
                 browser.store.setText(SettingKey.AUTO_ARCHIVE_INTERVAL, it)
                 browser.runAutoArchive()
             }
         }
     }
     SettingsGroup(header = "Export") {
-        item { SettingsNavRow("Export open tabs", detail = "Share a list of every open tab.") { exportOpenTabs(context, browser) } }
+        item {
+            SettingsNavRow(
+                "Export Open Tabs",
+                leading = { SettingsIconBadge(ArdiaSymbols.squareAndArrowUpFill, SettingsBadgeTints.blue) },
+            ) { exportOpenTabs(context, browser) }
+        }
     }
 }
 
@@ -216,21 +250,52 @@ internal fun PictureInPicturePane(browser: Browser) {
     val skip = settingText(browser, SettingKey.MEDIA_SKIP_SECONDS, "15")
     val split = browser.snapshot.collectAsState().value.spaces.isSplit()
     SettingsGroup(footer = PictureInPictureWords.keepsPlayingFooter) {
-        item { SettingsToggleRow(PictureInPictureWords.keepsPlaying, keepsPlaying) { browser.store.setFlag(SettingKey.KEEPS_PLAYING, it) } }
+        item {
+            SettingsToggleRow(
+                PictureInPictureWords.keepsPlaying,
+                keepsPlaying,
+                leading = { SettingsIconBadge(ArdiaSymbols.speakerWave2Fill, SettingsBadgeTints.pink) },
+            ) { browser.store.setFlag(SettingKey.KEEPS_PLAYING, it) }
+        }
     }
     SettingsGroup(footer = PictureInPictureWords.miniPlayerFooter) {
-        item { SettingsToggleRow(PictureInPictureWords.miniPlayer, miniPlayer) { browser.store.setFlag(SettingKey.MINI_PLAYER, it) } }
+        item {
+            SettingsToggleRow(
+                PictureInPictureWords.miniPlayer,
+                miniPlayer,
+                leading = { SettingsIconBadge(ArdiaSymbols.playFill, SettingsBadgeTints.pink) },
+            ) { browser.store.setFlag(SettingKey.MINI_PLAYER, it) }
+        }
     }
     if (split && miniPlayer) {
         SettingsGroup(footer = PictureInPictureWords.everySpaceFooter) {
-            item { SettingsToggleRow(PictureInPictureWords.everySpace, everySpace) { browser.store.setFlag(SettingKey.MINI_PLAYER_EVERY_SPACE, it) } }
+            item {
+                SettingsToggleRow(
+                    PictureInPictureWords.everySpace,
+                    everySpace,
+                    leading = { SettingsIconBadge(ArdiaSymbols.squareStack, SettingsBadgeTints.pink) },
+                ) { browser.store.setFlag(SettingKey.MINI_PLAYER_EVERY_SPACE, it) }
+            }
         }
     }
     SettingsGroup(footer = PictureInPictureWords.automaticFooter) {
-        item { SettingsToggleRow(PictureInPictureWords.automatic, automatic) { browser.store.setFlag(SettingKey.AUTO_PICTURE_IN_PICTURE, it) } }
+        item {
+            SettingsToggleRow(
+                PictureInPictureWords.automatic,
+                automatic,
+                leading = { SettingsIconBadge(ArdiaSymbols.pipEnter, SettingsBadgeTints.pink) },
+            ) { browser.store.setFlag(SettingKey.AUTO_PICTURE_IN_PICTURE, it) }
+        }
     }
     SettingsGroup(footer = PictureInPictureWords.skipLengthFooter) {
-        item { SettingsPickerRow(PictureInPictureWords.skipLength, skipChoices, skip) { browser.store.setText(SettingKey.MEDIA_SKIP_SECONDS, it) } }
+        item {
+            SettingsPickerRow(
+                PictureInPictureWords.skipLength,
+                skipChoices,
+                skip,
+                leading = { SettingsIconBadge(ArdiaSymbols.forwardFill, SettingsBadgeTints.pink) },
+            ) { browser.store.setText(SettingKey.MEDIA_SKIP_SECONDS, it) }
+        }
     }
 }
 
@@ -241,10 +306,26 @@ internal fun SearchPane(browser: Browser, open: (SettingsPane) -> Unit) {
     val engineName = remember(engineId) { browser.store.omnibox.currentEngine().name }
     val siteCount = remember { runCatching { browser.store.omnibox.siteSearches().size }.getOrDefault(0) }
     SettingsGroup(header = "Search engine") {
-        item { SettingsNavRow("Search engine", value = engineName) { open(SettingsPane.SearchEngine) } }
-        item { SettingsNavRow(SiteSearchWords.title, value = SiteSearchWords.count(siteCount)) { open(SettingsPane.CustomSiteSearches) } }
         item {
-            SettingsToggleRow("Search suggestions", suggestions, detail = "Suggestions from your search engine as you type.") {
+            SettingsNavRow(
+                "Search engine",
+                value = engineName,
+                leading = { SettingsIconBadge(ArdiaSymbols.magnifyingglass, SettingsBadgeTints.sky) },
+            ) { open(SettingsPane.SearchEngine) }
+        }
+        item {
+            SettingsNavRow(
+                SiteSearchWords.title,
+                value = SiteSearchWords.count(siteCount),
+                leading = { SettingsIconBadge(ArdiaSymbols.globe, SettingsBadgeTints.sky) },
+            ) { open(SettingsPane.CustomSiteSearches) }
+        }
+        item {
+            SettingsToggleRow(
+                "Search Suggestions",
+                suggestions,
+                leading = { SettingsIconBadge(ArdiaSymbols.sparkles, SettingsBadgeTints.sky) },
+            ) {
                 browser.store.setFlag(SettingKey.SEARCH_SUGGESTIONS, it)
             }
         }
@@ -303,9 +384,27 @@ private fun ContentBlockingGroups(blocking: AndroidBlocking, openFilterLists: ()
         if (!overview.isEnabled) {
             item { SettingsButtonRow(BlockingWords.turnOn) { blocking.turnOn() } }
         } else {
-            item { SettingsToggleRow(BlockingWords.ads, overview.blocksAds) { blocking.setCategory(BlockingCategory.ADS, it) } }
-            item { SettingsToggleRow(BlockingWords.trackers, overview.blocksTrackers) { blocking.setCategory(BlockingCategory.TRACKERS, it) } }
-            item { SettingsToggleRow(BlockingWords.cookieBanners, overview.hidesCookieBanners) { blocking.setCategory(BlockingCategory.COOKIE_BANNERS, it) } }
+            item {
+                SettingsToggleRow(
+                    BlockingWords.ads,
+                    overview.blocksAds,
+                    leading = { SettingsIconBadge(ArdiaSymbols.handRaisedFill, SettingsBadgeTints.teal) },
+                ) { blocking.setCategory(BlockingCategory.ADS, it) }
+            }
+            item {
+                SettingsToggleRow(
+                    BlockingWords.trackers,
+                    overview.blocksTrackers,
+                    leading = { SettingsIconBadge(ArdiaSymbols.checkmarkShieldFill, SettingsBadgeTints.teal) },
+                ) { blocking.setCategory(BlockingCategory.TRACKERS, it) }
+            }
+            item {
+                SettingsToggleRow(
+                    BlockingWords.cookieBanners,
+                    overview.hidesCookieBanners,
+                    leading = { SettingsIconBadge(ArdiaSymbols.eraserFill, SettingsBadgeTints.teal) },
+                ) { blocking.setCategory(BlockingCategory.COOKIE_BANNERS, it) }
+            }
             item { FilterListsRow(blocking, open = openFilterLists) }
             item { SettingsButtonRow(BlockingWords.update, busy = overview.isUpdating) { scope.launch { blocking.updateNow() } } }
         }
@@ -351,8 +450,20 @@ internal fun SiteSettingsPane(browser: Browser, open: (SettingsPane) -> Unit) {
 @Composable
 internal fun ExperimentalPane(browser: Browser, open: (SettingsPane) -> Unit) {
     SettingsGroup {
-        item { SettingsNavRow("Browse for Me", value = com.ardia.android.reading.browseForMeRowValue(browser.reading)) { open(SettingsPane.BrowseForMe) } }
-        item { SettingsNavRow(PinchWords.title, value = pinchRowValue(browser)) { open(SettingsPane.PinchToSummarize) } }
+        item {
+            SettingsNavRow(
+                "Browse for Me",
+                value = com.ardia.android.reading.browseForMeRowValue(browser.reading),
+                leading = { SettingsIconBadge(ArdiaSymbols.sparkles, SettingsBadgeTints.purple) },
+            ) { open(SettingsPane.BrowseForMe) }
+        }
+        item {
+            SettingsNavRow(
+                PinchWords.title,
+                value = pinchRowValue(browser),
+                leading = { SettingsIconBadge(ArdiaSymbols.docPlaintext, SettingsBadgeTints.purple) },
+            ) { open(SettingsPane.PinchToSummarize) }
+        }
     }
 }
 
@@ -420,11 +531,12 @@ internal fun AppearancePane(browser: Browser, sync: AndroidSync?, open: (Setting
     val clarity = (values[SettingKey.GLASS_CLARITY] as? SettingValue.Number)?.v1 ?: 0.5
     val glass = glassClarityOffer(choice.material, interfaceStyle, reduceTransparency = false)
     val syncEnabled = syncStateOf(sync)?.isEnabled == true
-    InterfaceStyleGroup(browser, choice, interfaceStyle)
+    AppearancePreviewCard(choice, interfaceStyle, clarity)
     ColorGroup(browser, choice, syncEnabled, open)
+    SchemeGroup(browser, choice, offersSync = sync != null)
+    InterfaceStyleGroup(browser, choice, interfaceStyle)
     if (glass != GlassClarityOffer.Hidden) GlassGroup(browser, clarity, reduced = glass == GlassClarityOffer.Reduced)
     if (!choice.material) BarGroups(browser, choice)
-    SchemeGroup(browser, choice, offersSync = sync != null)
     AppIconGroup()
 }
 

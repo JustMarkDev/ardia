@@ -42,7 +42,10 @@ class TabPictures(context: Context) {
         return withContext(Dispatchers.IO) {
             val path = File(folder, File(name).name)
             if (!path.isFile) return@withContext null
-            BitmapFactory.decodeFile(path.path)?.asImageBitmap()?.also { image ->
+            val options = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            BitmapFactory.decodeFile(path.path, options)?.asImageBitmap()?.also { image ->
                 publication.decoded(started, observed) { if (memory.get(id) == null) memory.put(id, image) }
             }
         }

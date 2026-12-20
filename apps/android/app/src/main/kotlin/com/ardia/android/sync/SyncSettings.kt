@@ -2,29 +2,35 @@ package com.ardia.android.sync
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.net.Uri
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,17 +45,29 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ardia.android.theme.MaterialType
-import com.ardia.android.ui.MaterialSymbols
+import com.ardia.android.ui.SettingsBadgeTints
+import com.ardia.android.ui.SettingsButtonRow
+import com.ardia.android.ui.SettingsGroup
+import com.ardia.android.ui.SettingsHero
+import com.ardia.android.ui.SettingsHeroTile
+import com.ardia.android.ui.SettingsIconBadge
+import com.ardia.android.ui.SettingsNavRow
+import com.ardia.android.ui.Symbol
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
+import com.ardia.design.Spacing
 import com.ardia.mobile.DeviceKind
 import com.ardia.mobile.ViewDevice
 import kotlinx.coroutines.delay
@@ -73,6 +91,8 @@ fun syncStatusWords(state: SyncState, now: Long = System.currentTimeMillis()): S
 fun syncProblemTitle(state: SyncState): String = if (state.usesDrive) "Reconnect Google Drive" else "Choose Your Sync Folder Again"
 
 private val SyncState.usesDrive: Boolean get() = pairing?.usesDrive == true
+
+private enum class SyncSetupStage { Overview, Connect, Phrase }
 
 @Composable
 fun SyncSettingsPage(sync: AndroidSync) {
@@ -107,46 +127,297 @@ fun SyncSettingsPage(sync: AndroidSync) {
     LaunchedEffect(Unit) { sync.start() }
     val legacySyncProblem = state.legacySyncProblem
     if (state.pairing == null && legacySyncProblem != null) {
-        Explain(legacySyncProblem)
+        SettingsHero(
+            title = "Sync With Mac",
+            subtitle = legacySyncProblem,
+            leading = { SettingsHeroTile(ArdiaSymbols.macbookAndIphone, SettingsBadgeTints.blue) },
+        )
     } else if (state.pairing == null) {
-        SetupSteps(sync, state, choose = { picker.launch(null) }, useDrive = useDrive)
+        var stage by remember { mutableStateOf(if (state.phraseAdded) SyncSetupStage.Connect else SyncSetupStage.Overview) }
+        BackHandler(enabled = stage != SyncSetupStage.Overview && !state.connecting) {
+            stage = if (stage == SyncSetupStage.Phrase) SyncSetupStage.Connect else SyncSetupStage.Overview
+        }
+        AnimatedContent(targetState = stage, label = "sync-setup-stage") { shown ->
+            Column(Modifier.fillMaxWidth()) {
+                when (shown) {
+                    SyncSetupStage.Overview -> SyncOverview(
+                        offersDrive = useDrive != null,
+                        onConnect = { stage = SyncSetupStage.Connect },
+                    )
+                    SyncSetupStage.Connect -> SyncConnectSteps(
+                        sync = sync,
+                        state = state,
+                        chooseFolder = { picker.launch(null) },
+                        useDrive = useDrive,
+                        onEnterPhrase = { stage = SyncSetupStage.Phrase },
+                    )
+                    SyncSetupStage.Phrase -> SyncPhraseEntry(
+                        sync = sync,
+                        onDone = { stage = SyncSetupStage.Connect },
+                    )
+                }
+            }
+        }
     } else {
         PairedPage(sync, state, choose = { picker.launch(null) }, useDrive = useDrive)
     }
 }
 
 @Composable
-private fun SetupSteps(sync: AndroidSync, state: SyncState, choose: () -> Unit, useDrive: (() -> Unit)?) {
-    val context = LocalContext.current
-    var phrase by remember { mutableStateOf("") }
-    var scanning by remember { mutableStateOf(false) }
-    val canScan = remember(context) { offersSyncCodeScan(context) }
-    val check = remember(phrase) { if (phrase.isBlank()) null else sync.checkPhrase(phrase) }
-    Explain(
-        if (useDrive != null) {
-            "Scan the code your Mac shows under Connect Another Device, or type its 24 words. Then choose where your Mac syncs: Google Drive or a folder."
-        } else {
-            "Scan the code your Mac shows under Connect Another Device, or type its 24 words. Then choose the folder your Mac syncs to."
+private fun SyncOverview(offersDrive: Boolean, onConnect: () -> Unit) {
+    SettingsHero(
+        title = "Sync With Mac",
+        subtitle = "Keep your tabs, spaces, bookmarks, and history in sync across your Mac and phone.",
+        leading = { SettingsHeroTile(ArdiaSymbols.macbookAndIphone, SettingsBadgeTints.blue) },
+        action = {
+            Button(
+                onClick = onConnect,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp).height(40.dp),
+                shape = Corners.pill,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+            ) {
+                Text("Connect to Your Mac", style = MaterialType.labelLarge, maxLines = 1)
+            }
         },
     )
-    SyncGroup("1. Recovery phrase") {
-        if (state.phraseAdded) {
-            SyncRow("Recovery phrase added", "Ardia keeps it in this phone’s secure storage.", ArdiaSymbols.checkmarkShieldFill) {
-                TextButton(onClick = { sync.forgetPhrase() }) { Text("Change") }
-            }
+    SettingsGroup(
+        header = "What You Get",
+        footer = if (offersDrive) {
+            "End-to-end encrypted in Google Drive or your chosen sync folder."
         } else {
-            if (canScan) {
-                SyncRow("Scan the code on your Mac", "Settings › General › Sync › Connect Another Device", ArdiaSymbols.qrcodeViewfinder, onClick = { scanning = true })
+            "End-to-end encrypted in your sync folder."
+        },
+    ) {
+        item { BenefitRow(ArdiaSymbols.macbook, "Your Mac’s Tabs") }
+        item { BenefitRow(ArdiaSymbols.pinFill, "Pinned Tabs and Spaces") }
+        item { BenefitRow(ArdiaSymbols.paperplaneFill, "Send Tabs Both Ways") }
+        item { BenefitRow(ArdiaSymbols.clockArrowCirclepath, "History and Bookmarks") }
+    }
+}
+
+@Composable
+private fun BenefitRow(vector: ImageVector, title: String) {
+    SettingsNavRow(
+        title = title,
+        leading = { SettingsIconBadge(vector, SettingsBadgeTints.blue) },
+    )
+}
+
+private enum class StepProgress { Upcoming, Current, Done }
+
+@Composable
+private fun SyncConnectSteps(
+    sync: AndroidSync,
+    state: SyncState,
+    chooseFolder: () -> Unit,
+    useDrive: (() -> Unit)?,
+    onEnterPhrase: () -> Unit,
+) {
+    val context = LocalContext.current
+    var scanning by remember { mutableStateOf(false) }
+    val canScan = remember(context) { offersSyncCodeScan(context) }
+    val scheme = MaterialTheme.colorScheme
+    SettingsHero(
+        title = "Connect to Your Mac",
+        subtitle = null,
+        leading = { SettingsHeroTile(ArdiaSymbols.macbookAndIphone, SettingsBadgeTints.blue) },
+    )
+    SettingsGroup(footer = "Your recovery phrase stays in this phone’s secure storage.") {
+        custom {
+            Column(Modifier.fillMaxWidth().padding(Spacing.page), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                SetupStep(
+                    number = 1,
+                    title = "Show the Code on Your Mac",
+                    detail = "Settings › General › Sync › Connect Another Device",
+                    progress = if (state.phraseAdded) StepProgress.Done else StepProgress.Current,
+                ) {
+                    if (state.phraseAdded) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Symbol(ArdiaSymbols.checkmarkCircleFill, size = 18.dp, tint = SettingsBadgeTints.green.container)
+                            Text(
+                                "Recovery Phrase Added",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialType.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = SettingsBadgeTints.green.container,
+                            )
+                            TextButton(onClick = {
+                                sync.forgetPhrase()
+                                onEnterPhrase()
+                            }) { Text("Change") }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (canScan) {
+                                Button(
+                                    onClick = { scanning = true },
+                                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                                    shape = Corners.pill,
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                ) {
+                                    Symbol(ArdiaSymbols.qrcodeViewfinder, size = 16.dp, tint = scheme.onPrimary)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Scan Code", style = MaterialType.labelMedium, maxLines = 1)
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = onEnterPhrase,
+                                modifier = Modifier.fillMaxWidth().height(38.dp),
+                                shape = Corners.pill,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            ) {
+                                Symbol(ArdiaSymbols.characterCursorIbeam, size = 16.dp, tint = scheme.onSecondaryContainer)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Enter Recovery Phrase", style = MaterialType.labelMedium, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.45f))
+                SetupStep(
+                    number = 2,
+                    title = if (useDrive != null) "Choose Where Your Mac Syncs" else "Choose the Ardia Sync Folder",
+                    detail = if (useDrive != null) {
+                        "Choose Google Drive or the folder your Mac syncs to."
+                    } else {
+                        "Choose the folder your Mac syncs to, for example in Dropbox or on this phone."
+                    },
+                    progress = if (state.phraseAdded) StepProgress.Current else StepProgress.Upcoming,
+                ) {
+                    if (state.phraseAdded) {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (useDrive != null) {
+                                Button(
+                                    onClick = useDrive,
+                                    enabled = !state.connecting,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = Corners.pill,
+                                ) {
+                                    if (state.connecting) {
+                                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
+                                    } else {
+                                        Symbol(ArdiaSymbols.checkmarkIcloudFill, size = 18.dp, tint = scheme.onPrimary)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (state.connecting) "Connecting…" else SyncLocation.Drive.NAME)
+                                }
+                            }
+                            if (useDrive != null) {
+                                FilledTonalButton(
+                                    onClick = chooseFolder,
+                                    enabled = !state.connecting,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = Corners.pill,
+                                ) {
+                                    Symbol(ArdiaSymbols.folderFill, size = 18.dp, tint = scheme.onSecondaryContainer)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Choose Folder…")
+                                }
+                            } else {
+                                Button(
+                                    onClick = chooseFolder,
+                                    enabled = !state.connecting,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = Corners.pill,
+                                ) {
+                                    if (state.connecting) {
+                                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
+                                    } else {
+                                        Symbol(ArdiaSymbols.folderFill, size = 18.dp, tint = scheme.onPrimary)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (state.connecting) "Connecting…" else "Choose Folder…")
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        }
+    }
+    Problem(state.problem)
+    if (scanning) SyncCodeScanner(sync, onDone = { scanning = false })
+}
+
+@Composable
+private fun SetupStep(
+    number: Int,
+    title: String,
+    detail: String,
+    progress: StepProgress,
+    content: @Composable () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val alpha = if (progress == StepProgress.Upcoming) 0.45f else 1f
+    Row(
+        Modifier.fillMaxWidth().alpha(alpha),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            Modifier
+                .padding(top = 2.dp)
+                .size(26.dp)
+                .clip(CircleShape)
+                .then(
+                    when (progress) {
+                        StepProgress.Done -> Modifier.background(SettingsBadgeTints.green.container)
+                        StepProgress.Current -> Modifier.background(scheme.primary)
+                        StepProgress.Upcoming -> Modifier.border(1.5.dp, scheme.outline, CircleShape)
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (progress == StepProgress.Done) {
+                Symbol(ArdiaSymbols.checkmark, size = 14.dp, tint = SettingsBadgeTints.green.content)
+            } else {
+                Text(
+                    number.toString(),
+                    style = MaterialType.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (progress == StepProgress.Current) scheme.onPrimary else scheme.onSurfaceVariant,
+                )
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, style = MaterialType.titleSmall, color = scheme.onSurface)
+            Text(detail, style = MaterialType.bodySmall, color = scheme.onSurfaceVariant)
+            Spacer(Modifier.height(2.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SyncPhraseEntry(sync: AndroidSync, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    var phrase by remember { mutableStateOf("") }
+    val check = remember(phrase) { if (phrase.isBlank()) null else sync.checkPhrase(phrase) }
+    val count = check?.wordCount?.toInt() ?: 0
+    val expected = check?.expectedWords?.toInt() ?: 24
+    val hasError = check != null && (check.unknownWordIndexes.isNotEmpty() || count > expected)
+    SettingsGroup(
+        footer = check?.let {
+            phraseWords(count, expected, it.unknownWordIndexes.map { idx -> idx.toInt() })
+        } ?: "Enter the 24 words from your Mac, separated by spaces.",
+    ) {
+        custom {
+            Column(Modifier.fillMaxWidth().padding(Spacing.page), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Recovery Phrase", modifier = Modifier.weight(1f), style = MaterialType.titleSmall, color = scheme.onSurface)
+                    Text(
+                        "$count of $expected",
+                        style = MaterialType.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                        color = if (count > expected) scheme.error else scheme.onSurfaceVariant,
+                    )
+                }
                 OutlinedTextField(
                     value = phrase,
                     onValueChange = { phrase = it.take(1024) },
                     modifier = Modifier.fillMaxWidth(),
-                    minLines = 3,
+                    minLines = 4,
+                    textStyle = MaterialType.bodyLarge.copy(fontFamily = FontFamily.Monospace),
                     placeholder = { Text("Enter your 24-word recovery phrase") },
-                    supportingText = { check?.let { Text(phraseWords(it.wordCount.toInt(), it.expectedWords.toInt(), it.unknownWordIndexes.map { index -> index.toInt() })) } },
-                    isError = check != null && check.unknownWordIndexes.isNotEmpty(),
+                    isError = hasError,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.None,
                         autoCorrectEnabled = false,
@@ -154,34 +425,38 @@ private fun SetupSteps(sync: AndroidSync, state: SyncState, choose: () -> Unit, 
                         imeAction = ImeAction.Done,
                     ),
                 )
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    Button(enabled = check?.isValid == true, onClick = { if (sync.usePhrase(phrase)) phrase = "" }) { Text("Use this phrase") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (phrase.isEmpty()) {
+                        FilledTonalButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                val pasted = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                                if (!pasted.isNullOrBlank()) phrase = pasted.take(1024)
+                            },
+                            shape = Corners.pill,
+                        ) {
+                            Symbol(ArdiaSymbols.docOnDoc, size = 16.dp, tint = scheme.onSecondaryContainer)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Paste")
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        enabled = check?.isValid == true,
+                        onClick = {
+                            if (sync.usePhrase(phrase)) {
+                                phrase = ""
+                                onDone()
+                            }
+                        },
+                        shape = Corners.pill,
+                    ) {
+                        Text("Use Phrase")
+                    }
                 }
             }
         }
     }
-    SyncGroup(if (useDrive != null) "2. Where your Mac syncs" else "2. Sync folder") {
-        if (useDrive != null) {
-            SyncRow(
-                SyncLocation.Drive.NAME,
-                "If your Mac syncs with Google Drive, choose the same Google account.",
-                ArdiaSymbols.checkmarkIcloudFill,
-                enabled = state.phraseAdded && !state.connecting,
-                onClick = useDrive,
-            )
-        }
-        SyncRow(
-            "Choose the sync folder",
-            "The folder your Mac syncs to, for example in Dropbox or on this phone.",
-            ArdiaSymbols.folderFill,
-            enabled = state.phraseAdded && !state.connecting,
-            onClick = choose,
-        ) {
-            if (state.connecting) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-        }
-    }
-    Problem(state.problem)
-    if (scanning) SyncCodeScanner(sync, onDone = { scanning = false })
 }
 
 @Composable
@@ -191,53 +466,117 @@ private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit, 
     var confirmStop by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf(false) }
     val pairing = state.pairing ?: return
-    SyncGroup {
-        SyncRow("Status", syncStatusWords(state, now), ArdiaSymbols.clockArrowCirclepath) {
-            if (state.cycling || state.connecting) {
-                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-            } else if (state.health is SyncHealth.Ok || state.health == SyncHealth.Offline) {
-                TextButton(onClick = { scope.launch { sync.cycleNow() } }) { Text("Sync now") }
+    val scheme = MaterialTheme.colorScheme
+    val busy = state.cycling || state.connecting
+    SettingsHero(
+        title = "Sync With Mac",
+        subtitle = syncStatusWords(state, now),
+        leading = { SettingsHeroTile(ArdiaSymbols.macbookAndIphone, SettingsBadgeTints.blue) },
+        action = if (state.health is SyncHealth.Ok || state.health == SyncHealth.Offline || busy) {
+            {
+                FilledTonalButton(
+                    enabled = !busy,
+                    onClick = { scope.launch { sync.cycleNow() } },
+                    shape = Corners.pill,
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.onSecondaryContainer)
+                    } else {
+                        Symbol(ArdiaSymbols.arrowTriangle2Circlepath, size = 18.dp, tint = scheme.onSecondaryContainer)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (busy) "Syncing…" else "Sync Now")
+                }
+            }
+        } else {
+            null
+        },
+    )
+    if (state.pending > 0u) {
+        SettingsGroup {
+            item {
+                SettingsNavRow(
+                    title = "Waiting to send",
+                    value = "${state.pending} change${if (state.pending == 1uL) "" else "s"}",
+                    leading = { SettingsIconBadge(ArdiaSymbols.clockArrowCirclepath, SettingsBadgeTints.blue) },
+                )
             }
         }
-        if (state.pending > 0u) SyncRow("Waiting to send", "${state.pending} change${if (state.pending == 1uL) "" else "s"}")
     }
     healthAdvice(state.health, pairing.usesDrive)?.let { Explain(it) }
-    if (pairing.usesDrive) {
-        SyncGroup("Syncs through") {
-            val reconnect = state.health == SyncHealth.FolderProblem
-            SyncRow(
-                SyncLocation.Drive.NAME,
-                if (reconnect) "Reconnect your Google account" else "Signed in to your Mac’s Google account",
-                ArdiaSymbols.checkmarkIcloudFill,
-                enabled = !state.connecting && useDrive != null,
-                onClick = useDrive,
-            ) {
-                if (state.connecting) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-            }
-            SyncRow("Use a folder instead", null, ArdiaSymbols.folderFill, enabled = !state.connecting, onClick = choose)
-        }
-    } else {
-        SyncGroup("Folder") {
-            SyncRow(pairing.folderName.ifEmpty { "Sync folder" }, "Change folder", ArdiaSymbols.folderFill, enabled = !state.connecting, onClick = choose) {
-                if (state.connecting) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-            }
-            if (useDrive != null) {
-                SyncRow("Use Google Drive instead", null, ArdiaSymbols.checkmarkIcloudFill, enabled = !state.connecting, onClick = useDrive)
-            }
-        }
-    }
-    SyncGroup("This phone") {
-        SyncRow(pairing.deviceName.ifEmpty { sync.deviceName }, "Name your Mac sees", ArdiaSymbols.iphone, onClick = { naming = true })
-    }
     val devices = state.view?.devices.orEmpty().filter { !it.isCurrent }
     if (devices.isNotEmpty()) {
-        SyncGroup("Devices") {
-            devices.forEach { DeviceRow(it, now) }
+        SettingsGroup(header = "Devices") {
+            devices.forEach { device ->
+                item { DeviceRow(device, now) }
+            }
+        }
+    }
+    SettingsGroup(
+        header = "This Phone",
+        footer = "Shown on your Mac. Encrypted so only your devices can read it.",
+    ) {
+        item {
+            SettingsNavRow(
+                title = pairing.deviceName.ifEmpty { sync.deviceName },
+                detail = "Name your Mac sees",
+                leading = { SettingsIconBadge(ArdiaSymbols.iphone, SettingsBadgeTints.blue) },
+                onClick = { naming = true },
+            )
+        }
+        if (pairing.usesDrive) {
+            val reconnect = state.health == SyncHealth.FolderProblem
+            item {
+                SettingsNavRow(
+                    title = SyncLocation.Drive.NAME,
+                    detail = if (reconnect) "Reconnect your Google account" else "Signed in to your Mac’s Google account",
+                    leading = { SettingsIconBadge(ArdiaSymbols.checkmarkIcloudFill, SettingsBadgeTints.blue) },
+                    enabled = !state.connecting && useDrive != null,
+                    onClick = useDrive,
+                )
+            }
+            item {
+                SettingsNavRow(
+                    title = "Use a folder instead",
+                    leading = { SettingsIconBadge(ArdiaSymbols.folderFill, SettingsBadgeTints.blue) },
+                    enabled = !state.connecting,
+                    onClick = choose,
+                )
+            }
+        } else {
+            item {
+                SettingsNavRow(
+                    title = "Folder",
+                    value = pairing.folderName.ifEmpty { "Sync folder" },
+                    leading = { SettingsIconBadge(ArdiaSymbols.folderFill, SettingsBadgeTints.blue) },
+                    enabled = !state.connecting,
+                    onClick = choose,
+                )
+            }
+            if (useDrive != null) {
+                item {
+                    SettingsNavRow(
+                        title = "Use Google Drive instead",
+                        leading = { SettingsIconBadge(ArdiaSymbols.checkmarkIcloudFill, SettingsBadgeTints.blue) },
+                        enabled = !state.connecting,
+                        onClick = useDrive,
+                    )
+                }
+            }
         }
     }
     Problem(state.problem)
-    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.CenterEnd) {
-        OutlinedButton(enabled = !state.stopping, onClick = { confirmStop = true }) { Text(if (state.stopping) "Stopping…" else "Stop syncing") }
+    SettingsGroup(footer = "This phone stops syncing. Its tabs stay here.") {
+        item {
+            SettingsButtonRow(
+                title = if (state.stopping) "Stopping…" else "Stop Syncing…",
+                destructive = true,
+                enabled = !state.stopping,
+                busy = state.stopping,
+                leading = { SettingsIconBadge(ArdiaSymbols.stopCircleFill, SettingsBadgeTints.pink) },
+                onClick = { confirmStop = true },
+            )
+        }
     }
     if (confirmStop) {
         AlertDialog(
@@ -248,7 +587,7 @@ private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit, 
                 TextButton(onClick = {
                     confirmStop = false
                     scope.launch { sync.stop() }
-                }) { Text("Stop syncing") }
+                }) { Text("Stop syncing", color = scheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Cancel") } },
         )
@@ -281,7 +620,11 @@ private fun PairedPage(sync: AndroidSync, state: SyncState, choose: () -> Unit, 
 private fun DeviceRow(device: ViewDevice, now: Long) {
     val vector = if (device.kind == DeviceKind.MAC) ArdiaSymbols.macbook else ArdiaSymbols.iphone
     val seen = device.lastSeen?.let { "Seen ${DateUtils.getRelativeTimeSpanString(it, now, DateUtils.MINUTE_IN_MILLIS)}" }
-    SyncRow(device.name.ifEmpty { if (device.kind == DeviceKind.MAC) "Mac" else "Phone" }, seen, vector)
+    SettingsNavRow(
+        title = device.name.ifEmpty { if (device.kind == DeviceKind.MAC) "Mac" else "Phone" },
+        value = seen,
+        leading = { SettingsIconBadge(vector, SettingsBadgeTints.blue) },
+    )
 }
 
 private fun healthAdvice(health: SyncHealth, drive: Boolean): String? = when (health) {
@@ -318,51 +661,4 @@ private fun Explain(text: String) {
 private fun Problem(text: String?) {
     if (text == null) return
     Text(text, modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp), style = MaterialType.bodyMedium, color = MaterialTheme.colorScheme.error)
-}
-
-@Composable
-private fun SyncGroup(title: String? = null, content: @Composable () -> Unit) {
-    if (title != null) {
-        Text(title, modifier = Modifier.padding(start = 32.dp, top = 16.dp, bottom = 8.dp), style = MaterialType.titleSmall, color = MaterialTheme.colorScheme.primary)
-    }
-    Column(
-        Modifier
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .fillMaxWidth()
-            .clip(Corners.card)
-            .background(MaterialTheme.colorScheme.surfaceBright),
-    ) { content() }
-}
-
-@Composable
-private fun SyncRow(
-    title: String,
-    detail: String? = null,
-    vector: ImageVector? = null,
-    enabled: Boolean = true,
-    onClick: (() -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val alpha = if (enabled) 1f else 0.38f
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
-            .heightIn(min = if (detail != null) 72.dp else 56.dp)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        if (vector != null) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(scheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                androidx.compose.material3.Icon(MaterialSymbols.resolve(vector), contentDescription = null, modifier = Modifier.size(22.dp), tint = scheme.onSecondaryContainer.copy(alpha = alpha))
-            }
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialType.bodyLarge, color = scheme.onSurface.copy(alpha = alpha))
-            if (detail != null) Text(detail, style = MaterialType.bodyMedium, color = scheme.onSurfaceVariant.copy(alpha = alpha))
-        }
-        trailing?.invoke()
-    }
 }

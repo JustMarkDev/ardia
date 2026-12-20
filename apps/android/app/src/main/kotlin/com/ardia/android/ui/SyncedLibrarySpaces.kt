@@ -115,7 +115,7 @@ private fun syncBanner(state: SyncState?): Pair<String, Boolean>? {
 private fun headerSymbol(icon: SpaceHeaderIcon): ImageVector = when (icon) {
     SpaceHeaderIcon.Star -> ArdiaSymbols.star
     SpaceHeaderIcon.Laptop -> ArdiaSymbols.macbook
-    SpaceHeaderIcon.Desktop -> ArdiaSymbols.laptopcomputer
+    SpaceHeaderIcon.Desktop -> ArdiaSymbols.desktopcomputer
     SpaceHeaderIcon.Phone -> ArdiaSymbols.iphone
 }
 

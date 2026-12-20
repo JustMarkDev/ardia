@@ -31,6 +31,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -91,8 +93,11 @@ fun SyncCodeScanner(sync: AndroidSync, onDone: () -> Unit) {
             }
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onDone) {
-                        Icon(ArdiaSymbols.xmark, contentDescription = "Close", tint = Color.White)
+                    IconButton(
+                        onClick = onDone,
+                        modifier = Modifier.semantics { contentDescription = "Close" },
+                    ) {
+                        com.ardia.android.ui.Symbol(ArdiaSymbols.xmark, tint = Color.White)
                     }
                     Text("Scan the code on your Mac", style = MaterialType.titleMedium, color = Color.White)
                 }

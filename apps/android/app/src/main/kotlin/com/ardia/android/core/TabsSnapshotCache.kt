@@ -25,9 +25,8 @@ internal class TabsSnapshotCache internal constructor(
         get() = synchronized(lock) { cachedTabs }
 
     fun current(): TabsSnapshot {
-        val revision = readRevision()
         val (snapshot, generation) = synchronized(lock) { cachedTabs to cacheGeneration }
-        if (snapshot != null && snapshot.privates.isEmpty() && snapshot.revision == revision) return snapshot
+        if (snapshot != null && snapshot.privates.isEmpty() && snapshot.revision == readRevision()) return snapshot
         val fresh = readSnapshot()
         synchronized(lock) {
             if (cacheGeneration == generation) cachedTabs = fresh

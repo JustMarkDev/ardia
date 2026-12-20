@@ -54,6 +54,7 @@ class AndroidBlocking(context: Context, private val store: CoreStore, private va
         .stateIn(scope, SharingStarted.Eagerly, describe())
 
     private var attached = false
+    private var backgroundStarted = false
 
     fun attach(engine: DevelopmentWebViewEngine) {
         if (attached) return
@@ -63,6 +64,11 @@ class AndroidBlocking(context: Context, private val store: CoreStore, private va
         follow(store.settingValues.value)
         scope.launch { store.settingValues.collect { follow(it) } }
         scope.launch { combine(enabledState, blocker.scriptletChanges) { _, _ -> }.drop(1).collect { engine.refreshScriptlets() } }
+    }
+
+    fun startBackgroundWork() {
+        if (backgroundStarted) return
+        backgroundStarted = true
         scope.launch(Dispatchers.Default) { blocker.prepare() }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = refreshIfDue()

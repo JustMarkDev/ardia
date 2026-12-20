@@ -64,7 +64,7 @@ fun PageSiteSettingsPane(
                     }
                 }
             }
-            item { MenuSwitchRow(ArdiaSymbols.laptopcomputer, "Desktop Site", state.isDesktopSite) { page?.setDesktopSite(it) } }
+            item { MenuSwitchRow(ArdiaSymbols.desktopcomputer, "Desktop Site", state.isDesktopSite) { page?.setDesktopSite(it) } }
             item { ZoomRow(state.pageZoom, onOut = { page?.zoomOut() }, onIn = { page?.zoomIn() }, onReset = { page?.setPageZoom(1.0) }) }
             if (dark.offered) {
                 item { MenuSwitchRow(ArdiaSymbols.moonFill, PageMenuWords.ADAPTIVE_DARK, dark.on, dark::set) }
@@ -74,7 +74,7 @@ fun PageSiteSettingsPane(
         if (host != null && page != null && hiddenCount > 0) {
             MenuGroup {
                 item {
-                    MenuRow(ArdiaSymbols.squareOnSquare, PageMenuWords.showHidden(hiddenCount)) {
+                    MenuRow(ArdiaSymbols.eye, PageMenuWords.showHidden(hiddenCount)) {
                         ElementZapController.of(browser).showHidden(host, page)
                         feedback(PageMenuWords.HIDDEN_SHOWN)
                     }
@@ -108,7 +108,7 @@ fun PageSiteSettingsPane(
 }
 
 private fun capabilityIcon(capability: SiteCapability): ImageVector = when (capability) {
-    SiteCapability.Camera -> ArdiaSymbols.checkmarkShieldFill
+    SiteCapability.Camera -> ArdiaSymbols.camera
     SiteCapability.Microphone -> ArdiaSymbols.micFill
     SiteCapability.Location -> ArdiaSymbols.globe
 }

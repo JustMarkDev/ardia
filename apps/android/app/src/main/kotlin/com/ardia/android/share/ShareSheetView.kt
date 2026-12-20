@@ -181,7 +181,7 @@ private fun ShareHeader(model: ShareSheetModel) {
                 .testTag(ShareTags.CLOSE),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(ArdiaSymbols.xmark, contentDescription = close, modifier = Modifier.size(14.dp), tint = BrowsePalette.foregroundSecondary.current)
+            com.ardia.android.ui.Symbol(ArdiaSymbols.xmark, size = 14.dp, tint = BrowsePalette.foregroundSecondary.current)
         }
     }
 }

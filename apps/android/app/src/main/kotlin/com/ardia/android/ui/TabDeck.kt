@@ -265,7 +265,7 @@ fun TabDeck(
     val slots = remember(ordered, groups, query) { TabGroupLayout.deck(ordered, groups, query) }
     val tabs = remember(slots) { slots.map { it.tab } }
     val groupNames = remember(slots) { slots.mapNotNull { slot -> slot.group?.let { slot.tab.id to it.name } }.toMap() }
-    val onNewGroup: (Tab) -> Unit = { naming = GroupNaming.creating(it) }
+    val onNewGroup: (Tab) -> Unit = remember { { naming = GroupNaming.creating(it) } }
     val activeTransition = transition.active
     val transitionProgress = transition.currentProgress()
     val hiddenTabId = transition.hiddenTabId
@@ -290,7 +290,9 @@ fun TabDeck(
             val height = with(density) { maxHeight.toPx() }
             val bandTop = with(density) { (status + Bar.topAppBar + 8.dp + 20.dp).toPx() }
             val bandBottom = height - with(density) { (navigation + Bar.inset + Bar.height + 16.dp).toPx() }
-            val geometry = DeckGeometry.of(width, height, bandTop, bandBottom, with(density) { status.toPx() }, density.density)
+            val geometry = remember(width, height, bandTop, bandBottom, status, density.density) {
+                DeckGeometry.of(width, height, bandTop, bandBottom, with(density) { status.toPx() }, density.density)
+            }
             if (tabs.isEmpty()) {
                 DeckEmpty(
                     searching = query.isNotBlank(),
@@ -524,31 +526,16 @@ private fun TabGrid(
     }
     val surfaceColor = MaterialTheme.colorScheme.surface
     val flatBackdrop = LocalMaterialDesign.current || incognito
-    val fade = with(density) { TabGridGeometry.TOP_FADE.dp.toPx() }
-    val gridModifier = if (flatBackdrop) {
-        Modifier.fillMaxSize()
-    } else {
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithCache {
-                val mask = Brush.verticalGradient(0f to Color.Transparent, (fade / size.height).coerceIn(0f, 1f) to Color.Black)
-                onDrawWithContent {
-                    drawContent()
-                    drawRect(mask, blendMode = BlendMode.DstIn)
-                }
-            }
-    }
     Box(Modifier.fillMaxSize().padding(top = top)) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(g.columns),
             state = state,
-            modifier = gridModifier,
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = TabGridGeometry.SIDE.dp, end = TabGridGeometry.SIDE.dp, top = TabGridGeometry.TOP_PADDING.dp, bottom = bottom),
             horizontalArrangement = Arrangement.spacedBy(TabGridGeometry.SPACING.dp),
             verticalArrangement = Arrangement.spacedBy(TabGridGeometry.ROW_SPACING.dp),
         ) {
-            items(tabs, key = { it.id }) { tab ->
+            items(tabs, key = { it.id }, contentType = { "tab" }) { tab ->
                 GridTile(
                     browser = browser,
                     tab = tab,
@@ -677,7 +664,7 @@ private fun GridTile(
                     Symbol(ArdiaSymbols.eyes, size = 12.dp, tint = scheme.onSurface)
                 }
             } else {
-                Favicon(tab.faviconUrl, tab.url, 16.dp)
+                Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate)
             }
             Text(title, modifier = Modifier.weight(1f), style = MaterialType.labelLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -906,7 +893,7 @@ private fun DeckHeader(tab: Tab, title: String, visible: () -> Float, width: Dp,
                     IncognitoMark(12.dp, scheme.onSurface, closed = true)
                 }
             } else {
-                Favicon(tab.faviconUrl, tab.url, 16.dp)
+                Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate)
             }
             Text(
                 title,
@@ -944,7 +931,7 @@ fun TabFace(tab: Tab, title: String, tone: Color?) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(16.dp)) {
-            Favicon(tab.faviconUrl, tab.url, 40.dp)
+            Favicon(tab.faviconUrl, tab.url, 40.dp, isPrivate = tab.isPrivate)
             Text(title, style = MaterialType.titleSmall, color = scheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             Text(shownHost(tab.url), style = MaterialType.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
         }

@@ -73,7 +73,6 @@ fun rememberReadingMenuState(reading: Reading, page: Page?): ReadingMenuState {
 }
 
 fun MenuGroupScope.readingMenuRows(reading: Reading, page: Page?, state: ReadingMenuState, dismiss: (() -> Unit) -> Unit) {
-    item { MenuRow(ArdiaSymbols.docPlaintext, "Reader", enabled = state.readable) { dismiss { page?.let(reading::openReader) } } }
     if (state.summariesOn) {
         item {
             MenuRow(ArdiaSymbols.sparkles, "Summarize Page", enabled = state.readable && !state.isLoading) {

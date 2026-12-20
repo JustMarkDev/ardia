@@ -75,7 +75,6 @@ class MainActivity : ComponentActivity() {
                 ElementZapLayer(app)
             }
         }
-        AppIcons.markTask(this)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val handled = browser?.back() ?: false
@@ -97,6 +96,7 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { ready.externalLinks.collect(::openOutside) }
                 app.settled.first { it }
+                AppIcons.markTask(this@MainActivity)
                 app.pendingIntent.collect { next ->
                     if (next != null) {
                         app.pendingIntent.value = null
@@ -288,7 +288,7 @@ class MainActivity : ComponentActivity() {
         AppUpdates.cameToFront(this)
         browser?.let {
             it.engine.enterFront()
-            it.runAutoArchive()
+            app.scope.launch(kotlinx.coroutines.Dispatchers.IO) { it.runAutoArchive() }
         }
     }
 

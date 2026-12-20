@@ -11,18 +11,31 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.theme.MaterialType
+import com.ardia.android.ui.SettingsBadgeTints
 import com.ardia.android.ui.SettingsGroup
 import com.ardia.android.ui.SettingsGroupScope
+import com.ardia.android.ui.SettingsIconBadge
 import com.ardia.android.ui.SettingsLayout
 import com.ardia.android.ui.SettingsNavRow
 import com.ardia.android.ui.SettingsToggleRow
+import com.ardia.design.ArdiaSymbols
 
 internal fun SettingsGroupScope.usageSharingRows(browser: Browser, openWhatsSent: () -> Unit) {
     item {
         val values by browser.store.settingValues.collectAsState()
-        SettingsToggleRow(TelemetryWords.toggle, NativeTelemetry.sharingOf(values)) { NativeTelemetry.setSharing(browser.store, it) }
+        SettingsToggleRow(
+            TelemetryWords.toggle,
+            NativeTelemetry.sharingOf(values),
+            leading = { SettingsIconBadge(ArdiaSymbols.checkmarkShieldFill, SettingsBadgeTints.blue) },
+        ) { NativeTelemetry.setSharing(browser.store, it) }
     }
-    item { SettingsNavRow(TelemetryWords.whatsSent, onClick = openWhatsSent) }
+    item {
+        SettingsNavRow(
+            TelemetryWords.whatsSent,
+            leading = { SettingsIconBadge(ArdiaSymbols.info, SettingsBadgeTints.blue) },
+            onClick = openWhatsSent,
+        )
+    }
 }
 
 @Composable

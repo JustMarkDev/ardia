@@ -8,6 +8,8 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.view.Choreographer
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewStartUpConfig
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.DownloadCenter
 import com.ardia.android.browse.TabPictures
@@ -60,7 +62,15 @@ class ArdiaRustApp : Application(), SyncOwner {
     override fun onCreate() {
         super.onCreate()
         com.ardia.logins.NativeLogins.install(this)
+        warmUpWebViewEarly()
         open()
+    }
+
+    private fun warmUpWebViewEarly() {
+        runCatching {
+            val config = WebViewStartUpConfig.Builder(java.util.concurrent.Executors.newSingleThreadExecutor()).build()
+            WebViewCompat.startUpWebView(this, config, WebViewCompat.WebViewStartUpCallback {})
+        }
     }
 
     fun open() {
@@ -68,11 +78,14 @@ class ArdiaRustApp : Application(), SyncOwner {
         launchState.value = Launch.Opening
         scope.launch {
             val browser = try {
-                val store = CoreStore.open(this@ArdiaRustApp, scope)
-                store.start()
+                val (store, pictures) = withContext(Dispatchers.IO) {
+                    val opened = CoreStore.open(this@ArdiaRustApp, scope)
+                    opened.start()
+                    opened to TabPictures(this@ArdiaRustApp)
+                }
                 val engine = DevelopmentWebViewEngine(this@ArdiaRustApp, AppLinkPreferences(store))
                 val downloads = DownloadCenter(this@ArdiaRustApp, store, { engine }, scope)
-                val browser = Browser(this@ArdiaRustApp, store, engine, downloads, TabPictures(this@ArdiaRustApp), scope)
+                val browser = Browser(this@ArdiaRustApp, store, engine, downloads, pictures, scope)
                 engine.warmUp()
                 browser.start()
                 browser
@@ -110,6 +123,9 @@ class ArdiaRustApp : Application(), SyncOwner {
     private suspend fun settle(browser: Browser) {
         val store = browser.store
         NativeTelemetry.start(this, store, scope)
+        com.ardia.android.ui.FaviconCache.install(this)
+        browser.blocking.startBackgroundWork()
+        browser.reading.warmUp(this)
         if (store.expoUpgrade.expoDataLeftBehind) {
             browser.notice("Ardia couldn’t import your previous browser data. The original files are still on this phone.")
         }
