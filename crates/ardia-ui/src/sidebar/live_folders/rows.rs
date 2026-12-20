@@ -185,7 +185,7 @@ pub struct FolderData {
     pub items: Vec<Item>,
     pub unread: HashSet<String>,
     pub hidden: HashSet<String>,
-    pub show_all: HashSet<Section>,
+    pub show_all: HashSet<(String, Section)>,
     pub collapsed_stacks: HashSet<String>,
     pub completing: HashMap<String, Completion>,
     pub completed_shown: usize,

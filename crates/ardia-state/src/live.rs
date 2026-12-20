@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -519,7 +519,7 @@ pub struct LiveState {
     #[serde(skip)]
     pub status: BTreeMap<String, FolderStatus>,
     #[serde(skip)]
-    pub show_all: BTreeMap<String, bool>,
+    pub show_all: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub fn show_all_key(folder: &str, section: &str) -> String {
@@ -603,7 +603,8 @@ fn listed_section(
 pub fn folder_rows(
     folder: &LiveFolder,
     items: &[LiveItem],
-    show_all: &BTreeMap<String, bool>,
+    window: &str,
+    show_all: &BTreeMap<String, BTreeSet<String>>,
     page: usize,
 ) -> Vec<FolderRow> {
     let stack_homes = if folder.group_stacks && folder.kind == LiveFolderKind::PullRequests {
@@ -681,10 +682,8 @@ pub fn folder_rows(
                 items: in_stack,
             });
         }
-        let all = show_all
-            .get(&show_all_key(&folder.id, section))
-            .copied()
-            .unwrap_or(false);
+        let windows = show_all.get(&show_all_key(&folder.id, section));
+        let all = windows.is_some_and(|windows| windows.contains(window));
         let total = entries.len();
         if all {
             rows.extend(entries);
@@ -838,8 +837,9 @@ impl LiveState {
         self.expanded_stacks.retain(|s, _| !stacks.contains(s));
     }
 
-    pub fn show_all_in(&mut self, folder: &str, section: &str) {
-        self.show_all.insert(show_all_key(folder, section), true);
+    pub fn show_all_in(&mut self, key: String, window: &str) {
+        let windows = self.show_all.entry(key).or_default();
+        windows.insert(window.to_owned());
     }
 
     pub fn toggle_stack(&mut self, stack: &str) {
@@ -1531,8 +1531,8 @@ pub enum LiveCommand {
         query: String,
     },
     ShowAllIn {
-        folder: String,
-        section: String,
+        key: String,
+        window: crate::WindowId,
     },
     ToggleStack {
         stack: String,
@@ -1665,7 +1665,7 @@ impl LiveState {
             LiveCommand::ShowAllRepos { folder } => self.show_all_repos(&folder),
             LiveCommand::SetShowNewRepos { folder, show } => self.set_show_new_repos(&folder, show),
             LiveCommand::SetQuery { folder, query } => self.set_query(&folder, &query),
-            LiveCommand::ShowAllIn { folder, section } => self.show_all_in(&folder, &section),
+            LiveCommand::ShowAllIn { key, window } => self.show_all_in(key, window.as_str()),
             LiveCommand::ToggleStack { stack } => self.toggle_stack(&stack),
             LiveCommand::Arrange { placed } => {
                 self.arrange_folders(&placed);

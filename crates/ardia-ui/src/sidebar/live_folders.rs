@@ -42,9 +42,9 @@ pub use glyphs::{
     glyph, refresh_arrow_spinner, refresh_spinner, sf,
 };
 use rows::{
-    Completion, Folder, FolderData, Item, Note, Row, active_live_tab, entry_anchor, folder_note,
-    folder_rows, item_tab, keep_key, place_live, pr_badge, service_icon, stack_tab_open,
-    status_text, strays, updating,
+    Completion, Folder, FolderData, Item, Note, Row, Section, active_live_tab, entry_anchor,
+    folder_note, folder_rows, item_tab, keep_key, place_live, pr_badge, service_icon,
+    stack_tab_open, status_text, strays, updating,
 };
 
 pub const PAD: f32 = ardia_theme::tokens::space::XXS;
@@ -1115,7 +1115,13 @@ pub fn live_folder_block(
         hidden_and_items: (data.hidden.clone(), item_ids),
     };
     let (hidden, items) = &x.hidden_and_items;
-    let rows = folder_rows(folder, &data.items, &data.show_all);
+    let show_all: HashSet<Section> = data
+        .show_all
+        .iter()
+        .filter(|(shown_in, _)| shown_in == window)
+        .map(|(_, section)| *section)
+        .collect();
+    let rows = folder_rows(folder, &data.items, &show_all);
     let stray_ids = strays(&x.view, &folder.id, items, hidden);
     let active = active_live_tab(c.active.map(|t| t.as_ref()), &folder.id, hidden);
     let keep = folder
