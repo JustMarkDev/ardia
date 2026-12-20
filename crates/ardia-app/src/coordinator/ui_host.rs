@@ -218,7 +218,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn offers_global_shortcut(&self) -> bool {
-        crate::global_hotkey::WORKS_FROM_OTHER_APPS
+        crate::global_hotkey::works_from_other_apps()
     }
 
     fn webkit_passkey_access(&self) -> ardia_ui::settings::engines::PasskeyAccess {

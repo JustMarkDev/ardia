@@ -54,9 +54,6 @@ pub(crate) mod full_screen_menu_bar;
 #[cfg(test)]
 #[path = "../mouse_gestures/dispatch.rs"]
 mod gesture_dispatch;
-#[path = "../global_hotkey/platform.rs"]
-pub(crate) mod global_hotkey;
-#[cfg(test)]
 #[path = "../global_hotkey/shortcut.rs"]
 mod global_shortcut;
 #[path = "../gpu_access/platform.rs"]

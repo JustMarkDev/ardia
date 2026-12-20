@@ -21,6 +21,8 @@ pub(crate) mod doorbell_admission;
 mod doorbell_tests;
 #[path = "../library_actions/unix/linux.rs"]
 pub(crate) mod file_rename;
+#[path = "../global_hotkey/linux.rs"]
+pub(crate) mod global_hotkey;
 #[cfg(test)]
 #[path = "../host_window/linux_tests.rs"]
 mod host_window_tests;

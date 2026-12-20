@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
+pub use crate::global_hotkey::chord::{HotKeyRole, HotKeys};
 use crate::global_hotkey::{
-    CARBON_OPTION, CARBON_SHIFT, Chord, KeyLayout, SEARCH_COMMAND, chord, fixed_key_code,
+    Chord, KeyCodes, MOD_OPTION, MOD_SHIFT, SEARCH_COMMAND, chord_in, wanted_in,
 };
 use ardia_state::{
     BrowserState, ProfileId,
@@ -9,8 +10,8 @@ use ardia_state::{
     shortcuts::{Key, Platform, Shortcut},
 };
 
-pub fn search_chord(shortcut: &Shortcut, layout: &KeyLayout) -> Option<Chord> {
-    if let Some(chord) = chord(shortcut, layout) {
+pub fn search_chord_in(shortcut: &Shortcut, codes: &mut impl KeyCodes) -> Option<Chord> {
+    if let Some(chord) = chord_in(shortcut, codes) {
         return Some(chord);
     }
     let m = shortcut.modifiers;
@@ -18,37 +19,32 @@ pub fn search_chord(shortcut: &Shortcut, layout: &KeyLayout) -> Option<Chord> {
     if !named_key || !m.option || m.function {
         return None;
     }
+    let typed = codes.code(shortcut.key)?;
     Some(Chord {
-        key_code: fixed_key_code(shortcut.key)?,
-        modifiers: CARBON_OPTION | if m.shift { CARBON_SHIFT } else { 0 },
+        key_code: typed.key_code,
+        modifiers: MOD_OPTION | if m.shift { MOD_SHIFT } else { 0 } | typed.modifiers,
     })
 }
 
-pub fn wanted_search(
+pub fn wanted_search_in(
     state: &BrowserState,
     app_active: bool,
-    layout: impl FnOnce() -> Vec<Option<String>>,
+    codes: &mut impl KeyCodes,
 ) -> Option<Chord> {
     if app_active {
         return None;
     }
     let map = state.shortcut_map(Platform::current());
     let shortcut = map.primary(SEARCH_COMMAND)?;
-    search_chord(shortcut, &layout())
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct HotKeys {
-    pub little: Option<Chord>,
-    pub search: Option<Chord>,
+    search_chord_in(shortcut, codes)
 }
 
 impl HotKeys {
-    pub fn of(little: Option<Chord>, search: Option<Chord>) -> Self {
-        HotKeys {
-            little: little.filter(|chord| Some(*chord) != search),
-            search,
-        }
+    pub fn wanted(state: &BrowserState, app_active: bool, codes: &mut impl KeyCodes) -> Self {
+        HotKeys::of(
+            wanted_in(state, app_active, codes),
+            wanted_search_in(state, app_active, codes),
+        )
     }
 }
 
@@ -73,33 +69,5 @@ impl WantedKeys {
         self.app_active == app_active
             && Arc::ptr_eq(&self.settings, &state.settings)
             && Arc::ptr_eq(&self.profile_order, &state.profile_order)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HotKeyRole {
-    Little,
-    Search,
-}
-
-impl HotKeyRole {
-    pub const ALL: [HotKeyRole; 2] = [HotKeyRole::Little, HotKeyRole::Search];
-
-    pub const fn id(self) -> u32 {
-        match self {
-            HotKeyRole::Little => 1,
-            HotKeyRole::Search => 2,
-        }
-    }
-
-    pub fn from_id(id: u32) -> Option<Self> {
-        Self::ALL.into_iter().find(|role| role.id() == id)
-    }
-
-    pub fn chord(self, keys: HotKeys) -> Option<Chord> {
-        match self {
-            HotKeyRole::Little => keys.little,
-            HotKeyRole::Search => keys.search,
-        }
     }
 }

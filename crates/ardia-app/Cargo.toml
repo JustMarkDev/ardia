@@ -106,12 +106,13 @@ notify = { version = "8", default-features = false }
 qrcodegen = "1.8"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts", "settings"] }
 oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13", version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 async-io = "2"
 futures-lite = "2"
 inotify = { version = "0.11", default-features = false }
 x11rb = { version = "0.13.1", features = ["randr"] }
+xkeysym = "0.2"
 
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 raw-window-handle = "0.6"

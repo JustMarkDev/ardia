@@ -99,5 +99,6 @@ impl Shell {
 
     pub(super) fn note_app_active(coordinator: &AppCoordinator, active: bool) {
         crate::calendar::note_app_active(coordinator, active);
+        crate::global_hotkey::note_app_active(coordinator, active);
     }
 }

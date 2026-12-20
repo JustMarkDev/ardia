@@ -1,0 +1,18 @@
+id: global-shortcut-outside-adapter
+language: rust
+severity: error
+message: "a global shortcut is registered with the OS outside its GlobalShortcut adapter, so the shared registry can't see it and a chord change, a disable or a revocation leaves it registered"
+note: "Register and release global shortcuts only through crate::global_hotkey::registry::Registry, with the OS calls in the platform's GlobalShortcut adapter (global_hotkey/macos.rs, windows.rs, linux/x11.rs, linux/portal.rs)."
+files:
+  - crates/**/*.rs
+ignores:
+  - third_party/**
+  - crates/ardia-app/src/global_hotkey/macos.rs
+  - crates/ardia-app/src/global_hotkey/windows.rs
+  - crates/ardia-app/src/global_hotkey/linux/x11.rs
+  - crates/ardia-app/src/global_hotkey/linux/portal.rs
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '(^|::|\.)(RegisterEventHotKey|UnregisterEventHotKey|RegisterHotKey|UnregisterHotKey|grab_key|ungrab_key|bind_shortcuts)$'

@@ -215,7 +215,7 @@ impl AppCoordinator {
                 self.toggle_setting("openLinksInLittleArdia")
             }
             BridgeCommand::App(Command::SearchWithLittleArdia) => {
-                self.toggle_little_search();
+                self.toggle_little_search(None);
                 ran
             }
             BridgeCommand::App(Command::CloseTab) => {

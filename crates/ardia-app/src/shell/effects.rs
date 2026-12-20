@@ -410,7 +410,9 @@ impl Shell {
             }
             ShellEffect::MinimizeAll => crate::app_commands::minimize_all(cx),
             ShellEffect::ArrangeInFront => crate::app_commands::arrange_in_front(cx),
-            ShellEffect::ToggleLittleSearch => self.toggle_little_search(cx),
+            ShellEffect::ToggleLittleSearch { activation } => {
+                self.toggle_little_search(activation.as_deref(), cx)
+            }
             ShellEffect::TrimMemory => {
                 let state = self.coordinator.store().snapshot();
                 let active_tabs: std::collections::HashSet<_> = state

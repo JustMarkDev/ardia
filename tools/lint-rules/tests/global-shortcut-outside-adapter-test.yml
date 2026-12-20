@@ -1,0 +1,12 @@
+id: global-shortcut-outside-adapter
+valid:
+  - "fn f(registry: &mut Registry<u64>, os: &mut Os, keys: HotKeys) { registry.sync(os, keys, false); }"
+  - "fn f(c: &Conn, k: u8, w: u32) { c.grab_keyboard(false, w, 0u32, GrabMode::ASYNC, GrabMode::ASYNC); }"
+  - "unsafe extern \"C\" { fn RegisterEventHotKey(key_code: u32, modifiers: u32) -> i32; }"
+invalid:
+  - "fn f() { unsafe { RegisterHotKey(std::ptr::null_mut(), 1, 2, 0x4E) }; }"
+  - "fn f() { unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::UnregisterHotKey(std::ptr::null_mut(), 1) }; }"
+  - "fn f(r: *mut c_void) { unsafe { UnregisterEventHotKey(r) }; }"
+  - "fn f(c: &Conn, k: u8, w: u32) { c.grab_key(false, w, ModMask::CONTROL, k, GrabMode::ASYNC, GrabMode::ASYNC); }"
+  - "fn f(c: &Conn, k: u8, w: u32) { self.connection\n    .ungrab_key(k, w, ModMask::ANY); }"
+  - "async fn f(p: &GlobalShortcuts, s: &Session) { p.bind_shortcuts(s, &[], None, Default::default()).await; }"

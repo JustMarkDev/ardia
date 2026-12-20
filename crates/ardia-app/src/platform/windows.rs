@@ -11,6 +11,8 @@ pub(crate) mod control_peer;
 #[cfg(test)]
 #[path = "../system_contrast/desktop.rs"]
 mod desktop_contrast;
+#[path = "../global_hotkey/windows.rs"]
+pub(crate) mod global_hotkey;
 #[path = "../hosted_desktop/platform.rs"]
 pub(crate) mod hosted_desktop;
 #[path = "../ipc/platform/launch.rs"]

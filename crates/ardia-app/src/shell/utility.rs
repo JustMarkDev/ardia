@@ -22,7 +22,7 @@ impl Shell {
         });
     }
 
-    pub(super) fn toggle_little_search(&mut self, cx: &mut App) {
+    pub(super) fn toggle_little_search(&mut self, activation: Option<&str>, cx: &mut App) {
         if let Some(handle) = self.little_search.take()
             && ardia_ui::little_search::dismiss(handle, cx)
         {
@@ -36,7 +36,9 @@ impl Shell {
                 ardia_telemetry::counts::count("little_ardia_search_bar_opens");
                 crate::window_watch::little_search_opened(handle, &self.coordinator);
                 if !background {
-                    let _ = handle.update(cx, |_, window, _| window.activate_window());
+                    let _ = handle.update(cx, |_, window, _| {
+                        window.activate_window_with_token(activation)
+                    });
                 }
                 self.little_search = Some(handle);
             }
