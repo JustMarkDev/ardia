@@ -101,7 +101,8 @@ void TabOp::LocateTarget() {
   } else {
     return Fail("give a ref or a point");
   }
-  HitAt(point_, base::BindOnce(&TabOp::TargetHit, weak_factory_.GetWeakPtr()));
+  HitAt(point_, target_,
+        base::BindOnce(&TabOp::TargetHit, weak_factory_.GetWeakPtr()));
 }
 
 void TabOp::Scrolled(CdpResult result) {
@@ -235,7 +236,8 @@ void TabOp::Recheck() {
       return Rechecked(-1);
     }
   }
-  HitAt(point_, base::BindOnce(&TabOp::Rechecked, weak_factory_.GetWeakPtr()));
+  HitAt(point_, target_,
+        base::BindOnce(&TabOp::Rechecked, weak_factory_.GetWeakPtr()));
 }
 
 void TabOp::Rechecked(int hit) {
@@ -330,8 +332,8 @@ void TabOp::Pressed(std::string type, CdpResult result) {
       return StopRepeat();
     }
     hits_.ForgetScroll();
-    return HitAt(point_, base::BindOnce(&TabOp::RepeatChecked,
-                                        weak_factory_.GetWeakPtr()));
+    return HitAt(point_, -1, base::BindOnce(&TabOp::RepeatChecked,
+                                            weak_factory_.GetWeakPtr()));
   }
   result_.Set("clicked", true);
   Finish(std::move(result_));
@@ -385,7 +387,8 @@ void TabOp::RunQuickRecheck() {
                    .Set("backendNodeId", first_hit_dom_)
                    .Set("fetchRelatives", false),
                base::BindOnce(&TabOp::QuickAxRead, weak_factory_.GetWeakPtr()));
-  HitAt(point_, base::BindOnce(&TabOp::QuickHit, weak_factory_.GetWeakPtr()));
+  HitAt(point_, target_,
+        base::BindOnce(&TabOp::QuickHit, weak_factory_.GetWeakPtr()));
 }
 
 void TabOp::QuickHit(int hit) {

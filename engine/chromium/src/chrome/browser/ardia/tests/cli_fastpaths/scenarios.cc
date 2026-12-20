@@ -515,8 +515,13 @@ void TestPageReaderParallelAndHitTester() {
       base::ListValue rprops;
       rprops.Append(MakeAxProp("url", base::Value("https://example.com/")));
       base::ListValue nodes;
-      nodes.Append(MakeAxNode(1, -1, 1, "RootWebArea", "Root", std::move(rprops), base::ListValue().Append("2")));
-      nodes.Append(MakeAxNode(2, 1, 10, "button", "Go", base::ListValue(), base::ListValue()));
+      base::ListValue children;
+      children.Append("2");
+      if (s.session.empty()) children.Append("4");
+      nodes.Append(MakeAxNode(1, -1, 1, "RootWebArea", "Root", std::move(rprops), std::move(children)));
+      nodes.Append(MakeAxNode(2, 1, 10, "generic", "ha-button", base::ListValue(), base::ListValue().Append("3")));
+      nodes.Append(MakeAxNode(3, 2, 11, "button", "Go", base::ListValue(), base::ListValue()));
+      if (s.session.empty()) nodes.Append(MakeAxNode(4, 1, 99, "Iframe", "", base::ListValue(), base::ListValue()));
       std::move(s.done).Run(base::DictValue().Set("nodes", std::move(nodes)));
     } else if (s.method == "DOM.getFrameOwner") {
       std::move(s.done).Run(base::DictValue().Set("backendNodeId", 99));
@@ -528,7 +533,7 @@ void TestPageReaderParallelAndHitTester() {
   tester.Use(probe.get(), &*built);
   cdp_state.sent.clear();
   int hit_result = -99;
-  tester.HitAt(gfx::PointF(50, 60), [&](int item) { hit_result = item; });
+  tester.HitAt(gfx::PointF(50, 60), -1, [&](int item) { hit_result = item; });
   CHECK(cdp_state.sent.size() == 1);
   CHECK(cdp_state.sent[0].method == "Page.getLayoutMetrics");
   CHECK(cdp_state.sent[0].session.empty());
@@ -543,12 +548,77 @@ void TestPageReaderParallelAndHitTester() {
   std::move(cdp_state.sent[0].done).Run(base::DictValue().Set("backendNodeId", 10).Set("frameId", "F1"));
   CHECK(hit_result == 1);
 
+  const int child = built->FrameWithToken("F2");
+  CHECK(child > 0 && built->Find(child, 10) >= 0 && built->Find(child, 11) >= 0);
+  built->frames[child].session = built->frames[0].session;
+  enum class HitCase { kConfirmed, kBlocked, kException, kNoWorld, kNoObject, kStaleResolve, kChild, kStale };
+  for (auto test : {HitCase::kConfirmed, HitCase::kBlocked, HitCase::kException, HitCase::kNoWorld,
+                    HitCase::kNoObject, HitCase::kStaleResolve, HitCase::kChild, HitCase::kStale}) {
+    cdp_state.sent.clear();
+    const auto take = [&](const char* method) {
+      CHECK(cdp_state.sent.size() == 1 && cdp_state.sent[0].method == method);
+      auto call = std::move(cdp_state.sent[0]);
+      cdp_state.sent.clear();
+      return call;
+    };
+    int hit = -99;
+    const bool in_child = test == HitCase::kChild;
+    tester.HitAt(gfx::PointF(50, 60), in_child ? built->Find(child, 11) : 2, [&](int item) { hit = item; });
+    if (cdp_state.sent.size() == 1 && cdp_state.sent[0].method == "Page.getLayoutMetrics") {
+      std::move(take("Page.getLayoutMetrics").done).Run(base::DictValue().Set(
+          "cssVisualViewport", base::DictValue().Set("pageX", 30.0).Set("pageY", 80.0)));
+    }
+    auto location = take("DOM.getNodeForLocation");
+    std::move(location.done).Run(base::DictValue().Set("backendNodeId", 10).Set("frameId", in_child ? "F2" : "F1"));
+    if (in_child) {
+      CHECK(hit == built->Find(child, 10) && cdp_state.sent.empty());
+      continue;
+    }
+    auto world = take("Page.createIsolatedWorld");
+    CHECK(*world.params.FindString("frameId") == "F1");
+    if (test == HitCase::kStale) tester.ForgetScroll();
+    base::DictValue context;
+    if (test != HitCase::kNoWorld) context.Set("executionContextId", 7);
+    std::move(world.done).Run(std::move(context));
+    if (test == HitCase::kNoWorld || test == HitCase::kStale) {
+      CHECK(hit == (test == HitCase::kStale ? ardia::kHitUnavailable : 1) && cdp_state.sent.empty());
+      continue;
+    }
+    auto resolve = take("DOM.resolveNode");
+    CHECK(resolve.params.FindInt("backendNodeId") == 11 && resolve.params.FindInt("executionContextId") == 7);
+    if (test == HitCase::kNoObject) {
+      std::move(resolve.done).Run(base::DictValue());
+      CHECK(hit == 1 && cdp_state.sent.empty());
+      continue;
+    }
+    if (test == HitCase::kStaleResolve) tester.ForgetScroll();
+    std::move(resolve.done).Run(base::DictValue().Set("object", base::DictValue().Set("objectId", "button")));
+    if (test == HitCase::kStaleResolve) {
+      auto release = take("Runtime.releaseObject");
+      CHECK(*release.params.FindString("objectId") == "button");
+      CHECK(hit == ardia::kHitUnavailable && cdp_state.sent.empty());
+      continue;
+    }
+    auto call = take("Runtime.callFunctionOn");
+    CHECK(*call.params.FindString("objectId") == "button");
+    const auto* args = call.params.FindList("arguments");
+    CHECK(args && args->size() == 2 && (*args)[0].GetDict().FindInt("value") == 80 &&
+          (*args)[1].GetDict().FindInt("value") == 140);
+    base::DictValue result;
+    result.Set("result", base::DictValue().Set("value", test != HitCase::kBlocked));
+    if (test == HitCase::kException) result.Set("exceptionDetails", base::DictValue());
+    std::move(call.done).Run(std::move(result));
+    auto release = take("Runtime.releaseObject");
+    CHECK(*release.params.FindString("objectId") == "button");
+    CHECK(hit == (test == HitCase::kConfirmed ? 2 : 1) && cdp_state.sent.empty());
+  }
+
   tester.ForgetScroll();
   cdp_state.sent.clear();
   int hit_a = -99;
   int hit_b = -99;
-  tester.HitAt(gfx::PointF(10, 10), [&](int item) { hit_a = item; });
-  tester.HitAt(gfx::PointF(20, 20), [&](int item) { hit_b = item; });
+  tester.HitAt(gfx::PointF(10, 10), -1, [&](int item) { hit_a = item; });
+  tester.HitAt(gfx::PointF(20, 20), -1, [&](int item) { hit_b = item; });
   CHECK(cdp_state.sent.size() == 1);
   CHECK(cdp_state.sent[0].method == "Page.getLayoutMetrics");
   auto mcall = std::move(cdp_state.sent[0]);
@@ -567,11 +637,11 @@ void TestPageReaderParallelAndHitTester() {
     cdp_state.sent.clear();
     int w1 = -99;
     int w2 = -99;
-    dying->HitAt(gfx::PointF(1e9f, 0.0f), [&](int item) {
+    dying->HitAt(gfx::PointF(1e9f, 0.0f), -1, [&](int item) {
       w1 = item;
       dying.reset();
     });
-    dying->HitAt(gfx::PointF(20.0f, 20.0f), [&](int item) { w2 = item; });
+    dying->HitAt(gfx::PointF(20.0f, 20.0f), -1, [&](int item) { w2 = item; });
     CHECK(cdp_state.sent.size() == 1);
     auto m_destroy = std::move(cdp_state.sent[0]);
     cdp_state.sent.clear();
@@ -586,11 +656,11 @@ void TestPageReaderParallelAndHitTester() {
     cdp_state.sent.clear();
     int w1 = -99;
     int w2 = -99;
-    resetter.HitAt(gfx::PointF(1e9f, 0.0f), [&](int item) {
+    resetter.HitAt(gfx::PointF(1e9f, 0.0f), -1, [&](int item) {
       w1 = item;
       resetter.ForgetScroll();
     });
-    resetter.HitAt(gfx::PointF(20.0f, 20.0f), [&](int item) { w2 = item; });
+    resetter.HitAt(gfx::PointF(20.0f, 20.0f), -1, [&](int item) { w2 = item; });
     CHECK(cdp_state.sent.size() == 1);
     auto m_reset = std::move(cdp_state.sent[0]);
     cdp_state.sent.clear();
@@ -599,7 +669,7 @@ void TestPageReaderParallelAndHitTester() {
     CHECK(cdp_state.sent.empty());
 
     int dropped_hit = -99;
-    resetter.HitAt(gfx::PointF(20.0f, 20.0f), [&](int item) { dropped_hit = item; });
+    resetter.HitAt(gfx::PointF(20.0f, 20.0f), -1, [&](int item) { dropped_hit = item; });
     CHECK(cdp_state.sent.size() == 1);
     auto stale_metrics = std::move(cdp_state.sent[0]);
     cdp_state.sent.clear();
@@ -609,7 +679,7 @@ void TestPageReaderParallelAndHitTester() {
     CHECK(cdp_state.sent.empty());
 
     int stale_located = -99;
-    resetter.HitAt(gfx::PointF(20.0f, 20.0f), [&](int item) { stale_located = item; });
+    resetter.HitAt(gfx::PointF(20.0f, 20.0f), -1, [&](int item) { stale_located = item; });
     CHECK(cdp_state.sent.size() == 1);
     auto located_metrics = std::move(cdp_state.sent[0]);
     cdp_state.sent.clear();
@@ -3116,7 +3186,7 @@ void TestHitTesterFailsClosedWithoutScroll() {
   tester.Use(probe.get(), &model);
   const auto hit_with = [&](ardia::CdpResult metrics) {
     int hit = -99;
-    tester.HitAt(gfx::PointF(10, 10), [&](int item) { hit = item; });
+    tester.HitAt(gfx::PointF(10, 10), -1, [&](int item) { hit = item; });
     CHECK(cdp_state.sent.size() == 1 && cdp_state.sent[0].method == "Page.getLayoutMetrics");
     auto call = std::move(cdp_state.sent[0]);
     cdp_state.sent.clear();

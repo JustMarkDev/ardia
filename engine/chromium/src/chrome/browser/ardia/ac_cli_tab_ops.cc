@@ -259,7 +259,7 @@ void TabOp::StartOcclusion() {
     if (finished_) {
       return;
     }
-    HitAt(model_->ClickPoint(item),
+    HitAt(model_->ClickPoint(item), item,
           base::BindOnce(&TabOp::OcclusionHit, weak_factory_.GetWeakPtr(),
                          item));
   }
@@ -280,9 +280,9 @@ void TabOp::OcclusionHit(int item, int hit) {
   }
 }
 
-void TabOp::HitAt(gfx::PointF point, HitDone done) {
+void TabOp::HitAt(gfx::PointF point, int target, HitDone done) {
   hits_.Use(probe_.get(), &*model_);
-  hits_.HitAt(point, std::move(done));
+  hits_.HitAt(point, target, std::move(done));
 }
 
 bool TabOp::RetakeIfStale() {

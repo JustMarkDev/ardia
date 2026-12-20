@@ -73,7 +73,7 @@ class TabOp : public content::WebContentsObserver {
   int ScopeRoot() const;
   void StartOcclusion();
   void OcclusionHit(int item, int hit);
-  void HitAt(gfx::PointF point, HitDone done);
+  void HitAt(gfx::PointF point, int target, HitDone done);
 
   void LocateTarget();
   void Scrolled(CdpResult result);
