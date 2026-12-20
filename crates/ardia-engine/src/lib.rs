@@ -35,8 +35,8 @@ pub use commands::{
 };
 pub use error::{EngineError, EngineResult};
 pub use events::{
-    DEFAULT_EVENT_CAPACITY, EngineEvent, EventBus, EventStamp, EventSubscription,
-    OPEN_PROMPT_LIMIT, PromptKey, UrlSender,
+    DEFAULT_EVENT_CAPACITY, EXTENSION_ACTIVATION, EngineEvent, EventBus, EventStamp,
+    EventSubscription, OPEN_PROMPT_LIMIT, PromptKey, UrlSender,
 };
 pub use launch::{LaunchOptions, is_background, merge_feature_lists};
 pub use mock::MockBrowserEngine;

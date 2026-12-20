@@ -13,6 +13,7 @@ mod drain_store_stuck;
 mod engine_bridge_visibility;
 mod engine_made_windows;
 mod extension_groups;
+mod extension_tab_activation;
 mod fixed_bugs_app_props;
 mod hardening;
 mod history_downloads;

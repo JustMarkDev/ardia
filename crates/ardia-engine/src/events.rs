@@ -575,6 +575,7 @@ pub const DEFAULT_EVENT_CAPACITY: usize = 8192;
 const DOWNLOAD_PROGRESS_STATES: [&str; 3] = ["downloading", "in_progress", ""];
 pub const DEFAULT_EVENT_BYTES: usize = 16 * 1024 * 1024;
 pub const OPEN_PROMPT_LIMIT: usize = 256;
+pub const EXTENSION_ACTIVATION: &str = "extension";
 pub const REFUSAL_LIMIT: usize = 256;
 const SMALL_EVENT_BYTES: usize = 64 * 1024;
 const REFUSED_ID_LIMIT: usize = 128;

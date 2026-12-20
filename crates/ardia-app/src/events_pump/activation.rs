@@ -1,4 +1,4 @@
-use ardia_engine::EngineTabId;
+use ardia_engine::{EXTENSION_ACTIVATION, EngineTabId};
 use ardia_state::actions::Action;
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserState, WindowId};
@@ -7,7 +7,7 @@ use crate::coordinator::{AppCoordinator, LeaveState, ShellEffect};
 
 impl AppCoordinator {
     pub(super) fn on_activation_requested(&self, engine_tab: EngineTabId, reason: &str) {
-        {
+        if reason != EXTENSION_ACTIVATION {
             let mut bridge = self.bridge.lock();
             if bridge.leave_states.get(&engine_tab) == Some(&LeaveState::Asking) {
                 bridge
@@ -30,7 +30,9 @@ impl AppCoordinator {
             ardia_telemetry::counts::count("engine_page_activations");
         }
         self.dispatch_quietly(Action::ActivateTab { tab });
-        if let Some(window) = window {
+        if reason == EXTENSION_ACTIVATION {
+            ardia_telemetry::counts::count("extension_tab_activations");
+        } else if let Some(window) = window {
             if !self.store.read(|state| focused_already(state, &window)) {
                 self.dispatch_quietly(Action::FocusWindow {
                     window: window.clone(),
