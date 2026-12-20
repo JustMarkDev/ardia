@@ -4,7 +4,7 @@ inputs:
   cache_prefix:
     required: true
   cache_window_hours:
-    default: "24"
+    default: ""
   fallback_cache_prefix:
     default: ""
   lock_hash:
@@ -89,8 +89,8 @@ runs:
           channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
         fi
         suffix="${XCODE:+-$XCODE}-rust-${channel:-default}"
-        if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
-          window=${CACHE_WINDOW_HOURS-24}
+        if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || [ -n "${CACHE_WINDOW_HOURS:-}" ]; then
+          window=${CACHE_WINDOW_HOURS:-24}
           case "$window" in
             1|2|3|4|6|8|12|24) ;;
             *) echo "::error::cache_window_hours must be a positive divisor of 24" >&2; exit 1 ;;
@@ -102,7 +102,7 @@ runs:
             main_scope+="-$(printf '%02d' "$hour")"
           fi
         fi
-        if [[ "${RUNNER_ENVIRONMENT:-}" != github-hosted || " ${COMPONENTS:-} " == *" clippy "* ]]; then
+        if [[ ( "${RUNNER_ENVIRONMENT:-}" != github-hosted && -z "${CACHE_WINDOW_HOURS:-}" ) || " ${COMPONENTS:-} " == *" clippy "* ]]; then
           tree_oids=""
           for path in crates third_party/gpui packages/core-rs Cargo.toml Cargo.lock rust-toolchain.toml; do
             oid=$(git rev-parse --verify -q "HEAD:$path" 2>/dev/null || true)
@@ -117,7 +117,7 @@ runs:
               src_hash=$(printf '%s' "$tree_oids" | shasum -a 256 | cut -c1-12)
             fi
             main_scope="main-$LOCK-$src_hash"
-          elif [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ]; then
+          elif [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] && [ -z "${CACHE_WINDOW_HOURS:-}" ]; then
             main_scope="main-$LOCK-$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 6))"
           fi
         fi
@@ -247,6 +247,7 @@ runs:
       shell: bash
       env:
         BASE: ${{ steps.key.outputs.base }}
+        CACHE_WINDOW_HOURS: ${{ inputs.cache_window_hours }}
         FALLBACK_BASE: ${{ steps.key.outputs.fallback_base }}
         LOCK: ${{ inputs.lock_hash }}
         HIT: ${{ steps.cache.outputs.cache-hit || steps.main-cache.outputs.cache-hit }}
@@ -284,8 +285,8 @@ runs:
           case "$EVENT" in
             push|workflow_dispatch|workflow_call)
               save=true
-              if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
-                why="no GitHub-hosted cache of this lockfile in this UTC window"
+              if [ "$RUNNER_ENVIRONMENT" = github-hosted ] || [ -n "${CACHE_WINDOW_HOURS:-}" ]; then
+                why="no cache of this lockfile in this UTC window"
               else
                 why="no Blacksmith cache for this source tree"
               fi

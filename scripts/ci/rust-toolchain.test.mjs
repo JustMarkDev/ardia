@@ -515,24 +515,29 @@ test("GitHub-hosted main keys rotate at UTC window boundaries and default to dai
   const dir = mkdtempSync(join(tmpdir(), "rust-env-utc-"));
   try {
     const action = YAML.parse(ACTION);
-    assert.equal(action.inputs.cache_window_hours.default, "24");
+    assert.equal(action.inputs.cache_window_hours.default, "");
     assert.equal(action.runs.steps.find((step) => step.id === "key").env.CACHE_WINDOW_HOURS, "${{ inputs.cache_window_hours }}");
     const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8"));
     const lint = jobs["macos-lint"].steps.find((step) => step.id === "env").with;
+    const macos = jobs.macos.steps.find((step) => step.id === "env").with;
+    assert.equal(macos.cache_window_hours, "2");
     writeFileSync(join(dir, "date"), `#!/bin/bash
 [ "$*" = "-u +%Y%m%d%H" ] || exit 2
 echo "$STAMP"
 `, { mode: 0o755 });
-    const scope = (stamp, hours = action.inputs.cache_window_hours.default) => mainScopeOutputs(dir, {
-      RUNNER_ENVIRONMENT: "github-hosted", COMPONENTS: lint.components, CACHE_WINDOW_HOURS: hours, STAMP: stamp, PATH: dir + ":" + process.env.PATH,
+    const scope = (stamp, hours = action.inputs.cache_window_hours.default, environment = "github-hosted", components = "") => mainScopeOutputs(dir, {
+      RUNNER_ENVIRONMENT: environment, COMPONENTS: components, CACHE_WINDOW_HOURS: hours, STAMP: stamp, PATH: dir + ":" + process.env.PATH,
     }).main_scope;
     for (const [stamp, bucket] of [["2026121908", "08"], ["2026121909", "08"], ["2026121910", "10"], ["2026121923", "22"], ["2026122000", "00"]]) {
       const daily = "main-deadbeef-" + stamp.slice(0, 8);
       assert.equal(scope(stamp), daily);
-      assert.equal(scope(stamp, lint.cache_window_hours), daily + "-" + bucket);
+      assert.equal(scope(stamp, lint.cache_window_hours, "github-hosted", lint.components), daily + "-" + bucket);
+      assert.equal(scope(stamp, macos.cache_window_hours, "self-hosted"), daily + "-" + bucket);
     }
-    for (const invalid of ["", "0", "-1", "5", "25", "02", "1+1"]) {
-      assert.throws(() => scope("2026121909", invalid), /positive divisor of 24/);
+    for (const environment of ["github-hosted", "self-hosted"]) {
+      for (const invalid of ["0", "-1", "5", "25", "02", "1+1"]) {
+        assert.throws(() => scope("2026121909", invalid, environment), /positive divisor of 24/);
+      }
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -568,6 +573,8 @@ test("rust-env rotates Blacksmith and GitHub-hosted Clippy main keys with the Ru
     const clippyScopes = () => ["clippy", "clippy rustfmt"].map((COMPONENTS) => mainScopeOutputs(dir, {
       RUNNER_ENVIRONMENT: "github-hosted", COMPONENTS, CACHE_WINDOW_HOURS: "2",
     }).main_scope);
+    const windowedSelfHosted = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted", CACHE_WINDOW_HOURS: "2" });
+    assert.match(windowedSelfHosted.main_scope, /^main-deadbeef-\d{8}-\d{2}$/, "explicit cache_window_hours throttles Blacksmith inside a git repo");
     const first = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
     assert.deepEqual(clippyScopes(), [first.main_scope, first.main_scope]);
     assert.match(first.main_scope, /^main-deadbeef-[0-9a-f]{12}$/, "Blacksmith hashes git tree/blob OIDs into a 12-char hex suffix");

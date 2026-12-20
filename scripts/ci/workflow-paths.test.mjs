@@ -319,10 +319,21 @@ test("macOS Clippy runs only in the scoped lint job with Metal and a separate pr
   for (const [id, job] of Object.entries(jobs)) {
     for (const step of job.steps ?? []) {
       if (step.uses === "./.github/actions/rust-env") {
-        assert.equal(step.with.cache_window_hours, id === "macos-lint" ? "2" : undefined, id);
+        assert.equal(step.with.cache_window_hours, id === "macos" || id === "macos-lint" ? "2" : undefined, id);
       }
     }
   }
+  const macEnv = macos.steps.findIndex((step) => step.id === "env");
+  const macMetal = macos.steps.findIndex((step) => step.name === "Check cached Metal shaders");
+  const macBrewMeta = macos.steps.findIndex((step) => step.id === "brew-meta");
+  const macBrewCache = macos.steps.findIndex((step) => step.id === "brew-cache");
+  const macFilmInstall = macos.steps.findIndex((step) => step.name === "Start film tools install");
+  const macTests = macos.steps.findIndex((step) => step.name === "Native tests");
+  assert.ok(macEnv < macMetal && macMetal < macBrewMeta && macBrewMeta < macBrewCache && macBrewCache < macFilmInstall && macFilmInstall < macTests);
+  assert.equal(macos.steps[macBrewCache]["continue-on-error"], true);
+  assert.equal(macos.steps[macBrewCache]["timeout-minutes"], 1);
+  const macFilmBundle = macos.steps.find((step) => step.id === "film-bundle");
+  assert.match(macFilmBundle.if, /steps\.brew-cache\.outcome == 'success'/);
   assert.equal(plan.outputs.macos_lint_crates_csv, "${{ steps.scope.outputs.macos_lint_crates_csv }}");
   assert.match(lint.env.GPUI_CRATES, /needs\.plan\.outputs\.macos_lint_crates_csv/);
   assert.equal(coverage.steps[0].env.NEED_MACOS_LINT, "${{ needs.plan.outputs.run_macos_lint }}");
@@ -2214,6 +2225,14 @@ test("every sparse checkout that loads a Cargo workspace keeps each explicit Car
       });
       assert.equal(result.status, 0, result.stderr);
       const selected = new Set(result.stdout.split("\n"));
+      if (file === "gpui.yml" && id === "plan") {
+        const root = workspaces.find((workspace) => workspace.manifest === "Cargo.toml");
+        for (const manifest of [root.manifest, ...root.members.map((member) => `${member}/Cargo.toml`)]) {
+          assert.ok(selected.has(manifest), `gpui.yml plan selects ${manifest}`);
+        }
+        assert.doesNotMatch(JSON.stringify(job.steps), /rust-env|rustup|cargo /);
+        continue;
+      }
       for (const workspace of workspaces) {
         if (![workspace.manifest, ...workspace.members.map((member) => `${member}/Cargo.toml`)].every((path) => selected.has(path))) continue;
         loaded.push(`${file} ${id}`);
@@ -2743,14 +2762,15 @@ test("gpui.yml runs a main push only on its pull request paths and every release
   for (const path of tracked().filter((path) => /^(crates|third_party|engine)\/.*(\/(icons|resources)\/|\.icns$)/.test(path))) {
     assert.ok(matched(triggers, path), path);
   }
-  for (const path of ["crates/ardia-app/src/probe.rs", "third_party/gpui/gpui/src/probe.rs", "Cargo.lock", ".github/workflows/gpui.yml"]) assert.ok(matched(triggers, path), `${path} starts gpui.yml`);
-  for (const path of ["version.env", "apps/site/src/content/release-notes/0.0.0-nightly.1.md", "apps/phone/src/lib/probe.ts"]) assert.ok(!matched(triggers, path), `${path} leaves gpui.yml alone, and release preflight carries the run over`);
+  for (const path of ["crates/ardia-app/src/probe.rs", "crates/ardia-mobile-sync/tests/vectors/crypto.json", "third_party/gpui/gpui/src/probe.rs", "Cargo.lock", ".github/workflows/gpui.yml"]) assert.ok(matched(triggers, path), `${path} starts gpui.yml`);
+  for (const path of ["version.env", "apps/site/src/content/release-notes/0.0.0-nightly.1.md", "apps/phone/src/lib/probe.ts", "crates/ardia-mobile/src/lib.rs", "crates/ardia-mobile/resources/icon.png", "crates/ardia-mobile-store/src/lib.rs", "crates/ardia-uniffi-bindgen/src/main.rs"]) assert.ok(!matched(triggers, path), `${path} leaves gpui.yml alone, and release preflight carries the run over`);
   for (const script of ["scripts/build-gpui-macos.sh", "scripts/gpui-checks.sh"]) {
     const sourced = [...readFileSync(join(REPO, script), "utf8").matchAll(/^\. "\$repo\/(scripts\/lib\/[\w.-]+)"$/gm)].map(([, path]) => path);
     assert.ok(sourced.length, `${script} still sources shared helpers`);
     for (const path of sourced) assert.ok(matched(triggers, path), `${script} sources ${path}, so a change to it starts gpui.yml`);
   }
   assert.match(workflow("release.yml"), /awk '\/\^    paths: &gpui\$\//, "release preflight reads the same path list to carry a run over");
+  assert.match(workflow("release.yml"), /if \(sub\(\/\^!\/, ""\)\) print ":\(exclude,glob\)" \$0; else print ":\(glob\)" \$0;/, "release preflight translates negated gpui paths into git exclude pathspecs");
 });
 
 test("the repository job starts on every test test:root runs and every repository file those tests name", () => {

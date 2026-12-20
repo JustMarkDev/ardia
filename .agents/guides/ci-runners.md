@@ -108,13 +108,17 @@ execution environment.
   main keys. Pushes, dispatches and reusable workflow runs keep one restore with a main key and only main prefixes.
   A matching main cache sets `main_lock_hit=true` even on a prefix hit. Neither that hit nor an exact PR hit saves
   a PR cache. Only same-repository PRs on Blacksmith can save their own key after both miss. Forks are read-only.
-  Blacksmith saves each new main source tree. Its Linux and Windows runners keep those caches in
-  Blacksmith's own cache, and its macOS runners keep them in GitHub's repository cache (30 GB since December 2026).
-  GitHub-hosted runners share that cache. Pull requests only restore, and `main` saves one cache per lockfile
-  per UTC day by default. Only the `macos-lint` job in `gpui.yml` sets `cache_window_hours` to `"2"` so the
-  first eligible save in each two-hour UTC window refreshes `gpui-macos-clippy-v2`. The window must divide 24.
-  Daily keys end in `YYYYMMDD` and shorter windows append their zero-padded starting hour, such as `-08`
-  for 08:00 through 09:59 UTC. The Windows GPUI
+  Blacksmith saves each new main source tree by default, and its Linux, Windows, and macOS runners keep those
+  caches in Blacksmith's own cache rather than GitHub's repository cache. GitHub-hosted runners use GitHub's
+  repository cache (30 GB since December 2026), where pull requests only restore and `main` saves one cache per
+  lockfile per UTC day by default. Setting `cache_window_hours` switches `main` to a fixed UTC window on both
+  GitHub-hosted and non-Clippy Blacksmith runners (the window must divide 24; daily keys end in `YYYYMMDD` and
+  shorter windows append their zero-padded starting hour, such as `-08` for 08:00 through 09:59 UTC). In `gpui.yml`,
+  `macos` (`gpui-macos-v3` on Blacksmith) sets `cache_window_hours` to `"2"` so the first eligible save in each
+  two-hour UTC window refreshes its cache without churning Blacksmith's macOS cache on every `main` push and
+  evicting `release.yml`'s `gpui-release-target-*` caches, while `macos-lint` (`gpui-macos-clippy-v2` on
+  `macos-26`, `components: clippy`) rotates on the Rust source tree with the `"2"`-hour UTC window as its fallback
+  outside Git. The Windows GPUI
   tests compile once in `GPUI Windows (x64) build` on `blacksmith-8vcpu-windows-2025`, which alone restores and saves that cache; its shards unpack the build's archive on free `windows-latest`. The `Caches` workflow keeps only `main`'s newest copy of each, one prefix per architecture
   (`--main-only` and `--newest-only` in `caches.yml`, checked by `scripts/ci/prune-caches.test.mjs`), and deletes the
   GPUI Linux prefixes outright (`--drop-prefix`), since only Blacksmith saves those now.

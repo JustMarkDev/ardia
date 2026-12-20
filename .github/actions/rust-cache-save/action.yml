@@ -1,5 +1,5 @@
 name: Save Rust cache
-description: Records source timestamps, prunes artifacts and saves Cargo under the key rust-env restores. Same-repo Blacksmith PRs save their own key only if both main's matching lock and the PR key missed. Main uses the Rust source tree for Clippy and Blacksmith, with a UTC window for other GitHub-hosted jobs.
+description: Records source timestamps, prunes artifacts and saves Cargo under the key rust-env restores. Same-repo Blacksmith PRs save their own key only if both main's matching lock and the PR key missed. Main uses the Rust source tree for Clippy and default Blacksmith jobs, and a UTC window for other GitHub-hosted jobs or whenever cache_window_hours is set on Blacksmith.
 inputs:
   key_prefix:
     required: true

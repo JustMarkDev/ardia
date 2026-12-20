@@ -68,6 +68,9 @@ on:
       - "extras/plugins/opencode-sidechat/plugin.json"
       - "extras/plugins/zen-tiling-shell/plugin.json"
       - ".github/workflows/gpui.yml"
+      - "!crates/ardia-mobile/**"
+      - "!crates/ardia-mobile-store/**"
+      - "!crates/ardia-uniffi-bindgen/**"
   push:
     branches: [main]
     tags: ["v*"]
@@ -162,6 +165,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cargo.toml
+            /crates/**/Cargo.toml
+            /third_party/gpui/**/Cargo.toml
+            /scripts/ci/gpui-plan.py
       - id: draft
         name: Resolve draft and full-ci overrides
         env:
@@ -826,6 +836,34 @@ jobs:
           exec python3 -I scripts/ci/gpui-tests.py macos-selectors "$1" --crates "$GPUI_CRATES"
           BASH
           nohup bash "$RUNNER_TEMP/mac-selectors.sh" "$path" > "$RUNNER_TEMP/mac-selectors.log" 2>&1 </dev/null &
+      - id: env
+        uses: ./.github/actions/rust-env
+        with:
+          cache_prefix: gpui-macos-v3
+          cache_window_hours: "2"
+          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          metal: "if-needed"
+          restore_times: "false"
+      - &finish-macos-sources
+        name: Finish macOS checkout and restore source timestamps
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/sources.status"
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
+          cat "$RUNNER_TEMP/sources.log"
+          [[ -f "$status" ]] || { echo "::error::macOS source checkout timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::macOS source checkout failed"; exit 1; }
+          python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
+      - name: Check cached Metal shaders
+        env:
+          XCODE: ${{ steps.env.outputs.xcode_build }}
+          METAL_STAMP: ${{ steps.env.outputs.metal_stamp }}
+        run: &check-metal |
+          if [[ ! -x scripts/ci/metal-fallback/xcrun ]] || ! python3 -I scripts/ci/metal-inputs.py cached "$METAL_STAMP"; then
+            scripts/ci/metal-toolchain.sh
+          else
+            echo "$GITHUB_WORKSPACE/scripts/ci/metal-fallback" >> "$GITHUB_PATH"
+          fi
       - id: brew-meta
         if: needs.plan.outputs.macos_attached == 'true'
         run: |
@@ -834,6 +872,8 @@ jobs:
           fi
       - id: brew-cache
         if: steps.brew-meta.outputs.week != ''
+        continue-on-error: true
+        timeout-minutes: 1
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/gpui-film-tools
@@ -866,33 +906,6 @@ jobs:
           mv "$2.part" "$2"
           EOF
           nohup bash "$runner" "$log" "$status" >/dev/null 2>&1 </dev/null &
-      - id: env
-        uses: ./.github/actions/rust-env
-        with:
-          cache_prefix: gpui-macos-v3
-          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          metal: "if-needed"
-          restore_times: "false"
-      - &finish-macos-sources
-        name: Finish macOS checkout and restore source timestamps
-        run: |
-          set -euo pipefail
-          status="$RUNNER_TEMP/sources.status"
-          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
-          cat "$RUNNER_TEMP/sources.log"
-          [[ -f "$status" ]] || { echo "::error::macOS source checkout timed out"; exit 1; }
-          [[ $(<"$status") == 0 ]] || { echo "::error::macOS source checkout failed"; exit 1; }
-          python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
-      - name: Check cached Metal shaders
-        env:
-          XCODE: ${{ steps.env.outputs.xcode_build }}
-          METAL_STAMP: ${{ steps.env.outputs.metal_stamp }}
-        run: &check-metal |
-          if [[ ! -x scripts/ci/metal-fallback/xcrun ]] || ! python3 -I scripts/ci/metal-inputs.py cached "$METAL_STAMP"; then
-            scripts/ci/metal-toolchain.sh
-          else
-            echo "$GITHUB_WORKSPACE/scripts/ci/metal-fallback" >> "$GITHUB_PATH"
-          fi
       - name: Native tests
         env:
           GPUI_MACOS_SELECTORS: ${{ steps.selectors.outputs.path }}
@@ -923,7 +936,7 @@ jobs:
           overwrite: true
           retention-days: 7
       - id: film-bundle
-        if: ${{ steps.brew-meta.outputs.week != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.brew-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.brew-meta.outputs.week != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.brew-cache.outcome == 'success' && steps.brew-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         run: bash scripts/ci/gpui-film-tools.sh
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.film-bundle.outcome == 'success'

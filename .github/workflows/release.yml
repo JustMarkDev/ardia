@@ -241,7 +241,7 @@ jobs:
               git fetch --no-tags --filter=blob:none --unshallow origin >/dev/null 2>&1 || true
             fi
             gpui_paths=()
-            while IFS= read -r pattern; do gpui_paths+=("$pattern"); done < <(awk '/^    paths: &gpui$/ { listed = 1; next } listed && /^      - / { sub(/^      - "?/, ""); sub(/"$/, ""); print ":(glob)" $0; next } listed { exit }' .github/workflows/gpui.yml)
+            while IFS= read -r pattern; do gpui_paths+=("$pattern"); done < <(awk '/^    paths: &gpui$/ { listed = 1; next } listed && /^      - / { sub(/^      - "?/, ""); sub(/"$/, ""); if (sub(/^!/, "")) print ":(exclude,glob)" $0; else print ":(glob)" $0; next } listed { exit }' .github/workflows/gpui.yml)
             carried=""
             if [ "${#gpui_paths[@]}" -gt 0 ]; then
               for page in 1 2 3 4 5 6 7 8 9 10; do

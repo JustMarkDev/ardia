@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = (
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rustfmt.toml", "clippy.toml", "crates/ardia-test-features/*",
     ".github/workflows/gpui.yml", ".github/actions/rust-*", "scripts/ci/rustup.sh",
-    "scripts/ci/gpui-tests.py", "scripts/ci/gpui-cache-times.py", "scripts/ci/gpui-rustdoc.rs",
+    "scripts/ci/gpui-tests.py", "scripts/ci/gpui-cache-times.py",
     "scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
 )
 MAC_SOURCES = ("crates/*.mm", "third_party/*.mm", "engine/*.mm", "crates/*.swift", "third_party/*.swift", "engine/*.swift")
@@ -61,6 +61,7 @@ MAC_BUNDLE = (
 BACKENDS = {"linux": {"gpui_linux"}, "windows": {"gpui_windows"}, "macos": {"gpui_macos", "gpui_apple"}}
 MOBILE_ONLY = frozenset({"ardia-mobile", "ardia-mobile-store", "ardia-uniffi-bindgen"})
 MOBILE_ONLY_PATHS = ("crates/ardia-mobile/*", "crates/ardia-mobile-store/*", "crates/ardia-uniffi-bindgen/*")
+MACOS_IGNORED = ("*/proofs/*", "*.md")
 PLANNER_ONLY = ("scripts/ci/gpui-plan.py", "scripts/ci/gpui-*.test.py")
 PACKAGE_IGNORED = MOBILE_ONLY_PATHS + ("*/tests/*", "*_tests.rs", "*/tests.rs", "tests.rs", "*.swift", "*.mm")
 ALL_OS = frozenset(BACKENDS)
@@ -851,6 +852,7 @@ def plan(packages, paths, full=False, changes=None, land=False):
     roots = {path: input_roots(packages, path, only[path]) for path in paths}
     shared = [path for path in paths if not only[path]]
     workspace = full or any(matches(path, WORKSPACE) for path in shared)
+    rustdoc = "scripts/ci/gpui-rustdoc.rs" in shared
     native = set(only.values()) | set().union(*changes.values())
     gpui = any(path.startswith(("third_party/gpui/gpui/", "third_party/gpui/gpui_platform/")) for path in shared)
     gpui_platform_windows = any(
@@ -868,12 +870,14 @@ def plan(packages, paths, full=False, changes=None, land=False):
     host_stub = "crates/ardia-app-host/src/unsupported.rs" in paths
     macos_inputs = [
         path for path in paths
-        if only[path] == "macos" or "macos" in changes.get(path, ())
-        or path == "crates/ardia-app-host/src/unsupported.rs"
-        or ((full or land) and impacts_platform(path, only, changes, "macos") and path.startswith((
-            "third_party/gpui/gpui/", "third_party/gpui/gpui_platform/",
-            "crates/ardia-engine/", "crates/ardia-webkit/", "crates/ardia-ui/",
-        )))
+        if not matches(path, MACOS_IGNORED) and (
+            only[path] == "macos" or "macos" in changes.get(path, ())
+            or path == "crates/ardia-app-host/src/unsupported.rs"
+            or ((full or land) and impacts_platform(path, only, changes, "macos") and path.startswith((
+                "third_party/gpui/gpui/", "third_party/gpui/gpui_platform/",
+                "crates/ardia-engine/", "crates/ardia-webkit/", "crates/ardia-ui/",
+            )))
+        )
     ]
     macos = workspace or bool(macos_inputs)
     bundle = full or (
@@ -884,9 +888,9 @@ def plan(packages, paths, full=False, changes=None, land=False):
     )
     windows_lint = workspace or gpui or desktop_harness or "windows" in native
     windows_tests_run = (
-        workspace or gpui or desktop_harness or "windows" in native
+        workspace or gpui or desktop_harness or rustdoc or "windows" in native
         if (full or land)
-        else workspace or gpui_platform_windows or "windows" in native
+        else workspace or gpui_platform_windows or rustdoc or "windows" in native
     )
     windows_any = windows_lint or windows_tests_run
 
@@ -912,12 +916,12 @@ def plan(packages, paths, full=False, changes=None, land=False):
         return (set(packages) - blocked) | scope
 
     selected = affected(paths) if (full or paths) else set()
-    linux_scope = affected(path for path in paths if only[path] != "windows") if linux else set()
+    linux_scope = set(packages) if rustdoc else (affected(path for path in paths if only[path] != "windows") if linux else set())
     macos_test_scope = affected(path for path in paths if only[path] in (None, "macos")) if macos else set()
     macos_scope = affected(macos_inputs) if macos and linux else macos_test_scope
-    windows_scope = affected(
+    windows_scope = set(packages) if rustdoc else (affected(
         path for path in paths if only[path] == "windows" or "windows" in changes.get(path, ()) or gpui or desktop_harness
-    ) if windows_any else set()
+    ) if windows_any else set())
     linux_names = names_for("linux", linux_scope)
     macos_lint = macos_clippy_crates(names_for("macos", macos_scope))
     windows_names = names_for("windows", windows_scope)
@@ -974,7 +978,10 @@ def plan(packages, paths, full=False, changes=None, land=False):
         "run_windows_lint": windows_lint,
         "run_windows_tests": windows_tests_run,
         "macos_all_tests": macos and not linux,
-        "macos_visual": full or any(path.startswith("crates/ardia-ui/") and only[path] in (None, "macos") for path in paths),
+        "macos_visual": full or any(
+            path.startswith("crates/ardia-ui/") and only[path] in (None, "macos") and not matches(path, MACOS_IGNORED)
+            for path in paths
+        ),
         "macos_attached": workspace or gpui or any(path.startswith("third_party/gpui/") and only[path] == "macos" for path in paths),
     }
 
