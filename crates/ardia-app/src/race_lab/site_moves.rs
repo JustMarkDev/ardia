@@ -12,7 +12,7 @@ use ardia_state::settings::SettingsPatch;
 use serde_json::{Map, Value, json};
 
 use crate::coordinator::AppCoordinator;
-use crate::webkit::tabs::{OPENER_GIVE_UP, OPENER_RETRY};
+use crate::webkit::tabs::{OPENER_GIVE_UP, OPENER_RETRY, SITE_MOVE_SPACING};
 
 use super::{
     Broken, Invariant, Lab, LabOptions, Scenario, expect_only, explore, set_offers_webkit,
@@ -396,6 +396,7 @@ fn site_moves_a_queued_move_the_tab_navigated_away_from_is_dropped() {
 #[test]
 fn site_moves_a_protected_video_refusal_waits_out_the_spacing_after_a_move() {
     let (_offered, lab) = webkit_lab(json!({}));
+    let time = lab.hold_time();
     let run = moves_on(&lab, "{search}/");
     lab.app.toggle_engine_of(&run.tab);
     lab.settle();
@@ -426,6 +427,10 @@ fn site_moves_a_protected_video_refusal_waits_out_the_spacing_after_a_move() {
         PageEngine::Chromium,
         "the video's move waits for the same spacing"
     );
+    time.advance(&lab, SITE_MOVE_SPACING - Duration::from_millis(1));
+    assert_eq!(engine(&lab, &run), PageEngine::Chromium);
+    time.advance(&lab, Duration::from_millis(2));
+    assert_eq!(engine(&lab, &run), PageEngine::Webkit);
 }
 
 struct HoldRun {
