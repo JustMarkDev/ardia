@@ -332,20 +332,32 @@ enum PopoverContent {
     return false
   }
 
+  static var fillsUnderArrow: Bool {
+    if #available(macOS 14.0, *) { return true }
+    return false
+  }
+
+  static func fill(glass: Bool) -> NSColor {
+    usesGlass(glass) || !fillsUnderArrow ? .clear : .windowBackgroundColor
+  }
+
   static func controller(body: NSView, glass: Bool, style: PopoverStyle, bottom: CGFloat? = nil) -> NSViewController {
     let width = style.width
     let inset = style.inset
     let controller = NSViewController()
-    let host = FilledView(fill: usesGlass(glass) ? .clear : .windowBackgroundColor, radius: 0)
+    let host = FilledView(fill: fill(glass: glass), radius: 0)
     host.translatesAutoresizingMaskIntoConstraints = true
     body.translatesAutoresizingMaskIntoConstraints = false
     host.addSubview(body)
+    let content = host.safeAreaLayoutGuide
+    let fixedWidth = content.widthAnchor.constraint(equalToConstant: width)
+    fixedWidth.priority = .init(999)
     NSLayoutConstraint.activate([
-      host.widthAnchor.constraint(equalToConstant: width),
-      body.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: inset),
-      body.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -inset),
-      body.topAnchor.constraint(equalTo: host.topAnchor, constant: inset),
-      body.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -(bottom ?? inset)),
+      fixedWidth,
+      body.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: inset),
+      body.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -inset),
+      body.topAnchor.constraint(equalTo: content.topAnchor, constant: inset),
+      body.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -(bottom ?? inset)),
     ])
     controller.view = host
     host.layoutSubtreeIfNeeded()

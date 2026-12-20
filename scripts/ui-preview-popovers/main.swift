@@ -133,13 +133,14 @@ final class Preview: NSObject, NSApplicationDelegate {
   }
 
   func show(_ popover: NSPopover, _ controller: NSViewController) {
-    popover.behavior = .applicationDefined
-    popover.animates = false
+    PopoverHost.prepare(popover)
+    PopoverHost.extend(controller, by: popover.contentViewController?.view.safeAreaInsets ?? NSEdgeInsets())
     popover.contentViewController = controller
     popover.contentSize = controller.preferredContentSize
     let button = popover === site ? left : right
     if !popover.isShown && !CommandLine.arguments.contains("--check") {
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+      PopoverHost.extend(controller, by: controller.view.safeAreaInsets)
     }
   }
 }
@@ -153,7 +154,7 @@ if CommandLine.arguments.contains("--check") {
     for panel in [preview.site, preview.downloads] {
       let host = panel.contentViewController!.view as! FilledView
       precondition(host.bounds.width == PopoverStyle.fallback(site: panel === preview.site).width && host.bounds.height > 0)
-      let transparent = PopoverContent.usesGlass(state == .on)
+      let transparent = PopoverContent.usesGlass(state == .on) || !PopoverContent.fillsUnderArrow
       precondition(host.fill.alphaComponent == (transparent ? 0 : 1))
     }
     let height = preview.downloads.contentSize.height

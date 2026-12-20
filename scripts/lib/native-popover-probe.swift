@@ -25,6 +25,23 @@ struct NativePopoverProbe {
     precondition(button.layer?.cornerRadius == style.buttonRadius)
   }
 
+  static func checkShownChrome(_ kind: String, width: CGFloat) {
+    let popover = PopoverHost.shared.popover!
+    precondition(!popover.animates, "\(kind) must open and close without a transition")
+    let content = popover.contentViewController!.view
+    let frame = content.superview!
+    content.window?.layoutIfNeeded()
+    let body = content.subviews.first!
+    precondition(body.frame.height >= body.fittingSize.height, "\(kind) body squashed to \(body.frame.height)")
+    precondition(content.safeAreaRect.width == width, "\(kind) body is \(content.safeAreaRect.width) wide, wanted \(width)")
+    guard #available(macOS 14.0, *) else { return }
+    let fill = content.layer?.backgroundColor
+    precondition(popover.hasFullSizeContent && content.frame == frame.bounds, "\(kind) fill must reach under the arrow")
+    precondition(fill?.alpha == 1, "\(kind) without glass must keep its opaque fill")
+    let insets = content.safeAreaInsets
+    precondition(min(insets.top, insets.bottom) > 0, "\(kind) must leave the arrow clear of its body")
+  }
+
   static func checkSiteStyle() {
     let json = #"""
       {"width":288,"inset":16,"rowPadding":10,"rowRadius":5,"iconGap":10,"glyph":13,
@@ -396,6 +413,9 @@ struct NativePopoverProbe {
       app.anchor.orderBack(nil)
       show()
       precondition(app.events.isEmpty, "\(kind) must open before switching windows")
+      checkShownChrome(kind, width: kind == "site" ? 288 : 300)
+      ardiaPopoverUpdate(payload(y: 520).replacingOccurrences(of: "\"dark\":false", with: "\"dark\":true"))
+      checkShownChrome(kind, width: kind == "site" ? 288 : 300)
       app.selected = NSWindow()
       app.anchor.keyRequests = 0
       NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: app)

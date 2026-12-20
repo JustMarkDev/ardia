@@ -28,7 +28,7 @@ private func onMain(_ work: @escaping () -> Void) {
 final class PopoverHost: NSObject {
   static let shared = PopoverHost()
 
-  private var popover: NSPopover?
+  private(set) var popover: NSPopover?
   private var context: UnsafeMutableRawPointer?
   private var event: ArdiaPopoverEvent?
   private var kind = ""
@@ -67,8 +67,7 @@ final class PopoverHost: NSObject {
     kind = header.kind
     glass = PopoverContent.usesGlass(header.glass)
     let popover = NSPopover()
-    popover.behavior = .applicationDefined
-    popover.animates = true
+    Self.prepare(popover)
     popover.appearance = NSAppearance(named: header.dark ? .darkAqua : .aqua)
     popover.contentViewController = controller
     popover.delegate = self
@@ -80,6 +79,7 @@ final class PopoverHost: NSObject {
       finish()
       return
     }
+    Self.extend(controller, by: controller.view.safeAreaInsets)
     self.anchorWindow = anchorWindow
     anchor = header.anchor
     window.makeKey()
@@ -109,6 +109,7 @@ final class PopoverHost: NSObject {
     }
     if let controller = makeController(header, data: data) {
       glass = PopoverContent.usesGlass(header.glass)
+      Self.extend(controller, by: popover.contentViewController?.view.safeAreaInsets ?? NSEdgeInsets())
       popover.contentViewController = controller
       popover.contentSize = controller.preferredContentSize
     }
@@ -202,6 +203,18 @@ final class PopoverHost: NSObject {
         forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
       ) { [weak self] _ in self?.finish() }
     ]
+  }
+
+  static func prepare(_ popover: NSPopover) {
+    popover.behavior = .applicationDefined
+    popover.animates = false
+    if #available(macOS 14.0, *) { popover.hasFullSizeContent = PopoverContent.fillsUnderArrow }
+  }
+
+  static func extend(_ controller: NSViewController, by insets: NSEdgeInsets) {
+    let body = controller.preferredContentSize
+    controller.preferredContentSize = NSSize(
+      width: body.width + insets.left + insets.right, height: body.height + insets.top + insets.bottom)
   }
 
   static func isValidAnchor(_ anchor: [Double]) -> Bool {
