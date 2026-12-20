@@ -122,7 +122,7 @@ impl Tx<'_> {
             if let Some(t) = self.tab_mut(id) {
                 let home = t.pin_home().to_owned();
                 t.pin = None;
-                t.pinned_url = Some(home).filter(|h| !h.is_empty());
+                t.pinned_url = Some(home).filter(|h| !crate::tabs::is_blank_address(h));
             }
         }
         !rows.is_empty()

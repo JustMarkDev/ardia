@@ -799,7 +799,7 @@ impl Tx<'_> {
             tab.apply_snapshot(snapshot, self.now);
             tab.profile_id = profile.clone();
             if tab.pin.is_some() && tab.pinned_url.is_none() {
-                tab.pinned_url = Some(tab.url.clone()).filter(|u| !u.is_empty());
+                tab.pinned_url = crate::tabs::pins::pin_address(&tab.url);
             }
             let wake = parked_tab
                 .restore_from

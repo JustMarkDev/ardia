@@ -62,10 +62,7 @@ pub fn pin_home_of(tab: &Tab, housed: bool) -> Option<String> {
     if !housed {
         return None;
     }
-    tab.pinned_url
-        .clone()
-        .filter(|u| !u.is_empty())
-        .or_else(|| Some(tab.url.clone()).filter(|u| !u.is_empty()))
+    Some(tab.pin_home().to_owned()).filter(|u| !u.is_empty())
 }
 
 #[derive(Clone, Copy, PartialEq)]

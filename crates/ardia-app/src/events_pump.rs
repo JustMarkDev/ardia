@@ -691,10 +691,12 @@ impl AppCoordinator {
                     ..PageUpdate::default()
                 }
             }
-            EngineEvent::UrlChanged { url, .. } => PageUpdate {
-                url: Some(url.clone()),
-                ..PageUpdate::default()
-            },
+            EngineEvent::UrlChanged { tab, url } if !self.keeps_pin_address(*tab, url) => {
+                PageUpdate {
+                    url: Some(url.clone()),
+                    ..PageUpdate::default()
+                }
+            }
             EngineEvent::LoadingChanged { loading, .. } => PageUpdate {
                 loading: Some(*loading),
                 ..PageUpdate::default()

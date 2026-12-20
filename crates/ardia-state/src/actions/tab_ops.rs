@@ -94,7 +94,7 @@ impl Tx<'_> {
             {
                 tab.pinned_url = Some(home);
             } else if tab.pinned_url.is_none() {
-                tab.pinned_url = Some(tab.url.clone()).filter(|u| !u.is_empty());
+                tab.pinned_url = crate::tabs::pins::pin_address(&tab.url);
             }
         }
         tab.opener_id = spec.opener.clone();
@@ -452,7 +452,7 @@ impl Tx<'_> {
             && !tab.pin.as_ref().is_some_and(TabPin::is_row);
         if let Some(t) = self.tab_mut(id) {
             t.pin = pin;
-            t.pinned_url = home.filter(|h| !h.is_empty());
+            t.pinned_url = home.filter(|h| !crate::tabs::is_blank_address(h));
         }
         if becomes_row {
             self.place_after_pinned_tabs(&tab.window_id, id);

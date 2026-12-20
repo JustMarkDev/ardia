@@ -838,9 +838,9 @@ impl Tx<'_> {
         t.pinned_url = src
             .pinned_url
             .clone()
-            .filter(|u| !u.is_empty())
+            .filter(|u| !crate::tabs::is_blank_address(u))
             .or_else(|| tile.then(|| src.url.clone()))
-            .filter(|u| !u.is_empty());
+            .filter(|u| !crate::tabs::is_blank_address(u));
         t.custom_title = src.custom_title.clone();
         t.custom_icon = src.custom_icon.clone();
         t.tile_letters = src.tile_letters.clone();

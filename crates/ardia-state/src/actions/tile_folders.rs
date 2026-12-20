@@ -70,7 +70,7 @@ impl Tx<'_> {
                 t.pin = Some(TabPin::Tile {
                     folder: Some(folder.clone()),
                 });
-                t.pinned_url = home.filter(|h| !h.is_empty());
+                t.pinned_url = home.filter(|h| !crate::tabs::is_blank_address(h));
             }
         }
         let window = target.window_id.clone();

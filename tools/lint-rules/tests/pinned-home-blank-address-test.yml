@@ -1,0 +1,12 @@
+id: pinned-home-blank-address
+valid:
+  - "fn f(t: &mut Tab, u: String) { t.pinned_url = Some(u).filter(|u| !crate::tabs::is_blank_address(u)); }"
+  - "fn f(t: &mut Tab, u: String) { t.title = Some(u).filter(|u| !u.is_empty()); }"
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn f(t: &mut Tab, u: String) { t.pinned_url = Some(u).filter(|u| !u.is_empty()); }
+    }
+invalid:
+  - "fn f(t: &mut Tab, u: String) { t.pinned_url = Some(u).filter(|u| !u.is_empty()); }"
+  - "fn f(t: &mut Tab, h: Option<String>) { t.pinned_url = h.filter(|h| !h.is_empty()); }"

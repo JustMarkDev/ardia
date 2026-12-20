@@ -162,6 +162,7 @@ pub mod password_app_pairing;
 mod password_saving_tests;
 pub mod path_picker;
 pub mod peek_links;
+mod pin_address;
 pub mod pin_handoff;
 pub mod pip_activation;
 pub mod pip_telemetry;

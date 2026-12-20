@@ -70,12 +70,52 @@ impl Tab {
     }
 
     pub fn pin_home(&self) -> &str {
-        self.pinned_url
-            .as_deref()
-            .filter(|u| !u.is_empty())
-            .unwrap_or(&self.url)
+        [self.pinned_url.as_deref().unwrap_or_default(), &self.url]
+            .into_iter()
+            .find(|u| !super::is_blank_address(u))
+            .unwrap_or_default()
     }
 
+    pub fn blank_would_drop_pin_home(&self, url: &str) -> bool {
+        self.is_pinned() && super::is_blank_address(url) && !self.pin_home().is_empty()
+    }
+
+    pub(crate) fn settle_pin_address(&mut self) {
+        if self.pin.is_none() {
+            return;
+        }
+        if self.pinned_url.is_none() {
+            self.pinned_url = pin_address(&self.url);
+        }
+        if let Some(home) = blank_pin_home(true, &self.url, self.pinned_url.as_deref()) {
+            self.url = home;
+        }
+    }
+}
+
+pub(crate) fn pin_address(url: &str) -> Option<String> {
+    Some(url.to_owned()).filter(|u| !super::is_blank_address(u))
+}
+
+pub(crate) fn blank_pin_home(pinned: bool, url: &str, home: Option<&str>) -> Option<String> {
+    let home = home.filter(|home| !super::is_blank_address(home))?;
+    (pinned && super::is_blank_address(url)).then(|| home.to_owned())
+}
+
+impl crate::closed::ParkedPins {
+    pub(crate) fn with_pin_homes(mut self) -> Self {
+        for pin in &mut self.tabs {
+            let snapshot = &mut pin.snapshot;
+            let home = snapshot.pinned_url.as_deref();
+            if let Some(home) = blank_pin_home(snapshot.pin.is_some(), &snapshot.url, home) {
+                snapshot.url = home;
+            }
+        }
+        self
+    }
+}
+
+impl Tab {
     pub(crate) fn fallback_pinned_favicon(
         &self,
         copies: &[Arc<Tab>],
