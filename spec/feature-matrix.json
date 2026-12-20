@@ -152,6 +152,13 @@
       "iphone": "implemented",
       "android": "tracked:#11988"
     },
+    "plugin-host-contract": {
+      "title": "Platform-agnostic plugin host capabilities and command contract",
+      "core": "ardia-browsing-core",
+      "desktop": "shared",
+      "iphone": "shared",
+      "android": "shared"
+    },
     "reader-mode": {
       "title": "Reader Mode",
       "core": "platform-native",

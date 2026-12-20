@@ -27,6 +27,7 @@ uniffi::setup_scaffolding!("ardia_mobile");
 mod appearance;
 mod browsing;
 mod cancel;
+mod capabilities;
 mod content_rules;
 mod core;
 mod delivery;
@@ -63,6 +64,10 @@ pub use crate::browsing::{
     link_rule_problem, match_air_traffic_rule,
 };
 pub use crate::cancel::CancelToken;
+pub use crate::capabilities::{
+    MobileCapabilitySupport, MobileCommandCheck, MobilePluginCapabilityInfo,
+    MobilePluginCommandInfo, check_plugin_command, plugin_capabilities_for, plugin_commands_for,
+};
 pub use crate::content_rules::{
     ContentRuleChunk, ContentRules, FilterListInput, FilterListProblem, FilterListSource,
     SkippedFilterList, content_rules_prefix,
