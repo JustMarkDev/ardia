@@ -317,9 +317,16 @@ jobs:
             scripts/linux
             third_party
         run: |
-          rm -f "$RUNNER_TEMP/sources.status"
+          rm -f "$RUNNER_TEMP/sources.status" "$RUNNER_TEMP/sticky-ready"
           cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
           export GIT_TERMINAL_PROMPT=0
+          if [[ $(git config --get remote.origin.promisor) == true ]]; then
+            until [[ -f "$RUNNER_TEMP/sticky-ready" || $SECONDS -ge 3 ]]; do sleep 0.05; done
+            pack="$STICKY_ROOT/sources.pack"
+            if [[ -f "$RUNNER_TEMP/sticky-ready" && -s "$pack" ]]; then
+              timeout 10 git index-pack --stdin <"$pack" || echo "Source pack unavailable, fetching from origin"
+            fi
+          fi
           for attempt in 1 2 3; do
             rc=0
             timeout -k 5 55 git sparse-checkout set --cone --stdin <<< "$GPUI_SOURCES" || rc=$?
@@ -360,7 +367,9 @@ jobs:
           commit: "true"
       - name: Prepare sticky disk writes
         if: env.PACKAGE_BUILD == 'true'
-        run: scripts/ci/gpui-linux-sticky.sh prepare "$STICKY_ROOT" "${{ steps.sticky_reader.outcome }}"
+        run: |
+          scripts/ci/gpui-linux-sticky.sh prepare "$STICKY_ROOT" "${{ steps.sticky_reader.outcome }}"
+          touch "$RUNNER_TEMP/sticky-ready"
       - name: Prepare sticky disk, dev packages and Rust toolchains
         if: env.PACKAGE_BUILD == 'true'
         env:
@@ -427,6 +436,9 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/linux-build"
           mkdir -p "$work"
+          if [[ $STICKY_WRITER == success && $FAST_CI == 1 ]]; then
+            export ARDIA_CARGO_MESSAGES="$work/app.jsonl"
+          fi
           (
             if [ "$RELEASE_MODE" != true ]; then
               app_lib=$(CARGO_INCREMENTAL=${APP_INCREMENTAL:-1} scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --profile ci-package --target-dir "$STICKY_ROOT/target")
@@ -464,8 +476,35 @@ jobs:
             rm -f "$work/sticky.status"
             nohup bash -s >"$work/sticky.log" 2>&1 <<'EOF' &
           status="$RUNNER_TEMP/linux-build/sticky.status"
+          set -o pipefail
           rc=0
+          pack="$STICKY_ROOT/sources.pack"
+          if git ls-files -ts | awk '$1 == "H" && $2 != "160000" {print $3}' | git pack-objects --window=0 --stdout >"$pack.part"; then
+            mv "$pack.part" "$pack" || rc=$?
+          else
+            rm -f "$pack.part"
+            echo "::warning::Could not cache Linux source blobs"
+          fi
           python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$STICKY_ROOT/target/gpui-source-times.json" || rc=$?
+          if [[ $rc == 0 && -n ${ARDIA_CARGO_MESSAGES:-} ]]; then
+            python3 -I - "$ARDIA_CARGO_MESSAGES" "$STICKY_ROOT/target" "$MACHINE-unknown-linux-gnu" <<'PY' || rc=$?
+          import json, runpy, sys
+          from pathlib import Path
+
+          cargo = runpy.run_path("scripts/ci/gpui-tests.py")
+          active = set()
+          with open(sys.argv[1], encoding="utf-8") as messages:
+              for line in messages:
+                  message = json.loads(line)
+                  if message["reason"] == "build-finished" and message["success"] and active:
+                      break
+                  cargo["collect_artifacts"](message, active)
+              else:
+                  raise ValueError("missing successful Linux Cargo build")
+          root = Path(sys.argv[2])
+          cargo["prune_stale_artifacts"](active, [root / "ci-package", root / sys.argv[3] / "ci-package"])
+          PY
+          fi
           if [[ $rc == 0 ]]; then
             python3 -I scripts/ci/gpui-tests.py prune-sticky "$STICKY_ROOT" || rc=$?
           fi
@@ -1370,7 +1409,8 @@ jobs:
             unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
             mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" || exit 1
             run_timed "$kind" timeout -k 30s 10m dbus-run-session -- node scripts/linux/smoke-gpui.mjs "${smoke_args[@]}"
-          ) || smoke_rc=$?
+          ) &
+          smoke_pid=$!
           reauth_rc=""
           if [ "$kind" = x11 ] && [ "$HAS_LOADER" = true ]; then
             reauth_rc=0
@@ -1393,6 +1433,7 @@ jobs:
               ) || reauth_rc=1
             done
           fi
+          wait "$smoke_pid" || smoke_rc=$?
           if [ "$DRM_CHECK" = true ] && [ "$kind" = x11 ]; then
             drm_rc=0
             run_timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" || drm_rc=$?

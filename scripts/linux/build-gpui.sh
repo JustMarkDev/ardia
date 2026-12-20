@@ -76,7 +76,12 @@ if [ "$native" = 1 ]; then
   if [ "$profile" = release ]; then
     profile_args=(--release)
   fi
-  (cd "$root" && cargo build --locked "${profile_args[@]}" -p ardia-app-host --target "$target" --target-dir "$target_dir") >&2
+  build=(cargo build --locked "${profile_args[@]}" -p ardia-app-host --target "$target" --target-dir "$target_dir")
+  if [[ -n ${ARDIA_CARGO_MESSAGES:-} ]]; then
+    (cd "$root" && "${build[@]}" --message-format=json-render-diagnostics) >"$ARDIA_CARGO_MESSAGES"
+  else
+    (cd "$root" && "${build[@]}") >&2
+  fi
   built="$target_dir/$target/$profile_dir/libardia_app_host.so"
   [ -f "$built" ] || die "cargo built no $built"
   echo "$built"

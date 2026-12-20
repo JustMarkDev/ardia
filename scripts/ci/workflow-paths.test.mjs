@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
@@ -491,6 +491,10 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   const windowsKey = run("key", { PREFIX: inputs(windows).cache_prefix, RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0" });
   assert.equal(windowsKey.previous_base, "gpui-windows-v4-rust-1.100.0");
   assert.equal(windowsKey.base, windowsKey.previous_base + "-tar-v1");
+  const prefix = "gpui-win-app-v4-x64-ci-package-pax";
+  const appKey = run("key", { PREFIX: prefix, RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0" });
+  assert.equal(appKey.previous_base, prefix + "-rust-1.100.0-tar-v1");
+  assert.equal(appKey.base, prefix + "-rust-1.100.0-tar-zstd-v2");
   assert.deepEqual(policy(`${windowsKey.previous_base}-main-abc-tree`, { BASE: windowsKey.base, PREVIOUS_BASE: windowsKey.previous_base }),
     { save: "false", main_lock_hit: "true" });
   const fallback = `${fallback_base}-main-abc-tree`;
@@ -580,6 +584,9 @@ test("sticky disk readers discard overlays before post actions and only writers 
       if (file === "linux.yml") {
         assert.equal(writer.id, "sticky_writer");
         const build = steps.find((step) => step.id === "build");
+        assert.match(steps.find(step => step.env?.GPUI_SOURCES).run, /sticky-ready[\s\S]*git index-pack --stdin/);
+        assert.match(prepare.run, /touch "\$RUNNER_TEMP\/sticky-ready"/);
+        assert.match(build.run, /STICKY_WRITER == success && \$FAST_CI == 1[\s\S]*ARDIA_CARGO_MESSAGES[\s\S]*prune_stale_artifacts[\s\S]*prune-sticky/);
         assert.equal(build.env.STICKY_WRITER, "${{ steps.sticky_writer.outcome }}");
         assert.match(build.run, /cp "\$update_verify"[\s\S]*if \[\[ "\$STICKY_WRITER" == success \]\][\s\S]*gpui-cache-times\.py record[\s\S]*gpui-tests\.py prune-sticky[\s\S]*tar -C/);
         assert.equal(steps.at(-2).if, "always() && steps.sticky_writer.outcome == 'success' && steps.build.outputs.maintenance == 'started'");
@@ -1363,11 +1370,14 @@ test("Linux binary uploads join the writer and propagate record, prune and timeo
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const work = join(dir, "linux-build");
   mkdirSync(work);
+  assert.equal(spawnSync("git", ["init", "-q"], { cwd: dir }).status, 0);
+  writeFileSync(join(dir, "source"), "source");
+  assert.equal(spawnSync("git", ["add", "source"], { cwd: dir }).status, 0);
   const output = join(dir, "output");
   const stub = join(dir, "python3");
   writeFileSync(stub, '#!/bin/sh\necho "$3"\nif [ "$3" = record ]; then exit "$RECORD"; fi\nexit "$PRUNE"\n', { mode: 0o755 });
   const run = (command, env = {}) => spawnSync("bash", ["-euc", command], {
-    encoding: "utf8", timeout: 5000,
+    encoding: "utf8", timeout: 5000, cwd: dir,
     env: { ...process.env, PATH: dir + ":" + process.env.PATH, STICKY_ROOT: dir, GITHUB_SHA: "head", GITHUB_OUTPUT: output, RUNNER_TEMP: dir, work, ...env },
   });
   assert.equal(run(start, { STICKY_WRITER: "skipped" }).status, 0);
@@ -1381,11 +1391,41 @@ test("Linux binary uploads join the writer and propagate record, prune and timeo
     const result = run(finish);
     assert.equal(result.status, record || prune, result.stderr);
     assert.equal(result.stdout.trim(), record ? "record" : "record\nprune-sticky");
+    const imported = spawnSync("git", ["index-pack", "--stdin"], { cwd: dir, input: readFileSync(join(dir, "sources.pack")) });
+    assert.equal(imported.status, 0, imported.stderr.toString());
   }
   rmSync(join(work, "sticky.status"));
   const timeout = run("SECONDS=300\n" + finish);
   assert.equal(timeout.status, 1);
   assert.match(timeout.stdout, /maintenance timed out/);
+});
+
+test("Linux sticky writes prune superseded Cargo units only with a complete build receipt", (t) => {
+  if (spawnSync("python3", ["--version"]).status !== 0) return t.skip("requires python3");
+  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-x64"];
+  const prune = steps.find(step => step.id === "build").run.match(/<<'PY' \|\| rc=\$\?\n([\s\S]*?)\nPY\n/)[1];
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "linux cargo ")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = "x86_64-unknown-linux-gnu";
+  const profile = join(dir, target, "ci-package");
+  const unit = (hash) => {
+    const base = join(profile, "build", "example", hash.repeat(16));
+    mkdirSync(join(base, "fingerprint"), { recursive: true });
+    writeFileSync(join(base, "fingerprint", "lib-example.json"), JSON.stringify({ profile: 1, compile_kind: 1, deps: [] }));
+    writeFileSync(join(base, "fingerprint", "lib-example"), hash.repeat(16));
+    return base;
+  };
+  const old = unit("a");
+  const active = unit("b");
+  const messages = join(dir, "app.jsonl");
+  const artifact = { reason: "compiler-artifact", filenames: [join(active, "out", "libexample.rlib")] };
+  for (const success of [false, true]) {
+    writeFileSync(messages, [artifact, { reason: "build-finished", success }].map(row => JSON.stringify(row)).join("\n"));
+    const run = spawnSync("python3", ["-I", "-c", prune, messages, dir, target], { cwd: REPO, encoding: "utf8" });
+    assert.equal(run.status, success ? 0 : 1, run.stderr);
+    assert.equal(existsSync(old), !success, run.stdout);
+    assert.ok(existsSync(active));
+  }
 });
 
 test("Linux releases fan out from each compiler to native packaging and Flatpak export on free runners", () => {
@@ -1769,8 +1809,21 @@ test("Linux verifies each recorded display independently and keeps both failure 
     const dir = mkdtempSync(join(tmpdir(), "linux-smoke-"));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     const summary = join(dir, "summary");
+    mkdirSync(join(dir, "linux"));
+    for (const ext of ["tar.xz", "AppImage"]) writeFileSync(join(dir, "linux", "Ardia-test-linux-x64." + ext), "");
     const mock = `
+      sudo() { [[ $1 == chpasswd ]] && cat >/dev/null; }
+      openssl() { echo fixture; }
       timeout() {
+        if [[ "$*" == *reauth-check* ]]; then
+          touch "$RUNNER_TEMP/reauth-started"
+          if [[ "$*" == *AppImage* ]]; then return 44; fi
+          return 43
+        fi
+        if [[ "$SMOKE_DISPLAY" == X11 ]]; then
+          until [[ -f "$RUNNER_TEMP/reauth-started" || $SECONDS -ge 4 ]]; do sleep 0.01; done
+          test -f "$RUNNER_TEMP/reauth-started" || return 45
+        fi
         echo "$HOME $XDG_RUNTIME_DIR $*"
         if [[ "$*" == *--wayland* ]]; then return 42; fi
         return 41
@@ -1785,8 +1838,9 @@ test("Linux verifies each recorded display independently and keeps both failure 
     const kind = display.toLowerCase();
     assert.ok(result.stdout.includes(`${dir}/${kind}-home ${dir}/${kind}-runtime`));
     assert.match(result.stdout, /--require-ubo .*--record/);
-    const rows = [...readFileSync(summary, "utf8").matchAll(/\| (\w+) \| \d+ \| (\d+) \|/g)];
-    assert.deepEqual(rows.map((row) => row.slice(1)), [[kind, display === "X11" ? "41" : "42"]]);
+    const rows = [...readFileSync(summary, "utf8").matchAll(/\| ([\w-]+) \| \d+ \| (\d+) \|/g)];
+    assert.deepEqual(rows.map((row) => row.slice(1)), display === "X11"
+      ? [[kind, "41"], ["reauth-tar", "43"], ["reauth-appimage", "44"]] : [[kind, "42"]]);
   }
 });
 
@@ -2901,7 +2955,7 @@ test("Windows Defender timeout only terminates the matching native worker tree",
 test("Windows package cache restores host and target fingerprints without rebuilding or hiding edits", (t) => {
   const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-x64-build"];
   const cache = windowsCacheScripts(steps);
-  const enable = steps[steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save") - 1].run;
+  const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
   const restore = steps.find((step) => step.run?.includes("gpui-cache-times.py restore")).run;
   if (spawnSync("bash", ["-c", "command -v cargo && command -v rustc && command -v tar && command -v zstd && command -v python3"]).status !== 0) {
     return t.skip("requires cargo, rustc, tar, zstd and python3");
@@ -2950,15 +3004,17 @@ test("Windows package cache restores host and target fingerprints without rebuil
     mkdir -p "$HOME/.cargo/git/db/repo" "$out"
     touch "$HOME/.cargo/git/db/repo/HEAD" "$out/generated.rs"
     cp -R target original
-    ${enable}
+    export WINDOWS_CACHE_ZSTD="${save.env.WINDOWS_CACHE_ZSTD}"
     ${cache.pack}
-    test "$(find target -mindepth 1)" = target/cargo-cache.tar
+    test "$(find target -mindepth 1)" = target/cargo-cache.tar.zst
+    zstd -tq target/cargo-cache.tar.zst
     test ! -e "$HOME/.cargo/registry/index"
     test ! -e "$HOME/.cargo/git/db"
     test -f "$HOME/.cargo/registry/cache/marker"
-    tar --format=pax -cf - target | PATH="$(cat paths):$PATH" zstd -T2 -q > cache.zst
+    tar --format=pax -cf - target | zstd -T2 -q > cache.zst
     mv target packed
     zstd -dc cache.zst | tar -xf -
+    mkdir -p "$HOME/.cargo/registry/index"
     echo 0 > sources.status
     touch sources.log lib.rs build.rs
     ${cache.unpack}
@@ -2996,7 +3052,8 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.equal(steps[save].with.cache_path, "~/.cargo/registry/index\n~/.cargo/git/db\ntarget\n");
     assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
     assert.doesNotMatch(JSON.stringify(steps.slice(save + 1)), /(?<!core-rs\/)\btarget\b/);
-    const dll = steps[save - 2];
+    assert.equal(steps[save].env.WINDOWS_CACHE_ZSTD, "1");
+    const dll = steps[save - 1];
     assert.equal(dll.shell, "pwsh");
     assert.match(dll.if, /APP_PROFILE == 'ci-package'.*outputs.save == 'true'/);
     assert.ok(dll.run.includes('$profileDir = "target\\$env:TARGET\\$env:APP_PROFILE"'));
@@ -3025,8 +3082,8 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.match(steps[start].run, /GITHUB_JOB -like "gpui-\*-build"[^}]+CARGO_HOME[^}]+RUSTUP_HOME[^}]+git\.exe[^}]+rustc\.exe[^}]+lld-link\.exe/);
     const build = steps.findIndex((step) => step.id === "build");
     assert.match(steps[build].run, /--profile "\$APP_PROFILE".*--message-format=json-render-diagnostics/);
-    assert.equal(steps[save - 1].if, "env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true'");
-    assert.match(steps[save - 1].run, /if command -v zstd\.exe[^]+rust-cache-save\/windows/);
+    assert.equal(steps[save].with.save, "${{ steps.env.outputs.save }}");
+    assert.doesNotMatch(JSON.stringify(steps), /rust-cache-save\/windows/);
     if (cpu === "arm64") {
       const tools = steps.findIndex((step) => step.run?.includes("Microsoft.VisualStudio.Component.VC.Tools.ARM64"));
       assert.ok(tools > restore && tools < build);

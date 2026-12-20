@@ -578,16 +578,10 @@ jobs:
           if (Test-Path -LiteralPath $profileDir) {
             Get-ChildItem -LiteralPath $profileDir -Recurse -Filter "ardia_app_host*.dll" -File -ErrorAction SilentlyContinue | Remove-Item -Force
           }
-      - &windows-compression
-        shell: bash
-        name: Enable long-distance compression for the Windows Cargo cache
-        if: env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true'
-        run: |
-          if command -v zstd.exe >/dev/null; then
-            echo "$GITHUB_WORKSPACE/.github/actions/rust-cache-save/windows" >> "$GITHUB_PATH"
-          fi
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
+        env:
+          WINDOWS_CACHE_ZSTD: "1"
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
@@ -1180,9 +1174,10 @@ jobs:
           }
       - *prune-windows-cache
       - *exclude-windows-host-dll
-      - *windows-compression
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
+        env:
+          WINDOWS_CACHE_ZSTD: "1"
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}

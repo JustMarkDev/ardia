@@ -128,8 +128,13 @@ runs:
             echo "fallback_base=$FALLBACK_PREFIX$suffix"
           fi
           if [[ ${RUNNER_OS:-} == Windows ]]; then
-            echo "previous_base=$PREFIX$suffix"
-            suffix+="-tar-v1"
+            if [[ $PREFIX == gpui-win-app-* ]]; then
+              echo "previous_base=$PREFIX$suffix-tar-v1"
+              suffix+="-tar-zstd-v2"
+            else
+              echo "previous_base=$PREFIX$suffix"
+              suffix+="-tar-v1"
+            fi
           fi
           echo "suffix=$suffix"
           echo "base=$PREFIX$suffix"

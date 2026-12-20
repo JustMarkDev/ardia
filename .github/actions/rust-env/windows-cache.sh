@@ -9,6 +9,10 @@ windows_tar() {
   fi
 }
 
+if [[ $1 == unpack && -f $archive.zst ]]; then
+  archive+=.zst
+fi
+
 if [[ $1 == unpack && ! -f $archive ]]; then
   if [[ -f target/fingerprints.tar ]]; then
     windows_tar -xf target/fingerprints.tar
@@ -19,7 +23,13 @@ fi
 
 stage=$(mktemp -d "$RUNNER_TEMP/cargo-cache.XXXXXXXX")
 if [[ $1 == unpack ]]; then
-  windows_tar -xf "$archive" -C "$stage"
+  if [[ $archive == *.zst ]]; then
+    if [[ ! -x $native_tar ]] || ! (zstd.exe -dc "$archive" | "$native_tar" -xf - -C "$stage"); then
+      zstd.exe -dc "$archive" | tar -xf - -C "$stage"
+    fi
+  else
+    windows_tar -xf "$archive" -C "$stage"
+  fi
   rm "$archive"
   rmdir target 2>/dev/null || true
 fi
@@ -39,7 +49,7 @@ while IFS= read -r path; do
     mkdir -p "$stage/$(dirname "$path")"
     mv "$dest" "$stage/$path"
   elif [[ -d $stage/$path ]]; then
-    if [[ -d $dest ]]; then
+    if [[ -d $dest ]] && ! rmdir "$dest" 2>/dev/null; then
       cp -a "$stage/$path/." "$dest/"
     else
       mkdir -p "$(dirname "$dest")"
@@ -50,5 +60,11 @@ done <<< "$CACHE_PATHS"
 
 if [[ $1 == pack ]]; then
   mkdir -p target
-  windows_tar --format=pax -cf "$archive" -C "$stage" .
+  if [[ ${WINDOWS_CACHE_ZSTD:-0} == 1 ]] && command -v zstd.exe >/dev/null; then
+    if [[ ! -x $native_tar ]] || ! ("$native_tar" --format=pax -cf - -C "$stage" . | zstd.exe -T0 -3 --long=27 -q > "$archive.zst"); then
+      tar --format=pax -cf - -C "$stage" . | zstd.exe -T0 -3 --long=27 -q > "$archive.zst"
+    fi
+  else
+    windows_tar --format=pax -cf "$archive" -C "$stage" .
+  fi
 fi
