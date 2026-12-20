@@ -206,7 +206,12 @@ fn give_back_if_untouched(taken: Taken, page: isize) {
     cx.spawn(async move |cx| {
         let keyboard = KEYBOARD.get();
         let unchanged = cx
-            .update_window(window, |_, window, cx| window.focused(cx) == focused)
+            .update_window(window, |_, window, cx| {
+                window.focused(cx) == focused
+                    && !ardia_ui::sidebar::tab_switcher::holds_keys_in(
+                        window.window_handle().window_id(),
+                    )
+            })
             .unwrap_or(false);
         let page_shown =
             unsafe { IsWindow(page as HWND) != 0 && IsWindowVisible(page as HWND) != 0 };
@@ -1079,6 +1084,103 @@ mod tests {
             "a command that focused a field (the command bar) keeps the keyboard"
         );
         drop(held);
+        forget(handle);
+    }
+
+    fn open_switcher() -> String {
+        use ardia_state::actions::NewTab;
+        use ardia_state::ids::IdGen;
+        use ardia_state::windows::WindowKind;
+        use ardia_state::{Action, BrowserState, BrowserStore};
+        use ardia_ui::sidebar::tab_switcher::{Step, is_open, step};
+
+        let store = BrowserStore::in_memory(
+            BrowserState::default(),
+            IdGen::with_launch("page-keys-switcher"),
+        );
+        store
+            .dispatch_at(
+                Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: Some("https://first.test/".into()),
+                    frame: None,
+                },
+                1_000_000,
+            )
+            .expect("a window");
+        let shown = store
+            .read(|state| state.windows.keys().next().cloned())
+            .expect("the window");
+        store
+            .dispatch_at(
+                Action::NewTab {
+                    window: shown.clone(),
+                    tab: NewTab {
+                        url: Some("https://second.test/".into()),
+                        ..NewTab::default()
+                    },
+                },
+                1_001_000,
+            )
+            .expect("a second tab");
+        store
+            .dispatch_at(
+                Action::UpdateSettings {
+                    patch: ardia_state::settings::SettingsPatch::new()
+                        .set("tabSwitcherOrder", "inOrder"),
+                    from_sync: false,
+                },
+                1_002_000,
+            )
+            .expect("in-order switching");
+        let state = store.snapshot();
+        let opened = step(&state, shown.as_str(), false, std::time::Instant::now());
+        assert!(matches!(opened, Step::Opened));
+        assert!(is_open(shown.as_str()));
+        shown.as_str().to_owned()
+    }
+
+    #[gpui::test]
+    fn a_tab_switcher_opened_from_a_page_keeps_the_keyboard_until_it_closes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let handle = browser(cx);
+        let ardia = hosted();
+        unsafe { ShowWindow(ardia.page_window, SW_SHOWNOACTIVATE) };
+        unsafe { ShowWindow(ardia.page, SW_SHOWNOACTIVATE) };
+        watch(ardia.owner as isize, handle, cx.to_async());
+        keyboard_moves(true);
+        let switcher = open_switcher();
+        cx.update_window(handle, |_, window, _| {
+            ardia_ui::sidebar::tab_switcher::hold_keys_in(
+                window.window_handle().window_id(),
+                &switcher,
+            );
+        })
+        .unwrap();
+
+        let held = Held::keys(&[VK_CONTROL, VK_LCONTROL]);
+        assert_eq!(sent(ardia.page, WM_KEYDOWN, VK_TAB, true), ardia.owner);
+        cx.run_until_parked();
+        assert_eq!(
+            FAKE_FOCUS.get(),
+            ardia.owner as isize,
+            "the switcher Ctrl+Tab opened keeps the keyboard, so it sees Ctrl come up and commits"
+        );
+        assert_eq!(sent(ardia.owner, WM_KEYUP, VK_TAB, true), ardia.owner);
+
+        ardia_ui::sidebar::tab_switcher::cancel(&switcher);
+        FAKE_FOCUS.set(ardia.page as isize);
+        assert_eq!(sent(ardia.page, WM_KEYDOWN, T, true), ardia.owner);
+        cx.run_until_parked();
+        assert_eq!(
+            FAKE_FOCUS.get(),
+            ardia.page as isize,
+            "once the switcher is gone, a command that took nothing gives the page its keyboard back"
+        );
+        drop(held);
+        ardia_ui::sidebar::tab_switcher::forget_window(&switcher);
         forget(handle);
     }
 

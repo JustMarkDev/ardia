@@ -342,6 +342,10 @@ impl AppCoordinator {
         self.backend
     }
 
+    pub fn engine_serves_page_views(&self) -> bool {
+        matches!(self.backend, EngineBackend::Mac | EngineBackend::Linux)
+    }
+
     pub fn hands_out_page_views(&self) -> bool {
         matches!(
             self.backend,

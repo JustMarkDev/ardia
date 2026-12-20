@@ -242,6 +242,10 @@ impl UiHost for AppCoordinator {
             .is_some_and(|engine| engine.app_owns_windows())
     }
 
+    fn page_views_never_attach(&self) -> bool {
+        self.tracks_page_slots() && !self.engine_serves_page_views()
+    }
+
     fn page_slots(
         &self,
         window: WindowId,

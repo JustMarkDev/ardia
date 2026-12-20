@@ -13,8 +13,10 @@ use gpui::{AnyWindowHandle, App, ExternalWindowHandle, Image, Window};
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
 pub use dispatched_new_tab::DispatchedNewTab;
+pub use window_corner::WindowCorner;
 
 mod dispatched_new_tab;
+mod window_corner;
 
 pub type PipTabs = smallvec::SmallVec<[TabId; 1]>;
 
@@ -29,21 +31,6 @@ pub struct HostTabView {
     pub tab_id: TabId,
     pub page_view: Option<NativeViewHandle>,
     pub devtools_view: Option<NativeViewHandle>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct WindowCorner {
-    pub current: f32,
-    pub windowed: f32,
-}
-
-impl WindowCorner {
-    pub const fn same(radius: f32) -> Self {
-        WindowCorner {
-            current: radius,
-            windowed: radius,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -299,6 +286,9 @@ pub trait UiHost: Send + Sync + 'static {
         None
     }
     fn tracks_page_slots(&self) -> bool {
+        false
+    }
+    fn page_views_never_attach(&self) -> bool {
         false
     }
     fn set_mounted_viewports(&self, _window: WindowId, _tabs: Vec<TabId>) {}

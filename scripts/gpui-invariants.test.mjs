@@ -5307,3 +5307,21 @@ test("every uBlock Origin bridge answers once uBO filters, never only when its s
     assert.match(ubo, /"        return µb\.isReadyPromise\.then\(\( \) => \{\\n",\n\s+"    case 'getLists':\\n"\n\s+"        return µb\.ardiaFilteringReady\.then\(\( \) => \{\\n"\)/, `${path} answers uBO's dashboard getLists once uBO filters, not when its whole start sequence settles`);
   }
 });
+
+test("a desktop engine serves page views exactly when its host answers the nativeView op, so page focus never waits on a view that cannot come", () => {
+  const coordinator = withoutComments(read("crates/ardia-app/src/coordinator.rs"));
+  const serves = coordinator.match(/pub fn engine_serves_page_views\(&self\) -> bool \{\s*matches!\(self\.backend,([^)]*)\)/);
+  assert.ok(serves, "coordinator.rs names the engines that serve page views in engine_serves_page_views");
+  const named = new Set(matches(serves[1], /EngineBackend::(\w+)/g));
+  assert.ok(named.has("Mac"), "the Mac engine serves page views through its bridge");
+  const hosts = { Linux: "engine/ardiacore-linux/src", Windows: "scripts/windows/engine/src" };
+  for (const [backend, dir] of Object.entries(hosts)) {
+    const registers = files(dir, (path) => /\.(cc|h|mm)$/.test(path))
+      .some((path) => /\bhooks\.native_view\s*=/.test(withoutComments(read(path))));
+    assert.equal(named.has(backend), registers,
+      `${backend}: engine_serves_page_views says ${named.has(backend)} but its host ${registers ? "registers" : "never registers"} hooks.native_view`);
+  }
+  const view = withoutComments(read("crates/ardia-ui/src/window/browser_window.rs"));
+  assert.match(view, /page_views_never_attach\(\)\s*\{[\s\S]*?focus_engine_page/,
+    "refocus_page asks a viewless engine for page focus instead of waiting for a native view");
+});

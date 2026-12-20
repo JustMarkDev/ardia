@@ -876,6 +876,7 @@ crate::window::forget::window_state! {
 
 thread_local! {
     static KEY_TARGETS: RefCell<HashMap<gpui::WindowId, (Arc<str>, Emit)>> = RefCell::new(HashMap::new());
+    static KEY_HOLDERS: RefCell<HashMap<gpui::WindowId, Arc<str>>> = RefCell::new(HashMap::new());
     static THEME_PANEL_CACHE: RefCell<Option<CachedThemePanel>> = const { RefCell::new(None) };
     static SESSION_START: Millis = ardia_state::store::now_ms();
 }
@@ -887,6 +888,21 @@ pub(crate) fn peek(window: &str) -> Option<Switcher> {
 
 pub fn is_open(window: &str) -> bool {
     SWITCHERS.with(|s| s.borrow().contains_key(window))
+}
+
+pub fn hold_keys_in(gpui_window: gpui::WindowId, window: &str) {
+    KEY_HOLDERS.with(|holders| {
+        holders.borrow_mut().insert(gpui_window, Arc::from(window));
+    });
+}
+
+pub fn holds_keys_in(gpui_window: gpui::WindowId) -> bool {
+    KEY_HOLDERS.with(|holders| {
+        holders
+            .borrow()
+            .get(&gpui_window)
+            .is_some_and(|window| is_open(window))
+    })
 }
 
 fn panel_drawn(window: &str) -> bool {
@@ -1076,19 +1092,31 @@ pub fn forget_window(window: &str) {
             .borrow_mut()
             .retain(|_, (key, _)| key.as_ref() != window)
     });
+    KEY_HOLDERS.with(|holders| holders.borrow_mut().retain(|_, key| key.as_ref() != window));
 }
 
 #[cfg(test)]
 pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
-    vec![(
-        "tab_switcher::KEY_TARGETS",
-        KEY_TARGETS.with(|m| {
-            m.borrow()
-                .values()
-                .filter(|(key, _)| key.as_ref() == window)
-                .count()
-        }),
-    )]
+    vec![
+        (
+            "tab_switcher::KEY_TARGETS",
+            KEY_TARGETS.with(|m| {
+                m.borrow()
+                    .values()
+                    .filter(|(key, _)| key.as_ref() == window)
+                    .count()
+            }),
+        ),
+        (
+            "tab_switcher::KEY_HOLDERS",
+            KEY_HOLDERS.with(|m| {
+                m.borrow()
+                    .values()
+                    .filter(|key| key.as_ref() == window)
+                    .count()
+            }),
+        ),
+    ]
 }
 
 fn sync_tabs(state: &BrowserState, window: &str) {
