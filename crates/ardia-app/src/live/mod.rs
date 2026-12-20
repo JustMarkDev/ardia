@@ -1,5 +1,6 @@
 mod accounts;
 pub mod oauth;
+mod refilter;
 pub mod session;
 pub mod sources;
 
@@ -21,6 +22,7 @@ use serde_json::{Map, Value, json};
 
 use crate::net::Transport;
 use crate::secrets::SecretStore;
+use refilter::Unfiltered;
 use session::{CoordinatorSessionRunner, SessionPageRunner};
 use sources::{Endpoints, GithubAuth, GithubClient, Net};
 
@@ -102,6 +104,7 @@ pub struct LiveHub {
     inflight: Mutex<HashSet<String>>,
     next_auto_at: Mutex<HashMap<String, i64>>,
     fetch_clock: AtomicU64,
+    unfiltered: Mutex<HashMap<String, Unfiltered>>,
     shared_fetches: Mutex<HashMap<FetchKey, (u64, bool, bool, Fetched)>>,
     shared_resolves: Mutex<HashMap<ResolveKey, (u64, bool, bool, Resolved)>>,
     main: Mutex<Option<MainRunner>>,
@@ -170,6 +173,7 @@ impl LiveHub {
             inflight: Mutex::new(HashSet::new()),
             next_auto_at: Mutex::new(HashMap::new()),
             fetch_clock: AtomicU64::new(0),
+            unfiltered: Mutex::new(HashMap::new()),
             shared_fetches: Mutex::new(HashMap::new()),
             shared_resolves: Mutex::new(HashMap::new()),
             main: Mutex::new(None),
@@ -500,14 +504,10 @@ impl LiveHub {
                 });
                 self.send(Job::CheckSession { profile });
             }
+            LiveCommand::SetQuery { folder, query } => self.set_query(folder, &query),
             other => {
-                let changed = match &other {
-                    LiveCommand::SetOptions { folder, .. }
-                    | LiveCommand::SetQuery { folder, .. } => Some(folder.clone()),
-                    _ => None,
-                };
                 self.update(true, |s| s.apply_local(&other, now));
-                if let Some(folder) = changed {
+                if let LiveCommand::SetOptions { folder, .. } = other {
                     self.ask_refresh(folder, false);
                 }
                 self.sync_tabs();
@@ -980,19 +980,14 @@ impl LiveHub {
     }
 
     fn run(&self, folder_id: &str, interactive: bool, asked: u64) {
-        let (before, folder, source_gens, github_gen) = {
+        let (before, folder, stamp) = {
             let guard = self.state.lock();
-            let Some(folder) = guard.folders.get(folder_id).cloned() else {
+            let Some(folder) = guard.folders.get(folder_id) else {
                 return;
             };
-            let source_gens: Vec<(LiveSourceId, u64)> = folder
-                .sources
-                .iter()
-                .map(|src| (*src, self.source_gen(*src)))
-                .collect();
-            let github_gen = self.github_generation.load(Ordering::Acquire);
-            (Arc::clone(&guard), folder, source_gens, github_gen)
+            (Arc::clone(&guard), folder.clone(), self.fetch_stamp(folder))
         };
+        let (ref source_gens, github_gen, _) = stamp;
         let Some(transport) = self.transport.as_deref() else {
             return;
         };
@@ -1022,7 +1017,7 @@ impl LiveHub {
             && self.has_session_runner();
         let mut fetched: Vec<LiveItem> = Vec::new();
         let mut failed: Vec<(LiveSourceId, LiveError)> = Vec::new();
-        for (source, source_gen) in &source_gens {
+        for (source, source_gen) in source_gens {
             let fetch_run = FetchRun {
                 interactive,
                 asked,
@@ -1215,6 +1210,11 @@ impl LiveHub {
                     .cloned(),
             );
             let had_failure = !failed.is_empty() || !resolve_failed.is_empty();
+            self.keep_unfiltered(
+                &s.folders,
+                folder_id,
+                (!had_failure).then_some((stamp, fetched)),
+            );
             let leaving = if let Some((source, error)) = failed.first()
                 && failed.len() == folder.sources.len()
                 && prev.is_empty()

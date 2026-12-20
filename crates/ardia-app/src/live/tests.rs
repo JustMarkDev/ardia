@@ -121,7 +121,8 @@ fn connect_create_refresh_and_open_an_item() {
 #[test]
 fn a_query_leaves_pull_requests_out_of_refreshes_until_it_matches_them() {
     let dir = tempfile::tempdir().expect("dir");
-    let hub = hub_with(dir.path(), github_stub(), None);
+    let transport = github_stub();
+    let hub = hub_with(dir.path(), Arc::clone(&transport), None);
     hub.connect(LiveSourceId::Github, "tok", None, None)
         .expect("connected");
     let folder = hub.update(false, |s| {
@@ -134,25 +135,53 @@ fn a_query_leaves_pull_requests_out_of_refreshes_until_it_matches_them() {
         )
     });
     let listed = || hub.snapshot().items.get(&folder).map_or(0, Vec::len);
+    let unread = || {
+        hub.snapshot()
+            .unread
+            .get(&folder)
+            .cloned()
+            .unwrap_or_default()
+    };
+    hub.update(false, |s| s.set_query(&folder, "-org:a"));
+    hub.refresh_folder(&folder, true);
+    assert_eq!(listed(), 0);
+    let (tx, rx) = channel();
+    *hub.jobs.lock() = Some(tx);
     let ask = |query: &str| {
+        let calls = transport.calls.lock().len();
         hub.command(LiveCommand::SetQuery {
             folder: folder.clone(),
             query: query.into(),
         });
+        assert!(
+            !rx.try_iter()
+                .any(|job| matches!(job.get(), Job::Refresh { .. }))
+        );
+        assert_eq!(transport.calls.lock().len(), calls);
     };
-    hub.refresh_folder(&folder, true);
+    ask("");
     assert_eq!(listed(), 1);
+    assert_eq!(unread(), vec!["github:PR_1".to_owned()]);
     ask("-org:a");
     assert_eq!(listed(), 0);
+    let revision = hub.revision();
+    ask("-org:a");
+    ask("  -org:a  ");
+    assert_eq!(hub.revision(), revision);
+    ask("org:a draft:false");
+    assert_eq!(listed(), 1);
+    hub.refresh_folder(&folder, true);
+    assert_eq!(listed(), 1);
+    assert!(unread().is_empty());
+    ask("-org:a");
     hub.refresh_folder(&folder, true);
     let live = hub.snapshot();
     assert_eq!(listed(), 0);
     assert!(live.unread.get(&folder).is_none_or(Vec::is_empty));
     assert!(live.completed.get(&folder).is_none_or(Vec::is_empty));
-    ask("org:a draft:false");
-    hub.refresh_folder(&folder, true);
+    ask("");
     assert_eq!(listed(), 1);
-    assert!(hub.snapshot().unread.get(&folder).is_none_or(Vec::is_empty));
+    assert!(unread().is_empty());
 }
 
 #[test]
