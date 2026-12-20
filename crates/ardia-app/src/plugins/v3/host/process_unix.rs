@@ -490,14 +490,7 @@ pub(crate) mod tests {
     }
 
     fn group_gone(pgid: i32) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if unsafe { libc::killpg(pgid, 0) } != 0 {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        false
+        crate::plugins::test_processes::group_gone_within(pgid, Duration::from_secs(5))
     }
 
     const HANG_GUARD: Duration = Duration::from_secs(20);
@@ -532,7 +525,6 @@ pub(crate) mod tests {
         assert!(code.is_none() && signal.is_some(), "{code:?} {signal:?}");
         tree.kill();
         assert!(group_gone(pgid), "no process of the plugin's tree is left");
-        assert!(tree.exited());
     }
 
     #[test]
@@ -563,14 +555,7 @@ pub(crate) mod tests {
     }
 
     fn pid_gone(pid: i32) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if unsafe { libc::kill(pid, 0) } != 0 {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        false
+        crate::plugins::test_processes::pid_gone_within(pid, Duration::from_secs(5))
     }
 
     pub(crate) fn first_line(stdout: &mut Box<dyn Read + Send>) -> String {

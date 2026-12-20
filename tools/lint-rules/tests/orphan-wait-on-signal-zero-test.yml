@@ -1,0 +1,11 @@
+id: orphan-wait-on-signal-zero
+valid:
+  - "fn f(pgid: i32) -> bool { crate::plugins::test_processes::group_gone_within(pgid, Duration::from_secs(5)) }"
+  - "fn f(pid: i32) -> bool { unsafe { libc::kill(pid, 0) == 0 } }"
+  - "fn f(pgid: i32) { for member in &mut members { let _ = member.wait(); } assert!(unsafe { libc::killpg(pgid, 0) } != 0); }"
+  - "fn f(pid: i32) { while running() { unsafe { libc::kill(pid, libc::SIGTERM); } } }"
+invalid:
+  - "fn f(pgid: i32) -> bool { while Instant::now() < deadline { if unsafe { libc::killpg(pgid, 0) } != 0 { return true; } } false }"
+  - "fn f(pid: i32) -> bool { loop { if unsafe { libc::kill(pid, 0) } != 0 { return true; } } }"
+  - "fn f(pid: i32) -> bool { until(Duration::from_secs(2), || unsafe { libc::kill(pid, 0) } != 0) }"
+  - "fn f(pid: i32) -> bool { loop { if unsafe { ::libc::killpg(pid, 0) } != 0 { return true; } } }"

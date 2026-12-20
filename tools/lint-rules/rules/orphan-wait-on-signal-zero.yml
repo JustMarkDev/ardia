@@ -1,0 +1,24 @@
+id: orphan-wait-on-signal-zero
+language: rust
+severity: error
+message: "Polling kill(pid, 0) or killpg(pgid, 0) until it fails waits on whoever reaps the process, not on the process ending"
+note: "Both calls succeed against an unreaped zombie, and an orphan is reaped by init, launchd or a subreaper on their own schedule. Wait through crate::plugins::test_processes::{pid_gone_within, group_gone_within}, which also count a zombie as gone, or reap the process yourself and check once."
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/ardia-app/src/plugins/test_processes.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: libc::kill($PID, 0)
+        - pattern: libc::killpg($PID, 0)
+        - pattern: ::libc::kill($PID, 0)
+        - pattern: ::libc::killpg($PID, 0)
+    - inside:
+        stopBy: end
+        any:
+          - kind: while_expression
+          - kind: loop_expression
+          - kind: for_expression
+          - kind: closure_expression
