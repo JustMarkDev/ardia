@@ -34,6 +34,7 @@ on:
       - "scripts/benchmarks/perf/vs-browsers.md"
       - "apps/site/src/content/release-notes/**"
       - "infra/site/**"
+      - "telemetry/schema.toml"
       - "infra/telemetry/collector/config.yaml"
       - "infra/docs/**"
       - "infra/vault/**"
@@ -198,6 +199,7 @@ jobs:
                 "engine/**",
                 "apps/site/src/content/release-notes/**",
                 "infra/site/**",
+                "telemetry/schema.toml",
                 "infra/telemetry/collector/config.yaml",
                 "infra/docs/**",
                 "infra/hexclave-cli/**",

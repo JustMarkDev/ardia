@@ -149,7 +149,7 @@ fn answer_parsed(
                 .upgrade()
                 .is_some_and(|c| c.control_admits(connection, &method).is_ok()))
     {
-        return reply(id, Ok(ardia_profile::snapshot_json()));
+        return reply(id, Ok(ardia_profile::trace::flight::profile()));
     }
     let Some(coordinator) = coordinator.upgrade() else {
         return reply(

@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::flight::{FlightSample, Timeline};
+use ardia_flight_recorder::{ActionKind, EventKind};
+
 use ardia_mobile_store::bookmarks::Bookmark;
 use ardia_mobile_store::downloads::DownloadRecord;
 use ardia_mobile_store::history::{HistoryChange, HistoryRow, Visit, VisitCursor, VisitInput};
@@ -122,6 +125,7 @@ pub struct OutboxReport {
 }
 
 pub(crate) struct Inner {
+    flight: Timeline,
     pub(crate) spaces: SpaceBook,
     pub(crate) worker: Worker,
     pub(crate) store: Arc<Store>,
@@ -238,6 +242,7 @@ impl Core {
         log(LogLevel::Info, "core.open", None);
         let desk = Desk::new(Arc::clone(&store), Arc::clone(&hub), app_group_dir);
         let inner = Arc::new(Inner {
+            flight: Timeline::new(),
             spaces: SpaceBook::default(),
             worker,
             store,
@@ -361,7 +366,13 @@ impl Core {
         self.inner.worker.run(move || Ok(store.checkpoint()?)).await
     }
 
+    #[must_use]
+    pub fn recent_flight_events(&self) -> Vec<FlightSample> {
+        self.inner.flight.recent()
+    }
+
     pub fn trim_memory(&self) {
+        self.inner.flight.note(EventKind::MemoryPressure, 1);
         self.inner.store.trim_memory();
         self.inner.omnibox.release();
     }
@@ -414,6 +425,7 @@ impl Tabs {
     }
 
     pub fn apply(&self, action: TabAction, now_ms: i64) -> CoreResult<TabsChange> {
+        self.inner.flight.tab(&action);
         Ok(self.inner.store.apply(action, now_ms)?.into())
     }
 
@@ -423,6 +435,9 @@ impl Tabs {
         commit: NavigationCommit,
     ) -> CoreResult<NavigationOutcome> {
         self.inner.worker.ensure_open()?;
+        self.inner
+            .flight
+            .note(EventKind::Action, ActionKind::Navigate as u16);
         Ok(self.inner.store.commit_navigation(commit)?)
     }
 

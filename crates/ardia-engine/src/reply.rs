@@ -248,6 +248,11 @@ impl PendingRequests {
         track_latency: bool,
     ) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
+        ardia_profile::trace::flight::note(
+            ardia_profile::trace::flight::EventKind::EngineIpcSend,
+            id as u16,
+            0,
+        );
         self.waiting.lock().insert(
             id,
             Entry {
@@ -303,6 +308,11 @@ impl PendingRequests {
         match entry {
             Some(entry) => {
                 let completion = completion();
+                ardia_profile::trace::flight::note(
+                    ardia_profile::trace::flight::EventKind::EngineIpcRecv,
+                    id as u16,
+                    completion.status as u16,
+                );
                 if entry.track_latency && completion.status != CompletionStatus::Cancelled {
                     ardia_profile::record_since(ardia_profile::Span::EngineReply, entry.started);
                 }

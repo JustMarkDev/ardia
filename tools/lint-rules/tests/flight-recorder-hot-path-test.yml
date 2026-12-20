@@ -1,0 +1,12 @@
+id: flight-recorder-hot-path
+valid:
+  - 'struct Slot { value: AtomicU64 }'
+  - 'fn record() { slot.store(7, Release); }'
+invalid:
+  - 'struct Slot { name: String }'
+  - 'struct Slot { name: &str }'
+  - 'struct Recorder { slots: std::sync::Mutex<Events> }'
+  - 'fn record() { let _ = slot.lock(); }'
+  - 'fn record() { let _ = vec![1]; }'
+  - 'fn record() { let _ = format!("event"); }'
+  - 'fn record() { let _ = unsafe { ptr.read() }; }'

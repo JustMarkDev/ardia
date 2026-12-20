@@ -1,0 +1,360 @@
+[context]
+SafeEnum = [
+  "$app_build", "$app_name", "$app_version", "$environment", "$geoip_disable", "$lib", "$lib_version", "$os",
+  "$os_version", "$process_person_profile", "arch", "engine_version",
+]
+Diagnostic = [
+  "$session_id", "watch_report",
+]
+
+[phone_context]
+SafeEnum = [
+  "$app_name", "$app_version", "$environment", "$geoip_disable", "$lib", "$lib_version", "$os", "$os_version",
+  "$process_person_profile", "app", "platform",
+]
+Diagnostic = [
+  "$session_id",
+]
+
+[perf_launch]
+SafeMs = [
+  "appkit_did_finish_ms", "appkit_will_finish_ms", "chromium_ms", "content_ms", "engine_cpu_ms", "engine_ms",
+  "launch_ms", "main_cpu_ms", "main_ms", "premain_ms", "premain_offcpu_ms", "startup_ms", "tab_commit_ms",
+  "tab_paint_ms", "tab_request_ms", "usable_ms",
+]
+SafeCount = [
+  "engine_block_reads", "engine_page_ins", "load_1m", "main_block_reads", "main_page_ins", "tabs", "windows",
+]
+SafeEnum = [
+  "cold", "cold_nth", "first_of_version", "history", "history_oldest", "launch_source", "launched_hidden",
+  "since_boot", "since_quit", "update_prewarm", "update_prewarm_ago", "version_age",
+]
+
+[perf_gpui]
+SafeCount = [
+  "action_key_count", "command_count", "control_handler_count", "control_request_count", "engine_reply_count",
+  "favicon_decode_count", "frame_little_animation_fps", "frame_little_animation_fps_dips",
+  "frame_little_animation_fps_intervals", "frame_little_animation_missed_refreshes",
+  "frame_little_animation_target_hz", "frame_little_click_fps", "frame_little_click_fps_dips",
+  "frame_little_click_fps_intervals", "frame_little_click_missed_refreshes", "frame_little_click_target_hz",
+  "frame_little_drag_fps", "frame_little_drag_fps_dips", "frame_little_drag_fps_intervals",
+  "frame_little_drag_missed_refreshes", "frame_little_drag_target_hz", "frame_little_draw_count",
+  "frame_little_dropped", "frame_little_fps", "frame_little_fps_dips", "frame_little_fps_intervals",
+  "frame_little_frame_count", "frame_little_frames", "frame_little_gesture_fps",
+  "frame_little_gesture_fps_dips", "frame_little_gesture_fps_intervals",
+  "frame_little_gesture_missed_refreshes", "frame_little_gesture_target_hz", "frame_little_handoff_count",
+  "frame_little_input_to_frame_count", "frame_little_keyboard_fps", "frame_little_keyboard_fps_dips",
+  "frame_little_keyboard_fps_intervals", "frame_little_keyboard_missed_refreshes",
+  "frame_little_keyboard_target_hz", "frame_little_late", "frame_little_layout_count",
+  "frame_little_missed_refreshes", "frame_little_paint_count", "frame_little_pointer_fps",
+  "frame_little_pointer_fps_dips", "frame_little_pointer_fps_intervals",
+  "frame_little_pointer_missed_refreshes", "frame_little_pointer_target_hz", "frame_little_prepaint_count",
+  "frame_little_profile_swipe_fps", "frame_little_profile_swipe_fps_dips",
+  "frame_little_profile_swipe_fps_intervals", "frame_little_profile_swipe_missed_refreshes",
+  "frame_little_profile_swipe_target_hz", "frame_little_redraw_fps", "frame_little_redraw_fps_dips",
+  "frame_little_redraw_fps_intervals", "frame_little_redraw_missed_refreshes",
+  "frame_little_redraw_target_hz", "frame_little_scroll_fps", "frame_little_scroll_fps_dips",
+  "frame_little_scroll_fps_intervals", "frame_little_scroll_missed_refreshes",
+  "frame_little_scroll_target_hz", "frame_little_tab_drag_fps", "frame_little_tab_drag_fps_dips",
+  "frame_little_tab_drag_fps_intervals", "frame_little_tab_drag_missed_refreshes",
+  "frame_little_tab_drag_target_hz", "frame_little_target_hz", "frame_main_animation_fps",
+  "frame_main_animation_fps_dips", "frame_main_animation_fps_intervals",
+  "frame_main_animation_missed_refreshes", "frame_main_animation_target_hz", "frame_main_click_fps",
+  "frame_main_click_fps_dips", "frame_main_click_fps_intervals", "frame_main_click_missed_refreshes",
+  "frame_main_click_target_hz", "frame_main_drag_fps", "frame_main_drag_fps_dips",
+  "frame_main_drag_fps_intervals", "frame_main_drag_missed_refreshes", "frame_main_drag_target_hz",
+  "frame_main_draw_count", "frame_main_dropped", "frame_main_fps", "frame_main_fps_dips",
+  "frame_main_fps_intervals", "frame_main_frame_count", "frame_main_frames", "frame_main_gesture_fps",
+  "frame_main_gesture_fps_dips", "frame_main_gesture_fps_intervals", "frame_main_gesture_missed_refreshes",
+  "frame_main_gesture_target_hz", "frame_main_handoff_count", "frame_main_input_to_frame_count",
+  "frame_main_keyboard_fps", "frame_main_keyboard_fps_dips", "frame_main_keyboard_fps_intervals",
+  "frame_main_keyboard_missed_refreshes", "frame_main_keyboard_target_hz", "frame_main_late",
+  "frame_main_layout_count", "frame_main_missed_refreshes", "frame_main_paint_count",
+  "frame_main_pointer_fps", "frame_main_pointer_fps_dips", "frame_main_pointer_fps_intervals",
+  "frame_main_pointer_missed_refreshes", "frame_main_pointer_target_hz", "frame_main_prepaint_count",
+  "frame_main_profile_swipe_fps", "frame_main_profile_swipe_fps_dips",
+  "frame_main_profile_swipe_fps_intervals", "frame_main_profile_swipe_missed_refreshes",
+  "frame_main_profile_swipe_target_hz", "frame_main_redraw_fps", "frame_main_redraw_fps_dips",
+  "frame_main_redraw_fps_intervals", "frame_main_redraw_missed_refreshes", "frame_main_redraw_target_hz",
+  "frame_main_scroll_fps", "frame_main_scroll_fps_dips", "frame_main_scroll_fps_intervals",
+  "frame_main_scroll_missed_refreshes", "frame_main_scroll_target_hz", "frame_main_tab_drag_fps",
+  "frame_main_tab_drag_fps_dips", "frame_main_tab_drag_fps_intervals", "frame_main_tab_drag_missed_refreshes",
+  "frame_main_tab_drag_target_hz", "frame_main_target_hz", "frame_onboarding_animation_fps",
+  "frame_onboarding_animation_fps_dips", "frame_onboarding_animation_fps_intervals",
+  "frame_onboarding_animation_missed_refreshes", "frame_onboarding_animation_target_hz",
+  "frame_onboarding_click_fps", "frame_onboarding_click_fps_dips", "frame_onboarding_click_fps_intervals",
+  "frame_onboarding_click_missed_refreshes", "frame_onboarding_click_target_hz", "frame_onboarding_drag_fps",
+  "frame_onboarding_drag_fps_dips", "frame_onboarding_drag_fps_intervals",
+  "frame_onboarding_drag_missed_refreshes", "frame_onboarding_drag_target_hz", "frame_onboarding_draw_count",
+  "frame_onboarding_dropped", "frame_onboarding_fps", "frame_onboarding_fps_dips",
+  "frame_onboarding_fps_intervals", "frame_onboarding_frame_count", "frame_onboarding_frames",
+  "frame_onboarding_gesture_fps", "frame_onboarding_gesture_fps_dips",
+  "frame_onboarding_gesture_fps_intervals", "frame_onboarding_gesture_missed_refreshes",
+  "frame_onboarding_gesture_target_hz", "frame_onboarding_handoff_count",
+  "frame_onboarding_input_to_frame_count", "frame_onboarding_keyboard_fps",
+  "frame_onboarding_keyboard_fps_dips", "frame_onboarding_keyboard_fps_intervals",
+  "frame_onboarding_keyboard_missed_refreshes", "frame_onboarding_keyboard_target_hz",
+  "frame_onboarding_late", "frame_onboarding_layout_count", "frame_onboarding_missed_refreshes",
+  "frame_onboarding_paint_count", "frame_onboarding_pointer_fps", "frame_onboarding_pointer_fps_dips",
+  "frame_onboarding_pointer_fps_intervals", "frame_onboarding_pointer_missed_refreshes",
+  "frame_onboarding_pointer_target_hz", "frame_onboarding_prepaint_count",
+  "frame_onboarding_profile_swipe_fps", "frame_onboarding_profile_swipe_fps_dips",
+  "frame_onboarding_profile_swipe_fps_intervals", "frame_onboarding_profile_swipe_missed_refreshes",
+  "frame_onboarding_profile_swipe_target_hz", "frame_onboarding_redraw_fps",
+  "frame_onboarding_redraw_fps_dips", "frame_onboarding_redraw_fps_intervals",
+  "frame_onboarding_redraw_missed_refreshes", "frame_onboarding_redraw_target_hz",
+  "frame_onboarding_scroll_fps", "frame_onboarding_scroll_fps_dips", "frame_onboarding_scroll_fps_intervals",
+  "frame_onboarding_scroll_missed_refreshes", "frame_onboarding_scroll_target_hz",
+  "frame_onboarding_tab_drag_fps", "frame_onboarding_tab_drag_fps_dips",
+  "frame_onboarding_tab_drag_fps_intervals", "frame_onboarding_tab_drag_missed_refreshes",
+  "frame_onboarding_tab_drag_target_hz", "frame_onboarding_target_hz", "frame_settings_animation_fps",
+  "frame_settings_animation_fps_dips", "frame_settings_animation_fps_intervals",
+  "frame_settings_animation_missed_refreshes", "frame_settings_animation_target_hz",
+  "frame_settings_click_fps", "frame_settings_click_fps_dips", "frame_settings_click_fps_intervals",
+  "frame_settings_click_missed_refreshes", "frame_settings_click_target_hz", "frame_settings_drag_fps",
+  "frame_settings_drag_fps_dips", "frame_settings_drag_fps_intervals", "frame_settings_drag_missed_refreshes",
+  "frame_settings_drag_target_hz", "frame_settings_draw_count", "frame_settings_dropped",
+  "frame_settings_fps", "frame_settings_fps_dips", "frame_settings_fps_intervals",
+  "frame_settings_frame_count", "frame_settings_frames", "frame_settings_gesture_fps",
+  "frame_settings_gesture_fps_dips", "frame_settings_gesture_fps_intervals",
+  "frame_settings_gesture_missed_refreshes", "frame_settings_gesture_target_hz",
+  "frame_settings_handoff_count", "frame_settings_input_to_frame_count", "frame_settings_keyboard_fps",
+  "frame_settings_keyboard_fps_dips", "frame_settings_keyboard_fps_intervals",
+  "frame_settings_keyboard_missed_refreshes", "frame_settings_keyboard_target_hz", "frame_settings_late",
+  "frame_settings_layout_count", "frame_settings_missed_refreshes", "frame_settings_paint_count",
+  "frame_settings_pointer_fps", "frame_settings_pointer_fps_dips", "frame_settings_pointer_fps_intervals",
+  "frame_settings_pointer_missed_refreshes", "frame_settings_pointer_target_hz",
+  "frame_settings_prepaint_count", "frame_settings_profile_swipe_fps",
+  "frame_settings_profile_swipe_fps_dips", "frame_settings_profile_swipe_fps_intervals",
+  "frame_settings_profile_swipe_missed_refreshes", "frame_settings_profile_swipe_target_hz",
+  "frame_settings_redraw_fps", "frame_settings_redraw_fps_dips", "frame_settings_redraw_fps_intervals",
+  "frame_settings_redraw_missed_refreshes", "frame_settings_redraw_target_hz", "frame_settings_scroll_fps",
+  "frame_settings_scroll_fps_dips", "frame_settings_scroll_fps_intervals",
+  "frame_settings_scroll_missed_refreshes", "frame_settings_scroll_target_hz", "frame_settings_tab_drag_fps",
+  "frame_settings_tab_drag_fps_dips", "frame_settings_tab_drag_fps_intervals",
+  "frame_settings_tab_drag_missed_refreshes", "frame_settings_tab_drag_target_hz", "frame_settings_target_hz",
+  "image_decode_count", "input_little_magnify_17_33ms", "input_little_magnify_33_50ms",
+  "input_little_magnify_50_100ms", "input_little_magnify_count", "input_little_magnify_late",
+  "input_little_magnify_over_100ms", "input_little_magnify_under_17ms", "input_little_momentum_17_33ms",
+  "input_little_momentum_33_50ms", "input_little_momentum_50_100ms", "input_little_momentum_count",
+  "input_little_momentum_late", "input_little_momentum_over_100ms", "input_little_momentum_under_17ms",
+  "input_little_scroll_17_33ms", "input_little_scroll_33_50ms", "input_little_scroll_50_100ms",
+  "input_little_scroll_count", "input_little_scroll_late", "input_little_scroll_over_100ms",
+  "input_little_scroll_under_17ms", "input_main_magnify_17_33ms", "input_main_magnify_33_50ms",
+  "input_main_magnify_50_100ms", "input_main_magnify_count", "input_main_magnify_late",
+  "input_main_magnify_over_100ms", "input_main_magnify_under_17ms", "input_main_momentum_17_33ms",
+  "input_main_momentum_33_50ms", "input_main_momentum_50_100ms", "input_main_momentum_count",
+  "input_main_momentum_late", "input_main_momentum_over_100ms", "input_main_momentum_under_17ms",
+  "input_main_scroll_17_33ms", "input_main_scroll_33_50ms", "input_main_scroll_50_100ms",
+  "input_main_scroll_count", "input_main_scroll_late", "input_main_scroll_over_100ms",
+  "input_main_scroll_under_17ms", "input_onboarding_magnify_17_33ms", "input_onboarding_magnify_33_50ms",
+  "input_onboarding_magnify_50_100ms", "input_onboarding_magnify_count", "input_onboarding_magnify_late",
+  "input_onboarding_magnify_over_100ms", "input_onboarding_magnify_under_17ms",
+  "input_onboarding_momentum_17_33ms", "input_onboarding_momentum_33_50ms",
+  "input_onboarding_momentum_50_100ms", "input_onboarding_momentum_count", "input_onboarding_momentum_late",
+  "input_onboarding_momentum_over_100ms", "input_onboarding_momentum_under_17ms",
+  "input_onboarding_scroll_17_33ms", "input_onboarding_scroll_33_50ms", "input_onboarding_scroll_50_100ms",
+  "input_onboarding_scroll_count", "input_onboarding_scroll_late", "input_onboarding_scroll_over_100ms",
+  "input_onboarding_scroll_under_17ms", "input_settings_magnify_17_33ms", "input_settings_magnify_33_50ms",
+  "input_settings_magnify_50_100ms", "input_settings_magnify_count", "input_settings_magnify_late",
+  "input_settings_magnify_over_100ms", "input_settings_magnify_under_17ms", "input_settings_momentum_17_33ms",
+  "input_settings_momentum_33_50ms", "input_settings_momentum_50_100ms", "input_settings_momentum_count",
+  "input_settings_momentum_late", "input_settings_momentum_over_100ms", "input_settings_momentum_under_17ms",
+  "input_settings_scroll_17_33ms", "input_settings_scroll_33_50ms", "input_settings_scroll_50_100ms",
+  "input_settings_scroll_count", "input_settings_scroll_late", "input_settings_scroll_over_100ms",
+  "input_settings_scroll_under_17ms", "interval_s", "main_busy_count", "main_stall_1_2s",
+  "main_stall_250_500ms", "main_stall_2_5s", "main_stall_500ms_1s", "main_stall_5_10s", "main_stall_over_10s",
+  "session_restore_count", "session_save_count", "settings_query_count", "sidebar_drag_frame_count",
+  "sync_cycle_count", "sync_save_count", "webkit_reply_count", "window_first_frame_little_count",
+  "window_first_frame_main_count", "window_first_frame_onboarding_count", "window_first_frame_settings_count",
+  "window_open_little_count", "window_open_main_count", "window_open_onboarding_count",
+  "window_open_settings_count",
+]
+SafeMs = [
+  "action_key_max_ms", "action_key_p50_ms", "action_key_p95_ms", "action_key_p99_ms", "command_max_ms",
+  "command_p50_ms", "command_p95_ms", "command_p99_ms", "control_handler_max_ms", "control_handler_p50_ms",
+  "control_handler_p95_ms", "control_handler_p99_ms", "control_request_max_ms", "control_request_p50_ms",
+  "control_request_p95_ms", "control_request_p99_ms", "engine_reply_max_ms", "engine_reply_p50_ms",
+  "engine_reply_p95_ms", "engine_reply_p99_ms", "favicon_decode_max_ms", "favicon_decode_p50_ms",
+  "favicon_decode_p95_ms", "favicon_decode_p99_ms", "frame_little_animation_frame_budget_ms",
+  "frame_little_click_frame_budget_ms", "frame_little_drag_frame_budget_ms", "frame_little_draw_max_ms",
+  "frame_little_draw_p50_ms", "frame_little_draw_p95_ms", "frame_little_draw_p99_ms",
+  "frame_little_frame_budget_ms", "frame_little_frame_max_ms", "frame_little_frame_p50_ms",
+  "frame_little_frame_p95_ms", "frame_little_frame_p99_ms", "frame_little_gesture_frame_budget_ms",
+  "frame_little_handoff_max_ms", "frame_little_handoff_p50_ms", "frame_little_handoff_p95_ms",
+  "frame_little_handoff_p99_ms", "frame_little_input_to_frame_max_ms", "frame_little_input_to_frame_p50_ms",
+  "frame_little_input_to_frame_p95_ms", "frame_little_input_to_frame_p99_ms",
+  "frame_little_keyboard_frame_budget_ms", "frame_little_layout_max_ms", "frame_little_layout_p50_ms",
+  "frame_little_layout_p95_ms", "frame_little_layout_p99_ms", "frame_little_paint_max_ms",
+  "frame_little_paint_p50_ms", "frame_little_paint_p95_ms", "frame_little_paint_p99_ms",
+  "frame_little_pointer_frame_budget_ms", "frame_little_prepaint_max_ms", "frame_little_prepaint_p50_ms",
+  "frame_little_prepaint_p95_ms", "frame_little_prepaint_p99_ms",
+  "frame_little_profile_swipe_frame_budget_ms", "frame_little_redraw_frame_budget_ms",
+  "frame_little_scroll_frame_budget_ms", "frame_little_tab_drag_frame_budget_ms",
+  "frame_main_animation_frame_budget_ms", "frame_main_click_frame_budget_ms",
+  "frame_main_drag_frame_budget_ms", "frame_main_draw_max_ms", "frame_main_draw_p50_ms",
+  "frame_main_draw_p95_ms", "frame_main_draw_p99_ms", "frame_main_frame_budget_ms", "frame_main_frame_max_ms",
+  "frame_main_frame_p50_ms", "frame_main_frame_p95_ms", "frame_main_frame_p99_ms",
+  "frame_main_gesture_frame_budget_ms", "frame_main_handoff_max_ms", "frame_main_handoff_p50_ms",
+  "frame_main_handoff_p95_ms", "frame_main_handoff_p99_ms", "frame_main_input_to_frame_max_ms",
+  "frame_main_input_to_frame_p50_ms", "frame_main_input_to_frame_p95_ms", "frame_main_input_to_frame_p99_ms",
+  "frame_main_keyboard_frame_budget_ms", "frame_main_layout_max_ms", "frame_main_layout_p50_ms",
+  "frame_main_layout_p95_ms", "frame_main_layout_p99_ms", "frame_main_paint_max_ms",
+  "frame_main_paint_p50_ms", "frame_main_paint_p95_ms", "frame_main_paint_p99_ms",
+  "frame_main_pointer_frame_budget_ms", "frame_main_prepaint_max_ms", "frame_main_prepaint_p50_ms",
+  "frame_main_prepaint_p95_ms", "frame_main_prepaint_p99_ms", "frame_main_profile_swipe_frame_budget_ms",
+  "frame_main_redraw_frame_budget_ms", "frame_main_scroll_frame_budget_ms",
+  "frame_main_tab_drag_frame_budget_ms", "frame_onboarding_animation_frame_budget_ms",
+  "frame_onboarding_click_frame_budget_ms", "frame_onboarding_drag_frame_budget_ms",
+  "frame_onboarding_draw_max_ms", "frame_onboarding_draw_p50_ms", "frame_onboarding_draw_p95_ms",
+  "frame_onboarding_draw_p99_ms", "frame_onboarding_frame_budget_ms", "frame_onboarding_frame_max_ms",
+  "frame_onboarding_frame_p50_ms", "frame_onboarding_frame_p95_ms", "frame_onboarding_frame_p99_ms",
+  "frame_onboarding_gesture_frame_budget_ms", "frame_onboarding_handoff_max_ms",
+  "frame_onboarding_handoff_p50_ms", "frame_onboarding_handoff_p95_ms", "frame_onboarding_handoff_p99_ms",
+  "frame_onboarding_input_to_frame_max_ms", "frame_onboarding_input_to_frame_p50_ms",
+  "frame_onboarding_input_to_frame_p95_ms", "frame_onboarding_input_to_frame_p99_ms",
+  "frame_onboarding_keyboard_frame_budget_ms", "frame_onboarding_layout_max_ms",
+  "frame_onboarding_layout_p50_ms", "frame_onboarding_layout_p95_ms", "frame_onboarding_layout_p99_ms",
+  "frame_onboarding_paint_max_ms", "frame_onboarding_paint_p50_ms", "frame_onboarding_paint_p95_ms",
+  "frame_onboarding_paint_p99_ms", "frame_onboarding_pointer_frame_budget_ms",
+  "frame_onboarding_prepaint_max_ms", "frame_onboarding_prepaint_p50_ms", "frame_onboarding_prepaint_p95_ms",
+  "frame_onboarding_prepaint_p99_ms", "frame_onboarding_profile_swipe_frame_budget_ms",
+  "frame_onboarding_redraw_frame_budget_ms", "frame_onboarding_scroll_frame_budget_ms",
+  "frame_onboarding_tab_drag_frame_budget_ms", "frame_settings_animation_frame_budget_ms",
+  "frame_settings_click_frame_budget_ms", "frame_settings_drag_frame_budget_ms", "frame_settings_draw_max_ms",
+  "frame_settings_draw_p50_ms", "frame_settings_draw_p95_ms", "frame_settings_draw_p99_ms",
+  "frame_settings_frame_budget_ms", "frame_settings_frame_max_ms", "frame_settings_frame_p50_ms",
+  "frame_settings_frame_p95_ms", "frame_settings_frame_p99_ms", "frame_settings_gesture_frame_budget_ms",
+  "frame_settings_handoff_max_ms", "frame_settings_handoff_p50_ms", "frame_settings_handoff_p95_ms",
+  "frame_settings_handoff_p99_ms", "frame_settings_input_to_frame_max_ms",
+  "frame_settings_input_to_frame_p50_ms", "frame_settings_input_to_frame_p95_ms",
+  "frame_settings_input_to_frame_p99_ms", "frame_settings_keyboard_frame_budget_ms",
+  "frame_settings_layout_max_ms", "frame_settings_layout_p50_ms", "frame_settings_layout_p95_ms",
+  "frame_settings_layout_p99_ms", "frame_settings_paint_max_ms", "frame_settings_paint_p50_ms",
+  "frame_settings_paint_p95_ms", "frame_settings_paint_p99_ms", "frame_settings_pointer_frame_budget_ms",
+  "frame_settings_prepaint_max_ms", "frame_settings_prepaint_p50_ms", "frame_settings_prepaint_p95_ms",
+  "frame_settings_prepaint_p99_ms", "frame_settings_profile_swipe_frame_budget_ms",
+  "frame_settings_redraw_frame_budget_ms", "frame_settings_scroll_frame_budget_ms",
+  "frame_settings_tab_drag_frame_budget_ms", "image_decode_max_ms", "image_decode_p50_ms",
+  "image_decode_p95_ms", "image_decode_p99_ms", "main_busy_max_ms", "main_busy_p50_ms", "main_busy_p95_ms",
+  "main_busy_p99_ms", "main_stall_longest_ms", "session_restore_max_ms", "session_restore_p50_ms",
+  "session_restore_p95_ms", "session_restore_p99_ms", "session_save_max_ms", "session_save_p50_ms",
+  "session_save_p95_ms", "session_save_p99_ms", "settings_query_max_ms", "settings_query_p50_ms",
+  "settings_query_p95_ms", "settings_query_p99_ms", "sidebar_drag_frame_max_ms", "sidebar_drag_frame_p50_ms",
+  "sidebar_drag_frame_p95_ms", "sidebar_drag_frame_p99_ms", "sync_cycle_max_ms", "sync_cycle_p50_ms",
+  "sync_cycle_p95_ms", "sync_cycle_p99_ms", "sync_save_max_ms", "sync_save_p50_ms", "sync_save_p95_ms",
+  "sync_save_p99_ms", "webkit_reply_max_ms", "webkit_reply_p50_ms", "webkit_reply_p95_ms",
+  "webkit_reply_p99_ms", "window_first_frame_little_max_ms", "window_first_frame_little_p50_ms",
+  "window_first_frame_little_p95_ms", "window_first_frame_little_p99_ms", "window_first_frame_main_max_ms",
+  "window_first_frame_main_p50_ms", "window_first_frame_main_p95_ms", "window_first_frame_main_p99_ms",
+  "window_first_frame_onboarding_max_ms", "window_first_frame_onboarding_p50_ms",
+  "window_first_frame_onboarding_p95_ms", "window_first_frame_onboarding_p99_ms",
+  "window_first_frame_settings_max_ms", "window_first_frame_settings_p50_ms",
+  "window_first_frame_settings_p95_ms", "window_first_frame_settings_p99_ms", "window_open_little_max_ms",
+  "window_open_little_p50_ms", "window_open_little_p95_ms", "window_open_little_p99_ms",
+  "window_open_main_max_ms", "window_open_main_p50_ms", "window_open_main_p95_ms", "window_open_main_p99_ms",
+  "window_open_onboarding_max_ms", "window_open_onboarding_p50_ms", "window_open_onboarding_p95_ms",
+  "window_open_onboarding_p99_ms", "window_open_settings_max_ms", "window_open_settings_p50_ms",
+  "window_open_settings_p95_ms", "window_open_settings_p99_ms",
+]
+SafeEnum = [
+  "frame_little_animation_fps_source", "frame_little_click_fps_source", "frame_little_drag_fps_source",
+  "frame_little_fps_source", "frame_little_gesture_fps_source", "frame_little_keyboard_fps_source",
+  "frame_little_pointer_fps_source", "frame_little_profile_swipe_fps_source",
+  "frame_little_redraw_fps_source", "frame_little_scroll_fps_source", "frame_little_tab_drag_fps_source",
+  "frame_main_animation_fps_source", "frame_main_click_fps_source", "frame_main_drag_fps_source",
+  "frame_main_fps_source", "frame_main_gesture_fps_source", "frame_main_keyboard_fps_source",
+  "frame_main_pointer_fps_source", "frame_main_profile_swipe_fps_source", "frame_main_redraw_fps_source",
+  "frame_main_scroll_fps_source", "frame_main_tab_drag_fps_source", "frame_onboarding_animation_fps_source",
+  "frame_onboarding_click_fps_source", "frame_onboarding_drag_fps_source", "frame_onboarding_fps_source",
+  "frame_onboarding_gesture_fps_source", "frame_onboarding_keyboard_fps_source",
+  "frame_onboarding_pointer_fps_source", "frame_onboarding_profile_swipe_fps_source",
+  "frame_onboarding_redraw_fps_source", "frame_onboarding_scroll_fps_source",
+  "frame_onboarding_tab_drag_fps_source", "frame_settings_animation_fps_source",
+  "frame_settings_click_fps_source", "frame_settings_drag_fps_source", "frame_settings_fps_source",
+  "frame_settings_gesture_fps_source", "frame_settings_keyboard_fps_source",
+  "frame_settings_pointer_fps_source", "frame_settings_profile_swipe_fps_source",
+  "frame_settings_redraw_fps_source", "frame_settings_scroll_fps_source",
+  "frame_settings_tab_drag_fps_source",
+]
+
+[perf_memory]
+SafeCount = [
+  "browser_cpu_now_pct", "browser_cpu_pct", "browser_mb", "browser_wakeups_per_s", "gpu_cpu_now_pct",
+  "gpu_mb", "helper_cpu_now_pct", "renderer_cpu_now_max_pct", "renderer_cpu_now_pct", "renderer_processes",
+  "renderer_unresponsive", "renderer_unresponsive_30s_2m", "renderer_unresponsive_5_30s",
+  "renderer_unresponsive_exited", "renderer_unresponsive_over_2m", "renderer_unresponsive_under_5s",
+  "stop_breathing_s", "tabs", "total_mb", "uptime_hours",
+]
+
+[perf_omnibox]
+SafeCount = [
+  "samples", "search_suggest_blocked", "search_suggest_failed", "search_suggest_ok",
+  "search_suggest_throttled",
+]
+SafeMs = [
+  "max_ms", "p50_ms", "p95_ms",
+]
+
+[app_freeze]
+SafeEnum = [
+  "action_in_flight", "activity", "app_active", "freeze_duration", "freeze_ongoing", "freeze_thread",
+  "layout", "memory_pressure", "on_battery", "sync_on", "thermal", "uptime",
+]
+SafeMs = [
+  "freeze_ms", "input_wait_ms",
+]
+SafeCount = [
+  "samples", "tabs_floor", "windows",
+]
+HashedBucket = [
+  "signature",
+]
+Diagnostic = [
+  "freeze_frames", "freeze_images", "freeze_system_cache",
+]
+
+[app_background_evicted]
+SafeEnum = [
+  "ago", "foreground", "kind", "reason",
+]
+
+[app_crashed]
+SafeEnum = [
+  "ago", "foreground", "kind", "reason",
+]
+
+["$exception"]
+SafeEnum = [
+  "$exception_level", "crash_exception_code", "crash_fault_near_null", "crash_gpu_compositor_hang",
+  "crash_layout_dirty_view", "crash_layout_exception", "crash_layout_last_writer", "crash_process",
+  "crash_queue", "crash_signal", "crash_subtype", "crash_termination", "crash_termination_indicator",
+  "crash_thread", "crashed_build", "crashed_engine_version", "crashed_version", "source",
+]
+Diagnostic = [
+  "$exception_list", "$exception_types", "$exception_values", "crash_fatal_at", "crash_images",
+  "crash_posted_from", "ctx_webui_pages", "objc_exception",
+]
+SafeCount = [
+  "crash_layout_writes_appearance", "crash_layout_writes_appearance_changes", "crash_layout_writes_callbacks",
+  "crash_layout_writes_effect", "crash_layout_writes_glass", "crash_layout_writes_page",
+  "crash_layout_writes_reentrant", "crash_layout_writes_traffic", "crash_termination_code", "crash_uptime_s",
+  "crash_vm_writable_mb", "crashed_minutes_ago",
+]
+
+[daily_active]
+SafeEnum = [
+  "$app_name", "$app_version", "$environment", "$geoip_disable", "$lib", "$lib_version", "$os",
+  "$process_person_profile", "arch", "channel", "daily", "first", "monthly", "os_major", "weekly",
+]
+
+[query_only]
+External = [
+  "$browser", "$current_url", "$device_type", "$elements_chain", "$geoip_country_code", "$host", "$pathname",
+  "$raw_user_agent", "$referring_domain", "app_build", "app_version", "ardia_device", "attachment_count",
+  "attachments", "bot", "bytes", "cli_version", "clicks", "component", "contact", "control", "created_at",
+  "description", "diagnostics", "distinct_id", "event", "feedback_id", "first_timestamp", "fps", "fps_source",
+  "frame_gap_us", "has_recording", "has_trace", "ingest_key", "install_id", "issue_error", "issue_number",
+  "issue_url", "last_timestamp", "os_version", "outcome", "page_address", "pre_draw_wait_us", "target_hz",
+  "title", "uuid", "version", "watch_days", "watch_until", "window_kind", "work_us",
+]

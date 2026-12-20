@@ -13,6 +13,7 @@ default = ["enabled"]
 enabled = []
 
 [dependencies]
+ardia-flight-recorder.workspace = true
 ardia-platform.workspace = true
 serde_json.workspace = true
 log.workspace = true

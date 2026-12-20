@@ -23,6 +23,7 @@ pub use kinds::{Category, HELD_BUCKETS_MS, Kind, Stage, held_bucket_ms};
 pub use registry::{Surface, Token};
 
 use crate::record::{ENABLED, now_ns};
+use crate::trace::flight::{EventKind, Tail, note as record_flight};
 
 pub const STUCK_EVENT: &str = "app_stuck";
 const EXIT_MARKER: &str = "profile-exit";
@@ -37,6 +38,7 @@ pub(crate) enum Delivery<'a> {
 }
 
 pub(crate) struct Watchdog {
+    stall: Option<(u64, Tail)>,
     registry: registry::Registry,
     gates: gates::Gates,
     frustration: frustration::Frustration,
@@ -50,6 +52,7 @@ pub(crate) struct Watchdog {
 impl Watchdog {
     pub(crate) const fn new() -> Self {
         Self {
+            stall: None,
             registry: registry::Registry::new(),
             gates: gates::Gates::new(),
             frustration: frustration::Frustration::new(),
@@ -286,6 +289,7 @@ pub fn category_of(window: u64) -> Option<Category> {
 
 pub fn window_opened(window: u64, category: Category) {
     if ENABLED && window != 0 {
+        record_flight(EventKind::WindowEvent, 1, 0);
         with_watchdog(|watchdog, now| watchdog.window_opened(window, category, now));
     }
 }
@@ -298,6 +302,7 @@ pub fn window_tracked(window: u64, category: Category) {
 
 pub fn window_closed(window: u64) {
     if ENABLED && window != 0 {
+        record_flight(EventKind::WindowEvent, 0, 0);
         with_watchdog(|watchdog, now| watchdog.window_closed(window, now));
     }
 }
@@ -306,6 +311,7 @@ pub fn ardia_focused(window: Option<u64>) {
     if !ENABLED {
         return;
     }
+    record_flight(EventKind::FocusChange, u16::from(window.is_some()), 0);
     let mut watchdog = WATCHDOG.lock();
     watchdog.health.set_focused(window);
     if let Some(window) = window {
@@ -360,7 +366,32 @@ pub(crate) fn drain(
     now_ns: u64,
     delivery: Delivery<'_>,
 ) -> Vec<(&'static str, Map<String, Value>)> {
-    WATCHDOG.lock().drain(now_ns, delivery)
+    let total = crate::hang_total();
+    let changed = total > 0
+        && WATCHDOG
+            .lock()
+            .stall
+            .as_ref()
+            .is_none_or(|(seen, _)| *seen != total);
+    let tail = if changed {
+        crate::recent_hangs()
+            .first()
+            .map(|hang| Tail::capture(hang.at_ns))
+    } else {
+        None
+    };
+    let mut watchdog = WATCHDOG.lock();
+    if let Some(tail) = tail {
+        watchdog.stall = Some((total, tail));
+    }
+    watchdog.drain(now_ns, delivery)
+}
+
+pub(crate) fn before_stall(at_ns: u64) -> Tail {
+    WATCHDOG
+        .try_lock()
+        .and_then(|watchdog| watchdog.stall.filter(|(_, tail)| tail.until_ns == at_ns))
+        .map_or_else(|| Tail::capture(at_ns), |(_, tail)| tail)
 }
 
 pub(crate) fn launched(data_dir: &Path, now_ms: u64) {

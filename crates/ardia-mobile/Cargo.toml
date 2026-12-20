@@ -11,6 +11,7 @@ doctest = false
 crate-type = ["staticlib", "lib"]
 
 [dependencies]
+ardia-flight-recorder.workspace = true
 ardia-browsing-core.workspace = true
 ardia-content-rules.workspace = true
 ardia-omnibox.workspace = true

@@ -1,3 +1,5 @@
+pub mod flight;
+
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::Path;

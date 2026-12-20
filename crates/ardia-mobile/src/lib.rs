@@ -33,6 +33,7 @@ mod delivery;
 mod error;
 mod events;
 mod features;
+mod flight;
 mod groups;
 mod library;
 mod logging;
@@ -76,6 +77,7 @@ pub use crate::features::{
     MobileFeatureArea, MobileFeatureInfo, MobileFeatureSupport, MobilePlatform,
     is_mobile_feature_available, mobile_features_for,
 };
+pub use crate::flight::FlightSample;
 pub use crate::groups::TabGroups;
 pub use crate::library::{BookmarkAdded, SettingEntry, Settings, Space};
 pub use crate::logging::{CoreLogger, LogLevel, clear_logger, set_logger};

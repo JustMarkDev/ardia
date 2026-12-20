@@ -168,16 +168,13 @@ fn stall(at_ns: u64, us: u64, culprit: &'static str, period: Option<u64>) {
     hangs.recent[slot] = Some(hang);
     hangs.next = (slot + 1) % MAX_HANGS;
     hangs.total += 1;
-    let queued = counted && us >= HANG_EVENT_FLOOR_US && hangs.queued_ever < MAX_HANG_EVENTS;
-    if queued {
+    if counted && eventful && hangs.queued_ever < MAX_HANG_EVENTS {
         hangs.queued_ever += 1;
         hangs.queued.push(hang);
     }
     drop(hangs);
     drop(deciding);
-    if queued {
-        crate::wake_reporter();
-    }
+    crate::wake_reporter();
 }
 
 pub fn recent_hangs() -> Vec<Hang> {

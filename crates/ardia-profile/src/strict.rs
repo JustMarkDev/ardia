@@ -481,25 +481,27 @@ pub(crate) fn note_span(name: &'static str, start_ns: u64, elapsed: Duration) {
     checks::note_span(name, start_ns, elapsed);
 }
 
-#[cfg(debug_assertions)]
 #[inline]
 pub fn frame_began() {
+    crate::trace::flight::note(ardia_flight_recorder::EventKind::FrameStart, 0, 0);
+    #[cfg(debug_assertions)]
     checks::frame_began();
 }
 
-#[cfg(not(debug_assertions))]
-#[inline(always)]
-pub fn frame_began() {}
-
-#[cfg(debug_assertions)]
 #[inline]
 pub fn frame(slot: FrameSlot, frame: &PresentedFrame) {
+    let micros = frame
+        .submitted_at
+        .saturating_duration_since(frame.draw_start)
+        .as_micros();
+    crate::trace::flight::note(
+        ardia_flight_recorder::EventKind::FrameEnd,
+        slot as u16,
+        u16::try_from(micros).unwrap_or(u16::MAX),
+    );
+    #[cfg(debug_assertions)]
     checks::frame(slot, frame);
 }
-
-#[cfg(not(debug_assertions))]
-#[inline(always)]
-pub fn frame(_slot: FrameSlot, _frame: &PresentedFrame) {}
 
 #[cfg(debug_assertions)]
 pub fn snapshot_json() -> Value {

@@ -127,7 +127,7 @@ impl AppCoordinator {
             }
             "closed.restore" => self.control_closed_restore(params),
             "methods" => Ok(crate::control_protocol::catalog()),
-            "profile" => Ok(ardia_profile::snapshot_json()),
+            "profile" => Ok(ardia_profile::trace::flight::profile()),
             "status" => Ok(self.control_status()),
             "input" => {
                 if !crate::synthetic_input::enabled() {
@@ -612,6 +612,7 @@ mod profile_tests {
         assert_eq!(answer["id"], 7);
         let result = &answer["result"];
         assert_eq!(result["enabled"], ardia_profile::ENABLED);
+        assert!(result["flight"].is_array());
         for key in [
             "spans",
             "frames",

@@ -127,6 +127,13 @@ impl WatchHub {
             let next = reader();
             let mut guard = self.state.lock();
             let previous = std::mem::replace(&mut *guard, next);
+            if previous.memory_pressure != next.memory_pressure {
+                ardia_profile::trace::flight::note(
+                    ardia_profile::trace::flight::EventKind::MemoryPressure,
+                    next.memory_pressure.severity().into(),
+                    0,
+                );
+            }
             previous.on_battery != next.on_battery
                 || previous.low_power_mode != next.low_power_mode
                 || previous.memory_pressure != next.memory_pressure

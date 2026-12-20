@@ -1,0 +1,21 @@
+id: flight-recorder-hot-path
+language: rust
+severity: error
+message: "Keep flight recording and snapshots numeric, allocation-free and nonblocking."
+files:
+  - crates/ardia-flight-recorder/src/**/*.rs
+ignores:
+  - crates/ardia-flight-recorder/src/tests.rs
+  - crates/ardia-flight-recorder/src/proofs.rs
+rule:
+  any:
+    - all:
+        - any:
+            - kind: type_identifier
+            - kind: primitive_type
+            - kind: identifier
+        - regex: '^(Mutex|RwLock|Condvar|OnceLock|LazyLock|Box|Arc|Rc|Vec|VecDeque|HashMap|String|str|Cow|Path|PathBuf|OsString|CString|alloc|format|vec|to_string|to_owned|lock|read_lock|write_lock|spin_loop|park|sleep)$'
+    - pattern: '$A.lock()'
+    - pattern: '$A.try_lock()'
+    - pattern: '$A.to_vec()'
+    - kind: unsafe_block
