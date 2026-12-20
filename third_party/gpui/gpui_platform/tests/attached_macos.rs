@@ -160,16 +160,19 @@ mod macos {
             native_hits::run();
             return;
         }
-        layout_observation_hooks_appkits_crash_handler();
-        attached_launch_leaves_the_host_application_alone(app, &host_delegate);
-        a11y_window_teardown_preserves_kvo_observers();
-        layout_cycle::run();
-        appearance_change_defers_traffic_light_layout();
-        appearance_change_defers_callback_and_coalesces_repeated_notices();
-        resize_places_traffic_lights_before_the_pass_commits();
-        appkit_retiling_the_titlebar_leaves_the_traffic_lights_placed();
-        traffic_lights_hold_still_while_a_sheet_is_attached();
-        a_hosted_window_dropped_during_a_sheet_gives_the_host_its_buttons_back_after_it();
+        std::thread::scope(|scope| {
+            scope.spawn(the_frame_tap_films_hidden_windows_only_when_switched_on);
+            layout_observation_hooks_appkits_crash_handler();
+            attached_launch_leaves_the_host_application_alone(app, &host_delegate);
+            a11y_window_teardown_preserves_kvo_observers();
+            layout_cycle::run();
+            appearance_change_defers_traffic_light_layout();
+            appearance_change_defers_callback_and_coalesces_repeated_notices();
+            resize_places_traffic_lights_before_the_pass_commits();
+            appkit_retiling_the_titlebar_leaves_the_traffic_lights_placed();
+            traffic_lights_hold_still_while_a_sheet_is_attached();
+            a_hosted_window_dropped_during_a_sheet_gives_the_host_its_buttons_back_after_it();
+        });
         a_frame_moves_the_traffic_lights_as_it_presents(112);
         attached_application_runs_embedded();
         windows_keep_key_appearance_while_the_app_is_inactive();
@@ -229,7 +232,6 @@ mod macos {
         option_letters_reach_the_input_method_after_the_keymap_declines_them();
         a_key_down_follows_only_its_own_declined_key_equivalent();
         html_only_clipboard_reads_as_plain_text_on_the_main_thread();
-        the_frame_tap_films_hidden_windows_only_when_switched_on();
         println!("attached_macos: all checks passed");
     }
 
@@ -271,7 +273,7 @@ mod macos {
                 "the hidden window's frames are logged (deep color {deep_color}), got {frames}: {logged}"
             );
             let deadline = std::time::Instant::now() + HIDDEN_FILM_DEADLINE;
-            let mut encoded = 0;
+            let mut encoded = encoded_frames(&film);
             while encoded < HIDDEN_FILM_DRAWS && std::time::Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 encoded = encoded_frames(&film);
@@ -477,6 +479,19 @@ mod macos {
             let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
             let _: () = msg_send![center, postNotificationName: &*name, object: ptr::null_mut::<AnyObject>()];
         }
+    }
+
+    fn drain_window_teardown(platform: &dyn Platform) {
+        let (finished, mut finish) = counter();
+        platform
+            .foreground_executor()
+            .spawn(async move { finish() })
+            .detach();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while finished.get() == 0 && std::time::Instant::now() < deadline {
+            run_main_queue(0.001);
+        }
+        assert_eq!(finished.get(), 1, "foreground window teardown stalled");
     }
 
     fn run_main_queue(seconds: f64) {
@@ -926,7 +941,7 @@ mod macos {
 
         let kept_view = unsafe { Retained::retain(gpui_view) }.expect("the GPUI view");
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
         drop(attachment);
         assert!(
             shown_classes(content_view).is_empty(),
@@ -1003,6 +1018,7 @@ mod macos {
             assert!(effect.order > scene.attached_native_views().next().unwrap().order);
             assert!(scene.liquid_glass_regions[0].order > effect.order);
             window.draw(&scene);
+            finish_single_present(&*window);
         };
         let stacked = || {
             shown_classes(content_view)
@@ -1075,7 +1091,7 @@ mod macos {
         assert_eq!(stacked(), order);
 
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
         drop(attachment);
     }
 
@@ -1318,6 +1334,7 @@ mod macos {
         scene.insert_primitive(page_view(7, scaled(0., 0., 1200., 1000.)));
         scene.finish();
         window.draw(&scene);
+        finish_single_present(&*window);
 
         let first_responder =
             || -> *mut AnyObject { unsafe { msg_send![&*host_window, firstResponder] } };
@@ -1372,7 +1389,7 @@ mod macos {
 
         drop(attachment);
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
         assert!(subviews(&*host_view).is_empty());
     }
 
@@ -1477,6 +1494,7 @@ mod macos {
         scene.insert_primitive(page_view(11, scaled(0., 0., 1600., 1200.)));
         scene.finish();
         window.draw(&scene);
+        finish_single_present(&*window);
 
         let info: Retained<AnyObject> = unsafe { msg_send![dragging_info_class(), new] };
         let entered: usize = unsafe { msg_send![gpui_view, draggingEntered: &*info] };
@@ -1505,7 +1523,7 @@ mod macos {
         }
         drop(attachment);
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             let _: () = msg_send![&*host_window, close];
         }
@@ -1741,7 +1759,7 @@ mod macos {
             objc2::ffi::class_replaceMethod(view_class, begin, appkit_begin, c"@@:@@@".as_ptr());
         }
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             let _: () = msg_send![&*host_window, close];
         }
@@ -1789,6 +1807,7 @@ mod macos {
         scene.insert_primitive(page_view(13, scaled(0., 0., 400., 1200.)));
         scene.finish();
         window.draw(&scene);
+        finish_single_present(&*window);
 
         let hit_at = |x: f64| -> *mut AnyObject {
             unsafe {
@@ -1831,7 +1850,7 @@ mod macos {
 
         drop(attachment);
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             let _: () = msg_send![&*host_window, close];
         }
@@ -1929,7 +1948,7 @@ mod macos {
 
         drop(attachment);
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             let _: () = msg_send![&*host_window, close];
         }
@@ -1990,7 +2009,7 @@ mod macos {
         );
 
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             let _: () = msg_send![&*host_window, close];
         }
@@ -2072,6 +2091,7 @@ mod macos {
         scene.insert_primitive(page_view(14, scaled(0., 0., 400., 1200.)));
         scene.finish();
         window.draw(&scene);
+        finish_single_present(&*window);
 
         let gesture = |handled: bool| {
             handles.set(handled);
@@ -2106,7 +2126,7 @@ mod macos {
 
         drop(attachment);
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             let _: () = msg_send![&*host_window, close];
         }
@@ -2170,6 +2190,7 @@ mod macos {
         scene.insert_primitive(scaled_page);
         scene.finish();
         window.draw(&scene);
+        finish_single_present(&*window);
 
         let container: *mut AnyObject = unsafe { msg_send![&*page, superview] };
         let layer = || -> *mut AnyObject { unsafe { msg_send![container, layer] } };
@@ -2237,6 +2258,7 @@ mod macos {
         scene.insert_primitive(page_view(15, device_bounds(200., 150., 400., 300.)));
         scene.finish();
         window.draw(&scene);
+        finish_single_present(&*window);
         let alpha: f64 = unsafe { msg_send![container, alphaValue] };
         let bounds: Rect = unsafe { msg_send![container, bounds] };
         let frame: Rect = unsafe { msg_send![container, frame] };
@@ -2252,7 +2274,7 @@ mod macos {
 
         drop(attachment);
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             let _: () = msg_send![&*host_window, close];
         }
@@ -2282,6 +2304,7 @@ mod macos {
             ));
             scene.finish();
             window.draw(&scene);
+            finish_single_present(&*window);
         };
         let frame_of = |view: *const AnyObject| -> Rect { unsafe { msg_send![view, frame] } };
         let superview_of =
@@ -2346,7 +2369,7 @@ mod macos {
             "letting go of a page in full screen leaves it there"
         );
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             let _: () = msg_send![&*host_window, close];
         }
@@ -2453,6 +2476,7 @@ mod macos {
             ));
             scene.finish();
             window.draw(&scene);
+            finish_single_present(window);
         };
         let frame_of = |view: *const AnyObject| -> Rect { unsafe { msg_send![view, frame] } };
         let superview_of =
@@ -2559,7 +2583,7 @@ mod macos {
 
         drop(plain_attachment);
         drop((first, second, plain));
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             for window in [&first_window, &second_window, &plain_window] {
                 let _: () = msg_send![&**window, close];
@@ -2745,7 +2769,7 @@ mod macos {
         );
         set_host_visible(&host, false);
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn hosted_window_can_be_replaced_at_once() {
@@ -2865,7 +2889,7 @@ mod macos {
         );
 
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn a_held_escape_comes_back_from_cancel_operation_still_held() {
@@ -2918,7 +2942,7 @@ mod macos {
         );
 
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     unsafe extern "C" {
@@ -3029,7 +3053,7 @@ mod macos {
             method_setImplementation(do_command, ORIGINAL_DO_COMMAND.get());
         }
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     thread_local! {
@@ -3129,7 +3153,7 @@ mod macos {
             method_setImplementation(insert, ORIGINAL_INSERT.get());
         }
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn option_key_event(window: &AnyObject, key: &CStr, key_code: u16) -> Retained<AnyObject> {
@@ -3225,7 +3249,7 @@ mod macos {
             method_setImplementation(do_command, ORIGINAL_DO_COMMAND.get());
         }
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn text_view_string(view: &AnyObject) -> String {
@@ -3278,6 +3302,7 @@ mod macos {
         scene.insert_primitive(page_view(8, scaled(0., 0., 1200., 1000.)));
         scene.finish();
         window.draw(&scene);
+        finish_single_present(&*window);
         window.set_focused_native_view(Some(page_id));
         let first_responder: *mut AnyObject = unsafe { msg_send![&*host_window, firstResponder] };
         assert!(ptr::eq(first_responder, &*page));
@@ -3331,7 +3356,7 @@ mod macos {
         }
         drop(attachment);
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn html_only_clipboard_reads_as_plain_text_on_the_main_thread() {
@@ -3388,7 +3413,7 @@ mod macos {
         window.draw(&scene);
         drop(window);
         drop(attachment);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn metal_layer(window: &dyn PlatformWindow) -> *mut AnyObject {
@@ -3659,7 +3684,7 @@ mod macos {
             assert_eq!(presents(&*window), count, "{step}");
         }
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn own_window_presents_native_view_motion_with_the_transaction() {
@@ -3706,7 +3731,7 @@ mod macos {
         }
         drop(window);
         drop(attachment);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn page_view_ptr(page: &AnyObject) -> *mut AnyObject {
@@ -4235,7 +4260,7 @@ mod macos {
 
         let _ = (under_shot.height, rest_shot.width);
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn composite_effect_view(
@@ -4332,7 +4357,7 @@ mod macos {
             "back in light, no dark backing is left over: {light_again:?}"
         );
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn pinned_appearance(view: *mut AnyObject) -> Option<String> {
@@ -4425,7 +4450,7 @@ mod macos {
         set_window_appearance(ns_window, c"NSAppearanceNameDarkAqua");
         assert_eq!(draw(), dark, "glass pins dark again");
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     extern "C" fn fullscreen_test_style_mask(this: &AnyObject, _: Sel) -> usize {
@@ -4700,7 +4725,7 @@ mod macos {
             );
         }
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
         println!("attached_macos: native full-screen visual-effect check passed");
     }
 
@@ -4938,7 +4963,7 @@ mod macos {
         window.set_keeps_key_appearance(false);
         check(true, "unfocused again");
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn a_frame_without_the_fade_hides_its_layer_while_a_later_fade_waits() {
@@ -4994,7 +5019,7 @@ mod macos {
             "one layer for the newest fade"
         );
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     const VISIBLE_FADE_ENV: &str = "GPUI_ATTACHED_VISIBLE_FADE";
@@ -5272,7 +5297,7 @@ mod macos {
 
         drop(window);
         drop(attachments);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn undrawable_surface(bounds: Bounds<ScaledPixels>) -> gpui::PaintSurface {
@@ -5336,7 +5361,7 @@ mod macos {
             window.debug_state()
         );
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn park_unseen(window: &dyn PlatformWindow) {
@@ -5426,7 +5451,7 @@ mod macos {
         }
         drop(attachment);
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
         a_layout_waiting_on_the_gpu_reaches_a_window_parked_meanwhile();
     }
 
@@ -5507,7 +5532,7 @@ mod macos {
         );
         drop(attachment);
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn material_motion_submits_on_the_first_display_link_callback() {
@@ -5816,7 +5841,7 @@ mod macos {
             );
         }
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn shown_glass_x(content_view: *mut AnyObject) -> Option<f64> {
@@ -5890,7 +5915,7 @@ mod macos {
             "the last frame's layout is installed with its drawable, glass at {shown}"
         );
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn a_closed_window_presents_nothing_its_stalled_gpu_schedules_later() {
@@ -5948,7 +5973,7 @@ mod macos {
             "a closed window presents nothing its GPU schedules later"
         );
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn a_closed_host_presents_nothing_its_stalled_gpu_schedules_later() {
@@ -5980,7 +6005,7 @@ mod macos {
             "a closed host presents nothing its GPU schedules later"
         );
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn a_deferred_frame_sets_the_layer_opacity_as_it_presents() {
@@ -6050,7 +6075,7 @@ mod macos {
         );
         drop(attachment);
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn a_page_wakes_behind_the_shown_page_while_frames_wait_for_the_gpu() {
@@ -6130,7 +6155,7 @@ mod macos {
         drop(woken_attachment);
         drop(shown_attachment);
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn a_woken_page_stays_warming_over_queued_frames_that_showed_it() {
@@ -6215,7 +6240,7 @@ mod macos {
         drop(woken_attachment);
         drop(shown_attachment);
         drop(window);
-        run_main_queue(0.2);
+        drain_window_teardown(platform.as_ref());
     }
 
     extern "C" fn pointer_left_of_center(_: &AnyObject, _: Sel) -> Point {
@@ -6406,7 +6431,7 @@ mod macos {
             "attached_macos: render_to_image {device_width}x{device_height} took {full_took:?}, half took {half_took:?}"
         );
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn own_deep_color_window_draws_half_floats_without_edr() {
@@ -6475,7 +6500,7 @@ mod macos {
                 "deep color {deep_color} read {read:?} for {levels:?}"
             );
             drop(window);
-            run_main_queue(0.1);
+            drain_window_teardown(platform.as_ref());
         }
     }
 
@@ -6600,7 +6625,7 @@ mod macos {
         assert!(has_key_appearance(&sub));
         drop(on_sub);
         drop(on_base);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             let _: () = msg_send![&*sub, close];
             let _: () = msg_send![&*base, close];
@@ -6728,7 +6753,7 @@ mod macos {
             }
             for (hosted, host, _) in patched {
                 drop(hosted);
-                run_main_queue(0.05);
+                drain_window_teardown(platform.as_ref());
                 unsafe {
                     let _: () = msg_send![&*host, close];
                 }
@@ -6773,7 +6798,7 @@ mod macos {
         a_patched_subclass_calling_super_reaches_its_superclass_once(&platform);
         patching_any_classes_in_any_order_keeps_appkit_dispatch(&platform);
         drop(own);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
         unsafe {
             let _: () = msg_send![&*host, close];
             let _: () = msg_send![&*bystander, close];
@@ -7023,7 +7048,7 @@ mod macos {
         let own_window = unsafe { Retained::retain(gpui_ns_window(&*own)) }.expect("an NSWindow");
         check_traffic_lights_hold_still_during_sheet("own window", &own, &own_window);
         drop(own);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
 
         let host = offscreen_host_window();
         let (hosted, _) = open_hosted(&platform, 85, &host, None);
@@ -7398,7 +7423,7 @@ mod macos {
         window.set_background_appearance(WindowBackgroundAppearance::Blurred);
         window.show_character_palette();
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn appearance_change_defers_callback_and_coalesces_repeated_notices() {
@@ -7474,7 +7499,7 @@ mod macos {
             "a real appearance change still reaches the callback"
         );
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn resize_places_traffic_lights_before_the_pass_commits() {
@@ -7516,7 +7541,7 @@ mod macos {
             }
         }
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn appkit_retiling_the_titlebar_leaves_the_traffic_lights_placed() {
@@ -7567,7 +7592,7 @@ mod macos {
             eprintln!("attached_macos: this AppKit has no window sharing badge to check");
         }
         drop(window);
-        run_main_queue(0.1);
+        drain_window_teardown(platform.as_ref());
     }
 
     fn window_button_origins(ns_window: *mut AnyObject) -> [(f64, f64); 3] {

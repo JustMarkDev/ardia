@@ -259,6 +259,19 @@ UTF8_OUTPUT = {"encoding": "utf-8", "errors": "replace"}
 LIBTEST_LIST_SUMMARY = re.compile(r"^(\d+) tests?, \d+ benchmarks?$", re.MULTILINE)
 MACOS_APP_HARNESS = ("ardia-app", "macos_harnesses")
 MACOS_ATTACHED_HARNESSES = frozenset({("gpui_platform", "attached_macos")})
+MACOS_RENDERER_FREE_SCALE = ("ardia-ui", "scale")
+MACOS_ATTACHED_COMPATIBLE_TARGETS = frozenset({
+    ("ardia-hotpatch", "ardia-hotpatch"),
+    ("ardia-import-readers", "ardia_import_readers"),
+    ("ardia-sync", "ardia_sync"),
+    ("gpui", "gpui"),
+})
+MACOS_ATTACHED_COMPATIBLE_MODULES = (
+    "ardia-app/integration/platform::bundle_script::",
+    "ardia-app/ardia_app/platform::adversarial_tests::macos::",
+    "ardia-app/ardia_app/platform::folder_watch::tests::",
+    "ardia-app/ardia_app/platform::update_prewarm::tests::",
+)
 MACOS_ONLY_TEST_CRATES = frozenset({"gpui_macos", "gpui_apple", "ardia-webkit", "ardia-hotpatch"})
 LINUX_TESTS_MANIFEST = "manifest.json"
 LINUX_TESTS_ARCHIVE = "linux-tests.tar.zst"
@@ -3238,7 +3251,7 @@ def split_macos_harnesses(harnesses):
 def headless_lanes(executables, headless, **options):
     lanes = []
     for pair in headless:
-        if pair == ("ardia-ui", "scale") and "ARDIA_SCALE_SESSION_DIR" not in os.environ:
+        if pair == MACOS_RENDERER_FREE_SCALE and "ARDIA_SCALE_SESSION_DIR" not in os.environ:
             lanes += [
                 [harness_job(executables, pair, env_extra={"ARDIA_SCALE_PART": part}, **options)]
                 for part in MACOS_SCALE_PARTS
@@ -3297,8 +3310,15 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
     return executables, standard, selectors
 
 
+def can_overlap_attached(job, kinds):
+    if kinds in (("lib",), ("bin",)) and (job.package, job.target) in MACOS_ATTACHED_COMPATIBLE_TARGETS:
+        return True
+    return all(job.identity(name).startswith(MACOS_ATTACHED_COMPATIBLE_MODULES) for name in job.names)
+
+
 class MacosTests:
-    def __init__(self, pool, listing, workers, packages, targets):
+    def __init__(self, pool, listing, workers, native, packages, targets):
+        self.native = native
         self.pool = pool
         self.listing = listing
         self.workers = workers
@@ -3308,7 +3328,7 @@ class MacosTests:
         self.errors = []
         self.executables = {}
         self.attached = None
-        self.deferred = []
+        self.deferred = [] if MACOS_ATTACHED_HARNESSES.intersection(targets) else None
         self.lanes = {}
         self.visual = {}
         self.selectors = None
@@ -3336,11 +3356,24 @@ class MacosTests:
 
     def run_attached(self, pair):
         wait_for_ffmpeg(self.cancelled)
-        return run_harness_binary(*self.executables[pair], capture_output=True, cancelled=self.cancelled)
+        output = run_harness_binary(*self.executables[pair], capture_output=True, cancelled=self.cancelled)
+        self.listing.submit(self.run, self.release_deferred).result()
+        return output
+
+    def release_deferred(self):
+        pending, self.deferred = self.deferred, None
+        for task, *args in pending:
+            task(*args)
+
+    def enqueue(self, jobs):
+        if jobs:
+            self.queue.add(jobs)
+            self.early.extend(self.workers.submit(self.run, self.queue.work) for _ in range(min(2, len(jobs))))
 
     def start(self, pair, executable, kinds):
-        if self.attached:
-            self.attached.result()
+        if self.deferred is not None and "test" in kinds and pair in self.targets and pair != MACOS_RENDERER_FREE_SCALE:
+            self.deferred.append((self.start, pair, executable, kinds))
+            return
         if "test" in kinds and pair in self.targets and pair in MACOS_HEADLESS_HARNESSES:
             for lane in headless_lanes(self.executables, [pair], cancelled=self.cancelled):
                 self.visual.setdefault(pair, []).append((lane, self.pool.submit(self.run, run_lane, lane)))
@@ -3356,9 +3389,15 @@ class MacosTests:
                 [entry], [pair[0]], focused=self.selectors is not None, selectors=self.selectors, cancelled=self.cancelled,
             )
             jobs = result[0]
-            if jobs:
-                self.queue.add(jobs)
-                self.early.extend(self.workers.submit(self.run, self.queue.work) for _ in range(min(2, len(jobs))))
+            if self.deferred is None:
+                self.enqueue(jobs)
+            else:
+                ready, blocked = [], []
+                for job in jobs:
+                    (ready if can_overlap_attached(job, kinds) else blocked).append(job)
+                self.enqueue(ready)
+                if blocked:
+                    self.deferred.append((self.enqueue, blocked))
             return result
 
     def linked(self, pair, executable, kinds=("test",)):
@@ -3370,21 +3409,12 @@ class MacosTests:
                 return
             self.executables[pair] = executable
             if pair in MACOS_ATTACHED_HARNESSES:
-                self.attached = self.pool.submit(self.run, self.run_attached, pair)
-                for task in self.deferred:
-                    self.schedule(*task)
-                self.deferred.clear()
+                self.attached = self.native.submit(self.run, self.run_attached, pair)
                 return
             if pair != MACOS_APP_HARNESS and pair not in MACOS_HEADLESS_HARNESSES:
                 return
         elif pair[0] not in self.packages:
             return
-        if MACOS_ATTACHED_HARNESSES.intersection(self.targets) and not self.attached:
-            self.deferred.append((pair, executable, kinds))
-        else:
-            self.schedule(pair, executable, kinds)
-
-    def schedule(self, pair, executable, kinds):
         key = (*pair, kinds)
         if self.binaries.setdefault(key, executable) != executable:
             raise ValueError(f"conflicting test binaries for {key}")
@@ -3398,6 +3428,8 @@ class MacosTests:
             raise self.errors[0]
         remaining = [entry for entry in standard if entry not in self.listed]
         jobs, expected, ignored = macos_libtest_jobs(remaining, packages, focused=not all_tests, selectors=selectors)
+        if self.attached:
+            print(self.attached.result(), end="", flush=True)
         if self.early:
             self.queue.add(jobs)
         for result in results:
@@ -3435,8 +3467,9 @@ def run_macos(packages, output, *, run_visual=False, run_attached=False, **optio
     targets = expected_macos_harnesses(packages, run_visual=run_visual, run_attached=run_attached)
     cpus = os.cpu_count() or 4
     with ThreadPoolExecutor(max_workers=min(3, max(1, cpus // 2))) as pool, \
-            ThreadPoolExecutor(max_workers=min(2, cpus)) as workers, ThreadPoolExecutor(max_workers=1) as listing:
-        streaming = MacosTests(pool, listing, workers, packages, targets)
+            ThreadPoolExecutor(max_workers=min(2, cpus)) as workers, ThreadPoolExecutor(max_workers=1) as listing, \
+            ThreadPoolExecutor(max_workers=1) as native:
+        streaming = MacosTests(pool, listing, workers, native, packages, targets)
         try:
             run_macos_tests(packages, output, streaming, **options)
         except BaseException:
@@ -3481,6 +3514,9 @@ def run_macos_tests(
         finish_clippy(start_clippy(packages, clippy_target_dir))
     if streaming.errors:
         raise streaming.errors[0]
+    if streaming.listed and not streaming.attached:
+        for pair in MACOS_ATTACHED_HARNESSES.intersection(targets):
+            streaming.linked(pair, executables[pair])
     jobs, expected, ignored = streaming.inventory(standard, packages, all_tests, selectors)
     selected = {job.identity(name) for job in jobs for name in job.names}
 
@@ -3489,8 +3525,6 @@ def run_macos_tests(
         expected.add(f"{package}/{target}/@harness")
 
     headless, own_lane, serial, attached = split_macos_harnesses(harnesses)
-    if streaming.attached:
-        print(streaming.attached.result(), end="", flush=True)
 
     clippy_crates = planner_cfg_helpers().macos_clippy_crates(packages) if macos_clippy and clippy_target_dir is None else []
     macos_linting = None
