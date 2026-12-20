@@ -214,6 +214,10 @@ impl BarUi {
         self.context_menu.is_some() || !self.panels.is_empty()
     }
 
+    pub fn holds_keyboard(&self) -> bool {
+        self.dialog.is_some() || self.prompt.is_some()
+    }
+
     pub fn open_panel(&mut self, panel: Panel, sprung: bool) {
         if self
             .panels
@@ -315,6 +319,12 @@ pub fn escape(window: &WindowId, cx: &mut App) -> bool {
         cx.notify();
         true
     })
+}
+
+pub fn holds_keyboard(window: &WindowId, cx: &App) -> bool {
+    cx.try_global::<BarWindows>()
+        .and_then(|all| all.0.get(window))
+        .is_some_and(|ui| ui.read(cx).holds_keyboard())
 }
 
 pub fn ui_for(window: &WindowId, cx: &mut App) -> Entity<BarUi> {

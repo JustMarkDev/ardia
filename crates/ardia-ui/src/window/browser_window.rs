@@ -135,7 +135,7 @@ pub struct SidebarResizeDrag;
 #[derive(Default)]
 struct OverlayState {
     occludes_page: bool,
-    sidebar_editor_open: bool,
+    keyboard_overlay_open: bool,
 }
 
 pub struct BrowserWindowView {
@@ -5732,9 +5732,11 @@ impl BrowserWindowView {
         let sidebar_editor_open = crate::sidebar::search_tabs::is_open(key)
             || crate::sidebar::icon_picker::is_open(key)
             || crate::sidebar::tile_letters::open_tab(key).is_some();
-        if self.overlay_state.sidebar_editor_open && !sidebar_editor_open {
+        let keyboard_overlay_open =
+            sidebar_editor_open || crate::bookmarks_bar::holds_keyboard(&self.window_id, cx);
+        if self.overlay_state.keyboard_overlay_open && !keyboard_overlay_open {
             cx.defer_in(window, |view, window, cx| {
-                if view.overlay_state.sidebar_editor_open
+                if view.overlay_state.keyboard_overlay_open
                     || window
                         .focused(cx)
                         .is_some_and(|focus| focus.is_rendered(window))
@@ -5749,7 +5751,7 @@ impl BrowserWindowView {
                 }
             });
         }
-        self.overlay_state.sidebar_editor_open = sidebar_editor_open;
+        self.overlay_state.keyboard_overlay_open = keyboard_overlay_open;
         let install = self.host.extension_install(&self.window_id);
         let pin_open = self.host.pin_dialog_open(&self.window_id);
         let window_dialog = self.confirm_close || install.is_some() || pin_open;

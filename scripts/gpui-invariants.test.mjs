@@ -202,6 +202,33 @@ test("Copy Link shows its toast before asking the page anything and never waits 
   assert.doesNotMatch(copy, /tab_info\(|evaluate_page\(/, "Copy Link must not wait on the engine or the page before its toast");
 });
 
+test("every sidebar and bookmarks bar overlay that takes the keyboard gives it back when it closes (#12607)", () => {
+  const view = production(read(`${ui}/window/browser_window.rs`));
+  const restore = block(
+    view,
+    /(let sidebar_editor_open =[\s\S]*?self\.overlay_state\.keyboard_overlay_open = keyboard_overlay_open;)/,
+    "the keyboard overlay restore in BrowserWindowView::render",
+  );
+  assert.match(restore, /if self\.overlay_state\.keyboard_overlay_open && !keyboard_overlay_open \{[\s\S]*?refocus_page\(/);
+  const takers = ["sidebar", "bookmarks_bar"].flatMap((dir) =>
+    files(`${ui}/${dir}`, (path) => path.endsWith(".rs")).filter((path) => /\bfocus_input\(/.test(production(read(path)))),
+  );
+  assert.ok(takers.some((path) => path.includes("/bookmarks_bar/")), "the bookmarks bar dialog still focuses its name field");
+  for (const path of takers) {
+    const module = path.slice(ui.length + 1).replace(/(?:\/mod)?\.rs$/, "").split("/");
+    const named = module[0] === "bookmarks_bar" ? "crate::bookmarks_bar::holds_keyboard(" : `crate::${module.join("::")}::`;
+    assert.ok(
+      restore.includes(named),
+      `${path} focuses a text field, so name it in keyboard_overlay_open in BrowserWindowView::render, or its close leaves the keyboard on a removed field and every window shortcut stops working`,
+    );
+  }
+  const bar = production(read(`${ui}/bookmarks_bar/mod.rs`));
+  const holds = block(bar, /pub fn holds_keyboard\(&self\) -> bool \{([\s\S]*?)\n    \}/, "BarUi::holds_keyboard");
+  for (const field of ["dialog", "prompt"]) {
+    assert.match(holds, new RegExp(`self\\.${field}\\.is_some\\(\\)`), `BarUi::holds_keyboard covers ${field}`);
+  }
+});
+
 test("the overflow resync names every TabInfo field and re-reads each engine value Ardia mirrors", () => {
   const types = read("crates/ardia-engine/src/types.rs");
   const struct = block(types, /pub struct TabInfo \{([\s\S]*?)\n\}/, "TabInfo");

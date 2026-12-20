@@ -1018,6 +1018,7 @@ fn the_dialog_hangs_under_the_sidebar_field_docked_and_floating(cx: &mut TestApp
 
     browser.keys(cx, "cmd-s");
     browser.update(cx, |view, _, _| view.snap_dock(0.0));
+    browser.redraw(cx);
     browser.update(cx, |view, window, cx| {
         view.handle(crate::msg::Msg::EdgeHover(true), window, cx);
         view.peek.snap(1.0);
@@ -1756,4 +1757,65 @@ fn an_untouched_bookmark_dialog_field_keeps_undo_and_redo_off_tab_history(cx: &m
         "nothing reached tab history"
     );
     assert!(browser.bounds(cx, "bookmark-dialog").is_some());
+}
+
+fn keys_reach_the_window(browser: &Browser, cx: &mut TestAppContext, case: &str) {
+    assert!(
+        browser.update(cx, |_, window, cx| window
+            .focused(cx)
+            .is_some_and(|focused| focused.is_rendered(window))),
+        "{case}: keyboard focus is left on an element that is no longer drawn"
+    );
+    browser.keys(cx, "cmd-t");
+    assert!(
+        browser.view(cx, |v| v.panel().is_open()),
+        "{case}: the new tab shortcut reaches the window"
+    );
+}
+
+#[gpui::test]
+fn window_shortcuts_still_work_after_bookmark_added_closes(cx: &mut TestAppContext) {
+    use ardia_state::platform::Platform;
+    for platform in Platform::ALL {
+        for how in ["enter", "escape", "Done"] {
+            let case = format!("{platform:?}, Bookmark Added closed with {how}");
+            let browser = Browser::open_on(cx, platform);
+            browser.new_tab(cx, SOLO);
+            browser.redraw(cx);
+            browser.run(cx, "bookmarkPage");
+            browser.redraw(cx);
+            assert!(
+                browser
+                    .bounds(cx, "bookmark-dialog-title:Bookmark Added")
+                    .is_some(),
+                "{case}: Bookmark Added opens"
+            );
+            match how {
+                "Done" => browser.click(cx, "bookmark-dialog-button:Done"),
+                keys => browser.keys(cx, keys),
+            }
+            browser.redraw(cx);
+            assert!(browser.bounds(cx, "bookmark-dialog").is_none(), "{case}");
+            keys_reach_the_window(&browser, cx, &case);
+        }
+    }
+}
+
+#[gpui::test]
+fn window_shortcuts_still_work_after_the_new_folder_prompt_closes(cx: &mut TestAppContext) {
+    use ardia_state::platform::Platform;
+    for platform in Platform::ALL {
+        let case = format!("{platform:?}, New Folder prompt closed with escape");
+        let browser = Browser::open_on(cx, platform);
+        seed(&browser);
+        show_bar(&browser, cx);
+        right_click(&browser, cx, "bookmarks-bar");
+        browser.click(cx, "bookmark-menu:New Folder…");
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "bookmark-prompt").is_some(), "{case}");
+        browser.keys(cx, "escape");
+        browser.redraw(cx);
+        assert!(browser.bounds(cx, "bookmark-prompt").is_none(), "{case}");
+        keys_reach_the_window(&browser, cx, &case);
+    }
 }
