@@ -272,6 +272,50 @@ jobs:
         shell: bash
         run: |
           echo "::notice::Windows GPUI skips the build, smoke test and installer: this change touches no Windows packaging, platform, engine or dependency file."
+      - &start-build-defender
+        name: Start Windows Defender exclusions
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        run: &start-defender-script |
+          trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
+          cd "$RUNNER_TEMP"
+          rm -f defender.pid defender.status defender.log
+          cat > defender-exclusions.ps1 <<'PS1'
+          $ErrorActionPreference = "Stop"
+          try {
+            if ((Get-Service WinDefend -ErrorAction SilentlyContinue).Status -ne "Running") {
+              "Windows Defender is not running"
+              return
+            }
+            if ($env:GITHUB_JOB -like "gpui-*-build") {
+              $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:CARGO_HOME, $env:RUSTUP_HOME, $env:CARGO_TARGET_DIR, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup"))
+              $processes = @("git.exe", "tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")
+            } else {
+              $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE ".cache"))
+              $processes = @("git.exe", "tar.exe", "zstd.exe", "node.exe", "pwsh.exe", "gh.exe", "Ardia.exe")
+              if ($env:FULL -eq "true") {
+                $paths += [System.IO.Path]::GetTempPath()
+                $paths += Join-Path $env:LOCALAPPDATA "Programs\Ardia"
+                $processes += @("ISCC.exe", "Ardia-Setup-$env:SLUG.exe", "Ardia-Setup-$env:SLUG.tmp", "unins000.exe")
+              }
+            }
+            $paths = $paths | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
+            "Defender skips $($paths -join ', ') and $($processes.Count) tools"
+          } catch {
+            "::warning::Defender exclusions unavailable: $($_.Exception.Message)"
+          }
+          PS1
+          cat > defender-worker.sh <<'BASH'
+          set -e
+          trap 'echo "$?" > defender.status.part && mv defender.status.part defender.status' EXIT
+          exec > defender.log 2>&1
+          winpid=$(cat "/proc/$$/winpid")
+          echo "$$ $winpid" > defender.pid.part
+          mv defender.pid.part defender.pid
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File defender-exclusions.ps1
+          BASH
+          nohup bash defender-worker.sh >/dev/null 2>&1 </dev/null &
       - &windows-git
         name: Line endings as committed
         if: env.PACKAGE_BUILD == 'true'
@@ -376,12 +420,40 @@ jobs:
           nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
+      - &join-build-defender
+        name: Wait for Windows Defender exclusions
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        run: &join-defender-script |
+          trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
+          cd "$RUNNER_TEMP"
+          SECONDS=0
+          while [[ ! -f defender.status && $SECONDS -lt 15 ]]; do
+            sleep 0.25
+          done
+          if [[ -f defender.log ]]; then
+            cat defender.log || echo "::warning::Could not read Defender setup log"
+          fi
+          if [[ -f defender.status ]]; then
+            result=$(<defender.status)
+            if [[ "$result" != 0 ]]; then
+              echo "::warning::Defender setup exited with status $result"
+            fi
+          else
+            echo "::warning::Defender setup timed out after waiting 15 seconds"
+            if [[ -f defender.pid ]] && read -r pid winpid < defender.pid &&
+               [[ $pid =~ ^[1-9][0-9]*$ && $winpid =~ ^[1-9][0-9]*$ ]] &&
+               [[ $(cat "/proc/$pid/winpid" 2>/dev/null) == "$winpid" ]]; then
+              taskkill.exe //PID "$winpid" //T //F || echo "::warning::Could not stop Defender setup"
+            fi
+          fi
       - id: env
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
           cache_toolchain: "false"
+          skip_defender: "true"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           cache_path: &windows-cargo-paths |
             ~/.cargo/registry/index
@@ -550,37 +622,7 @@ jobs:
         name: Start Windows Defender exclusions
         if: runner.os == 'Windows' && runner.environment == 'github-hosted'
         shell: bash
-        run: |
-          trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
-          cd "$RUNNER_TEMP"
-          rm -f defender.pid defender.status defender.log
-          cat > defender-exclusions.ps1 <<'PS1'
-          $ErrorActionPreference = "Stop"
-          try {
-            $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE ".cache"))
-            $processes = @("git.exe", "tar.exe", "zstd.exe", "node.exe", "pwsh.exe", "gh.exe", "Ardia.exe")
-            if ($env:FULL -eq "true") {
-              $paths += [System.IO.Path]::GetTempPath()
-              $paths += Join-Path $env:LOCALAPPDATA "Programs\Ardia"
-              $processes += @("ISCC.exe", "Ardia-Setup-$env:SLUG.exe", "Ardia-Setup-$env:SLUG.tmp", "unins000.exe")
-            }
-            $paths = $paths | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
-            Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop
-            "Defender skips $($paths -join ', ') and $($processes.Count) tools"
-          } catch {
-            "::warning::Defender exclusions unavailable: $($_.Exception.Message)"
-          }
-          PS1
-          cat > defender-worker.sh <<'BASH'
-          set -e
-          trap 'echo "$?" > defender.status.part && mv defender.status.part defender.status' EXIT
-          exec > defender.log 2>&1
-          winpid=$(cat "/proc/$$/winpid")
-          echo "$$ $winpid" > defender.pid.part
-          mv defender.pid.part defender.pid
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File defender-exclusions.ps1
-          BASH
-          nohup bash defender-worker.sh >/dev/null 2>&1 </dev/null &
+        run: *start-defender-script
       - name: Configure Git and start the Node 24 probe
         if: env.PACKAGE_BUILD == 'true'
         shell: bash
@@ -700,29 +742,7 @@ jobs:
         name: Wait for Windows Defender exclusions
         if: runner.os == 'Windows' && runner.environment == 'github-hosted'
         shell: bash
-        run: |
-          trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
-          cd "$RUNNER_TEMP"
-          SECONDS=0
-          while [[ ! -f defender.status && $SECONDS -lt 15 ]]; do
-            sleep 0.25
-          done
-          if [[ -f defender.log ]]; then
-            cat defender.log || echo "::warning::Could not read Defender setup log"
-          fi
-          if [[ -f defender.status ]]; then
-            result=$(<defender.status)
-            if [[ "$result" != 0 ]]; then
-              echo "::warning::Defender setup exited with status $result"
-            fi
-          else
-            echo "::warning::Defender setup timed out after waiting 15 seconds"
-            if [[ -f defender.pid ]] && read -r pid winpid < defender.pid &&
-               [[ $pid =~ ^[1-9][0-9]*$ && $winpid =~ ^[1-9][0-9]*$ ]] &&
-               [[ $(cat "/proc/$pid/winpid" 2>/dev/null) == "$winpid" ]]; then
-              taskkill.exe //PID "$winpid" //T //F || echo "::warning::Could not stop Defender setup"
-            fi
-          fi
+        run: *join-defender-script
       - name: Fetch Windows engine, prepare Inno Setup and run script tests
         id: prep
         if: env.PACKAGE_BUILD == 'true'
@@ -1055,6 +1075,7 @@ jobs:
         shell: bash
         run: |
           echo "::notice::Windows GPUI (arm64) skips runs without full Windows scope. Releases, full Windows changes and the full-ci label build Windows Arm64."
+      - *start-build-defender
       - *windows-git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
@@ -1063,12 +1084,14 @@ jobs:
       - *start-windows-sources
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
+      - *join-build-defender
       - id: env
         if: env.PACKAGE_BUILD == 'true'
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}
           cache_toolchain: "false"
+          skip_defender: "true"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           cache_path: *windows-cargo-paths
           target: aarch64-pc-windows-msvc

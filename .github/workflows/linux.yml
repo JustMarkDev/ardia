@@ -285,6 +285,51 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cargo.toml
+            /Cargo.lock
+            /rust-toolchain.toml
+            /packages/core-rs/rust-toolchain.toml
+            /.github/actions/tune-runner/
+            /scripts/ci/free-disk.sh
+            /scripts/ci/gpui-cache-times.py
+            /scripts/ci/gpui-linux-dev-packages.sh
+            /scripts/ci/gpui-linux-sticky.sh
+            /scripts/ci/gpui-tests.py
+            /scripts/ci/rustup.sh
+            /scripts/ci/tune-runner.sh
+      - name: Check out Linux sources during sticky disk and Rust setup
+        if: env.PACKAGE_BUILD == 'true'
+        env:
+          GPUI_SOURCES: |
+            .github/actions/tune-runner
+            apps/browser
+            crates
+            engine/ardiacore
+            engine/ardiacore-desktop/src/ardia/desktop/renderer
+            engine/chromium/src/chrome/browser/ardia
+            packages/core
+            packages/core-rs
+            scripts/ci
+            scripts/lib
+            scripts/linux
+            third_party
+        run: |
+          rm -f "$RUNNER_TEMP/sources.status"
+          cat > "$RUNNER_TEMP/sources.sh" <<'BASH'
+          export GIT_TERMINAL_PROMPT=0
+          for attempt in 1 2 3; do
+            rc=0
+            timeout -k 5 55 git sparse-checkout set --cone --stdin <<< "$GPUI_SOURCES" || rc=$?
+            [[ $rc == 0 ]] && break
+            echo "Linux sparse checkout attempt $attempt failed ($rc)"
+            rm -f .git/index.lock .git/info/sparse-checkout.lock
+          done
+          echo "$rc" > "$RUNNER_TEMP/sources.part" && mv "$RUNNER_TEMP/sources.part" "$RUNNER_TEMP/sources.status"
+          BASH
+          nohup bash "$RUNNER_TEMP/sources.sh" > "$RUNNER_TEMP/sources.log" 2>&1 </dev/null &
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -354,6 +399,15 @@ jobs:
           done
           [ "$failed" = 0 ] || exit 1
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Finish Linux checkout and restore source timestamps
+        if: env.PACKAGE_BUILD == 'true'
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/sources.status"
+          until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.25; done
+          cat "$RUNNER_TEMP/sources.log"
+          [[ -f "$status" ]] || { echo "::error::Linux source checkout timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::Linux source checkout failed"; exit 1; }
           python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$STICKY_ROOT/target/gpui-source-times.json"
       - name: Build binaries
         id: build
@@ -399,6 +453,9 @@ jobs:
           cp "$app_lib" "$bins/libardia_app_host.so"
           cp "$update_verify" "$bins/ardia-update-verify"
           tar -C "$bins" -I 'zstd -T0 -3' -cf "$RUNNER_TEMP/linux-bins-archive/linux-bins.tar.zst" libardia_app_host.so ardia-update-verify
+      - name: Start discarding local sticky disk writes during upload
+        if: steps.sticky_reader.outcome == 'success'
+        run: scripts/ci/gpui-linux-sticky.sh start-discard "$STICKY_ROOT"
       - name: Upload binaries for free packaging and verification
         if: ${{ success() && env.PACKAGE_BUILD == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
