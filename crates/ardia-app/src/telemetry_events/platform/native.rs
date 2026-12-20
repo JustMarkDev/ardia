@@ -25,6 +25,6 @@ pub(crate) fn update_prewarm() -> Option<PrewarmRecord> {
     None
 }
 
-pub(crate) fn cpu_and_wakeups() -> Option<(f64, f64)> {
+pub(crate) fn wakeups() -> Option<u64> {
     None
 }

@@ -18,6 +18,7 @@ mod launch;
 mod memory;
 pub(crate) mod platform;
 mod process_cpu;
+mod process_work;
 
 pub use crashes::{crash_context, crash_owner, plist_string, report_native_crashes};
 pub(crate) use engine::note_engine_counts;
@@ -29,6 +30,9 @@ pub use launch::{
 pub use memory::{Task, memory_fields, sample_memory, tasks_of};
 pub use platform::{load_average, resource_usage, running_image_uuid};
 pub use process_cpu::process_cpu_fields;
+pub use process_work::{
+    MIN_WORK_WINDOW_MS, ProcessWork, WorkSample, WorkShare, work_fields, work_share,
+};
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 60 * MINUTE_MS;
@@ -51,12 +55,12 @@ static HANGS: Mutex<Hangs> = Mutex::new(Hangs {
     open: None,
     taken: ardia_telemetry::PeriodTally::new(BTreeMap::new()),
 });
-static MAIN_WORK: Mutex<Option<(i64, f64, f64)>> = Mutex::new(None);
+static MAIN_WORK: Mutex<Option<WorkSample>> = Mutex::new(None);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Usage {
-    pub page_ins: i64,
-    pub block_reads: i64,
+    pub page_ins: Option<i64>,
+    pub block_reads: Option<i64>,
     pub cpu_ms: i64,
 }
 

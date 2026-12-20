@@ -150,6 +150,7 @@ pub fn prepare_profile(config: &LaunchConfig) -> anyhow::Result<crate::instance:
             config.data_dir.display()
         );
     }
+    crate::launch_journey::mark_startup();
     if let crate::adopt::Prepared::Needed(adoption) = crate::adopt::decide(&config.data_dir, adopts)
     {
         crate::boot::take_adoption(adoption, config).map_err(|refusal| {

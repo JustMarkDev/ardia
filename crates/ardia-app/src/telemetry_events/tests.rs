@@ -105,8 +105,8 @@ fn launch_properties_bucket_and_bound_every_mark() {
         main: Some((
             t0 + 40,
             Some(Usage {
-                page_ins: 3,
-                block_reads: 4,
+                page_ins: Some(3),
+                block_reads: Some(4),
                 cpu_ms: 50,
             }),
         )),
@@ -425,5 +425,155 @@ fn hardware_props_omits_videotoolbox_decode_probes() {
         "hw_decode_h264",
     ] {
         assert!(!props.contains_key(removed), "unexpected {removed}");
+    }
+}
+
+const ADAPTER_FED_FIELDS: [(&str, &[&str]); 4] = [
+    ("perf_memory", &["browser_cpu_pct", "browser_wakeups_per_s"]),
+    (
+        "perf_launch",
+        &[
+            "main_ms",
+            "premain_ms",
+            "premain_offcpu_ms",
+            "main_page_ins",
+            "main_block_reads",
+            "main_cpu_ms",
+            "engine_page_ins",
+            "engine_block_reads",
+            "engine_cpu_ms",
+            "load_1m",
+        ],
+    ),
+    ("app_launched", &["chip", "displays"]),
+    ("perf_freeze", &["thermal", "memory_pressure"]),
+];
+
+fn burn_cpu_for(at_least: Duration) {
+    let started = std::time::Instant::now();
+    let mut spin = 0u64;
+    while started.elapsed() < at_least {
+        spin = std::hint::black_box(spin.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1));
+    }
+}
+
+fn adapter_fed_props() -> BTreeMap<&'static str, Map<String, Value>> {
+    let first = WorkSample {
+        at: 0,
+        work: platform::process_work().expect("this process's CPU time"),
+    };
+    burn_cpu_for(Duration::from_millis(30));
+    let second = WorkSample {
+        at: MIN_WORK_WINDOW_MS,
+        work: platform::process_work().expect("this process's CPU time"),
+    };
+    let now = now_ms();
+    let t0 = now - 1_000;
+    let main_at = crate::premain::process_start_ms().map_or(t0 - 1, |_| now);
+    let usage = resource_usage();
+    let premain = crate::premain::sample(usage.map(|u| u.cpu_ms)).map(|sample| Premain {
+        wall_ms: 1_000,
+        cpu_ms: sample.cpu_ms.map(|cpu| cpu.min(999)),
+    });
+    let launch = launch_properties(&LaunchInput {
+        t0,
+        premain,
+        main: Some((main_at, usage)),
+        engine: Some((now, resource_usage())),
+        first_window: None,
+        tabs: 0,
+        windows: 0,
+        history: 0,
+        oldest_visit: None,
+        boot_time: None,
+        session: session(),
+        load_1m: load_average(),
+        launched_hidden: true,
+        update_prewarm: None,
+    });
+    let freeze = Map::from_iter([
+        ("thermal".to_owned(), json!(platform::thermal_state())),
+        ("memory_pressure".to_owned(), json!(memory_pressure())),
+    ]);
+    BTreeMap::from([
+        ("perf_memory", work_fields(work_share(first, second))),
+        ("perf_launch", launch),
+        ("app_launched", hardware_props()),
+        ("perf_freeze", freeze),
+    ])
+}
+
+#[test]
+fn every_desktop_os_fills_each_adapter_fed_field_or_names_why_it_cannot() {
+    let os = ardia_telemetry::context::platform_os_type();
+    if !ardia_telemetry::schema::DESKTOP_OS_TYPES.contains(&os) {
+        return;
+    }
+    let props = adapter_fed_props();
+    let mut wrong = Vec::new();
+    for (event, fields) in ADAPTER_FED_FIELDS {
+        for field in fields {
+            let empty = props[event].get(*field).is_none_or(Value::is_null);
+            let gap = ardia_telemetry::schema::os_gap(event, field, os);
+            match (empty, gap) {
+                (true, None) => wrong.push(format!(
+                    "{event}.{field} is empty on {os}: fill it through a platform adapter or list it in crates/ardia-telemetry/os-gaps.json"
+                )),
+                (false, Some(_)) => wrong.push(format!(
+                    "{event}.{field} is sent on {os} now: drop its {os} entry from crates/ardia-telemetry/os-gaps.json"
+                )),
+                _ => {}
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(
+        props["perf_memory"]["browser_cpu_pct"]
+            .as_f64()
+            .is_some_and(|pct| pct >= 0.0)
+    );
+}
+
+#[test]
+fn the_cross_os_gap_list_names_only_fields_the_shared_builders_send() {
+    let gaps = ardia_telemetry::schema::os_gaps();
+    let checked: std::collections::BTreeSet<String> = ADAPTER_FED_FIELDS
+        .iter()
+        .flat_map(|(event, fields)| fields.iter().map(move |f| format!("{event}.{f}")))
+        .collect();
+    let launch_marks = crate::launch_journey::launch_mark_properties(
+        &crate::launch_journey::LaunchJourney::default(),
+        0,
+        None,
+        None,
+        |at| at,
+    );
+    for key in gaps.fields.keys() {
+        let (event, field) = key.split_once('.').expect("event.field");
+        let built = checked.contains(key)
+            || (event == "perf_launch"
+                && (launch_properties(&LaunchInput {
+                    t0: 0,
+                    premain: None,
+                    main: None,
+                    engine: None,
+                    first_window: None,
+                    tabs: 0,
+                    windows: 0,
+                    history: 0,
+                    oldest_visit: None,
+                    boot_time: None,
+                    session: session(),
+                    load_1m: None,
+                    launched_hidden: false,
+                    update_prewarm: None,
+                })
+                .contains_key(field)
+                    || launch_marks.contains_key(field)))
+            || gaps.adapters.values().flatten().any(|k| k == key);
+        assert!(
+            built,
+            "{key} is in os-gaps.json but no shared builder sends it"
+        );
     }
 }

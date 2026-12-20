@@ -1,0 +1,84 @@
+{
+  "fields": {
+    "perf_memory.browser_wakeups_per_s": {
+      "linux": "Package idle and interrupt wakeups are a Mach counter (rusage_info_v4). Linux has no per-process equivalent; context switches measure something else, so the rate stays empty instead of mixing units on the dashboard.",
+      "windows": "Package idle and interrupt wakeups are a Mach counter (rusage_info_v4). Windows has no per-process equivalent, so the rate stays empty instead of mixing units on the dashboard."
+    },
+    "perf_launch.chromium_ms": {
+      "linux": "The engine loads the app as a library after Chromium has started (ArdiaAppStart), so there is no moment just before Chromium's run to mark.",
+      "windows": "The engine loads the app as a library after Chromium has started (ArdiaAppStart), so there is no moment just before Chromium's run to mark."
+    },
+    "perf_launch.appkit_will_finish_ms": {
+      "linux": "An AppKit launch callback (applicationWillFinishLaunching); Linux has no AppKit.",
+      "windows": "An AppKit launch callback (applicationWillFinishLaunching); Windows has no AppKit."
+    },
+    "perf_launch.appkit_did_finish_ms": {
+      "linux": "An AppKit launch callback (applicationDidFinishLaunching); Linux has no AppKit.",
+      "windows": "An AppKit launch callback (applicationDidFinishLaunching); Windows has no AppKit."
+    },
+    "perf_launch.main_page_ins": {
+      "windows": "getrusage's major faults count disk page-ins; Windows only counts every fault, soft ones included (PageFaultCount), which is not the same measure."
+    },
+    "perf_launch.main_block_reads": {
+      "windows": "getrusage's block reads count disk reads; Windows only counts every read call, network and cache hits included (ReadOperationCount), which is not the same measure."
+    },
+    "perf_launch.engine_page_ins": {
+      "windows": "getrusage's major faults count disk page-ins; Windows only counts every fault, soft ones included (PageFaultCount), which is not the same measure."
+    },
+    "perf_launch.engine_block_reads": {
+      "windows": "getrusage's block reads count disk reads; Windows only counts every read call, network and cache hits included (ReadOperationCount), which is not the same measure."
+    },
+    "perf_launch.load_1m": {
+      "windows": "Windows has no load average."
+    },
+    "perf_launch.update_prewarm": {
+      "linux": "The update prewarm runs after a Sparkle update on macOS only; Linux packages update through the package manager.",
+      "windows": "The update prewarm runs after a Sparkle update on macOS only; the Windows updater installs at quit without a prewarm run."
+    },
+    "perf_launch.update_prewarm_ago": {
+      "linux": "The update prewarm runs after a Sparkle update on macOS only; Linux packages update through the package manager.",
+      "windows": "The update prewarm runs after a Sparkle update on macOS only; the Windows updater installs at quit without a prewarm run."
+    },
+    "app_launched.chip": {
+      "linux": "tracked:#12383",
+      "windows": "tracked:#12383"
+    },
+    "app_launched.gpu": {
+      "linux": "tracked:#12383",
+      "windows": "tracked:#12383"
+    },
+    "app_launched.displays": {
+      "linux": "tracked:#12383",
+      "windows": "tracked:#12383"
+    },
+    "app_launched.max_scale": {
+      "linux": "tracked:#12383",
+      "windows": "tracked:#12383"
+    },
+    "perf_freeze.thermal": {
+      "linux": "tracked:#12383",
+      "windows": "tracked:#12383"
+    },
+    "perf_freeze.memory_pressure": {
+      "linux": "tracked:#12383",
+      "windows": "tracked:#12383"
+    },
+    "page_process_gone.memory_pressure": {
+      "linux": "tracked:#12383",
+      "windows": "tracked:#12383"
+    },
+    "native_crash.executable_uuid": {
+      "linux": "Matches macOS DiagnosticReports .ips files to the running Mach-O build; those reports exist only on macOS.",
+      "windows": "Matches macOS DiagnosticReports .ips files to the running Mach-O build; those reports exist only on macOS."
+    }
+  },
+  "adapters": {
+    "wakeups": ["perf_memory.browser_wakeups_per_s"],
+    "chip": ["app_launched.chip"],
+    "graphics": ["app_launched.gpu", "app_launched.displays", "app_launched.max_scale"],
+    "thermal_state": ["perf_freeze.thermal"],
+    "pressure_level": ["perf_freeze.memory_pressure", "page_process_gone.memory_pressure"],
+    "update_prewarm": ["perf_launch.update_prewarm", "perf_launch.update_prewarm_ago"],
+    "running_image_uuid": ["native_crash.executable_uuid"]
+  }
+}

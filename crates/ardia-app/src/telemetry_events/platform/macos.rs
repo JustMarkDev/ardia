@@ -141,7 +141,7 @@ fn displays() -> (u32, f64) {
     (count, scale)
 }
 
-pub(crate) fn cpu_and_wakeups() -> Option<(f64, f64)> {
+pub(crate) fn wakeups() -> Option<u64> {
     let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
     let read = unsafe {
         libc::proc_pid_rusage(
@@ -150,24 +150,10 @@ pub(crate) fn cpu_and_wakeups() -> Option<(f64, f64)> {
             (&mut info as *mut libc::rusage_info_v4).cast(),
         )
     };
-    if read == 0 {
-        let (numer, denom) = timebase();
-        if denom == 0 {
-            return None;
-        }
-        let ticks = (info.ri_user_time + info.ri_system_time) as f64;
-        let cpu_ms = ticks * f64::from(numer) / f64::from(denom) / 1_000_000.0;
-        let wakeups = (info.ri_pkg_idle_wkups + info.ri_interrupt_wkups) as f64;
-        return Some((cpu_ms, wakeups));
-    }
-    None
-}
-
-#[allow(deprecated)]
-fn timebase() -> (u32, u32) {
-    let mut timebase = libc::mach_timebase_info { numer: 0, denom: 0 };
-    unsafe { libc::mach_timebase_info(&mut timebase) };
-    (timebase.numer, timebase.denom)
+    (read == 0).then(|| {
+        info.ri_pkg_idle_wkups
+            .saturating_add(info.ri_interrupt_wkups)
+    })
 }
 
 #[test]

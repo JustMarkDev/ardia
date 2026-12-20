@@ -178,8 +178,8 @@ pub fn launch_properties(input: &LaunchInput) -> Map<String, Value> {
     ] {
         let used = usage(mark);
         let [page_ins, block_reads, cpu_ms] = fields;
-        props.insert(page_ins.into(), json!(used.map(|u| u.page_ins)));
-        props.insert(block_reads.into(), json!(used.map(|u| u.block_reads)));
+        props.insert(page_ins.into(), json!(used.and_then(|u| u.page_ins)));
+        props.insert(block_reads.into(), json!(used.and_then(|u| u.block_reads)));
         props.insert(cpu_ms.into(), json!(used.map(|u| u.cpu_ms)));
     }
     props.insert("launched_hidden".into(), json!(input.launched_hidden));

@@ -1,4 +1,8 @@
-use super::super::Usage;
+use crate::telemetry_events::Usage;
+
+pub fn process_cpu_us() -> Option<u64> {
+    None
+}
 
 pub fn resource_usage() -> Option<Usage> {
     None

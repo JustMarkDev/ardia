@@ -29,6 +29,7 @@ thread_local! {
 
 #[allow(clippy::arc_with_non_send_sync)]
 pub(crate) unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
+    ardia_app::telemetry_events::mark_main_entry();
     ardia_app::logging::init();
     let table = unsafe { ArdiaEngineApi::read(api) }?;
     let (app, host) = backend::attach(&table)?;

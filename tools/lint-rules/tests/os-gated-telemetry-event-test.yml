@@ -1,0 +1,12 @@
+id: os-gated-telemetry-event
+valid:
+  - "fn send_memory(tasks: &[Task], consent: Option<&Consent>) {\n    if let Some(props) = memory_event_props(tasks, consent) {\n        ardia_telemetry::capture_for(\"perf_memory\", props, consent);\n    }\n}"
+  - "fn sample() {\n    #[cfg(target_os = \"macos\")]\n    let wakeups = platform::wakeups();\n    ardia_telemetry::capture(\"perf_memory\", props);\n}"
+  - "fn note_menu() {\n    #[cfg(target_os = \"macos\")]\n    ardia_telemetry::counts::count(\"native_menu_opens\");\n}"
+  - "#[cfg(test)]\nmod tests {\n    #[cfg(target_os = \"macos\")]\n    fn fake() {\n        ardia_telemetry::capture(\"perf_memory\", Map::new());\n    }\n}"
+invalid:
+  - "#[cfg(target_os = \"macos\")]\nfn send_memory(props: Map<String, Value>) {\n    ardia_telemetry::capture(\"perf_memory\", props);\n}"
+  - "fn sample(props: Map<String, Value>, consent: Option<&Consent>) {\n    #[cfg(target_os = \"macos\")]\n    {\n        ardia_telemetry::capture_for(\"perf_memory\", props, consent);\n    }\n}"
+  - "fn sample(props: Map<String, Value>) {\n    #[cfg(not(windows))]\n    ardia_telemetry::capture(\"perf_launch\", props);\n}"
+  - "fn sample(props: Map<String, Value>) {\n    if cfg!(target_os = \"macos\") {\n        ardia_telemetry::capture(\"perf_launch\", props);\n    }\n}"
+  - "#[cfg(any(target_os = \"linux\", windows))]\nimpl Reporter {\n    fn send(&self, props: Map<String, Value>) {\n        capture(\"page_process_gone\", props);\n    }\n}"

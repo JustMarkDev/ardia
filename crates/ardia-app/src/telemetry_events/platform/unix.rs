@@ -1,17 +1,30 @@
-use super::super::Usage;
+use crate::telemetry_events::Usage;
+
+fn own_rusage() -> Option<libc::rusage> {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    (unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } == 0).then_some(usage)
+}
+
+fn timeval_us(time: libc::timeval) -> Option<u64> {
+    let seconds = u64::try_from(time.tv_sec).ok()?;
+    let micros = u64::try_from(time.tv_usec).ok()?;
+    seconds.checked_mul(1_000_000)?.checked_add(micros)
+}
+
+pub fn process_cpu_us() -> Option<u64> {
+    let usage = own_rusage()?;
+    timeval_us(usage.ru_utime)?.checked_add(timeval_us(usage.ru_stime)?)
+}
 
 pub fn resource_usage() -> Option<Usage> {
-    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } == 0 {
-        #[allow(clippy::useless_conversion)]
-        let ms = |t: libc::timeval| t.tv_sec * 1000 + i64::from(t.tv_usec) / 1000;
-        return Some(Usage {
-            page_ins: usage.ru_majflt,
-            block_reads: usage.ru_inblock,
-            cpu_ms: ms(usage.ru_utime) + ms(usage.ru_stime),
-        });
-    }
-    None
+    let usage = own_rusage()?;
+    let cpu_us = timeval_us(usage.ru_utime)?.checked_add(timeval_us(usage.ru_stime)?)?;
+    #[allow(clippy::useless_conversion)]
+    Some(Usage {
+        page_ins: Some(i64::from(usage.ru_majflt)),
+        block_reads: Some(i64::from(usage.ru_inblock)),
+        cpu_ms: i64::try_from(cpu_us / 1000).ok()?,
+    })
 }
 
 pub fn load_average() -> Option<f64> {
