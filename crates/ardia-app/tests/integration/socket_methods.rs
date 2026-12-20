@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use crate::common::{fresh_state, pump};
 
 mod cli_containers_private;
+mod tab_clone;
 
 struct Running {
     engine: Arc<MockBrowserEngine>,

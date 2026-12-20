@@ -980,6 +980,7 @@ impl AppCoordinator {
         }
         let mut bridge = self.bridge.lock();
         bridge.forget_closed_tabs(state);
+        crate::control_ops::tab_fork::forget_closed_clones(state);
         bridge
             .tab_pictures
             .release_unpainted(!state.windows.is_empty());
@@ -2936,7 +2937,9 @@ impl AppCoordinator {
             listed.container_id.as_ref().map(|id| id.as_str()),
         ) {
             Ok(Some(engine_tab)) => {
-                self.bind_tab_in(copy, engine_tab, &listed.window_id, Some(profile))
+                self.bind_tab_in(copy, engine_tab, &listed.window_id, Some(profile));
+                self.bridge.lock().runtime_mut(copy).page_origin =
+                    crate::coordinator::PageOrigin::EngineCopy;
             }
             Ok(None) => log::debug!("the engine didn't copy {source}'s history"),
             Err(problem) => log::warn!("{source} couldn't be copied: {problem}"),

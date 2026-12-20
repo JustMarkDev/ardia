@@ -102,6 +102,13 @@ pub(crate) enum FirstPage {
     Committed,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PageOrigin {
+    #[default]
+    OwnLoad,
+    EngineCopy,
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub(crate) struct EngineTabState {
     pub applied: Option<Applied>,
@@ -125,6 +132,7 @@ pub(crate) struct TabRuntime {
     pub launch_card: bool,
     pub closing: bool,
     pub scrolled_down: bool,
+    pub page_origin: PageOrigin,
     pub back_to_new_tab: bool,
     pub new_tab_shown: Option<(String, String, Option<String>)>,
     pub action_states: Option<Arc<crate::extensions::TabActions>>,

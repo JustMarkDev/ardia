@@ -2353,7 +2353,7 @@
     {
       "id": "rust-socket-area:tabs",
       "source": "socket",
-      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and each method's schema check (control_methods::params_problem, control_tabs::schema_problem, control_ops::parse_ops) refuses wrong types and unknown fields before dispatch; URLs pass openable_url (http, https, file, about:blank and listed ardia pages); the new_tab and navigate aliases take the same schema and openable_url as tabs.navigate; Linux open_url and open_urls accept optional top-level activationToken and focus metadata. Only 1 to 1024 visible ASCII bytes reach Wayland and focus false suppresses activation. Other methods ignore the metadata. open_urls (launch_open) takes 1 to 64 strings and opens only those admit_incoming_url admits, as one link batch; tabs.handoff shows its reason and doneHint on Ardia's own card only after one_line drops control and bidi-override characters, folds whitespace and cuts each to 200 characters",
+      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and each method's schema check (control_methods::params_problem, control_tabs::schema_problem, control_ops::parse_ops) refuses wrong types and unknown fields before dispatch; URLs pass openable_url (http, https, file, about:blank and listed ardia pages); the new_tab and navigate aliases take the same schema and openable_url as tabs.navigate; Linux open_url and open_urls accept optional top-level activationToken and focus metadata. Only 1 to 1024 visible ASCII bytes reach Wayland and focus false suppresses activation. Other methods ignore the metadata. open_urls (launch_open) takes 1 to 64 strings and opens only those admit_incoming_url admits, as one link batch; tabs.handoff shows its reason and doneHint on Ardia's own card only after one_line drops control and bidi-override characters, folds whitespace and cuts each to 200 characters; tabs.clone and tabs.closeClone take a session matching ^[A-Za-z0-9._-]{1,64}$, refuse private, Peek and non-browsing tabs through agent_forks::ForkSource::refusal, and close only a copy the same session or connection recorded in the ForkLedger",
       "checks": [
         "crates/ardia-app/src/control_protocol.rs#pub fn parse_request",
         "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
@@ -2364,12 +2364,13 @@
         "crates/ardia-app/src/control_ops/tab_engine_act.rs#pub fn checked_act_params",
         "crates/ardia-app/src/control_ops/redact.rs#pub fn redact_text",
         "crates/ardia-app/tests/integration/socket_methods.rs#hostile_params_never_reach_a_handler_unchecked",
+        "crates/ardia-app/tests/integration/socket_methods/tab_clone.rs#a_clone_opens_behind_the_persons_tab_and_only_the_clone_can_be_closed",
         "crates/ardia-engine/src/bridge_event.rs#pub fn valid_token",
         "crates/ardia-app/src/instance/mod.rs#a_token_crosses_the_socket_once_without_changing_legacy_params",
         "crates/ardia-app/src/launch_open.rs#a_launch_batch_counts_only_the_links_it_opens_and_rejects_bad_lists",
         "crates/ardia-app/src/control_ops/handoff.rs#fn one_line"
       ],
-      "count": 36
+      "count": 38
     },
     {
       "id": "rust-socket-area:test",

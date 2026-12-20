@@ -11,6 +11,7 @@ const DESKTOP_ONLY_PATTERN = /^desktop-only:[a-z0-9][a-z0-9-]*$/;
 const TRACKED_PATTERN = /^tracked:#([1-9][0-9]*)$/;
 const MOBILE_BASIS_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 const PLATFORMS = ["desktop", "iphone", "android"];
+const DESKTOP_OSES = ["macos", "linux", "windows"];
 
 export function extractDesktopSettings(source) {
   const start = source.indexOf("\nsettings! {");
@@ -95,6 +96,34 @@ function checkSortedKeys(sectionName, keys, errors) {
       return;
     }
   }
+}
+
+export function desktopGapErrors(id, entry, forbiddenTrackedIssue = null) {
+  const gaps = entry?.desktopGaps;
+  if (gaps === undefined) {
+    return [];
+  }
+  if (gaps === null || typeof gaps !== "object" || Array.isArray(gaps) || Object.keys(gaps).length === 0) {
+    return [`desktopGaps for feature "${id}" must be a non-empty object keyed by ${DESKTOP_OSES.join(", ")}`];
+  }
+  if (entry.desktop !== "shared" && entry.desktop !== "implemented") {
+    return [`desktopGaps for feature "${id}" only qualifies a shared or implemented desktop status`];
+  }
+  const errors = [];
+  for (const [os, status] of Object.entries(gaps)) {
+    if (!DESKTOP_OSES.includes(os)) {
+      errors.push(`desktopGaps for feature "${id}" names unknown OS "${os}"`);
+      continue;
+    }
+    const tracked = typeof status === "string" && status.match(TRACKED_PATTERN);
+    if (!tracked || (forbiddenTrackedIssue !== null && Number(tracked[1]) === forbiddenTrackedIssue)) {
+      errors.push(`desktopGaps.${os} for feature "${id}" must be tracked:#N, got ${JSON.stringify(status)}`);
+    }
+  }
+  if (Object.keys(gaps).length === DESKTOP_OSES.length) {
+    errors.push(`desktopGaps for feature "${id}" covers every desktop OS; set desktop itself to tracked:#N instead`);
+  }
+  return errors;
 }
 
 export function validateParity({
@@ -208,6 +237,7 @@ export function validateParity({
         errors.push(`Invalid ${platform} status for feature "${id}": ${JSON.stringify(entry?.[platform])}`);
       }
     }
+    errors.push(...desktopGapErrors(id, entry, forbiddenTrackedIssue));
   }
 
   return errors;

@@ -5,7 +5,8 @@
     "shared": "Implemented in shared Rust core and wired on this platform",
     "implemented": "Implemented natively on this platform",
     "desktop-only:<reason>": "Intentionally desktop-only with explicit justification",
-    "tracked:#N": "Not yet on this platform; tracked by an open GitHub issue #N"
+    "tracked:#N": "Not yet on this platform; tracked by an open GitHub issue #N",
+    "desktopGaps": "Optional per-OS map (macos, linux, windows) of tracked:#N gaps under a shared or implemented desktop status"
   },
   "features": {
     "adaptive-dark-mode": {
@@ -14,6 +15,16 @@
       "desktop": "shared",
       "iphone": "shared",
       "android": "shared"
+    },
+    "agent-tab-fork": {
+      "title": "Agent background tab fork (tabs.clone)",
+      "core": "ardia-state",
+      "desktop": "shared",
+      "iphone": "desktop-only:control-socket",
+      "android": "desktop-only:control-socket",
+      "desktopGaps": {
+        "windows": "tracked:#6646"
+      }
     },
     "air-traffic-control": {
       "title": "Air Traffic Control link routing",

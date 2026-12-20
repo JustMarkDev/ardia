@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Inbox, page 3</title>
+<style>
+  html { background: #f6f5f2; color: #1d1d1f; font: 17px/1.5 -apple-system, system-ui, sans-serif; }
+  body { margin: 0; padding: 120px 48px 48px; }
+  #banner { position: fixed; inset: 0 0 auto 0; display: flex; gap: 24px; align-items: center; padding: 18px 32px; background: #1d1d1f; color: #fff; font-weight: 600; }
+  #banner span { font-variant-numeric: tabular-nums; }
+  #agent { position: fixed; right: 32px; bottom: 32px; width: 220px; height: 64px; border: 0; border-radius: 14px; background: #2f6fed; color: #fff; font: 600 17px -apple-system, system-ui, sans-serif; }
+  article { max-width: 720px; margin: 0 auto 28px; padding: 20px 24px; border-radius: 14px; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+  article h2 { margin: 0 0 6px; font-size: 19px; }
+</style>
+<div id="banner">
+  <span id="session"></span>
+  <span id="scroll"></span>
+  <span id="clicks"></span>
+</div>
+<button id="agent">Agent action</button>
+<main id="list"></main>
+<script>
+  const store = window.sessionStorage;
+  if (!store.getItem("forkSession")) store.setItem("forkSession", Math.random().toString(36).slice(2, 6).toUpperCase());
+  const list = document.getElementById("list");
+  for (let n = 1; n <= 60; n += 1) {
+    const item = document.createElement("article");
+    item.innerHTML = `<h2>Message ${n}</h2><p>Order #${4200 + n} shipped. Track the parcel or reply to the seller from this thread.</p>`;
+    list.append(item);
+  }
+  const show = () => {
+    document.getElementById("session").textContent = `sessionStorage ${store.getItem("forkSession")}`;
+    document.getElementById("scroll").textContent = `scrollY ${Math.round(window.scrollY)}px`;
+    document.getElementById("clicks").textContent = `agent clicks ${store.getItem("forkClicks") ?? 0}`;
+  };
+  document.getElementById("agent").addEventListener("click", () => {
+    store.setItem("forkClicks", String(Number(store.getItem("forkClicks") ?? 0) + 1));
+    document.body.style.background = "#e8f0ff";
+    show();
+  });
+  window.addEventListener("scroll", show, { passive: true });
+  show();
+</script>

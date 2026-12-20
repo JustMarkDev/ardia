@@ -217,6 +217,11 @@ bookmark searches) and their fixed page title.
   tookMs}`: names a known bot challenge on the tab (reCAPTCHA, hCaptcha, Cloudflare Turnstile or interstitial,
   GeeTest, Arkose) without touching it, so the agent can hand that tab over with `tabs.handoff`
   (`spec/control-socket.md` › Seeing a bot challenge).
+- `tabs.clone` `{"tab"?, "background"?, "preserveState"?, "session"?, "untilDisconnect"?}` → `{tabId, windowId, url,
+  title, background, sourceTabId, preserved, session, untilDisconnect, tab}`: forks the person's tab into a background
+  copy the agent owns (same profile, container and cookies, history, session storage and scroll) without moving focus;
+  `tabs.closeClone` `{"tab", "session"?}` closes only that copy and refuses every other tab (`spec/control-socket.md` ›
+  Forking a tab into a background clone).
 
 ### Tabs and groups
 

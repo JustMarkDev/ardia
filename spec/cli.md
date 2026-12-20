@@ -218,7 +218,10 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   site's sign-in approval) and answers when they press Done or Cancel, so an agent that refuses CAPTCHAs waits for
   the person instead of failing (`spec/control-socket.md` › Handing a tab to the person). `tabs.challenge` names a
   bot challenge on a tab without touching it, so the agent knows when to hand over (`spec/control-socket.md` › Seeing a
-  bot challenge).
+  bot challenge). `tabs.clone` forks the person's tab into a background copy the agent owns, with its history,
+  session storage and scroll, so `ardia browse tab clone --background` can try a form or page through results while
+  the person keeps reading, and `tabs.closeClone` closes only that copy (`spec/control-socket.md` › Forking a tab into
+  a background clone).
 
 ## The contract
 

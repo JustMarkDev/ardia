@@ -16,6 +16,7 @@ import {
 
 import {
   checkRepositoryParity,
+  desktopGapErrors,
   extractDesktopCommands,
   extractDesktopSettings,
   extractMobileSettings,
@@ -104,6 +105,18 @@ test("validateParity rejects stale entries, invalid mobileKey, unverified mobile
   assert.ok(errors.some((e) => e.includes('Invalid desktop status for feature "omnibox"')));
   assert.ok(errors.some((e) => e.includes('Invalid iphone status for feature "omnibox"')));
   assert.ok(errors.some((e) => e.includes('Invalid android status for feature "omnibox"')));
+});
+
+test("desktopGaps names one tracked desktop OS without hiding the ones that work", () => {
+  const feature = (desktopGaps, desktop = "shared") => ({ title: "Fork", core: "ardia-state", desktop, iphone: "shared", android: "shared", desktopGaps });
+  assert.deepEqual(desktopGapErrors("fork", feature(undefined)), []);
+  assert.deepEqual(desktopGapErrors("fork", feature({ windows: "tracked:#6646" })), []);
+  assert.ok(desktopGapErrors("fork", feature({})).some((e) => e.includes("non-empty object")));
+  assert.ok(desktopGapErrors("fork", feature({ windows: "shared" })).some((e) => e.includes("must be tracked:#N")));
+  assert.ok(desktopGapErrors("fork", feature({ beos: "tracked:#1" })).some((e) => e.includes('unknown OS "beos"')));
+  assert.ok(desktopGapErrors("fork", feature({ windows: "tracked:#11724" }), 11724).some((e) => e.includes("must be tracked:#N")));
+  assert.ok(desktopGapErrors("fork", feature({ windows: "tracked:#6646" }, "tracked:#1")).some((e) => e.includes("only qualifies")));
+  assert.ok(desktopGapErrors("fork", feature({ macos: "tracked:#1", linux: "tracked:#1", windows: "tracked:#1" })).some((e) => e.includes("covers every desktop OS")));
 });
 
 test("extractors parse settings and commands macro blocks", () => {

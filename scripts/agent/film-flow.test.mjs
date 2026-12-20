@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import {
   CONTROL_PROTOCOL,
   DEFAULT_FPS,
+  HIGH_FPS,
   LAUNCHSERVICES_HELPER,
   MAX_DATA_DIR_BYTES,
   SCENARIOS,
@@ -38,6 +39,8 @@ import {
   motionIntervals,
   parseArgs,
   pickTapVideo,
+  actionForSide,
+  requestWithFallback,
   resolveWarmBefore,
 } from "./film-flow-lib.mjs";
 
@@ -61,7 +64,40 @@ const EXPECTED_SCENARIOS = [
   "settings-strip-modes",
   "settings-filter-lists",
   "page-loading",
+  "tab-clone",
 ];
+
+test("a step with a fallback asks the older method when the newer one fails, and renames what it answers", async () => {
+  const asked = [];
+  const client = {
+    async request(id, method, params) {
+      asked.push({ id, method, params });
+      if (method === "tabs.clone") throw new Error("unknown_method: tabs.clone");
+      return { id: "tab-9", window: "w-1" };
+    },
+  };
+  let next = 0;
+  const action = SCENARIOS["tab-clone"].actions.find((step) => step.method === "tabs.clone");
+  const saved = { page: { tab: "tab-1" } };
+  const answer = await requestWithFallback(client, () => next++, action, { tab: "tab-1" }, saved);
+  assert.deepEqual(asked.map((call) => call.method), ["tabs.clone", "tabs.duplicate"]);
+  assert.deepEqual(asked[1].params, { tab: "tab-1" });
+  assert.equal(answer.tabId, "tab-9");
+  assert.equal(answer.fellBackTo, "tabs.duplicate");
+  const strict = { method: "tabs.clone" };
+  await assert.rejects(requestWithFallback(client, () => next++, strict, {}, saved), /unknown_method/);
+  const refusing = { async request(_id, method) { if (method === "tabs.clone") throw new Error("refused: Tab tab-1 wasn't cloned"); return { id: "tab-9" }; } };
+  await assert.rejects(requestWithFallback(refusing, () => next++, action, {}, saved), /refused/, "a build that has tabs.clone never hides its failure behind tabs.duplicate");
+  const missing = { async request(_id, method) { if (method === "tabs.clone") throw new Error("unknown_method: tabs.clone"); return { id: "tab-9" }; } };
+  await assert.rejects(
+    requestWithFallback(missing, () => next++, actionForSide(action, "after"), {}, saved),
+    /unknown_method/,
+    "the After build must answer tabs.clone itself, never film tabs.duplicate in its place",
+  );
+  assert.equal(actionForSide(action, "before"), action, "Before keeps its compatibility path");
+  const direct = { async request() { return { tabId: "tab-3" }; } };
+  assert.deepEqual(await requestWithFallback(direct, () => next++, action, {}, saved), { tabId: "tab-3" });
+});
 
 test("a scenario that holds its frames pads both sides so a static window still spans the scenario", () => {
   const held = buildSideBySideFilterGraph({ holdSec: 27 });
@@ -142,7 +178,7 @@ function createFakeApp(appPath) {
   return appPath;
 }
 
-test("--list and --list --json expose the declarative scenario catalog at 60fps", () => {
+test("--list and --list --json expose the declarative scenario catalog at 60fps, and at 120fps for the tab fork", () => {
   const textRes = runCliProc(["--list"]);
   assert.equal(textRes.status, 0, textRes.stderr);
   for (const name of EXPECTED_SCENARIOS) {
@@ -157,7 +193,7 @@ test("--list and --list --json expose the declarative scenario catalog at 60fps"
     [...EXPECTED_SCENARIOS].sort(),
   );
   for (const item of catalog) {
-    assert.equal(item.fps, DEFAULT_FPS);
+    assert.equal(item.fps, item.name === "tab-clone" ? HIGH_FPS : DEFAULT_FPS);
     assert.ok(/^(ardia:\/\/|https:\/\/example\.com\/)/.test(item.route), `${item.name} route`);
     assert.ok(item.steps.length > 0, `${item.name} steps`);
     assert.ok(item.keyframes.length >= 2, `${item.name} keyframes`);
