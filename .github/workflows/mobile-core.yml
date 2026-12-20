@@ -678,6 +678,8 @@ jobs:
           apps/android/scripts/release-plan.test.sh
           python3 -I apps/android/scripts/check-release-apk.test.py
           python3 -I scripts/phonon/phonon-notices.test.py
+      - name: Test Android page footer detection
+        run: node --test packages/phone/android/scripts/page-footer.test.mjs
       - name: Build the app and test the bindings
         working-directory: apps/android
         env:
