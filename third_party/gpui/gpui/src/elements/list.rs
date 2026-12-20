@@ -65,7 +65,7 @@ pub(crate) struct StateInner {
     pub(crate) last_padding: Option<Edges<Pixels>>,
     pub(crate) items: SumTree<ListItem>,
     pub(crate) scroll_anchor: Option<ScrollAnchor>,
-    alignment: ListAlignment,
+    pub(crate) alignment: ListAlignment,
     overdraw: Pixels,
     reset: bool,
     scroll_handler: Option<Box<dyn FnMut(&ListScrollEvent, &mut Window, &mut App)>>,
@@ -368,7 +368,7 @@ impl ListState {
             crate::fast::dependencies::StateVersion::bump(&state.version);
             state.reset = true;
             state.measuring_behavior.reset();
-            state.set_scroll_anchor(None);
+            state.set_scroll_anchor(None, crate::fast::layers::lists::Scroll::Jump);
             state.scrollbar_drag_start_height = None;
             state.items.summary().count
         };
@@ -600,7 +600,10 @@ impl ListState {
             offset_in_item: new_pixel_offset - cursor.start().height,
         };
         drop(cursor);
-        state.set_scroll_anchor(Some(scroll_top));
+        state.set_scroll_anchor(
+            Some(scroll_top),
+            crate::fast::layers::lists::Scroll::Continuous,
+        );
     }
 
     /// Scroll the list to the very end (past the last item).
@@ -613,10 +616,13 @@ impl ListState {
         let state = &mut *self.0.borrow_mut();
         crate::fast::layers::lists::note_scrolled_to_end(state);
         let item_count = state.items.summary().count;
-        state.set_scroll_anchor(Some(ListOffset {
-            item_ix: item_count,
-            offset_in_item: px(0.),
-        }));
+        state.set_scroll_anchor(
+            Some(ListOffset {
+                item_ix: item_count,
+                offset_in_item: px(0.),
+            }),
+            crate::fast::layers::lists::Scroll::Jump,
+        );
     }
 
     /// Set the follow mode for the list. In `Tail` mode, the list
@@ -638,10 +644,13 @@ impl ListState {
                 state.follow_state = FollowState::Tail { is_following: true };
                 if matches!(mode, FollowMode::Tail) {
                     let item_count = state.items.summary().count;
-                    state.set_scroll_anchor(Some(ListOffset {
-                        item_ix: item_count,
-                        offset_in_item: px(0.),
-                    }));
+                    state.set_scroll_anchor(
+                        Some(ListOffset {
+                            item_ix: item_count,
+                            offset_in_item: px(0.),
+                        }),
+                        crate::fast::layers::lists::Scroll::Jump,
+                    );
                 }
             }
         }
@@ -698,7 +707,7 @@ impl ListState {
         }
 
         crate::fast::dependencies::ListScrollStart::note_scrolled(scroll_start, state, &scroll_top);
-        state.set_scroll_anchor(Some(scroll_top));
+        state.set_scroll_anchor(Some(scroll_top), crate::fast::layers::lists::Scroll::Jump);
     }
 
     /// Scroll the list to the given item, such that the item is fully visible.
@@ -734,7 +743,7 @@ impl ListState {
             }
         }
 
-        state.set_scroll_anchor(Some(scroll_top));
+        state.set_scroll_anchor(Some(scroll_top), crate::fast::layers::lists::Scroll::Jump);
     }
 
     /// Get the bounds for the given item in window coordinates, if it's
@@ -922,7 +931,7 @@ impl StateInner {
             .min(scroll_max);
 
         if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
-            self.set_scroll_anchor(None);
+            self.set_scroll_anchor(None, crate::fast::layers::lists::Scroll::Continuous);
         } else {
             let (start, ..) =
                 self.items
@@ -931,7 +940,10 @@ impl StateInner {
                 item_ix: start.count,
                 offset_in_item: new_scroll_top - start.height,
             };
-            self.set_scroll_anchor(Some(scroll_top));
+            self.set_scroll_anchor(
+                Some(scroll_top),
+                crate::fast::layers::lists::Scroll::Continuous,
+            );
         }
 
         if delta.y > px(0.) {
@@ -992,7 +1004,12 @@ impl StateInner {
         self.scroll_anchor.is_some_and(|anchor| anchor.provisional)
     }
 
-    pub(crate) fn set_scroll_anchor(&mut self, position: Option<ListOffset>) {
+    pub(crate) fn set_scroll_anchor(
+        &mut self,
+        position: Option<ListOffset>,
+        fast_scroll: crate::fast::layers::lists::Scroll,
+    ) {
+        crate::fast::layers::lists::note_scroll_anchor(self, position, fast_scroll);
         crate::fast::list_measure::forget_reveal(self);
         let Some(position) = position else {
             self.scroll_anchor = None;
@@ -1100,7 +1117,7 @@ impl StateInner {
                 item_ix: self.items.summary().count,
                 offset_in_item: px(0.),
             };
-            self.set_scroll_anchor(Some(scroll_top));
+            self.set_scroll_anchor(Some(scroll_top), crate::fast::layers::lists::Scroll::Jump);
         }
 
         let preserve_anchor = scroll_top.item_ix < self.items.summary().count;
@@ -1237,14 +1254,17 @@ impl StateInner {
                 match self.alignment {
                     ListAlignment::Top => {
                         scroll_top.offset_in_item = scroll_top.offset_in_item.max(px(0.));
-                        self.set_scroll_anchor(Some(scroll_top));
+                        self.set_scroll_anchor(
+                            Some(scroll_top),
+                            crate::fast::layers::lists::Scroll::Jump,
+                        );
                     }
                     ListAlignment::Bottom => {
                         scroll_top = ListOffset {
                             item_ix: cursor.start().0,
                             offset_in_item: rendered_height - available_height,
                         };
-                        self.set_scroll_anchor(None);
+                        self.set_scroll_anchor(None, crate::fast::layers::lists::Scroll::Jump);
                     }
                 };
             }
@@ -1510,17 +1530,20 @@ impl StateInner {
         if dragged_to_end && matches!(self.follow_state, FollowState::Tail { .. }) {
             self.follow_state = FollowState::Tail { is_following: true };
             let item_count = self.items.summary().count;
-            self.set_scroll_anchor(Some(ListOffset {
-                item_ix: item_count,
-                offset_in_item: px(0.),
-            }));
+            self.set_scroll_anchor(
+                Some(ListOffset {
+                    item_ix: item_count,
+                    offset_in_item: px(0.),
+                }),
+                crate::fast::layers::lists::Scroll::Continuous,
+            );
             return;
         }
 
         self.follow_state.stop_following();
 
         if self.alignment == ListAlignment::Bottom && new_scroll_top == scroll_max {
-            self.set_scroll_anchor(None);
+            self.set_scroll_anchor(None, crate::fast::layers::lists::Scroll::Continuous);
         } else {
             let (start, _, _) =
                 self.items
@@ -1530,7 +1553,10 @@ impl StateInner {
                 item_ix: start.count,
                 offset_in_item: new_scroll_top - start.height,
             };
-            self.set_scroll_anchor(Some(scroll_top));
+            self.set_scroll_anchor(
+                Some(scroll_top),
+                crate::fast::layers::lists::Scroll::Continuous,
+            );
         }
     }
 }
@@ -1709,7 +1735,10 @@ impl Element for List {
             ) {
                 Ok(layout) => break layout,
                 Err(autoscroll_request) => {
-                    state.set_scroll_anchor(Some(autoscroll_request));
+                    state.set_scroll_anchor(
+                        Some(autoscroll_request),
+                        crate::fast::layers::lists::Scroll::Jump,
+                    );
                     autoscroll = false;
                 }
             }
@@ -1739,7 +1768,7 @@ impl Element for List {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let wheel = crate::fast::layers::lists::ListWheel::new(window, &self.state);
+        let wheel = crate::fast::layers::lists::ListWheel::new(window);
 
         // Register the scroll listener before painting children so that, in
         // the bubble phase (which runs in reverse registration order),

@@ -1447,6 +1447,14 @@ fn unique_states(states: &[(StateVersion, u64)]) -> Rc<[(StateVersion, u64)]> {
 }
 
 impl RenderDependencies {
+    #[cfg(test)]
+    pub(crate) fn state_read_count(&self, version: &StateVersion) -> usize {
+        self.states
+            .iter()
+            .filter(|(read, _)| read.id() == version.id())
+            .count()
+    }
+
     /// The same dependencies, but for the entities, which are `entities`.
     pub(crate) fn with_entities(&self, entities: Rc<[EntityId]>) -> Self {
         Self {

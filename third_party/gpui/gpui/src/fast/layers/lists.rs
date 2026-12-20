@@ -39,8 +39,8 @@
 
 use crate::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, ElementId, EntityId, GlobalElementId,
-    Hitbox, HitboxId, PaintIndex, Pixels, Point, PrepaintStateIndex, Rgba, ScaledPixels, Scene,
-    Size, TextStyle, Window,
+    Hitbox, HitboxId, PaintIndex, PathHash, Pixels, Point, PrepaintStateIndex, Rgba, ScaledPixels,
+    Scene, Size, TextStyle, Window,
     fast::{
         dependencies::{DependencyRecording, RenderDependencies, StateVersion},
         layers::{
@@ -1751,32 +1751,76 @@ fn frame_mut<'a>(window: &'a mut Window, id: &GlobalElementId) -> Option<&'a mut
 /// The id a `list` whose state `version` counts changes of has: the id of
 /// the elements around it, and its state.
 fn list_id(window: &mut Window, version: &StateVersion) -> GlobalElementId {
-    window.element_id_stack.push(ElementId::NamedInteger(
-        LIST_ID_NAME.into(),
-        version.id() as u64,
-    ));
+    window.element_id_stack.push(list_id_tail(version));
     let id = crate::fast::global_id::current(window);
     window.element_id_stack.pop();
     id
 }
 
+fn list_id_tail(version: &StateVersion) -> ElementId {
+    ElementId::NamedInteger(LIST_ID_NAME.into(), version.id() as u64)
+}
+
 pub(crate) struct ListWheel {
     view: EntityId,
-    placement: Option<GlobalElementId>,
+    placement: Option<PathHash>,
 }
 
 impl ListWheel {
-    pub(crate) fn new(window: &mut Window, state: &crate::ListState) -> Self {
+    pub(crate) fn new(window: &Window) -> Self {
         Self {
             view: window.current_view(),
             placement: (COMPILED && !paint::inside_layer(window))
-                .then(|| list_id(window, &state.0.borrow().version)),
+                .then(|| window.element_id_stack.hash()),
         }
     }
 
     pub(crate) fn notify(&self, window: &mut Window, version: &StateVersion, cx: &mut App) {
-        invalidate::note_list_scrolled(window, version, self.placement.as_ref(), self.view);
+        let placement = self
+            .placement
+            .map(|parent| parent.extend(&list_id_tail(version)));
+        invalidate::note_list_scrolled(window, version, placement, self.view);
         cx.notify(self.view);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scroll {
+    Continuous,
+    Jump,
+}
+
+pub(crate) fn note_scroll_anchor(
+    state: &crate::StateInner,
+    position: Option<crate::ListOffset>,
+    kind: Scroll,
+) {
+    if !COMPILED || kind != Scroll::Continuous {
+        return;
+    }
+    let old_y = state.scroll_top(&state.logical_scroll_top());
+    let new_offset = position.unwrap_or_else(|| match state.alignment {
+        crate::ListAlignment::Top => crate::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        },
+        crate::ListAlignment::Bottom => crate::ListOffset {
+            item_ix: state.items.summary().count,
+            offset_in_item: px(0.),
+        },
+    });
+    let new_y = state.scroll_top(&new_offset);
+    let clamp = |y: Pixels| match state.last_layout_bounds {
+        Some(bounds) => {
+            let padding = state.last_padding.unwrap_or_default();
+            let content_height = state.items.summary().height + padding.top + padding.bottom;
+            let scroll_max = (content_height - bounds.size.height).max(px(0.));
+            y.clamp(px(0.), scroll_max)
+        }
+        None => y.max(px(0.)),
+    };
+    if clamp(old_y) != clamp(new_y) {
+        invalidate::note_list_continuous_scroll(&state.version);
     }
 }
 
