@@ -1,0 +1,29 @@
+id: updater-gate-outside-lifecycle
+language: rust
+severity: error
+message: "Only impl Gate may change a desktop update worker's activity or session id"
+note: "The Linux and Windows updaters share one session lifecycle (crates/ardia-app/src/updater/desktop/lifecycle.rs). Its Gate admits a check or an install only from Idle, settles a check only for its own session, and restores the session id when a spawn fails, and those rules are proven by Kani and by exhaustive tests. Writing `active` or `session` from anywhere else lets a backend skip them and leave the worker stuck busy (#12389). Add a Gate method instead."
+files:
+  - crates/ardia-app/src/desktop_update_worker.rs
+  - crates/ardia-app/src/desktop_update_worker/**
+  - crates/ardia-app/src/updater/**
+  - crates/ardia-app/src/linux_update*.rs
+  - crates/ardia-app/src/windows_updates.rs
+rule:
+  all:
+    - any:
+        - kind: assignment_expression
+        - kind: compound_assignment_expr
+    - has:
+        field: left
+        kind: field_expression
+        has:
+          field: field
+          regex: "^(active|session)$"
+    - not:
+        inside:
+          stopBy: end
+          kind: impl_item
+          has:
+            field: type
+            regex: "^Gate$"

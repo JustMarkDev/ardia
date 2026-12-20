@@ -7,6 +7,7 @@ use ardia_update_core::SHA256_BYTES;
 use parking_lot::Mutex;
 
 use crate::net::Transport;
+use crate::updater::lifecycle::{Gate, staged_for};
 use crate::windows_updates::{Failure, fetch_signed_file};
 
 use crate::platform::update_worker as platform;
@@ -102,62 +103,63 @@ pub(crate) fn download_signed(
     Ok(())
 }
 
-pub(crate) struct WorkerState<R, I = ()> {
-    pub(crate) active: WorkerActivity,
-    pub(crate) session: u64,
-    pub(crate) install: platform::Install<I>,
+pub(crate) struct WorkerState<R> {
+    pub(crate) gate: Gate,
     pub(crate) ready: Option<(UpdateChannel, R)>,
 }
 
-impl<R, I> Default for WorkerState<R, I> {
+impl<R> Default for WorkerState<R> {
     fn default() -> Self {
         Self {
-            active: WorkerActivity::Idle,
-            session: 0,
-            install: Default::default(),
+            gate: Gate::default(),
             ready: None,
         }
     }
 }
 
-pub(crate) struct UpdateWorker<R, I = ()>(pub(crate) Arc<Mutex<WorkerState<R, I>>>);
+struct SettlesOnDrop<R> {
+    worker: UpdateWorker<R>,
+    session: u64,
+}
 
-impl<R, I> Clone for UpdateWorker<R, I> {
+impl<R> Drop for SettlesOnDrop<R> {
+    fn drop(&mut self) {
+        self.worker.0.lock().gate.settle_check(self.session);
+    }
+}
+
+pub(crate) struct UpdateWorker<R>(pub(crate) Arc<Mutex<WorkerState<R>>>);
+
+impl<R> Clone for UpdateWorker<R> {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
 
-impl<R, I> Default for UpdateWorker<R, I> {
+impl<R> Default for UpdateWorker<R> {
     fn default() -> Self {
         Self(Arc::default())
     }
 }
 
-impl<R, I> UpdateWorker<R, I> {
+impl<R> UpdateWorker<R> {
     pub(crate) fn busy(&self) -> bool {
-        self.0.lock().active != WorkerActivity::Idle
+        self.0.lock().gate.active != WorkerActivity::Idle
     }
 
     pub(crate) fn active_session(&self) -> Option<u64> {
-        let state = self.0.lock();
-        (state.active == WorkerActivity::Checking).then_some(state.session)
+        self.0.lock().gate.checking_session()
     }
 
     pub(crate) fn current_session(&self) -> u64 {
-        self.0.lock().session
+        self.0.lock().gate.session
     }
 
     pub(crate) fn ready(&self, channel: UpdateChannel) -> Option<R>
     where
         R: Clone,
     {
-        self.0
-            .lock()
-            .ready
-            .as_ref()
-            .filter(|(from, _)| *from == channel)
-            .map(|(_, ready)| ready.clone())
+        staged_for(&self.0.lock().ready, channel)
     }
 
     pub(crate) fn forget_ready(&self, forget: impl FnOnce(UpdateChannel, &R) -> bool) {
@@ -175,7 +177,6 @@ impl<R, I> UpdateWorker<R, I> {
     ) -> Option<u64>
     where
         R: Send + 'static,
-        I: Send + 'static,
     {
         self.start_session_with(failure, run, |job| {
             crate::counted::thread_under(thread, crate::counted::token(), job)
@@ -190,25 +191,11 @@ impl<R, I> UpdateWorker<R, I> {
     ) -> Option<u64>
     where
         R: Send + 'static,
-        I: Send + 'static,
     {
-        let (previous, session) = {
-            let mut state = self.0.lock();
-            if state.active != WorkerActivity::Idle {
-                return None;
-            }
-            let previous = state.session;
-            state.active = WorkerActivity::Checking;
-            state.session = previous.wrapping_add(1);
-            (previous, state.session)
-        };
+        let session = self.0.lock().gate.admit_check()?;
         if let Err(problem) = spawn(Box::new(move || run(session))) {
             log::warn!("[updater] {failure}: {problem}");
-            let mut state = self.0.lock();
-            state.active = WorkerActivity::Idle;
-            if state.session == session {
-                state.session = previous;
-            }
+            self.0.lock().gate.unspawned_check(session);
             return None;
         }
         Some(session)
@@ -224,25 +211,78 @@ impl<R, I> UpdateWorker<R, I> {
     ) -> Option<u64>
     where
         R: Send + 'static,
-        I: Send + 'static,
+        V: Send + 'static,
+    {
+        self.start_session(thread, failure, self.settled(run, update, finish))
+    }
+
+    fn settled<V>(
+        &self,
+        run: impl FnOnce() -> V + Send + 'static,
+        update: impl FnOnce(&V, &mut Option<(UpdateChannel, R)>) + Send + 'static,
+        finish: impl FnOnce(u64, V) + Send + 'static,
+    ) -> impl FnOnce(u64) + Send + 'static
+    where
+        R: Send + 'static,
         V: Send + 'static,
     {
         let worker = self.clone();
-        self.start_session(thread, failure, move |session| {
+        move |session| {
+            let settles = SettlesOnDrop {
+                worker: worker.clone(),
+                session,
+            };
             let value = run();
             {
                 let mut state = worker.0.lock();
-                state.active = WorkerActivity::Idle;
+                state.gate.settle_check(session);
                 update(&value, &mut state.ready);
             }
+            drop(settles);
             finish(session, value);
-        })
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run_here(job: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).ok();
+        Ok(())
+    }
+
+    #[test]
+    fn a_check_that_panics_leaves_the_worker_idle_and_its_staged_update_in_place() {
+        let worker: UpdateWorker<String> = UpdateWorker::default();
+        let staged = worker.settled(
+            || "staged".to_owned(),
+            |value, slot| *slot = Some((UpdateChannel::Nightly, value.clone())),
+            |_, _| {},
+        );
+        let first = worker
+            .start_session_with("first", staged, run_here)
+            .expect("first check admitted");
+        let panics = worker.settled(
+            || -> String { panic!("the check crashed") },
+            |_, slot| *slot = None,
+            |_, _| unreachable!("a crashed check never finishes"),
+        );
+        let crashed = worker
+            .start_session_with("crashing", panics, run_here)
+            .expect("crashing check admitted");
+        assert_ne!(crashed, first);
+        assert!(!worker.busy(), "a crashed check must not wedge the worker");
+        assert_eq!(worker.active_session(), None);
+        assert_eq!(worker.current_session(), crashed);
+        assert_eq!(
+            worker.ready(UpdateChannel::Nightly).as_deref(),
+            Some("staged")
+        );
+        let next = worker.start_session_with("next", |_| {}, |_| Ok(()));
+        assert_eq!(next, Some(crashed.wrapping_add(1)));
+    }
 
     #[test]
     fn failed_session_spawn_restores_previous_session_id() {

@@ -6,6 +6,8 @@ use ardia_ui::host::{PendingUpdate, UpdateChannel, UpdateCommand, UpdaterState};
 use crate::update_cadence::{self, Cadence};
 
 mod channel;
+#[path = "desktop/lifecycle.rs"]
+pub mod lifecycle;
 mod menu_check;
 mod pending;
 mod schedule;

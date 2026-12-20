@@ -2,6 +2,7 @@ use super::*;
 
 #[test]
 fn an_installed_windows_build_sets_up_updates_and_lights_the_button_for_a_verified_download() {
+    use crate::updater::lifecycle::SessionBackend;
     use crate::windows_updates::{Backend, Feed, Install, Offer, Ready, Session};
     let _clean = CleanState;
     let data = tempfile::tempdir().unwrap();
@@ -67,7 +68,9 @@ fn an_installed_windows_build_sets_up_updates_and_lights_the_button_for_a_verifi
         pending_update(),
         Some(PendingUpdate::ready("0.2.51 Nightly 4"))
     );
-    platform::deliver(&backend, NIGHTLY, session, Session::UpToDate, false);
+    platform::deliver(&backend, NIGHTLY, session, Session::UpToDate {
+            newer_than_latest: false,
+        }, false);
     assert_eq!(pending_update(), None);
 
     platform::deliver(
@@ -102,6 +105,7 @@ fn an_installed_windows_build_sets_up_updates_and_lights_the_button_for_a_verifi
 
 #[test]
 fn a_failed_install_drops_only_its_own_build_and_keeps_a_newer_offer() {
+    use crate::updater::lifecycle::SessionBackend;
     use crate::windows_updates::{Backend, Failure, Feed, Install, Offer, Ready, Session};
     let _clean = CleanState;
     let data = tempfile::tempdir().unwrap();

@@ -1,5 +1,3 @@
-pub(crate) use std::marker::PhantomData as Install;
-
 #[cfg(test)]
 #[path = "install.rs"]
 mod install;

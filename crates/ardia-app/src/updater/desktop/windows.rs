@@ -9,14 +9,13 @@ use serde_json::Value;
 
 use super::progress::DesktopLabels;
 use super::{
-    AUTOMATIC_CHECKS_KEY, DesktopUpdateDriver, SessionOutcome, attached_coordinator, data_dir,
-    default_string, drop_offer, held_update_dropped_with, later, later_on, set_default_integer,
-    with_prefs,
+    AUTOMATIC_CHECKS_KEY, DesktopUpdateDriver, attached_coordinator, data_dir, default_string,
+    drop_offer, held_update_dropped_with, later, later_on, set_default_integer, with_prefs,
 };
 use crate::coordinator::AppCoordinator;
 use crate::net::Transport;
 use crate::updater::{self, Updater};
-use crate::windows_updates::{self as updates, Backend, Install, Offer, Ready, Session};
+use crate::windows_updates::{self as updates, Backend, Install, Offer};
 
 pub(crate) const INSTALL_FAILED_KEY: &str = "ACUpdateInstallFailedBuild";
 const INSTALL_RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -59,19 +58,6 @@ fn drop_offer_if(drops: impl FnOnce(UpdateChannel, u64) -> bool) {
         .is_some_and(|(channel, build)| drops(channel, build))
     {
         drop_offer::<WindowsDriver>();
-    }
-}
-
-impl From<Session> for SessionOutcome<Offer, Ready> {
-    fn from(session: Session) -> Self {
-        match session {
-            Session::UpToDate => Self::UpToDate {
-                newer_than_latest: false,
-            },
-            Session::Found(offer) => Self::Found(offer),
-            Session::Ready(ready) => Self::Ready(ready),
-            Session::Failed(failure) => Self::Failed(failure),
-        }
     }
 }
 
@@ -131,15 +117,17 @@ pub(crate) fn deliver(
     backend: &Backend,
     channel: UpdateChannel,
     session_id: u64,
-    session: Session,
+    session: updates::Session,
     install_after: bool,
 ) {
+    use crate::updater::lifecycle::UpdateInstaller as _;
+    let install = backend.installer.install();
     super::deliver_outcome::<WindowsDriver>(
         backend,
         channel,
         session_id,
-        (),
-        session.into(),
+        install,
+        session,
         install_after,
     );
 }
@@ -150,9 +138,6 @@ pub(crate) struct WindowsDriver;
 
 impl DesktopUpdateDriver for WindowsDriver {
     type Backend = Backend;
-    type Install = ();
-    type Offer = Offer;
-    type Ready = Ready;
 
     const AUTOMATIC_DOWNLOADS_PREF: &'static str = AUTOMATIC_CHECKS_KEY;
     const LABELS: DesktopLabels = LABELS;
@@ -216,63 +201,14 @@ impl DesktopUpdateDriver for WindowsDriver {
             .is_some_and(|(channel, _)| channel != current)
     }
 
-    fn record_offer(channel: UpdateChannel, _install: Self::Install, offer: &Self::Offer) {
+    fn record_offer(channel: UpdateChannel, _install: Install, offer: &Offer) {
         OFFERED.with(|offered| offered.set(Some((channel, offer.build))));
-    }
-
-    fn offer_version(offer: &Self::Offer) -> &str {
-        &offer.version
-    }
-
-    fn ready_offer(ready: &Self::Ready) -> &Self::Offer {
-        &ready.offer
-    }
-
-    fn ready_matches_offer(ready: &Self::Ready, offer: &Self::Offer) -> bool {
-        ready.offer.build == offer.build
-    }
-
-    fn busy(backend: &Self::Backend) -> bool {
-        backend.busy()
-    }
-
-    fn active_session(backend: &Self::Backend) -> Option<u64> {
-        backend.active_session()
-    }
-
-    fn current_session(backend: &Self::Backend) -> u64 {
-        backend.current_session()
-    }
-
-    fn ready(backend: &Self::Backend, channel: UpdateChannel) -> Option<Self::Ready> {
-        backend.ready(channel)
-    }
-
-    fn feed_url(backend: &Self::Backend, channel: UpdateChannel) -> String {
-        backend.feed_url(channel)
-    }
-
-    fn begin_with_progress(
-        backend: &Self::Backend,
-        channel: UpdateChannel,
-        fetch_package: bool,
-        mut progress: impl FnMut(&str, u64, u64) + Send + 'static,
-        finish: impl FnOnce(u64, Self::Install, SessionOutcome<Self::Offer, Self::Ready>)
-        + Send
-        + 'static,
-    ) -> Option<u64> {
-        backend.begin_with_progress(
-            channel,
-            fetch_package,
-            move |offer, got, total| progress(&offer.version, got, total),
-            move |id, session| finish(id, (), session.into()),
-        )
     }
 
     fn install_ready(
         coordinator: Weak<AppCoordinator>,
         backend: &Self::Backend,
-        ready: Self::Ready,
+        ready: updates::Ready,
         channel: UpdateChannel,
     ) {
         let after = backend.clone();

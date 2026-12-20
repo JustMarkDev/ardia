@@ -4,10 +4,10 @@ use std::sync::{Arc, Weak};
 use ardia_ui::host::UpdateChannel;
 
 use super::progress::DesktopLabels;
-use super::{AUTOMATIC_DOWNLOADS_KEY, DesktopUpdateDriver, SessionOutcome, data_dir};
+use super::{AUTOMATIC_DOWNLOADS_KEY, DesktopUpdateDriver, data_dir};
 use crate::coordinator::AppCoordinator;
 use crate::linux_update_kind as kind;
-use crate::linux_updates::{self as updates, Backend, Install, Offer, Ready, Session};
+use crate::linux_updates::{self as updates, Backend, Install, Offer, Ready};
 use crate::net::Transport;
 use crate::updater::{display_version, pending_update};
 
@@ -19,26 +19,12 @@ const LABELS: DesktopLabels = DesktopLabels {
     checks: "linux_update_checks",
 };
 
-impl From<Session> for SessionOutcome<Offer, Ready> {
-    fn from(session: Session) -> Self {
-        match session {
-            Session::UpToDate { newer_than_latest } => Self::UpToDate { newer_than_latest },
-            Session::Found(offer) => Self::Found(offer),
-            Session::Ready(ready) => Self::Ready(ready),
-            Session::Failed(failure) => Self::Failed(failure),
-        }
-    }
-}
-
 pub(super) use LinuxDriver as ActiveDriver;
 
 pub(crate) struct LinuxDriver;
 
 impl DesktopUpdateDriver for LinuxDriver {
     type Backend = Backend;
-    type Install = Install;
-    type Offer = Offer;
-    type Ready = Ready;
 
     const AUTOMATIC_DOWNLOADS_PREF: &'static str = AUTOMATIC_DOWNLOADS_KEY;
     const LABELS: DesktopLabels = LABELS;
@@ -71,20 +57,8 @@ impl DesktopUpdateDriver for LinuxDriver {
         kind::has_other_channel_found(current)
     }
 
-    fn record_offer(channel: UpdateChannel, install: Self::Install, offer: &Self::Offer) {
+    fn record_offer(channel: UpdateChannel, install: Install, offer: &Offer) {
         kind::set_found(channel, install, offer.clone());
-    }
-
-    fn offer_version(offer: &Self::Offer) -> &str {
-        &offer.version
-    }
-
-    fn ready_offer(ready: &Self::Ready) -> &Self::Offer {
-        &ready.offer
-    }
-
-    fn ready_matches_offer(ready: &Self::Ready, offer: &Self::Offer) -> bool {
-        ready.offer.version == offer.version
     }
 
     fn should_count_download(version: &str) -> bool {
@@ -93,7 +67,7 @@ impl DesktopUpdateDriver for LinuxDriver {
         })
     }
 
-    fn on_found_install_after(install: &Self::Install, offer: &Self::Offer) {
+    fn on_found_install_after(install: &Install, offer: &Offer) {
         kind::show_offer(install, offer);
     }
 
@@ -114,48 +88,10 @@ impl DesktopUpdateDriver for LinuxDriver {
         kind::show_found_steps(channel)
     }
 
-    fn busy(backend: &Self::Backend) -> bool {
-        backend.busy()
-    }
-
-    fn active_session(backend: &Self::Backend) -> Option<u64> {
-        backend.active_session()
-    }
-
-    fn current_session(backend: &Self::Backend) -> u64 {
-        backend.current_session()
-    }
-
-    fn ready(backend: &Self::Backend, channel: UpdateChannel) -> Option<Self::Ready> {
-        backend.ready(channel)
-    }
-
-    fn feed_url(backend: &Self::Backend, _channel: UpdateChannel) -> String {
-        backend.feed_url()
-    }
-
-    fn begin_with_progress(
-        backend: &Self::Backend,
-        channel: UpdateChannel,
-        fetch_package: bool,
-        mut progress: impl FnMut(&str, u64, u64) + Send + 'static,
-        finish: impl FnOnce(u64, Self::Install, SessionOutcome<Self::Offer, Self::Ready>)
-        + Send
-        + 'static,
-    ) -> Option<u64> {
-        backend.begin_with_progress(
-            channel,
-            crate::cli::current_app_version(),
-            fetch_package,
-            move |offer, got, total| progress(&offer.version, got, total),
-            move |id, install, session| finish(id, install, session.into()),
-        )
-    }
-
     fn install_ready(
         coordinator: Weak<AppCoordinator>,
         backend: &Self::Backend,
-        ready: Self::Ready,
+        ready: Ready,
         channel: UpdateChannel,
     ) {
         kind::install_ready(coordinator, backend, ready, channel);
@@ -181,6 +117,7 @@ mod tests {
     use crate::windows_updates::Prefs;
 
     use crate::relaunch::names_data_dir;
+    use crate::updater::lifecycle::SessionBackend;
 
     static RELAUNCH_TESTS: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
@@ -189,7 +126,7 @@ mod tests {
         channel: UpdateChannel,
         session_id: u64,
         install: Install,
-        session: Session,
+        session: updates::Session,
         install_after: bool,
     ) {
         deliver_outcome::<LinuxDriver>(
@@ -197,7 +134,7 @@ mod tests {
             channel,
             session_id,
             install,
-            session.into(),
+            session,
             install_after,
         );
     }
@@ -563,7 +500,6 @@ mod tests {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let started = backend.begin_with_progress(
             UpdateChannel::Stable,
-            "0.2.51".to_owned(),
             false,
             |_, _, _| {},
             move |session, _, _| {
@@ -576,7 +512,6 @@ mod tests {
         let session_b = backend
             .begin_with_progress(
                 UpdateChannel::Stable,
-                "0.2.51".to_owned(),
                 false,
                 |_, _, _| {},
                 move |session, _, _| {
@@ -608,7 +543,7 @@ mod tests {
             current_channel(),
             session_a,
             install.clone(),
-            Session::Found(offer),
+            updates::Session::Found(offer),
             false,
         );
         deliver(
@@ -616,7 +551,7 @@ mod tests {
             current_channel(),
             session_a,
             install.clone(),
-            Session::UpToDate {
+            updates::Session::UpToDate {
                 newer_than_latest: false,
             },
             false,
@@ -626,7 +561,7 @@ mod tests {
             current_channel(),
             session_a,
             install,
-            Session::Failed(crate::windows_updates::Failure::Status(503)),
+            updates::Session::Failed(crate::windows_updates::Failure::Status(503)),
             false,
         );
         assert_eq!(updater::pending_update(), Some(downloading));
@@ -648,7 +583,6 @@ mod tests {
         let session_a = backend
             .begin_with_progress(
                 UpdateChannel::Stable,
-                "0.2.51".to_owned(),
                 false,
                 |_, _, _| {},
                 move |session, _, _| {
@@ -686,7 +620,7 @@ mod tests {
             current_channel(),
             session_a,
             install,
-            Session::Ready(ready_in(downloads.path())),
+            updates::Session::Ready(ready_in(downloads.path())),
             false,
         );
         assert!(updater::install_when_ready_for(Some(session_b)));
@@ -714,7 +648,6 @@ mod tests {
         let session_a = backend
             .begin_with_progress(
                 UpdateChannel::Stable,
-                "0.2.51".to_owned(),
                 false,
                 |_, _, _| {},
                 move |session, _, _| {
@@ -741,7 +674,7 @@ mod tests {
             current_channel(),
             session_a,
             install,
-            Session::Ready(ready_in(&downloads)),
+            updates::Session::Ready(ready_in(&downloads)),
             false,
         );
         let deadline = std::time::Instant::now() + Duration::from_secs(5);

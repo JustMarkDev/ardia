@@ -1,6 +1,7 @@
 use super::*;
 use crate::net::Reply;
 use crate::net::stub::StubTransport;
+use crate::updater::lifecycle::SessionBackend;
 use ed25519_dalek::{Signer, SigningKey};
 
 const SEED: [u8; 32] = [9; 32];
@@ -671,12 +672,9 @@ fn an_install_holds_the_backend_so_no_check_or_second_install_runs_beside_it() {
     quick.install_handled();
     assert!(!quick.busy());
     assert!(!backend.install_ready(appimage_ready(root.path()), |_| {}));
-    assert!(!backend.begin(
-        UpdateChannel::Stable,
-        "0.2.49".to_owned(),
-        true,
-        |_, _| panic!("a check ran during an install")
-    ));
+    assert!(!backend.begin(UpdateChannel::Stable, true, |_, _| panic!(
+        "a check ran during an install"
+    )));
 }
 
 #[test]

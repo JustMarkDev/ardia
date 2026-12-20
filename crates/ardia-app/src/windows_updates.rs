@@ -15,8 +15,9 @@ use ardia_update_core::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::desktop_update_worker::{SignedAsset, UpdateWorker, download_signed, prune_entries};
+use crate::desktop_update_worker::{SignedAsset, download_signed, prune_entries};
 use crate::net::{NetError, Transport};
+use crate::updater::lifecycle::{self, DesktopBackend, UpdateInstaller};
 
 pub const RELEASE_FEED: &str = "https://github.com/ardia-browser/ardia/releases/latest/download/";
 pub const STABLE_FEED: &str = "windows-update-stable.feed";
@@ -168,11 +169,12 @@ pub struct Offer {
     pub bytes: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Checked {
-    UpToDate,
-    Offer(Offer),
-}
+pub type Checked = lifecycle::Checked<Offer>;
+pub type Session = lifecycle::Session<Offer, Ready>;
+pub type Backend = DesktopBackend<WindowsInstaller>;
+const UP_TO_DATE: Checked = Checked::UpToDate {
+    newer_than_latest: false,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -238,7 +240,7 @@ pub fn verify_offer(
         core_channel(channel),
     ) {
         Ok(update) => update,
-        Err(UpdateError::NotNewer) => return Ok(Checked::UpToDate),
+        Err(UpdateError::NotNewer) => return Ok(UP_TO_DATE),
         Err(error) => return Err(Failure::Refused(error)),
     };
     let offered = Version::parse(update.version).map_err(Failure::Refused)?;
@@ -337,7 +339,7 @@ pub fn check(
         MAX_ENVELOPE_BYTES,
     )?;
     if status == 404 {
-        return Ok(Checked::UpToDate);
+        return Ok(UP_TO_DATE);
     }
     if !(200..300).contains(&status) {
         return Err(Failure::Status(status));
@@ -781,157 +783,76 @@ fn spawn_installer(_path: &Path) -> std::io::Result<()> {
     ))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Session {
-    UpToDate,
-    Found(Offer),
-    Ready(Ready),
-    Failed(Failure),
+#[derive(Clone)]
+pub struct WindowsInstaller {
+    install: Install,
+    feed: Feed,
 }
 
-pub fn run_session(
-    transport: &dyn Transport,
-    feed: &Feed,
-    install: &Install,
-    downloads: &Path,
-    channel: UpdateChannel,
-    fetch_installer: bool,
-) -> Session {
-    run_session_with_progress(
-        transport,
-        feed,
-        install,
-        downloads,
-        channel,
-        fetch_installer,
-        &mut |_, _, _| {},
-    )
-}
+impl UpdateInstaller for WindowsInstaller {
+    type Install = Install;
+    type Offer = Offer;
+    type Ready = Ready;
 
-pub fn run_session_with_progress(
-    transport: &dyn Transport,
-    feed: &Feed,
-    install: &Install,
-    downloads: &Path,
-    channel: UpdateChannel,
-    fetch_installer: bool,
-    progress: &mut dyn FnMut(&Offer, u64, u64),
-) -> Session {
-    match check(transport, feed, install, channel) {
-        Err(failure) => Session::Failed(failure),
-        Ok(Checked::UpToDate) => Session::UpToDate,
-        Ok(Checked::Offer(offer)) if !fetch_installer => Session::Found(offer),
-        Ok(Checked::Offer(offer)) => {
-            progress(&offer, 0, offer.bytes);
-            match download_with_progress(
-                transport,
-                feed,
-                &offer,
-                downloads,
-                &mut |received, total| progress(&offer, received, total),
-            ) {
-                Ok(ready) => Session::Ready(ready),
-                Err(failure) => Session::Failed(failure),
-            }
-        }
+    const THREAD: &'static str = "windows-update";
+    const START_FAILURE: &'static str = "couldn't start the Windows update check";
+
+    fn feed_url(&self, channel: UpdateChannel) -> String {
+        self.feed.url(channel)
+    }
+
+    fn install(&self) -> Install {
+        self.install.clone()
+    }
+
+    fn check(
+        &self,
+        transport: &dyn Transport,
+        install: &Install,
+        channel: UpdateChannel,
+    ) -> Result<Checked, Failure> {
+        check(transport, &self.feed, install, channel)
+    }
+
+    fn package_bytes(offer: &Offer) -> Option<u64> {
+        Some(offer.bytes)
+    }
+
+    fn stage(
+        &self,
+        transport: &dyn Transport,
+        offer: &Offer,
+        downloads: &Path,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<Ready, Failure> {
+        download_with_progress(transport, &self.feed, offer, downloads, progress)
+    }
+
+    fn version(offer: &Offer) -> &str {
+        &offer.version
+    }
+
+    fn staged_offer(ready: &Ready) -> &Offer {
+        &ready.offer
+    }
+
+    fn same_release(staged: &Offer, offered: &Offer) -> bool {
+        staged.build == offered.build
     }
 }
 
-#[derive(Clone)]
-pub struct Backend {
-    install: Install,
-    feed: Feed,
-    downloads: PathBuf,
-    transport: Arc<dyn Transport>,
-    worker: UpdateWorker<Ready>,
-}
-
-impl Backend {
+impl DesktopBackend<WindowsInstaller> {
     pub fn new(
         install: Install,
         feed: Feed,
         downloads: PathBuf,
         transport: Arc<dyn Transport>,
     ) -> Backend {
-        Backend {
-            install,
-            feed,
-            downloads,
-            transport,
-            worker: UpdateWorker::default(),
-        }
-    }
-
-    pub fn busy(&self) -> bool {
-        self.worker.busy()
-    }
-
-    pub fn active_session(&self) -> Option<u64> {
-        self.worker.active_session()
-    }
-
-    pub fn current_session(&self) -> u64 {
-        self.worker.current_session()
-    }
-
-    pub fn ready(&self, channel: UpdateChannel) -> Option<Ready> {
-        self.worker.ready(channel)
+        DesktopBackend::with_installer(WindowsInstaller { install, feed }, downloads, transport)
     }
 
     pub fn forget_ready_of(&self, channel: UpdateChannel, build: u64) {
-        self.worker
-            .forget_ready(|from, ready| from == channel && ready.offer.build == build);
-    }
-
-    pub fn feed_url(&self, channel: UpdateChannel) -> String {
-        self.feed.url(channel)
-    }
-
-    pub fn begin(
-        &self,
-        channel: UpdateChannel,
-        fetch_installer: bool,
-        finish: impl FnOnce(Session) + Send + 'static,
-    ) -> bool {
-        let done = move |_, session| finish(session);
-        self.begin_with_progress(channel, fetch_installer, |_, _, _| {}, done)
-            .is_some()
-    }
-
-    pub fn begin_with_progress(
-        &self,
-        channel: UpdateChannel,
-        fetch_installer: bool,
-        mut progress: impl FnMut(&Offer, u64, u64) + Send + 'static,
-        finish: impl FnOnce(u64, Session) + Send + 'static,
-    ) -> Option<u64> {
-        let me = self.clone();
-        self.worker.begin(
-            "windows-update",
-            "couldn't start the Windows update check",
-            move || {
-                run_session_with_progress(
-                    &*me.transport,
-                    &me.feed,
-                    &me.install,
-                    &me.downloads,
-                    channel,
-                    fetch_installer,
-                    &mut progress,
-                )
-            },
-            move |session, slot| match session {
-                Session::Ready(ready) => *slot = Some((channel, ready.clone())),
-                Session::UpToDate => *slot = None,
-                Session::Found(offer) => {
-                    slot.take_if(|(from, ready)| {
-                        *from != channel || ready.offer.build != offer.build
-                    });
-                }
-                Session::Failed(_) => {}
-            },
-            finish,
-        )
+        self.forget_ready_where(channel, |staged| staged.build == build);
     }
 }
 
@@ -1072,6 +993,7 @@ mod tests {
     use super::*;
     use crate::net::Reply;
     use crate::net::stub::StubTransport;
+    use crate::updater::lifecycle::SessionBackend;
     use ed25519_dalek::{Signer, SigningKey};
     use parking_lot::Mutex;
 
@@ -1241,7 +1163,7 @@ mod tests {
                 &installed(7400),
                 UpdateChannel::Nightly
             ),
-            Ok(Checked::UpToDate)
+            Ok(UP_TO_DATE)
         );
         assert_eq!(
             verify_offer(
@@ -1325,7 +1247,7 @@ mod tests {
         );
         assert_eq!(
             offered("0.2.52", 7300, &nightly_4),
-            Ok(Checked::UpToDate),
+            Ok(UP_TO_DATE),
             "a newer version under a build that isn't newer is never offered"
         );
     }
@@ -1354,7 +1276,7 @@ mod tests {
         );
         assert_eq!(
             check(&*transport, &feed, &installed(7300), UpdateChannel::Stable),
-            Ok(Checked::UpToDate),
+            Ok(UP_TO_DATE),
             "a channel with no Windows feed yet is up to date"
         );
         let failing = StubTransport::new(Box::new(|_, _, _| reply(503, b"")));
@@ -1570,6 +1492,29 @@ mod tests {
         assert!(download(&*offline, &feed, &offer, folder.path()).is_ok());
     }
 
+    fn run_session(
+        transport: &dyn Transport,
+        feed: &Feed,
+        install: &Install,
+        downloads: &Path,
+        channel: UpdateChannel,
+        fetch_installer: bool,
+    ) -> Session {
+        let installer = WindowsInstaller {
+            install: install.clone(),
+            feed: feed.clone(),
+        };
+        lifecycle::run_session(
+            &installer,
+            transport,
+            install,
+            downloads,
+            channel,
+            fetch_installer,
+            &mut |_, _, _| {},
+        )
+    }
+
     fn ready_in(folder: &Path) -> Ready {
         let transport = serving(release("0.2.51-nightly.4", 7400, b"installer"));
         let Session::Ready(ready) = run_session(
@@ -1682,12 +1627,14 @@ mod tests {
         );
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let first = done_tx.clone();
-        assert!(backend.begin(UpdateChannel::Nightly, true, move |session| {
-            first.send(session).ok();
-        }));
+        assert!(
+            backend.begin(UpdateChannel::Nightly, true, move |_, session| {
+                first.send(session).ok();
+            })
+        );
         assert!(backend.busy());
         assert!(
-            !backend.begin(UpdateChannel::Nightly, true, move |session| {
+            !backend.begin(UpdateChannel::Nightly, true, move |_, session| {
                 done_tx.send(session).ok();
             })
         );

@@ -1,0 +1,40 @@
+id: updater-gate-outside-lifecycle
+valid:
+  - |
+    impl Gate {
+        fn admit_check(&mut self) -> Option<u64> {
+            self.active = WorkerActivity::Checking;
+            self.session = self.session.wrapping_add(1);
+            Some(self.session)
+        }
+    }
+  - |
+    fn finish_install(&self) {
+        self.0.lock().gate.settle_install();
+    }
+  - |
+    fn start(&self) {
+        inner.current_session += 1;
+        inner.active_session = Some(session);
+    }
+invalid:
+  - |
+    fn start_session(&self) {
+        let mut state = self.0.lock();
+        state.gate.active = WorkerActivity::Checking;
+    }
+  - |
+    fn unspawned(&self, previous: u64) {
+        self.0.lock().gate.session = previous;
+    }
+  - |
+    fn bump(gate: &mut Gate) {
+        gate.session += 1;
+    }
+  - |
+    impl UpdateWorker {
+        fn finish_install(&self) {
+            let gate = &mut self.0.lock().gate;
+            gate.active = WorkerActivity::Idle;
+        }
+    }

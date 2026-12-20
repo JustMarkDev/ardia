@@ -13,13 +13,14 @@ use ardia_update_core::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::desktop_update_worker::{SignedAsset, UpdateWorker, download_signed, prune_entries};
+use crate::desktop_update_worker::{SignedAsset, download_signed, prune_entries};
 pub use crate::linux_update_kind::manifest_name;
 use crate::linux_update_kind::{
     self as kind, CPU, HELPER_NAME, InstallKind, MARKER_NAME, MAX_MARKER_BYTES, PackageManager,
     RpmRepositories,
 };
 use crate::net::Transport;
+use crate::updater::lifecycle::{self, DesktopBackend, UpdateInstaller};
 use crate::windows_updates::{Failure, RELEASE_FEED, fetch_capped};
 
 pub const APPCAST: &str = "appcast.xml";
@@ -129,11 +130,9 @@ pub struct Offer {
     pub package: Option<Package>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Checked {
-    UpToDate { newer_than_latest: bool },
-    Offer(Offer),
-}
+pub type Checked = lifecycle::Checked<Offer>;
+pub type Session = lifecycle::Session<Offer, Ready>;
+pub type Backend = DesktopBackend<LinuxInstaller>;
 
 fn channel_names(channel: UpdateChannel) -> &'static [&'static str] {
     match channel {
@@ -611,88 +610,81 @@ pub fn relaunch_program(
     crate::platform::relaunch::package_launcher(lib_dir?)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Session {
-    UpToDate { newer_than_latest: bool },
-    Found(Offer),
-    Ready(Ready),
-    Failed(Failure),
+#[derive(Clone)]
+pub struct LinuxInstaller {
+    feed: Feed,
+    installed: String,
+    lib_dir: Option<PathBuf>,
+    env: Vec<(&'static str, String)>,
+    read: Arc<parking_lot::Mutex<Option<Install>>>,
 }
 
-pub struct SessionRequest<'a> {
-    pub feed: &'a Feed,
-    pub install: &'a Install,
-    pub installed: &'a str,
-    pub downloads: &'a Path,
-    pub channel: UpdateChannel,
-    pub fetch_package: bool,
-}
+impl UpdateInstaller for LinuxInstaller {
+    type Install = Install;
+    type Offer = Offer;
+    type Ready = Ready;
 
-pub fn run_session(
-    transport: &dyn Transport,
-    feed: &Feed,
-    install: &Install,
-    installed: &str,
-    downloads: &Path,
-    channel: UpdateChannel,
-    fetch_package: bool,
-) -> Session {
-    let request = SessionRequest {
-        feed,
-        install,
-        installed,
-        downloads,
-        channel,
-        fetch_package,
-    };
-    run_session_with_progress(transport, &request, &mut |_, _, _| {})
-}
+    const THREAD: &'static str = "linux-update";
+    const START_FAILURE: &'static str = "couldn't start the Linux update check";
 
-pub fn run_session_with_progress(
-    transport: &dyn Transport,
-    request: &SessionRequest<'_>,
-    progress: &mut dyn FnMut(&Offer, u64, u64),
-) -> Session {
-    match check(
-        transport,
-        request.feed,
-        request.installed,
-        request.channel,
-        request.install.package_kind(),
-    ) {
-        Err(failure) => Session::Failed(failure),
-        Ok(Checked::UpToDate { newer_than_latest }) => Session::UpToDate { newer_than_latest },
-        Ok(Checked::Offer(offer)) if !request.fetch_package || offer.package.is_none() => {
-            Session::Found(offer)
+    fn feed_url(&self, _channel: UpdateChannel) -> String {
+        self.feed.appcast_url().to_owned()
+    }
+
+    fn install(&self) -> Install {
+        if let Some(known) = self.read.lock().clone() {
+            return known;
         }
-        Ok(Checked::Offer(offer)) => {
-            let total = offer.package.map_or(0, |package| package.size);
-            progress(&offer, 0, total);
-            match download_with_progress(
-                transport,
-                request.feed,
-                &offer,
-                request.downloads,
-                &mut |received, total| progress(&offer, received, total),
-            ) {
-                Ok(ready) => Session::Ready(ready),
-                Err(failure) => Session::Failed(failure),
-            }
+        let read = read_install(self.lib_dir.as_deref(), &self.env);
+        if read.kind != InstallKind::HelperFailed {
+            *self.read.lock() = Some(read.clone());
         }
+        read
+    }
+
+    fn check(
+        &self,
+        transport: &dyn Transport,
+        install: &Install,
+        channel: UpdateChannel,
+    ) -> Result<Checked, Failure> {
+        check(
+            transport,
+            &self.feed,
+            &self.installed,
+            channel,
+            install.package_kind(),
+        )
+    }
+
+    fn package_bytes(offer: &Offer) -> Option<u64> {
+        offer.package.map(|package| package.size)
+    }
+
+    fn stage(
+        &self,
+        transport: &dyn Transport,
+        offer: &Offer,
+        downloads: &Path,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> Result<Ready, Failure> {
+        download_with_progress(transport, &self.feed, offer, downloads, progress)
+    }
+
+    fn version(offer: &Offer) -> &str {
+        &offer.version
+    }
+
+    fn staged_offer(ready: &Ready) -> &Offer {
+        &ready.offer
+    }
+
+    fn same_release(staged: &Offer, offered: &Offer) -> bool {
+        staged.version == offered.version
     }
 }
 
-#[derive(Clone)]
-pub struct Backend {
-    feed: Feed,
-    lib_dir: Option<PathBuf>,
-    env: Vec<(&'static str, String)>,
-    downloads: PathBuf,
-    transport: Arc<dyn Transport>,
-    worker: UpdateWorker<Ready, Install>,
-}
-
-impl Backend {
+impl DesktopBackend<LinuxInstaller> {
     pub fn new(
         feed: Feed,
         lib_dir: Option<PathBuf>,
@@ -700,30 +692,14 @@ impl Backend {
         downloads: PathBuf,
         transport: Arc<dyn Transport>,
     ) -> Backend {
-        Backend {
+        let installer = LinuxInstaller {
             feed,
+            installed: crate::cli::current_app_version(),
             lib_dir,
             env,
-            downloads,
-            transport,
-            worker: UpdateWorker::default(),
-        }
-    }
-
-    pub fn busy(&self) -> bool {
-        self.worker.busy()
-    }
-
-    pub fn active_session(&self) -> Option<u64> {
-        self.worker.active_session()
-    }
-
-    pub fn current_session(&self) -> u64 {
-        self.worker.current_session()
-    }
-
-    pub fn ready(&self, channel: UpdateChannel) -> Option<Ready> {
-        self.worker.ready(channel)
+            read: Arc::default(),
+        };
+        DesktopBackend::with_installer(installer, downloads, transport)
     }
 
     pub fn forget_ready(&self) {
@@ -731,78 +707,7 @@ impl Backend {
     }
 
     pub fn forget_ready_of(&self, channel: UpdateChannel, version: &str) {
-        self.worker
-            .forget_ready(|from, ready| from == channel && ready.offer.version == version);
-    }
-
-    pub fn install_read(&self) -> Option<Install> {
-        self.worker.state().lock().install.clone()
-    }
-
-    pub fn feed_url(&self) -> String {
-        self.feed.appcast_url().to_owned()
-    }
-
-    fn install(&self) -> Install {
-        if let Some(known) = self.install_read() {
-            return known;
-        }
-        let read = read_install(self.lib_dir.as_deref(), &self.env);
-        if read.kind != InstallKind::HelperFailed {
-            self.worker.state().lock().install = Some(read.clone());
-        }
-        read
-    }
-
-    pub fn begin(
-        &self,
-        channel: UpdateChannel,
-        installed: String,
-        fetch_package: bool,
-        finish: impl FnOnce(Install, Session) + Send + 'static,
-    ) -> bool {
-        let done = move |_, install, session| finish(install, session);
-        self.begin_with_progress(channel, installed, fetch_package, |_, _, _| {}, done)
-            .is_some()
-    }
-
-    pub fn begin_with_progress(
-        &self,
-        channel: UpdateChannel,
-        installed: String,
-        fetch_package: bool,
-        mut progress: impl FnMut(&Offer, u64, u64) + Send + 'static,
-        finish: impl FnOnce(u64, Install, Session) + Send + 'static,
-    ) -> Option<u64> {
-        let me = self.clone();
-        self.worker.begin(
-            "linux-update",
-            "couldn't start the Linux update check",
-            move || {
-                let install = me.install();
-                let request = SessionRequest {
-                    feed: &me.feed,
-                    install: &install,
-                    installed: &installed,
-                    downloads: &me.downloads,
-                    channel,
-                    fetch_package,
-                };
-                let session = run_session_with_progress(&*me.transport, &request, &mut progress);
-                (install, session)
-            },
-            move |(_, session), slot| match session {
-                Session::Ready(ready) => *slot = Some((channel, ready.clone())),
-                Session::UpToDate { .. } => *slot = None,
-                Session::Found(offer) => {
-                    slot.take_if(|(from, ready)| {
-                        *from != channel || ready.offer.version != offer.version
-                    });
-                }
-                Session::Failed(_) => {}
-            },
-            move |session_id, (install, session)| finish(session_id, install, session),
-        )
+        self.forget_ready_where(channel, |staged| staged.version == version);
     }
 
     pub fn install_ready(
@@ -810,10 +715,11 @@ impl Backend {
         ready: Ready,
         finish: impl FnOnce(Installed) + Send + 'static,
     ) -> bool {
-        let Some(helper) = self.lib_dir.as_ref().map(|dir| dir.join(HELPER_NAME)) else {
+        let installer = &self.installer;
+        let Some(helper) = installer.lib_dir.as_ref().map(|dir| dir.join(HELPER_NAME)) else {
             return false;
         };
-        let env = self.env.clone();
+        let env = installer.env.clone();
         self.worker.start(
             "linux-update-install",
             "couldn't start the Linux update install",
@@ -826,7 +732,8 @@ impl Backend {
     }
 
     pub fn relaunch_program(&self, kind: PackageKind) -> Option<PathBuf> {
-        relaunch_program(self.lib_dir.as_deref(), kind, &self.env)
+        let installer = &self.installer;
+        relaunch_program(installer.lib_dir.as_deref(), kind, &installer.env)
     }
 }
 
