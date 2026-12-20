@@ -1928,6 +1928,24 @@ document.dispatchEvent(new MouseEvent("click", {{ bubbles: true, cancelable: tru
             }),
         );
 
+        page::load(&tab, "http://127.0.0.1:1/");
+        let restricted_shown = wait(15, || {
+            any(
+                &seen,
+                |e| matches!(e, WebKitEvent::Navigation(n) if n.url == "http://127.0.0.1:1/" && !n.loading && !n.title.is_empty()),
+            )
+        });
+        run.check(
+            "a restricted port shows the ERR_UNSAFE_PORT error page",
+            restricted_shown
+                && evaluated_on(
+                    &tab,
+                    r#"post("result", JSON.stringify(document.body.textContent.includes("ERR_UNSAFE_PORT")))"#,
+                )
+                .as_deref()
+                    == Some("true"),
+        );
+
         let before_media = seen.lock().map(|e| e.len()).unwrap_or(0);
         page::load(&tab, &format!("{base}/media"));
         let media_ready = wait(10, titled(&seen, "media"));

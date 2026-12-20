@@ -317,6 +317,7 @@ struct Safety {
     history_generation: u64,
     strict_url: Option<String>,
     strict_loading: bool,
+    restricted_port_page: Option<String>,
 }
 
 type ExternalGrant = (String, String, String);

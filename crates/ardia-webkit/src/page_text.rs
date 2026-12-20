@@ -1,3 +1,4 @@
+use crate::restricted_port::{RESTRICTED_PORT, WEBKIT_ERROR_DOMAIN};
 use serde_json::{Value, json};
 
 pub const PAGE_ACTION_SCHEME: &str = "ardia-page";
@@ -31,7 +32,6 @@ pub const CERT_UNKNOWN_ROOT: i64 = -1203;
 pub const CERT_NOT_YET_VALID: i64 = -1204;
 pub const CLIENT_CERT_REJECTED: i64 = -1205;
 pub const CLIENT_CERT_REQUIRED: i64 = -1206;
-
 pub fn elided_prompt_text(text: &str) -> String {
     if text.chars().count() <= PROMPT_TEXT_LIMIT {
         return text.to_owned();
@@ -184,6 +184,13 @@ fn net_error(domain: &str, code: i64, host: &str, url: &str) -> NetError {
         code,
         suggestions,
     };
+    let moved = format!(
+        "The webpage at <strong>{}</strong> might be temporarily down or it may have moved permanently to a new web address.",
+        escape(url)
+    );
+    if domain == WEBKIT_ERROR_DOMAIN && code == RESTRICTED_PORT {
+        return made(unreachable, moved, "ERR_UNSAFE_PORT", None);
+    }
     if domain != NSURL_ERROR_DOMAIN {
         return made(
             broken,
@@ -271,15 +278,7 @@ fn net_error(domain: &str, code: i64, host: &str, url: &str) -> NetError {
             "ERR_UNKNOWN_URL_SCHEME",
             None,
         ),
-        _ => made(
-            unreachable,
-            format!(
-                "The webpage at <strong>{}</strong> might be temporarily down or it may have moved permanently to a new web address.",
-                escape(url)
-            ),
-            "ERR_FAILED",
-            None,
-        ),
+        _ => made(unreachable, moved, "ERR_FAILED", None),
     }
 }
 
