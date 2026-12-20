@@ -29,6 +29,9 @@ mod viewport_focus;
 #[path = "../src/sidebar/drag/pane_order.rs"]
 mod pane_order;
 
+#[path = "../src/sidebar/drag/window_tables.rs"]
+mod window_tables;
+
 #[path = "../../ardia-app/src/acted_full_screen.rs"]
 mod acted_full_screen;
 

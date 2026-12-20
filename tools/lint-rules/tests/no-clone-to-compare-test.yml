@@ -1,0 +1,42 @@
+id: no-clone-to-compare
+valid:
+  - |
+    fn only_restamped(old: &Tab, new: &Tab) -> bool {
+        old.last_active_at != new.last_active_at && new.eq_ignoring_last_active(old)
+    }
+  - |
+    fn edited(tab: &Tab) -> Tab {
+        let mut next = tab.clone();
+        next.title = String::new();
+        next
+    }
+  - |
+    fn compared(a: &Tab, b: &Tab) -> bool {
+        let copy = a.clone();
+        copy == *b
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn probe(old: &Tab, new: &Tab) -> bool {
+            let mut probe = new.clone();
+            probe.last_active_at = old.last_active_at;
+            probe == *old
+        }
+    }
+invalid:
+  - |
+    fn only_restamped(old: &Tab, new: &Tab) -> bool {
+        let mut probe = new.clone();
+        probe.last_active_at = old.last_active_at;
+        probe == *old
+    }
+  - |
+    fn same(old: &Tab, new: &Tab) -> bool {
+        let mut probe = new.clone();
+        probe.title = old.title.clone();
+        if *old != probe {
+            return false;
+        }
+        true
+    }

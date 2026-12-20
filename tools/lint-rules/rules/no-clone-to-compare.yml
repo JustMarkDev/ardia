@@ -1,0 +1,30 @@
+id: no-clone-to-compare
+language: rust
+severity: error
+message: "clones a value only to overwrite one field and compare it"
+note: "Cloning a struct to blank out one field before `==` allocates every string and collection it holds. Write a field-by-field compare that skips the field, such as Tab::eq_ignoring_last_active, and destructure the struct in it so a new field fails to compile."
+ignores:
+  - third_party/**
+rule:
+  all:
+    - kind: let_declaration
+    - pattern: let mut $X = $Y.clone();
+    - precedes:
+        stopBy: end
+        pattern: $X.$F = $V;
+    - precedes:
+        stopBy: end
+        any:
+          - pattern: $X == $R
+          - pattern: $L == $X
+          - pattern: $X != $R
+          - pattern: $L != $X
+          - has:
+              stopBy: end
+              any:
+                - pattern: $X == $R
+                - pattern: $L == $X
+                - pattern: $X != $R
+                - pattern: $L != $X
+    - not:
+        matches: in-test-code

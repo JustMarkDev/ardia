@@ -90,3 +90,4 @@ no-pointer-address-map-key crates/ardia-webkit/src/notification_workers/macos.rs
 process-wide-mutable-static crates/ardia-app/src/dev_hot_tokens/macos.rs one debug-only dev-tokens.json watcher per process
 process-wide-mutable-static crates/ardia-app/src/dev_hot_tokens/mod.rs the debug-only relay feeds the process-wide ardia_theme::dev_tokens store
 no-raw-color-literal crates/ardia-shell/src/style.rs the plugin class compiler maps the CSS keywords white and black and the shadow-* presets to fixed colors; they are plugin author vocabulary, not Ardia chrome, until shadow-* resolves through ardia_theme::tokens::shadow
+no-clone-to-compare crates/ardia-ui/src/window/active_switch.rs same_apart_from_active moves to a field-by-field BrowserWindow compare (#12441)

@@ -162,72 +162,7 @@ impl SectionsMemo {
 }
 
 fn only_restamped(old: &Tab, new: &Tab) -> bool {
-    if old.last_active_at == new.last_active_at {
-        return false;
-    }
-    let Tab {
-        id: old_id,
-        window_id: old_window_id,
-        profile_id: old_profile_id,
-        profile_generation: old_profile_generation,
-        url: old_url,
-        title: old_title,
-        favicon: old_favicon,
-        pin: old_pin,
-        muted: old_muted,
-        zoom: old_zoom,
-        custom_title: old_custom_title,
-        custom_icon: old_custom_icon,
-        tile_letters: old_tile_letters,
-        pinned_url: old_pinned_url,
-        pinned_favicon: old_pinned_favicon,
-        reopen_at_pinned_url: old_reopen_at_pinned_url,
-        page: old_page,
-        opener_id: old_opener_id,
-        close_return_to: old_close_return_to,
-        link_opener_id: old_link_opener_id,
-        live_item: old_live_item,
-        pin_key: old_pin_key,
-        container_id: old_container_id,
-        engine: old_engine,
-        chrome_opened: old_chrome_opened,
-        created_at: old_created_at,
-        last_active_at: _,
-        restored_at: old_restored_at,
-        unseen: old_unseen,
-        live: old_live,
-        extra: old_extra,
-    } = old;
-    old_id == &new.id
-        && old_window_id == &new.window_id
-        && old_profile_id == &new.profile_id
-        && old_profile_generation == &new.profile_generation
-        && old_url == &new.url
-        && old_title == &new.title
-        && old_favicon == &new.favicon
-        && old_pin == &new.pin
-        && old_muted == &new.muted
-        && old_zoom == &new.zoom
-        && old_custom_title == &new.custom_title
-        && old_custom_icon == &new.custom_icon
-        && old_tile_letters == &new.tile_letters
-        && old_pinned_url == &new.pinned_url
-        && old_pinned_favicon == &new.pinned_favicon
-        && old_reopen_at_pinned_url == &new.reopen_at_pinned_url
-        && old_page == &new.page
-        && old_opener_id == &new.opener_id
-        && old_close_return_to == &new.close_return_to
-        && old_link_opener_id == &new.link_opener_id
-        && old_live_item == &new.live_item
-        && old_pin_key == &new.pin_key
-        && old_container_id == &new.container_id
-        && old_engine == &new.engine
-        && old_chrome_opened == &new.chrome_opened
-        && old_created_at == &new.created_at
-        && old_restored_at == &new.restored_at
-        && old_unseen == &new.unseen
-        && old_live == &new.live
-        && old_extra == &new.extra
+    old.last_active_at != new.last_active_at && new.eq_ignoring_last_active(old)
 }
 
 fn refresh_tab(state: &BrowserState, tab: &mut Arc<Tab>) {

@@ -94,6 +94,9 @@ mod edge_glow;
 mod ghost_face;
 mod pane_order;
 mod row_spots;
+#[cfg(test)]
+mod table_reuse_tests;
+mod window_tables;
 pub use cross_window::{land_cross, note_cross_move};
 mod tile_landing;
 use drop_hooks::{drop_event, in_a_group};
@@ -971,7 +974,6 @@ pub fn begin(
     grab: Point<Pixels>,
     ghost: &Ghost,
 ) {
-    DROP_TABLES.with(|cell| *cell.borrow_mut() = None);
     drag_motion::clear_settle(window);
     crate::press_telemetry::note_drag_began();
     let scroll = crate::sidebar::scroll_edge::handle(&format!("{window}:{}", drops.profile));
@@ -2347,7 +2349,24 @@ pub struct DropContext {
     pub folded: FoldedHeads,
 }
 
-type TablesKey = (usize, usize, usize, usize, String, u64);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StructuralKey {
+    sections: u64,
+    groups: usize,
+    splits: usize,
+}
+
+impl StructuralKey {
+    fn of(c: &Chrome) -> Self {
+        Self {
+            sections: c.sections.structural_generation,
+            groups: Arc::as_ptr(&c.state.groups) as usize,
+            splits: Arc::as_ptr(&c.state.splits) as usize,
+        }
+    }
+}
+
+type TablesKey = (String, StructuralKey);
 
 pub fn page_of(
     page: Option<&ardia_state::ProfileId>,
@@ -2368,8 +2387,24 @@ type DropTables = (
     FoldedHeads,
 );
 
+type CurrentPageTables = window_tables::WindowTables<String, StructuralKey, DropTables>;
+
+impl crate::window::forget::WindowOwned for CurrentPageTables {
+    type Item = (String, StructuralKey, DropTables);
+    fn drop_owned(&mut self, owned: impl Fn(&Self::Item) -> bool) {
+        self.retain(|slot| !owned(slot));
+    }
+    #[cfg(test)]
+    fn count_owned(&self, owned: impl Fn(&Self::Item) -> bool) -> usize {
+        self.slots().filter(|slot| owned(slot)).count()
+    }
+}
+
+crate::window::forget::window_state! {
+    static DROP_TABLES: CurrentPageTables;
+}
+
 thread_local! {
-    static DROP_TABLES: RefCell<Option<(TablesKey, DropTables)>> = const { RefCell::new(None) };
     static OTHER_PAGE_TABLES: RefCell<Vec<(TablesKey, DropTables)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -2421,7 +2456,7 @@ fn other_page_tables(key: &TablesKey, build: impl FnOnce() -> DropTables) -> Dro
     let tables = build();
     OTHER_PAGE_TABLES.with(|cell| {
         let mut cached = cell.borrow_mut();
-        cached.retain(|(old, _)| old.4 != key.4 || old.5 != key.5);
+        cached.retain(|(old, _)| old.0 != key.0 || old.1.sections != key.1.sections);
         cached.push((key.clone(), tables.clone()));
         let over = cached.len().saturating_sub(OTHER_PAGES_KEPT);
         cached.drain(..over);
@@ -2449,31 +2484,23 @@ impl DropContext {
 
     fn build(c: &Chrome) -> Self {
         CONTEXT_BUILDS.with(|builds| builds.set(builds.get() + 1));
-        let key: TablesKey = (
-            Arc::as_ptr(&c.state.tabs) as usize,
-            Arc::as_ptr(&c.state.groups) as usize,
-            Arc::as_ptr(&c.state.windows) as usize,
-            Arc::as_ptr(&c.state.splits) as usize,
-            c.window.id.as_str().to_owned(),
-            c.sections.generation,
-        );
+        let window = c.window.id.as_str();
+        let structure = StructuralKey::of(c);
         let (profile, current) = page_of(c.sections.profile.as_ref(), &c.window.profile_id);
-        let cached = DROP_TABLES.with(|cell| {
-            cell.borrow()
-                .as_ref()
-                .filter(|(cached, _)| *cached == key)
-                .map(|(_, tables)| tables.clone())
-        });
+        let cached = current
+            .then(|| DROP_TABLES.with_borrow_mut(|cache| cache.hit(window, &structure).cloned()))
+            .flatten();
         let (pins, groups, tiles, order, splits, folded) = match cached {
             Some(tables) => tables,
-            None if !current => other_page_tables(&key, || Self::tables(c)),
+            None if !current => {
+                other_page_tables(&(window.to_owned(), structure), || Self::tables(c))
+            }
             None => {
                 let tables = Self::tables(c);
-                let previous = DROP_TABLES.with(|cell| {
-                    cell.borrow()
-                        .as_ref()
-                        .filter(|(old, _)| old.4 == key.4)
-                        .map(|(_, old)| (old.0.clone(), old.1.clone(), old.3.clone()))
+                let previous = DROP_TABLES.with_borrow(|cache| {
+                    cache
+                        .last(window)
+                        .map(|old| (old.0.clone(), old.1.clone(), old.3.clone()))
                 });
                 if let Some((pins_before, groups_before, before)) = previous {
                     let left_tiles = rows_leaving_tiles(&pins_before, &tables.0);
@@ -2501,7 +2528,7 @@ impl DropContext {
                 }
                 crate::window::forget::forget_closed_tabs(c.window.id.as_str(), c.state);
                 drag_motion::note_order(
-                    &key.4,
+                    window,
                     &tables.3,
                     &DropLanes {
                         order: tables.3.clone(),
@@ -2511,7 +2538,9 @@ impl DropContext {
                         folded: tables.5.clone(),
                     },
                 );
-                DROP_TABLES.with(|cell| *cell.borrow_mut() = Some((key, tables.clone())));
+                DROP_TABLES.with_borrow_mut(|cache| {
+                    cache.store(window.to_owned(), structure, tables.clone())
+                });
                 tables
             }
         };

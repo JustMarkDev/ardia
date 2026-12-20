@@ -92,6 +92,7 @@ pub struct TabLive {
     pub opened_by_page: bool,
 }
 
+mod compare;
 pub(crate) mod pins;
 pub use pins::{MAX_PINNED_FAVICON_BYTES, MAX_PINNED_FAVICON_HOST_BYTES, PinnedFavicon};
 
