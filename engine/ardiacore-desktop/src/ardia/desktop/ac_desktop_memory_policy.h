@@ -15,25 +15,6 @@ inline constexpr std::string_view kReducerFlags =
     "--no-memory-reducer-limit-based --gc-memory-reducer-start-delay-ms=4000 "
     "--memory-reducer-delay-ms=4000";
 
-inline bool SpecifiesProcessReuse(std::string_view features) {
-  while (!features.empty()) {
-    const size_t comma = features.find(',');
-    auto name = features.substr(0, comma);
-    const size_t start = name.find_first_not_of("* \t\r\n\v\f");
-    if (start != std::string_view::npos) {
-      name.remove_prefix(start);
-      name = name.substr(0, name.find_first_of(":<. \t\r\n\v\f"));
-      if (name == "DisableProcessReuse" ||
-          name == "ProcessPerSiteUpToMainFrameThreshold") {
-        return true;
-      }
-    }
-    if (comma == std::string_view::npos) break;
-    features.remove_prefix(comma + 1);
-  }
-  return false;
-}
-
 inline bool SpecifiesReducer(std::string_view flags) {
   while (!flags.empty()) {
     const size_t end = flags.find_first_of(", \t\r\n\v\f");
@@ -87,14 +68,6 @@ String JsFlags(const std::vector<String>& argv, size_t positional_count) {
 template <typename CommandLine, typename DisableDefaults>
 void Apply(CommandLine* command, DisableDefaults disable_defaults) {
   disable_defaults(command, kDisabledFeatures);
-  if (!command->HasSwitch("process-per-site") &&
-      !command->HasSwitch("process-per-tab") &&
-      !command->HasSwitch("renderer-process-limit") &&
-      !command->HasSwitch("single-process") &&
-      !SpecifiesProcessReuse(command->GetSwitchValueASCII("enable-features")) &&
-      !SpecifiesProcessReuse(command->GetSwitchValueASCII("disable-features"))) {
-    command->AppendSwitch("process-per-site");
-  }
   if (!command->HasSwitch("js-flags")) {
     command->AppendSwitchASCII("js-flags", std::string(kReducerFlags));
     return;

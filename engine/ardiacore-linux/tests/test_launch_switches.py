@@ -1,5 +1,6 @@
 import os
 import pathlib
+import re
 import runpy
 import shutil
 import subprocess
@@ -568,17 +569,18 @@ fn main() {
         caches = ['PartitionAllocLargeEmptySlotSpanRing', 'PartitionAllocLargeThreadCacheSize',
                   'PartitionAllocAdjustSizeWhenInForeground']
         reducer = '--no-memory-reducer-limit-based --gc-memory-reducer-start-delay-ms=4000 --memory-reducer-delay-ms=4000'
-        for args, reuse, disabled, js in [
-            ([], True, caches, reducer),
+        for args, per_site, disabled, js in [
+            ([], False, caches, reducer),
             (['--process-per-tab', '--js-flags=--nomemory_reducer_limit_based'],
              False, caches, '--nomemory_reducer_limit_based'),
-            (['--js-flags=--trace-gc', '--js-flags=--expose-gc'], True, caches, reducer + ' --trace-gc --expose-gc'),
+            (['--js-flags=--trace-gc', '--js-flags=--expose-gc'], False, caches, reducer + ' --trace-gc --expose-gc'),
             (['--renderer-process-limit=12', '--enable-features=' + ','.join(caches),
               '--js-flags=--trace-gc,--memory_reducer_delay_ms=9000', '--js-flags=--expose-gc'],
              False, [], '--trace-gc,--memory_reducer_delay_ms=9000 --expose-gc'),
             (['--enable-features=DisableProcessReuse<Trial', '--enable-features=' + caches[0] + '.Group',
               '--js-flags=--no-memory-reducer'], False, caches[1:], '--no-memory-reducer'),
             (['--disable-features=Other,ProcessPerSiteUpToMainFrameThreshold'], False, caches, reducer),
+            (['--process-per-site'], True, caches, reducer),
         ]:
             outputs = {'macOS': subprocess.check_output([rust, *args], text=True),
                        'Linux': self.run_case('memory', *args).stdout}
@@ -587,7 +589,9 @@ fn main() {
             for platform, output in outputs.items():
                 with self.subTest(platform=platform, args=args):
                     switches = output.splitlines()
-                    self.assertEqual(switches.count('--process-per-site'), int(reuse))
+                    self.assertEqual(switches.count('--process-per-site'), int(per_site))
+                    self.assertEqual([s for s in switches if s.startswith('--renderer-process-limit')],
+                                     [a for a in args if a.startswith('--renderer-process-limit')])
                     self.assertNotIn('--disable-site-isolation-trials', switches)
                     self.assertNotIn('--single-process', switches)
                     self.assertEqual([s for s in switches if s.startswith('--js-flags=')], ['--js-flags=' + js])
@@ -597,6 +601,8 @@ fn main() {
                         or (platform == 'macOS' and sys.platform in ('darwin', 'win32'))
                     )
                     self.assertEqual(enabled.count('Canvas2dDeferredFlush'), int(canvas))
+                    self.assertNotIn('ProcessPerSiteUpToMainFrameThreshold',
+                                     [re.split(r'[<:.]', f.lstrip('*'), maxsplit=1)[0] for f in enabled])
                     lists = [s.split('=', 1)[1] for s in switches if s.startswith('--disable-features=')]
                     self.assertEqual(len(lists), 1)
                     self.assertCountEqual([f for f in lists[0].split(',') if f.startswith('PartitionAlloc')], disabled)

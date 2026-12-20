@@ -125,6 +125,8 @@ Run the same pass on the before and the after capture, read both the sheet and t
 
 Use a separate browser name per switch set or a fresh `--out` directory. Resuming a run reuses completed samples for the same round, row and browser. GPUI takes Chromium switches through argv, so check the launched helper arguments when using `--env 'ardia-candidate=ARDIA_INSTANCE=chromiumSwitches=…'`.
 
+Never ship a renderer-sharing default (`--process-per-site`, `--renderer-process-limit`, `ProcessPerSiteUpToMainFrameThreshold`) to save memory. Tabs that share a renderer share its main thread, so one page's `alert()`, `beforeunload` "Leave site?" prompt or long task stops every other tab of that site from drawing and taking input (#12585). `crates/ardia-engine/src/launch/tests/renderer.rs` and `test_desktop_memory_policy_matches_across_browser_launchers` reject such a default on every launcher; an explicit switch still passes through for experiments. Reproduce with two same-site tabs in a hidden instance: raise a dialog in one, activate the other, and check that its title timer keeps ticking.
+
 ## Scale, Configuration Matrix, and Design Variants
 
 - **Scale**: real power-user profiles have **multiple profiles with ~400 fully loaded tabs each**. Run perf, drag, and memory checks at 400+ tabs per profile across multiple profiles before calling a perf fix done. Run normal smoothness benchmarks on AC power. To test Battery Saver, record the power source, confirm Chromium reports Battery Saver active, and compare scroll and animated-idle draw rates against the same app launched with `--energy-saver-fps-limit=30`.
