@@ -7,7 +7,7 @@ UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-5"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="45"
+UBO_PATCH="46"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -721,6 +721,21 @@ patch("js/contentscript.js",
       "                what: 'shouldRenderNoscriptTags',\n"
       "            });\n"
       "        }\n")
+patch("js/start.js",
+      "µb.isReadyPromise = (async function start() {\n",
+      "let ardiaFilteringReady;\n"
+      "µb.ardiaFilteringReady = new Promise(resolve => { ardiaFilteringReady = resolve; });\n"
+      "\n"
+      "µb.isReadyPromise = (async function start() {\n")
+patch("js/start.js",
+      "    µb.readyToFilter = true;\n",
+      "    µb.readyToFilter = true;\n"
+      "    ardiaFilteringReady();\n")
+patch("js/messaging.js",
+      "    case 'getLists':\n"
+      "        return µb.isReadyPromise.then(( ) => {\n",
+      "    case 'getLists':\n"
+      "        return µb.ardiaFilteringReady.then(( ) => {\n")
 PY
   [ -d "$ubo/ext" ] && mv "$ubo/ext" "$ubo/ext.old"
   mv "$ubo/ext.new" "$ubo/ext"

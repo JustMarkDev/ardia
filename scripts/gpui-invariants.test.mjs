@@ -5244,3 +5244,27 @@ test("every desktop launch starts profiling and attached loops report their turn
     ? read(path).replace("set_display_dispatch(Some(main_loop_turn_around(", "set_display_dispatch(Some(Box::new(")
     : read(path)), assert.AssertionError);
 });
+
+test("every uBlock Origin bridge answers once uBO filters, never only when its start sequence settles", () => {
+  const knownSiblings = { "engine/ardiacore-linux/content-blocker/ardia-linux-bridge.js": "#12436" };
+  const bridges = ["crates", "engine/ardiacore", "engine/ardiacore-desktop", "engine/ardiacore-linux"]
+    .flatMap((dir) => files(dir, (path) => /\.(?:rs|js|mjs|cc|mm)$/.test(path)))
+    .filter((path) => {
+      const text = read(path);
+      return text.includes("isReadyPromise") && text.includes("dashboard");
+    });
+  assert.ok(bridges.includes("crates/ardia-app/src/content_blocker/scripts.rs"), "the GPUI bridge is scanned");
+  const waitsOnStartOnly = (text) => {
+    const firstWait = text.indexOf("isReadyPromise");
+    const filtering = /readyToFilter\)\s*return\b/.exec(text);
+    return !filtering || filtering.index > firstWait;
+  };
+  const offenders = bridges.filter((path) => waitsOnStartOnly(read(path)));
+  assert.deepEqual(offenders.filter((path) => !knownSiblings[path]), [], "a bridge must return on µBlock.readyToFilter before waiting on isReadyPromise, which can stall after uBO already filters");
+  assert.deepEqual(Object.keys(knownSiblings).filter((path) => !offenders.includes(path)), [], "remove fixed bridges from knownSiblings");
+  for (const path of ["crates/ardia-app/resources/ubo.sh", "packages/ardiacore/scripts/ubo.sh"]) {
+    const ubo = read(path);
+    assert.match(ubo, /"    µb\.readyToFilter = true;\\n"\n\s+"    ardiaFilteringReady\(\);\\n"\)/, `${path} resolves µb.ardiaFilteringReady the moment uBO starts filtering`);
+    assert.match(ubo, /"        return µb\.isReadyPromise\.then\(\( \) => \{\\n",\n\s+"    case 'getLists':\\n"\n\s+"        return µb\.ardiaFilteringReady\.then\(\( \) => \{\\n"\)/, `${path} answers uBO's dashboard getLists once uBO filters, not when its whole start sequence settles`);
+  }
+});

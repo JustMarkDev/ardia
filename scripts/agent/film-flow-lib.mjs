@@ -274,6 +274,27 @@ export const SCENARIOS = Object.freeze({
       { label: "scrolled", atSec: 0.85 },
     ],
   },
+  "settings-filter-lists": {
+    name: "settings-filter-lists",
+    description: "Open Settings Filter lists at launch and hold it past the 20 s blocker call while uBlock Origin's start stalls",
+    route: "ardia://settings/filterlists",
+    fps: DEFAULT_FPS,
+    holdSec: 27,
+    window: "settings",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar" },
+      env: {},
+    },
+    actions: [
+      { type: "rpc", method: "open_url", params: { url: "ardia://settings/filterlists" }, label: "open-filter-lists" },
+      { type: "wait", ms: 26000, label: "outlast-the-blocker-call" },
+    ],
+    keyframes: [
+      { label: "opened", atSec: 1 },
+      { label: "stalled", atSec: 25 },
+    ],
+  },
   "settings-strip-modes": {
     name: "settings-strip-modes",
     description: "Open Settings Tabs with top tabs and watch the Simple and Genius strip previews loop",
@@ -876,11 +897,12 @@ export function buildSessionSeed({ scenario, mode }) {
   };
 }
 
-export function buildSideBySideFilterGraph({ fps = DEFAULT_FPS, dividerWidth = 4, beforeTrimSec = 0, afterTrimSec = 0 } = {}) {
+export function buildSideBySideFilterGraph({ fps = DEFAULT_FPS, dividerWidth = 4, beforeTrimSec = 0, afterTrimSec = 0, holdSec = 0 } = {}) {
   const trimExpr = (sec) => (sec > 0 ? `trim=start=${sec},setpts=PTS-STARTPTS,` : "setpts=PTS-STARTPTS,");
+  const holdExpr = holdSec > 0 ? `tpad=stop_mode=clone:stop_duration=${holdSec},` : "";
   return [
-    `[0:v]${trimExpr(beforeTrimSec)}fps=${fps},setsar=1[left_t]`,
-    `[1:v]${trimExpr(afterTrimSec)}fps=${fps},setsar=1[right_t]`,
+    `[0:v]${trimExpr(beforeTrimSec)}fps=${fps},${holdExpr}setsar=1[left_t]`,
+    `[1:v]${trimExpr(afterTrimSec)}fps=${fps},${holdExpr}setsar=1[right_t]`,
     "[right_t][left_t]scale2ref=w=trunc(oh*mdar/2)*2:h=ih[right][left_s]",
     `[left_s]pad=iw+${dividerWidth}:ih:0:0:color=0x2a2a2e[left]`,
     "[left][right]hstack=inputs=2:shortest=1[stacked]",
@@ -898,8 +920,9 @@ export function buildSideBySideArgs({
   fps = DEFAULT_FPS,
   beforeTrimSec = 0,
   afterTrimSec = 0,
+  holdSec = 0,
 }) {
-  const filterGraph = buildSideBySideFilterGraph({ fps, beforeTrimSec, afterTrimSec });
+  const filterGraph = buildSideBySideFilterGraph({ fps, beforeTrimSec, afterTrimSec, holdSec });
   return {
     filterGraph,
     args: [
@@ -1021,6 +1044,7 @@ export function buildPlan(options, { runId = randomBytes(3).toString("hex"), hom
       afterBadge,
       outPath: passOut,
       fps: scenario.fps,
+      holdSec: scenario.holdSec ?? 0,
     });
     const keyframes = scenario.keyframes.map((kf) => {
       const kfPath = join(outDir, `${stem}-${mode}-${kf.label}.png`);
@@ -1043,6 +1067,7 @@ export function buildPlan(options, { runId = randomBytes(3).toString("hex"), hom
       sideBySide: {
         outPath: passOut,
         fps: scenario.fps,
+        holdSec: scenario.holdSec ?? 0,
         badges: {
           before: { path: beforeBadge, text: `BEFORE ${mode.toUpperCase()}` },
           after: { path: afterBadge, text: `AFTER ${mode.toUpperCase()}` },
@@ -1730,6 +1755,7 @@ export async function executePlan(plan, customDeps = {}) {
         fps: pass.sideBySide.fps,
         beforeTrimSec: sync.beforeTrimSec,
         afterTrimSec: sync.afterTrimSec,
+        holdSec: pass.sideBySide.holdSec ?? 0,
       });
       deps.runFfmpeg(args);
       outputs.videos.push({

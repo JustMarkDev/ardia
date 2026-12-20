@@ -1,3 +1,4 @@
+mod bridge_read;
 mod grammar;
 mod hold;
 mod hold_lifecycle;
@@ -979,17 +980,29 @@ impl AppCoordinator {
                 self.close_blocker_window(default);
             }
         }
-        if let Some(read) = self.read_content_blocker(None) {
-            self.spawn(async move {
-                read.await;
-            });
-        }
+        self.reread_content_blocker(0);
+    }
+
+    fn reread_content_blocker(&self, moved_so_far: u32) {
+        let Some(read) = self.read_content_blocker(None) else {
+            return;
+        };
+        let me = self.weak();
+        self.spawn(async move {
+            let end = read.await;
+            if bridge_read::refresh_reads_again(end, moved_so_far)
+                && let Some(me) = me.upgrade()
+            {
+                ardia_telemetry::counts::count("content_blocker_read_moved");
+                me.reread_content_blocker(moved_so_far + 1);
+            }
+        });
     }
 
     fn read_content_blocker(
         &self,
         deadline: Option<Instant>,
-    ) -> Option<impl std::future::Future<Output = bool> + 'static> {
+    ) -> Option<impl std::future::Future<Output = bridge_read::ReadEnd> + 'static> {
         let default = self.blocker_default_profile()?;
         let version = bundled_version(self.blocker_extension().as_deref());
         let user_filters =
@@ -1020,14 +1033,11 @@ impl AppCoordinator {
             };
             let mut answered = view.stats.error.is_none();
             let user_filters = if let Some(me) = me.upgrade() {
-                if me
-                    .bridge
-                    .lock()
-                    .blocker
-                    .default_profile
-                    .is_some_and(|source| source != default)
+                let source_now = me.bridge.lock().blocker.default_profile;
+                if bridge_read::read_end(default, source_now, answered)
+                    == bridge_read::ReadEnd::Moved
                 {
-                    return true;
+                    return bridge_read::ReadEnd::Moved;
                 }
                 let changed = {
                     let mut bridge = me.bridge.lock();
@@ -1053,7 +1063,7 @@ impl AppCoordinator {
             {
                 crate::webkit::content_rules::user_filters_text(text);
             }
-            answered
+            bridge_read::read_end(default, None, answered)
         })
     }
 

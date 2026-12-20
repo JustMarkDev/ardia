@@ -827,6 +827,54 @@ fn filter_lists_and_try_again_update_when_blocker_answers_on_site_topic(cx: &mut
 }
 
 #[gpui::test]
+fn settings_opened_on_an_unanswering_blocker_asks_it_again_once(cx: &mut TestAppContext) {
+    use crate::site::model::{BlockerStats, ContentBlockerCommand, ContentBlockerView};
+
+    cx.update(crate::bind_global_keybindings);
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, Some("https://example.com"))
+        .expect("a main window");
+    host.set_content_blocker(Some(ContentBlockerView {
+        stats: BlockerStats {
+            error: Some("the launch read timed out".into()),
+            ..BlockerStats::default()
+        },
+        ..ContentBlockerView::default()
+    }));
+    let shared: Arc<dyn UiHost> = host.clone();
+    let handle = super::support::settings_window(cx, shared);
+    cx.run_until_parked();
+    let refreshes = |host: &MockUiHost| {
+        blocker_calls(host)
+            .iter()
+            .filter(|call| matches!(call, ContentBlockerCommand::Refresh))
+            .count()
+    };
+    assert_eq!(
+        refreshes(&host),
+        1,
+        "a reopened Settings asks uBlock Origin again"
+    );
+    handle.update(cx, |_, _, cx| cx.notify()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(refreshes(&host), 1, "redraws never ask again on their own");
+    send(
+        cx,
+        handle,
+        crate::settings::general_subpages::OPEN_FILTER_LISTS,
+    );
+    assert!(shown(cx, handle.into(), "blocker-retry-button"));
+    let after_opening_lists = refreshes(&host);
+    handle.update(cx, |_, _, cx| cx.notify()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        refreshes(&host),
+        after_opening_lists,
+        "redraws of Filter lists never ask again on their own"
+    );
+}
+
+#[gpui::test]
 fn general_content_blocking_updates_when_initial_blocker_load_answers(cx: &mut TestAppContext) {
     use crate::host_data::HostTopics;
     use crate::site::model::{

@@ -95,7 +95,7 @@ impl AppCoordinator {
                     return;
                 };
                 drop(coordinator);
-                if read.await {
+                if super::bridge_read::launch_read_stops(read.await) {
                     return;
                 }
             }
@@ -193,7 +193,10 @@ mod tests {
         *now.lock() = started + LAUNCH_RECOVERY_FOR + Duration::from_secs(1);
         drop(refreshing);
 
-        assert!(futures::executor::block_on(recovery));
+        assert_eq!(
+            futures::executor::block_on(recovery),
+            super::super::bridge_read::ReadEnd::Answered
+        );
         assert_eq!(app.content_blocker_view(), Some(refreshed));
     }
 }

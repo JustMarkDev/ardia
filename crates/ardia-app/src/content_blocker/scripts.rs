@@ -45,11 +45,20 @@ const withDeadline = (promise, what) => new Promise((resolve, reject) => {
   promise.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
 });
 const ready = () => new Promise((resolve, reject) => {
+  let settled = false;
+  let watched = null;
+  const settle = (finish) => (value) => { if (!settled) { settled = true; finish(value); } };
+  const done = settle(resolve);
+  const fail = settle(reject);
   const look = () => {
+    if (settled) return;
     const ublock = chrome.extension.getBackgroundPage()?.µBlock;
-    if (ublock?.isReadyPromise) return ublock.isReadyPromise.then(resolve, (e) => ublock.readyToFilter ? resolve() : reject(e));
-    if (ublock?.readyToFilter) return resolve();
-    if (left() === 0) return reject(new Error('uBlock Origin never started'));
+    if (ublock?.readyToFilter) return done();
+    if (ublock?.isReadyPromise && ublock.isReadyPromise !== watched) {
+      watched = ublock.isReadyPromise;
+      watched.then(done, (e) => ublock.readyToFilter ? done() : fail(e));
+    }
+    if (left() === 0) return fail(new Error('uBlock Origin never started'));
     setTimeout(look, 10);
   };
   look();
@@ -488,7 +497,7 @@ mod tests {
         assert!(wrapped.contains("(null)), 'the call'"));
         assert!(wrapped.contains("let loadingClient = null;"));
         assert!(wrapped.contains("self.vAPI.messaging.shuttingDown"));
-        assert!(wrapped.contains("ublock.readyToFilter ? resolve() : reject(e)"));
+        assert!(wrapped.contains("if (ublock?.readyToFilter) return done();"));
         assert!(!wrapped.contains('%'));
         assert!(with_hiding_rules(READ_HIDDEN).starts_with("(() => { const hidingRule"));
     }
