@@ -92,9 +92,7 @@ if [ -n "$control" ]; then
   ctrl_app="$(unpack "$control" "$out/control")" || exit 10
 else
   if [ -z "$previous" ]; then
-    previous="$(curl -fsSL ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} "https://api.github.com/repos/ardia-browser/ardia/releases?per_page=40" |
-      node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=process.argv[1];const r=JSON.parse(s).filter(x=>!x.draft&&/-nightly\./.test(x.tag_name)&&x.tag_name.replace(/^v/,"")!==v&&x.assets.some(a=>a.name.endsWith(".dmg")));process.stdout.write(r.length?r[0].tag_name.replace(/^v/,""):"")})' "$version")" ||
-      die "couldn't list the published nightlies"
+    previous="$(node "$here/quick-gate-previous.mjs" "$version")" || die "couldn't list the published nightlies (above)"
     [ -n "$previous" ] || die "no published nightly other than $version to compare with"
   fi
   dmg="$out/Ardia-$previous.dmg"

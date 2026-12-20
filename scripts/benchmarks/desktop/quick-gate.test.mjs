@@ -6,6 +6,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isAlive } from "../../lib/pid.mjs";
 import { SOCKET, socketPathLimit } from "./gpui-driver.mjs";
+import { findPreviousNightly } from "./quick-gate-previous.mjs";
+import { PAGE_SIZE } from "./stable-gate-previous.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TYPICAL_LONG_HOME_BYTES = "/Users/".length + 20;
@@ -486,4 +488,29 @@ test("a cancel gives every process in the bench's group its grace period, not on
     assert.ok(existsSync(quit), "the gate killed the group member before it finished quitting");
     assert.equal(status, 143, ctx.stderr());
   });
+});
+
+test("the previous nightly is the newest published Mac nightly with its DMG, found past whole pages of engine, Windows and Android releases", async () => {
+  const filler = (page) => Array.from({ length: PAGE_SIZE }, (_, i) => ({ tag_name: `windows-engine-${page}-${i}`, draft: false, prerelease: true, assets: [] }));
+  const nightly = (n, extra = {}) => ({ tag_name: `v0.2.51-nightly.${n}`, draft: false, prerelease: true, assets: [{ name: `Ardia-0.2.51-nightly.${n}.dmg` }], ...extra });
+  const pages = [
+    filler(1),
+    [
+      { tag_name: "android-v1.0.3-nightly.9", draft: false, prerelease: true, assets: [{ name: "Ardia-android-v1.0.3-nightly.9.dmg" }] },
+      nightly(5, { draft: true }),
+      nightly(4, { assets: [{ name: "Ardia-0.2.51-nightly.4-x86_64.dmg" }] }),
+      nightly(3),
+      nightly(2),
+      nightly(10, { assets: [] }),
+      ...filler(2).slice(6),
+    ],
+    [],
+  ];
+  const asked = [];
+  assert.equal(await findPreviousNightly("0.2.51-nightly.5", async (page) => { asked.push(page); return pages[page - 1]; }), "0.2.51-nightly.3");
+  assert.deepEqual(asked, [1, 2]);
+  assert.equal(await findPreviousNightly("0.2.51-nightly.3", async (page) => pages[page - 1]), "0.2.51-nightly.2");
+  assert.equal(await findPreviousNightly("0.2.51-nightly.5", async (page) => (page === 1 ? filler(1) : [])), "");
+  assert.equal(await findPreviousNightly("0.2.51-nightly.5", async () => filler(9), { maxPages: 3 }), "");
+  await assert.rejects(findPreviousNightly("0.2.51-nightly.5", async () => ({ message: "API rate limit exceeded" })), /isn't a list/);
 });
