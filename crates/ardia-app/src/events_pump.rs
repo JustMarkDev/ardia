@@ -1048,7 +1048,9 @@ impl AppCoordinator {
             EngineEvent::RendererGone { .. } => {}
             EngineEvent::TabActivated { window, tab } => self.on_tab_activated(window, tab),
             EngineEvent::ActivationRequested {
-                tab: engine_tab, ..
+                tab: engine_tab,
+                reason,
+                ..
             } => {
                 {
                     let mut bridge = self.bridge.lock();
@@ -1061,8 +1063,19 @@ impl AppCoordinator {
                     }
                 }
                 if let Some(tab) = self.state_tab(engine_tab) {
-                    self.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
-                    if let Some(window) = self.window_of(&tab) {
+                    let window = self.window_of(&tab);
+                    let switches = window.as_ref().is_some_and(|window| {
+                        self.store.read(|state| {
+                            state
+                                .active_tab(window.as_str())
+                                .is_none_or(|active| active.id != tab)
+                        })
+                    });
+                    if reason == "page" && switches {
+                        ardia_telemetry::counts::count("engine_page_activations");
+                    }
+                    self.dispatch_quietly(Action::ActivateTab { tab });
+                    if let Some(window) = window {
                         if !self.store.read(|state| focused_already(state, &window)) {
                             self.dispatch_quietly(Action::FocusWindow {
                                 window: window.clone(),

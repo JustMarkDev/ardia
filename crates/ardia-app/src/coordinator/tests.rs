@@ -1564,6 +1564,55 @@ fn pump_skips_reconcile_and_profile_info_on_scroll_and_progress_events() {
 }
 
 #[test]
+fn a_page_activation_of_a_background_tab_switches_to_it_and_counts_once() {
+    let _started = crate::telemetry::test_client::start_isolated(true);
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = crate::tab_lifecycle::tests::World::new(2);
+    let app = &world.app;
+    let wanted = world.hidden[1].clone();
+    let period = crate::counted::current_period();
+    ardia_telemetry::counts::take(period.as_ref());
+    assert_eq!(app.active_tab(), Some(world.front.clone()));
+
+    world.engine.emit(EngineEvent::ActivationRequested {
+        tab: world.engine_tab(&wanted),
+        reason: "page".into(),
+        from_other_app: false,
+    });
+    world.pump();
+    assert_eq!(app.active_tab(), Some(wanted.clone()));
+    assert_eq!(
+        world.engine.active_tab(first_engine_window(app)),
+        Some(world.engine_tab(&wanted)),
+        "the engine is told to show the tab the page asked for"
+    );
+
+    world.engine.emit(EngineEvent::ActivationRequested {
+        tab: world.engine_tab(&wanted),
+        reason: "page".into(),
+        from_other_app: false,
+    });
+    world.pump();
+    assert_eq!(app.active_tab(), Some(wanted));
+
+    world.engine.emit(EngineEvent::ActivationRequested {
+        tab: world.engine_tab(&world.hidden[0]),
+        reason: "pictureInPicture".into(),
+        from_other_app: false,
+    });
+    world.pump();
+    assert_eq!(app.active_tab(), Some(world.hidden[0].clone()));
+    let counts = ardia_telemetry::counts::take(period.as_ref());
+    assert_eq!(
+        counts
+            .get("engine_page_activations")
+            .and_then(serde_json::Value::as_u64),
+        Some(1),
+        "only page activations that switch tabs count; an active tab asked again and picture in picture do not"
+    );
+}
+
+#[test]
 fn a_tab_switch_reconciles_once_however_it_is_asked() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = crate::tab_lifecycle::tests::World::new(1);
