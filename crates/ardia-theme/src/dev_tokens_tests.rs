@@ -10,6 +10,8 @@ use crate::theme_file::{base_roles, revision};
 use crate::theme_look::{home_sidebar_width, themed_metrics};
 use crate::tokens::{self, TypeSize, radius, space};
 
+const PATCH_OVER_PARSE: f64 = 6.0;
+
 struct Clean;
 
 impl Drop for Clean {
@@ -324,7 +326,7 @@ fn overrides_stay_on_the_thread_that_set_them_under_test() {
 }
 
 #[test]
-fn a_fifty_token_patch_applies_in_under_half_a_millisecond() {
+fn a_fifty_token_patch_costs_a_small_multiple_of_parsing_it() {
     let _clean = clean();
     let mut doc = serde_json::Map::new();
     for (index, slot) in TokenSlot::all().take(45).enumerate() {
@@ -342,19 +344,24 @@ fn a_fifty_token_patch_applies_in_under_half_a_millisecond() {
     );
     let text = Value::Object(doc).to_string();
     assert_eq!(apply_json(&text), Ok(50));
-    let mut runs: Vec<Duration> = (0..41)
+    let timed = |run: &dyn Fn()| {
+        let started = Instant::now();
+        run();
+        started.elapsed().as_secs_f64()
+    };
+    let mut ratios: Vec<f64> = (0..41)
         .map(|_| {
-            let started = Instant::now();
-            let applied = apply_json(&text);
-            let took = started.elapsed();
-            assert_eq!(applied, Ok(50));
-            took
+            let parse = timed(&|| {
+                std::hint::black_box(serde_json::from_str::<Value>(&text).expect("JSON"));
+            });
+            let patch = timed(&|| assert_eq!(apply_json(&text), Ok(50)));
+            patch / parse.max(f64::MIN_POSITIVE)
         })
         .collect();
-    runs.sort_unstable();
-    let median = runs[runs.len() / 2];
+    ratios.sort_unstable_by(f64::total_cmp);
+    let median = ratios[ratios.len() / 2];
     assert!(
-        median < Duration::from_micros(500),
-        "a 50-token patch took {median:?}"
+        median < PATCH_OVER_PARSE,
+        "a 50-token patch took {median:.1}x as long as parsing its JSON"
     );
 }
