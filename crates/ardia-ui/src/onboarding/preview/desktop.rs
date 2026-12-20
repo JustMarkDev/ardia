@@ -398,7 +398,7 @@ impl OnboardingWindowView {
         cx: &Context<Self>,
     ) -> Frame {
         let extras = &self.flow.extras;
-        let system = self.system;
+        let system = self.system();
         let links = if system.is_default || extras.set_default.unwrap_or(true) {
             Destination::Ardia
         } else if !self.flow.redo && extras.trial.unwrap_or(false) {
@@ -495,8 +495,8 @@ impl OnboardingWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let editable = self.system.dock_available
-            && !self.system.in_dock
+        let editable = self.system().dock_available
+            && !self.system().in_dock
             && self.demo_interactive(frame)
             && scale > 0.0;
         let dock = DockLayout::new(frame);
@@ -635,12 +635,21 @@ mod tests {
         let handle = cx.add_window(|window, cx| {
             cx.set_reduce_motion(true);
             let mut view = OnboardingWindowView::open(host, true, window, cx);
-            view.system.in_dock = true;
             view.flow.go_to(Step::Home, 0);
             view
         });
         let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
         visual.simulate_resize(gpui::size(gpui::px(1360.), gpui::px(860.)));
+        visual.run_until_parked();
+        handle
+            .update(&mut visual, |view, _, cx| {
+                view.probed_system = Some(crate::host::OnboardingSystem {
+                    in_dock: true,
+                    ..view.system()
+                });
+                cx.notify();
+            })
+            .unwrap();
         visual.run_until_parked();
         assert!(visual.debug_bounds("onboarding-preview-launch").is_some());
         assert!(visual.debug_bounds("onboarding-replay-login").is_some());

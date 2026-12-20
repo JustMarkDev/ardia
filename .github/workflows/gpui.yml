@@ -44,6 +44,7 @@ on:
       - "scripts/lib/current-copy.sh"
       - "scripts/lib/releases.sh"
       - "scripts/lint-patterns.sh"
+      - "scripts/lint-render-reach.mjs"
       - "sgconfig.yml"
       - "tools/lint-rules/**"
       - "scripts/agent/deadline"

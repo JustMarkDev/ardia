@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Usage: node scripts/lint-render-reach.mjs [--depth N] [--json] [paths...]
-// Reports blocking calls (file and socket I/O, keychain, channel waits, block_on, sleeps)
-// that a render body or window-open path reaches through same-crate calls, N levels deep (default 4).
-// Direct calls in render bodies are the blocking-in-render ast-grep rule; this pass follows the calls.
-// Accepted findings live in tools/lint-rules/reach-allow.txt as "<file>::<function> <reason>".
+// Reports blocking calls (file and socket I/O, fsync, path stats, keychain, channel waits, block_on, sleeps)
+// that main-thread code reaches through same-crate calls, N levels deep (default 4). Roots are render bodies,
+// window-open paths and every function taking &mut App, &mut Window or &mut Context<..>; listener and foreground
+// closures are followed, background closures (background_spawn, thread::spawn, thread_under, unblock) are not.
+// Accepted findings live in tools/lint-rules/reach-allow.txt as "<file>::<function> <reason>"; on a full scan an
+// entry that matches nothing is an error, so the list only shrinks.
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -23,7 +25,7 @@ function parseArgs(argv) {
     if (arg === "--depth") options.depth = Number(argv[++index] ?? 4);
     else if (arg === "--json") options.json = true;
     else if (arg === "--help" || arg === "-h") {
-      process.stdout.write(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 6).map((line) => line.replace(/^\/\/ ?/, "")).join("\n") + "\n");
+      process.stdout.write(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 8).map((line) => line.replace(/^\/\/ ?/, "")).join("\n") + "\n");
       process.exit(0);
     } else options.paths.push(arg);
   }
@@ -134,6 +136,15 @@ function enclosing(index, file, offset) {
   return null;
 }
 
+const sourceText = new Map();
+
+function shadowed(caller, name) {
+  if (!sourceText.has(caller.file)) sourceText.set(caller.file, readFileSync(join(root, caller.file)));
+  const body = sourceText.get(caller.file).subarray(caller.start, caller.end).toString("utf8");
+  const bound = new RegExp(`(?:[(,|]\\s*(?:mut\\s+)?${name}\\s*[:,|)])|(?:\\blet\\s+(?:mut\\s+)?${name}\\b)`);
+  return bound.test(body);
+}
+
 function resolveCallee(index, file, name) {
   const local = (index.byFile.get(file) ?? []).filter((fn) => fn.name === name);
   if (local.length > 0) return local;
@@ -148,12 +159,17 @@ async function main() {
   const defs = matches.filter((match) => match.ruleId === "reach-fn-def");
   const calls = matches.filter((match) => match.ruleId === "reach-call-site");
   const sites = matches.filter((match) => match.ruleId === "reach-blocking-site");
+  const uiRoots = new Set(
+    matches
+      .filter((match) => match.ruleId === "reach-ui-root")
+      .map((match) => `${match.file}::${match.metaVariables.single.NAME?.text}@${match.range.start.line + 1}`),
+  );
   const index = buildIndex(defs);
   const edges = new Map();
   for (const call of calls) {
     const callee = call.metaVariables.single.CALLEE?.text;
     const caller = enclosing(index, call.file, call.range.byteOffset.start);
-    if (!callee || !caller) continue;
+    if (!callee || !caller || shadowed(caller, callee)) continue;
     for (const target of resolveCallee(index, call.file, callee)) {
       if (target.key === caller.key) continue;
       if (!edges.has(caller.key)) edges.set(caller.key, new Map());
@@ -164,7 +180,7 @@ async function main() {
   let frontier = [];
   for (const fns of index.byFile.values()) {
     for (const fn of fns) {
-      if (rootName.test(fn.name)) {
+      if (rootName.test(fn.name) || uiRoots.has(fn.key)) {
         reached.set(fn.key, { fn, depth: 0, via: null });
         frontier.push(fn);
       }
@@ -182,12 +198,16 @@ async function main() {
     frontier = next;
   }
   const allowed = loadAllowed();
+  const used = new Set();
   const findings = [];
   for (const site of sites) {
     const fn = enclosing(index, site.file, site.range.byteOffset.start);
     const hit = fn && reached.get(fn.key);
-    if (!hit || hit.depth === 0) continue;
-    if (allowed.has(`${fn.file}::${fn.name}`)) continue;
+    if (!hit || (hit.depth === 0 && rootName.test(fn.name))) continue;
+    if (allowed.has(`${fn.file}::${fn.name}`)) {
+      used.add(`${fn.file}::${fn.name}`);
+      continue;
+    }
     const chain = [];
     for (let step = hit; step; step = step.via ? reached.get(step.via) : null) {
       chain.unshift(`${step.fn.name} (${step.fn.file}:${step.fn.line})`);
@@ -201,19 +221,24 @@ async function main() {
     });
   }
   findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
+  const fullScan = options.paths.length === 1 && options.paths[0] === "crates";
+  const stale = fullScan ? [...allowed].filter((entry) => !used.has(entry)) : [];
   if (options.json) {
-    process.stdout.write(JSON.stringify({ findings, reached: reached.size, ms: Date.now() - started }, null, 2) + "\n");
+    process.stdout.write(JSON.stringify({ findings, stale, reached: reached.size, ms: Date.now() - started }, null, 2) + "\n");
   } else {
     for (const finding of findings) {
       process.stdout.write(
         `error[render-reaches-blocking]: ${finding.call}\n  --> ${relative(root, join(root, finding.file))}:${finding.line}\n  reached from ${finding.chain.join(" -> ")}\n\n`,
       );
     }
+    for (const entry of stale) {
+      process.stdout.write(`error[render-reach-allow]: ${entry} in ${relative(root, allowFile)} matches nothing; remove it\n\n`);
+    }
     process.stdout.write(
-      `render reach: ${findings.length} blocking call(s) reachable from render within ${options.depth} call(s); ${reached.size} functions reached; ${Date.now() - started} ms\n`,
+      `render reach: ${findings.length} blocking call(s) reachable from main-thread code within ${options.depth} call(s); ${reached.size} functions reached; ${Date.now() - started} ms\n`,
     );
   }
-  process.exit(findings.length > 0 ? 1 : 0);
+  process.exit(findings.length > 0 || stale.length > 0 ? 1 : 0);
 }
 
 await main();

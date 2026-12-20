@@ -218,14 +218,23 @@ pub(crate) fn apply_onboarding_system(
     allowed: bool,
     dir: Option<std::path::PathBuf>,
 ) {
-    let calls = crate::system_setup::PlatformSystem;
-    let before = crate::system_setup::probe(&calls);
-    let applied = crate::system_setup::apply(&calls, choice, before, allowed);
-    if applied.became_default
-        && choice.trial
-        && let Some(dir) = dir
-    {
-        crate::onboarding_doc::record_trial(&dir, ardia_state::store::now_ms());
+    let started = crate::counted::thread_under(
+        "ardia-default-browser",
+        crate::counted::token(),
+        move || {
+            let calls = crate::system_setup::PlatformSystem;
+            let before = crate::system_setup::probe(&calls);
+            let applied = crate::system_setup::apply(&calls, choice, before, allowed);
+            if applied.became_default
+                && choice.trial
+                && let Some(dir) = dir
+            {
+                crate::onboarding_doc::record_trial(&dir, ardia_state::store::now_ms());
+            }
+        },
+    );
+    if let Err(problem) = started {
+        log::warn!("[system] the default-browser choice wasn't applied: {problem}");
     }
 }
 

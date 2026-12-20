@@ -990,7 +990,7 @@ impl OnboardingWindowView {
 
     fn default_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let ink = self.ink();
-        let system = self.system;
+        let system = self.system();
         let redo = self.flow.redo;
         let extras = self.flow.extras.clone();
         let set_default = extras.set_default.unwrap_or(true);

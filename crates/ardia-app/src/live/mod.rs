@@ -1,3 +1,4 @@
+mod accounts;
 pub mod oauth;
 pub mod session;
 pub mod sources;
@@ -90,6 +91,8 @@ pub struct LiveHub {
     github_generation: AtomicU64,
     source_generations: [AtomicU64; 5],
     github_connect_seq: AtomicU64,
+    account_seqs: [AtomicU64; 5],
+    account_writes: Mutex<()>,
     github_paused_until: AtomicI64,
     jobs: Mutex<Option<Sender<crate::counted::Counted<Job>>>>,
     timers: Mutex<Vec<(i64, crate::counted::Counted<Timer>)>>,
@@ -156,6 +159,8 @@ impl LiveHub {
             github_generation: AtomicU64::new(0),
             source_generations: std::array::from_fn(|_| AtomicU64::new(0)),
             github_connect_seq: AtomicU64::new(0),
+            account_seqs: std::array::from_fn(|_| AtomicU64::new(0)),
+            account_writes: Mutex::new(()),
             github_paused_until: AtomicI64::new(0),
             jobs: Mutex::new(None),
             timers: Mutex::new(Vec::new()),
@@ -475,26 +480,7 @@ impl LiveHub {
                     log::debug!("couldn't connect {}: {}", source.key(), error.message);
                 }
             }
-            LiveCommand::Disconnect { source } => {
-                if source == LiveSourceId::Github {
-                    let disconnect_seq = self.begin_github_connect();
-                    let async_disconnect = self.main.lock().is_some();
-                    if async_disconnect && let Some(live) = self.me.upgrade() {
-                        let token = crate::counted::token();
-                        if let Err(problem) =
-                            crate::counted::thread_under("live-disconnect", token, move || {
-                                live.disconnect_github_at(disconnect_seq);
-                            })
-                        {
-                            log::warn!("couldn't disconnect GitHub in the background: {problem}");
-                        }
-                    } else {
-                        self.disconnect_github_at(disconnect_seq);
-                    }
-                } else if self.secrets.delete(&self.endpoints.account(source)) {
-                    self.update(true, |s| s.set_account(source, None));
-                }
-            }
+            LiveCommand::Disconnect { source } => self.disconnect(source),
             LiveCommand::SetGithubSession { on } => {
                 self.update(true, |s| {
                     s.apply_local(&LiveCommand::SetGithubSession { on }, now);
@@ -584,30 +570,6 @@ impl LiveHub {
 
     pub(crate) fn is_current_github_connect(&self, seq: Option<u64>) -> bool {
         seq.is_none_or(|s| self.github_connect_seq.load(Ordering::Acquire) == s)
-    }
-
-    fn disconnect_github_at(&self, disconnect_seq: u64) -> bool {
-        let disconnected = {
-            let mut auth = self.github_auth.lock();
-            if auth.last_connect_seq() > disconnect_seq {
-                return false;
-            }
-            if self
-                .secrets
-                .delete(&self.endpoints.account(LiveSourceId::Github))
-            {
-                let next_gen = auth.bump_generation();
-                self.github_paused_until.store(0, Ordering::Release);
-                self.set_account_state(LiveSourceId::Github, None, Some(next_gen));
-                true
-            } else {
-                false
-            }
-        };
-        if disconnected {
-            self.changed(true);
-        }
-        disconnected
     }
 
     pub fn connect_github_tokens(&self, tokens: sources::GithubTokens) -> Result<(), LiveError> {
@@ -802,7 +764,7 @@ impl LiveHub {
                 ));
             }
         };
-        if !self.secrets.set(&self.endpoints.account(source), token) {
+        if !self.store_account_secret(source, token) {
             return Err(LiveError::new(
                 LiveErrorKind::Other,
                 "The Keychain didn't save the sign-in",

@@ -10,6 +10,6 @@ rule:
   all:
     - matches: blocking-call
     - not:
-        matches: in-deferred-closure
+        matches: in-background-closure
     - not:
         matches: in-test-code

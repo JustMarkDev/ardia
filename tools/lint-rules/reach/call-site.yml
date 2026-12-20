@@ -28,6 +28,6 @@ rule:
                   field: field
                   pattern: $CALLEE
     - not:
-        matches: in-deferred-closure
+        matches: in-background-closure
     - not:
         matches: in-test-code

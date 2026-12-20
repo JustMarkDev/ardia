@@ -14,6 +14,13 @@ valid:
         }
     }
   - "fn load() -> Vec<u8> { std::fs::read(\"x\").unwrap_or_default() }"
+  - |
+    impl Render for V {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let installed = self.meta.is_file() && self.path.exists_in(&self.listing);
+            div()
+        }
+    }
 invalid:
   - |
     impl Render for V {
@@ -44,4 +51,21 @@ invalid:
             let bytes = fs::read("theme.json");
             cx.new(|_| View::new(bytes))
         });
+    }
+  - |
+    impl Render for V {
+        fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let installed = std::path::Path::new("/Applications/1Password.app").exists();
+            div()
+        }
+    }
+  - |
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let _ = self.file.sync_all();
+        div().into_any_element()
+    }
+  - |
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let opened = std::fs::OpenOptions::new().read(true).open(&self.path);
+        div().into_any_element()
     }

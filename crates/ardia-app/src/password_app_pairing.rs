@@ -19,6 +19,10 @@ use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
 
+mod told_saves;
+
+pub use told_saves::ToldSaves;
+
 const PENDING: Duration = Duration::from_secs(10 * 60);
 const ICON: &str = "key";
 pub const TOLD_FILE: &str = "password-app-pairing.json";
@@ -39,7 +43,7 @@ pub type Told = BTreeSet<String>;
 #[derive(Default)]
 pub struct ToldState {
     folders: Told,
-    unsaved: bool,
+    saves: ToldSaves,
 }
 
 pub fn told_path(data_dir: &Path) -> PathBuf {
@@ -307,7 +311,7 @@ impl AppCoordinator {
         let mut bridge = self.bridge.lock();
         let told = bridge.password_app_told.get_or_insert_with(|| ToldState {
             folders: read_told(self.config.data_dir.as_deref()),
-            unsaved: false,
+            saves: ToldSaves::default(),
         });
         run(told)
     }
@@ -315,28 +319,44 @@ impl AppCoordinator {
     fn mark_told(&self, folder: &str) {
         self.with_told(|told| {
             if told.folders.insert(folder.to_owned()) {
-                told.unsaved = true;
+                told.saves.changed();
             }
         });
         self.save_told_if_needed();
     }
 
     fn save_told_if_needed(&self) {
-        let Some(dir) = self.config.data_dir.as_deref() else {
+        let Some(dir) = self.config.data_dir.clone() else {
             return;
         };
-        let Some(snapshot) = self.with_told(|told| told.unsaved.then(|| told.folders.clone()))
-        else {
+        let Some((generation, snapshot)) = self.with_told(|told| {
+            told.saves
+                .start()
+                .map(|generation| (generation, told.folders.clone()))
+        }) else {
             return;
         };
-        if save_told(dir, &snapshot) {
-            self.with_told(|told| {
-                if told.folders == snapshot {
-                    told.unsaved = false;
-                }
-            });
-        } else {
-            log::warn!("the 1Password pairing notice could not be remembered");
+        let me = self.weak();
+        let token = crate::counted::token();
+        let posted = token.clone();
+        let started = crate::counted::thread_under("password-app-told", token, move || {
+            let written = save_told(&dir, &snapshot);
+            if !written {
+                log::warn!("the 1Password pairing notice could not be remembered");
+            }
+            if let Some(me) = me.upgrade() {
+                me.post_under(posted, move |me| me.told_saved(generation, written));
+            }
+        });
+        if started.is_err() {
+            self.with_told(|told| told.saves.finished(generation, false));
+        }
+    }
+
+    fn told_saved(&self, generation: u64, written: bool) {
+        self.with_told(|told| told.saves.finished(generation, written));
+        if written {
+            self.save_told_if_needed();
         }
     }
 
@@ -922,6 +942,45 @@ mod tests {
         std::fs::create_dir(&file).expect("dir");
         chmod(&file, 0o755);
         assert_eq!(read_allowed_browsers(&dir, false), None, "a folder");
+    }
+
+    fn told_saves_of(app: &AppCoordinator) -> ToldSaves {
+        app.with_told(|told| told.saves)
+    }
+
+    #[test]
+    fn remembering_a_told_profile_writes_off_the_calling_thread_and_settles() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (app, _engine) = crate::coordinator::tests::unstarted_app_with(
+            "told-off-thread",
+            crate::CoordinatorConfig {
+                data_dir: Some(dir.path().to_path_buf()),
+                ..crate::CoordinatorConfig::default()
+            },
+        );
+        app.mark_told("Default");
+        app.mark_told("Work");
+        let first = told_saves_of(&app);
+        assert_eq!(
+            first.writing(),
+            Some(1),
+            "the first save is still in flight when mark_told returns"
+        );
+        assert_eq!(first.latest(), 2);
+        assert_eq!(first.saved(), 0);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while told_saves_of(&app).unsaved() {
+            assert!(Instant::now() < deadline, "the told file settles");
+            app.pump();
+            std::thread::yield_now();
+        }
+        let settled = told_saves_of(&app);
+        assert_eq!(settled.writing(), None);
+        assert_eq!(settled.saved(), 2);
+        assert_eq!(
+            read_told(Some(dir.path())),
+            Told::from(["Default".to_owned(), "Work".to_owned()])
+        );
     }
 
     #[test]

@@ -361,7 +361,7 @@ impl OnboardingWindowView {
     fn system_preview(&self) -> AnyElement {
         let ink = self.ink();
         let extras = &self.flow.extras;
-        let system = self.system;
+        let system = self.system();
         let set_default = extras.set_default.unwrap_or(true);
         let trial = !self.flow.redo && extras.trial.unwrap_or(false);
         let default_on = system.is_default || set_default;

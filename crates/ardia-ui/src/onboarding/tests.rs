@@ -10,6 +10,7 @@ use super::intro;
 use super::screens::{ctrl_tab_answer, ctrl_tab_patch, preselected_sites, tidy_label};
 
 mod pins;
+mod system_probe;
 
 fn cx() -> Context {
     let state = BrowserState::default();

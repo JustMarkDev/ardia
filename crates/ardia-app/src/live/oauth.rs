@@ -513,10 +513,7 @@ impl LiveHub {
         if cancel.load(Ordering::Acquire) {
             return Err(signed_out("Cancelled"));
         }
-        if !self.secrets.set(
-            &self.endpoints.account(LiveSourceId::Gdrive),
-            &stored_google_tokens(&tokens),
-        ) {
+        if !self.store_account_secret(LiveSourceId::Gdrive, &stored_google_tokens(&tokens)) {
             return Err(LiveError::new(
                 LiveErrorKind::Other,
                 "The Keychain didn't save the sign-in",

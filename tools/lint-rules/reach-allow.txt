@@ -1,0 +1,7 @@
+crates/ardia-app/src/control_peer/macos/own_code.rs::signed_for_distribution a OnceLock caches the answer and only scratch test instances ask, through the menu and dialog test hooks
+crates/ardia-app/src/menu_test.rs::prompt_answer the scripted prompt answer file exists only in scratch test instances that set the appDialog test key
+crates/ardia-app/src/menu_test.rs::confirm_answer_titled the scripted confirm answer file exists only in scratch test instances that set the appDialog test key
+crates/ardia-app/src/plugins/v3/image_loader/file.rs::load_bounded_file_bytes runs inside the future Asset::load returns, which GPUI polls on its background executor
+crates/ardia-app/src/recorder/macos.rs::make_writer one unlink of Ardia's own scratch recording file when the user starts a recording, beside the AVAssetWriter AppKit needs on the main thread
+crates/ardia-ui/src/import/mod.rs::import_safari_export one stat of the path the user just picked in the open panel, before the import moves to its worker
+crates/ardia-ui/src/onboarding/mod.rs::refresh_tiles a stat per known browser bundle when the import source list changes, at most once per host import signal

@@ -160,7 +160,7 @@ thread_local! {
 }
 
 impl Apartment {
-    fn enter() -> Option<Apartment> {
+    pub(super) fn enter() -> Option<Apartment> {
         Apartment::admit(unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
         })

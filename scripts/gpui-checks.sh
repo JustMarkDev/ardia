@@ -252,7 +252,7 @@ for step in "${steps[@]}"; do
       set_shader_flags --workspace
       cargo check --locked --workspace --all-targets ${shader_flags[@]+"${shader_flags[@]}"}
       ;;
-    lint) scripts/lint-patterns.sh --test ;;
+    lint) scripts/lint-patterns.sh --test && node scripts/lint-render-reach.mjs ;;
     clippy)
       if [ ${#tested[@]} -eq 0 ]; then
         echo "no touched crates to lint"

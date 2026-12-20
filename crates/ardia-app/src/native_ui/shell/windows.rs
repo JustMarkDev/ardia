@@ -34,10 +34,29 @@ pub fn move_to_trash(path: &Path) -> Trashed {
 }
 
 pub fn open_file(path: &Path) -> super::Opening {
-    Box::pin(std::future::ready(open(path)))
+    let (answer, answered) = futures::channel::oneshot::channel();
+    let owned = path.to_path_buf();
+    let started = crate::counted::thread_under("open-file", crate::counted::token(), move || {
+        let _ = answer.send(shell_open(&owned));
+    });
+    if started.is_err() {
+        return Box::pin(std::future::ready(false));
+    }
+    Box::pin(async move { answered.await.unwrap_or(false) })
 }
 
 pub(super) fn open(path: &Path) -> bool {
+    let owned = path.to_path_buf();
+    crate::counted::thread_under("open-link", crate::counted::token(), move || {
+        if !shell_open(&owned) {
+            log::info!("the desktop couldn't open an external link");
+        }
+    })
+    .is_ok()
+}
+
+fn shell_open(path: &Path) -> bool {
+    let _apartment = super::recycle::Apartment::enter();
     let verb = wide(std::ffi::OsStr::new("open"));
     let file = wide(path.as_os_str());
     let opened = unsafe {

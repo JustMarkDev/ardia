@@ -15,6 +15,7 @@ pub mod setup_code;
 mod setup_screen;
 mod slots;
 pub mod source;
+mod system_probe;
 pub mod tour;
 mod window_layout;
 
@@ -107,7 +108,7 @@ pub struct OnboardingWindowView {
     layout_window: Option<WindowId>,
     pub(crate) pin_error: Option<&'static str>,
     pub(crate) pinned_keys: HashMap<(ProfileId, &'static str), pins::TrackedPinEntry>,
-    pub(crate) system: OnboardingSystem,
+    pub(crate) probed_system: Option<OnboardingSystem>,
     pub(crate) tiles: Vec<source::SourceTile>,
     pub(crate) source_motion: source::SourceMotion,
     pub(crate) selected_preview: Option<mock::PreviewId>,
@@ -203,7 +204,6 @@ impl OnboardingWindowView {
             cx.set_global(crate::import::FirstSetupOpen(false));
         })
         .detach();
-        let system = host.onboarding_system();
         let official_plugins = host.official_plugins();
         let mut view = OnboardingWindowView {
             host,
@@ -214,7 +214,7 @@ impl OnboardingWindowView {
             layout_window: None,
             pin_error: None,
             pinned_keys: HashMap::new(),
-            system,
+            probed_system: None,
             tiles: Vec::new(),
             source_motion: source::SourceMotion::default(),
             selected_preview: None,
@@ -274,6 +274,7 @@ impl OnboardingWindowView {
             _plugins: plugins_link,
         };
         view.sync_app_appearance(cx);
+        view.probe_system(cx);
         view.refresh_tiles();
         if view.flow.step != Step::Intro {
             let flow_cx = view.context();
@@ -906,12 +907,16 @@ impl OnboardingWindowView {
         let set_default = extras.set_default.unwrap_or(true);
         let trial = !self.flow.redo && extras.trial.unwrap_or(false);
         let dock = extras.dock.unwrap_or(true);
-        let wants_default = !self.system.is_default && (set_default || trial);
+        let system = self.system();
+        let wants_default = !system.is_default && (set_default || trial);
         self.host.apply_onboarding_system(OnboardingSystemChoice {
             set_default: wants_default,
             trial: wants_default && !set_default,
             login: extras.login,
-            dock: dock && self.system.dock_available && !self.system.in_dock,
+            dock: dock
+                && self
+                    .probed_system
+                    .is_none_or(|probed| probed.dock_available && !probed.in_dock),
         });
         if !wants_default {
             Vec::new()
