@@ -2574,12 +2574,11 @@ impl MacWindow {
     pub fn active_window() -> Option<AnyWindowHandle> {
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let key_window: *mut AnyObject = msg_send![app, keyWindow];
             let main_window: *mut AnyObject = msg_send![app, mainWindow];
-            if main_window.is_null() {
-                return None;
-            }
-
-            normal_window_state(main_window).map(|window_state| window_state.lock().handle)
+            normal_window_state(key_window)
+                .or_else(|| normal_window_state(main_window))
+                .map(|window_state| window_state.lock().handle)
         }
     }
 
@@ -5744,6 +5743,7 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
 
     if selector == sel!(windowDidBecomeKey:) && is_active {
         native_views::report_held_modifiers_later(window_state.clone());
+        native_views::reconcile_first_responder(&window_state);
         let mut lock = window_state.lock();
         if lock.closed.load(Ordering::Acquire) {
             return;

@@ -1,0 +1,55 @@
+id: active-window-from-main-window-alone
+valid:
+  - |
+    fn active_window() -> Option<AnyWindowHandle> {
+        let key_window: *mut AnyObject = msg_send![app, keyWindow];
+        let main_window: *mut AnyObject = msg_send![app, mainWindow];
+        normal_window_state(key_window).or_else(|| normal_window_state(main_window))
+    }
+  - |
+    pub fn key_and_main_windows() -> [Option<usize>; 2] {
+        let key: *mut AnyObject = unsafe { objc2::msg_send![app, keyWindow] };
+        let main: *mut AnyObject = unsafe { objc2::msg_send![app, mainWindow] };
+        [key, main].map(|window| (!window.is_null()).then_some(window as usize))
+    }
+  - |
+    fn front_window(app: &NSApplication) -> *mut AnyObject {
+        let key = app.keyWindow();
+        let main: *mut AnyObject = unsafe { msg_send!(app, mainWindow) };
+        key.map_or(main, |key| Retained::as_ptr(&key).cast_mut().cast())
+    }
+  - |
+    fn paren_form(app: *mut AnyObject) -> [*mut AnyObject; 2] {
+        let key: *mut AnyObject = unsafe { msg_send!(app, keyWindow) };
+        let main: *mut AnyObject = unsafe { msg_send!(app, mainWindow) };
+        [key, main]
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn main_of(app: *mut AnyObject) -> *mut AnyObject {
+            unsafe { msg_send![app, mainWindow] }
+        }
+    }
+invalid:
+  - |
+    fn active_window() -> *mut AnyObject {
+        // prefer keyWindow
+        unsafe { msg_send![app, mainWindow] }
+    }
+  - |
+    fn active_window() -> *mut AnyObject {
+        log::debug!("keyWindow");
+        let label = "keyWindow";
+        unsafe { msg_send![app, mainWindow] }
+    }
+  - |
+    pub fn active_window() -> Option<AnyWindowHandle> {
+        let main_window: *mut AnyObject = msg_send![app, mainWindow];
+        normal_window_state(main_window).map(|state| state.lock().handle)
+    }
+  - |
+    pub fn main_window() -> Option<usize> {
+        let window: *mut AnyObject = unsafe { objc2::msg_send![app, mainWindow] };
+        (!window.is_null()).then_some(window as usize)
+    }

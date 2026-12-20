@@ -1216,6 +1216,10 @@ impl UiHost for AppCoordinator {
         platform::app_active()
     }
 
+    fn window_activation_changed(&self) {
+        self.wake();
+    }
+
     fn intro_music(&self, command: ardia_ui::host::IntroMusicCommand) {
         use ardia_ui::host::IntroMusicCommand;
         match command {

@@ -126,14 +126,19 @@ impl AppCoordinator {
 
     pub fn platform_window(&self) -> Option<WindowId> {
         if self.config.hosts_native_windows {
-            return self.app_main_window();
+            return self.app_key_window();
         }
         self.platform_focus_window()
     }
 
-    fn app_main_window(&self) -> Option<WindowId> {
-        let engine_window = self.hosted_engine_window(crate::hosted_input::main_window()?)?;
-        self.bridge.lock().windows.by_right(&engine_window).cloned()
+    fn app_key_window(&self) -> Option<WindowId> {
+        crate::hosted_input::key_and_main_windows()
+            .into_iter()
+            .flatten()
+            .find_map(|native| {
+                let engine_window = self.hosted_engine_window(native)?;
+                self.bridge.lock().windows.by_right(&engine_window).cloned()
+            })
     }
 
     pub(crate) fn window_of_native(&self, native: usize) -> Option<WindowId> {

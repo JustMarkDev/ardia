@@ -1,0 +1,34 @@
+id: active-window-from-main-window-alone
+language: rust
+severity: error
+message: "reads NSApp's main window without reading its key window first"
+note: "Typing and Enter go to the key window. A floating window such as Little Ardia, or a window shown without focus, can stay main while another window is key, so a focus, command or input decision made from mainWindow alone follows the wrong window (#12258). Read keyWindow first and fall back to mainWindow, or list a deliberate main-window read such as a sheet parent in allow.txt."
+ignores:
+  - crates/**/tests/**
+  - third_party/gpui/*/tests/**
+  - third_party/gpui/*/examples/**
+rule:
+  all:
+    - kind: macro_invocation
+    - regex: \bmainWindow\b
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            stopBy: end
+            any:
+              - kind: macro_invocation
+                has:
+                  stopBy: end
+                  kind: identifier
+                  regex: ^keyWindow$
+              - kind: call_expression
+                has:
+                  field: function
+                  kind: field_expression
+                  has:
+                    field: field
+                    regex: ^keyWindow$
+    - not:
+        matches: in-test-code

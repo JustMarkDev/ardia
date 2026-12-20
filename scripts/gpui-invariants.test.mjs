@@ -4880,3 +4880,76 @@ test("the browser window root is spliced around nested views and every nested wr
   assert.ok(pagerRedraws.length >= 2, "the sidebar pager redraws are found");
   assert.deepEqual(pagerRedraws.filter((found) => !found[1]).map((found) => found[0].slice(0, 80)), [], "every pager move redrawn in the sidebar wakes the root, which tints the backdrop from it");
 });
+
+function hostedKeyboardProblems({ views, window, hosted, platform, host, appHost, observers }) {
+  const problems = [];
+  const sendEvent = functionBody(views, "route_send_event") ?? "";
+  const reclaims = sendEvent.indexOf("reclaim_root_input_before_key_down(");
+  const routes = sendEvent.indexOf("key_down_for_native_view(");
+  if (reclaims < 0 || routes < 0 || reclaims > routes) problems.push("route_send_event hands a key press held by the window root back to GPUI before routing it");
+  const reclaim = functionBody(views, "reclaim_root_input_before_key_down") ?? "";
+  if (!/reclaims_before_key_down\(/.test(reclaim) || !/reconcile_first_responder\(/.test(reclaim)) problems.push("reclaim_root_input_before_key_down reconciles when the root holds keyboard input");
+  const makeFirst = functionBody(views, "route_make_first_responder") ?? "";
+  if (/views\.is_empty\(\)/.test(makeFirst)) problems.push("route_make_first_responder reconciles windows that have no native views");
+  if (!/reconcile_first_responder\(/.test(makeFirst)) problems.push("route_make_first_responder reconciles after every request");
+  const holder = functionBody(views, "holder") ?? "";
+  if (!/encloses_gpui_view\([^)]*\)\s*\{\s*Responder::EnclosingGpuiView/.test(holder)) problems.push("holder counts a view around the GPUI view as the window root");
+  const keyStatus = functionBody(window, "window_did_change_key_status") ?? "";
+  const becomesKey = /windowDidBecomeKey:\)\s*&&\s*is_active\s*\{([\s\S]*?)\n    \}/.exec(keyStatus)?.[1] ?? "";
+  if (!/native_views::reconcile_first_responder\(&window_state\)/.test(becomesKey)) problems.push("a window that becomes key reconciles its first responder");
+  const active = functionBody(window, "active_window") ?? "";
+  const key = active.indexOf("keyWindow");
+  const main = active.indexOf("mainWindow");
+  if (key < 0 || main < 0 || !/normal_window_state\(key_window\)\s*\.or_else\(\|\| normal_window_state\(main_window\)\)/.test(active)) problems.push("MacWindow::active_window reads the key window before the main window");
+  const windows = functionBody(hosted, "key_and_main_windows") ?? "";
+  if (!/\[key, main\]/.test(windows)) problems.push("hosted_input lists the key window before the main window");
+  if (!/hosted_input::key_and_main_windows\(\)/.test(functionBody(platform, "app_key_window") ?? "")) problems.push("platform_window follows the key window");
+  if (!/fn window_activation_changed\(&self\)\s*\{\s*\}/.test(host)) problems.push("UiHost::window_activation_changed exists");
+  if (!/fn window_activation_changed\(&self\)\s*\{\s*self\.wake\(\);\s*\}/.test(appHost)) problems.push("the coordinator wakes its pump when a window's activation changes");
+  for (const [name, source] of Object.entries(observers)) {
+    const observed = /observe_window_activation\(window,[\s\S]{0,40}?\{\s*this\.host\.window_activation_changed\(\);/.test(source)
+      || /fn on_activation\([^)]*\)\s*\{\s*self\.host\.window_activation_changed\(\);/.test(source);
+    if (!observed) problems.push(`${name} tells the coordinator when its activation changes`);
+  }
+  return problems;
+}
+
+function hostedKeyboardSources() {
+  return {
+    views: maskLiterals(production(read("third_party/gpui/gpui_macos/src/window/native_views.rs"))),
+    window: production(read("third_party/gpui/gpui_macos/src/window.rs")),
+    hosted: production(read(`${app}/hosted_input.rs`)),
+    platform: production(read(`${app}/coordinator/platform/macos.rs`)),
+    host: production(read(`${ui}/host.rs`)),
+    appHost: production(read(`${app}/coordinator/ui_host.rs`)),
+    observers: {
+      browser: production(read(`${ui}/window/browser_window.rs`)),
+      little: production(read(`${ui}/little_ardia/mod.rs`)),
+      settings: production(read(`${ui}/settings/mod.rs`)),
+      search: production(read(`${ui}/little_search.rs`)),
+    },
+  };
+}
+
+test("hosted windows give key presses to GPUI's focus and Ardia follows the key window", () => {
+  assert.deepEqual(hostedKeyboardProblems(hostedKeyboardSources()), []);
+});
+
+test("the hosted keyboard check rejects each way a window can drop typing or lose the key window", () => {
+  const sources = hostedKeyboardSources();
+  const broken = (key, from, to, nested) => {
+    const source = nested ? sources[key][nested] : sources[key];
+    assert.ok(source.includes(from), `${nested ?? key} has ${from}`);
+    const changed = source.replace(from, to);
+    const next = nested ? { ...sources, [key]: { ...sources[key], [nested]: changed } } : { ...sources, [key]: changed };
+    return hostedKeyboardProblems(next);
+  };
+  assert.equal(broken("views", "reclaim_root_input_before_key_down(&window_state, this, event);", "").length, 1);
+  assert.equal(broken("views", "Responder::EnclosingGpuiView\n", "Responder::Unrelated\n").length, 1);
+  assert.equal(broken("views", "let views = &lock.native_views;\n        let gpui_view", "if lock.native_views.views.is_empty() {\n            return call_super();\n        }\n        let views = &lock.native_views;\n        let gpui_view").length, 1);
+  assert.equal(broken("window", "native_views::reconcile_first_responder(&window_state);\n        let mut lock", "let mut lock").length, 1);
+  assert.equal(broken("window", "normal_window_state(key_window)\n                .or_else(|| normal_window_state(main_window))", "normal_window_state(main_window)\n                .or_else(|| normal_window_state(key_window))").length, 1);
+  assert.equal(broken("hosted", "[key, main]", "[main, key]").length, 1);
+  assert.equal(broken("appHost", "self.wake();", "").length, 1);
+  assert.equal(broken("observers", "this.host.window_activation_changed();\n                crate::keybindings", "crate::keybindings", "browser").length, 1);
+});

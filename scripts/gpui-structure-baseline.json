@@ -154,7 +154,7 @@
     "crates/ardia-ui/src/content/toolbar.rs": 2116,
     "crates/ardia-ui/src/content/web_slot.rs": 949,
     "crates/ardia-ui/src/host_data.rs": 922,
-    "crates/ardia-ui/src/host.rs": 1598,
+    "crates/ardia-ui/src/host.rs": 1597,
     "crates/ardia-ui/src/icon_picker/mod.rs": 731,
     "crates/ardia-ui/src/import/mod.rs": 1996,
     "crates/ardia-ui/src/keybindings.rs": 906,

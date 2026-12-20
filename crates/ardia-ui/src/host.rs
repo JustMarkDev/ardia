@@ -1110,15 +1110,15 @@ pub trait UiHost: Send + Sync + 'static {
         Vec::new()
     }
 
-    fn set_meadow_alpha(&self, alpha: f64) {
-        let _ = alpha;
-    }
+    fn set_meadow_alpha(&self, _alpha: f64) {}
 
     fn close_meadow(&self) {}
 
     fn app_active(&self) -> bool {
         true
     }
+
+    fn window_activation_changed(&self) {}
 
     fn watch_sidebar_edge(
         &self,
