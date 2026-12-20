@@ -2,7 +2,7 @@
   if (window.__ardiaNightShade) return;
   const STYLE_ID = "ardia-night-shade";
   const VERDICT_MESSAGE = "nightShadeVerdict:";
-  const CSS = "html{filter:invert(1) hue-rotate(180deg) contrast(0.8)!important;background-color:#fff!important}" +
+  const CSS = "html{filter:invert(0.87) hue-rotate(180deg) contrast(0.92)!important;background-color:#fff!important}" +
     "img,video,canvas,picture,iframe,embed,object,svg image,:not(html)[style*=\"background-image\"]{filter:invert(1) hue-rotate(180deg)!important}" +
     "picture img{filter:none!important}";
   const bridge = window.ardiaPage;

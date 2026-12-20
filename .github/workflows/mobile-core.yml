@@ -186,6 +186,7 @@ jobs:
               - ".github/workflows/mobile-core.yml"
             android_native:
               - "apps/android/**"
+              - "apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift"
               - "packages/mobile-core/android/**"
               - "packages/phone/android/**"
               - "packages/phone/src/materialSchemes.ts"

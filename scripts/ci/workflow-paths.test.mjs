@@ -3576,6 +3576,49 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, so
   assert.ok(iosArchive.run.includes('RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm"'));
 });
 
+test("Mobile core android_native watches every cross-platform file read by Android unit tests", (t) => {
+  const text = workflow("mobile-core.yml");
+  const doc = YAML.parse(text);
+  const triggers = triggerPaths(text, "pull_request");
+  const filters = changeFilters(text);
+  const androidTests = [
+    ...filesUnder("apps/android", (name) => /\.(?:kt|java)$/.test(name)).filter((path) => path.includes("/src/test/")),
+    ...filesUnder("packages/mobile-core/android/src/test", (name) => /\.(?:kt|java)$/.test(name)),
+  ];
+  const refPattern = /['"`](?:\.\.\/)*((?:apps|packages|crates|engine|scripts|spec)\/[A-Za-z0-9_.@/-]+)['"`]/g;
+  const namedFiles = new Set();
+  for (const file of androidTests) {
+    for (const [, raw] of readFileSync(join(REPO, file), "utf8").matchAll(refPattern)) {
+      const clean = raw.replace(/\/+$/, "");
+      const full = join(REPO, clean);
+      if (existsSync(full) && statSync(full).isFile()) namedFiles.add(clean);
+    }
+  }
+  const referenced = [...namedFiles].sort();
+  assert.ok(referenced.includes("apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift"));
+  const checkout = doc.jobs.android.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+  const dir = mkdtempSync(join(tmpdir(), "android-native-sparse-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rulesFile = join(dir, "rules");
+  writeFileSync(rulesFile, checkout.with["sparse-checkout"]);
+  const sparse = spawnSync("git", ["sparse-checkout", "check-rules", "--cone", "--rules-file", rulesFile], {
+    cwd: REPO, input: `${referenced.join("\n")}\n`, encoding: "utf8",
+  });
+  assert.equal(sparse.status, 0, sparse.stderr);
+  const checkedOut = new Set(sparse.stdout.trim().split("\n").filter(Boolean));
+  for (const path of referenced) {
+    assert.ok(matched(triggers, path), `a change to ${path} starts mobile-core.yml`);
+    assert.ok(matched(filters.android_native, path), `a change to ${path} runs android_native`);
+    assert.ok(checkedOut.has(path), `the android job sparse-checkout includes ${path}`);
+  }
+  for (const unrelated of [
+    "apps/iphone/App/ArdiaApp.swift",
+    "apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/LiveServices.swift",
+  ]) {
+    assert.ok(!matched(filters.android_native, unrelated), unrelated);
+  }
+});
+
 test("Mobile core seeds an isolated runtime SwiftPM directory on cold and warm caches", (t) => {
   const steps = YAML.parse(workflow("mobile-core.yml")).jobs.xcframework.steps;
   const run = steps.find((step) => step.run?.includes("spm-runtime")).run;
