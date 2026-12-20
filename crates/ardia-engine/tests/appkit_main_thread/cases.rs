@@ -1165,6 +1165,92 @@ mod appkit {
         Ok(())
     }
 
+    const EDIT_MENU_CHECK_CHILD: &str = "--edit-menu-child";
+
+    fn character_palette_items(bar: &objc2_app_kit::NSMenu) -> Result<usize, String> {
+        let edit = bar
+            .itemAtIndex(2)
+            .and_then(|root| root.submenu())
+            .ok_or("no Edit menu")?;
+        Ok((0..edit.numberOfItems())
+            .filter_map(|index| edit.itemAtIndex(index))
+            .filter(|item| item.action() == Some(objc2::sel!(orderFrontCharacterPalette:)))
+            .count())
+    }
+
+    fn submenu_at(
+        bar: &objc2_app_kit::NSMenu,
+        index: isize,
+    ) -> Result<Retained<objc2_app_kit::NSMenu>, String> {
+        bar.itemAtIndex(index)
+            .and_then(|root| root.submenu())
+            .ok_or_else(|| format!("no submenu {index}"))
+    }
+
+    fn edit_menu_rebuilds_keep_emoji_and_symbols_child(
+        mtm: MainThreadMarker,
+    ) -> Result<(), String> {
+        use ardia_engine::macos::menu::MenuItem;
+        platform::install_background_guard().map_err(|e| e.to_string())?;
+        let app = NSApplication::sharedApplication(mtm);
+        app.finishLaunching();
+        let mut bar = dia_menu_bar(&context());
+        bar.install().map_err(|e| e.to_string())?;
+        let first = app.mainMenu().ok_or("no main menu")?;
+        let customized = character_palette_items(&first)?;
+        ensure(
+            customized > 0,
+            "AppKit adds Emoji & Symbols to a launched app's Edit menu",
+        )?;
+        let file = submenu_at(&first, 1)?;
+        let Some(MenuItem::Command(copy_url)) = bar.menus[2]
+            .items
+            .iter_mut()
+            .find(|item| matches!(item, MenuItem::Command(c) if c.command == "copyUrl"))
+        else {
+            return Err("missing Edit › Copy URL".into());
+        };
+        copy_url.enabled = false;
+        bar.install().map_err(|e| e.to_string())?;
+        let rebuilt = app
+            .mainMenu()
+            .ok_or("no main menu after the Edit rebuild")?;
+        ensure(
+            character_palette_items(&rebuilt)? == customized,
+            format!(
+                "a rebuilt Edit menu keeps {customized} Emoji & Symbols items, found {}",
+                character_palette_items(&rebuilt)?
+            ),
+        )?;
+        ensure(
+            std::ptr::eq(&*submenu_at(&rebuilt, 1)?, &*file),
+            "an unchanged File menu is reused across the Edit rebuild",
+        )?;
+        let edit = submenu_at(&rebuilt, 2)?;
+        bar.menus[1].title = "Changed".into();
+        bar.install().map_err(|e| e.to_string())?;
+        let file_only = app.mainMenu().ok_or("no main menu after the File change")?;
+        ensure(
+            std::ptr::eq(&*file_only, &*rebuilt)
+                && std::ptr::eq(&*submenu_at(&file_only, 2)?, &*edit)
+                && character_palette_items(&file_only)? == customized,
+            "a File-only change keeps the bar, the Edit menu and its Emoji & Symbols items",
+        )?;
+        bar.install().map_err(|e| e.to_string())?;
+        let identical = app
+            .mainMenu()
+            .ok_or("no main menu after an identical install")?;
+        ensure(
+            std::ptr::eq(&*identical, &*file_only)
+                && character_palette_items(&identical)? == customized,
+            "an identical install neither drops nor repeats Emoji & Symbols",
+        )
+    }
+
+    fn edit_menu_rebuilds_keep_emoji_and_symbols(_: MainThreadMarker) -> Result<(), String> {
+        the_child_check_passes(EDIT_MENU_CHECK_CHILD, "Edit menu")
+    }
+
     fn app_delegate(app: &NSApplication) -> *mut objc2::runtime::AnyObject {
         unsafe { objc2::msg_send![app, delegate] }
     }
@@ -1897,6 +1983,9 @@ mod appkit {
         let child: Option<(&str, Check)> = match std::env::args().nth(1).as_deref() {
             Some(REVEAL_CHECK_CHILD) => Some(("reveal", reveal_in_finder_child)),
             Some(OPEN_CHECK_CHILD) => Some(("open", open_path_child)),
+            Some(EDIT_MENU_CHECK_CHILD) => {
+                Some(("Edit menu", edit_menu_rebuilds_keep_emoji_and_symbols_child))
+            }
             _ => None,
         };
         if let Some((what, check)) = child {
@@ -1908,7 +1997,7 @@ mod appkit {
                 }
             };
         }
-        let checks: [(&str, Check); 23] = [
+        let checks: [(&str, Check); 24] = [
             (
                 "a reveal reaches Finder only after the caller's stack unwinds",
                 a_reveal_reaches_finder_only_after_the_callers_stack_unwinds,
@@ -1988,6 +2077,10 @@ mod appkit {
             (
                 "menu installs as the main menu",
                 menu_installs_as_the_main_menu,
+            ),
+            (
+                "an Edit menu rebuild keeps Emoji & Symbols",
+                edit_menu_rebuilds_keep_emoji_and_symbols,
             ),
             (
                 "the tab under the pointer is found through its page view",

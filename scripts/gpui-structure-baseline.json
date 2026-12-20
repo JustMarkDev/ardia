@@ -74,7 +74,7 @@
     "crates/ardia-engine/src/desktop.rs": 3329,
     "crates/ardia-engine/src/events.rs": 1284,
     "crates/ardia-engine/src/launch.rs": 1029,
-    "crates/ardia-engine/src/macos/menu.rs": 994,
+    "crates/ardia-engine/src/macos/menu.rs": 990,
     "crates/ardia-engine/src/macos/mod.rs": 1817,
     "crates/ardia-engine/src/mock.rs": 2477,
     "crates/ardia-engine/src/services.rs": 627,

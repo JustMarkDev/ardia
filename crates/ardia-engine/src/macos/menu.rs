@@ -28,6 +28,7 @@ impl Shortcut {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MenuRole {
+    Edit,
     Services,
     Windows,
     Help,
@@ -224,12 +225,7 @@ impl StandardItem {
 }
 
 fn submenu(title: &str, items: Vec<MenuItem>) -> MenuItem {
-    MenuItem::Submenu(Menu {
-        title: title.to_owned(),
-        role: None,
-        hidden: false,
-        items,
-    })
+    hidden_submenu(title, items, false)
 }
 
 fn hidden_submenu(title: &str, items: Vec<MenuItem>, hidden: bool) -> MenuItem {
@@ -458,7 +454,7 @@ pub fn dia_menu_bar(context: &MenuContext) -> MenuBar {
     );
     let edit = menu(
         "Edit",
-        None,
+        Some(MenuRole::Edit),
         vec![
             standard("Undo", "undo:").key("z", CMD).item(),
             standard("Redo", "redo:").key("z", SHIFT | CMD).item(),
@@ -1111,6 +1107,47 @@ mod tests {
         assert!(
             matches!(&bar.menus[0].items[6], MenuItem::Submenu(menu) if menu.role == Some(MenuRole::Services))
         );
+    }
+
+    #[test]
+    fn only_the_edit_menu_is_left_for_appkit_to_customize() {
+        let bar = dia_menu_bar(&context());
+        let edits: Vec<&Menu> = bar
+            .menus
+            .iter()
+            .filter(|menu| menu.role == Some(MenuRole::Edit))
+            .collect();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].title, "Edit");
+        let actions: Vec<&str> = edits[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Standard(standard) => Some(standard.action.as_str()),
+                _ => None,
+            })
+            .collect();
+        for action in ["cut:", "copy:", "paste:", "selectAll:"] {
+            assert!(actions.contains(&action), "Edit lacks {action}");
+        }
+        fn appkit_owned(items: &[MenuItem]) -> Vec<String> {
+            items
+                .iter()
+                .flat_map(|item| match item {
+                    MenuItem::Standard(standard)
+                        if ["orderFrontCharacterPalette:", "startDictation:"]
+                            .contains(&standard.action.as_str()) =>
+                    {
+                        vec![standard.title.clone()]
+                    }
+                    MenuItem::Submenu(menu) => appkit_owned(&menu.items),
+                    _ => Vec::new(),
+                })
+                .collect()
+        }
+        for menu in &bar.menus {
+            assert_eq!(appkit_owned(&menu.items), Vec::<String>::new());
+        }
     }
 
     #[test]
