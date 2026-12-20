@@ -25,14 +25,16 @@ const SMALL_ORDER_Y: [[u8; 32]; 7] = [
     ],
 ];
 
-fn is_small_order(encoding: &[u8]) -> bool {
-    SMALL_ORDER_Y
-        .iter()
-        .any(|y| y[..31] == encoding[..31] && y[31] == encoding[31] & 0x7f)
+fn is_small_order(encoding: &[u8; 32]) -> bool {
+    let mut y = *encoding;
+    if let Some(last) = y.last_mut() {
+        *last &= 0x7f;
+    }
+    SMALL_ORDER_Y.contains(&y)
 }
 
 pub(crate) fn has_small_order_key_or_r(public_key: &[u8; 32], signature: &[u8; 64]) -> bool {
-    is_small_order(public_key) || is_small_order(&signature[..32])
+    is_small_order(public_key) || signature.first_chunk::<32>().is_none_or(is_small_order)
 }
 
 #[cfg(test)]

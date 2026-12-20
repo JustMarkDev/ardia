@@ -73,7 +73,7 @@ impl<'a> Tag<'a> {
     }
 
     pub fn attribute(&self, which: Attribute) -> Option<&'a str> {
-        self.attributes[which as usize]
+        self.attributes.get(which as usize).copied().flatten()
     }
 
     fn ends_text(&self) -> bool {
@@ -92,9 +92,9 @@ impl<'a> Scanner<'a> {
     }
 
     pub fn next_tag(&mut self) -> Option<Tag<'a>> {
-        while let Some(found) = self.text[self.at..].find('<') {
+        while let Some(found) = self.text.get(self.at..)?.find('<') {
             let start = self.at + found;
-            if self.text[start..].starts_with(COMMENT_OPEN) {
+            if self.text.get(start..)?.starts_with(COMMENT_OPEN) {
                 self.at = self.after_comment(start);
                 continue;
             }
@@ -111,20 +111,20 @@ impl<'a> Scanner<'a> {
         None
     }
 
-    pub fn text_until(&mut self, closer: &str) -> String {
+    pub fn text_until(&mut self, closer: &str) -> Option<String> {
         let mut out = String::new();
         let mut run = self.at;
-        while let Some(found) = self.text[self.at..].find('<') {
+        while let Some(found) = self.text.get(self.at..)?.find('<') {
             let start = self.at + found;
-            if self.text[start..].starts_with(COMMENT_OPEN) {
-                out.push_str(&self.text[run..start]);
+            if self.text.get(start..)?.starts_with(COMMENT_OPEN) {
+                out.push_str(self.text.get(run..start)?);
                 self.at = self.after_comment(start);
                 run = self.at;
                 continue;
             }
             let Some((tag, end)) = self.tag_at(start) else {
                 if self.bogus_markup(start) {
-                    out.push_str(&self.text[run..start]);
+                    out.push_str(self.text.get(run..start)?);
                     self.at = self.after_bogus_markup(start);
                     run = self.at;
                 } else {
@@ -132,27 +132,28 @@ impl<'a> Scanner<'a> {
                 }
                 continue;
             };
-            out.push_str(&self.text[run..start]);
+            out.push_str(self.text.get(run..start)?);
             if tag.closes(closer) {
                 self.at = end;
-                return out;
+                return Some(out);
             }
             if tag.ends_text() {
                 self.at = start;
-                return out;
+                return Some(out);
             }
             self.at = end;
             run = end;
         }
-        out.push_str(&self.text[run..]);
+        out.push_str(self.text.get(run..)?);
         self.at = self.text.len();
-        out
+        Some(out)
     }
 
     fn after_comment(&self, start: usize) -> usize {
         let body = start + COMMENT_OPEN.len();
-        self.text[body..]
-            .find(COMMENT_CLOSE)
+        self.text
+            .get(body..)
+            .and_then(|tail| tail.find(COMMENT_CLOSE))
             .map_or(self.text.len(), |end| body + end + COMMENT_CLOSE.len())
     }
 
@@ -166,8 +167,9 @@ impl<'a> Scanner<'a> {
     }
 
     fn after_bogus_markup(&self, start: usize) -> usize {
-        self.text[start..]
-            .find('>')
+        self.text
+            .get(start..)
+            .and_then(|tail| tail.find('>'))
             .map_or(self.text.len(), |end| start + end + 1)
     }
 
@@ -189,7 +191,7 @@ impl<'a> Scanner<'a> {
         if at == name_start {
             return None;
         }
-        let name = &text[name_start..at];
+        let name = text.get(name_start..at)?;
         let mut attributes = [None; Attribute::ALL.len()];
         while let Some(&byte) = bytes.get(at) {
             if byte == b'>' {
@@ -207,7 +209,7 @@ impl<'a> Scanner<'a> {
             {
                 at += 1;
             }
-            let key = &text[key_start..at];
+            let key = text.get(key_start..at)?;
             let mut value = "";
             let mut look = at;
             while bytes.get(look).copied().is_some_and(is_space) {
@@ -221,10 +223,11 @@ impl<'a> Scanner<'a> {
                 match bytes.get(at) {
                     Some(&quote) if quote == b'"' || quote == b'\'' => {
                         let value_start = at + 1;
-                        let value_end = text[value_start..]
+                        let value_end = text
+                            .get(value_start..)?
                             .find(char::from(quote))
                             .map_or(text.len(), |end| value_start + end);
-                        value = &text[value_start..value_end];
+                        value = text.get(value_start..value_end)?;
                         at = (value_end + 1).min(text.len());
                     }
                     _ => {
@@ -232,12 +235,12 @@ impl<'a> Scanner<'a> {
                         while bytes.get(at).is_some_and(|&byte| !is_space(byte) && byte != b'>') {
                             at += 1;
                         }
-                        value = &text[value_start..at];
+                        value = text.get(value_start..at)?;
                     }
                 }
             }
             if let Some(which) = Attribute::named(key) {
-                attributes[which as usize].get_or_insert(value);
+                attributes.get_mut(which as usize)?.get_or_insert(value);
             }
         }
         Some((
@@ -257,18 +260,21 @@ pub(crate) fn decode_entities(text: &str) -> Cow<'_, str> {
     }
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(amp) = rest.find('&') {
-        out.push_str(&rest[..amp]);
-        let after = &rest[amp + 1..];
-        let window = &after.as_bytes()[..after.len().min(LONGEST_ENTITY)];
-        let decoded = window
+    while let Some((before, after)) = rest.split_once('&') {
+        out.push_str(before);
+        let decoded = after
+            .as_bytes()
             .iter()
+            .take(LONGEST_ENTITY)
             .position(|&byte| byte == b';')
-            .and_then(|semi| entity(&after[..semi]).map(|value| (value, semi)));
+            .and_then(|semi| {
+                let (name, tail) = after.split_at_checked(semi)?;
+                Some((entity(name)?, tail.strip_prefix(';')?))
+            });
         match decoded {
-            Some((value, semi)) => {
+            Some((value, tail)) => {
                 out.push(value);
-                rest = &after[semi + 1..];
+                rest = tail;
             }
             None => {
                 out.push('&');
@@ -416,8 +422,8 @@ mod tests {
     #[test]
     fn text_keeps_literal_brackets_and_stops_at_structure() {
         let mut scanner = Scanner::new("a < b <3 <b>c</b><!-- x -->d<!x>e<?y>f</ z>g</a>rest");
-        assert_eq!(scanner.text_until("a"), "a < b <3 cdefg");
-        assert_eq!(scanner.text_until("a"), "rest");
+        assert_eq!(scanner.text_until("a").unwrap(), "a < b <3 cdefg");
+        assert_eq!(scanner.text_until("a").unwrap(), "rest");
         for (text, want, next) in [
             ("title<DT><A>", "title", "dt"),
             ("title<DD>about", "title", "dd"),
@@ -426,7 +432,7 @@ mod tests {
             ("title</H3>more</A>", "titlemore", ""),
         ] {
             let mut scanner = Scanner::new(text);
-            assert_eq!(scanner.text_until("a"), want);
+            assert_eq!(scanner.text_until("a").unwrap(), want);
             assert_eq!(scanner.next_tag().map_or("", |tag| tag.name).to_ascii_lowercase(), next);
         }
     }

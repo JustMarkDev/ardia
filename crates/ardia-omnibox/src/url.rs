@@ -152,11 +152,14 @@ const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
 fn tlds() -> &'static HashSet<&'static str> {
     static TLDS: OnceLock<HashSet<&'static str>> = OnceLock::new();
     TLDS.get_or_init(|| {
-        let start = TLD_SOURCE.find('`').map_or(0, |i| i + 1);
-        let end = TLD_SOURCE[start..]
-            .find('`')
-            .map_or(TLD_SOURCE.len(), |i| start + i);
-        TLD_SOURCE[start..end].split_whitespace().collect()
+        let body = TLD_SOURCE
+            .split_once('`')
+            .map_or(TLD_SOURCE, |(_, rest)| rest);
+        body.split('`')
+            .next()
+            .unwrap_or(body)
+            .split_whitespace()
+            .collect()
     })
 }
 
@@ -164,15 +167,32 @@ fn known_tld(tld: &str) -> bool {
     LOCAL_TLDS.contains(&tld) || tlds().contains(tld)
 }
 
+fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let (head, tail) = text.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(tail)
+}
+
 fn starts_with_ci(text: &str, prefix: &str) -> bool {
-    text.len() >= prefix.len()
-        && text.is_char_boundary(prefix.len())
-        && text[..prefix.len()].eq_ignore_ascii_case(prefix)
+    strip_prefix_ci(text, prefix).is_some()
+}
+
+pub(crate) fn web_tail(url: &str) -> Option<&str> {
+    strip_prefix_ci(url, "https://").or_else(|| strip_prefix_ci(url, "http://"))
+}
+
+pub(crate) fn split_authority(rest: &str) -> (&str, &str) {
+    rest.find(['/', '?', '#'])
+        .and_then(|at| rest.split_at_checked(at))
+        .unwrap_or((rest, ""))
+}
+
+pub(crate) fn web_origin(url: &str) -> Option<(&str, &str)> {
+    let (_, tail) = split_authority(web_tail(url)?);
+    url.split_at_checked(url.len() - tail.len())
 }
 
 pub fn scheme_of(input: &str) -> Option<&str> {
-    let colon = input.find(':')?;
-    let scheme = &input[..colon];
+    let (scheme, _) = input.split_once(':')?;
     let mut chars = scheme.chars();
     let first = chars.next()?;
     (first.is_ascii_alphabetic() && chars.all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c)))
@@ -187,7 +207,9 @@ pub fn has_known_scheme(input: &str) -> bool {
     let Some(scheme) = scheme_of(input) else {
         return false;
     };
-    input[scheme.len()..].starts_with("://")
+    input
+        .strip_prefix(scheme)
+        .is_some_and(|rest| rest.starts_with("://"))
         || is_known_scheme(scheme)
         || NON_SEARCH_SCHEMES
             .iter()
@@ -226,20 +248,23 @@ fn is_tld(part: &str) -> bool {
     (is_label(part) && !part.starts_with(|c: char| c.is_ascii_digit()))
         || (starts_with_ci(part, "xn--")
             && part.len() > 4
-            && part[4..]
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            && part
+                .get(4..)
+                .is_some_and(|tail| tail.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')))
 }
 
 fn is_host_name(name: &str) -> bool {
     if name.eq_ignore_ascii_case("localhost") || is_ipv4(name) {
         return true;
     }
-    if name.len() > 2 && name.starts_with('[') && name.ends_with(']') {
-        return name[1..name.len() - 1]
+    if let Some(inner) = name
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+    {
+        return inner
             .chars()
             .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
-            && name.len() > 2;
+            && !inner.is_empty();
     }
     let labels: Vec<&str> = name.split('.').collect();
     match labels.as_slice() {
@@ -257,18 +282,19 @@ struct HostMatch<'a> {
 }
 
 fn match_host(input: &str) -> Option<HostMatch<'_>> {
-    let end = input.find(['/', '?', '#']).unwrap_or(input.len());
-    let authority = &input[..end];
-    let port = authority.rfind(':').filter(|&c| {
-        let digits = &authority[c + 1..];
-        (1..=5).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
-    });
-    let bare = port.map_or(authority, |c| &authority[..c]);
+    let (authority, _) = split_authority(input);
+    let (bare, port) = authority
+        .rsplit_once(':')
+        .filter(|(_, digits)| {
+            (1..=5).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+        })
+        .and_then(|(bare, _)| authority.split_at_checked(bare.len()))
+        .unwrap_or((authority, ""));
     let name = bare.strip_suffix('.').unwrap_or(bare);
     is_host_name(name).then_some(HostMatch {
         authority,
         name,
-        port: port.map_or("", |c| &authority[c..]),
+        port,
     })
 }
 
@@ -276,13 +302,13 @@ fn has_query_key(rest: &str) -> bool {
     let stop = rest
         .find(|c: char| c.is_whitespace() || c == '?' || c == '#')
         .unwrap_or(rest.len());
-    if !rest[stop..].starts_with('?') {
+    let Some(query) = rest.get(stop..).and_then(|tail| tail.strip_prefix('?')) else {
         return false;
-    }
-    let query = &rest[stop + 1..];
-    let query = &query[..query
-        .find(|c: char| c.is_whitespace() || c == '#')
-        .unwrap_or(query.len())];
+    };
+    let query = query
+        .split(|c: char| c.is_whitespace() || c == '#')
+        .next()
+        .unwrap_or("");
     query
         .split('&')
         .any(|piece| piece.find('=').is_some_and(|at| at > 0))
@@ -298,7 +324,7 @@ fn spaced_address(input: &str) -> Option<Spaced> {
         return None;
     }
     let end = input.find(['/', '?', '#'])?;
-    if end == 0 || input[..end].contains(' ') || input[end..].starts_with("/ ") {
+    if end == 0 || input.get(..end)?.contains(' ') || input.get(end..)?.starts_with("/ ") {
         return None;
     }
     let host = match_host(input)?;
@@ -319,7 +345,7 @@ fn spaced_address(input: &str) -> Option<Spaced> {
     if !dotted && !local {
         return None;
     }
-    let rest = &input[host.authority.len()..];
+    let rest = input.strip_prefix(host.authority)?;
     let wiki = name.strip_suffix(".org").is_some_and(|site| {
         WIKI_SITES
             .iter()
@@ -345,12 +371,13 @@ fn fixup(raw: &str) -> Option<String> {
         return None;
     }
     if input.chars().any(char::is_whitespace) {
-        let schemed = scheme_of(input).is_some_and(|s| input[s.len()..].starts_with("://"));
-        let rooted = input.starts_with('/')
-            && input[1..]
-                .chars()
-                .next()
-                .is_some_and(|c| !c.is_whitespace() && c != '/');
+        let schemed = scheme_of(input)
+            .and_then(|s| input.strip_prefix(s))
+            .is_some_and(|tail| tail.starts_with("://"));
+        let rooted = input
+            .strip_prefix('/')
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|c| !c.is_whitespace() && c != '/');
         if !schemed && !rooted {
             return None;
         }
@@ -360,7 +387,7 @@ fn fixup(raw: &str) -> Option<String> {
     }
     let scheme = scheme_of(input).map(str::to_ascii_lowercase);
     if let Some(scheme) = &scheme {
-        let rest = &input[scheme.len() + 1..];
+        let rest = input.split_once(':')?.1;
         if is_known_scheme(scheme)
             && (rest.starts_with("//") || !rest.starts_with(|c: char| c.is_ascii_digit()))
         {
@@ -396,12 +423,8 @@ fn fixup(raw: &str) -> Option<String> {
         return None;
     }
     let dotted = name.contains('.') && !numeric && !name.starts_with('[');
-    let tld = if dotted {
-        &name[name.rfind('.').map_or(0, |i| i + 1)..]
-    } else {
-        ""
-    };
-    let rest = &input[host.authority.len()..];
+    let tld = if dotted { name.rsplit('.').next()? } else { "" };
+    let rest = input.strip_prefix(host.authority)?;
     let special = name == "localhost" || name.starts_with('[') || numeric;
     let proto = if is_local_host(&name) {
         "http"
@@ -415,13 +438,14 @@ fn fixup(raw: &str) -> Option<String> {
         return None;
     }
     let path_end = rest.find(['?', '#']).unwrap_or(rest.len());
-    let path = &rest[..path_end];
-    let query = rest[path_end..]
+    let path = rest.get(..path_end)?;
+    let query = rest
+        .get(path_end..)?
         .split('#')
         .next()
         .filter(|q| q.starts_with('?'))
         .unwrap_or("");
-    let fragment = rest.find('#').map_or("", |at| &rest[at..]);
+    let fragment = rest.find('#').and_then(|at| rest.get(at..)).unwrap_or("");
     let parts = usize::from(!host.port.is_empty())
         + usize::from(!path.is_empty())
         + usize::from(query.len() > 1)
@@ -438,10 +462,10 @@ pub fn is_javascript_url(url: &str) -> bool {
     let mut bare = cleaned.as_str();
     loop {
         bare = bare.trim_start_matches(|c: char| c <= ' ');
-        if !starts_with_ci(bare, "view-source:") {
+        let Some(inner) = strip_prefix_ci(bare, "view-source:") else {
             return starts_with_ci(bare, "javascript:");
-        }
-        bare = &bare["view-source:".len()..];
+        };
+        bare = inner;
     }
 }
 
@@ -450,8 +474,8 @@ fn strip_javascript_scheme(text: &str) -> (&str, bool) {
     let mut stripped_any = false;
     loop {
         let stripped = out.trim_start_matches(|c: char| c <= ' ' || c == '\u{7f}');
-        if starts_with_ci(stripped, "javascript:") {
-            out = &stripped["javascript:".len()..];
+        if let Some(tail) = strip_prefix_ci(stripped, "javascript:") {
+            out = tail;
             stripped_any = true;
         } else {
             return (out, stripped_any);
@@ -604,22 +628,11 @@ pub fn classify(raw: &str) -> InputKind {
 }
 
 fn split_app<'a>(url: &'a str, scheme: &str) -> Option<(&'a str, String, &'a str)> {
-    let (view_source, rest) = if starts_with_ci(url, "view-source:") {
-        ("view-source:", &url["view-source:".len()..])
-    } else {
-        ("", url)
-    };
-    if !starts_with_ci(rest, scheme) || !rest[scheme.len()..].starts_with(':') {
-        return None;
-    }
-    let after = &rest[scheme.len() + 1..];
-    let after = after.strip_prefix("//").unwrap_or(after);
-    let host_end = after.find(['/', '?', '#']).unwrap_or(after.len());
-    Some((
-        view_source,
-        after[..host_end].to_lowercase(),
-        &after[host_end..],
-    ))
+    let (view_source, rest) =
+        strip_prefix_ci(url, "view-source:").map_or(("", url), |rest| ("view-source:", rest));
+    let after = strip_prefix_ci(rest, scheme)?.strip_prefix(':')?;
+    let (host, tail) = split_authority(after.strip_prefix("//").unwrap_or(after));
+    Some((view_source, host.to_lowercase(), tail))
 }
 
 pub fn to_app_url(url: &str) -> String {
@@ -638,19 +651,16 @@ fn split_webui(url: &str) -> Option<(&str, String, &str)> {
 }
 
 pub fn about_page(url: &str) -> Option<(&str, &str)> {
-    if !starts_with_ci(url, "about:") {
-        return None;
-    }
-    let page = &url["about:".len()..];
+    let page = strip_prefix_ci(url, "about:")?;
     let name_end = page
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
         .unwrap_or(page.len());
-    let name = &page[..name_end];
+    let (name, rest) = page.split_at_checked(name_end)?;
     let blank = name.eq_ignore_ascii_case("blank") || name.eq_ignore_ascii_case("srcdoc");
     if name.is_empty() || !name.starts_with(|c: char| c.is_ascii_alphabetic()) || blank {
         return None;
     }
-    Some((name, &page[name_end..]))
+    Some((name, rest))
 }
 
 pub fn to_engine_url(url: &str) -> String {
@@ -674,16 +684,19 @@ pub fn host_of(url: &str) -> String {
     let Some(scheme) = scheme_of(url.trim()) else {
         return String::new();
     };
-    let rest = &url.trim()[scheme.len() + 1..];
-    let Some(rest) = rest.strip_prefix("//") else {
+    let Some(rest) = url
+        .trim()
+        .strip_prefix(scheme)
+        .and_then(|rest| rest.strip_prefix("://"))
+    else {
         return String::new();
     };
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let (authority, _) = split_authority(rest);
     let authority = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
     let host = if authority.starts_with('[') {
-        &authority[..authority.find(']').map_or(authority.len(), |i| i + 1)]
+        authority.split_inclusive(']').next().unwrap_or(authority)
     } else {
         authority.split(':').next().unwrap_or("")
     };
@@ -698,7 +711,7 @@ pub fn display_host(host: &str) -> String {
 fn app_url_for_display(url: &str) -> Option<String> {
     let (view_source, host, tail) = split_webui(url)?;
     let tail = if tail == "/" || tail.starts_with("/?") || tail.starts_with("/#") {
-        &tail[1..]
+        tail.strip_prefix('/')?
     } else {
         tail
     };
@@ -709,24 +722,24 @@ pub fn url_for_display(url: &str) -> String {
     if let Some(app) = app_url_for_display(url) {
         return app;
     }
-    let rest = match scheme_of(url) {
-        Some(scheme) if url[scheme.len()..].starts_with("://") => {
-            let after = &url[scheme.len() + 3..];
-            let authority_end = after.find(['/', '?', '#']).unwrap_or(after.len());
-            match after[..authority_end].rfind('@') {
-                Some(at) => &after[at + 1..],
-                None => after,
-            }
-        }
-        _ => url,
-    };
-    let host_end = rest.find(['/', '?', '#', ':']).unwrap_or(rest.len());
-    let shown = format!("{}{}", display_host(&rest[..host_end]), &rest[host_end..]);
-    if starts_with_ci(&shown, "www.") {
-        shown[4..].to_owned()
-    } else {
-        shown
-    }
+    let rest = scheme_of(url)
+        .and_then(|scheme| url.strip_prefix(scheme))
+        .and_then(|tail| tail.strip_prefix("://"))
+        .map_or(url, |after| {
+            let (authority, _) = split_authority(after);
+            authority
+                .rfind('@')
+                .and_then(|at| after.get(at + 1..))
+                .unwrap_or(after)
+        });
+    let (host, tail) = rest
+        .find(['/', '?', '#', ':'])
+        .and_then(|at| rest.split_at_checked(at))
+        .unwrap_or((rest, ""));
+    let shown = format!("{}{tail}", display_host(host));
+    strip_prefix_ci(&shown, "www.")
+        .map(str::to_owned)
+        .unwrap_or(shown)
 }
 
 pub fn strip_trailing_path_slash(url: &str) -> &str {
@@ -918,10 +931,7 @@ fn tracks(name: &str, host: &str) -> bool {
 }
 
 pub fn clean_url(url: &str) -> String {
-    let Some(q) = url
-        .find('?')
-        .filter(|q| url.find('#').is_none_or(|h| *q < h))
-    else {
+    let Some((base, rest)) = url.split_once('?').filter(|(base, _)| !base.contains('#')) else {
         return url.to_owned();
     };
     let Ok(parsed) = url::Url::parse(url) else {
@@ -931,8 +941,11 @@ pub fn clean_url(url: &str) -> String {
         return url.to_owned();
     }
     let host = parsed.host_str().unwrap_or("").to_lowercase();
-    let hash_at = url[q..].find('#').map_or(url.len(), |h| q + h);
-    let pairs: Vec<&str> = url[q + 1..hash_at].split('&').collect();
+    let (params, fragment) = rest
+        .find('#')
+        .and_then(|at| rest.split_at_checked(at))
+        .unwrap_or((rest, ""));
+    let pairs: Vec<&str> = params.split('&').collect();
     let kept: Vec<&str> = pairs
         .iter()
         .copied()
@@ -946,7 +959,7 @@ pub fn clean_url(url: &str) -> String {
     } else {
         format!("?{}", kept.join("&"))
     };
-    format!("{}{query}{}", &url[..q], &url[hash_at..])
+    format!("{base}{query}{fragment}")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

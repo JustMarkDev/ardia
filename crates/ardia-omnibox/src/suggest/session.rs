@@ -140,8 +140,7 @@ impl Tabs {
                 c.title_words = words_of(&c.title_lower);
                 c.renamed = true;
                 out.renamed.insert(c.key.clone());
-                if let Some(at) = listed {
-                    let listed = &index.pages[at];
+                if let Some(listed) = listed.and_then(|at| index.pages.get(at)) {
                     c.visits = listed.visits;
                     c.visit_score = listed.visit_score;
                     c.last_visit = listed.last_visit;
@@ -227,10 +226,14 @@ pub(super) enum Hit {
 }
 
 impl Hit {
-    pub(super) fn candidate<'a>(self, index: &'a SuggestionIndex, tabs: &'a Tabs) -> &'a Candidate {
+    pub(super) fn candidate<'a>(
+        self,
+        index: &'a SuggestionIndex,
+        tabs: &'a Tabs,
+    ) -> Option<&'a Candidate> {
         match self {
-            Self::Listed(at) => &index.pages[at],
-            Self::Extra(at) => &tabs.extra[at],
+            Self::Listed(at) => index.pages.get(at),
+            Self::Extra(at) => tabs.extra.get(at),
         }
     }
 }
@@ -247,11 +250,12 @@ impl<K, V, const CAP: usize> Lru<K, V, CAP> {
         self.entries.clear();
     }
 
-    pub(super) fn promote(&mut self, at: usize) -> &V {
-        for i in at + 1..self.entries.len() {
-            self.entries.swap(i - 1, i);
+    pub(super) fn promote(&mut self, at: usize) -> Option<&V> {
+        let (selected, rest) = self.entries.get_mut(at..)?.split_first_mut()?;
+        for later in rest.iter_mut().rev() {
+            std::mem::swap(selected, later);
         }
-        &self.entries.last().unwrap().1
+        self.entries.last().map(|(_, value)| value)
     }
 
     pub(super) fn insert(&mut self, key: K, value: V) {
@@ -281,7 +285,7 @@ impl Queries {
             .enumerate()
             .filter(|(_, (key, _))| key == q || one_word && extends(key.as_bytes(), q.as_bytes()))
             .max_by_key(|(_, (key, _))| key.len())?;
-        Some((key == q, self.promote(at).clone()))
+        Some((key == q, self.promote(at)?.clone()))
     }
 }
 
@@ -316,11 +320,13 @@ pub(super) fn scores<'a>(
         return Box::new(hits);
     };
     let scores = match cache.lookup(q, parsed.tokens.len() == 1) {
-        Some((true, prev)) => return Box::new((0..prev.len()).map(move |i| prev[i])),
+        Some((true, prev)) => {
+            return Box::new((0..prev.len()).filter_map(move |i| prev.get(i).copied()));
+        }
         Some((false, prev)) => prev
             .iter()
             .filter_map(|&(hit, _)| {
-                let m = parsed.score(hit.candidate(index, tabs));
+                let m = parsed.score(hit.candidate(index, tabs)?);
                 (m > 0.0).then_some((hit, m))
             })
             .collect::<Scores>(),
@@ -333,5 +339,5 @@ pub(super) fn scores<'a>(
         }
     };
     cache.insert(q.to_string(), scores.clone());
-    Box::new((0..scores.len()).map(move |i| scores[i]))
+    Box::new((0..scores.len()).filter_map(move |i| scores.get(i).copied()))
 }

@@ -289,7 +289,7 @@ fn every_short_lru_trace_keeps_only_live_most_recent_queries() {
                 expected.clear();
             } else {
                 if let Some(at) = cache.entries.iter().position(|r| r.0 == key) {
-                    assert_eq!(*cache.promote(at), generation);
+                    assert_eq!(cache.promote(at), Some(&generation));
                 } else {
                     cache.insert(key, generation);
                 }
@@ -299,6 +299,8 @@ fn every_short_lru_trace_keeps_only_live_most_recent_queries() {
                     expected.pop_front();
                 }
             }
+            assert_eq!(cache.promote(cache.entries.len()), None);
+            assert_eq!(cache.promote(usize::MAX), None);
             assert_eq!(cache.generation, generation);
             assert_eq!(expected, cache.entries);
         }

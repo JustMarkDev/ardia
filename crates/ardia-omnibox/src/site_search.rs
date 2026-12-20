@@ -373,22 +373,17 @@ pub fn provider_scope(text: &str, providers: &[KeywordProvider]) -> Option<Searc
         })
 }
 
+fn without_scheme(text: &str) -> &str {
+    text.split_once("://")
+        .filter(|(scheme, _)| !scheme.is_empty() && scheme.bytes().all(|c| c.is_ascii_alphabetic()))
+        .map_or(text, |(_, tail)| tail)
+}
+
 fn normalize(text: &str) -> String {
     let lower = text.trim().to_lowercase();
-    let without_scheme = match lower.find("://") {
-        Some(at) if lower[..at].chars().all(|c| c.is_ascii_lowercase()) && at > 0 => {
-            lower[at + 3..].to_owned()
-        }
-        _ => lower,
-    };
-    let without_www = without_scheme
-        .strip_prefix("www.")
-        .map(str::to_owned)
-        .unwrap_or(without_scheme);
-    without_www
-        .strip_suffix('/')
-        .map(str::to_owned)
-        .unwrap_or(without_www)
+    let bare = without_scheme(&lower);
+    let host = bare.strip_prefix("www.").unwrap_or(bare);
+    host.strip_suffix('/').unwrap_or(host).to_owned()
 }
 
 fn site_label(host: &str) -> &str {
@@ -651,13 +646,7 @@ pub fn keyword_scope_with_hosts(
     sources: &ScopeSources<'_>,
     known: &dyn Fn(&str) -> bool,
 ) -> Option<SearchScope> {
-    let trimmed = text.trim();
-    let bare = match trimmed.find("://") {
-        Some(at) if at > 0 && trimmed[..at].chars().all(|c| c.is_ascii_alphabetic()) => {
-            &trimmed[at + 3..]
-        }
-        _ => trimmed,
-    };
+    let bare = without_scheme(text.trim());
     let bare = bare.strip_suffix('/').unwrap_or(bare);
     if bare.contains(['/', '?', '#', ':', '@']) {
         return None;

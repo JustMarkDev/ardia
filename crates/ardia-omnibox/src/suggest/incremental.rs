@@ -60,7 +60,9 @@ impl IncrementalIndex {
         }
         for rank in &index.recent {
             let Rank::Visit(_, url) = rank else { continue };
-            let entry = &index.history[url];
+            let Some(entry) = index.history.get(url) else {
+                continue;
+            };
             index
                 .ranking
                 .visits_at
@@ -107,7 +109,7 @@ impl IncrementalIndex {
         let (found, Rank::Visit(_, url)) = rows.range((key.clone(), Rank::Start)..).next()? else {
             return None;
         };
-        (found == key).then(|| &self.history[url])
+        (found == key).then(|| self.history.get(url)).flatten()
     }
 
     pub fn update_history(&mut self, url: &str, row: Option<PageRow<'_>>, limit: usize) -> bool {
@@ -120,16 +122,19 @@ impl IncrementalIndex {
         }
         if let Some(row) = row.filter(|row| row.url == url) {
             self.insert(row);
-            let added = &self.history[url];
+            let Some(added) = self.history.get(url) else {
+                return false;
+            };
             changed.push((added.key.clone(), added.slash.clone()));
         }
         while self.history.len() > limit {
             let Some(Rank::Visit(_, last)) = self.recent.last().cloned() else {
                 break;
             };
-            if let Some(gone) = self.remove(&last) {
-                changed.push((gone.key, gone.slash));
-            }
+            let Some(gone) = self.remove(&last) else {
+                return false;
+            };
+            changed.push((gone.key, gone.slash));
         }
         changed.sort_unstable();
         changed.dedup();
@@ -140,19 +145,31 @@ impl IncrementalIndex {
             } else {
                 self.ranking.visits_at.remove(&slash);
             }
-            self.ranking.remove_ranked(&key);
+            if self.ranking.remove_ranked(&key).is_none() {
+                return false;
+            }
             if let Some(first) = self.first(&self.by_key, &key) {
                 let c = self.history_candidate(first);
                 let rank = first.rank();
                 self.ranking.push_ranked(c, rank);
             } else if let Some(&(at, _)) = self.mark_of.get(&key) {
-                self.ranking
-                    .push_ranked(self.marks[at].clone(), Rank::Bookmark(at));
+                let Some(mark) = self.marks.get(at) else {
+                    return false;
+                };
+                self.ranking.push_ranked(mark.clone(), Rank::Bookmark(at));
             }
         }
         if let Some(Rank::Visit(_, url)) = self.recent.first() {
-            let at = self.ranking.by_key[&self.history[url].key];
-            self.ranking.swap_ranked(0, at);
+            let Some(&at) = self
+                .history
+                .get(url)
+                .and_then(|entry| self.ranking.by_key.get(&entry.key))
+            else {
+                return false;
+            };
+            if self.ranking.swap_ranked(0, at).is_none() {
+                return false;
+            }
         }
         boundary.is_none_or(|end| {
             limit == 0
@@ -163,8 +180,12 @@ impl IncrementalIndex {
 
     fn history_candidate(&self, entry: &HistoryEntry) -> Candidate {
         let mut c = Candidate::from_saved(&entry.row, entry.last_visit, entry.key.clone());
-        if let Some(&(_, at)) = self.mark_of.get(&entry.key) {
-            c.merge_mark(&self.marks[at], &entry.slash);
+        if let Some(mark) = self
+            .mark_of
+            .get(&entry.key)
+            .and_then(|&(_, at)| self.marks.get(at))
+        {
+            c.merge_mark(mark, &entry.slash);
         }
         c
     }
@@ -176,36 +197,37 @@ impl SuggestionIndex {
         self.push(c);
     }
 
-    fn swap_ranked(&mut self, a: usize, b: usize) {
+    fn swap_ranked(&mut self, a: usize, b: usize) -> Option<()> {
         if a == b {
-            return;
+            return Some(());
         }
-        self.pages.swap(a, b);
-        self.order.get_or_insert_default().swap(a, b);
-        for at in [a, b] {
-            let c = &self.pages[at];
+        let [left, right] = self.pages.get_disjoint_mut([a, b]).ok()?;
+        let [first, second] = self.order.as_mut()?.get_disjoint_mut([a, b]).ok()?;
+        std::mem::swap(left, right);
+        std::mem::swap(first, second);
+        for (at, c) in [(a, left), (b, right)] {
             self.by_key.insert(c.key.clone(), at);
             self.filters.set(at, c, false);
         }
+        Some(())
     }
 
-    fn remove_ranked(&mut self, key: &str) {
+    fn remove_ranked(&mut self, key: &str) -> Option<()> {
         let Some(&at) = self.by_key.get(key) else {
-            return;
+            return Some(());
         };
-        let last = self.len() - 1;
-        self.swap_ranked(at, last);
+        let last = self.len().checked_sub(1)?;
+        self.swap_ranked(at, last)?;
         self.by_key.remove(key);
         self.filters.pop(last);
-        self.order.get_or_insert_default().pop();
-        if let Some(c) = self.pages.pop()
-            && let Some(count) = self.hosts.get_mut(c.host_lower.as_str())
-        {
-            *count -= 1;
-            if *count == 0 {
-                self.hosts.remove(c.host_lower.as_str());
-            }
+        self.order.as_mut()?.pop()?;
+        let c = self.pages.pop()?;
+        let count = self.hosts.get_mut(c.host_lower.as_str())?;
+        *count = count.checked_sub(1)?;
+        if *count == 0 {
+            self.hosts.remove(c.host_lower.as_str());
         }
+        Some(())
     }
 }
 

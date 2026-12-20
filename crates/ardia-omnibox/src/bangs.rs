@@ -54,7 +54,9 @@ fn valid_template(template: &str) -> bool {
     if host_end == 0 {
         return false;
     }
-    let mut tail = &rest[host_end..];
+    let Some(mut tail) = rest.get(host_end..) else {
+        return false;
+    };
     if let Some(port) = tail.strip_prefix(':') {
         let digits = port
             .find(|c: char| !c.is_ascii_digit())
@@ -62,7 +64,10 @@ fn valid_template(template: &str) -> bool {
         if digits == 0 {
             return false;
         }
-        tail = &port[digits..];
+        let Some(after) = port.get(digits..) else {
+            return false;
+        };
+        tail = after;
     }
     tail.is_empty() || (tail.starts_with(['/', '?', '#']) && !tail.chars().any(char::is_whitespace))
 }
@@ -78,15 +83,14 @@ fn expand(stored: &str) -> String {
 }
 
 fn home_of(template: &str) -> String {
-    let scheme_end = template.find("://").map_or(0, |i| i + 3);
-    let host_end = template[scheme_end..]
-        .find(['/', '?', '#'])
-        .map_or(template.len(), |i| scheme_end + i);
-    if host_end > scheme_end {
-        format!("{}/", &template[..host_end])
-    } else {
-        template.to_owned()
+    let rest = template
+        .split_once("://")
+        .map_or(template, |(_, rest)| rest);
+    let (host, tail) = crate::url::split_authority(rest);
+    if host.is_empty() {
+        return template.to_owned();
     }
+    format!("{}/", template.strip_suffix(tail).unwrap_or(template))
 }
 
 fn index_lines(text: &str) -> HashMap<Box<str>, u32> {
@@ -181,7 +185,7 @@ impl BangTable {
             Source::Custom(bangs) => bangs.get(&key).cloned(),
             Source::Slim { text, lines } => {
                 let at = *lines.get(key.as_str())? as usize;
-                let line = text[at..].split('\n').next()?;
+                let line = text.get(at..)?.split('\n').next()?;
                 let mut fields = line.split('\t');
                 let (_, name, stored) = (fields.next()?, fields.next()?, fields.next()?);
                 let template = expand(stored);
@@ -285,7 +289,7 @@ impl Bangs {
         let last = words.len().checked_sub(1)?;
         let candidates: &[usize] = if last > 0 { &[0, last] } else { &[0] };
         for &at in candidates {
-            let word = words[at];
+            let word = words.get(at)?;
             let Some(trigger) = word.strip_prefix('!').filter(|t| !t.is_empty()) else {
                 continue;
             };
@@ -317,14 +321,16 @@ pub fn might_be_bang(text: &str) -> bool {
     if !trimmed.contains('!') || trimmed.starts_with('?') {
         return false;
     }
-    let is_bang = |w: &str| w.len() > 1 && w.starts_with('!') && !w[1..].contains('!');
+    let is_bang = |w: &str| {
+        w.strip_prefix('!')
+            .is_some_and(|trigger| !trigger.is_empty() && !trigger.contains('!'))
+    };
     let mut words = trimmed.split_whitespace();
     words.next().is_some_and(is_bang) || trimmed.split_whitespace().next_back().is_some_and(is_bang)
 }
 
 fn origin(url: &str) -> Option<(String, String)> {
-    let scheme_end = url.find("://")?;
-    let scheme = &url[..scheme_end];
+    let (scheme, rest) = url.split_once("://")?;
     if !scheme.starts_with(|c: char| c.is_ascii_alphabetic())
         || !scheme
             .chars()
@@ -332,8 +338,7 @@ fn origin(url: &str) -> Option<(String, String)> {
     {
         return None;
     }
-    let rest = &url[scheme_end + 3..];
-    let host = &rest[..rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len())];
+    let host = rest.split(['/', '?', '#', '\\']).next()?;
     Some((scheme.to_ascii_lowercase(), host.to_ascii_lowercase()))
 }
 

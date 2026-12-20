@@ -25,14 +25,7 @@ impl IndexedUrl {
 }
 
 pub(super) fn clip(text: &str, max: usize) -> &str {
-    if text.len() <= max {
-        return text;
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    &text[..end]
+    text.get(..text.floor_char_boundary(max)).unwrap_or(text)
 }
 
 pub(super) fn words_of(lower: &str) -> String {

@@ -59,10 +59,11 @@ fn fuzzy_score(q: &str, tokens: &[&str], name: &ActionName) -> f64 {
     }
     let mut score = if t.starts_with(q) { 200.0 } else { 0.0 };
     for token in tokens {
-        if let Some(i) = words
-            .iter()
-            .position(|w| plain[w.clone()].starts_with(token))
-        {
+        if let Some(i) = words.iter().position(|w| {
+            plain
+                .get(w.clone())
+                .is_some_and(|word| word.starts_with(token))
+        }) {
             score += 60.0 + token.len() as f64 * 4.0 - i as f64 * 2.0;
         } else if token.len() >= 3 && t.contains(token) {
             score += 25.0 + token.len() as f64;

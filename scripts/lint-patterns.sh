@@ -32,7 +32,7 @@ for arg in "$@"; do
   esac
 done
 scope=partial
-[ ${#paths[@]} -eq 0 ] && { paths=(crates); scope=full; }
+[ ${#paths[@]} -eq 0 ] && { paths=(crates packages/core-rs/crates/ardia-crypto/src packages/core-rs/crates/ardia-import-core/src); scope=full; }
 gpui_rules='^(active-window-from-main-window-alone|glass-view-outside-constructor|low-qos-gpui-timer|metal-layer-presentation-outside-renderer|phase-match-drops-cancel)$'
 
 if [ "$run_tests" -eq 1 ]; then

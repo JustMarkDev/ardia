@@ -64,15 +64,15 @@ fn canonical(value: &Value) -> String {
             items.iter().map(canonical).collect::<Vec<_>>().join(",")
         ),
         Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            let body: Vec<String> = keys
+            let mut entries: Vec<_> = map.iter().collect();
+            entries.sort_unstable_by_key(|(key, _)| *key);
+            let body: Vec<String> = entries
                 .into_iter()
-                .map(|k| {
+                .map(|(k, value)| {
                     format!(
                         "{}:{}",
                         serde_json::to_string(k).unwrap_or_default(),
-                        canonical(&map[k])
+                        canonical(value)
                     )
                 })
                 .collect();
@@ -125,11 +125,11 @@ pub fn remote_request_allowed(url: &str) -> bool {
     let Some(rest) = url
         .get(..8)
         .filter(|p| p.eq_ignore_ascii_case("https://"))
-        .map(|_| &url[8..])
+        .and_then(|_| url.get(8..))
     else {
         return false;
     };
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let (authority, _) = crate::url::split_authority(rest);
     if authority.contains(['@', '%', '[']) {
         return false;
     }
@@ -261,13 +261,7 @@ pub fn provider_url(value: Option<&str>) -> Option<String> {
     {
         return None;
     }
-    let lower = url.to_ascii_lowercase();
-    let rest = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))?;
-    let offset = url.len() - rest.len();
-    let tail = &url[offset..];
-    let authority = &tail[..tail.find(['/', '?', '#']).unwrap_or(tail.len())];
+    let (authority, _) = crate::url::split_authority(crate::url::web_tail(url)?);
     authority_ok(authority).then(|| url.to_owned())
 }
 
@@ -311,7 +305,10 @@ fn ends_at_host_boundary(rest: &str) -> bool {
             if !(1..=5).contains(&digits) {
                 return false;
             }
-            &port[digits..]
+            let Some(tail) = port.get(digits..) else {
+                return false;
+            };
+            tail
         }
         None => rest,
     };
@@ -483,10 +480,11 @@ pub fn provider_configs(value: &Value) -> Vec<ProviderConfig> {
 pub fn match_provider_rows(rows: &[ProviderRow], text: &str) -> Vec<ProviderRow> {
     let lower = text.trim().to_lowercase();
     let tokens: Vec<&str> = lower.split_whitespace().collect();
-    if tokens.is_empty() {
+    let Some(&first) = tokens.first() else {
         return rows.to_vec();
-    }
+    };
     let mut buckets = [Vec::new(), Vec::new(), Vec::new()];
+    let [prefix, word, other] = &mut buckets;
     for row in rows {
         let title = row.title.to_lowercase();
         let haystack = format!(
@@ -497,22 +495,20 @@ pub fn match_provider_rows(rows: &[ProviderRow], text: &str) -> Vec<ProviderRow>
         if !tokens.iter().all(|t| haystack.contains(t)) {
             continue;
         }
-        let first = tokens[0];
         let at_word = title.match_indices(first).any(|(i, _)| {
             i == 0
-                || !title[..i]
-                    .chars()
-                    .next_back()
+                || !title
+                    .get(..i)
+                    .and_then(|s| s.chars().next_back())
                     .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         });
-        let score = if title.starts_with(first) {
-            3
+        if title.starts_with(first) {
+            prefix.push(row.clone());
         } else if at_word {
-            2
+            word.push(row.clone());
         } else {
-            1
-        };
-        buckets[3 - score].push(row.clone());
+            other.push(row.clone());
+        }
     }
     buckets.into_iter().flatten().collect()
 }

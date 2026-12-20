@@ -45,6 +45,7 @@ pub(super) struct Planes {
     first_url: Vec<u8>,
     first_title: Vec<u8>,
     pub(super) max_boost: Vec<u16>,
+    unfiltered: bool,
 }
 
 impl Default for Planes {
@@ -59,6 +60,7 @@ impl Default for Planes {
             first_url: Vec::new(),
             first_title: Vec::new(),
             max_boost: Vec::new(),
+            unfiltered: false,
         }
     }
 }
@@ -72,8 +74,8 @@ fn initial(byte: u8) -> Option<usize> {
 }
 
 fn pairs(text: &[u8]) -> impl Iterator<Item = usize> + '_ {
-    text.windows(2)
-        .map(|pair| usize::from(pair[0].wrapping_mul(37).wrapping_add(pair[1])))
+    text.array_windows()
+        .map(|&[a, b]| usize::from(a.wrapping_mul(37).wrapping_add(b)))
 }
 
 impl Planes {
@@ -88,8 +90,18 @@ impl Planes {
     }
 
     pub(super) fn set(&mut self, at: usize, c: &Candidate, append: bool) {
+        if !self.unfiltered && self.index(at, c, append).is_none() {
+            self.unfiltered = true;
+        }
+    }
+
+    fn index(&mut self, at: usize, c: &Candidate, append: bool) -> Option<()> {
         let word = at / 64;
         let bit = 1u64 << (at % 64);
+        let mark = |planes: &mut [Vec<u64>], bucket: usize| {
+            *planes.get_mut(bucket)?.get_mut(word)? |= bit;
+            Some(())
+        };
         let boost = c.visit_score.ceil() as u16
             + if c.bookmarked {
                 BOOKMARK_BONUS as u16
@@ -97,9 +109,9 @@ impl Planes {
                 0
             };
         if !append {
-            self.max_boost[at] = boost;
+            *self.max_boost.get_mut(at)? = boost;
             for plane in self.all() {
-                plane[word] &= !bit;
+                *plane.get_mut(word)? &= !bit;
             }
         } else {
             self.max_boost.push(boost);
@@ -114,13 +126,13 @@ impl Planes {
         for (text, first) in [(url, &mut self.first_url), (title, &mut self.first_title)] {
             let bucket = text.first().copied().and_then(initial);
             if let Some(i) = bucket {
-                self.initials[i][word] |= bit;
+                mark(self.initials.as_mut(), i)?;
             }
             let value = bucket.map_or(u8::MAX, |i| i as u8);
             if append {
                 first.push(value);
             } else {
-                first[at] = value;
+                *first.get_mut(at)? = value;
             }
         }
         let mut characters = 0u128;
@@ -130,36 +142,38 @@ impl Planes {
             }
         }
         while characters != 0 {
-            self.characters[characters.trailing_zeros() as usize][word] |= bit;
+            mark(
+                self.characters.as_mut(),
+                characters.trailing_zeros() as usize,
+            )?;
             characters &= characters - 1;
         }
         for bucket in pairs(url) {
-            self.url[bucket][word] |= bit;
+            mark(self.url.as_mut(), bucket)?;
         }
         for bucket in pairs(title) {
-            self.title[bucket][word] |= bit;
+            mark(self.title.as_mut(), bucket)?;
         }
         let segments = url
-            .windows(2)
-            .filter(|p| matches!(p[0], b'.' | b'/'))
-            .map(|p| p[1]);
+            .array_windows()
+            .filter_map(|&[a, b]| matches!(a, b'.' | b'/').then_some(b));
         let words = c
             .title_words
             .as_bytes()
-            .windows(2)
-            .filter(|p| p[0] == b' ')
-            .map(|p| p[1]);
+            .array_windows()
+            .filter_map(|&[a, b]| (a == b' ').then_some(b));
         for bucket in segments
             .filter(|b| !matches!(b, b'.' | b'/'))
             .filter_map(initial)
         {
-            self.url_segments[bucket][word] |= bit;
-            self.initials[bucket][word] |= bit;
+            mark(self.url_segments.as_mut(), bucket)?;
+            mark(self.initials.as_mut(), bucket)?;
         }
         for bucket in words.filter_map(initial) {
-            self.title_words[bucket][word] |= bit;
-            self.initials[bucket][word] |= bit;
+            mark(self.title_words.as_mut(), bucket)?;
+            mark(self.initials.as_mut(), bucket)?;
         }
+        Some(())
     }
 
     pub(super) fn pop(&mut self, at: usize) {
@@ -169,28 +183,37 @@ impl Planes {
         for plane in self.all() {
             if at.is_multiple_of(64) {
                 plane.pop();
-            } else {
-                plane[at / 64] &= !(1 << (at % 64));
+            } else if let Some(word) = plane.get_mut(at / 64) {
+                *word &= !(1 << (at % 64));
             }
         }
     }
 
-    fn initial_score(&self, i: usize, at: usize, bit: u64) -> f64 {
-        let url = if self.first_url[at] == i as u8 {
+    fn initial_score(&self, i: usize, at: usize, bit: u64) -> Option<f64> {
+        let url = if *self.first_url.get(at)? == i as u8 {
             URL_PREFIX
-        } else if self.url_segments[i][at / 64] & bit != 0 {
+        } else if self.url_segments.get(i)?.get(at / 64)? & bit != 0 {
             60.0
         } else {
             0.0
         };
-        let title = if self.first_title[at] == i as u8 {
+        let title = if *self.first_title.get(at)? == i as u8 {
             40.0
-        } else if self.title_words[i][at / 64] & bit != 0 {
+        } else if self.title_words.get(i)?.get(at / 64)? & bit != 0 {
             20.0
         } else {
             0.0
         };
-        url + title
+        Some(url + title)
+    }
+
+    pub(super) fn boost(&self, at: usize) -> f64 {
+        if self.unfiltered {
+            return f64::INFINITY;
+        }
+        self.max_boost
+            .get(at)
+            .map_or(f64::INFINITY, |&boost| f64::from(boost))
     }
 
     pub(super) fn scores<'a>(
@@ -208,27 +231,38 @@ impl Planes {
         words.flat_map(move |word| {
             let base = word * 64;
             let (mut url, mut title) = (u64::MAX, u64::MAX);
-            let mut mask = match filter {
-                QueryFilter::Initial(i) => self.initials[*i][word],
-                QueryFilter::Pairs { tokens, singles } => {
-                    let mut remaining = singles
-                        .iter()
-                        .fold(u64::MAX, |mask, &byte| mask & self.characters[byte][word]);
-                    for token in tokens {
-                        (url, title) = (remaining, remaining);
-                        for &i in token {
-                            url &= self.url[i][word];
-                            title &= self.title[i][word];
-                            if url | title == 0 {
+            let mask_for = |planes: &[Vec<u64>], bucket: usize| {
+                planes
+                    .get(bucket)
+                    .and_then(|plane| plane.get(word))
+                    .copied()
+                    .unwrap_or(u64::MAX)
+            };
+            let mut mask = if self.unfiltered {
+                u64::MAX
+            } else {
+                match filter {
+                    QueryFilter::Initial(i) => mask_for(self.initials.as_ref(), *i),
+                    QueryFilter::Pairs { tokens, singles } => {
+                        let mut remaining = singles.iter().fold(u64::MAX, |mask, &byte| {
+                            mask & mask_for(self.characters.as_ref(), byte)
+                        });
+                        for token in tokens {
+                            (url, title) = (remaining, remaining);
+                            for &i in token {
+                                url &= mask_for(self.url.as_ref(), i);
+                                title &= mask_for(self.title.as_ref(), i);
+                                if url | title == 0 {
+                                    break;
+                                }
+                            }
+                            remaining = url | title;
+                            if remaining == 0 {
                                 break;
                             }
                         }
-                        remaining = url | title;
-                        if remaining == 0 {
-                            break;
-                        }
+                        remaining
                     }
-                    remaining
                 }
             };
             mask &= u64::MAX << range.start.saturating_sub(base);
@@ -240,14 +274,18 @@ impl Planes {
                 let at = base + mask.trailing_zeros() as usize;
                 let bit = 1u64 << (at % 64);
                 mask &= mask - 1;
+                let page = pages.get(at)?;
                 let score = match filter {
-                    QueryFilter::Initial(i) => self.initial_score(*i, at, bit),
+                    _ if self.unfiltered => query.score(page),
+                    QueryFilter::Initial(i) => self
+                        .initial_score(*i, at, bit)
+                        .unwrap_or_else(|| query.score(page)),
                     QueryFilter::Pairs { tokens, .. }
                         if tokens.len() == 1 && query.tokens.len() == 1 =>
                     {
-                        query.score_word(&pages[at], url & bit != 0, title & bit != 0)
+                        query.score_word(page, url & bit != 0, title & bit != 0)
                     }
-                    QueryFilter::Pairs { .. } => query.score(&pages[at]),
+                    QueryFilter::Pairs { .. } => query.score(page),
                 };
                 Some((at, score))
             })
@@ -290,6 +328,21 @@ impl QueryFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn incomplete_index_falls_back_to_full_scoring() {
+        let pages = [Candidate::new("https://a.test", "Alpha", None)];
+        let mut planes = Planes::default();
+        planes.set(0, &pages[0], false);
+        for q in ["a", "alp", "test", "z"] {
+            let query = Query::new(q);
+            let filter = QueryFilter::new(&query);
+            let score = query.score(&pages[0]);
+            let expected = (score > 0.0).then_some((0, score));
+            assert!(planes.scores(&filter, &query, &pages, 0..1).eq(expected));
+            assert!(planes.boost(0) >= pages[0].visit_score);
+        }
+    }
 
     #[test]
     fn filtered_scores_match_full_scoring_for_every_initial_and_token_shape() {

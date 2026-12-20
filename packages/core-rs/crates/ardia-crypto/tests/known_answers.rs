@@ -228,3 +228,37 @@ fn ed25519_rejects_a_non_canonical_s() {
     .unwrap();
     assert!(!Backend::ed25519_verify(&public_key, b"", &s_plus_l));
 }
+
+#[cfg(feature = "rustcrypto")]
+#[test]
+fn streamed_hmac_matches_variable_length_initialization() {
+    use hmac::{Hmac, Mac};
+    for len in 0..=131 {
+        let key = vec![len as u8; len];
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&key).unwrap();
+        mac.update(b"headerbody");
+        assert_eq!(
+            Backend::hmac_sha256(&key, &[b"header", b"body"]).as_slice(),
+            mac.finalize().into_bytes().as_slice()
+        );
+    }
+}
+
+#[test]
+fn malformed_buffers_are_rejected_intact() {
+    for n in 0..12_000usize {
+        let mut bytes = n.to_le_bytes().repeat(2);
+        bytes.truncate(n % ardia_crypto::TAG_BYTES);
+        let original = bytes.clone();
+        assert_eq!(
+            Backend::aes256gcm_open_in_place(&[0; 32], &[0; 12], b"", &mut bytes),
+            Err(CryptoError::Authentication)
+        );
+        assert_eq!(bytes, original);
+        assert_eq!(
+            Backend::aes256gcm_seal_in_place(&[0; 32], &[0; 12], b"", &mut bytes, usize::MAX - n),
+            Err(CryptoError::Length)
+        );
+        assert_eq!(bytes, original);
+    }
+}

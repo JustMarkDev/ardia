@@ -78,3 +78,23 @@ fn seal_start_past_end() {
         assert_eq!(buffer[i], bytes[i]);
     }
 }
+
+#[kani::proof]
+#[kani::unwind(17)]
+fn split_tag_preserves_body_and_tag() {
+    let mut bytes: [u8; TAG_BYTES + 4] = kani::any();
+    let original = bytes;
+    let len: usize = kani::any();
+    kani::assume(len <= bytes.len());
+    match crate::rustcrypto::split_tag(&mut bytes[..len]) {
+        Ok((body, tag)) => {
+            assert_eq!(body.len() + TAG_BYTES, len);
+            assert_eq!(body, &original[..body.len()]);
+            assert_eq!(tag, &original[body.len()..len]);
+        }
+        Err(error) => {
+            assert_eq!(error, CryptoError::Authentication);
+            assert!(len < TAG_BYTES);
+        }
+    }
+}

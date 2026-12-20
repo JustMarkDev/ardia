@@ -92,3 +92,15 @@ mod tests {
         assert!(parse(b" {\"a\":[1,2.5,-3e2,true,null]} \n", 200).is_some());
     }
 }
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(10)]
+fn nesting_limit_is_monotone() {
+    let bytes: [u8; 8] = kani::any();
+    let depth: usize = kani::any();
+    if nesting_within(&bytes, depth) {
+        assert!(nesting_within(&bytes, depth.saturating_add(1)));
+    }
+    assert!(nesting_within(&bytes, bytes.len()));
+}

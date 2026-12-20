@@ -1,16 +1,18 @@
-# Bounded verification of crypto and sync
+# Bounded verification of crypto, bookmark imports and sync
 
 Run from `packages/core-rs` with Kani 0.68.0. Keep the target directory private to the run. Two parallel jobs limit peak solver memory.
 
 ```sh
 export CARGO_TARGET_DIR=target/kani-core-rs
-RUSTC_WRAPPER='' cargo kani -p ardia-crypto --features ed25519 -Z stubbing --target-dir "$CARGO_TARGET_DIR" --output-format terse -j 2
+RUSTC_WRAPPER='' cargo kani -p ardia-crypto -p ardia-import-core --features ed25519 -Z stubbing --target-dir "$CARGO_TARGET_DIR" --output-format terse -j 2
 RUSTC_WRAPPER='' cargo kani -p ardia-sync-core -Z stubbing --target-dir "$CARGO_TARGET_DIR" --output-format terse -j 2
 ```
 
-The commands run six crypto and 32 sync harnesses. Append `--harness <name>` to select a proof. Keep unwinding assertions enabled. The `tag_length` and `password_text` proofs unroll nested standard library loops and can take longer than the rest.
+The commands run seven crypto harnesses, one import harness and 32 sync harnesses. Append `--harness <name>` to select a proof. Keep unwinding assertions enabled. The `tag_length` and `password_text` proofs unroll nested standard library loops and can take longer than the rest.
 
 ## Scope
+
+- The tag split proof checks the returned body and tag bytes for buffers up to 20 bytes and rejects shorter inputs than the tag. The JSON depth proof checks that increasing the limit never rejects a previously accepted eight-byte input.
 
 - The crypto backend model preserves the prefix and body, appends a fixed tag, and can return deterministic randomness and AEAD errors. The short-tag proof uses RustCrypto directly. The Ed25519 proofs exercise the small-order screen. The proofs exclude cryptographic rounds, full signature verification, randomness quality and erasure guarantees. The zeroize assembly barrier is stubbed where needed, and the Apple wipe call is modeled with a zero fill. Some harnesses omit cleanup after checking their results.
 - The in-place seal proof checks the default implementation and RustCrypto directly. For arbitrary buffers of zero through sixteen bytes and every `usize` offset beyond the end, both must return `CryptoError::Length` and preserve every byte and the length.

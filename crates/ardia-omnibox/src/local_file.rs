@@ -28,20 +28,15 @@ fn canonical(url: &str) -> Option<String> {
 }
 
 fn has_drive_prefix(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/')
+    matches!(raw.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
 }
 
 fn windows_drive_file_url(raw: &str) -> Option<String> {
     if !has_drive_prefix(raw) {
         return None;
     }
-    let bytes = raw.as_bytes();
-    let drive = char::from(bytes[0]).to_ascii_uppercase();
-    let rest = &raw[3..];
+    let drive = raw.chars().next()?.to_ascii_uppercase();
+    let rest = raw.get(3..)?;
     let trailing = rest.ends_with(['\\', '/']);
     let mut url = format!("file:///{drive}:");
     let has_segment = encoded_segments(&mut url, rest, &['\\', '/']);
@@ -116,7 +111,10 @@ pub fn last_path_component(raw: &str) -> &str {
 pub fn is_local_file_url(url: &str) -> bool {
     url.get(..8)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:///"))
-        && url[8..].chars().next().is_some_and(|c| c != '/')
+        && url
+            .get(8..)
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|c| c != '/')
 }
 
 fn names_a_host(raw: &str) -> bool {

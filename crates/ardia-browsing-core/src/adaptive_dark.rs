@@ -189,7 +189,8 @@ fn xyz_to_lab([x, y, z]: [f32; 3]) -> [f32; 3] {
             v / (3.0 * LAB_SIGMA2) + LAB_OFFSET
         }
     };
-    let [fx, fy, fz] = [f(x / D50[0]), f(y / D50[1]), f(z / D50[2])];
+    let [white_x, white_y, white_z] = D50;
+    let [fx, fy, fz] = [f(x / white_x), f(y / white_y), f(z / white_z)];
     [
         (116.0 * fy - 16.0).clamp(0.0, 100.0),
         (500.0 * (fx - fy)).clamp(-128.0, 128.0),
@@ -205,13 +206,14 @@ fn lab_to_xyz([l_raw, a_raw, b_raw]: [f32; 3]) -> [f32; 3] {
             3.0 * LAB_SIGMA2 * (v - LAB_OFFSET)
         }
     };
+    let [white_x, white_y, white_z] = D50;
     let l = (l_raw.clamp(0.0, 100.0) + 16.0) / 116.0;
     let a = a_raw.clamp(-128.0, 128.0);
     let b = b_raw.clamp(-128.0, 128.0);
     [
-        inv(l + a * 0.002) * D50[0],
-        inv(l) * D50[1],
-        inv(l - b * 0.005) * D50[2],
+        inv(l + a * 0.002) * white_x,
+        inv(l) * white_y,
+        inv(l - b * 0.005) * white_z,
     ]
 }
 

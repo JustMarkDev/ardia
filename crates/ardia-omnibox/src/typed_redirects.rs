@@ -36,35 +36,14 @@ pub struct RedirectVisit<'a> {
 }
 
 pub fn normalized_url(url: &str) -> String {
-    let head = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    let after = if head.starts_with("https://") {
-        8
-    } else if head.starts_with("http://") {
-        7
-    } else {
-        return url.to_owned();
-    };
-    let rest = &url[after..];
-    match rest.find(['/', '?', '#']) {
-        Some(at) if rest.as_bytes()[at] == b'/' => url.to_owned(),
-        Some(at) => format!("{}/{}", &url[..after + at], &rest[at..]),
-        None => format!("{url}/"),
-    }
+    crate::suggest::with_root_slash(url)
 }
 
 pub fn is_http_url(url: &str) -> bool {
-    let head = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    let after = if head.starts_with("https://") {
-        8
-    } else if head.starts_with("http://") {
-        7
-    } else {
+    let Some(rest) = crate::url::web_tail(url) else {
         return false;
     };
-    let authority = url[after..]
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default();
+    let (authority, _) = crate::url::split_authority(rest);
     !authority.is_empty()
         && !authority.contains('@')
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -81,10 +60,12 @@ fn on_search_results(url: &str, engines: &[SearchEngine]) -> bool {
             return false;
         };
         let prefix = prefix.to_ascii_lowercase();
-        let host_end = prefix
-            .find("://")
-            .map(|at| at + 3)
-            .and_then(|start| prefix[start..].find(['/', '?', '#']).map(|end| start + end));
+        let host_end = prefix.find("://").map(|at| at + 3).and_then(|start| {
+            prefix
+                .get(start..)?
+                .find(['/', '?', '#'])
+                .map(|end| start + end)
+        });
         host_end.is_some() && lower.len() > prefix.len() && lower.starts_with(&prefix)
     })
 }
@@ -245,8 +226,8 @@ impl TypedRedirects {
             return false;
         }
         let rows = self.profiles.entry(engine.to_owned()).or_default();
-        let at = rows.iter().position(|row| row.url == url);
-        let existing = at.map(|at| &rows[at]);
+        let slot = rows.iter_mut().find(|row| row.url == url);
+        let existing = slot.as_deref();
         let same_landing = existing.filter(|row| row.target_url == visit.target_url);
         let title = if visit.title.is_empty() {
             same_landing
@@ -284,8 +265,8 @@ impl TypedRedirects {
             title,
             favicon,
         };
-        match at {
-            Some(at) => rows[at] = updated,
+        match slot {
+            Some(row) => *row = updated,
             None => {
                 let at = rows.partition_point(|r| r.last_visit > updated.last_visit);
                 if at < MAX_PER_PROFILE {

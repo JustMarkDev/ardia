@@ -39,7 +39,11 @@ impl SavedRow {
 
 impl SuggestionIndex {
     pub(super) fn push(&mut self, c: Candidate) -> usize {
-        let at = self.vacant.pop().unwrap_or(self.pages.len());
+        let at = self
+            .vacant
+            .pop()
+            .filter(|&at| at < self.pages.len())
+            .unwrap_or(self.pages.len());
         self.by_key.insert(c.key.clone(), at);
         if let Some(count) = self.hosts.get_mut(c.host_lower.as_str()) {
             *count += 1;
@@ -47,10 +51,10 @@ impl SuggestionIndex {
             self.hosts.insert(Arc::from(c.host_lower.as_str()), 1);
         }
         self.filters.set(at, &c, at == self.pages.len());
-        if at == self.pages.len() {
-            self.pages.push(c);
+        if let Some(slot) = self.pages.get_mut(at) {
+            *slot = c;
         } else {
-            self.pages[at] = c;
+            self.pages.push(c);
         }
         at
     }
@@ -143,14 +147,14 @@ impl SuggestionIndex {
         let mut direct = Some(indices);
         if let Some(order) = &self.order {
             sorted.extend(direct.take().into_iter().flatten());
-            sorted.sort_unstable_by(|a, b| order[a.0].cmp(&order[b.0]));
+            sorted.sort_unstable_by(|a, b| order.get(a.0).cmp(&order.get(b.0)));
         }
         direct.into_iter().flatten().chain(sorted)
     }
 
     pub(super) fn ordered_pages(&self) -> impl Iterator<Item = &Candidate> {
         self.ordered(self.ranges().flatten().map(|i| (i, ())))
-            .map(|(i, ())| &self.pages[i])
+            .filter_map(|(i, ())| self.pages.get(i))
     }
 
     pub fn has_host(&self, host: &str) -> bool {

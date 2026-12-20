@@ -22,16 +22,15 @@ pub fn app_url_route(url: &str) -> Option<AppRoute> {
     let rest = url
         .strip_prefix("ardia://")
         .filter(|r| !r.is_empty() && !r.starts_with(['/', '?', '#']))?;
-    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let host = rest[..host_end].to_lowercase();
+    let (host, path) = super::split_authority(rest);
+    let host = host.to_lowercase();
     if let Some(page) = APP_PAGES.iter().find(|p| **p == host) {
         return Some(AppRoute::Page(page));
     }
     match host.as_str() {
         "newtab" => Some(AppRoute::NewTab),
         "settings" => {
-            let path = &rest[host_end..];
-            let path = &path[..path.find(['?', '#']).unwrap_or(path.len())];
+            let path = path.split(['?', '#']).next()?;
             Some(AppRoute::Settings(
                 path.split('/').find(|s| !s.is_empty()).map(str::to_owned),
             ))

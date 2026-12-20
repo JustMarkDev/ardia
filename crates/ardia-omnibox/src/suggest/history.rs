@@ -19,7 +19,10 @@ impl SuggestionIndex {
     pub fn evict_history_row(&mut self, url: &str) -> Option<Option<String>> {
         let key = super::page_key(url);
         let &at = self.by_key.get(key.as_str())?;
-        let old = &self.pages[at];
+        let old = self.pages.get_mut(at)?;
+        let host = old.host_lower.as_str();
+        let count = self.hosts.get_mut(host)?;
+        let remaining = count.checked_sub(1)?;
         if old.bookmarked
             || self.redirect_keys.contains(key.as_str())
             || old.url.as_ref() != url
@@ -29,16 +32,14 @@ impl SuggestionIndex {
         }
         self.by_key.remove(key.as_str());
         self.visits_at.remove(super::with_root_slash(url).as_str());
-        let host = old.host_lower.as_str();
-        let count = self.hosts.get_mut(host).expect("indexed host");
-        *count -= 1;
+        *count = remaining;
         let removed = if *count == 0 {
             self.hosts.remove(host);
             (!host.is_empty()).then(|| host.to_owned())
         } else {
             None
         };
-        self.pages[at] = Candidate::new("", "", None);
+        *old = Candidate::new("", "", None);
         self.vacant.push(at);
         Some(removed)
     }
@@ -59,7 +60,7 @@ impl SuggestionIndex {
             let at = self.by_key.get(&key).copied();
             let mut c = Candidate::from_saved(&saved, row.last_visit, key);
             if let Some(i) = at {
-                let old = &self.pages[i];
+                let old = self.pages.get(i)?;
                 if old.url != saved.url
                     && (super::with_root_slash(&old.url) != slash.as_ref()
                         || old.last_visit > row.last_visit
@@ -87,7 +88,7 @@ impl SuggestionIndex {
                     self.append_history(i);
                 }
                 self.filters.set(i, &c, false);
-                self.pages[i] = c;
+                *self.pages.get_mut(i)? = c;
             } else {
                 if !c.host_lower.is_empty() && !self.hosts.contains_key(c.host_lower.as_str()) {
                     new_hosts.push(c.host_lower.clone());

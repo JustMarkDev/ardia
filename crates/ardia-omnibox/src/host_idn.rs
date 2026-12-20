@@ -59,7 +59,8 @@ fn punycode_decode(input: &str) -> Option<String> {
     }
     let bytes = input.as_bytes();
     let delimiter = input.rfind('-').filter(|&d| d > 0);
-    let mut output: Vec<u64> = bytes[..delimiter.unwrap_or(0)]
+    let mut output: Vec<u64> = bytes
+        .get(..delimiter.unwrap_or(0))?
         .iter()
         .map(|&b| u64::from(b))
         .collect();
@@ -72,10 +73,7 @@ fn punycode_decode(input: &str) -> Option<String> {
         let mut w: u64 = 1;
         let mut k = BASE;
         loop {
-            if index >= bytes.len() {
-                return None;
-            }
-            let digit = digit_value(bytes[index]);
+            let digit = digit_value(*bytes.get(index)?);
             index += 1;
             if digit >= BASE || digit > (MAX_CODE_POINT - i) / w {
                 return None;
@@ -478,14 +476,16 @@ fn is_lower_ascii(c: char) -> bool {
 }
 
 fn pair_matches(chars: &[char], test: impl Fn(char, char) -> bool) -> bool {
-    chars.windows(2).any(|pair| test(pair[0], pair[1]))
+    chars
+        .array_windows()
+        .any(|&[left, right]| test(left, right))
 }
 
 fn sandwiched(chars: &[char], middle: impl Fn(char) -> bool, outer: impl Fn(char) -> bool) -> bool {
     (1..chars.len().saturating_sub(1)).any(|i| {
-        middle(chars[i])
-            && chars[..i].iter().all(|&c| outer(c))
-            && chars[i + 1..].iter().all(|&c| outer(c))
+        chars.get(i).is_some_and(|&c| middle(c))
+            && chars.iter().take(i).all(|&c| outer(c))
+            && chars.iter().skip(i + 1).all(|&c| outer(c))
     })
 }
 
@@ -563,10 +563,7 @@ fn label_spoof_reason(label: &str, tld: &str) -> Option<SpoofReason> {
     if !chars.iter().all(|&c| is_allowed(c)) {
         return Some(SpoofReason::DisallowedCharacter);
     }
-    if chars
-        .windows(2)
-        .any(|pair| pair[0] == pair[1] && is_mark(pair[1]))
-    {
+    if chars.array_windows().any(|&[a, b]| a == b && is_mark(b)) {
         return Some(SpoofReason::Invisible);
     }
     if digit_systems(&chars) > 1 {
@@ -586,9 +583,8 @@ fn label_spoof_reason(label: &str, tld: &str) -> Option<SpoofReason> {
         return Some(SpoofReason::TldSpecificCharacter);
     }
     if chars.contains(&'·') {
-        let unsafe_dot = (0..chars.len()).any(|i| {
-            chars[i] == '·'
-                && (i == 0 || i + 1 == chars.len() || chars[i - 1] != 'l' || chars[i + 1] != 'l')
+        let unsafe_dot = chars.iter().enumerate().any(|(i, &c)| {
+            c == '·' && (i == 0 || chars.get(i - 1) != Some(&'l') || chars.get(i + 1) != Some(&'l'))
         });
         if tld != "cat" || unsafe_dot {
             return Some(SpoofReason::UnsafeMiddleDot);
@@ -645,13 +641,11 @@ fn decode_label(label: &str) -> Option<String> {
     if label.len() > MAX_LABEL_BYTES {
         return None;
     }
-    if !label
-        .get(..4)
-        .is_some_and(|head| head.eq_ignore_ascii_case("xn--"))
-    {
+    let (prefix, payload) = label.split_at_checked(4)?;
+    if !prefix.eq_ignore_ascii_case("xn--") {
         return None;
     }
-    let ascii = label[4..].to_lowercase();
+    let ascii = payload.to_lowercase();
     let unicode = punycode_decode(&ascii)?;
     if unicode.is_ascii() {
         return None;
@@ -783,7 +777,12 @@ fn similar_top_domain(host: &str) -> Option<&'static str> {
     let bare = host.strip_prefix("www.").unwrap_or(host);
     let bare = bare.strip_suffix('.').unwrap_or(bare);
     let labels: Vec<&str> = bare.split('.').collect();
-    let tail = |count: usize| labels[labels.len().saturating_sub(count)..].join(".");
+    let tail = |count: usize| {
+        labels
+            .get(labels.len().saturating_sub(count)..)
+            .unwrap_or(&labels)
+            .join(".")
+    };
     [bare.to_owned(), tail(2), tail(3)]
         .into_iter()
         .find_map(|candidate| {
@@ -799,11 +798,12 @@ fn has_punycode_label(host: &str) -> bool {
 }
 
 fn tld_of<'a>(labels: &[&'a str]) -> &'a str {
-    [labels.len().checked_sub(1), labels.len().checked_sub(2)]
-        .into_iter()
-        .flatten()
-        .filter(|&at| at > 0)
-        .map(|at| labels[at])
+    labels
+        .iter()
+        .skip(1)
+        .rev()
+        .take(2)
+        .copied()
         .find(|label| !label.is_empty())
         .unwrap_or("")
 }

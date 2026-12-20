@@ -1,0 +1,18 @@
+id: core-panic
+valid:
+  - "#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::panic))]"
+  - "#[allow(dead_code)] fn parse() {}"
+  - "fn parse(bytes: &[u8]) -> Option<&u8> { bytes.get(1) }"
+  - "#[cfg(test)] mod tests { fn check() { let _ = bytes[0].unwrap(); } }"
+  - "#[test] fn check() { panic!(); }"
+invalid:
+  - "#[allow(clippy::unwrap_used)] fn parse() {}"
+  - "#[allow(clippy::panic)] fn parse() {}"
+  - "#![allow(dead_code, clippy::expect_used)]"
+  - "#[cfg_attr(feature = \"extra\", allow(clippy::indexing_slicing))] fn parse() {}"
+  - "#[expect(clippy::panic)] fn parse() {}"
+  - "fn parse() { value.unwrap(); }"
+  - "fn parse() { value.expect(\"present\"); }"
+  - "fn parse() { panic!(\"bad input\"); }"
+  - "fn parse() { let _ = bytes[i]; }"
+  - "fn parse() { let _ = &text[at..]; }"

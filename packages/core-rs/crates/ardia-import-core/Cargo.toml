@@ -8,3 +8,6 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json = { workspace = true, features = ["unbounded_depth"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

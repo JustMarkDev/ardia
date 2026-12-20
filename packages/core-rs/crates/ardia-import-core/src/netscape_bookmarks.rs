@@ -24,14 +24,14 @@ pub fn netscape_bookmarks_with(file: ProfileFile<'_>, limits: &Limits) -> Result
     let mut scanner = Scanner::new(&text);
     while let Some(tag) = scanner.next_tag() {
         if tag.opens("h3") {
-            let title = clean(&scanner.text_until("h3"));
+            let title = clean(&scanner.text_until("h3").ok_or(ImportError::Unreadable)?);
             tree.folder_heading(folder_from(&tag, title));
         } else if tag.opens("dl") {
             tree.open_list();
         } else if tag.closes("dl") {
             tree.close_list();
         } else if tag.opens("a") {
-            let title = clean(&scanner.text_until("a"));
+            let title = clean(&scanner.text_until("a").ok_or(ImportError::Unreadable)?);
             let href = clean(tag.attribute(Attribute::Href).unwrap_or_default());
             if href.is_empty() || starts_with_ignoring_case(&href, SKIPPED_SCHEME) {
                 continue;

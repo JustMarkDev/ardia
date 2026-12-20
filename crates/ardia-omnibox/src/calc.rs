@@ -88,8 +88,9 @@ const OPERATORS: [(&str, &str); 19] = [
 fn number_len(text: &str) -> usize {
     let bytes = text.as_bytes();
     let digits = |from: usize| {
-        bytes[from..]
+        bytes
             .iter()
+            .skip(from)
             .take_while(|b| b.is_ascii_digit())
             .count()
     };
@@ -124,14 +125,14 @@ fn tokenize(source: &str) -> Option<Vec<Token>> {
         }
         let n = number_len(rest);
         if n > 0 {
-            let text = rest[..n].replace(".e", ".0e").replace(".E", ".0E");
+            let text = rest.get(..n)?.replace(".e", ".0e").replace(".E", ".0E");
             let text = if text.ends_with('.') {
                 format!("{text}0")
             } else {
                 text
             };
             tokens.push(Token::Num(text.parse().ok()?));
-            rest = &rest[n..];
+            rest = rest.get(n..)?;
             continue;
         }
         if let Some((text, op)) = OPERATORS.iter().find(|(text, _)| rest.starts_with(text)) {
@@ -139,7 +140,7 @@ fn tokenize(source: &str) -> Option<Vec<Token>> {
                 "π" | "τ" => tokens.push(Token::Id((*op).to_owned())),
                 op => tokens.push(Token::Op(op)),
             }
-            rest = &rest[text.len()..];
+            rest = rest.get(text.len()..)?;
             continue;
         }
         let first = rest.chars().next()?;
@@ -149,8 +150,8 @@ fn tokenize(source: &str) -> Option<Vec<Token>> {
         let len = rest
             .find(|c: char| !c.is_ascii_alphanumeric())
             .unwrap_or(rest.len());
-        tokens.push(Token::Id(rest[..len].to_ascii_lowercase()));
-        rest = &rest[len..];
+        tokens.push(Token::Id(rest.get(..len)?.to_ascii_lowercase()));
+        rest = rest.get(len..)?;
     }
     Some(tokens)
 }
@@ -281,7 +282,7 @@ impl Parser {
         }
     }
 
-    fn expect(&mut self, op: &str) -> Option<()> {
+    fn consume(&mut self, op: &str) -> Option<()> {
         self.is_op(op, 0).then(|| self.at += 1)
     }
 
@@ -292,7 +293,7 @@ impl Parser {
             Token::Num(n) => Some(n),
             Token::Op("(") => {
                 let value = self.expr()?;
-                self.expect(")")?;
+                self.consume(")")?;
                 Some(value)
             }
             Token::Id(id) => {
@@ -302,13 +303,13 @@ impl Parser {
                 if !FUNCTIONS.contains(&id.as_str()) {
                     return None;
                 }
-                self.expect("(")?;
+                self.consume("(")?;
                 let mut args = vec![self.expr()?];
                 while self.is_op(",", 0) {
                     self.at += 1;
                     args.push(self.expr()?);
                 }
-                self.expect(")")?;
+                self.consume(")")?;
                 call(&id, &args)
             }
             Token::Op(_) => None,
@@ -329,7 +330,7 @@ fn without_thousands(expression: &str) -> String {
     for (i, &c) in chars.iter().enumerate() {
         let separator = c == ','
             && i > 0
-            && chars[i - 1].is_ascii_digit()
+            && chars.get(i - 1).is_some_and(char::is_ascii_digit)
             && chars
                 .get(i + 1..i + 4)
                 .is_some_and(|d| d.iter().all(char::is_ascii_digit))
@@ -344,7 +345,10 @@ fn without_thousands(expression: &str) -> String {
 fn calls_function(expression: &str) -> bool {
     let lower = expression.to_ascii_lowercase();
     lower.char_indices().any(|(i, c)| {
-        c.is_ascii_alphabetic() && lower[i + c.len_utf8()..].trim_start().starts_with('(')
+        c.is_ascii_alphabetic()
+            && lower
+                .get(i + c.len_utf8()..)
+                .is_some_and(|rest| rest.trim_start().starts_with('('))
     })
 }
 
@@ -388,9 +392,13 @@ pub fn format_number(value: f64, digits: usize) -> String {
     if value == 0.0 {
         return "0".to_owned();
     }
-    let rounded: f64 = format!("{:.*e}", digits.saturating_sub(1), value)
-        .parse()
-        .unwrap_or(value);
+    let rounded = if digits >= 17 {
+        value
+    } else {
+        format!("{:.*e}", digits.saturating_sub(1), value)
+            .parse()
+            .unwrap_or(value)
+    };
     let abs = rounded.abs();
     if abs >= 1e21 || abs < 1e-9 {
         exponential(rounded)
@@ -549,8 +557,10 @@ fn unit_suffix(text: &str) -> Option<(&str, &'static UnitName)> {
             vec![name.clone()]
         };
         for candidate in candidates {
-            if lower.ends_with(&candidate) && text.is_char_boundary(text.len() - candidate.len()) {
-                let amount = text[..text.len() - candidate.len()].trim_end();
+            if let Some(prefix) = lower.strip_suffix(&candidate)
+                && let Some(amount) = text.get(..prefix.len())
+            {
+                let amount = amount.trim_end();
                 if !amount.is_empty() {
                     return Some((amount, entry));
                 }
@@ -576,36 +586,19 @@ fn from_celsius(scale: char, v: f64) -> f64 {
     }
 }
 
-fn word_spans(text: &str) -> Vec<(usize, &str)> {
-    let mut spans = Vec::new();
-    let mut start = None;
-    for (i, c) in text.char_indices() {
-        match (c.is_whitespace(), start) {
-            (true, Some(s)) => {
-                spans.push((s, &text[s..i]));
-                start = None;
-            }
-            (false, None) => start = Some(i),
-            _ => {}
-        }
-    }
-    if let Some(s) = start {
-        spans.push((s, &text[s..]));
-    }
-    spans
-}
-
 fn convert(input: &str) -> Option<(f64, String)> {
-    let words = word_spans(input);
-    for (i, (at, word)) in words.iter().enumerate() {
-        if i == 0
-            || i + 1 == words.len()
-            || !CONNECTORS.iter().any(|c| c.eq_ignore_ascii_case(word))
-        {
+    let mut rest = input;
+    for word in input.split_whitespace() {
+        let before = rest.trim_start();
+        rest = before.strip_prefix(word)?;
+        if !CONNECTORS.iter().any(|c| c.eq_ignore_ascii_case(word)) {
             continue;
         }
-        let left = input[..*at].trim_end();
-        let right = input[at + word.len()..].trim();
+        let left = input.strip_suffix(before)?.trim_end();
+        let right = rest.trim();
+        if left.is_empty() || right.is_empty() {
+            continue;
+        }
         let Some((_, to_unit, to_scale)) = unit_named(right) else {
             continue;
         };
@@ -654,7 +647,7 @@ fn has_operator(expression: &str) -> bool {
         while chars.get(j).is_some_and(|c| c.is_whitespace()) {
             j += 1;
         }
-        let rest: String = chars[j..].iter().collect();
+        let rest: String = chars.iter().skip(j).collect();
         let op_len = ["**", "mod", "of", "x"]
             .iter()
             .find(|op| rest.starts_with(**op))
@@ -709,11 +702,14 @@ pub fn calculate(raw: &str) -> Option<Calculation> {
     let has_function = FUNCTIONS.iter().any(|f| {
         lower.match_indices(f).any(|(at, _)| {
             let before_ok = at == 0
-                || !lower[..at]
-                    .chars()
-                    .next_back()
+                || !lower
+                    .get(..at)
+                    .and_then(|s| s.chars().next_back())
                     .is_some_and(|c| c.is_alphanumeric() || c == '_');
-            before_ok && lower[at + f.len()..].trim_start().starts_with('(')
+            before_ok
+                && lower
+                    .get(at + f.len()..)
+                    .is_some_and(|rest| rest.trim_start().starts_with('('))
         })
     });
     if !has_operator(expression) && !has_function {
@@ -729,13 +725,10 @@ pub fn calculate(raw: &str) -> Option<Calculation> {
 
 fn looks_like_date_or_version(expression: &str) -> bool {
     let parts: Vec<&str> = expression.split('-').collect();
-    let date = parts.len() == 3
-        && parts[0].len() == 4
+    let date = matches!(parts.as_slice(), [year, month, day] if year.len() == 4 && month.len() <= 2 && day.len() <= 2)
         && parts
             .iter()
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-        && parts[1].len() <= 2
-        && parts[2].len() <= 2;
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
     let dots: Vec<&str> = expression.split('.').collect();
     let version = dots.len() >= 3
         && dots

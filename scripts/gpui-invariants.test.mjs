@@ -684,6 +684,21 @@ test("the Dev gallery references each shared control variant and color role", ()
   assert.deepEqual(missing, [], "add examples to the native component gallery");
 });
 
+test("shared core crates deny production panics and unchecked indexing", () => {
+  for (const path of [
+    "crates/ardia-omnibox",
+    "crates/ardia-browsing-core",
+    "packages/core-rs/crates/ardia-crypto",
+    "packages/core-rs/crates/ardia-import-core",
+  ]) {
+    const source = maskLiterals(read(path + "/src/lib.rs")).replace(/\s/g, "");
+    const guard = block(source, /#!\[cfg_attr\(not\(test\),deny\(([^)]+)\),?\)\]/, path);
+    for (const lint of ["unwrap_used", "expect_used", "panic", "indexing_slicing"]) {
+      assert.ok(guard.split(",").includes("clippy::" + lint), path + " must deny " + lint);
+    }
+  }
+});
+
 test("omnibox selection streams into bounded heaps and reuses the tab index", () => {
   const core = "crates/ardia-omnibox/src";
   const desktop = `${ui}/omnibox`;

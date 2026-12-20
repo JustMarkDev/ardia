@@ -7,7 +7,10 @@ pub struct PageKey<'a> {
 }
 
 fn path_and_query(part: &str) -> (&str, &str) {
-    let (path, query) = part.split_at(part.find('?').unwrap_or(part.len()));
+    let (path, query) = part
+        .find('?')
+        .and_then(|at| part.split_at_checked(at))
+        .unwrap_or((part, ""));
     (path.strip_suffix('/').unwrap_or(path), query)
 }
 
@@ -86,9 +89,40 @@ pub fn duplicate_ids<'a>(
         .collect()
 }
 
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(7)]
+fn page_keys_preserve_the_query() {
+    let bytes: [u8; 4] = kani::any();
+    for byte in bytes {
+        kani::assume(matches!(byte, b'a' | b'/' | b'?'));
+    }
+    if let Ok(text) = std::str::from_utf8(&bytes) {
+        let (path, query) = path_and_query(text);
+        assert!(!path.contains('?'));
+        assert!(query.is_empty() || query.starts_with('?'));
+        assert!(text.ends_with(query));
+        assert!(matches!(text.len() - path.len() - query.len(), 0 | 1));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_page_keys_only_ignore_the_trailing_path_slash() {
+        for n in 0..12_000u32 {
+            let bytes = n.to_le_bytes();
+            let fragment = String::from_utf8_lossy(&bytes);
+            let url = format!("https://例え.test/{n}");
+            let tail = format!("?k={n}#\0{fragment}");
+            let plain = format!("{url}{tail}");
+            let slashed = format!("{url}/{tail}");
+            assert_eq!(same_page_key(&plain), same_page_key(&slashed));
+            assert_ne!(same_page_key(&plain), same_page_key(&url));
+        }
+    }
 
     fn tab<'a>(id: &'a str, url: &'a str, last_active: i64) -> DuplicateCandidate<'a> {
         DuplicateCandidate {

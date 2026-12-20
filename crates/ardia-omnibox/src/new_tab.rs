@@ -16,7 +16,8 @@ pub fn is_new_tab_address(url: &str) -> bool {
         rest.get(..NEW_TAB_HOST.len())
             .is_some_and(|host| host.eq_ignore_ascii_case(NEW_TAB_HOST))
             && matches!(
-                rest[NEW_TAB_HOST.len()..].chars().next(),
+                rest.get(NEW_TAB_HOST.len()..)
+                    .and_then(|tail| tail.chars().next()),
                 None | Some('/' | '?' | '#')
             )
     })

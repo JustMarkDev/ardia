@@ -224,10 +224,10 @@ pub fn document_key(url: &str) -> &str {
 }
 
 pub fn route_of(url: &str) -> &str {
-    match url.find('#') {
-        Some(at) if url[at..].starts_with("#/") || url[at..].starts_with("#!/") => &url[at..],
-        _ => "",
-    }
+    url.find('#')
+        .and_then(|at| url.get(at..))
+        .filter(|fragment| fragment.starts_with("#/") || fragment.starts_with("#!/"))
+        .unwrap_or("")
 }
 
 pub fn page_key(url: &str) -> String {
@@ -235,29 +235,21 @@ pub fn page_key(url: &str) -> String {
 }
 
 fn plain_fragment(url: &str) -> &str {
-    match url.find('#') {
-        Some(at) if route_of(url).is_empty() => &url[at..],
-        _ => "",
-    }
+    url.find('#')
+        .and_then(|at| url.get(at..))
+        .filter(|fragment| !fragment.starts_with("#/") && !fragment.starts_with("#!/"))
+        .unwrap_or("")
 }
 
 pub fn with_root_slash(url: &str) -> String {
-    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-    let after = if lower.starts_with("https://") {
-        8
-    } else if lower.starts_with("http://") {
-        7
-    } else {
-        return url.to_owned();
-    };
-    let host_end = url[after..]
-        .find(['/', '?', '#'])
-        .map_or(url.len(), |i| after + i);
-    if url[host_end..].starts_with('/') {
-        url.to_owned()
-    } else {
-        format!("{}/{}", &url[..host_end], &url[host_end..])
+    match crate::url::web_origin(url) {
+        Some((origin, tail)) if !tail.starts_with('/') => format!("{origin}/{tail}"),
+        _ => url.to_owned(),
     }
+}
+
+fn visit_age_ms(now: Millis, last: Millis) -> Millis {
+    now.saturating_sub(last).max(0)
 }
 
 fn log_visits(visits: u32) -> f64 {
@@ -309,15 +301,7 @@ impl Candidate {
             .next()
             .unwrap_or("")
             .to_owned();
-        let lower_url = url.get(..8).unwrap_or(url).to_ascii_lowercase();
-        let origin =
-            (lower_url.starts_with("https://") || lower_url.starts_with("http://")).then(|| {
-                let after = url.find("://").map_or(0, |i| i + 3);
-                let end = url[after..]
-                    .find(['/', '?', '#'])
-                    .map_or(url.len(), |i| after + i);
-                url[..end].to_owned()
-            });
+        let origin = crate::url::web_origin(url).map(|(origin, _)| origin.to_owned());
         Candidate {
             url: row.url.clone(),
             title: row.title.clone(),
@@ -592,10 +576,14 @@ fn inline_target(q: &str, c: &Candidate) -> (String, String) {
         .to_owned();
     match (&c.origin, segment_end(q, c)) {
         (Some(origin), _) if host.to_lowercase().starts_with(q) => (host, format!("{origin}/")),
-        (Some(origin), Some(slash)) => (
-            c.shown.display[..=slash].to_owned(),
-            format!("{origin}{}", &c.shown.display[host.len()..=slash]),
-        ),
+        (Some(origin), Some(slash)) => {
+            if let Some(folder) = c.shown.display.get(..=slash)
+                && let Some(path) = folder.get(host.len()..)
+            {
+                return (folder.to_owned(), format!("{origin}{path}"));
+            }
+            (c.shown.display.clone(), c.url.to_string())
+        }
         (Some(_), None)
             if c.url.ends_with('/')
                 && typed_end(&c.shown.display, q).is_some_and(|at| at < c.shown.display.len()) =>
@@ -626,15 +614,15 @@ fn address_break(text: &str) -> Option<usize> {
 }
 
 fn path_start(display: &str) -> Option<usize> {
-    address_break(display).filter(|&at| display.as_bytes()[at] == b'/')
+    address_break(display).filter(|&at| display.as_bytes().get(at) == Some(&b'/'))
 }
 
 fn folder_end(display: &str, path: &str, q: &str) -> Option<usize> {
     let host_len = path_start(display)?;
     let typed = typed_end(display, q)?;
-    let slash = typed + address_break(&display[typed..])?;
-    let folder = &display[..=slash];
-    let folder_path = &folder[host_len..];
+    let slash = typed + address_break(display.get(typed..)?)?;
+    let folder = display.get(..=slash)?;
+    let folder_path = folder.get(host_len..)?;
     (folder.ends_with('/')
         && folder.bytes().all(|b| b != b'?' && b != b'#')
         && path.len() > folder_path.len()
@@ -659,7 +647,7 @@ fn segment_of<'c>(q: &str, c: &'c Candidate) -> Option<(&'c str, Option<usize>, 
     let typed = typed_end(&c.shown.display, q)?;
     let host_len = path_start(&c.shown.display).unwrap_or(0);
     if let Some(cut) = segment_end(q, c) {
-        return Some((&c.shown.display[host_len..cut], Some(cut), true));
+        return Some((c.shown.display.get(host_len..cut)?, Some(cut), true));
     }
     let page_end = c
         .shown
@@ -669,7 +657,7 @@ fn segment_of<'c>(q: &str, c: &'c Candidate) -> Option<(&'c str, Option<usize>, 
     if typed > page_end || c.shown.clipped {
         return None;
     }
-    let page = &c.shown.display[host_len.min(page_end)..page_end];
+    let page = c.shown.display.get(host_len.min(page_end)..page_end)?;
     let page = if page_end < c.shown.display.len() {
         page.strip_suffix('/').unwrap_or(page)
     } else {
@@ -732,18 +720,9 @@ fn action_row(action: &CommandAction) -> Suggestion {
 }
 
 fn strip_web_scheme(query: &str) -> &str {
-    let head = query.get(..8).unwrap_or(query).to_ascii_lowercase();
-    let cut = if head.starts_with("https://") {
-        8
-    } else if head.starts_with("http://") {
-        7
-    } else {
-        return query;
-    };
-    match query[cut..].chars().next() {
-        Some(c) if !c.is_whitespace() => &query[cut..],
-        _ => query,
-    }
+    crate::url::web_tail(query)
+        .filter(|tail| tail.chars().next().is_some_and(|c| !c.is_whitespace()))
+        .unwrap_or(query)
 }
 
 pub fn build_suggestions(
@@ -829,18 +808,18 @@ fn suggest(
     let filter = QueryFilter::new(&parsed);
     let listed = (!tabs.listed.is_empty()).then_some(&tabs.listed);
     let rank = |(order, (hit, m)): (usize, (Hit, f64)), floor: f64| {
-        let c = hit.candidate(index, tabs);
+        let c = hit.candidate(index, tabs)?;
         let (tab, order) = match hit {
             Hit::Listed(at) => {
                 let tab = listed.and_then(|ids| ids.get(&at));
-                if (tab.is_none() && m + f64::from(index.filters.max_boost[at]) < floor)
+                if (tab.is_none() && m + index.filters.boost(at) < floor)
                     || (!tabs.renamed.is_empty() && tabs.renamed.contains(&c.key))
                 {
                     return None;
                 }
                 (
                     tab,
-                    Source::Listed(index.order.as_ref().map(|ranks| &ranks[at]), order),
+                    Source::Listed(index.order.as_ref().and_then(|ranks| ranks.get(at)), order),
                 )
             }
             Hit::Extra(at) => (c.tab_id.as_ref(), Source::Extra(at)),
@@ -849,7 +828,7 @@ fn suggest(
         let derank = if current { CURRENT_PAGE_DERANK } else { 0.0 };
         let last = if c.fresh { options.now } else { c.last_visit };
         let age = if last > 0 {
-            ((options.now - last) as f64 / DAY_MS).clamp(0.0, 30.0)
+            (visit_age_ms(options.now, last) as f64 / DAY_MS).min(30.0)
         } else {
             10.0
         };
@@ -982,7 +961,9 @@ fn suggest(
         options.prepared_actions,
         MAX_ACTION_ROWS,
     );
-    let (exact, other) = action_hits.split_at(action_hits.partition_point(|(_, _, exact)| *exact));
+    let (exact, other) = action_hits
+        .split_at_checked(action_hits.partition_point(|(_, _, exact)| *exact))
+        .unwrap_or((&[], &action_hits));
     let exact_action = exact.first().copied();
     let target = inline.as_ref().map(|i| {
         let (text, url) = inline_target(&q, i.c);
@@ -999,7 +980,7 @@ fn suggest(
         (text, saved.unwrap_or(url))
     });
     let inline_page = target.as_ref().and_then(|(text, url)| {
-        let suffix = &text[typed_end(text, &q)?..];
+        let suffix = text.get(typed_end(text, &q)?..)?;
         (options.limit > 0 && !suffix.is_empty()).then_some((url, suffix))
     });
 
@@ -1010,7 +991,9 @@ fn suggest(
             .flatten()
     };
     let known = |url: &str| -> Option<(Suggestion, bool)> {
-        let c = &index.pages[*index.by_key.get(page_key(url).as_str())?];
+        let c = index
+            .pages
+            .get(*index.by_key.get(page_key(url).as_str())?)?;
         let opened = with_root_slash(url);
         if with_root_slash(&c.url) == opened {
             return Some((c.row(None), false));
@@ -1226,11 +1209,7 @@ fn suggest(
             lead.push(r);
         }
     }
-    let bar = if lead.len() == LEADING_PAGE_ROWS {
-        lead[LEADING_PAGE_ROWS - 1].m
-    } else {
-        0.0
-    };
+    let bar = lead.get(LEADING_PAGE_ROWS - 1).map_or(0.0, |row| row.m);
     for t in tab_rows.iter().take(LEADING_ROWS) {
         if lead.len() >= LEADING_ROWS {
             break;

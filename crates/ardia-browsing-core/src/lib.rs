@@ -1,21 +1,15 @@
-#![deny(unsafe_code)]
-#![warn(clippy::pedantic)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
-#![allow(clippy::missing_errors_doc)]
 #![cfg_attr(
-    test,
-    allow(
+    not(test),
+    deny(
         clippy::unwrap_used,
         clippy::expect_used,
         clippy::panic,
         clippy::indexing_slicing
     )
 )]
+#![deny(unsafe_code)]
+#![warn(clippy::pedantic)]
+#![allow(clippy::missing_errors_doc)]
 
 pub mod adaptive_dark;
 pub mod air_traffic;

@@ -1,5 +1,5 @@
 use aes_gcm::aead::{Aead, AeadInPlace, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Key, Nonce, Tag};
+use aes_gcm::{Aes256Gcm, Key, Nonce};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -8,13 +8,29 @@ use crate::{Crypto, CryptoError, DIGEST_BYTES, KEY_BYTES, NONCE_BYTES, TAG_BYTES
 
 pub struct RustCrypto;
 
+pub(super) fn split_tag(buffer: &mut [u8]) -> Result<(&mut [u8], &[u8; TAG_BYTES]), CryptoError> {
+    buffer
+        .split_last_chunk_mut::<TAG_BYTES>()
+        .map(|(body, tag)| (body, &*tag))
+        .ok_or(CryptoError::Authentication)
+}
+
 impl Crypto for RustCrypto {
     fn sha256(data: &[u8]) -> [u8; DIGEST_BYTES] {
         Sha256::digest(data).into()
     }
 
     fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; DIGEST_BYTES] {
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("HMAC takes keys of any length");
+        let mut block = Zeroizing::new([0u8; 64]);
+        if key.len() > block.len() {
+            block
+                .iter_mut()
+                .zip(Sha256::digest(key))
+                .for_each(|(dst, byte)| *dst = byte);
+        } else {
+            block.iter_mut().zip(key).for_each(|(dst, byte)| *dst = *byte);
+        }
+        let mut mac = <Hmac<Sha256> as KeyInit>::new((&*block).into());
         for part in parts {
             mac.update(part);
         }
@@ -71,12 +87,12 @@ impl Crypto for RustCrypto {
         aad: &[u8],
         buffer: &mut Vec<u8>,
     ) -> Result<(), CryptoError> {
-        let body = buffer.len().checked_sub(TAG_BYTES).ok_or(CryptoError::Authentication)?;
-        let tag = Tag::clone_from_slice(&buffer[body..]);
+        let (body, tag) = split_tag(buffer)?;
+        let len = body.len();
         Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key))
-            .decrypt_in_place_detached(Nonce::from_slice(nonce), aad, &mut buffer[..body], &tag)
+            .decrypt_in_place_detached(Nonce::from_slice(nonce), aad, body, tag.into())
             .map_err(|_| CryptoError::Authentication)?;
-        buffer.truncate(body);
+        buffer.truncate(len);
         Ok(())
     }
 
