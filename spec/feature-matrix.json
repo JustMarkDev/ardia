@@ -1067,7 +1067,8 @@
     "bookmarkPage": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-bookmarks"
     },
     "capture": {
       "desktop": "implemented",
@@ -1102,27 +1103,32 @@
     "cleanUpTabs": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileAction": "RunAutoArchive"
     },
     "clearBrowsingData": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-clear-browsing-data"
     },
     "clearRecentlyClosed": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileAction": "ClearArchive"
     },
     "closeAllTabs": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileAction": "CloseAll"
     },
     "closeDuplicateTabs": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "browsing-core-duplicate-tabs"
     },
     "closePeek": {
       "desktop": "implemented",
@@ -1132,12 +1138,14 @@
     "closeTab": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileAction": "Close"
     },
     "closeTabGroup": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-tab-groups"
     },
     "copyDiagnostics": {
       "desktop": "implemented",
@@ -1167,12 +1175,14 @@
     "downloads": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-downloads"
     },
     "duplicateTab": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileAction": "Open"
     },
     "emailPageLocation": {
       "desktop": "implemented",
@@ -1232,7 +1242,8 @@
     "hideElement": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-hidden-elements"
     },
     "importBrowserData": {
       "desktop": "implemented",
@@ -1267,7 +1278,8 @@
     "manageBookmarks": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-bookmarks"
     },
     "manageExtensions": {
       "desktop": "implemented",
@@ -1312,7 +1324,8 @@
     "moveTabToProfile": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileAction": "MoveToSpace"
     },
     "moveTabToWindow": {
       "desktop": "implemented",
@@ -1327,7 +1340,8 @@
     "newGroupWithTabs": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-tab-groups"
     },
     "newIncognitoWindow": {
       "desktop": "implemented",
@@ -1352,7 +1366,8 @@
     "newTabInGroup": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-tab-groups"
     },
     "newWindow": {
       "desktop": "implemented",
@@ -1372,7 +1387,8 @@
     "openBookmark": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-bookmarks"
     },
     "openExtension": {
       "desktop": "implemented",
@@ -1462,7 +1478,8 @@
     "reopenClosedTab": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileAction": "ReopenLastClosed"
     },
     "reopenClosedWindow": {
       "desktop": "implemented",
@@ -1482,7 +1499,8 @@
     "restoreClosed": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileAction": "RestoreArchived"
     },
     "returnToPinnedUrl": {
       "desktop": "implemented",
@@ -1497,7 +1515,8 @@
     "searchTabs": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "shared-omnibox-tab-search"
     },
     "searchWithLittleArdia": {
       "desktop": "implemented",
@@ -1512,7 +1531,8 @@
     "selectTab": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileAction": "Select"
     },
     "setAppearance": {
       "desktop": "implemented",
@@ -1537,12 +1557,14 @@
     "showHiddenElements": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-hidden-elements"
     },
     "showHistory": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-history"
     },
     "showOnboarding": {
       "desktop": "implemented",
@@ -1647,7 +1669,8 @@
     "switchProfile": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "mobile-store-spaces"
     },
     "tabSwitcher": {
       "desktop": "implemented",
@@ -1667,12 +1690,14 @@
     "toggleAdaptiveDarkMode": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "browsing-core-night-shade"
     },
     "toggleAdaptiveDarkModeForSite": {
       "desktop": "shared",
       "iphone": "shared",
-      "android": "shared"
+      "android": "shared",
+      "mobileBasis": "browsing-core-night-shade"
     },
     "toggleAddressBar": {
       "desktop": "implemented",
