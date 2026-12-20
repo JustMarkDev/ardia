@@ -1050,7 +1050,12 @@ class DiscoveryTest(unittest.TestCase):
             "--config", "profile.test.package.ardia-sync.opt-level=2",
             "--config", "profile.test.package.ardia-sync-merge.opt-level=2",
         ]
-        focused_defaults = ["--config", "profile.test.package.gpui.opt-level=1"]
+        focused_defaults = [
+            "--config", "profile.test.package.gpui.opt-level=1",
+            "--config", "profile.test.package.ardia-state.opt-level=0",
+            "--config", "profile.test.package.ardia-sync.opt-level=0",
+            "--config", "profile.test.package.ardia-sync-merge.opt-level=0",
+        ]
         self.assertEqual(flags, defaults)
         self.assertEqual(focused, focused_defaults)
         extra = "profile.test.package.ardia-ui.opt-level=1"
@@ -4628,6 +4633,30 @@ class WindowsArchiveTest(unittest.TestCase):
             f'[features]\nharnesses=[]\n[dev-dependencies]\n{dependency}\n'
         ).encode())
         self.put("crates/ardia-test-features/examples/unify.rs", b'compile_error!("unused example");')
+
+    def test_focused_macos_overrides_workspace_model_profiles_without_changing_test_inventory(self):
+        models = ("ardia-state", "ardia-sync", "ardia-sync-merge")
+        overrides = "".join(f"[profile.test.package.{name}]\nopt-level=2\n" for name in models)
+        self.put("Cargo.toml", ('[workspace]\nresolver="2"\nmembers=["crates/*"]\n' + overrides).encode())
+        for name in (*models, "gpui"):
+            self.put(f"crates/{name}/Cargo.toml", (
+                f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n'
+            ).encode())
+            self.put(f"crates/{name}/src/lib.rs", b"#[test] fn native() { assert!(cfg!(debug_assertions)); }")
+        cargo = self.scratch_cargo([])
+        with patch.dict(os.environ, CARGO_PROFILE_TEST_OPT_LEVEL="0", GPUI_TEST_EXTRA_CONFIG=""):
+            for focused, level in ((False, "2"), (True, "0")):
+                output = cargo(gpui.cargo_test_command(
+                    ["--workspace", "--lib"], "--no-run", "--message-format=json", focused_macos=focused,
+                ))
+                profiles = {}
+                for row in map(json.loads, output.splitlines()):
+                    if row["reason"] != "compiler-artifact" or not row["profile"]["test"]:
+                        continue
+                    profiles[row["target"]["name"]] = row["profile"]["opt_level"]
+                    self.assertTrue(row["profile"]["debug_assertions"])
+                    self.assertEqual(gpui.list_libtests(Path(row["executable"]), self.root), ["native"])
+                self.assertEqual(profiles, {"gpui": "1", "ardia_state": level, "ardia_sync": level, "ardia_sync_merge": level})
 
     def test_focused_cargo_reuses_dev_features_without_building_unselected_library_tests(self):
         self.put("Cargo.toml", b'[workspace]\nresolver="2"\nmembers=["crates/*"]\n')
