@@ -282,6 +282,25 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(expected, {f"ardia-app/integration/{name}" for name in names})
         self.assertFalse(ignored)
 
+    def test_macos_engine_probes_start_alone_with_the_two_pip_builds_first(self):
+        pip = ["macos::pip_auto_reopen::case", "macos::pip_document_window::case"]
+        other = [f"macos::other::case_{i}" for i in range(7)]
+        probes = other + pip
+        portable = [f"portable_{i:02}" for i in range(24)]
+        standard = [("ardia-engine", "integration", ("test",), Path("engine"), self.reports)]
+        selectors = {"ardia-engine": {"integration": (["macos::"], [])}}
+        for focused in (False, True):
+            with patch.object(gpui, "list_libtests", side_effect=[[], probes + portable]):
+                jobs, expected, _ = gpui.macos_libtest_jobs(standard, ["ardia-engine"], focused=focused, selectors=selectors)
+            self.assertEqual(expected, {f"ardia-engine/integration/{name}" for name in probes + portable})
+            self.assertCountEqual([job.names for job in jobs], [[n] for n in probes] + ([] if focused else [portable]))
+            self.assertFalse(any(job.race for job in jobs))
+            queue = gpui.LibtestQueue(1)
+            queue.add([gpui.LibtestJob("ardia-ui", "ardia_ui", Path("ui"), self.reports, portable)])
+            queue.add(jobs)
+            self.assertCountEqual([queue.take().names for _ in pip], [[n] for n in pip])
+            self.assertCountEqual([queue.take().names for _ in other], [[n] for n in other])
+
     def test_macos_starts_heavy_integration_chunks_first_without_changing_inventory(self):
         bundle = "platform::bundle_script::"
         packaging = bundle + "packaging_without_chromium_makes_a_signed_app"
