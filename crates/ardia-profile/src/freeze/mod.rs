@@ -125,6 +125,7 @@ fn images() -> Images {
 static APP_ACTIVE: AtomicU8 = AtomicU8::new(ACTIVE_UNKNOWN);
 
 pub fn set_app_active(active: bool) {
+    crate::expect::app_active_changed(active);
     APP_ACTIVE.store(
         if active { ACTIVE_YES } else { ACTIVE_NO },
         Ordering::Relaxed,

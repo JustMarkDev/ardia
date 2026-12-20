@@ -26,7 +26,7 @@ const controls = [
 const reasons = ["no_dispatch", "unchanged"];
 const windows = ["main", "settings", "onboarding", "little"];
 const sources = ["displayed", "submitted"];
-const clickWindows = [...windows, "import", "inspector"];
+const clickWindows = [...windows, "import", "inspector", "private"];
 const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 const validHz = (value) => Number.isFinite(value) && value >= 10 && value <= 1000;
 const knownClick = (window, control, reason) => clickWindows.includes(window) && controls.includes(control) && reasons.includes(reason);

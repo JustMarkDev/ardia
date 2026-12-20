@@ -4,6 +4,7 @@ impl AppCoordinator {
     pub fn reopen(&self, cx: &mut gpui::App) {
         crate::link_activation::reopened();
         let browser_shown = self.browser_window_shown(cx, Shell::shown_on_this_space);
+        ardia_profile::expect::dock_clicked(browser_shown);
         self.dock_clicked(browser_shown, || {
             Shell::shown_windows().iter().any(floats_over_the_app)
         });

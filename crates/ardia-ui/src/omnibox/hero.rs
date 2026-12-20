@@ -1,4 +1,5 @@
 mod index_ready;
+mod submit_watch;
 
 use ardia_state::model::EffectiveLayout;
 use ardia_state::omnibox::resolve_input;
@@ -153,6 +154,7 @@ impl BrowserWindowView {
             self.dismiss_by_key(window, cx);
             return;
         }
+        let submitted = self.submit_began(matches!(event, InputEvent::Submit(_)), window, cx);
         let outcome = match event {
             InputEvent::Changed { deleting } => {
                 self.panel.extensions =
@@ -204,7 +206,7 @@ impl BrowserWindowView {
                 Outcome::Stay
             }
         };
-        self.run_outcome(outcome, window, cx);
+        self.run_submitted(submitted, outcome, window, cx);
     }
 
     pub(crate) fn panel_msg(&mut self, msg: PanelMsg, window: &mut Window, cx: &mut Context<Self>) {
@@ -213,9 +215,8 @@ impl BrowserWindowView {
         }
         let state = std::sync::Arc::clone(&self.state);
         let engine = state.default_search_engine();
-        if let PanelMsg::Key(key) = &msg
-            && self.panel.queue_key(*key)
-        {
+        let submitted = self.submit_began(submit_watch::submits(&msg), window, cx);
+        if self.queue_panel_key(&msg, submitted, window) {
             return;
         }
         let last = self.panel.result.items.len().saturating_sub(1);
@@ -315,7 +316,7 @@ impl BrowserWindowView {
                 Outcome::Stay
             }
         };
-        self.run_outcome(outcome, window, cx);
+        self.run_submitted(submitted, outcome, window, cx);
         cx.notify();
     }
 
@@ -361,7 +362,7 @@ impl BrowserWindowView {
                     this.panel
                         .take_provider_rows(answer, &state, &this.window_id, Self::now(), cx);
                 if let Some(outcome) = chosen {
-                    this.run_outcome(outcome, window, cx);
+                    this.run_submitted(true, outcome, window, cx);
                 }
                 cx.notify();
             },
@@ -557,22 +558,6 @@ impl BrowserWindowView {
                     cx,
                 );
             }
-        }
-    }
-
-    fn note_typed_redirect_chosen(&self, url: &str) {
-        let Some(profile) = self
-            .state
-            .window(self.window_id.as_str())
-            .map(|w| w.profile_id.clone())
-        else {
-            return;
-        };
-        let engine = self.state.engine_profile(&profile);
-        if !self.state.suggestion_redirects(&profile).is_empty()
-            && self.state.typed_redirects.has(&engine, url)
-        {
-            ardia_telemetry::counts::count("command_bar_typed_redirects_chosen");
         }
     }
 

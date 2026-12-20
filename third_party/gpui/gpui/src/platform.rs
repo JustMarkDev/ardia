@@ -122,6 +122,17 @@ impl WindowVisibility {
     }
 }
 
+#[allow(missing_docs)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PresentationHealth {
+    pub key: bool,
+    pub main: bool,
+    pub on_screen: bool,
+    pub display_link_attached: bool,
+    pub drawables_parked: bool,
+    pub pending_presents: u32,
+}
+
 /// A change to the connected displays, reported through
 /// [`App::observe_displays`](crate::App::observe_displays).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1420,6 +1431,16 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Platform-specific diagnostic state, for [`App::debug_state`].
     fn debug_state(&self) -> serde_json::Value {
         serde_json::Value::Null
+    }
+    #[allow(missing_docs)]
+    fn presentation_health(&self) -> PresentationHealth {
+        let active = self.is_active();
+        PresentationHealth {
+            key: active,
+            main: active,
+            on_screen: self.visibility().is_visible(),
+            ..PresentationHealth::default()
+        }
     }
     #[allow(missing_docs)]
     fn begin_material_motion(&self) {}

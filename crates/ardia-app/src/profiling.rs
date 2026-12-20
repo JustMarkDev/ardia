@@ -57,7 +57,11 @@ fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
         return;
     }
     match event {
-        ardia_profile::report::FPS_EVENT | ardia_profile::report::SLOW_FRAME_EVENT => {
+        ardia_profile::report::FPS_EVENT
+        | ardia_profile::report::SLOW_FRAME_EVENT
+        | ardia_profile::expect::STUCK_EVENT
+        | ardia_profile::expect::GATE_EVENT
+        | ardia_profile::expect::FRUSTRATION_EVENT => {
             ardia_telemetry::capture_urgent_for(event, fields, &gathered);
             return;
         }

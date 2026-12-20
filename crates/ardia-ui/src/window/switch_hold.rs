@@ -18,6 +18,7 @@ pub struct SwitchHold {
     since: Instant,
     released: bool,
     ticket: u64,
+    held: ardia_profile::gate::Held,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +107,7 @@ impl SwitchHold {
             since: now,
             released: false,
             ticket: 0,
+            held: ardia_profile::gate::hold(ardia_profile::gate::Gate::SwitchHold),
         }
     }
 

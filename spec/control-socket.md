@@ -782,6 +782,17 @@ window events they already listen to. `PLATFORM_FEATURES.windowGeometry` is on f
 four calls in `engine/ardiacore-linux` (an engine change, so a new engine), and Windows in the WebUI host
 (`scripts/windows/engine/src/ardia/win/webui`); until then the methods are `refused` there.
 
+### Window health
+
+`debug.windows` (read-only, no params) answers `{windows: [...]}` with one row per open window, private ones included:
+`category` (`main`, `little`, `private`, `settings`, `onboarding`, `import`, `intro`, `inspector`), `platform_key`, `platform_main`, `gpui_active`, `ardia_focused`,
+`visible`, `display_link_attached`, `drawables_parked`, `pending_presents`, `first_frame_drawn`, `frame_count`,
+`last_frame_age_ms` and `queued_keys`. A row never carries a window id, tab, URL, title or profile, so a private window is
+only the category `private`. Plugins can't call it, whatever their grants: a row of a private window would reach a plugin without the Private Windows grant. Rows come from `ardia_profile::expect`'s health table, which the shell refreshes at most
+every 250 ms while it pumps, on every activation change and just before an expectation's deadline; the platform fields
+come from GPUI's `Window::presentation_health` (key, main, on screen, display link, parked drawables, pending presents on
+the Mac; GPUI's active and visibility state elsewhere). The same fields ride on the `app_stuck` event.
+
 ### Clearing site data is per site
 
 `sites.clearData {site}` deletes cookies and stored data for a whole site: the registrable domain of the host given and

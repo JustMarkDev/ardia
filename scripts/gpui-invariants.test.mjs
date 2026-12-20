@@ -4969,3 +4969,56 @@ test("the hosted keyboard check rejects each way a window can drop typing or los
   assert.equal(broken("appHost", "self.wake();", "").length, 1);
   assert.equal(broken("observers", "this.host.window_activation_changed();\n                crate::keybindings", "crate::keybindings", "browser").length, 1);
 });
+
+test("every parking queue the watchdog ages holds an ardia_profile gate for each waiter", () => {
+  const holds = [
+    ["crates/ardia-ui/src/omnibox/index.rs", "OmniboxIndex", /pending\.held\.get_or_insert_with\(\|\| hold\(Gate::OmniboxIndex\)\);/],
+    ["crates/ardia-webkit/src/content_rules/macos.rs", "ContentRules", /pub fn when_ready\(seconds: f64, then: Box<dyn FnOnce\(\)>\) \{\s*let held = ardia_profile::gate::hold\(ardia_profile::gate::Gate::ContentRules\);/],
+    ["crates/ardia-app/src/page_first.rs", "PageFirst", /_held: ardia_profile::gate::hold\(ardia_profile::gate::Gate::PageFirst\)/],
+    ["crates/ardia-app/src/coordinator/profile_waits.rs", "ProfileWaits", /\.insert\(profile, \(wait, hold\(Gate::ProfileWaits\)\)\)/],
+    ["crates/ardia-ui/src/window/switch_hold.rs", "SwitchHold", /held: ardia_profile::gate::hold\(ardia_profile::gate::Gate::SwitchHold\)/],
+  ];
+  for (const [path, gate, wired] of holds) {
+    assert.match(production(read(path)), wired, `${path} holds Gate::${gate} for each waiter it parks`);
+  }
+  assert.match(read("crates/ardia-ui/src/omnibox/index.rs"), /use ardia_profile::gate::\{Gate, Held, hold\};/, "the omnibox queue's hold is ardia_profile's gate");
+  const gates = read("crates/ardia-profile/src/expect/gates.rs");
+  const named = [...(/pub const ALL: \[Gate; GATES\] = \[([^\]]*)\]/.exec(gates)?.[1] ?? "").matchAll(/Gate::(\w+)/g)].map((m) => m[1]);
+  assert.deepEqual(named.sort(), holds.map(([, gate]) => gate).sort(), "every gate the watchdog reports is wired to the queue it names, and no queue is left unnamed");
+  assert.match(read("crates/ardia-app/src/coordinator/bridge.rs"), /pub profile_waits: super::profile_waits::ProfileWaits,/, "the bridge keeps profile waits in the gate-holding map");
+  assert.doesNotMatch(read("crates/ardia-webkit/src/content_rules/macos.rs"), /pub use mac::\{[^}]*\bwhen_ready\b/, "content rule waiters reach the engine only through the gated when_ready");
+});
+
+test("private windows register dead-click watching, not only regular ones", () => {
+  const sites = [
+    ["crates/ardia-ui/src/lib.rs", "open_browser_window"],
+    ["crates/ardia-ui/src/lib.rs", "open_little_ardia_window"],
+    ["crates/ardia-ui/src/little_search.rs", "open"],
+  ];
+  for (const [path, name] of sites) {
+    const body = functionBody(production(read(path)), name) ?? "";
+    assert.match(body, /dead_click::watch\(/, `${path} ${name} watches dead clicks`);
+    assert.doesNotMatch(body, /if regular \{[^}]*dead_click::watch\(/, `${path} ${name} watches dead clicks in private windows too`);
+  }
+});
+
+test("every window Ardia opens and tracks feeds its presented frames to the watchdog", () => {
+  const builders = [
+    "crates/ardia-ui/src/lib.rs",
+    "crates/ardia-ui/src/little_search.rs",
+    "crates/ardia-ui/src/onboarding/intro_window.rs",
+    "crates/ardia-app/src/shell/mod.rs",
+  ];
+  let opened = 0;
+  for (const path of builders) {
+    const code = production(read(path));
+    for (const open of code.matchAll(/cx\.open_window\(/g)) {
+      opened += 1;
+      const builder = code.slice(open.index, open.index + 400);
+      assert.match(builder, /window_health::watch_frames\(window\);/, `${path} installs the frame-health hook inside the window builder at offset ${open.index}`);
+    }
+  }
+  assert.ok(opened >= 9, "every tracked window builder is checked");
+  assert.doesNotMatch(production(read("crates/ardia-profile/src/record/frames.rs")), /expect::presented/, "frames reach the watchdog only through window_health::watch_frames, so profiled windows aren't counted twice");
+});
+

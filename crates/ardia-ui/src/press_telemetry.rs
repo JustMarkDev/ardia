@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use ardia_state::windows::{BrowserWindow, WindowKind};
+use ardia_state::windows::BrowserWindow;
 use ardia_telemetry::consent::{self, Consent};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -619,9 +619,6 @@ impl SwitchSource {
 }
 
 pub fn profile_switched(browser: &BrowserWindow, profiles: usize, window: &mut gpui::Window) {
-    if browser.kind == WindowKind::Incognito {
-        return;
-    }
     let pending = ardia_telemetry::DeferredCapture::try_current();
     let start = Instant::now();
     let source = switcher(|intents| {

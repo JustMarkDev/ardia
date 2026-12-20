@@ -15,10 +15,10 @@ use gpui::{
     DevicePixels, ExternalDragPayload, FileDropEvent, ForegroundExecutor, FrameRequestSource,
     InputLatencySample, KeyDownEvent, Modifiers, ModifiersChangedEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
-    PromptLevel, RequestFrameOptions, ScrollPhase, SharedString, Size, SystemWindowTab,
-    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowKind,
-    WindowParams, WindowVisibility, point, px, size,
+    PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
+    PresentationHealth, PromptButton, PromptLevel, RequestFrameOptions, ScrollPhase, SharedString,
+    Size, SystemWindowTab, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowKind, WindowParams, WindowVisibility, point, px, size,
 };
 
 use core_foundation::base::{CFRelease, CFTypeRef};
@@ -3219,6 +3219,21 @@ impl PlatformWindow for MacWindow {
         visibility(&self.0.lock())
     }
 
+    fn presentation_health(&self) -> PresentationHealth {
+        let state = self.0.lock();
+        let window = state.native_window();
+        PresentationHealth {
+            key: window.isKeyWindow(),
+            main: window.isMainWindow(),
+            on_screen: window.isVisible() && visibility(&state).is_visible(),
+            display_link_attached: state.frame_source_attached(),
+            drawables_parked: state.drawable_parking.is_parked(),
+            pending_presents: state
+                .unpresented_frames
+                .saturating_add(u32::try_from(state.deferred_presents.len()).unwrap_or(u32::MAX)),
+        }
+    }
+
     // is_hovered is unused on macOS. See Window::is_window_hovered.
     fn is_hovered(&self) -> bool {
         false
@@ -3546,12 +3561,7 @@ impl PlatformWindow for MacWindow {
         }
         let presentation =
             first_frame::Presentation::first(lock.host.is_some(), lock.native_window().isVisible());
-        let attached = match &lock.frame_source {
-            FrameSource::Metal(frames) => frames.is_attached(),
-            FrameSource::DisplayLink(source) => {
-                source.as_ref().is_some_and(WindowFrameSource::is_attached)
-            }
-        };
+        let attached = lock.frame_source_attached();
         if attached {
             lock.stop_display_link();
         }
@@ -5275,6 +5285,17 @@ pub(crate) extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_even
         }
 
         gesture_present::dispatch_event(&window_state, lock, native_event, event, gesture_phase);
+    }
+}
+
+impl MacWindowState {
+    fn frame_source_attached(&self) -> bool {
+        match &self.frame_source {
+            FrameSource::Metal(frames) => frames.is_attached(),
+            FrameSource::DisplayLink(source) => {
+                source.as_ref().is_some_and(WindowFrameSource::is_attached)
+            }
+        }
     }
 }
 

@@ -557,6 +557,7 @@ pub fn intro_options(cx: &App) -> WindowOptions {
 pub fn open(host: Arc<dyn UiHost>, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
     let handle = cx.open_window(intro_options(cx), move |window, cx| {
         crate::profiled::watch_window(ardia_profile::FrameSlot::Onboarding, window, cx);
+        crate::window_health::watch_frames(window);
         crate::press_telemetry::dead_click::watch(
             window,
             Some(host.store()),

@@ -135,12 +135,13 @@ pub fn open(
     let handle = cx.open_window(options(background, cx), move |window, cx| {
         if regular {
             crate::profiled::watch_window(ardia_profile::FrameSlot::Little, window, cx);
-            crate::press_telemetry::dead_click::watch(
-                window,
-                Some(host.store()),
-                crate::press_telemetry::dead_click::Surface::LittleSearch,
-            );
         }
+        crate::window_health::watch_frames(window);
+        crate::press_telemetry::dead_click::watch(
+            window,
+            Some(host.store()),
+            crate::press_telemetry::dead_click::Surface::LittleSearch,
+        );
         #[cfg(target_os = "macos")]
         window.set_native_titlebar_visibility(false);
         cx.new(|cx| LittleSearchView::new(host, window, cx))

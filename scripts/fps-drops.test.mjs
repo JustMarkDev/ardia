@@ -379,6 +379,11 @@ test("dead click output accepts only the bounded control, window, reason and cou
   appendFileSync(file, dead({ url: "https://secret.example", coordinates: [879, 951], id: "private" }));
   scan();
   assert.equal(lines.length, controls.length + 1);
+  appendFileSync(file, dead({ window_kind: "private", control: "find_close", url: "https://secret.example" }));
+  scan();
+  assert.match(lines.at(-1), /suspected dead click {2}private find_close/);
+  assert.doesNotMatch(lines.at(-1), /secret|https/);
+  lines.pop();
   assert.equal(lines.at(-1), "23:59:59.000Z  suspected dead click  main profile_switch unchanged  attempts 1  waited 1500 ms");
   assert.doesNotMatch(lines.join(" "), /secret|private|https|879|951/);
 });

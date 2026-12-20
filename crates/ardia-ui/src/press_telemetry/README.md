@@ -7,6 +7,6 @@
 
 Any store change can suppress a report, including an unrelated background update. Work completing after the grace period can look like a failure. Generic callbacks can legitimately leave the store unchanged, so successful dispatch alone ends their observation. A window reports at most once every 30 seconds. Consent must remain in the same sharing period through the outcome.
 
-Coverage excludes private browser windows, web content, native widgets, alerts, blank areas, disabled controls, drags, modified clicks, keyboard actions and handlers implemented exclusively on mouse down. Loading pages, a focus change or another interaction can also suppress a candidate. The event count cannot establish an overall failure rate.
+Private browser windows report under `window_kind` `private`, with the same fixed fields and never a URL, title or window id (`spec/privacy.md`: a private window adds to counts). A second unanswered attempt on the same control also notes a `dead_click_repeat` `app_frustration` count. Coverage excludes web content, native widgets, alerts, blank areas, disabled controls, drags, modified clicks, keyboard actions and handlers implemented exclusively on mouse down. Loading pages, a focus change or another interaction can also suppress a candidate. The event count cannot establish an overall failure rate.
 
 Run `cargo test --locked -p ardia-ui --lib -- press_telemetry::dead_click::` to exercise the policy and the GPUI input path with a stepped clock.

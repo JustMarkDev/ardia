@@ -23,6 +23,7 @@ struct Waiting {
     engine_window: EngineWindowId,
     pages: HashSet<EngineTabId>,
     chrome: Option<HeldChrome>,
+    _held: ardia_profile::gate::Held,
 }
 
 #[derive(Debug, Default)]
@@ -42,6 +43,7 @@ impl PageFirstWindows {
                 engine_window,
                 pages: HashSet::new(),
                 chrome: None,
+                _held: ardia_profile::gate::hold(ardia_profile::gate::Gate::PageFirst),
             },
         );
     }

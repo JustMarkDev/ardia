@@ -6,10 +6,13 @@ use crate::ids::{now_ms, utc_day, valid_day};
 use crate::store;
 use crate::wire::QueuedEvent;
 
-pub const COUNT_EVENTS: [&str; 9] = [
+pub const COUNT_EVENTS: [&str; 12] = [
     "app_fps_drop",
     "app_slow_frame",
     crate::perf::dead_click::EVENT,
+    "app_stuck",
+    "app_gate_stuck",
+    "app_frustration",
     "usage_counts",
     "tab_presses",
     "perf_omnibox",

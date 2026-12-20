@@ -63,6 +63,7 @@ use crate::window::switch_hold::{SwitchHold, WaitingFor};
 
 mod find_target;
 mod hot_reload;
+mod key_follow;
 mod menu_focus;
 mod overlay_catcher;
 mod overlay_claims;
@@ -474,6 +475,7 @@ impl BrowserWindowView {
                 this.restyle_on_activation(window, cx);
                 this.bar_key_changed(window, cx);
                 this.restore_focus_on_activation(window, cx);
+                this.follow_key_window(window, cx);
             }),
         ];
         subscriptions.push(recovery_interceptor(window, cx));

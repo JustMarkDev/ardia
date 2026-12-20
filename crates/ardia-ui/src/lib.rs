@@ -47,6 +47,7 @@ pub mod sync_api;
 pub mod theme_editor;
 pub mod updater_types;
 pub mod window;
+pub mod window_health;
 pub mod winter_icon;
 
 #[cfg(test)]
@@ -124,12 +125,13 @@ pub fn open_browser_window(
     let handle = cx.open_window(options, move |window, cx| {
         if regular {
             profiled::watch_main_window(id.as_str(), window, cx);
-            dead_click::watch(
-                window,
-                Some(view_host.store()),
-                Surface::Browser(id.clone()),
-            );
         }
+        crate::window_health::watch_frames(window);
+        dead_click::watch(
+            window,
+            Some(view_host.store()),
+            Surface::Browser(id.clone()),
+        );
         launch_frames::watch_first_window(window, Arc::downgrade(&view_host));
         launch_frames::watch_journey_frames(window);
         cx.new(|cx| {
@@ -198,12 +200,13 @@ pub fn open_little_ardia_window(
     let handle = cx.open_window(options, move |window, cx| {
         if regular {
             profiled::watch_window(ardia_profile::FrameSlot::Little, window, cx);
-            dead_click::watch(
-                window,
-                Some(view_host.store()),
-                Surface::Browser(id.clone()),
-            );
         }
+        crate::window_health::watch_frames(window);
+        dead_click::watch(
+            window,
+            Some(view_host.store()),
+            Surface::Browser(id.clone()),
+        );
         cx.new(|cx| little_ardia::LittleArdiaWindowView::new(view_host, id, window, cx))
     })?;
     host.register_gpui_window(target.window_id, handle.into());
@@ -289,6 +292,7 @@ pub fn open_settings_window_with_focus(
     settings::section_telemetry::note_open_asked();
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Settings, window, cx);
+        crate::window_health::watch_frames(window);
         dead_click::watch(window, Some(host.store()), Surface::Settings);
         cx.new(|cx| settings::SettingsWindowView::new(host, window, cx))
     })?;
@@ -319,6 +323,7 @@ pub fn open_plugin_inspector_window(cx: &mut App) -> anyhow::Result<AnyWindowHan
     );
     let handle = cx.open_window(options, |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Settings, window, cx);
+        crate::window_health::watch_frames(window);
         dead_click::watch(window, None, Surface::Inspector);
         cx.new(plugins::inspector::PluginInspectorView::new)
     })?;
@@ -360,6 +365,7 @@ fn open_import(
     options.kind = window::floating_kind_on(crate::platform::current(cx));
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Settings, window, cx);
+        crate::window_health::watch_frames(window);
         dead_click::watch(window, Some(host.store()), Surface::Import);
         cx.new(|cx| import::ImportWindowView::new(host, window, cx))
     })?;
@@ -409,6 +415,7 @@ fn open_setup(
     }
     let handle = cx.open_window(options, move |window, cx| {
         profiled::watch_window(ardia_profile::FrameSlot::Onboarding, window, cx);
+        crate::window_health::watch_frames(window);
         dead_click::watch(window, Some(host.store()), Surface::Onboarding);
         cx.new(|cx| onboarding::OnboardingWindowView::open(host, picker, window, cx))
     })?;

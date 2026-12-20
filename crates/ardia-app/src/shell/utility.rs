@@ -34,6 +34,7 @@ impl Shell {
         match ardia_ui::little_search::open(ui, background, cx) {
             Ok(handle) => {
                 ardia_telemetry::counts::count("little_ardia_search_bar_opens");
+                crate::window_watch::little_search_opened(handle, &self.coordinator);
                 if !background {
                     let _ = handle.update(cx, |_, window, _| window.activate_window());
                 }
@@ -104,6 +105,7 @@ impl Shell {
         if let Some(opening) = opening {
             opening.opened(opened.as_ref().map_or(0, |h| h.window_id().as_u64()));
         }
+
         let handle = match opened {
             Ok(handle) => {
                 crate::window_roles::bring_app_forward(activates, cx);
@@ -145,6 +147,7 @@ impl Shell {
                 }
             }
         };
+        crate::window_watch::utility_opened(handle, kind, cx);
         self.observe_utility(kind, handle, cx);
         crate::window_roles::restack_utilities(&self.coordinator, cx);
         self.utility.insert(kind, handle);

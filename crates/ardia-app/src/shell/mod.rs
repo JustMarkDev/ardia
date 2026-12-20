@@ -140,7 +140,8 @@ fn open_placeholder_with_focus(
         window,
         title: SharedString::from(title.to_owned()),
     };
-    let handle = cx.open_window(options, move |_, cx| {
+    let handle = cx.open_window(options, move |window, cx| {
+        ardia_ui::window_health::watch_frames(window);
         cx.new(move |cx| {
             cx.on_release(|view: &mut PlaceholderView, _| {
                 crate::window_roles::forget_floating(view.window.as_ref())
@@ -154,6 +155,7 @@ fn open_placeholder_with_focus(
 
 fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
     cx.on_window_closed(move |cx, closed| {
+        crate::window_watch::closed(closed);
         Shell::window_closed(&coordinator, closed);
         if let Some(window) = coordinator.state_window_for_gpui(closed) {
             coordinator.unregister_gpui_window(window);
@@ -179,6 +181,7 @@ pub struct Shell {
     onboarding_waits: Option<UtilityWindowKind>,
     pending_focus: Option<(WindowId, Option<String>)>,
     interface_scale: f32,
+    health_refreshed: Option<std::time::Instant>,
 }
 
 pub(crate) const INPUT_WINDOWS: [&str; 5] = [
@@ -204,6 +207,7 @@ impl Shell {
             onboarding_waits: None,
             pending_focus: None,
             interface_scale: ardia_ui::scale::current(),
+            health_refreshed: None,
         }
     }
 
@@ -246,6 +250,7 @@ impl Shell {
 
     pub fn run_pump(&mut self, cx: &mut App) -> bool {
         follow_platform_focus(&self.coordinator, cx);
+        crate::window_watch::pumped(&self.coordinator, &mut self.health_refreshed, cx);
         self.follow_key_utility(cx);
         self.follow_interface_scale(cx);
         if self.apply_effects(cx) {
@@ -369,6 +374,7 @@ impl Shell {
                 }
             }
         };
+        crate::window_watch::opened(handle, crate::window_watch::category(kind), cx);
         crate::window_roles::mark_browser_window(handle, &window, kind, cx);
         self.coordinator
             .register_gpui_window(window.clone(), handle);

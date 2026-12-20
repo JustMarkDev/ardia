@@ -116,6 +116,7 @@ const AREAS: &[&[SocketMethod]] = &[
     super::page_window_drag::METHODS,
     super::features::METHODS,
     super::dev::METHODS,
+    super::debug::METHODS,
 ];
 
 pub fn methods() -> impl Iterator<Item = &'static SocketMethod> {
@@ -179,7 +180,7 @@ mod tests {
         catalog.sort_all_objects();
         assert_eq!(
             format!("{:x}", Sha256::digest(catalog.to_string())),
-            "054279558b141d7172908d47eac6fb9a834bb26f51be8f649d0d6a790125c5d7",
+            "600ee0eb2522c8557f5e478d975ca1dddaf8bfea3dee0965d327ceb8e09d1386",
             "review changes to the ordered socket catalog and its schemas before updating the digest"
         );
     }

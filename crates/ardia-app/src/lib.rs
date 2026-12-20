@@ -263,5 +263,6 @@ pub mod window_corner;
 pub mod window_frames;
 pub mod window_occlusion;
 mod window_present;
+mod window_watch;
 pub use platform::window_roles;
 pub mod windows_updates;

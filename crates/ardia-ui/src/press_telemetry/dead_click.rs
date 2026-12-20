@@ -20,6 +20,7 @@ pub(crate) const DOWNLOADS: u16 = 9;
 pub(crate) const SETTINGS_TOGGLE: u16 = 10;
 pub(crate) const SITE_CONTROLS: u16 = 11;
 pub(crate) const EXTENSIONS: u16 = 12;
+const REPEATED: u8 = 2;
 
 fn control(tag: u16) -> Option<(&'static str, Option<u8>)> {
     Some(match tag {
@@ -60,14 +61,15 @@ impl Surface {
             Self::Browser(id) => {
                 let state = store?.try_snapshot_for(Duration::ZERO)?;
                 let browser = state.window(id.as_str())?;
-                if browser.profile_id.is_incognito()
-                    || state
-                        .active_tab(id.as_str())
-                        .is_some_and(|tab| tab.is_incognito() || tab.live.loading)
-                {
+                let active = state.active_tab(id.as_str());
+                if active.is_some_and(|tab| tab.live.loading) {
                     return None;
                 }
+                let private = browser.profile_id.is_incognito()
+                    || active.is_some_and(|tab| tab.is_incognito());
                 match browser.kind {
+                    WindowKind::Incognito => Some("private"),
+                    WindowKind::Main | WindowKind::LittleArdia if private => Some("private"),
                     WindowKind::Main => Some("main"),
                     WindowKind::LittleArdia => Some("little"),
                     _ => None,
@@ -79,7 +81,11 @@ impl Surface {
             Self::Inspector => Some("inspector"),
             Self::LittleSearch => {
                 let state = store?.try_snapshot_for(Duration::ZERO)?;
-                (!state.last_active_profile().is_incognito()).then_some("little")
+                Some(if state.last_active_profile().is_incognito() {
+                    "private"
+                } else {
+                    "little"
+                })
             }
         }
     }
@@ -177,6 +183,7 @@ pub(crate) fn watch(window: &Window, store: Option<&Arc<BrowserStore>>, surface:
     let mut tracker = Tracker::default();
     let mut pending = None;
     let last = Arc::new(parking_lot::Mutex::new(None));
+    let repeated = Arc::new(parking_lot::Mutex::new(None));
     window
         .on_control_click(move |event, window, cx| {
             drop(pending.take());
@@ -210,6 +217,7 @@ pub(crate) fn watch(window: &Window, store: Option<&Arc<BrowserStore>>, surface:
             let wait = cx.background_executor().timer(GRACE);
             let scope = ardia_telemetry::scope::Carried::here();
             let last = Arc::clone(&last);
+            let repeated = Arc::clone(&repeated);
             let store = store.clone();
             pending = Some(cx.background_executor().spawn(async move {
                 wait.await;
@@ -222,6 +230,11 @@ pub(crate) fn watch(window: &Window, store: Option<&Arc<BrowserStore>>, surface:
                         })
                     {
                         return;
+                    }
+                    if attempt.attempts >= REPEATED
+                        && repeated.lock().replace(attempt.began) != Some(attempt.began)
+                    {
+                        ardia_profile::expect::note(ardia_profile::expect::Signal::DeadClickRepeat);
                     }
                     let mut last = last.lock();
                     if last.is_some_and(|at| now.saturating_duration_since(at) < COOLDOWN) {
@@ -332,12 +345,27 @@ mod tests {
     }
 
     #[test]
-    fn private_and_missing_windows_are_not_reportable() {
+    fn private_windows_report_as_private_and_missing_windows_stay_quiet() {
         let host = MockUiHost::fresh();
         let private = host.open_window(WindowKind::Incognito, None).unwrap();
-        for id in [private, WindowId::new("unknown")] {
-            assert!(Surface::Browser(id).ready(Some(host.store())).is_none());
-        }
+        assert_eq!(
+            Surface::Browser(private).ready(Some(host.store())),
+            Some("private")
+        );
+        assert!(
+            Surface::Browser(WindowId::new("unknown"))
+                .ready(Some(host.store()))
+                .is_none()
+        );
+        let missed = click(&mut Tracker::default(), FIND_CLOSE, false, Instant::now()).unwrap();
+        let fields = Value::Object(missed.fields("private", false));
+        assert_eq!(fields["window_kind"], "private");
+        let mut keys: Vec<_> = fields.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            ["attempts", "control", "reason", "wait_ms", "window_kind"]
+        );
     }
 
     struct Broken;
@@ -350,6 +378,34 @@ mod tests {
                 .observe_control_click(SETTINGS_TOGGLE)
                 .on_click(|_, _, _| {})
         }
+    }
+
+    #[gpui::test]
+    fn a_private_window_reports_its_dead_clicks_as_private_and_notes_the_repeat(
+        cx: &mut TestAppContext,
+    ) {
+        let sharing = crate::tests::page_chrome_counts::sharing_on("dead-click-private");
+        let host = MockUiHost::fresh();
+        let private = host.open_window(WindowKind::Incognito, None).unwrap();
+        let (_, cx) = cx.add_window_view(|window, _| {
+            watch(
+                window,
+                Some(host.store()),
+                Surface::Browser(private.clone()),
+            );
+            Broken
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        cx.simulate_click(point(px(20.), px(20.)), Modifiers::none());
+        cx.executor().advance_clock(GRACE);
+        cx.run_until_parked();
+        let sent = sharing.events(EVENT);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["window_kind"], "private");
+        let text = serde_json::to_string(&sent).unwrap();
+        assert!(!text.contains(private.as_str()), "{text}");
+        assert!(!text.contains("sensitive-test-id"), "{text}");
     }
 
     #[gpui::test]
