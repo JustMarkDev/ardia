@@ -868,6 +868,9 @@ command ([linux-ci.md](linux-ci.md) › Linux releases).
   - `install.sh`.
 - **Running it.** Run the extracted `bin/ardia`. `node scripts/linux/smoke-gpui.mjs --package <tarball> --out <dir>`
   checks the layout, starts it under Xvfb and drives it over `ArdiaControl.sock`.
+  On X11 and on Wayland it also loads a probe extension (`--load-extension`, with
+  `--disable-features=DisableLoadExtensionCommandLineSwitch`), opens it from the page menu through Site Controls, and
+  requires its popup over the page, a click inside it, its own `window.close()` and Ardia still running afterwards.
   With `--wayland` it runs on a headless sway instead (`WLR_BACKENDS=headless`, `WLR_HEADLESS_OUTPUTS=1`, pixman, a private
   `XDG_RUNTIME_DIR`, one 1280x1024 output, no Xwayland and no `DISPLAY`) and also proves the page reached the screen
   and takes input: `grim` must find the smoke page's magenta fill covering exactly the viewport the page reports, with

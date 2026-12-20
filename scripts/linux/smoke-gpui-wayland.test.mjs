@@ -3,9 +3,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync,
 import { join } from "node:path";
 import vm from "node:vm";
 import { inflateSync } from "node:zlib";
-import { FIELD_BOX, FULL_SCREEN_KEYS, GRAIN_MIN_TEXTURE, NEW_TAB_KEYS, PAGE_COLOR, FIELD_COLOR, SMOKE_PAGE, TYPED_TEXT, VIRTUAL_POINTER_MANAGER, captureBacktrace, checkWaylandMappings, displayLaunch, encodePng, findPage, grainLook, pageBackAt, holdVirtualPointer, menuBoxOverPage, pageShare, ESCAPE_KEYS, latestViewport, fillsOutput, libwaylandPaths, parseArgs, sameViewport, parsePpm, runSmoke, sidebarGrainBox, startSway, swayConfig, swayEnv, texture } from "./smoke-gpui.mjs";
+import { EXTENSION_SETTINGS, LOAD_EXTENSION_SWITCH, siteControlsPoint, FIELD_BOX, FULL_SCREEN_KEYS, GRAIN_MIN_TEXTURE, NEW_TAB_KEYS, PAGE_COLOR, FIELD_COLOR, SMOKE_PAGE, TYPED_TEXT, VIRTUAL_POINTER_MANAGER, captureBacktrace, checkWaylandMappings, displayLaunch, encodePng, findPage, grainLook, pageBackAt, holdVirtualPointer, menuBoxOverPage, pageShare, ESCAPE_KEYS, latestViewport, fillsOutput, libwaylandPaths, parseArgs, sameViewport, parsePpm, runSmoke, sidebarGrainBox, startSway, swayConfig, swayEnv, texture } from "./smoke-gpui.mjs";
 import { describe, test } from "node:test";
-import { makeTempDir, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke, deafChromeOptions } from "./smoke-gpui-fixtures.mjs";
+import { EXTENSION_UI, makeTempDir, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke, deafChromeOptions } from "./smoke-gpui-fixtures.mjs";
 
 test("parseArgs takes --wayland", () => {
   assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out"]).wayland, false);
@@ -404,7 +404,10 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
   assert.equal(seen.socket, null);
   assert.equal(seen.display, null);
   assert.equal(seen.session, "wayland");
-  assert.deepEqual(seen.args, ["--no-onboarding"]);
+  const probe = seen.args.find((arg) => arg.startsWith("--load-extension="))?.slice("--load-extension=".length);
+  assert.match(probe ?? "", /ardia-smoke-probe-/);
+  assert.deepEqual(seen.args, ["--no-onboarding", `--load-extension=${probe}`, LOAD_EXTENSION_SWITCH]);
+  assert.equal(existsSync(probe), false, "the probe extension's folder is removed after the smoke");
   const sway = JSON.parse(readFileSync(join(dir, "sway.json"), "utf8"));
   assert.deepEqual([sway.env.DISPLAY, sway.env.WAYLAND_DISPLAY, sway.env.WAYLAND_SOCKET], [null, null, null]);
   assert.equal(sway.env.XDG_RUNTIME_DIR, seen.runtime);
@@ -412,9 +415,12 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
   const centre = [FIELD_RECT.x + FIELD_RECT.width / 2, FIELD_RECT.y + FIELD_RECT.height / 2].map(String);
   const swaymsg = readFileSync(join(dir, "swaymsg.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const menuAt = [PAGE_RECT.x - 24, PAGE_RECT.y + 160].map(String);
+  const click = ({ x, y }) => [["seat", "-", "cursor", "set", String(x), String(y)], ["seat", "-", "cursor", "press", "button1"], ["seat", "-", "cursor", "release", "button1"]];
+  const middle = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
   assert.deepEqual(swaymsg.map((call) => call.args.slice(2)), [
     ["seat", "-", "cursor", "set", ...centre], ["seat", "-", "cursor", "press", "button1"], ["seat", "-", "cursor", "release", "button1"],
     ["seat", "-", "cursor", "set", ...menuAt], ["seat", "-", "cursor", "press", "button3"], ["seat", "-", "cursor", "release", "button3"],
+    ...click(siteControlsPoint(PAGE_RECT, 1)), ...click(middle(EXTENSION_UI.icon)), ...click(middle(EXTENSION_UI.popup)), ...click(middle(EXTENSION_UI.popup)),
   ]);
   assert.ok(swaymsg.every((call) => call.args[0] === "-s" && call.args[1] === call.swaysock && call.wayland === "wayland-1"));
   const [chromeKeys, wtype, fullScreenKeys, fullScreenEscape, escape, barKeys, barEscape] = readFileSync(join(dir, "wtype.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
@@ -423,12 +429,13 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
   assert.deepEqual(escape.args, ESCAPE_KEYS);
   assert.deepEqual(barKeys.args, NEW_TAB_KEYS);
   assert.deepEqual(barEscape.args, ESCAPE_KEYS);
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")), { newTabOpens: "commandBar" });
+  assert.deepEqual(readFileSync(join(dir, "settings.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)), [{ newTabOpens: "commandBar" }, EXTENSION_SETTINGS]);
   assert.deepEqual(chromeKeys.args, NEW_TAB_KEYS);
   assert.equal(chromeKeys.wayland, "wayland-1");
   assert.deepEqual(wtype.args, ["-k", "Shift_L", "-s", "200", "-d", "30", TYPED_TEXT, "-"]);
   assert.equal(wtype.wayland, "wayland-1");
-  assert.deepEqual(readFileSync(join(dir, "wayland.log"), "utf8").trim().split("\n"), ["bind wl_seat v1", `bind ${VIRTUAL_POINTER_MANAGER} v1`, "create_virtual_pointer seat=wl_seat", "destroy virtual pointer"]);
+  const pointerLife = ["bind wl_seat v1", `bind ${VIRTUAL_POINTER_MANAGER} v1`, "create_virtual_pointer seat=wl_seat", "destroy virtual pointer"];
+  assert.deepEqual(readFileSync(join(dir, "wayland.log"), "utf8").trim().split("\n"), [...pointerLife, ...pointerLife], "the page stages and the extension stage each hold the seat's pointer and let it go");
   const summary = readFileSync(join(out, "smoke-gpui.md"), "utf8");
   assert.match(summary, /PASS  headless sway serving wayland-1 on a 1280x1024 output \(HEADLESS-1\), with no X display/);
   assert.match(summary, /PASS  chrome input: with no web page open, wtype typed Ctrl\+T into Ardia and it opened a tab \(0 -> 1\)/);
@@ -447,6 +454,10 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
   assert.deepEqual(JSON.parse(readFileSync(join(dir, "look.json"), "utf8")), grainLook(0));
   assert.match(summary, /PASS  grain: a theme with grain 1 textures the 216x270 sidebar box at \(12,550\) at \d+\.\d\d levels between neighbouring pixels, against 0\.00 at grain 0 \(wayland-sidebar-flat\.png, wayland-sidebar-grain\.png\)/);
   assert.ok(existsSync(join(out, "wayland-sidebar-flat.png")) && existsSync(join(out, "wayland-sidebar-grain.png")));
+  assert.match(summary, /PASS  extension: a click on Site Controls at \(1217,79\) opened the page menu on Wayland, listing the probe at \(1000,300\)/);
+  assert.match(summary, /PASS  extension: clicking it opened its popup on Wayland, the 320x240 at \(900,110\) it draws once loaded, over the page/);
+  assert.match(summary, /PASS  extension: a click inside the popup reached it, a second one closed it with window\.close\(\), no click reached the page and Ardia keeps running/);
+  assert.ok(["menu", "popup", "popup-click", "popup-closed"].every((shot) => existsSync(join(out, `wayland-extension-${shot}.png`))));
   assert.match(summary, /PASS  \/proc maps: the browser process \d+ maps only the packaged libwayland-client\.so\.0/);
   assert.match(summary, /PASS  pages ran natively on Wayland \(wayland-1\)/);
   assert.match(summary, /PASS  quit -> exited cleanly with code 0/);
@@ -457,6 +468,14 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
 });
 
 describe("isolated wayland smoke scenarios", { concurrency: 2 }, () => {
+test("a Wayland click on an extension in the page menu that opens no popup fails the smoke (#8400)", async (t) => {
+  const { dir } = await failingWaylandSmoke(t, (dir) => {
+    writeFileSync(join(dir, "extension-behaviour.json"), JSON.stringify({ opensPopup: false }));
+    return {};
+  }, /extension: clicking the probe at \(1008,308\) in the page menu opened no popup on Wayland: none of the popup's rgb\(0, 255, 255\) is on screen \(wayland-extension-popup\.png, #8400\)/);
+  assert.equal(readFileSync(join(dir, "wayland.log"), "utf8").trim().split("\n").filter((line) => line === "destroy virtual pointer").length, 2, "the extension stage lets the seat's pointer go even when it fails");
+});
+
 test("a page the compositor resizes after it reported ready is checked at its new size, not the frozen first one", async (t) => {
   const dir = makeTempDir(t);
   const out = join(dir, "out");

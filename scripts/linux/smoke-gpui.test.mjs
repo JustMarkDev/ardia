@@ -4,9 +4,9 @@ import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
-import { FIELD_COLOR, PAGE_COLOR, X11_COMMAND_BAR_SHOTS, X11_MENU_SHOTS, verifyX11CommandBar, backtraceCommand, displayLaunch, isTransientStartupTimeout, menuBoxOverPage, pagePressAway, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
+import { EXTENSION_SETTINGS, LOAD_EXTENSION_SWITCH, PROBE_NAME, siteControlsPoint, verifyExtensionPopup, FIELD_COLOR, PAGE_COLOR, X11_COMMAND_BAR_SHOTS, X11_MENU_SHOTS, verifyX11CommandBar, backtraceCommand, displayLaunch, isTransientStartupTimeout, menuBoxOverPage, pagePressAway, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
 import { test } from "node:test";
-import { paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT } from "./smoke-gpui-fixtures.mjs";
+import { EXTENSION_UI, extensionDraw, extensionPress, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT } from "./smoke-gpui-fixtures.mjs";
 
 test("parseArgs validates required flags and options", () => {
   const parsed = parseArgs(["--app", "/tmp/app", "--out", "/tmp/out", "--expected-version", "0.2.50", "--timeout-seconds", "30", "--no-xvfb", "--require-ubo", "--layout-only"]);
@@ -1135,6 +1135,85 @@ test("the X11 command bar check fails when the click reaches the page other than
   await assert.rejects(never.run, /command bar: a click on the page at \(990,775\) closed the command bar but reached the page 0 times, not once/);
   const typed = x11CommandBarRun(t, { pageClickClosesBar: true, chordReachesField: true });
   await assert.rejects(typed.run, /command bar: Ctrl\+T and the click reached the page's field/);
+});
+
+test("displayLaunch loads the probe extension in the first launch only, with the switch Chromium needs for --load-extension", () => {
+  const launch = displayLaunch({ xvfb: false, extensionDir: "/tmp/probe" }, "/opt/ardia/bin/ardia", {});
+  assert.deepEqual(launch.args.slice(-2), ["--load-extension=/tmp/probe", LOAD_EXTENSION_SWITCH]);
+  assert.ok(!launch.ardiaArgs.some((arg) => arg.startsWith("--load-extension")), "hand-off launches never reload it");
+});
+
+function extensionRun(t, behaviour = {}, { names = [PROBE_NAME], status = { started: true, windows: 1 }, crashAfterMs = null, settleMs = 20, stageTimeoutMs = 1_000 } = {}) {
+  const outRoot = makeTempDir(t);
+  let now = 0;
+  const clock = () => now;
+  const wait = async (ms) => {
+    now += ms;
+    await new Promise((done) => setImmediate(done));
+  };
+  let state = {};
+  const presses = [];
+  const settings = [];
+  let pageClicks = 0;
+  const click = (point) => {
+    presses.push(point);
+    const pressed = extensionPress(state, point, clock(), EXTENSION_UI, behaviour);
+    state = pressed.state;
+    pageClicks += Number(pressed.page);
+  };
+  const capture = (name) => {
+    const screen = x11Screen({ menu: false });
+    extensionDraw(state, (box, colour) => {
+      for (let y = box.y; y < box.y + box.height; y += 1) for (let x = box.x; x < box.x + box.width; x += 1) screen.pixels.set(colour, (y * OUTPUT.width + x) * 3);
+    }, clock(), EXTENSION_UI, behaviour);
+    writeFileSync(join(outRoot, name), "");
+    return screen;
+  };
+  const control = async (method) => (method === "status" ? status : names.map((name) => ({ name })));
+  const results = [];
+  const run = verifyExtensionPopup({
+    viewport: () => ({ width: PAGE_RECT.width, height: PAGE_RECT.height, scale: 1 }), capture, click, control, setSettings: async (values) => settings.push(values),
+    pageClicks: () => pageClicks, exited: () => (crashAfterMs !== null && state.closedAt !== null && state.closedAt !== undefined && clock() - state.closedAt >= crashAfterMs ? { code: null, signal: "SIGSEGV" } : null), results, where: "on X11", prefix: "x11", tools: { stageTimeoutMs, settleMs, clock, wait },
+  });
+  return { run, results, presses, settings, outRoot };
+}
+
+const middle = (box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+
+test("the extension check opens the probe from the page menu, waits for its popup to load, clicks inside it and lets it close itself", async (t) => {
+  const { run, results, presses, settings, outRoot } = extensionRun(t, { loadMs: 600 });
+  await run;
+  assert.deepEqual(presses, [siteControlsPoint(PAGE_RECT, 1), middle(EXTENSION_UI.icon), middle(EXTENSION_UI.popup), middle(EXTENSION_UI.popup)]);
+  assert.deepEqual(settings, [EXTENSION_SETTINGS]);
+  assert.deepEqual(results, [
+    "PASS  extension: a click on Site Controls at (1217,79) opened the page menu on X11, listing the probe at (1000,300) (x11-extension-menu.png)",
+    "PASS  extension: clicking it opened its popup on X11, the 320x240 at (900,110) it draws once loaded, over the page (x11-extension-popup.png)",
+    "PASS  extension: a click inside the popup reached it, a second one closed it with window.close(), no click reached the page and Ardia keeps running (x11-extension-popup-click.png, x11-extension-popup-closed.png)",
+  ]);
+  assert.ok(["page", "menu", "popup", "popup-click", "popup-closed"].every((name) => existsSync(join(outRoot, `x11-extension-${name}.png`))));
+});
+
+test("the extension check fails when clicking the extension in the page menu opens no popup (#8400)", async (t) => {
+  const { run, results } = extensionRun(t, { opensPopup: false });
+  await assert.rejects(run, /extension: clicking the probe at \(1008,308\) in the page menu opened no popup on X11: none of the popup's rgb\(0, 255, 255\) is on screen \(x11-extension-popup\.png, #8400\)/);
+  assert.equal(results.length, 1);
+});
+
+test("the extension check names the step that goes wrong", async (t) => {
+  const cases = [
+    [{}, { names: ["uBlock Origin"] }, /not among the extensions Ardia lists \(uBlock Origin\)/],
+    [{ menuOpens: false }, {}, /a click on Site Controls at \(1217,79\) showed no page menu listing the probe: 0 pixels of the probe's rgb\(0, 255, 0\) icon are on screen/],
+    [{ loadMs: 60_000 }, {}, /opened no popup on X11: none of the popup's rgb\(0, 255, 255\) is on screen/],
+    [{ cardSize: { width: 160, height: 120 } }, {}, /opened no popup on X11: the popup's rgb\(0, 255, 255\) spans 160x120 at \(900,110\), not the 320x240 it draws once loaded/],
+    [{ outsidePage: true }, {}, /the popup's 320x240 at \(20,110\) lies outside the page's 1000x900 at \(240,100\), not in a popover over it/],
+    [{ takesClicks: false }, {}, /a click inside the popup at \(1060,230\) never reached it: none of the popup's rgb\(255, 128, 0\) is on screen/],
+    [{ closesItself: false }, {}, /a second click in the popup asked it to window\.close\(\), but 76800 pixels of the popup are on screen/],
+    [{}, { crashAfterMs: 0 }, /Ardia exited \(code=null, signal=SIGSEGV\) while waiting for the popup to close itself/],
+    [{}, { crashAfterMs: 150, settleMs: 400 }, /Ardia exited \(code=null, signal=SIGSEGV\) after the popup closed itself/],
+    [{}, { status: { started: false, windows: 0 } }, /after the popup closed itself, status reported no started window/],
+    [{ clicksReachPage: true }, {}, /clicks on Site Controls, the probe and its popup reached the page \(2 more page clicks\)/],
+  ];
+  await Promise.all(cases.map(([behaviour, options, pattern]) => assert.rejects(extensionRun(t, behaviour, options).run, pattern)));
 });
 
 test("runSmoke retries hello and status when Ardia transiently times out during cold startup", async (t) => {

@@ -44,6 +44,9 @@ Verifies a packaged Linux GPUI Ardia build end to end under Xvfb, or natively on
      - the packaged features (scripts/verify-packaged-features.mjs, in this same launch): content blocking answers
        Settings, uBlock Origin blocks an ad request, Settings › Updates is set up, Settings copy names no other
        platform, extensions are listed and chrome://extensions renders (features/features.md beside smoke-gpui.md)
+     - on X11 (unless --no-menu) and on Wayland, a probe extension loaded with --load-extension: a click on Site Controls
+       lists it, a click on it opens its popup over the page once loaded, a click inside reaches the popup and a second
+       one closes it with window.close(), and Ardia keeps running (x11-extension-*.png, wayland-extension-*.png)
      - quit (quitting=true, clean exit code 0)
   4. Checks scratch-data/logs/launch.log for app start failures.
   When Ardia dies from a signal before opening its socket, it runs once more under gdb
@@ -79,7 +82,7 @@ Options:
                          compositing desktop as on GNOME, KDE and XWayland and hosted pages take the frame-hint path;
                          the launch fails if no compositor comes up or the one it started goes away
   --no-features          skip the packaged feature checks (scripts/verify-packaged-features.mjs)
-  --no-menu              skip the X11 sidebar menu and command bar checks
+  --no-menu              skip the X11 sidebar menu, command bar and extension popup checks
   --features-known ID    report feature check ID as a known gap on top of its KNOWN_GAPS (repeatable)
   -h, --help             show this help`;
 
@@ -541,7 +544,7 @@ export const XVFB_SCREEN = { width: 1280, height: 1024 };
 export const XVFB_ARGS = ["-a", "-s", `-screen 0 ${XVFB_SCREEN.width}x${XVFB_SCREEN.height}x24`];
 export const SHARED_WAYLAND_LIBRARY = "libwayland-client.so.0";
 
-export function displayLaunch({ xvfb = true, wayland = null, noSandbox = false, compositor = false, remoteDebuggingPort = null }, launcher, baseEnv) {
+export function displayLaunch({ xvfb = true, wayland = null, noSandbox = false, compositor = false, remoteDebuggingPort = null, extensionDir = null }, launcher, baseEnv) {
   const env = { ...baseEnv };
   const ardiaArgs = ["--no-onboarding"];
   delete env.WAYLAND_SOCKET;
@@ -559,7 +562,7 @@ export function displayLaunch({ xvfb = true, wayland = null, noSandbox = false, 
   if (noSandbox) ardiaArgs.push("--no-sandbox");
   const underXvfb = xvfb && !wayland;
   const composited = compositor && !wayland;
-  const firstArgs = remoteDebuggingPort ? [...ardiaArgs, `--remote-debugging-port=${remoteDebuggingPort}`] : ardiaArgs;
+  const firstArgs = [...ardiaArgs, ...(remoteDebuggingPort ? [`--remote-debugging-port=${remoteDebuggingPort}`] : []), ...(extensionDir ? [`--load-extension=${extensionDir}`, LOAD_EXTENSION_SWITCH] : [])];
   const [command, args] = wayland ? [launcher, firstArgs] : launchCommand({ launcher, args: firstArgs, xvfb: underXvfb, compositor: composited });
   return { command, args, ardiaArgs, env, xvfb: underXvfb, compositor: composited };
 }
@@ -2091,6 +2094,110 @@ export async function verifyX11CommandBar({ display, server, outRoot, page, scal
   }
 }
 
+export const PROBE_NAME = "Ardia Smoke Probe";
+export const PROBE_ICON_COLOR = [0, 255, 0];
+export const PROBE_POPUP_COLOR = [0, 255, 255];
+export const PROBE_CLICKED_COLOR = [255, 128, 0];
+export const PROBE_POPUP_SIZE = { width: 320, height: 240 };
+export const PROBE_LOAD_MS = 500;
+export const LOAD_EXTENSION_SWITCH = "--disable-features=DisableLoadExtensionCommandLineSwitch";
+export const EXTENSION_SETTINGS = { windowButtons: "hidden", addressBarButtons: "always" };
+
+export function writeProbeExtension(dir) {
+  const icon = Buffer.alloc(48 * 48 * 3);
+  for (let at = 0; at < icon.length; at += 3) icon.set(PROBE_ICON_COLOR, at);
+  const files = {
+    "manifest.json": JSON.stringify({ manifest_version: 3, name: PROBE_NAME, version: "1.0", action: { default_popup: "popup.html", default_icon: { 32: "icon.png" } }, icons: { 48: "icon.png", 128: "icon.png" } }),
+    "icon.png": encodePng({ width: 48, height: 48, pixels: icon }),
+    "popup.html": `<!doctype html><html><head><meta charset="utf-8"><style>
+html, body { margin: 0; overflow: hidden; }
+body { width: 160px; height: 120px; background: rgb(64, 64, 64); }
+.loaded body { width: ${PROBE_POPUP_SIZE.width}px; height: ${PROBE_POPUP_SIZE.height}px; background: ${css(PROBE_POPUP_COLOR)}; }
+.loaded.clicked body { background: ${css(PROBE_CLICKED_COLOR)}; }
+</style></head><body><script src="popup.js"></script></body></html>`,
+    "popup.js": `const root = document.documentElement;
+setTimeout(() => root.classList.add("loaded"), ${PROBE_LOAD_MS});
+document.addEventListener("click", () => (root.classList.contains("clicked") ? window.close() : root.classList.add("clicked")));`,
+  };
+  for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
+  return dir;
+}
+
+export function siteControlsPoint(page, scale) {
+  return { x: page.x + page.width - Math.round(23 * scale), y: page.y - Math.round(21 * scale) };
+}
+
+const centre = (box) => ({ x: box.x + Math.floor(box.width / 2), y: box.y + Math.floor(box.height / 2) });
+const at = (box) => `${box.width}x${box.height} at (${box.x},${box.y})`;
+
+export function probePopup(image, page, scale, colour = PROBE_POPUP_COLOR) {
+  const box = colourBox(image, colour);
+  const want = { width: Math.round(PROBE_POPUP_SIZE.width * scale), height: Math.round(PROBE_POPUP_SIZE.height * scale) };
+  const near = (a, b) => Math.abs(a - b) <= Math.max(2, Math.round(2 * scale));
+  if (!box.count) return { ok: false, why: `none of the popup's ${css(colour)} is on screen` };
+  if (!near(box.width, want.width) || !near(box.height, want.height)) return { ok: false, why: `the popup's ${css(colour)} spans ${at(box)}, not the ${want.width}x${want.height} it draws once loaded` };
+  const inside = box.x >= page.x && box.y >= page.y && box.x + box.width <= page.x + page.width && box.y + box.height <= page.y + page.height;
+  if (!inside) return { ok: false, why: `the popup's ${at(box)} lies outside the page's ${at(page)}, not in a popover over it` };
+  return { ok: true, box };
+}
+
+export async function verifyExtensionPopup({ viewport, capture, click, control, setSettings, pageClicks, exited, results, where, prefix, tools = {} }) {
+  const clock = tools.clock ?? (() => performance.now());
+  const wait = tools.wait ?? waitTick;
+  const shot = (name) => `${prefix}-extension-${name}.png`;
+  const until = async (name, judge, what) => {
+    const deadline = clock() + (tools.stageTimeoutMs ?? 15_000);
+    for (;;) {
+      const exit = exited();
+      if (exit) throw new Error(`extension: Ardia exited (code=${exit.code}, signal=${exit.signal}) while waiting for ${what} (${shot(name)})`);
+      const verdict = judge(await capture(shot(name)));
+      if (verdict.ok || clock() >= deadline) return verdict;
+      await wait(200);
+    }
+  };
+  const listed = await control("extensions.list", {});
+  const names = Array.isArray(listed) ? listed.map((extension) => extension?.name) : [];
+  if (!names.includes(PROBE_NAME)) throw new Error(`extension: the probe loaded with --load-extension is not among the extensions Ardia lists (${names.join(", ") || "none"})`);
+  await setSettings(EXTENSION_SETTINGS);
+  const shown = await until("page", (image) => findPage(image, viewport()), "the page to show");
+  if (!shown.ok) throw new Error(`extension: ${shown.why} (${shot("page")})`);
+  const { page } = shown;
+  const { scale } = viewport();
+  const clicksBefore = pageClicks();
+  const site = siteControlsPoint(page, scale);
+  await click(site);
+  const menu = await until("menu", (image) => {
+    const box = colourBox(image, PROBE_ICON_COLOR);
+    return box.count >= 100 * scale * scale ? { ok: true, box } : { ok: false, why: `${box.count} pixels of the probe's ${css(PROBE_ICON_COLOR)} icon are on screen` };
+  }, "the page menu to list the probe");
+  if (!menu.ok) throw new Error(`extension: a click on Site Controls at (${site.x},${site.y}) showed no page menu listing the probe: ${menu.why} (${shot("menu")})`);
+  results.push(`PASS  extension: a click on Site Controls at (${site.x},${site.y}) opened the page menu ${where}, listing the probe at (${menu.box.x},${menu.box.y}) (${shot("menu")})`);
+  const row = centre(menu.box);
+  await click(row);
+  const popup = await until("popup", (image) => probePopup(image, page, scale), "the probe's popup");
+  if (!popup.ok) throw new Error(`extension: clicking the probe at (${row.x},${row.y}) in the page menu opened no popup ${where}: ${popup.why} (${shot("popup")}, #8400)`);
+  results.push(`PASS  extension: clicking it opened its popup ${where}, the ${at(popup.box)} it draws once loaded, over the page (${shot("popup")})`);
+  const inside = centre(popup.box);
+  await click(inside);
+  const clicked = await until("popup-click", (image) => probePopup(image, page, scale, PROBE_CLICKED_COLOR), "the popup to take a click");
+  if (!clicked.ok) throw new Error(`extension: a click inside the popup at (${inside.x},${inside.y}) never reached it: ${clicked.why} (${shot("popup-click")})`);
+  await click(inside);
+  const closed = await until("popup-closed", (image) => {
+    const left = colourBox(image, PROBE_POPUP_COLOR).count + colourBox(image, PROBE_CLICKED_COLOR).count;
+    const share = pageShare(image, popup.box);
+    return { ok: !left && share >= 0.98, why: `${left} pixels of the popup are on screen and ${(share * 100).toFixed(1)}% of its box shows the page` };
+  }, "the popup to close itself");
+  if (!closed.ok) throw new Error(`extension: a second click in the popup asked it to window.close(), but ${closed.why} (${shot("popup-closed")})`);
+  await wait(tools.settleMs ?? 500);
+  const exit = exited();
+  if (exit) throw new Error(`extension: Ardia exited (code=${exit.code}, signal=${exit.signal}) after the popup closed itself`);
+  const status = await control("status", {});
+  if (!statusReady(status)) throw new Error(`extension: after the popup closed itself, status reported no started window: ${JSON.stringify(status)}`);
+  const reached = pageClicks() - clicksBefore;
+  if (reached !== 0) throw new Error(`extension: clicks on Site Controls, the probe and its popup reached the page (${reached} more page clicks)`);
+  results.push(`PASS  extension: a click inside the popup reached it, a second one closed it with window.close(), no click reached the page and Ardia keeps running (${shot("popup-click")}, ${shot("popup-closed")})`);
+}
+
 export async function waitForPaint(display, sample, deadline) {
   let last = null;
   let lastError = null;
@@ -2141,6 +2248,7 @@ export async function runSmoke(options) {
   let keyboard = null;
   let swayStarting = null;
   let swayRuntime = null;
+  let probeDir = null;
   const recording = recordingSlot(results, options.recorderStopMs);
   const settleRecording = (strict) => recording.settle(strict);
   const record = async (spec, env) => {
@@ -2183,6 +2291,7 @@ export async function runSmoke(options) {
           }
         } finally {
           if (swayRuntime) rmSync(swayRuntime, { recursive: true, force: true });
+          if (probeDir) rmSync(probeDir, { recursive: true, force: true });
         }
         if (scratch) {
           try {
@@ -2279,12 +2388,13 @@ export async function runSmoke(options) {
 
     seedSession(dataDir);
     server = await startSmokeServer();
+    if (sway || options.menu) probeDir = writeProbeExtension(mkdtempSync(join(tmpdir(), "ardia-smoke-probe-")));
 
     const cdpPort = options.features ? await freePort() : null;
     const baseEnv = { ...process.env, ARDIA_BACKGROUND: "1", ARDIA_DATA_DIR: dataDir, RUST_LOG: "info", [RUN_MARKER]: randomUUID() };
     if (sway) baseEnv.ARDIA_LOG = "info,gpui_wayland_keyboard=debug";
     const { command, args, ardiaArgs, env, xvfb, compositor } = displayLaunch(
-      { xvfb: options.xvfb, wayland: sway, noSandbox: options.noSandbox, compositor: options.compositor, remoteDebuggingPort: cdpPort },
+      { xvfb: options.xvfb, wayland: sway, noSandbox: options.noSandbox, compositor: options.compositor, remoteDebuggingPort: cdpPort, extensionDir: probeDir },
       layout.launcher,
       baseEnv,
     );
@@ -2437,6 +2547,17 @@ export async function runSmoke(options) {
       const lastTab = Array.isArray(tabs) ? tabs.find((item) => item.id === opened.tab) : null;
       throw new Error(`tab ${opened.tab} did not finish loading ${server.url} (hits=${server.hits()}, tab=${JSON.stringify(lastTab)})`);
     }
+    const keepShot = (name, image) => {
+      writeFileSync(join(outRoot, name), encodePng(image));
+      return image;
+    };
+    const extensionStage = {
+      viewport: () => latestViewport(server.events("ready")),
+      control: async (method, params) => client.request(reqId++, method, params),
+      pageClicks: () => server.events("click").length,
+      exited: () => exitInfo,
+      results,
+    };
     results.push(`PASS  new_tab + list_tabs -> loaded ${loadedTab.id} (${loadedTab.url}, title='${loadedTab.title}', hits=${server.hits()}, total tabs=${tabs.length})`);
 
     if (sway) {
@@ -2454,6 +2575,26 @@ export async function runSmoke(options) {
       keyboard.check();
       await verifyWaylandPage({ sway, server, outRoot, runtime: layout.runtime, pids: () => (family ? family.pids() : []), exited: () => exitInfo, results, setSettings, setLook, tools });
       keyboard.check();
+      if (probeDir) {
+        const env = clientEnv(sway);
+        const seat = (...args) => runTool(options.swaymsg ?? "swaymsg", ["-s", sway.ipc, "seat", "-", "cursor", ...args], env, "swaymsg");
+        const frame = join(sway.runtimeDir, "extension.ppm");
+        const pointer = await holdVirtualPointer(sway);
+        try {
+          await verifyExtensionPopup({ ...extensionStage, setSettings, where: "on Wayland", prefix: "wayland", tools,
+            capture: async (name) => {
+              rmSync(frame, { force: true });
+              await runTool(options.grim ?? "grim", ["-t", "ppm", frame], env, "grim");
+              return keepShot(name, parsePpm(readFileSync(frame)));
+            },
+            click: async ({ x, y }) => {
+              for (const [args, pause] of [[["set", String(x), String(y)], 150], [["press", "button1"], 50], [["release", "button1"], 0]]) await seat(...args).then(() => waitTick(pause));
+            } });
+        } finally {
+          pointer.close();
+        }
+        keyboard.check();
+      }
     } else {
       const display = xDisplay();
       const paint = await waitForPaint(display, options.sampleScreen ?? sampleScreenWithX11, Date.now() + (options.paintSeconds ?? 30) * 1000);
@@ -2469,6 +2610,16 @@ export async function runSmoke(options) {
           return set;
         };
         await verifyX11CommandBar({ display, server, outRoot, page: shown.page, scale: shown.scale, results, setSettings, tools });
+        if (probeDir) {
+          const frame = join(outRoot, "x11-frame.ppm");
+          const shoot = options.captureX11 ?? ((path) => captureX11Frame(display, path));
+          const press = options.clickX11 ?? ((point, button) => clickX11(display, point, button));
+          try {
+            await verifyExtensionPopup({ ...extensionStage, setSettings, where: "on X11", prefix: "x11", tools, capture: async (name) => keepShot(name, await shoot(frame)), click: (point) => press(point, 1) });
+          } finally {
+            rmSync(frame, { force: true });
+          }
+        }
       }
     }
 

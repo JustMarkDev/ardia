@@ -5,6 +5,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { FIELD_BOX, PAGE_COLOR, FIELD_COLOR, PAINT_MIN_PIXELS, runSmoke } from "./smoke-gpui.mjs";
+import { PROBE_CLICKED_COLOR, PROBE_ICON_COLOR, PROBE_POPUP_COLOR, siteControlsPoint } from "./smoke-gpui.mjs";
 
 const paintedScreen = () => ({ width: 1280, height: 1024, matched: PAINT_MIN_PIXELS + 1 });
 const blankScreen = () => ({ width: 1280, height: 1024, matched: 0 });
@@ -314,11 +315,53 @@ if (args.includes("button3")) {
   const focus = ${JSON.stringify(join(dir, "pointer-focus"))};
   if (args.includes("release") && (!existsSync(focus) || readFileSync(focus, "utf8") === "app")) writeFileSync(${JSON.stringify(join(dir, "menu-open"))}, readFileSync(${JSON.stringify(join(dir, "cursor"))}, "utf8"));
 } else if (args.includes("press")) {
+  ${extensionUiScript(dir)}
+  const [x, y] = JSON.parse(readFileSync(${JSON.stringify(join(dir, "cursor"))}, "utf8"));
+  const pressed = extensionPress(extensionRead("ui", {}), { x, y }, Date.now(), extensionUi, extensionRead("behaviour", {}));
+  writeFileSync(extensionFile("ui"), JSON.stringify(pressed.state));
   const origin = readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8");
-  for (let count = 1; count <= ${clicks}; count += 1) await fetch(origin + "/event?type=click&count=" + count + "&seq=" + (10 + count));
+  if (pressed.page) for (let count = 1; count <= ${clicks}; count += 1) await fetch(origin + "/event?type=click&count=" + count + "&seq=" + (10 + count));
 }
 `);
 }
+
+const EXTENSION_UI = {
+  site: siteControlsPoint(PAGE_RECT, 1),
+  menu: { x: 980, y: 110, width: 250, height: 380 },
+  icon: { x: 1000, y: 300, width: 16, height: 16 },
+  popup: { x: 900, y: 110, width: 320, height: 240 },
+  outside: { x: 20, y: 110, width: 320, height: 240 },
+  colours: { icon: PROBE_ICON_COLOR, popup: PROBE_POPUP_COLOR, clicked: PROBE_CLICKED_COLOR, loading: [64, 64, 64], menu: [40, 40, 40] },
+};
+
+function extensionPress(state, point, now, ui, behaviour) {
+  const inside = (box) => point.x >= box.x && point.x < box.x + box.width && point.y >= box.y && point.y < box.y + box.height;
+  if (state.popup && inside(ui.popup)) {
+    const clicks = state.popup.clicks + (behaviour.takesClicks === false ? 0 : 1);
+    const closes = clicks >= 2 && behaviour.closesItself !== false;
+    return { state: { ...state, popup: closes ? null : { ...state.popup, clicks }, closedAt: closes ? now : null }, page: behaviour.clicksReachPage === true };
+  }
+  if (state.menu && inside(ui.icon)) return { state: { menu: false, popup: behaviour.opensPopup === false ? null : { opened: now, clicks: 0 } }, page: false };
+  if (Math.abs(point.x - ui.site.x) <= 4 && Math.abs(point.y - ui.site.y) <= 4) return { state: { ...state, menu: behaviour.menuOpens !== false }, page: false };
+  return { state, page: true };
+}
+
+function extensionDraw(state, fill, now, ui, behaviour) {
+  if (state.menu) [[ui.menu, ui.colours.menu], [ui.icon, ui.colours.icon]].forEach(([box, colour]) => fill(box, colour));
+  if (!state.popup) return;
+  const loaded = now - state.popup.opened >= (behaviour.loadMs ?? 0);
+  fill(!loaded ? { ...ui.popup, width: 160, height: 120 } : behaviour.outsidePage ? ui.outside : { ...ui.popup, ...behaviour.cardSize }, !loaded ? ui.colours.loading : state.popup.clicks ? ui.colours.clicked : ui.colours.popup);
+}
+
+function extensionUiScript(dir) {
+  return `const extensionUi = ${JSON.stringify(EXTENSION_UI)};
+const extensionFile = (name) => ${JSON.stringify(dir)} + "/extension-" + name + ".json";
+const extensionRead = (name, empty) => (existsSync(extensionFile(name)) ? JSON.parse(readFileSync(extensionFile(name), "utf8")) : empty);
+${extensionPress.toString()}
+${extensionDraw.toString()}`;
+}
+
+export { EXTENSION_UI, extensionPress, extensionDraw };
 
 const WTYPE_MODIFIER_KEYS = ["Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Super_L", "Super_R"];
 
@@ -476,6 +519,8 @@ const look = ${JSON.stringify(join(dir, "look.json"))};
 if (!${dropsGrain} && existsSync(look) && (${keepsGrain} || JSON.parse(readFileSync(look, "utf8")).grain > 0)) {
   for (let y = 0; y < height; y += 1) for (let x = 0; x < ${PAGE_RECT.x}; x += 1) if ((x * 7 + y * 13) % 5 === 0) pixels.set([12, 12, 12], (y * width + x) * 3);
 }
+${extensionUiScript(dir)}
+extensionDraw(extensionRead("ui", {}), fill, Date.now(), extensionUi, extensionRead("behaviour", {}));
 writeFileSync(args.at(-1), Buffer.concat([Buffer.from("P6\\n" + width + " " + height + "\\n255\\n"), pixels]));
 `);
 }
@@ -515,7 +560,12 @@ const tabs = [];`,
       '} else if (req.method === "quit") {',
       `} else if (req.method === "settings.set") {
         writeFileSync(${JSON.stringify(join(dir, "settings.json"))}, JSON.stringify(req.params.values));
+        appendFileSync(${JSON.stringify(join(dir, "settings.log"))}, JSON.stringify(req.params.values) + "\\n");
         socket.write(JSON.stringify({ id: req.id, result: { changed: Object.keys(req.params.values), values: req.params.values } }) + "\\n");
+      } else if (req.method === "extensions.list") {
+        const folder = process.argv.find((arg) => arg.startsWith("--load-extension="))?.slice(17);
+        const loads = folder && process.argv.includes("--disable-features=DisableLoadExtensionCommandLineSwitch") && existsSync(join(folder, "manifest.json"));
+        socket.write(JSON.stringify({ id: req.id, result: loads ? [JSON.parse(readFileSync(join(folder, "manifest.json"), "utf8"))] : [] }) + "\\n");
       } else if (req.method === "profiles.setLook") {
         writeFileSync(${JSON.stringify(join(dir, "look.json"))}, JSON.stringify(req.params.theme));
         socket.write(JSON.stringify({ id: req.id, result: { profile: req.params.profile } }) + "\\n");
