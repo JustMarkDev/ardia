@@ -109,6 +109,7 @@ impl Translator for FakeTranslator {
 #[derive(Default)]
 struct Page {
     active: bool,
+    next_fails: bool,
     served: bool,
     applied: Vec<(i64, Option<String>)>,
     reverted: usize,
@@ -167,6 +168,7 @@ impl Harness {
                     page.active = true;
                     json!(true)
                 }
+                PageOp::Next if page.next_fails => return Err(ardia_engine::EngineError::Cancelled),
                 PageOp::Next => {
                     page.asked.push(args);
                     let first = !page.served;
@@ -344,6 +346,33 @@ fn a_finished_translation_takes_its_progress_toast_away() {
     assert!(h.app.translate_view(&tab).translated);
     assert!(*shown.lock(), "a slow model shows the progress toast");
     assert_eq!(h.toasts(), vec!["Translated to English".to_owned()]);
+}
+
+#[test]
+fn a_first_pass_that_loses_the_page_reverts_it_and_can_translate_again() {
+    let h = Harness::new(false);
+    let tab = h.open("https://lemonde.fr/");
+    h.loaded(&tab);
+    h.page.lock().next_fails = true;
+    h.app
+        .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
+    h.pump();
+    assert!(!h.app.translate_view(&tab).translated);
+    assert!(!h.page.lock().active);
+    assert_eq!(h.page.lock().reverted, 2);
+    let token = h.model.opened.lock()[0].clone();
+    assert!(h.model.cancelled.lock().contains(&token));
+    assert!(
+        !h.toasts()
+            .iter()
+            .any(|t| t.starts_with("Translation error"))
+    );
+
+    h.page.lock().next_fails = false;
+    h.app
+        .send(HostCommand::SiteAnswer(tab.clone(), SiteAnswer::Translate));
+    h.pump();
+    assert!(h.app.translate_view(&tab).translated);
 }
 
 #[test]
