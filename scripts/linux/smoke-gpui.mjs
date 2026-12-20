@@ -1135,9 +1135,11 @@ function describeSwayFocus(tree) {
   return "nothing is focused";
 }
 
-export async function waitForSwayFocusedView({ sway, exited, timeoutMs, swaymsg = "swaymsg" }) {
+const monotonicClock = () => performance.now();
+
+export async function waitForSwayFocusedView({ sway, exited, timeoutMs, swaymsg = "swaymsg", clock = monotonicClock }) {
   const env = clientEnv(sway);
-  const deadline = Date.now() + timeoutMs;
+  const deadline = clock() + timeoutMs;
   let last = "swaymsg listed no tree yet";
   for (;;) {
     const exit = exited();
@@ -1158,7 +1160,7 @@ export async function waitForSwayFocusedView({ sway, exited, timeoutMs, swaymsg 
     } catch (error) {
       last = error.message.slice(0, 300);
     }
-    if (Date.now() >= deadline) return { missing: `sway focused no Ardia window within ${timeoutMs} ms (${last})` };
+    if (clock() >= deadline) return { missing: `sway focused no Ardia window within ${timeoutMs} ms (${last})` };
     await waitTick(150);
   }
 }
@@ -1191,10 +1193,10 @@ export async function verifyWaylandChromeInput({ sway, keyboardReady, listTabs, 
     results.push(`WARN  chrome input: ${reason} (allowed by --allow-chrome-input-gap)`);
   };
   const timeoutMs = tools.stageTimeoutMs ?? 30_000;
-  const view = await waitForSwayFocusedView({ sway, exited, timeoutMs, swaymsg: tools.swaymsg });
+  const now = tools.clock ?? monotonicClock;
+  const view = await waitForSwayFocusedView({ sway, exited, timeoutMs, swaymsg: tools.swaymsg, clock: now });
   if (view.missing) return gap(`${view.missing}, so wtype has no window to type Ctrl+T into`);
   results.push(`PASS  chrome input: sway focused Ardia's window (pid ${view.pid}, app_id ${view.appId}) before any key was typed`);
-  const now = tools.chromeClock ?? (() => performance.now());
   const readyDeadline = now() + timeoutMs;
   while (!keyboardReady()) {
     const exit = exited();
@@ -1239,13 +1241,14 @@ export function latestViewport(reports) {
 
 export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, exited, results, setSettings = async () => {}, setLook = async () => {}, tools = {} }) {
   const env = clientEnv(sway);
+  const clock = tools.clock ?? monotonicClock;
   const swaymsg = (...args) => runTool(tools.swaymsg ?? "swaymsg", ["-s", sway.ipc, ...args], env, "swaymsg");
-  await waitUntil(() => latestViewport(server.events("ready")), 20_000, "the smoke page to report a valid layout", exited);
+  await waitUntil(() => latestViewport(server.events("ready")), 20_000, "the smoke page to report a valid layout", exited, clock);
   const capture = join(sway.runtimeDir, "frame.ppm");
   let image = null;
   let frame = { ok: false, why: "grim took no frame" };
-  const frameDeadline = Date.now() + (tools.frameTimeoutMs ?? 20_000);
-  while (Date.now() < frameDeadline) {
+  const frameDeadline = clock() + (tools.frameTimeoutMs ?? 20_000);
+  while (clock() < frameDeadline) {
     rmSync(capture, { force: true });
     await runTool(tools.grim ?? "grim", ["-t", "ppm", capture], env, "grim");
     image = parsePpm(readFileSync(capture));
@@ -1268,14 +1271,14 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     await swaymsg("seat", "-", "cursor", "press", "button1");
     await waitTick(50);
     await swaymsg("seat", "-", "cursor", "release", "button1");
-    await waitUntil(() => server.events("click").length > 0, tools.stageTimeoutMs ?? 10_000, "the page to count a click", exited);
+    await waitUntil(() => server.events("click").length > 0, tools.stageTimeoutMs ?? 10_000, "the page to count a click", exited, clock);
     await waitTick(500);
     const clicks = server.events("click").length;
     if (clicks !== 1) throw new Error(`pointer: one swaymsg click at (${x},${y}) reached the page ${clicks} times`);
     results.push(`PASS  pointer: swaymsg clicked the page's field at (${x},${y}) through the seat's cursor and the page counted exactly 1 click`);
 
     const typed = () => server.events("input").at(-1)?.value;
-    const received = (finished) => waitUntil(() => finished() || typed() === TYPED_TEXT || (typed() ?? "").length > TYPED_TEXT.length, tools.stageTimeoutMs ?? 15_000, `the page to see '${TYPED_TEXT}' typed`, exited, tools.keyboardClock).catch((error) => {
+    const received = (finished) => waitUntil(() => finished() || typed() === TYPED_TEXT || (typed() ?? "").length > TYPED_TEXT.length, tools.stageTimeoutMs ?? 15_000, `the page to see '${TYPED_TEXT}' typed`, exited, clock).catch((error) => {
       throw new Error(`keyboard: ${error.message} (it holds '${typed() ?? ""}')`);
     });
     await runTool(tools.wtype ?? "wtype", PAGE_TYPING_KEYS, env, "wtype", 60_000, received);
@@ -1292,7 +1295,7 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
 
     const windowed = latestViewport(server.events("ready"));
     const fullScreen = () => server.events("fullscreen").at(-1);
-    const settled = (finished) => waitUntil(() => finished() || fullScreen(), tools.stageTimeoutMs ?? 10_000, "the page's requestFullscreen() after Enter in its field to settle", exited).catch((error) => {
+    const settled = (finished) => waitUntil(() => finished() || fullScreen(), tools.stageTimeoutMs ?? 10_000, "the page's requestFullscreen() after Enter in its field to settle", exited, clock).catch((error) => {
       throw new Error(`full screen: ${error.message}: no fullscreenchange and no refusal, so the hosted page never took Chromium's full screen`);
     });
     await runTool(tools.wtype ?? "wtype", FULL_SCREEN_KEYS, env, "wtype", 30_000, settled);
@@ -1301,14 +1304,14 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     if (result.on === "false") throw new Error(`full screen: Enter in the page's field called requestFullscreen(), and the page left full screen at once`);
     if (result.on !== "true") throw new Error(`full screen: Enter in the page's field called requestFullscreen(), which was refused (${result.reason ?? result.on}, user activation=${result.active}, focus=${result.focused})`);
     const output = sway.output;
-    await waitUntil(() => fullScreen().on === "true" && fillsOutput(latestViewport(server.events("ready")), output), tools.stageTimeoutMs ?? 10_000, `the full-screen page to fill the ${output.width}x${output.height} output`, exited).catch((error) => {
+    await waitUntil(() => fullScreen().on === "true" && fillsOutput(latestViewport(server.events("ready")), output), tools.stageTimeoutMs ?? 10_000, `the full-screen page to fill the ${output.width}x${output.height} output`, exited, clock).catch((error) => {
       const now = latestViewport(server.events("ready"));
       throw new Error(`full screen: ${error.message}: the page is ${fullScreen().on === "true" ? "in" : "out of"} full screen and its viewport is ${now ? `${now.width}x${now.height}` : "unknown"}`);
     });
     if (fullScreen().on !== "true") throw new Error(`full screen: the page left full screen before Escape`);
     results.push(`PASS  full screen: Enter in the page's field called requestFullscreen(), the page went full screen and fills the ${output.width}x${output.height} output`);
     await runTool(tools.wtype ?? "wtype", ESCAPE_KEYS, env, "wtype");
-    await waitUntil(() => fullScreen().on === "false" && sameViewport(latestViewport(server.events("ready")), windowed), tools.stageTimeoutMs ?? 10_000, `Escape to leave full screen with the page back at its ${windowed.width}x${windowed.height} viewport`, exited).catch((error) => {
+    await waitUntil(() => fullScreen().on === "false" && sameViewport(latestViewport(server.events("ready")), windowed), tools.stageTimeoutMs ?? 10_000, `Escape to leave full screen with the page back at its ${windowed.width}x${windowed.height} viewport`, exited, clock).catch((error) => {
       const now = latestViewport(server.events("ready"));
       throw new Error(`full screen: ${error.message}: the page is ${fullScreen().on === "false" ? "out of" : "still in"} full screen at ${now ? `${now.width}x${now.height}` : "an unknown size"}`);
     });
@@ -1325,8 +1328,8 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     capture.path = join(sway.runtimeDir, "menu.ppm");
     let left = null;
     let back = { ok: false, why: "grim took no frame" };
-    const backDeadline = Date.now() + (tools.stageTimeoutMs ?? 10_000);
-    while (Date.now() < backDeadline) {
+    const backDeadline = clock() + (tools.stageTimeoutMs ?? 10_000);
+    while (clock() < backDeadline) {
       left = await shoot();
       back = pageBackAt(left, windowed, page);
       if (back.ok) break;
@@ -1345,8 +1348,8 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     await waitTick(50);
     await swaymsg("seat", "-", "cursor", "release", "button3");
     let covered = 0;
-    const menuDeadline = Date.now() + (tools.stageTimeoutMs ?? 5_000);
-    while (Date.now() < menuDeadline) {
+    const menuDeadline = clock() + (tools.stageTimeoutMs ?? 5_000);
+    while (clock() < menuDeadline) {
       covered = 1 - pageShare(await capture("wayland-menu.png"), box);
       if (covered >= 0.9) break;
       await waitTick(200);
@@ -1355,8 +1358,8 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     results.push(`PASS  menu: the sidebar's context menu draws over the page, covering ${(covered * 100).toFixed(1)}% of the ${box.width}x${box.height} box at (${box.x},${box.y}) (wayland-menu.png)`);
     await runTool(tools.wtype ?? "wtype", ESCAPE_KEYS, env, "wtype");
     let shown = 0;
-    const closeDeadline = Date.now() + (tools.stageTimeoutMs ?? 5_000);
-    while (Date.now() < closeDeadline) {
+    const closeDeadline = clock() + (tools.stageTimeoutMs ?? 5_000);
+    while (clock() < closeDeadline) {
       shown = pageShare(await capture("wayland-menu-closed.png"), box);
       if (shown >= 0.98) break;
       await waitTick(200);
@@ -1371,8 +1374,8 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     await runTool(tools.wtype ?? "wtype", NEW_TAB_KEYS, env, "wtype");
     const barMinimum = Math.round(COMMAND_BAR_MIN_POINTS * viewport.scale * viewport.scale);
     let barPixels = 0;
-    const barDeadline = Date.now() + (tools.stageTimeoutMs ?? 5_000);
-    while (Date.now() < barDeadline) {
+    const barDeadline = clock() + (tools.stageTimeoutMs ?? 5_000);
+    while (clock() < barDeadline) {
       barPixels = coveredPagePixels(await capture("wayland-command-bar.png"), page);
       if (barPixels >= barMinimum) break;
       await waitTick(200);
@@ -1381,8 +1384,8 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
     results.push(`PASS  command bar: Ctrl+T over the page opened the command bar over it, covering ${barPixels} of the page's pixels (wayland-command-bar.png)`);
     await runTool(tools.wtype ?? "wtype", ESCAPE_KEYS, env, "wtype");
     let leftCovered = barPixels;
-    const barCloseDeadline = Date.now() + (tools.stageTimeoutMs ?? 5_000);
-    while (Date.now() < barCloseDeadline) {
+    const barCloseDeadline = clock() + (tools.stageTimeoutMs ?? 5_000);
+    while (clock() < barCloseDeadline) {
       leftCovered = coveredPagePixels(await capture("wayland-command-bar-closed.png"), page);
       if (leftCovered <= page.width * page.height * 0.02) break;
       await waitTick(200);
@@ -1393,10 +1396,10 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
 
     const grainBox = sidebarGrainBox(page, viewport.scale);
     const settle = async (name, done) => {
-      const deadline = Date.now() + (tools.grainTimeoutMs ?? tools.stageTimeoutMs ?? 5_000);
+      const deadline = clock() + (tools.grainTimeoutMs ?? tools.stageTimeoutMs ?? 5_000);
       for (;;) {
         const measured = texture(await capture(name), grainBox);
-        if (done(measured) || Date.now() >= deadline) return measured;
+        if (done(measured) || clock() >= deadline) return measured;
         await waitTick(200);
       }
     };
@@ -2408,7 +2411,7 @@ export async function runSmoke(options) {
         if (!Array.isArray(listed)) throw new Error("chrome input: list_tabs did not return a tab list");
         return listed;
       };
-      await verifyWaylandChromeInput({ sway, keyboardReady, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { swaymsg: options.swaymsg, wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs, chromeClock: options.chromeClock } });
+      await verifyWaylandChromeInput({ sway, keyboardReady, listTabs, exited: () => exitInfo, results, allowGap: options.allowChromeInputGap, tools: { swaymsg: options.swaymsg, wtype: options.wtype, stageTimeoutMs: options.stageTimeoutMs, clock: options.stageClock } });
     }
 
     let reqId = Math.max(startupId, 3);
@@ -2437,7 +2440,7 @@ export async function runSmoke(options) {
     results.push(`PASS  new_tab + list_tabs -> loaded ${loadedTab.id} (${loadedTab.url}, title='${loadedTab.title}', hits=${server.hits()}, total tabs=${tabs.length})`);
 
     if (sway) {
-      const tools = { swaymsg: options.swaymsg, grim: options.grim, wtype: options.wtype, procRoot: options.procRoot, frameTimeoutMs: options.frameTimeoutMs, stageTimeoutMs: options.stageTimeoutMs, grainTimeoutMs: options.grainTimeoutMs, keyboardClock: options.keyboardClock };
+      const tools = { swaymsg: options.swaymsg, grim: options.grim, wtype: options.wtype, procRoot: options.procRoot, frameTimeoutMs: options.frameTimeoutMs, stageTimeoutMs: options.stageTimeoutMs, grainTimeoutMs: options.grainTimeoutMs, clock: options.stageClock };
       const setSettings = async (values) => {
         const set = await client.request(reqId, "settings.set", { values });
         reqId += 1;

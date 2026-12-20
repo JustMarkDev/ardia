@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import diagnostics from "node:diagnostics_channel";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { FIELD_BOX, PAGE_COLOR, FIELD_COLOR, PAINT_MIN_PIXELS, runSmoke } from "./smoke-gpui.mjs";
 
 const paintedScreen = () => ({ width: 1280, height: 1024, matched: PAINT_MIN_PIXELS + 1 });
@@ -132,6 +133,72 @@ const OUTPUT = { width: 1280, height: 1024 };
 const PAGE_RECT = { x: 240, y: 100, width: 1000, height: 900 };
 const FIELD_RECT = { x: PAGE_RECT.x + FIELD_BOX.x, y: PAGE_RECT.y + FIELD_BOX.y, width: FIELD_BOX.width, height: FIELD_BOX.height };
 
+const FAKE_TOOLS = new Set(["swaymsg", "wtype", "grim"]);
+const toolRuns = new Map();
+
+diagnostics.subscribe("child_process", ({ process: child }) => {
+  const run = { child, start: Date.now(), end: null, idle: null, settled: false };
+  const ended = () => {
+    run.end ??= Date.now();
+  };
+  child.once("exit", ended);
+  child.once("error", ended);
+  queueMicrotask(() => {
+    const file = child.spawnfile;
+    if (typeof file === "string" && FAKE_TOOLS.has(basename(file))) toolRuns.get(dirname(file))?.push(run);
+  });
+});
+
+function toolIdleMark(dir) {
+  return `const markIdle = () => {
+  mkdirSync(${JSON.stringify(join(dir, "tool-idle"))}, { recursive: true });
+  writeFileSync(${JSON.stringify(join(dir, "tool-idle"))} + "/" + process.pid, String(Date.now()));
+};`;
+}
+
+function slowStart(slowStartMs, when) {
+  return slowStartMs > 0 ? `if (${when}) await new Promise((resolve) => setTimeout(resolve, ${slowStartMs}));` : "";
+}
+
+function toolClock(dir, { budgetMs = 15_000, stepMs = 250 } = {}) {
+  if (!toolRuns.has(dir)) toolRuns.set(dir, []);
+  const runs = toolRuns.get(dir);
+  const idleAt = (run) => {
+    if (!run.settled && run.child.pid !== undefined) {
+      run.settled = run.end !== null;
+      try {
+        const at = Number(readFileSync(join(dir, "tool-idle", String(run.child.pid)), "utf8"));
+        if (at >= run.start) run.idle = at;
+      } catch {}
+    }
+    return run.idle;
+  };
+  const busyUntil = (now) => {
+    const spans = runs.map((run) => [run.start, Math.min(now, run.end ?? now, idleAt(run) ?? now, run.start + budgetMs)]).sort((a, b) => a[0] - b[0]);
+    let busy = 0;
+    let reach = -Infinity;
+    for (const [from, to] of spans) {
+      const begin = Math.max(from, reach);
+      if (to > begin) {
+        busy += to - begin;
+        reach = to;
+      }
+    }
+    return busy;
+  };
+  let lastRead = Date.now();
+  let lastBusy = busyUntil(lastRead);
+  let elapsed = 0;
+  return () => {
+    const now = Date.now();
+    const busy = busyUntil(now);
+    elapsed += Math.min(stepMs, Math.max(0, now - lastRead - (busy - lastBusy)));
+    lastRead = now;
+    lastBusy = busy;
+    return elapsed;
+  };
+}
+
 function script(path, body) {
   writeFileSync(path, `#!/usr/bin/env node\n${body}`, "utf8");
   chmodSync(path, 0o755);
@@ -208,7 +275,7 @@ function fullScreenOnScreen(dir) {
   return `(() => {
   if (existsSync(${JSON.stringify(join(dir, "full-screen"))})) return true;
   const left = ${JSON.stringify(join(dir, "full-screen-left"))};
-  return existsSync(left) && Date.now() < Number(readFileSync(left, "utf8"));
+  return existsSync(left) && Number(readFileSync(left, "utf8")) > 0;
 })()`;
 }
 
@@ -220,9 +287,10 @@ function swayTree({ mapped, pid = 4242, appId = "ardia", rect = OUTPUT }) {
   return { id: 1, type: "root", name: "root", focused: false, rect, nodes: [scratch, output], floating_nodes: [] };
 }
 
-function fakeSwaymsg(dir, { output = OUTPUT, clicks = 1, mapAfter = 0, appId } = {}) {
+function fakeSwaymsg(dir, { output = OUTPUT, clicks = 1, mapAfter = 0, appId, slowStartMs = 0 } = {}) {
   return script(join(dir, "swaymsg"), `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
+${slowStart(slowStartMs, 'args.includes("get_tree")')}
 if (args.includes("get_outputs")) {
   console.log(JSON.stringify([{ name: "HEADLESS-1", active: true, scale: 1, rect: { x: 0, y: 0, width: ${output.width}, height: ${output.height} } }]));
   process.exit(0);
@@ -272,15 +340,18 @@ function wtypeKeycodes(args) {
   return pressed;
 }
 
-function fakeWtype(dir, { times = 1, dropTail = 0, coalesce = 1, echoAt = -1, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false, screenLagMs = 0 } = {}) {
-  return script(join(dir, "wtype"), `import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+function fakeWtype(dir, { times = 1, dropTail = 0, coalesce = 1, echoAt = -1, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false, screenLagFrames = 0, slowStartMs = 0, stallTyping = false } = {}) {
+  return script(join(dir, "wtype"), `import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+${toolIdleMark(dir)}
 const args = process.argv.slice(2);
+${slowStart(slowStartMs, 'args.at(-1) === "-"')}
 const wtypeKeycodes = ${wtypeKeycodes.toString()};
 const modifierKeys = new Set(${JSON.stringify(WTYPE_MODIFIER_KEYS)});
 const claimsFile = ${JSON.stringify(join(dir, "claimed-keycodes"))};
 const keyboard = ${JSON.stringify(join(dir, "idle-keyboard"))};
 if (args.length === 1 && args[0] === "-") {
   writeFileSync(keyboard, String(process.pid));
+  markIdle();
   await new Promise((resolve) => process.stdin.on("end", resolve).resume());
   rmSync(keyboard);
   process.exit(0);
@@ -305,6 +376,7 @@ if (args.includes("Return")) {
     const [width, height] = mode === "fills" ? [${OUTPUT.width}, ${OUTPUT.height}] : [${PAGE_RECT.width}, ${PAGE_RECT.height}];
     await pageEvent("type=ready&width=" + width + "&height=" + height + "&scale=1&seq=501");
   }
+  markIdle();
   await released;
   process.exit(0);
 }
@@ -312,7 +384,7 @@ if (args.includes("Escape")) {
   rmSync(${JSON.stringify(join(dir, "menu-open"))}, { force: true });
   rmSync(${JSON.stringify(join(dir, "bar-open"))}, { force: true });
   if (existsSync(fullScreenMark) && !${stuckFullScreen}) {
-    writeFileSync(${JSON.stringify(join(dir, "full-screen-left"))}, String(Date.now() + ${screenLagMs}));
+    writeFileSync(${JSON.stringify(join(dir, "full-screen-left"))}, String(${screenLagFrames}));
     rmSync(fullScreenMark);
     await pageEvent("type=fullscreen&on=false&seq=600");
     await pageEvent("type=ready&width=${PAGE_RECT.width}&height=${PAGE_RECT.height}&scale=1&seq=601");
@@ -333,6 +405,10 @@ if (args.includes("-M")) {
 }
 if (args.at(-1) !== "-") throw new Error("missing keyboard hold");
 const released = new Promise((resolve) => process.stdin.on("end", resolve).resume());
+if (${stallTyping}) {
+  await released;
+  process.exit(0);
+}
 const requested = args.at(-2);
 const claimed = existsSync(claimsFile) ? JSON.parse(readFileSync(claimsFile, "utf8")) : [];
 const reached = wtypeKeycodes(args).filter((key) => {
@@ -349,21 +425,25 @@ const typedEnd = text.length - ${dropTail};
 let inputSeq = 100;
 const reportInput = (value) => fetch(origin + "/event?type=input&value=" + encodeURIComponent(value) + "&seq=" + inputSeq++);
 for (let index = 0; index < typedEnd; index += 1) {
-  if (index === first.length) await released;
+  if (index === first.length) {
+    markIdle();
+    await released;
+  }
   if (index < first.length && process.stdin.readableEnded) throw new Error("keyboard released before input acknowledgement");
   if ((index + 1) % ${coalesce} !== 0 && index + 1 !== typedEnd) continue;
   await reportInput(text.slice(0, index + 1));
   if (index === ${echoAt}) await reportInput(text.slice(0, index + 1));
 }
-writeFileSync(${JSON.stringify(join(dir, "wtype-typed"))}, text.slice(0, Math.max(0, text.length - ${dropTail})));
+markIdle();
 await released;
 if (${lateClick}) setTimeout(() => fetch(origin + "/event?type=click&count=2&seq=900"), 200);
 `);
 }
 
-function fakeGrim(dir, { blank = false, resizesPage = false, menuUnderPage = false, menuStays = false, barUnderPage = false, dropsGrain = false, keepsGrain = false } = {}) {
+function fakeGrim(dir, { blank = false, resizesPage = false, menuUnderPage = false, menuStays = false, barUnderPage = false, dropsGrain = false, keepsGrain = false, slowStartMs = 0 } = {}) {
   return script(join(dir, "grim"), `import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
+${slowStart(slowStartMs, 'args.at(-1).endsWith("frame.ppm")')}
 const secondCapture = existsSync(${JSON.stringify(join(dir, "grim.log"))}) && readFileSync(${JSON.stringify(join(dir, "grim.log"))}, "utf8").trim().split("\\n").length === 1;
 appendFileSync(${JSON.stringify(join(dir, "grim.log"))}, JSON.stringify(args) + "\\n");
 if (${resizesPage} && secondCapture) {
@@ -375,9 +455,11 @@ const pixels = Buffer.alloc(width * height * 3, 30);
 const fill = (rect, colour) => {
   for (let y = rect.y; y < rect.y + rect.height; y += 1) for (let x = rect.x; x < rect.x + rect.width; x += 1) pixels.set(colour, (y * width + x) * 3);
 };
+const lagging = ${JSON.stringify(join(dir, "full-screen-left"))};
 if (${fullScreenOnScreen(dir)}) {
   fill({ x: 0, y: 0, width, height }, ${JSON.stringify(PAGE_COLOR)});
   fill(${JSON.stringify({ ...FIELD_BOX })}, ${JSON.stringify(FIELD_COLOR)});
+  if (existsSync(lagging)) writeFileSync(lagging, String(Number(readFileSync(lagging, "utf8")) - 1));
 } else if (!${blank}) {
   fill(${JSON.stringify(PAGE_RECT)}, ${JSON.stringify(PAGE_COLOR)});
   fill(${JSON.stringify(FIELD_RECT)}, ${JSON.stringify(FIELD_COLOR)});
@@ -452,17 +534,11 @@ const tabs = [];`,
 }
 
 function deafChromeOptions(dir) {
-  const polled = join(dir, "chrome-polled");
-  return { wtype: fakeWtype(dir, { deafChrome: true }), chromeClock: () => existsSync(polled) ? Number.MAX_SAFE_INTEGER : performance.now() };
+  return { wtype: fakeWtype(dir, { deafChrome: true }) };
 }
 
-function typingDoneClock(dir) {
-  const typed = join(dir, "wtype-typed");
-  return () => (existsSync(typed) ? Number.MAX_SAFE_INTEGER : 0);
-}
-
-function waylandOptions(dir, out, procRoot, { sway = fakeSway(dir), swaymsg = fakeSwaymsg(dir), grim = fakeGrim(dir), wtype = fakeWtype(dir), frameTimeoutMs = 2_000, stageTimeoutMs = 2_000, grainTimeoutMs = null, keyboardClock = undefined, chromeClock = undefined } = {}) {
-  return { keyboardClock, chromeClock, app: join(dir, "app"), pkg: null, out, expectedVersion: null, timeoutSeconds: 15, requireUbo: false, layoutOnly: false, xvfb: true, wayland: true, noSandbox: false, sway, swaymsg, grim, wtype, procRoot, frameTimeoutMs, ...(stageTimeoutMs === null ? {} : { stageTimeoutMs }), ...(grainTimeoutMs === null ? {} : { grainTimeoutMs }) };
+function waylandOptions(dir, out, procRoot, { sway = fakeSway(dir), swaymsg = fakeSwaymsg(dir), grim = fakeGrim(dir), wtype = fakeWtype(dir), frameTimeoutMs = 2_000, stageTimeoutMs = 2_000, grainTimeoutMs = null, toolBudgetMs = undefined } = {}) {
+  return { stageClock: toolClock(dir, { budgetMs: toolBudgetMs }), app: join(dir, "app"), pkg: null, out, expectedVersion: null, timeoutSeconds: 15, requireUbo: false, layoutOnly: false, xvfb: true, wayland: true, noSandbox: false, sway, swaymsg, grim, wtype, procRoot, frameTimeoutMs, ...(stageTimeoutMs === null ? {} : { stageTimeoutMs }), ...(grainTimeoutMs === null ? {} : { grainTimeoutMs }) };
 }
 
 function withEnv(t, values) {
@@ -490,4 +566,4 @@ async function failingWaylandSmoke(t, tools, pattern, { strayLibrary = false } =
   return { dir, out, results };
 }
 
-export { wtypeKeycodes, WTYPE_MODIFIER_KEYS, swayTree, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke, deafChromeOptions, typingDoneClock };
+export { wtypeKeycodes, WTYPE_MODIFIER_KEYS, swayTree, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT, script, fakeSway, fakeSwaymsg, fakeWtype, fakeGrim, waylandApp, waylandOptions, withEnv, failingWaylandSmoke, deafChromeOptions, toolClock };

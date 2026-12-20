@@ -469,6 +469,18 @@ test("a page the compositor resizes after it reported ready is checked at its ne
   assert.ok(res.results.includes("PASS  grim: the page's colour pattern fills its 1000x900 viewport at (240,100) on the 1280x1024 output, 100.0% solid (wayland-page.png)"), res.results.join("\n"));
 });
 
+test("fake tools that take longer to start than a stage's whole deadline still pass the stages that wait on them", async (t) => {
+  const dir = makeTempDir(t);
+  const out = join(dir, "out");
+  const procRoot = join(dir, "proc");
+  writeFileSync(join(waylandApp(dir, procRoot, { loadsAt: { width: 1280, height: 799 } }), "libwayland-client.so.0"), "so");
+  const slow = { slowStartMs: 2100 };
+  const res = await runSmoke(waylandOptions(dir, out, procRoot, { swaymsg: fakeSwaymsg(dir, { ...slow, mapAfter: 2 }), wtype: fakeWtype(dir, slow), grim: fakeGrim(dir, { ...slow, resizesPage: true }) }));
+  assert.equal(res.ok, true, res.results.join("\n"));
+  assert.equal(readFileSync(join(dir, "swaymsg-tree.log"), "utf8").trim().split("\n").length, 3);
+  assert.equal(readFileSync(join(dir, "grim.log"), "utf8").trim().split("\n").filter((line) => line.includes("frame.ppm")).length, 2);
+});
+
 test("a page that never draws fails the Wayland smoke and keeps the blank frame", async (t) => {
   const { out } = await failingWaylandSmoke(t, (dir) => ({ grim: fakeGrim(dir, { blank: true }), frameTimeoutMs: 250 }), /grim: the 1280x1024 output shows none of the page's colour, so the page frame is blank/);
   assert.ok(existsSync(join(out, "wayland-page.png")));
@@ -529,7 +541,7 @@ test("a page that reports its windowed viewport before the compositor shows it t
   const out = join(dir, "out");
   const procRoot = join(dir, "proc");
   writeFileSync(join(waylandApp(dir, procRoot), "libwayland-client.so.0"), "so");
-  const res = await runSmoke(waylandOptions(dir, out, procRoot, { wtype: fakeWtype(dir, { screenLagMs: 250 }) }));
+  const res = await runSmoke(waylandOptions(dir, out, procRoot, { wtype: fakeWtype(dir, { screenLagFrames: 1 }) }));
   assert.equal(res.ok, true, res.results.join("\n"));
   const calls = readFileSync(join(dir, "swaymsg.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const menuAt = calls.find((call) => call.args.includes("set") && Number(call.args.at(-2)) === PAGE_RECT.x - 24);
@@ -538,7 +550,7 @@ test("a page that reports its windowed viewport before the compositor shows it t
 });
 
 test("a page the compositor never shows back in place after full screen fails the Wayland smoke and keeps its frame", async (t) => {
-  const { out } = await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { screenLagMs: 60_000 }) }), /full screen: the page reported its 1000x900 viewport after Escape, but the compositor never showed it back at \(240,100\): the page's colour spans 1280x1024 at \(0,0\), not the 1000x900 viewport the page reported \(wayland-fullscreen-left\.png\)/);
+  const { out } = await failingWaylandSmoke(t, (dir) => ({ wtype: fakeWtype(dir, { screenLagFrames: Infinity }) }), /full screen: the page reported its 1000x900 viewport after Escape, but the compositor never showed it back at \(240,100\): the page's colour spans 1280x1024 at \(0,0\), not the 1000x900 viewport the page reported \(wayland-fullscreen-left\.png\)/);
   assert.ok(existsSync(join(out, "wayland-fullscreen-left.png")));
 });
 
