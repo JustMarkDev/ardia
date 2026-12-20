@@ -16,6 +16,7 @@ on:
       - Linux
       - Linux engine fixtures
       - Mobile core
+      - Perf gate tests
       - Rust
       - Vouch
       - Windows

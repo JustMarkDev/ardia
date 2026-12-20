@@ -61,6 +61,7 @@ const CLOSING_REFERENCE = /(?:^|[^A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolv
 const GATED_WORKFLOWS = [
   "mobile-core.yml",
   "arch.yml",
+  "perf-gate.yml",
   "linux.yml",
   "linux-engine-fixtures.yml",
   "windows.yml",
