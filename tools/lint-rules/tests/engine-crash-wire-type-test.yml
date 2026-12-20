@@ -1,0 +1,10 @@
+id: engine-crash-wire-type
+valid:
+  - 'data.Set("status", RendererStatus(status));'
+  - 'data.Set("code", static_cast<int>(status));'
+  - 'data.Set("status", "launchFailed");'
+invalid:
+  - 'data.Set("status", static_cast<int>(status));'
+  - 'base::DictValue().Set("status", code).Set("reason", name);'
+  - 'data.Set("status", contents->GetCrashedErrorCode());'
+  - 'data.Set("status", 3);'

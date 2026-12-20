@@ -19,6 +19,8 @@ The small proof crate compiles the production modules by path. It supplies scala
 | chrome_completion_budget | Every refresh interval, deferred owner and frame kind, with an optional 16-bit millisecond override. At standard refresh only owned chrome completions skip the wait by default. |
 | acquisition_budget | Every resize, frame driver and pending state with symbolic failure counts. |
 | monitor_ownership | Five monitor deliveries. A page hit and the GPUI delivery of the same begin must have one owner. |
+| bounded_requests_settle_on_retirement | Five operations on two pending slots. The final disconnect must leave each submitted request settled once. The generated background and content scripts replay every trace in `bridge_wire_tests.rs`. |
+| overflow_converges_after_drain | Eight drops or drains against the production loss tracker. A successful resnapshot on the final drain must recover the latest service revision, even when a noisy drop follows a lost service change. |
 | released_page_flick | Both directions and both orders of the first update and overscroll after the begin ACK. Includes interrupted and uninterrupted releases. |
 | dropped_end | Every pair of signed byte movements followed by a new MayBegin. A dropped end must produce exactly one cancellation for a tracked gesture. |
 | list_dismissal | Four steps of activation, list presentation, folding or dismissal, including retained rows during a fade. |

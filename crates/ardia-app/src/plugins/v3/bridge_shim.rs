@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use ardia_webkit::plugin_bridge::MAX_PENDING;
 use serde_json::{Map, Value, json};
 
 pub const SHIM_DIR: &str = "ardia_bridge";
@@ -31,6 +32,8 @@ pub fn mark(plugin_id: &str, scope: &str) -> String {
     )))
 }
 
+const REQUESTS: &str = include_str!("bridge_requests.js");
+
 const API: &str = r#"const handlers = new Map();
   const deliver = (topic, payload, source) => {
     for (const key of [topic, "*"]) {
@@ -60,18 +63,24 @@ pub fn background_js(config: &BridgeConfig) -> String {
   if (globalThis.ardiaPluginBridge) return;
   const config = {settings};
   {API}
-  const pending = new Map();
+  const MAX_PENDING = {MAX_PENDING};
+  {REQUESTS}
   const ports = new Set();
   let socket = null;
   let ready = false;
   let queue = [];
-  let nextId = 1;
   let backoff = 250;
-  const fail = (id, why) => {{
-    const waiting = pending.get(id);
-    if (!waiting) return;
-    pending.delete(id);
-    waiting.reject(new Error(why));
+  const forget = (port) => {{
+    if (!ports.delete(port)) return;
+    disconnect(port);
+    queue = queue.filter(item => item.request === null || pending.has(item.request));
+  }};
+  const forward = (port, frame) => {{
+    if (!ports.has(port)) return;
+    try {{ port.postMessage(frame); }} catch (error) {{
+      forget(port);
+      port.disconnect();
+    }}
   }};
   const push = (frame) => {{
     const text = JSON.stringify(frame);
@@ -79,74 +88,69 @@ pub fn background_js(config: &BridgeConfig) -> String {
       socket.send(text);
       return true;
     }}
-    if (queue.length >= 256) return false;
+    if (queue.length >= MAX_PENDING) return false;
     queue.push({{ text, request: frame.type === "request" ? frame.id : null }});
     return true;
   }};
   const connect = () => {{
-    socket = new WebSocket("ws://127.0.0.1:" + config.port + "/");
-    socket.onopen = () => socket.send(JSON.stringify({{ type: "auth", token: config.token, pluginId: config.pluginId }}));
-    socket.onmessage = (event) => {{
+    const peer = socket = new WebSocket("ws://127.0.0.1:" + config.port + "/");
+    peer.onopen = () => {{
+      if (socket === peer) peer.send(JSON.stringify({{ type: "auth", token: config.token, pluginId: config.pluginId }}));
+    }};
+    peer.onmessage = (event) => {{
+      if (socket !== peer) return;
       let frame;
       try {{ frame = JSON.parse(event.data); }} catch (error) {{ return; }}
       if (!frame || typeof frame !== "object") return;
       if (frame.type === "ready") {{
         ready = true;
         backoff = 250;
-        for (const item of queue.splice(0)) socket.send(item.text);
+        for (const item of queue.splice(0)) {{
+          if (item.request !== null && !pending.has(item.request)) continue;
+          try {{ peer.send(item.text); }} catch (error) {{ finish(item.request, false, error.message); }}
+        }}
         return;
       }}
       if (frame.type === "response") {{
-        const waiting = pending.get(frame.id);
-        if (!waiting) return;
-        pending.delete(frame.id);
-        if (frame.ok) waiting.resolve(frame.payload);
-        else waiting.reject(new Error(frame.error || "the plugin refused the request"));
+        finish(frame.id, frame.ok, frame.ok ? frame.payload : frame.error);
         return;
       }}
       if (frame.type === "message") {{
         deliver(frame.topic, frame.payload, "plugin");
         for (const port of ports) {{
-          try {{ port.postMessage({{ type: "message", topic: frame.topic, payload: frame.payload }}); }} catch (error) {{ ports.delete(port); }}
+          forward(port, {{ type: "message", topic: frame.topic, payload: frame.payload }});
         }}
       }}
     }};
-    socket.onclose = () => {{
+    peer.onclose = () => {{
+      if (socket !== peer) return;
       ready = false;
       socket = null;
       queue = queue.filter((item) => item.request === null);
-      for (const id of [...pending.keys()]) fail(id, "the plugin bridge disconnected");
+      disconnect();
       setTimeout(connect, backoff);
       backoff = Math.min(backoff * 2, 10000);
     }};
   }};
-  const request = (topic, payload, source) => {{
-    const id = nextId++;
-    return new Promise((resolve, reject) => {{
-      pending.set(id, {{ resolve, reject }});
-      const frame = {{ type: "request", id, topic: String(topic), payload: payload === undefined ? null : payload, source }};
-      if (!push(frame)) fail(id, "the plugin bridge queue is full");
-    }});
-  }};
   const api = Object.freeze({{
     pluginId: config.pluginId,
     send: (topic, payload) => push({{ type: "send", topic: String(topic), payload: payload === undefined ? null : payload, source: "background" }}),
-    request: (topic, payload) => request(topic, payload, "background"),
+    request: (topic, payload) => request(topic, payload, "background", push),
     on,
   }});
   chrome.runtime.onConnect.addListener((port) => {{
     if (port.name !== config.portName || (port.sender && port.sender.id !== chrome.runtime.id)) return;
     ports.add(port);
-    port.onDisconnect.addListener(() => ports.delete(port));
+    port.onDisconnect.addListener(() => forget(port));
     port.onMessage.addListener((message) => {{
-      if (!message || typeof message !== "object") return;
+      if (!ports.has(port) || !message || typeof message !== "object") return;
       const source = "content";
       if (message.type === "send") {{
         push({{ type: "send", topic: String(message.topic), payload: message.payload === undefined ? null : message.payload, source }});
       }} else if (message.type === "request") {{
-        request(message.topic, message.payload, source).then(
-          (payload) => port.postMessage({{ type: "response", id: message.id, ok: true, payload }}),
-          (error) => port.postMessage({{ type: "response", id: message.id, ok: false, error: String((error && error.message) || error) }}),
+        request(message.topic, message.payload, source, push, port).then(
+          (payload) => forward(port, {{ type: "response", id: message.id, ok: true, payload }}),
+          (error) => forward(port, {{ type: "response", id: message.id, ok: false, error: String((error && error.message) || error) }}),
         );
       }}
     }});
@@ -168,31 +172,30 @@ pub fn content_js(plugin_id: &str, scope: &str) -> String {
   const coreKey = Symbol.for({mark} + ":core");
   if (globalThis[coreKey]) return;
   {API}
-  const pending = new Map();
-  let nextId = 1;
+  const MAX_PENDING = {MAX_PENDING};
+  {REQUESTS}
   let port = null;
   let listening = false;
   const alive = () => {{
     try {{ return Boolean(chrome.runtime && chrome.runtime.id); }} catch (error) {{ return false; }}
   }};
+  const retire = (peer) => {{
+    if (port !== peer) return;
+    port = null;
+    disconnect();
+    if (listening && alive()) setTimeout(() => {{ if (!port && alive()) open(); }}, 1000);
+  }};
   const open = () => {{
-    port = chrome.runtime.connect({{ name: {port_name} }});
-    port.onMessage.addListener((message) => {{
-      if (!message || typeof message !== "object") return;
+    const peer = port = chrome.runtime.connect({{ name: {port_name} }});
+    peer.onMessage.addListener((message) => {{
+      if (port !== peer || !message || typeof message !== "object") return;
       if (message.type === "response") {{
-        const waiting = pending.get(message.id);
-        if (!waiting) return;
-        pending.delete(message.id);
-        if (message.ok) waiting.resolve(message.payload);
-        else waiting.reject(new Error(message.error || "the plugin refused the request"));
+        finish(message.id, message.ok, message.ok ? message.payload : message.error);
       }} else if (message.type === "message") {{
         deliver(message.topic, message.payload, "plugin");
       }}
     }});
-    port.onDisconnect.addListener(() => {{
-      port = null;
-      if (listening && alive()) setTimeout(() => {{ if (!port && alive()) open(); }}, 1000);
-    }});
+    peer.onDisconnect.addListener(() => retire(peer));
   }};
   const subscribe = (topic, handler) => {{
     const off = on(topic, handler);
@@ -202,18 +205,17 @@ pub fn content_js(plugin_id: &str, scope: &str) -> String {
   }};
   const post = (message) => {{
     if (!port) open();
-    try {{ port.postMessage(message); }} catch (error) {{ port = null; open(); port.postMessage(message); }}
+    const peer = port;
+    try {{ peer.postMessage(message); }} catch (error) {{
+      retire(peer);
+      peer.disconnect();
+      throw error;
+    }}
   }};
   const api = Object.freeze({{
     pluginId: {plugin},
     send: (topic, payload) => post({{ type: "send", topic: String(topic), payload: payload === undefined ? null : payload, source: "content" }}),
-    request: (topic, payload) => {{
-      const id = nextId++;
-      return new Promise((resolve, reject) => {{
-        pending.set(id, {{ resolve, reject }});
-        post({{ type: "request", id, topic: String(topic), payload: payload === undefined ? null : payload, source: "content" }});
-      }});
-    }},
+    request: (topic, payload) => request(topic, payload, "content", post),
     on: subscribe,
   }});
   Object.defineProperty(globalThis, coreKey, {{ value: api }});

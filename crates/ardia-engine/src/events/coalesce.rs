@@ -1,4 +1,4 @@
-use super::EngineEvent;
+use super::{DOWNLOAD_PROGRESS_STATES, DownloadEvent, EngineEvent, ServiceTopic};
 use crate::types::{EngineTabId, ViewToken};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -43,5 +43,36 @@ impl EngineEvent {
             Service(s) if s.is_tab_strip() => CoalesceKey::TabStrip(s.payload["window"].as_i64()?),
             _ => return None,
         })
+    }
+
+    pub fn settles_state(&self) -> bool {
+        match self {
+            EngineEvent::Service(service) => {
+                match service.topic_kind() {
+                    ServiceTopic::HistoryChanged => service.payload["changes"]
+                        .as_array()
+                        .is_some_and(|changes| {
+                            changes.iter().any(|change| change["kind"] == "deleted")
+                        }),
+                    ServiceTopic::CliControl
+                    | ServiceTopic::ExtensionInstalled
+                    | ServiceTopic::ExtensionInstallInvalidated => true,
+                    ServiceTopic::CliDevTools => service.payload.get("closed").is_some(),
+                    _ => service.is_tab_strip(),
+                }
+            }
+            EngineEvent::Download(DownloadEvent::Changed { item, .. }) => {
+                !DOWNLOAD_PROGRESS_STATES.contains(&item.state.as_str())
+            }
+            EngineEvent::Download(DownloadEvent::Removed { .. }) => true,
+            _ => false,
+        }
+    }
+
+    pub(super) fn needs_service_snapshot(&self) -> bool {
+        use crate::types::ServiceTopic::*;
+        matches!(self, Self::Service(service) if matches!(service.topic_kind(),
+            BookmarksChanged | HistoryChanged | ExtensionsChanged | ExtensionsAction | ExtensionGrants | ExtensionsSync | ContentBlockerChanged
+        ))
     }
 }

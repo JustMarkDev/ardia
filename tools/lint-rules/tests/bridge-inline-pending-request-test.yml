@@ -1,0 +1,5 @@
+id: bridge-inline-pending-request
+valid:
+  - 'const API: &str = r#"request(topic, payload, source, push)"#;'
+invalid:
+  - 'const API: &str = r#"pending.set(id, {{ resolve, reject }});"#;'

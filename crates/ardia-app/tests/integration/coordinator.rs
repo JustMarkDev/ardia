@@ -2416,7 +2416,27 @@ fn hosted_windows_and_download_confirmation_questions() {
     assert!(!effects.contains(&ShellEffect::Quit) && !h.app.is_shutting_down());
     h.app.quit_now();
     assert!(h.effects().contains(&ShellEffect::Quit) && h.app.is_shutting_down());
+}
 
+#[test]
+fn cancelling_quit_keeps_update_retries_running() {
+    const CHILD: &str = "ARDIA_TEST_CANCELLED_QUIT";
+    if std::env::var_os(CHILD).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::coordinator::cancelling_quit_keeps_update_retries_running",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && report.contains("1 passed"),
+            "{child:?}"
+        );
+        return;
+    }
     let h = Harness::new();
     h.app.request_quit();
     h.engine.emit(EngineEvent::QuitCancelled);

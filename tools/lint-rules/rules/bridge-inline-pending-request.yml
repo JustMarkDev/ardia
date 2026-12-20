@@ -1,0 +1,11 @@
+id: bridge-inline-pending-request
+language: Rust
+severity: error
+message: "Register requests in the shared bounded bridge_requests.js helper so socket and port cleanup stay together."
+files:
+  - crates/ardia-app/src/plugins/v3/bridge*.rs
+ignores:
+  - crates/**/*_tests.rs
+rule:
+  kind: raw_string_literal
+  regex: '\bpending\s*\.\s*set\s*\('

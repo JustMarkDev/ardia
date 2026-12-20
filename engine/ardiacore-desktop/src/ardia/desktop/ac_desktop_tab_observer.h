@@ -252,6 +252,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   bool devtools_open_ = false;
   bool fullscreen_ = false;
   bool frozen_ = false;
+  int document_count_ = 0;
   int http_status_ = 0;
   ardia::LoadSignals load_signals_;
   int64_t opening_navigation_id_ = 0;

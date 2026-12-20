@@ -1,0 +1,8 @@
+id: idle-socket-timeout-loop
+valid:
+  - 'fn serve() { readiness.wait(None); }'
+  - 'fn serve() { socket.set_read_timeout(None)?; }'
+  - 'fn serve() { socket.set_write_timeout(Some(AUTH_WINDOW))?; }'
+invalid:
+  - 'fn serve() { let _ = socket.get_ref().set_read_timeout(Some(READ_WAIT)); }'
+  - 'fn serve() { stream.set_read_timeout(Some(Duration::from_millis(40)))?; }'

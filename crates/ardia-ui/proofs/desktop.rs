@@ -78,3 +78,9 @@ impl<T> WindowMap<T> {
         self.0.get_or_insert_default()
     }
 }
+
+#[path = "../../ardia-engine/src/events/loss.rs"]
+mod loss;
+
+#[path = "../../ardia-app/src/plugins/v3/bridge_pending.rs"]
+mod bridge_pending;

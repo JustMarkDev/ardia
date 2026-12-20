@@ -456,6 +456,13 @@ impl AppCoordinator {
         });
     }
 
+    pub(crate) fn invalidate_engine_history(&self) {
+        self.bridge
+            .lock()
+            .history_loaded
+            .retain(|_, state| matches!(state, HistoryLoadState::Carrying { .. }));
+    }
+
     pub(crate) fn load_engine_history(&self) {
         let state = self.store.snapshot();
         for profile in state.profile_order.iter() {

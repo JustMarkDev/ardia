@@ -1,10 +1,13 @@
-use std::net::TcpStream;
+use std::io::ErrorKind;
+use std::time::Instant;
+
+use mio::net::TcpStream;
 
 use sha2::{Digest, Sha256};
 use tungstenite::handshake::server::Request;
 
 use super::super::staging::valid_extension_id;
-use super::{MAX_MESSAGE_BYTES, MAX_QUEUE_BYTES, READ_WAIT};
+use super::{MAX_MESSAGE_BYTES, MAX_QUEUE_BYTES};
 
 pub fn fresh_token() -> String {
     let mut hasher = Sha256::new();
@@ -60,23 +63,87 @@ pub fn socket_config() -> tungstenite::protocol::WebSocketConfig {
 pub fn handshake<C>(
     stream: TcpStream,
     callback: C,
-    open: impl Fn() -> bool,
+    mut wait: impl FnMut() -> bool,
 ) -> Option<tungstenite::WebSocket<TcpStream>>
 where
     C: tungstenite::handshake::server::Callback,
 {
-    stream.set_nonblocking(true).ok()?;
     let mut attempt = tungstenite::accept_hdr_with_config(stream, callback, Some(socket_config()));
-    let socket = loop {
+    loop {
         match attempt {
-            Ok(socket) => break socket,
-            Err(tungstenite::HandshakeError::Interrupted(mid)) if open() => {
-                std::thread::sleep(READ_WAIT);
+            Ok(socket) => return Some(socket),
+            Err(tungstenite::HandshakeError::Interrupted(mid)) if wait() => {
                 attempt = mid.handshake();
             }
             Err(_) => return None,
         }
-    };
-    socket.get_ref().set_nonblocking(false).ok()?;
-    Some(socket)
+    }
+}
+
+pub(super) struct Readiness {
+    poll: mio::Poll,
+    events: mio::Events,
+}
+
+impl Readiness {
+    pub(super) fn register(stream: &mut TcpStream) -> std::io::Result<(Self, mio::Waker)> {
+        let poll = mio::Poll::new()?;
+        poll.registry().register(
+            stream,
+            mio::Token(0),
+            mio::Interest::READABLE | mio::Interest::WRITABLE,
+        )?;
+        let wake = mio::Waker::new(poll.registry(), mio::Token(1))?;
+        Ok((
+            Self {
+                poll,
+                events: mio::Events::with_capacity(4),
+            },
+            wake,
+        ))
+    }
+
+    pub(super) fn wait(&mut self, deadline: Option<Instant>) -> bool {
+        loop {
+            let timeout = deadline.map(|at| at.saturating_duration_since(Instant::now()));
+            if timeout.is_some_and(|left| left.is_zero()) {
+                return false;
+            }
+            match self.poll.poll(&mut self.events, timeout) {
+                Ok(()) if !self.events.is_empty() => return true,
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return false,
+            }
+        }
+    }
+
+    pub(super) fn flush(
+        &mut self,
+        socket: &mut tungstenite::WebSocket<TcpStream>,
+        deadline: Instant,
+    ) -> bool {
+        loop {
+            match socket.flush() {
+                Ok(()) => return true,
+                Err(tungstenite::Error::Io(error))
+                    if error.kind() == ErrorKind::WouldBlock && self.wait(Some(deadline)) => {}
+                Err(_) => return false,
+            }
+        }
+    }
+
+    pub(super) fn send(
+        &mut self,
+        socket: &mut tungstenite::WebSocket<TcpStream>,
+        text: String,
+    ) -> bool {
+        match socket.send(tungstenite::Message::text(text)) {
+            Ok(()) => true,
+            Err(tungstenite::Error::Io(error)) if error.kind() == ErrorKind::WouldBlock => {
+                self.flush(socket, Instant::now() + super::AUTH_WINDOW)
+            }
+            Err(_) => false,
+        }
+    }
 }

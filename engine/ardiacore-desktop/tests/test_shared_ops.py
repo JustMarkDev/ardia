@@ -1588,6 +1588,7 @@ class WebContents {
   bool HasPictureInPictureDocument() const { return pip_document_; }
   bool IsLoading() const { return shows_loading_ui_; }
   bool ShouldShowLoadingUI() const { return shows_loading_ui_; }
+  int GetCrashedErrorCode() const { return -139; }
   GURL GetVisibleURL() const { return main_frame_.url_; }
   GURL GetLastCommittedURL() const { return main_frame_.url_; }
   std::u16string GetTitle() const { return title_; }
@@ -3278,6 +3279,10 @@ namespace base {
 enum TerminationStatus {
   TERMINATION_STATUS_NORMAL_TERMINATION,
   TERMINATION_STATUS_ABNORMAL_TERMINATION,
+  TERMINATION_STATUS_PROCESS_WAS_KILLED,
+  TERMINATION_STATUS_LAUNCH_FAILED,
+  TERMINATION_STATUS_INTEGRITY_FAILURE,
+  TERMINATION_STATUS_OOM,
   TERMINATION_STATUS_PROCESS_CRASHED,
   TERMINATION_STATUS_STILL_RUNNING,
 };
@@ -3559,11 +3564,15 @@ namespace content {
 class NavigationEntry;
 class NavigationHandle {
  public:
-  bool IsInPrimaryMainFrame() const { return true; }
-  bool HasCommitted() const { return false; }
-  bool IsSameDocument() const { return false; }
+  bool primary = true;
+  bool committed = false;
+  bool same_document = false;
+  bool error_page = false;
+  bool IsInPrimaryMainFrame() const { return primary; }
+  bool HasCommitted() const { return committed; }
+  bool IsSameDocument() const { return same_document; }
   bool IsDownload() const { return false; }
-  bool IsErrorPage() const { return false; }
+  bool IsErrorPage() const { return error_page; }
   int64_t GetNavigationId() const { return 0; }
   NavigationEntry* GetNavigationEntry() const { return nullptr; }
   const GURL& GetURL() const { return url_; }
@@ -4020,6 +4029,15 @@ void TestDesktopTabObserverMediaSession() {
   assert(sent.size() == 11);
   assert(sent[9].topic == "bridge" && *sent[9].payload.FindString("json") == "null");
   assert(sent[10].topic == "tab" && *sent[10].payload.FindString("name") == "crashed");
+  const auto* crash = sent[10].payload.FindDict("data");
+  assert(crash && crash->FindString("status") && *crash->FindString("status") == "crashed");
+  assert(crash->FindInt("code") == -139);
+  obs->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_LAUNCH_FAILED);
+  assert(*sent.back().payload.FindDict("data")->FindString("status") == "launchFailed");
+  sent.pop_back();
+  obs->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_INTEGRITY_FAILURE);
+  assert(*sent.back().payload.FindDict("data")->FindString("status") == "integrity");
+  sent.pop_back();
 
   obs->MediaSessionInfoChanged(MakeInfo(
       MediaSessionInfo::SessionState::kActive,
@@ -4098,6 +4116,54 @@ void TestSubframeLoadsSendNoNavigation() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
 }
 
+void TestSameUrlCrashRecovery() {
+  std::vector<SentEvent> sent;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    sent.push_back({std::string(topic), std::move(payload)});
+  });
+  auto wc = std::make_unique<content::WebContents>(nullptr, 3);
+  content::WebContentsObserver* observer =
+      DesktopTabObserver::Attach(wc.get(), "t-reload", std::move(delegate));
+  content::NavigationHandle navigation;
+  navigation.url_ = GURL("https://reload.ardia.test/");
+  wc->main_frame_.url_ = navigation.url_;
+  auto finish = [&](int expected) {
+    sent.clear();
+    observer->DidFinishNavigation(&navigation);
+    base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+    for (const auto& event : sent) {
+      const auto* name = event.payload.FindString("name");
+      if (name && *name == "navigation") {
+        const auto* data = event.payload.FindDict("data");
+        assert(*data->FindString("committedUrl") == navigation.url_.spec());
+        assert(data->FindInt("documentCount") == expected);
+        return;
+      }
+    }
+    assert(false);
+  };
+  navigation.committed = true;
+  finish(1);
+  observer->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_PROCESS_CRASHED);
+  assert(*sent.back().payload.FindString("name") == "crashed");
+  navigation.committed = false;
+  finish(1);
+  navigation.committed = true;
+  navigation.primary = false;
+  observer->DidFinishNavigation(&navigation);
+  navigation.primary = true;
+  navigation.same_document = true;
+  finish(1);
+  navigation.same_document = false;
+  navigation.error_page = true;
+  finish(1);
+  navigation.error_page = false;
+  finish(2);
+  wc.reset();
+  base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
+}
+
 void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
   std::vector<SentEvent> sent;
   DesktopTabObserverDelegate delegate;
@@ -4145,6 +4211,7 @@ int main() {
   TestFaviconUpdatesIncludeClears();
   TestSubframeLoadsSendNoNavigation();
   TestMainFrameStartWhileLoadingUpdatesVisibleUrl();
+  TestSameUrlCrashRecovery();
   return 0;
 }
 '''

@@ -1,0 +1,7 @@
+id: bridge-unbounded-pending-request
+valid:
+  - 'if (pending.size >= MAX_PENDING) throw new Error("full"); const id = nextId++; pending.set(id, request);'
+invalid:
+  - 'pending.set(id, { resolve, reject });'
+  - 'if (queue.length >= MAX_PENDING) return; pending.set(id, request);'
+  - 'pending.set(id, request); if (pending.size >= MAX_PENDING) return;'

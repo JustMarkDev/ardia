@@ -63,6 +63,7 @@ source_set("platform") {
 
 source_set("host") {
   sources = [
+    "ac_desktop_crash.h",
     "ac_desktop_engine_api.cc",
     "ac_desktop_engine_api.h",
     "ac_desktop_engine_ops.cc",

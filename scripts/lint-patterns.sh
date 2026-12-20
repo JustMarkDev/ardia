@@ -42,6 +42,9 @@ fi
 
 scan_out="$(mktemp "${TMPDIR:-/tmp}/lint-patterns-scan.XXXXXX")"
 trap 'rm -f "$scan_out"' EXIT
+if [ "$scope" = full ]; then
+  paths+=(engine/ardiacore-desktop/src engine/ardiacore-linux/src scripts/windows/engine/src)
+fi
 scan_status=0
 ast-grep scan --json=stream "${paths[@]}" >"$scan_out" 2>/dev/null || scan_status=$?
 if [ "$scan_status" -gt 1 ] || { [ "$scan_status" -eq 1 ] && [ ! -s "$scan_out" ]; }; then

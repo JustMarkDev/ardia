@@ -1,0 +1,18 @@
+id: engine-crash-wire-type
+language: Cpp
+severity: error
+message: "Renderer status must name the termination reason. Use RendererCrash(status, code) for the wire payload."
+files:
+  - engine/ardiacore-desktop/src/**/ac_desktop_tab_observer.*
+  - engine/ardiacore-desktop/src/**/ac_desktop_crash.*
+  - engine/ardiacore-linux/src/**/ac_linux_page_status.*
+  - scripts/windows/engine/src/**/tab_events.*
+rule:
+  kind: call_expression
+  has:
+    field: function
+    regex: '(\.|->)Set$'
+  all:
+    - has:
+        field: arguments
+        regex: '^\(\s*"status"\s*,\s*(static_cast<|int\s*\(|\(int\)|[0-9-]|(status|code|exit_code|error_code|termination_status)\s*\)|.*GetCrashed(ErrorCode|Status)\()'

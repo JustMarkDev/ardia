@@ -1507,7 +1507,11 @@ impl DesktopShared {
                 }),
                 "crashed" => events.push(EngineEvent::RendererGone {
                     tab,
-                    status: text("status"),
+                    status: data["status"]
+                        .as_str()
+                        .or_else(|| data["reason"].as_str())
+                        .unwrap_or("unknown")
+                        .to_owned(),
                     code: number("code") as i32,
                 }),
                 "loadError" => events.push(EngineEvent::LoadFailed {
@@ -3794,6 +3798,41 @@ mod tests {
             off_the_record: false,
             payload: json!({ "tab": tab.get(), "data": data }),
         })));
+    }
+
+    #[test]
+    fn crash_status_accepts_named_and_legacy_desktop_events() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        let events = engine.subscribe();
+        for (data, status, code) in [
+            (
+                json!({"status":"launchFailed", "code":-9}),
+                "launchFailed",
+                -9,
+            ),
+            (
+                json!({"status":139, "reason":"oom", "code":139}),
+                "oom",
+                139,
+            ),
+            (json!({"status":3}), "unknown", 0),
+        ] {
+            send(
+                &host,
+                "tab",
+                json!({"key":key,"name":"crashed","data":data}),
+            );
+            assert_eq!(
+                events.drain(),
+                [EngineEvent::RendererGone {
+                    tab,
+                    status: status.into(),
+                    code
+                }]
+            );
+        }
     }
 
     #[test]

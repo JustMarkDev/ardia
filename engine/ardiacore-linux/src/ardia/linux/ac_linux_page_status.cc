@@ -4,6 +4,7 @@
 #include <utility>
 #include <vector>
 
+#include "ardia/desktop/ac_desktop_crash.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -75,14 +76,7 @@ bool LinuxRendererGone(base::TerminationStatus status) {
 }
 
 std::string LinuxCrashReason(base::TerminationStatus status) {
-  switch (status) {
-    case base::TERMINATION_STATUS_ABNORMAL_TERMINATION: return "abnormal";
-    case base::TERMINATION_STATUS_PROCESS_WAS_KILLED: return "killed";
-    case base::TERMINATION_STATUS_PROCESS_CRASHED: return "crashed";
-    case base::TERMINATION_STATUS_OOM: return "oom";
-    case base::TERMINATION_STATUS_LAUNCH_FAILED: return "launchFailed";
-    default: return "unknown";
-  }
+  return ardia::desktop::RendererStatus(status);
 }
 
 bool DeferLinuxHang(content::WebContents* contents, content::RenderWidgetHost* host,
@@ -178,9 +172,8 @@ void LinuxPageStatus::AppendSnapshot(base::ListValue& events) {
       .Set("text", CurrentDocument(status_document_) ? status_ : std::string()))));
   if (contents->IsCrashed() && LinuxRendererGone(contents->GetCrashedStatus())) {
     const int code = contents->GetCrashedErrorCode();
-    events.Append(PageEvent("crashed", base::Value(base::DictValue()
-        .Set("status", code).Set("reason", LinuxCrashReason(contents->GetCrashedStatus()))
-        .Set("code", code))));
+    events.Append(PageEvent("crashed", base::Value(ardia::desktop::RendererCrash(
+        contents->GetCrashedStatus(), code))));
   }
   events.Append(PageEvent(Hung() ? "unresponsive" : "responsive", base::Value(base::DictValue())));
   auto* popups = Popups();
@@ -304,8 +297,7 @@ void LinuxPageStatus::PrimaryMainFrameRenderProcessGone(base::TerminationStatus 
   hung_.clear();
   if (!contents) return;
   const int code = contents->GetCrashedErrorCode();
-  Present("crashed", base::Value(base::DictValue()
-      .Set("status", code).Set("reason", LinuxCrashReason(status)).Set("code", code)));
+  Present("crashed", base::Value(ardia::desktop::RendererCrash(status, code)));
 }
 
 const LinuxPageStatus::BlockedPopup* LinuxPageStatus::RememberBlocked(int32_t id, const GURL& url) {

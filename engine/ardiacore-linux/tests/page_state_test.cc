@@ -489,8 +489,8 @@ void PageStatus() {
   m.page.crashed=base::TERMINATION_STATUS_PROCESS_CRASHED;m.page.crash_code=139;
   assert(status->TargetURL(GURL("https://example.test/before-crash")));
   m.page.Notify([](auto* o) { o->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_PROCESS_CRASHED); });
-  assert(m.LastName()=="crashed" && Number(m.LastData(),"status")==139 && Number(m.LastData(),"code")==139 && Text(m.LastData(),"reason")=="crashed");
-  const auto& crashed=Created(m,created);assert(Text(*Named(crashed,"crashed"),"reason")=="crashed" && Text(*Named(crashed,"status"),"text").empty());
+  assert(m.LastName()=="crashed" && Text(m.LastData(),"status")=="crashed" && Number(m.LastData(),"code")==139 && Text(m.LastData(),"reason")=="crashed");
+  const auto& crashed=Created(m,created);assert(Text(*Named(crashed,"crashed"),"status")=="crashed" && Text(*Named(crashed,"crashed"),"reason")=="crashed" && Text(*Named(crashed,"status"),"text").empty());
   const auto quiet=m.deliveries.size();m.page.crashed.reset();
   m.page.Notify([](auto* o) { o->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_NORMAL_TERMINATION); });
   m.page.Notify([](auto* o) { o->PrimaryMainFrameRenderProcessGone(base::TERMINATION_STATUS_STILL_RUNNING); });

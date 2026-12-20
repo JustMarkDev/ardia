@@ -9,3 +9,6 @@ languageGlobs:
   cpp:
     - "*.mm"
     - "*.m"
+    - "**/ac_desktop_*.h"
+    - "**/ac_linux_page_status.h"
+    - "**/tab_events.h"

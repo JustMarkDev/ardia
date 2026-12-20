@@ -1,0 +1,15 @@
+id: bridge-unbounded-pending-request
+language: JavaScript
+severity: error
+message: "Bound bridge requests before registration, including when connected."
+files:
+  - crates/ardia-app/src/plugins/v3/bridge*.js
+rule:
+  pattern: pending.set($$$ARGS)
+  not:
+    inside:
+      kind: expression_statement
+      follows:
+        stopBy: end
+        kind: if_statement
+        regex: '^if\s*\(pending\.size >= MAX_PENDING\)\s*(throw|return)\b'

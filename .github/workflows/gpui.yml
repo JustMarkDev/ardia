@@ -61,6 +61,9 @@ on:
       - "engine/chromium/src/chrome/browser/ardia/**"
       - "engine/ardiacore/src/ardia/core/**"
       - "engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js"
+      - "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_crash.h"
+      - "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_observer.cc"
+      - "engine/ardiacore-linux/src/ardia/linux/ac_linux_page_status.cc"
       - "engine/patches/build/env.sh"
       - "apps/browser/official-plugins.json"
       - "packages/core/src/tlds.ts"
@@ -255,6 +258,7 @@ jobs:
             crates
             engine/ardiacore
             engine/ardiacore-desktop/src/ardia/desktop/renderer
+            engine/ardiacore-linux/src/ardia/linux
             engine/chromium/src/chrome/browser/ardia
             extras
             packages/ardiacore

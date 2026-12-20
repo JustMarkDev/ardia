@@ -44,6 +44,53 @@ fn plain_app() -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
 }
 
 #[test]
+fn service_overflow_requeries_loaded_projections_without_another_change() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, mock) = plain_app();
+    let profile = ProfileId::default_profile();
+    app.fetch_extensions(&profile);
+    app.pump();
+    mock.set_service_handler("ac_history_query", |_, _| {
+        Ok(serde_json::json!({"entries":[{"u":"https://recovered.test/","t":"Fresh","v":[100]}]}))
+    });
+    mock.take_calls();
+    for i in 0..ardia_engine::DEFAULT_EVENT_CAPACITY {
+        mock.emit(EngineEvent::TabWillClose {
+            tab: EngineTabId::from_raw(100_000 + i as u64).unwrap(),
+        });
+    }
+    for topic in ["bookmarks.changed", "history.changed", "extensions.changed"] {
+        mock.emit(EngineEvent::Service(ardia_engine::ServiceEvent {
+            topic: topic.into(),
+            profile: None,
+            off_the_record: false,
+            payload: serde_json::Value::Null,
+        }));
+    }
+    app.pump();
+    let calls = mock.take_calls();
+    assert!(
+        app.store()
+            .snapshot()
+            .history_of(&profile)
+            .and_then(|history| history.get("https://recovered.test/"))
+            .is_some_and(|entry| entry.title == "Fresh")
+    );
+    for service in [
+        "ac_bookmarks_tree",
+        "ac_history_query",
+        "ac_extensions_list",
+    ] {
+        assert!(
+            calls
+                .iter()
+                .any(|call| matches!(call, MockCall::Service { name, .. } if name == service)),
+            "{service}"
+        );
+    }
+}
+
+#[test]
 fn host_commands_route_find_to_the_bound_page_and_reset_the_tab() {
     use ardia_engine::TabCommand;
 
