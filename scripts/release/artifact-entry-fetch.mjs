@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, existsSync, realpathSync } from "node:fs";
 import { mkdir, open, rename, rm, stat } from "node:fs/promises";
 import http from "node:http";
@@ -373,6 +373,21 @@ export async function downloadRange(source, { start, length, path, streams = 16,
     await file.close();
   }
   return done;
+}
+
+export async function fetchVerifiedArtifact(source, path, digest, options = {}) {
+  const expected = digest?.replace(/^sha256:/, "");
+  if (!/^[a-f0-9]{64}$/.test(expected)) throw new Error("missing artifact SHA-256");
+  const partial = `${path}.${randomBytes(6).toString("hex")}.part`;
+  try {
+    await downloadRange(source, { ...options, start: 0, length: await source.size(), path: partial });
+    const hash = createHash("sha256");
+    for await (const part of createReadStream(partial, { highWaterMark: 4 * 1024 * 1024 })) hash.update(part);
+    if (hash.digest("hex") !== expected) throw new Error("artifact SHA-256 mismatch");
+    await rename(partial, path);
+  } finally {
+    await rm(partial, { force: true });
+  }
 }
 
 export async function fileCrc32(path) {

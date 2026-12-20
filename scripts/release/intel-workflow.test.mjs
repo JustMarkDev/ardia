@@ -37,7 +37,7 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
   assert.match(finish, /wait_bg engine\s+framework=\$\(cat "\$prep\/engine.out"\)/);
   assert.match(finish, /release-eligible.sh --dir/);
   assert.match(finish, /engine-symbols-published.sh --cpu x64 "\$engine_tag" "\$framework"/);
-  for (const pid of ["p_times", "p_elig", "p_sym"]) assert.ok(finish.includes('wait "$' + pid + '"'));
+  for (const pid of ["p_times", "p_elig"]) assert.ok(finish.includes('wait "$' + pid + '"'));
   assert.match(fetch, /PORT_SHA: \$\{\{ needs\.preflight\.outputs\.port_sha \}\}/);
   assert.match(fetch, /git fetch --no-tags --depth 1 origin "\$PORT_SHA"/);
   assert.match(fetch, /release_key=\$\(engine\/engine-key\.sh --platform macos "\$PORT_SHA"\)\n\s+\[ "\$release_key" = "\$key" \]/);
@@ -168,6 +168,37 @@ test("arm64 smoke jobs run in parallel after signing without waiting on deltas o
   assert.ok(jobs["intel-launch"].steps.some((s) => s.with?.name === "intel-release-zip"));
 });
 
+test("a failed symbol check or cold fetch blocks both unsigned archives", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "release-gate-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, "prep"));
+  writeFileSync(join(dir, "prep/symbols.out"), "verified");
+  for (const job of ["build", "intel-build"]) {
+    const gate = runStep(job, "Verify engine symbols and Cargo fetch");
+    for (const symbols of [0, 1]) for (const dependencies of [0, 1]) for (const MATCHED of ["", "hit"]) {
+      writeFileSync(join(dir, "prep/symbols.rc"), String(symbols));
+      writeFileSync(join(dir, "prep/dependencies.rc"), String(dependencies));
+      const result = spawnSync("bash", ["-ec", gate.run], {
+        cwd: fileURLToPath(new URL("../../", import.meta.url)), env: { ...process.env, RUNNER_TEMP: dir, MATCHED }, timeout: 5000,
+      });
+      assert.equal(result.status, symbols || (MATCHED ? 0 : dependencies));
+    }
+  }
+});
+
+test("Intel launch verifies the complete artifact against the signing job before unpacking", () => {
+  const sign = jobs["intel-sign-package"];
+  assert.equal(sign.steps.find((step) => step.id === "intel-zip").with["compression-level"], 0);
+  assert.equal(sign.outputs.zip_digest, "${{ steps.intel-zip.outputs.artifact-digest }}");
+  const { steps } = jobs["intel-launch"];
+  const fast = steps.find((step) => step.id === "parallel-zip");
+  assert.equal(fast.env.DIGEST, "${{ needs.intel-sign-package.outputs.zip_digest }}");
+  assert.match(fast.run, /await fetchVerifiedArtifact.*DIGEST[\s\S]*verified=true[\s\S]*if \(!\(error instanceof FallbackError\)\) throw error/);
+  const fallback = steps.find((step) => step.with?.name === "intel-release-zip");
+  assert.equal(fallback.if, "steps.parallel-zip.outputs.verified != 'true'");
+  assert.ok(steps.indexOf(fast) < steps.indexOf(fallback) && steps.indexOf(fallback) < steps.findIndex((step) => step.run?.includes("ditto -x")));
+});
+
 test("release Cargo caches scope on main, fall back to main read-only, and hash only the active GPUI tree", (t) => {
   assert.equal(jobs.preflight.outputs.cache_scope, "${{ github.ref == 'refs/heads/main' }}");
   const dir = mkdtempSync(join(tmpdir(), "release-lock-hash-"));
@@ -224,6 +255,8 @@ test("release Cargo caches scope on main, fall back to main read-only, and hash 
       assert.equal(rust.with["restore-keys"], toolchainKey("host"));
       assert.equal(rustSave.with.key, "${{ steps.rustup-cache.outputs.cache-primary-key }}");
       assert.equal(rustSave.with.path, rust.with.path);
+      assert.ok(steps.findIndex((step) => step.run?.includes("wait_bg rustup")) < steps.indexOf(rustSave));
+      assert.ok(steps.indexOf(rustSave) < steps.findIndex((step) => step.name === "Fetch the Intel engine"));
     } else {
       assert.equal(rustSave, undefined);
     }

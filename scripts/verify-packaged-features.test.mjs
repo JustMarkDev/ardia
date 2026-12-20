@@ -700,6 +700,22 @@ test("runFeatureChecks writes a report from features.status and extensions.list"
   }
 });
 
+test("status checks wait only for selected features and catch regressions while the blocker starts", async (t) => {
+  const out = mkdtempSync(join(tmpdir(), "status-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const run = async (only) => {
+    let calls = 0;
+    const control = { call: async () => {
+      calls++;
+      return { updates: NOT_CONFIGURED, syncCopy: calls === 1 ? PORTABLE_SYNC_COPY : MAC_SYNC_COPY, adBlocker: calls === 1 ? null : READY_BLOCKER };
+    } };
+    const report = await runFeatureChecks({ control, cdpPort: 1, platform: "windows", out, only, timeoutSeconds: 5 });
+    return [calls, report.results.map(({ status }) => status)];
+  };
+  assert.deepEqual(await run(["copy.platform", "updates.configured"]), [1, ["PASS", "PASS"]]);
+  assert.deepEqual(await run(["adblock.settings", "copy.platform"]), [2, ["PASS", "FAIL"]]);
+});
+
 test("a missing uBlock Origin is the known symptom only when DevTools answered", () => {
   const missing = judgeUboMissing({ ok: true, browser: "Chrome/140" }, [], "uBlock Origin wasn't ready within 90 s");
   assert.deepEqual([missing.ok, missing.symptom], [false, "ubo-missing"]);
@@ -982,7 +998,7 @@ test("the blank target opens during uBlock startup, sends no request before read
     });
     const verdict = await checkBlocking({ cdpPort: 1, fixture: { url: "fixture" }, deadline: Date.now() + 5000, open, load });
     assert.equal(verdict.ok, ready);
-    assert.deepEqual(events, ["open", "ready", ...(ready ? ["Network.enable", "fixture", "fetch"] : []), "close"]);
+    assert.deepEqual(events, ["open", "Network.enable", "ready", ...(ready ? ["fixture", "fetch"] : []), "close"]);
   }
 });
 

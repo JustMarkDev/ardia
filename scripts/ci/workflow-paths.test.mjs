@@ -1081,7 +1081,7 @@ test("appcast generation and Intel launch check out their scripts without build 
   assert.equal(intelLaunchCheckout.with["persist-credentials"], false);
   const launch = [
     "version.env", "scripts/release.sh", "scripts/release/lib.sh", "scripts/release/engine-checks.sh",
-    "scripts/release/launch-check.sh", "scripts/release/gpui-premain-dylibs.mjs", "scripts/lib/releases.sh",
+    "scripts/release/launch-check.sh", "scripts/release/artifact-entry-fetch.mjs", "scripts/release/gpui-premain-dylibs.mjs", "scripts/lib/releases.sh",
     "scripts/lib/paths.sh", "scripts/lib/launchservices.sh", "scripts/lib/instance.mjs", "scripts/lib/launchEnv.mjs",
     "scripts/lib/pid.mjs", "scripts/verify-packaged-features.mjs", "scripts/verify-packaged-features-client.c",
   ];
@@ -1095,8 +1095,12 @@ test("Mac release checkouts omit unrelated media and restore referenced videos b
     "sparse-checkout-cone-mode": false,
     "sparse-checkout": jobs[id].steps.find((s) => s.env?.RELEASE_SOURCES).env.RELEASE_SOURCES,
   }));
+  const paths = new Set(tracked());
   const setup = [
-    "Cargo.lock", "rust-toolchain.toml", "version.env", "crates/ardia-app/Cargo.toml",
+    "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "version.env",
+    ...cargoWorkspaces(tracked()).find(({ manifest }) => manifest === "Cargo.toml").members.flatMap((dir) => [
+      dir + "/Cargo.toml", ...explicitCargoTargets(dir, paths).map(({ entry }) => entry),
+    ]),
     ".github/release/mac-setup.sh", ".github/actions/rust-env/toolchain.sh",
     "scripts/build-gpui-macos.sh", "scripts/lib/releases.sh", "scripts/lib/runtime-shaders.sh", "scripts/lib/cargo-path.sh",
     "scripts/lib/engine-symbols-published.sh", "scripts/engine/ci/release-eligible.sh",
@@ -1109,7 +1113,7 @@ test("Mac release checkouts omit unrelated media and restore referenced videos b
   const required = ["Cargo.toml", "rust-toolchain.toml", ".github/release/pack-build.sh", "scripts/release.sh", "apps/site/src/content/release-notes/0.2.46.md", "apps/browser/official-plugins.json", ...embeddedInputs().inputs.flatMap((input) => input.reads)];
   for (const id of ["build", "intel-build"]) {
     const excluded = ["apps/videos/test.mp4", "apps/iphone/project.yml", "apps/site/public/release-videos/release-0246.mp4"];
-    assert.deepEqual(bootstrap(id, [...setup, "crates/ardia-app/src/main.rs", ...excluded]), setup);
+    assert.deepEqual(bootstrap(id, [...setup, "crates/ardia-app/src/control_ops/features.rs", ...excluded]), setup);
     assert.deepEqual(selected(id, [...required, ...excluded]), required);
     const { steps } = jobs[id];
     const start = steps.findIndex((s) => s.env?.RELEASE_SOURCES);
@@ -1144,7 +1148,16 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.match(metal.run, /start_bg metal scripts\/ci\/metal-toolchain.sh/);
     const finish = steps.findIndex((s) => s.run?.includes("wait_bg engine"));
     assert.ok(setup < finish && finish < build);
-    for (const task of ["rustup", "metal"]) assert.ok(steps[finish].run.includes("wait_bg " + task));
+    const fetch = steps.findIndex((s) => s.run?.includes("start_bg dependencies"));
+    assert.ok(index("metal") < fetch && fetch < setup);
+    assert.match(steps[fetch].run, /wait_bg rustup[\s\S]*if \[ -z "\$MATCHED" \][\s\S]*cd "\$GPUI_TREE"[\s\S]*cargo fetch --locked --target "\$target"/);
+    assert.match(steps[finish].run, /start_bg symbols scripts\/lib\/engine-symbols-published/);
+    assert.match(steps[finish].run, /wait_bg metal/);
+    const archive = steps.findIndex((step) => step.run?.includes("start_bg archive"));
+    const verify = steps.findIndex((step) => step.run?.includes("wait_bg symbols"));
+    assert.ok(build < verify && verify < archive && archive < index("prepare-cache"));
+    assert.match(steps[verify].run, /wait_bg symbols[\s\S]*wait_bg dependencies/);
+    assert.equal(steps[verify].env.MATCHED, steps[fetch].env.MATCHED);
     assert.ok(build < index("prepare-cache") && index("prepare-cache") < index("save-gpui-cache"));
     const prepare = steps[index("prepare-cache")];
     assert.equal(prepare.if, steps[index("save-gpui-cache")].if);
@@ -1688,7 +1701,7 @@ test("Mac launch and smoke checkouts contain their harnesses without build or pa
   const selected = sparseSelection(t, checkout);
   const shared = ["scripts/lib/releases.sh", "scripts/lib/launchservices.sh", "scripts/lib/instance.mjs", "scripts/lib/launchEnv.mjs", "scripts/lib/pid.mjs"];
   const launch = [...shared, "version.env", "scripts/release.sh", "scripts/lib/paths.sh", "scripts/release/lib.sh", "scripts/release/engine-checks.sh",
-    "scripts/release/launch-check.sh", "scripts/release/gpui-premain-dylibs.mjs", "scripts/verify-packaged-features.mjs", relative(REPO, CHECK_CLIENT_SOURCE).replaceAll("\\", "/")];
+    "scripts/release/launch-check.sh", "scripts/release/artifact-entry-fetch.mjs", "scripts/release/gpui-premain-dylibs.mjs", "scripts/verify-packaged-features.mjs", relative(REPO, CHECK_CLIENT_SOURCE).replaceAll("\\", "/")];
   const smoke = [...shared, ".claude/skills", ".github/release/signing.sh", "scripts/ci/ensure-timeout.sh", "scripts/release/keychains.sh",
     "scripts/release/shipped-engine.py", "scripts/release/sparkle.sh", "packages/ardiacore/tests/fixtures/ext/manifest.json",
     ...tracked().filter((path) => path.startsWith(".agents/skills/release/scripts/"))];

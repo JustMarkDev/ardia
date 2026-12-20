@@ -580,14 +580,26 @@ export function judgeUboMissing(reach, targets, waited) {
 }
 
 export async function checkBlocking({ cdpPort, fixture, out, deadline, open = openPage, load = devtoolsLib }) {
-  const opening = open(cdpPort, deadline).catch(() => null);
+  const prepare = async () => {
+    const page = await open(cdpPort, deadline);
+    try {
+      const failures = [];
+      page.session.on("Network.loadingFailed", (event) => failures.push(event.errorText));
+      await page.session.send("Network.enable", {}, { timeout: left(deadline, 10_000) });
+      return { page, failures };
+    } catch (error) {
+      await page.close();
+      throw error;
+    }
+  };
+  const opening = prepare().catch(() => null);
   let ready;
   try {
     const { uboReady } = await load();
     const until = deadline - Math.min(5000, Math.max(0, deadline - Date.now()) / 4);
     ready = await uboReady(cdpPort, { seconds: left(until) / 1000, until });
   } catch (error) {
-    await (await opening)?.close();
+    await (await opening)?.page.close();
     const reach = await devtoolsReach(cdpPort, deadline);
     const targets = reach.ok ? await cdpTargets(cdpPort, deadline).catch((problem) => ({ error: problem.cause?.code ?? problem.message })) : null;
     return judgeUboMissing(reach, targets, error.message);
@@ -595,12 +607,10 @@ export async function checkBlocking({ cdpPort, fixture, out, deadline, open = op
   const readyAt = Date.now();
   let first = await opening;
   return attempt(deadline, 1000, async () => {
-    const page = first ?? await open(cdpPort, deadline);
+    const { page, failures } = first ?? await prepare();
     first = null;
     try {
-      const failures = [];
-      page.session.on("Network.loadingFailed", (event) => failures.push(event.errorText));
-      await page.session.send("Network.enable", {}, { timeout: left(deadline, 10_000) });
+      failures.length = 0;
       await page.navigate(fixture.url);
       const loaded = await pollUntil(() => page.evaluate("document.readyState === 'complete' && document.title"), { timeoutMs: left(deadline, 15_000), everyMs: 150 });
       if (loaded.value !== FIXTURE_TITLE) return unanswered(`the fixture page never loaded (${loaded.error?.message ?? JSON.stringify(loaded.value)})`);
@@ -739,11 +749,6 @@ async function checkExtensionsListed({ control, cdpPort, deadline }) {
   return judgeExtensionsList(seen.value.list, seen.value.targets);
 }
 
-function statusSettled(status) {
-  const updates = status?.updates;
-  return judgeBlockerSettings(status?.adBlocker).ok && Boolean(updates && (updates.started || updates.startsOnLaunch === false));
-}
-
 export async function runFeatureChecks({ control, cdpPort, platform, out, app = null, expectUpdates = "auto", expectedVersion = "", only = null, known = [], enforceAll = false, timeoutSeconds = DEFAULT_TIMEOUT_SECONDS }) {
   mkdirSync(out, { recursive: true });
   const started = Date.now();
@@ -758,23 +763,38 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
   const fixture = await startFixture();
   let reach = null;
   try {
-    const statusIds = ["adblock.settings", "updates.configured", "copy.platform"];
-    const status = statusIds.some(wanted)
-      ? pollUntil(() => control.call("features.status", {}, left(deadline, 20_000)), { timeoutMs: left(deadline), everyMs: 500, settled: statusSettled, fatal: permanentControlError }).then((settings) => {
-        if (settings.value) writeFileSync(join(out, "features-status.json"), `${JSON.stringify(settings.value, null, 2)}\n`);
-        return settings;
-      })
-      : Promise.resolve({ value: null });
-    const fromStatus = (judge) => async () => {
-      const settings = await status;
-      return settings.value ? judge(settings.value) : unanswered(`features.status didn't answer: ${settings.error?.message ?? "no reply"}`);
+    const checks = [
+      ["adblock.settings", (value) => judgeBlockerSettings(value.adBlocker)],
+      ["updates.configured", (value) => judgeUpdates(value.updates, updatesExpectation({ platform, app, expect: expectUpdates }), expectedVersion)],
+      ["copy.platform", (value) => judgeCopy(value.syncCopy, platform)],
+    ].filter(([id]) => wanted(id));
+    const checkStatus = async () => {
+      if (!checks.length) return;
+      const record = (value, error) => {
+        for (const [id, judge] of checks) {
+          const verdict = value ? judge(value) : unanswered(`features.status didn't answer: ${error?.message ?? "no reply"}`);
+          const previous = verdicts.get(id);
+          if (previous?.ok && verdict.ok && previous.detail === verdict.detail) continue;
+          verdicts.set(id, { ...verdict, elapsedMs: Date.now() - started });
+        }
+      };
+      const settings = await pollUntil(() => control.call("features.status", {}, left(deadline, 20_000)), {
+        timeoutMs: left(deadline), everyMs: 500, fatal: permanentControlError,
+        settled(value) {
+          record(value);
+          const updates = value?.updates;
+          return (!wanted("adblock.settings") || verdicts.get("adblock.settings").ok)
+            && (!wanted("updates.configured") || updates?.started || updates?.startsOnLaunch === false)
+            && Boolean(value);
+        },
+      });
+      if (settings.value) writeFileSync(join(out, "features-status.json"), `${JSON.stringify(settings.value, null, 2)}\n`);
+      else record(null, settings.error);
     };
     [reach] = await Promise.all([
       devtoolsReach(cdpPort, Math.min(deadline, Date.now() + 5000)),
-      settle("adblock.settings", fromStatus((value) => judgeBlockerSettings(value.adBlocker))),
+      checkStatus(),
       settle("adblock.blocks", () => checkBlocking({ cdpPort, fixture, out, deadline })),
-      settle("updates.configured", fromStatus((value) => judgeUpdates(value.updates, updatesExpectation({ platform, app, expect: expectUpdates }), expectedVersion))),
-      settle("copy.platform", fromStatus((value) => judgeCopy(value.syncCopy, platform))),
       settle("extensions.listed", () => checkExtensionsListed({ control, cdpPort, deadline })),
       settle("extensions.page", () => checkExtensionsPage({ cdpPort, out, deadline })),
       settle("settings.page", () => checkSettingsPage({ cdpPort, out, deadline })),

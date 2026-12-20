@@ -579,7 +579,21 @@ jobs:
             /scripts/ci/metal-inputs.py
             /scripts/ci/metal-toolchain.sh
             /scripts/ci/metal-fallback/
-            /crates/ardia-app/Cargo.toml
+            /Cargo.toml
+            /crates/*/Cargo.toml
+            /crates/*/build.rs
+            /crates/*/src/lib.rs
+            /crates/*/src/main.rs
+            /crates/*/src/bin/*.rs
+            /crates/ardia-ui/preview.rs
+            /crates/*/tests/*.rs
+            /crates/*/tests/*/main.rs
+            /third_party/gpui/*/Cargo.toml
+            /third_party/gpui/*/build.rs
+            /third_party/gpui/*/src/lib.rs
+            /third_party/gpui/*/src/gpui*.rs
+            /third_party/gpui/*/tests/*.rs
+            /third_party/gpui/*/benches/*.rs
             /packages/ardiacore/prebuilt-engines.tsv
             /packages/ardiacore/prebuilt-engines-mac-x64.tsv
             /packages/ardiacore/ios/page_script.js
@@ -643,6 +657,11 @@ jobs:
             /*
             !/apps/videos/
             !/apps/iphone/
+            !/apps/android/
+            !/apps/dashboard/
+            !/apps/docs/
+            !/extras/plugins/pdf-viewer/
+            !/packages/phone/
             !/apps/site/public/release-videos/
         run: |
           set -euo pipefail
@@ -687,11 +706,26 @@ jobs:
           else
             start_bg metal scripts/ci/metal-toolchain.sh
           fi
+      - &mac-fetch
+        name: Finish Rust and fetch cold Cargo dependencies during setup
+        if: steps.paths.outcome == 'success'
+        env: *release-metal-env
+        run: |
+          set -euo pipefail
+          . .github/release/mac-setup.sh
+          wait_bg rustup
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          if [ -z "$MATCHED" ]; then
+            cd "$GPUI_TREE"
+            target=aarch64-apple-darwin
+            if [ "$ARDIA_ARCH" = x86_64 ]; then target=x86_64-apple-darwin; fi
+            start_bg dependencies env PATH="$HOME/.cargo/bin:$PATH" cargo fetch --locked --target "$target"
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Finish toolchain, engine and symbols setup
+      - name: Finish toolchain and engine setup
         env:
           GH_TOKEN: ${{ github.token }}
           PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
@@ -714,21 +748,13 @@ jobs:
             echo "ARDIACORE_FRAMEWORK_ENGINE=$key"
             echo "ENGINE_TAG=$engine_tag"
           } >> "$GITHUB_ENV"
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           scripts/engine/ci/release-eligible.sh --dir "$(dirname "$framework")" &
           p_elig=$!
           tag="${engine_tag:-$(sed -n '1s/^.* version=\([^ ]*\).*$/\1/p' "$(dirname "$framework")/engine-match")}"
-          (
-            if [ -z "$tag" ] || ! scripts/lib/engine-symbols-published.sh "$tag" "$framework"; then
-              echo "::error::${tag:-the fetched engine} can't name the crashes of the engine this release would ship: publish its symbols (.agents/guides/releasing-reference.md) or publish the engine again with scripts/publish-engine.sh"
-              exit 1
-            fi
-          ) &
-          p_sym=$!
+          [ -n "$tag" ] || { echo "::error::no engine tag for symbol verification"; exit 1; }
+          start_bg symbols scripts/lib/engine-symbols-published.sh "$tag" "$framework"
           wait "$p_times"
           wait "$p_elig"
-          wait "$p_sym"
-          wait_bg rustup
           wait_bg metal
           echo "- GPUI port: \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
       - *release-videos
@@ -741,6 +767,16 @@ jobs:
             export APPCAST_BASE=none
           fi
           scripts/release.sh "${args[@]}"
+      - &mac-verify
+        name: Verify engine symbols and Cargo fetch
+        if: steps.paths.outcome == 'success'
+        env: *release-metal-env
+        run: |
+          set -euo pipefail
+          . .github/release/mac-setup.sh
+          wait_bg symbols
+          cat "$prep/symbols.out"
+          if [ -z "$MATCHED" ]; then wait_bg dependencies; fi
       - &mac-archive
         name: Pack unsigned archive
         if: steps.paths.outcome == 'success'
@@ -1453,6 +1489,13 @@ jobs:
         if: steps.engine.outputs.available == 'true'
         env: *release-metal-env
         run: *release-metal
+      - *mac-fetch
+      - id: save-rustup-cache
+        if: needs.preflight.outputs.cache_scope == 'true' && steps.rustup-cache.outcome == 'success' && steps.rustup-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.cargo-inputs.outputs.path }}
+          key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
       - if: steps.engine.outputs.available == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -1480,19 +1523,11 @@ jobs:
           { echo "ARDIACORE_FRAMEWORK=$framework"; echo "ARDIACORE_FRAMEWORK_ENGINE=$key"; echo "ENGINE_TAG=$engine_tag"; } >> "$GITHUB_ENV"
           scripts/engine/ci/release-eligible.sh --dir "$(dirname "$framework")" &
           p_elig=$!
-          (
-            if [ -z "$engine_tag" ] || ! scripts/lib/engine-symbols-published.sh --cpu x64 "$engine_tag" "$framework"; then
-              echo "::error::${engine_tag:-the fetched Intel engine} can't name the crashes of the engine this release would ship: publish its mac-x64 symbols or publish the engine again with scripts/publish-engine.sh --cpu x64"
-              exit 1
-            fi
-          ) &
-          p_sym=$!
-          wait_bg rustup
+          [ -n "$engine_tag" ] || { echo "::error::no Intel engine tag for symbol verification"; exit 1; }
+          start_bg symbols scripts/lib/engine-symbols-published.sh --cpu x64 "$engine_tag" "$framework"
           wait_bg metal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           wait "$p_times"
           wait "$p_elig"
-          wait "$p_sym"
           echo "- Intel Mac: GPUI port \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\` (mac-x64)" >> "$GITHUB_STEP_SUMMARY"
       - *release-videos
       - name: Build
@@ -1501,6 +1536,7 @@ jobs:
           args=("$VERSION" --phase build)
           if [ "$DRY_RUN" = true ]; then args+=(--rc); fi
           scripts/release.sh "${args[@]}"
+      - *mac-verify
       - *mac-archive
       - id: prepare-cache
         if: ${{ success() && steps.engine.outputs.available == 'true' && steps.gpui-cache.outputs.cache-hit != 'true' }}
@@ -1516,12 +1552,6 @@ jobs:
             ~/.cargo/git/db
             .gpui-target
           key: *cargo-x86-64
-      - id: save-rustup-cache
-        if: needs.preflight.outputs.cache_scope == 'true' && steps.rustup-cache.outcome == 'success' && steps.rustup-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ steps.cargo-inputs.outputs.path }}
-          key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
       - *clean-checkout
       - *mac-wait-archive
       - *mac-upload
@@ -1540,6 +1570,7 @@ jobs:
     timeout-minutes: 150
     outputs:
       engine: ${{ needs.intel-build.outputs.engine }}
+      zip_digest: ${{ steps.intel-zip.outputs.artifact-digest }}
     env:
       ARDIA_ARCH: x86_64
     steps:
@@ -1563,7 +1594,8 @@ jobs:
           for file in "$DIST/Ardia-$VERSION-x86_64-symbols.tar.xz" "$DIST/Ardia-$VERSION-x86_64-uuids.txt"; do
             [ -f "$file" ] && [ -s "$file" ] || { echo "::error::no $file: a release without symbols can't name its crashes"; exit 1; }
           done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: intel-zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: intel-release-zip
           path: ${{ steps.paths.outputs.dist }}/Ardia-${{ inputs.version }}-x86_64.zip
@@ -1655,6 +1687,9 @@ jobs:
     if: ${{ needs.intel-sign-package.outputs.engine == 'true' }}
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
     env:
       ARDIA_ARCH: x86_64
     steps:
@@ -1672,6 +1707,7 @@ jobs:
             /scripts/release/lib.sh
             /scripts/release/engine-checks.sh
             /scripts/release/launch-check.sh
+            /scripts/release/artifact-entry-fetch.mjs
             /scripts/release/gpui-premain-dylibs.mjs
             /scripts/lib/paths.sh
             /scripts/lib/releases.sh
@@ -1691,15 +1727,41 @@ jobs:
           dir="dist/$VERSION"
           if [ "$DRY_RUN" = true ]; then dir="$dir-rc"; fi
           echo "dist=$dir$(mac_arch_suffix)" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - id: parallel-zip
+        name: Download and verify the signed Intel artifact in parallel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.intel-sign-package.outputs.zip_digest }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import { appendFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { artifactResolver, FallbackError, fetchVerifiedArtifact, RangeSource } from "./scripts/release/artifact-entry-fetch.mjs";
+          const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, DIGEST, RUNNER_TEMP, GITHUB_OUTPUT } = process.env;
+          const source = new RangeSource({ resolveUrl: artifactResolver({ repo, run, artifact: "intel-release-zip" }) });
+          try {
+            await fetchVerifiedArtifact(source, join(RUNNER_TEMP, "intel-artifact.zip"), DIGEST);
+            appendFileSync(GITHUB_OUTPUT, "verified=true\n");
+          } catch (error) {
+            if (!(error instanceof FallbackError)) throw error;
+            console.warn("Parallel download unavailable, using download-artifact");
+          }
+          JS
+      - if: steps.parallel-zip.outputs.verified != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: intel-release-zip
           path: ${{ steps.paths.outputs.dist }}
       - name: Unpack the signed Intel app
         env:
           DIST: ${{ steps.paths.outputs.dist }}
+          VERIFIED: ${{ steps.parallel-zip.outputs.verified }}
         run: |
           mkdir -p "$DIST/export"
+          if [ "$VERIFIED" = true ]; then
+            unzip -p "$RUNNER_TEMP/intel-artifact.zip" "Ardia-$VERSION-x86_64.zip" > "$DIST/Ardia-$VERSION-x86_64.zip"
+          fi
           ditto -x -k "$DIST/Ardia-$VERSION-x86_64.zip" "$DIST/export"
       - name: Rosetta 2, to launch the Intel app on this Apple Silicon runner
         continue-on-error: true

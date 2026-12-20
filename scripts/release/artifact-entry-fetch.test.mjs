@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
@@ -12,6 +13,7 @@ import {
   EXIT_FALLBACK,
   FallbackError,
   fetchEntry,
+  fetchVerifiedArtifact,
   findEndOfCentralDirectory,
   globToRegExp,
   locateEntry,
@@ -211,6 +213,31 @@ test("a stored DMG comes out byte for byte from its exact range, and nothing els
   assert.ok(server.served < STORED.length / 1.3, `fetched ${server.served} of the zip's ${STORED.length} bytes`);
   const dataRanges = server.requests.map((entry) => entry.range).filter((range) => Number(/bytes=(\d+)/.exec(range)[1]) >= at && Number(/-(\d+)$/.exec(range)[1]) < at + DMG.length);
   assert.equal(dataRanges.length, Math.ceil(DMG.length / quick.chunkSize));
+});
+
+test("parallel whole-artifact downloads verify every byte before exposing the archive", async () => {
+  const digest = createHash("sha256").update(STORED).digest("hex");
+  for (const options of [{}, { corruptAt: STORED.length - 1 }, { ignoreRange: true }]) {
+    const server = await serve(STORED, options);
+    const dir = mkdtempSync(join(work, "verified-"));
+    const path = join(dir, "artifact.zip");
+    const source = new RangeSource({ resolveUrl: server.url });
+    try {
+      const fetch = (hash) => fetchVerifiedArtifact(source, path, hash, quick);
+      await assert.rejects(fetch(""), /missing artifact SHA-256/);
+      if (options.ignoreRange) await assert.rejects(fetch(digest), FallbackError);
+      else if (options.corruptAt) await assert.rejects(fetch(digest), /SHA-256 mismatch/);
+      else {
+        await fetch("sha256:" + digest);
+        assert.deepEqual(readFileSync(path), STORED);
+        assert.ok(server.requests.length > 2);
+        continue;
+      }
+      assert.deepEqual(readdirSync(dir), []);
+    } finally {
+      await server.close();
+    }
+  }
 });
 
 test("parallel streams resume each broken chunk where it stopped instead of starting it over", async () => {
