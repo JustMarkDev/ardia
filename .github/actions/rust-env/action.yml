@@ -124,11 +124,15 @@ runs:
           fi
         fi
         {
-          echo "suffix=$suffix"
-          echo "base=$PREFIX$suffix"
           if [ -n "${FALLBACK_PREFIX:-}" ]; then
             echo "fallback_base=$FALLBACK_PREFIX$suffix"
           fi
+          if [[ ${RUNNER_OS:-} == Windows ]]; then
+            echo "previous_base=$PREFIX$suffix"
+            suffix+="-tar-v1"
+          fi
+          echo "suffix=$suffix"
+          echo "base=$PREFIX$suffix"
           echo "legacy=$PREFIX${XCODE:+-$XCODE}-$LOCK"
           echo "main_scope=$main_scope"
         } >> "$GITHUB_OUTPUT"
@@ -240,12 +244,21 @@ runs:
           ${{ github.event_name != 'pull_request' && format('{0}-main-{1}-', steps.key.outputs.base, inputs.lock_hash) || '' }}
           ${{ steps.key.outputs.base }}-main-
           ${{ steps.key.outputs.legacy }}-main-
+          ${{ steps.key.outputs.previous_base && format('{0}-main-{1}-', steps.key.outputs.previous_base, inputs.lock_hash) || '' }}
+          ${{ steps.key.outputs.previous_base && format('{0}-main-', steps.key.outputs.previous_base) || '' }}
           ${{ steps.key.outputs.fallback_base && format('{0}-main-{1}-', steps.key.outputs.fallback_base, inputs.lock_hash) || '' }}
           ${{ steps.key.outputs.fallback_base && format('{0}-main-', steps.key.outputs.fallback_base) || '' }}
+    - name: Unpack Windows Cargo cache
+      if: runner.os == 'Windows' && inputs.restore_cargo_cache == 'true'
+      shell: bash
+      env:
+        CACHE_PATHS: ${{ inputs.cache_path }}
+      run: bash "$GITHUB_ACTION_PATH/windows-cache.sh" unpack
     - id: policy
       shell: bash
       env:
         BASE: ${{ steps.key.outputs.base }}
+        PREVIOUS_BASE: ${{ steps.key.outputs.previous_base }}
         CACHE_WINDOW_HOURS: ${{ inputs.cache_window_hours }}
         FALLBACK_BASE: ${{ steps.key.outputs.fallback_base }}
         LOCK: ${{ inputs.lock_hash }}
@@ -275,6 +288,8 @@ runs:
           exit 0
         fi
         if [[ -n "$LOCK" && "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
+          main_lock_hit=true
+        elif [[ -n "$LOCK" && -n "${PREVIOUS_BASE:-}" && "$MATCHED" == "$PREVIOUS_BASE-main-$LOCK-"* ]]; then
           main_lock_hit=true
         elif [[ -n "$LOCK" && -n "${FALLBACK_BASE:-}" && "$MATCHED" == "$FALLBACK_BASE-main-$LOCK-"* ]]; then
           echo "fallback_lock_hit=true" >> "$GITHUB_OUTPUT"

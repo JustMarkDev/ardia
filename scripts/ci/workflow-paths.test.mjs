@@ -455,7 +455,9 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.equal(base, "gpui-bundle-macos-v2-27A9275-rust-1.100.0");
   assert.equal(fallback_base, "gpui-macos-v3-27A9275-rust-1.100.0");
   const restore = step("cache").with["restore-keys"].trim().split("\n");
-  assert.match(restore.at(-3), /outputs\.legacy/);
+  assert.match(restore.at(-5), /outputs\.legacy/);
+  assert.match(restore.at(-4), /previous_base, inputs.lock_hash/);
+  assert.match(restore.at(-3), /previous_base && format/);
   assert.match(restore.at(-2), /fallback_base && format\('\{0\}-main-\{1\}-', steps.key.outputs.fallback_base, inputs.lock_hash\)/);
   assert.match(restore.at(-1), /fallback_base && format\('\{0\}-main-', steps.key.outputs.fallback_base\)/);
   const policy = (MATCHED, env = {}) => run("policy", {
@@ -463,6 +465,11 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   });
   assert.deepEqual(policy(`${base}-main-abc-tree`), { save: "false", main_lock_hit: "true" });
   assert.deepEqual(policy(`${base}-pr-11811-abc`, { HIT: "true" }), { save: "false", main_lock_hit: "false" });
+  const windowsKey = run("key", { PREFIX: inputs(windows).cache_prefix, RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0" });
+  assert.equal(windowsKey.previous_base, "gpui-windows-v4-rust-1.100.0");
+  assert.equal(windowsKey.base, windowsKey.previous_base + "-tar-v1");
+  assert.deepEqual(policy(`${windowsKey.previous_base}-main-abc-tree`, { BASE: windowsKey.base, PREVIOUS_BASE: windowsKey.previous_base }),
+    { save: "false", main_lock_hit: "true" });
   const fallback = `${fallback_base}-main-abc-tree`;
   assert.deepEqual(policy(fallback), { save: "true", main_lock_hit: "false", fallback_lock_hit: "true" });
   assert.equal(policy(fallback, { SAME_REPO: "false" }).save, "false");
@@ -1989,7 +1996,7 @@ test("GPUI Windows checks out compile inputs on the builder and selectors and ru
   const shared = ["scripts/ci/gpui-plan.py", "scripts/ci/gpui-tests.py", "third_party/gpui/gpui_windows/src/shaders.hlsl"];
   const build = [
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/ci/gpui-cache-times.py", "scripts/ci/gpui-rustdoc.rs", "scripts/ci/rustup.sh",
-    "scripts/ci/tune-runner.sh", ".github/actions/rust-env/toolchain.sh", ".github/actions/rust-cache-save/action.yml",
+    "scripts/ci/tune-runner.sh", ".github/actions/rust-env/toolchain.sh", ".github/actions/rust-env/windows-cache.sh", ".github/actions/rust-cache-save/action.yml",
     ".github/actions/tune-runner/action.yml", "crates/ardia-app/resources/app-icons/daylight.png", "packages/core-rs/Cargo.toml",
     "crates/ardia-app/swift/translate/ArdiaTranslate.swift", "crates/ardia-app-host/resources/app-host.manifest.xml",
   ];
@@ -2255,7 +2262,7 @@ test("Windows sparse checkouts keep build inputs separate from packaging and smo
   const build = [
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "packages/core-rs/Cargo.toml",
     ...tracked().filter((path) => /^(crates|third_party\/gpui|packages\/core-rs\/crates)\/[^/]+\/(Cargo\.toml|build\.rs|src\/(lib|main|gpui_\w+)\.rs)$/.test(path)),
-    "scripts/ci/rustup.sh", "scripts/ci/gpui-cache-times.py", "scripts/ci/gpui-tests.py", "scripts/windows/vc-runtime.ps1",
+    ".github/actions/rust-env/windows-cache.sh", "scripts/ci/rustup.sh", "scripts/ci/gpui-cache-times.py", "scripts/ci/gpui-tests.py", "scripts/windows/vc-runtime.ps1",
     "scripts/windows/pe-imports.ps1", "scripts/windows/update-verify.ps1", "apps/browser/official-plugins.json",
     "packages/core/src/tlds.ts", "packages/core/src/bangList.json", "crates/ardia-app-host/resources/app-host.rc",
     "crates/ardia-app/resources/app-icons/daylight.png", "crates/ardia-app/resources/AppIcon.appiconset/icon_128x128_2x.png",
@@ -2568,12 +2575,43 @@ test("native macOS saves long-distance zstd frames readable by plain unzstd and 
   assert.ok(!existsSync(join(bin, "zstdmt")));
 });
 
+function windowsCacheScripts(steps) {
+  const action = (name) => YAML.parse(repoFile(`.github/actions/${name}/action.yml`));
+  const restore = action("rust-env");
+  const save = action("rust-cache-save");
+  const paths = (name, action) => steps.find((step) => step.uses === `./.github/actions/${name}`).with.cache_path ?? action.inputs.cache_path.default;
+  const cachePaths = paths("rust-env", restore);
+  assert.equal(paths("rust-cache-save", save), cachePaths);
+  const unpack = restore.runs.steps.find((step) => step.name === "Unpack Windows Cargo cache");
+  const pack = save.runs.steps.find((step) => step.name === "Pack Windows Cargo cache");
+  assert.equal(unpack.if, "runner.os == 'Windows' && inputs.restore_cargo_cache == 'true'");
+  assert.equal(pack.if, "runner.os == 'Windows' && inputs.save == 'true'");
+  assert.equal(restore.runs.steps[restore.runs.steps.indexOf(unpack) - 1].id, "cache");
+  assert.equal(save.runs.steps[save.runs.steps.indexOf(pack) - 1].name, "Record cached source timestamps");
+  assert.ok(save.runs.steps.indexOf(pack) < save.runs.steps.findIndex((step) => step.uses?.startsWith("actions/cache/save@")));
+  for (const step of [pack, unpack]) assert.equal(step.env.CACHE_PATHS, "${{ inputs.cache_path }}");
+  return {
+    setup: `
+      export CACHE_PATHS='${cachePaths}' RUNNER_TEMP="$PWD" HOME="$PWD/home dir"
+      mkdir -p "$HOME/.cargo/registry/index" "$HOME/.cargo/registry/cache" System32
+      echo index > "$HOME/.cargo/registry/index/marker"
+      echo crate > "$HOME/.cargo/registry/cache/marker"
+      cygpath() { echo "$PWD"; }
+      export -f cygpath
+    `,
+    pack: pack.run.replace("$GITHUB_ACTION_PATH", "$GITHUB_WORKSPACE/.github/actions/rust-cache-save"),
+    unpack: unpack.run.replace("$GITHUB_ACTION_PATH", "$GITHUB_WORKSPACE/.github/actions/rust-env"),
+  };
+}
+
 test("Windows Cargo cache compresses distant duplicates and restores every compiled unit fresh", (t) => {
   assert.match(repoFile(".github/actions/rust-cache-save/windows/zstd"), /exec zstd\.exe -7 --long=27 "\$@"/);
   const dir = mkdtempSync(join(tmpdir(), "gpui cache "));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { steps } = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
   const save = steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
+  assert.equal(save, steps.length - 1);
+  const cache = windowsCacheScripts(steps);
   const enable = steps[save - 1];
   assert.equal(enable.if, "steps.env.outputs.save == 'true'");
   const prune = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs.steps[0];
@@ -2600,10 +2638,22 @@ test("Windows Cargo cache compresses distant duplicates and restores every compi
     export PATH="$PWD:$PATH"
     ${enable.run}
     python3 -c 'import random; open("target/sample", "wb").write(random.Random(115).randbytes(5 << 20) * 2)'
+    ${cache.setup}
+    cp -R target original
+    ${cache.pack}
+    test -s target/cargo-cache.tar
+    test ! -e "$HOME/.cargo/registry/cache"
+    test ! -e "$HOME/.cargo/registry/index"
     tar --format=pax -cf - target | zstd -T2 -q > control.zst
     tar --format=pax -cf - target | PATH="$(cat paths):$PATH" zstd -T2 -q > cache.zst
-    mv target original
+    mv target packed
     zstd -dc cache.zst | tar -xf -
+    mkdir -p "$HOME/.cargo/registry/index"
+    touch "$HOME/.cargo/registry/index/existing"
+    ${cache.unpack}
+    test -f "$HOME/.cargo/registry/index/existing"
+    test -f "$HOME/.cargo/registry/cache/marker"
+    test -f "$HOME/.cargo/registry/index/marker"
     diff -qr original target
   `);
   assert.ok(statSync(join(dir, "cache.zst")).size + 4 * 2 ** 20 < statSync(join(dir, "control.zst")).size);
@@ -2821,7 +2871,8 @@ test("Windows Defender timeout only terminates the matching native worker tree",
 
 test("Windows package cache restores host and target fingerprints without rebuilding or hiding edits", (t) => {
   const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-x64-build"];
-  const pack = steps[steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save") - 1].run;
+  const cache = windowsCacheScripts(steps);
+  const enable = steps[steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save") - 1].run;
   const restore = steps.find((step) => step.run?.includes("gpui-cache-times.py restore")).run;
   if (spawnSync("bash", ["-c", "command -v cargo && command -v rustc && command -v tar && command -v zstd && command -v python3"]).status !== 0) {
     return t.skip("requires cargo, rustc, tar, zstd and python3");
@@ -2851,25 +2902,39 @@ test("Windows package cache restores host and target fingerprints without rebuil
     git add Cargo.toml build.rs lib.rs
     git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -qm fixture
     GITHUB_SHA=$(git rev-parse HEAD)
-    mkdir -p System32 scripts/ci
+    mkdir -p scripts/ci
     ln -s "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" scripts/ci/gpui-cache-times.py
     python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" target/gpui-source-times.json
+    ${cache.setup}
     ln -s "$(command -v bsdtar || command -v tar)" System32/tar.exe
     if command -v gtar >/dev/null; then ln -s "$(command -v gtar)" tar; fi
     ln -s "$(command -v zstd)" zstd.exe
     export PATH="$PWD:$PATH"
     mkdir -p target/debug/.fingerprint/legacy
     echo marker > target/debug/.fingerprint/legacy/dep-lib-marker
+    ${cache.unpack}
+    tar --format=pax -cf target/fingerprints.tar target/debug/.fingerprint
+    rm -rf target/debug/.fingerprint
+    ${cache.unpack}
+    test ! -e target/fingerprints.tar
+    out="target/debug/build/$(printf 'long%.0s' {1..40})/out"
+    mkdir -p "$HOME/.cargo/git/db/repo" "$out"
+    touch "$HOME/.cargo/git/db/repo/HEAD" "$out/generated.rs"
     cp -R target original
-    ${pack}
-    test -s target/fingerprints.tar
-    test -z "$(find target -type d -name '*fingerprint')"
+    ${enable}
+    ${cache.pack}
+    test "$(find target -mindepth 1)" = target/cargo-cache.tar
+    test ! -e "$HOME/.cargo/registry/index"
+    test ! -e "$HOME/.cargo/git/db"
+    test -f "$HOME/.cargo/registry/cache/marker"
     tar --format=pax -cf - target | PATH="$(cat paths):$PATH" zstd -T2 -q > cache.zst
     mv target packed
     zstd -dc cache.zst | tar -xf -
     echo 0 > sources.status
     touch sources.log lib.rs build.rs
-    cygpath() { echo "$PWD"; }
+    ${cache.unpack}
+    test -f "$HOME/.cargo/registry/index/marker"
+    test -f "$HOME/.cargo/git/db/repo/HEAD"
     python() { test -f target/debug/.fingerprint/legacy/dep-lib-marker && python3 "$@"; }
     ${restore}
     diff -qr original target
@@ -2901,6 +2966,7 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     const save = steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
     assert.equal(steps[save].with.cache_path, "~/.cargo/registry/index\n~/.cargo/git/db\ntarget\n");
     assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
+    assert.doesNotMatch(JSON.stringify(steps.slice(save + 1)), /(?<!core-rs\/)\btarget\b/);
     const dll = steps[save - 2];
     assert.equal(dll.shell, "pwsh");
     assert.match(dll.if, /APP_PROFILE == 'ci-package'.*outputs.save == 'true'/);

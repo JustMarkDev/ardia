@@ -61,6 +61,12 @@ runs:
         python_cmd=python3
         if [ "$RUNNER_OS" = Windows ]; then python_cmd=python; fi
         "$python_cmd" -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$TIMES_FILE" --crates "$SCOPED_CRATES"
+    - name: Pack Windows Cargo cache
+      if: runner.os == 'Windows' && inputs.save == 'true'
+      shell: bash
+      env:
+        CACHE_PATHS: ${{ inputs.cache_path }}
+      run: bash "$GITHUB_ACTION_PATH/../rust-env/windows-cache.sh" pack
     - name: Compress native macOS artifacts with long-distance matching
       if: runner.os == 'macOS' && inputs.save == 'true' && startsWith(inputs.key_prefix, 'gpui-macos-v3-')
       shell: bash

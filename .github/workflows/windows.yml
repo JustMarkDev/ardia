@@ -499,13 +499,6 @@ jobs:
           cat "$RUNNER_TEMP/sources.log"
           [[ -f "$status" ]] || { echo "::error::Windows source checkout timed out"; exit 1; }
           [[ $(<"$status") == 0 ]] || { echo "::error::Windows source checkout failed"; exit 1; }
-          if [[ -f target/fingerprints.tar ]]; then
-            native_tar="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe"
-            if [[ ! -x "$native_tar" ]] || ! "$native_tar" -xf target/fingerprints.tar; then
-              tar -xf target/fingerprints.tar
-            fi
-            rm target/fingerprints.tar
-          fi
           python -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
       - &restore-verifier
         id: verifier
@@ -587,20 +580,9 @@ jobs:
           }
       - &windows-compression
         shell: bash
-        name: Pack Cargo fingerprints and enable long-distance compression
+        name: Enable long-distance compression for the Windows Cargo cache
         if: env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true'
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          fingerprints=()
-          for profile in "target/$APP_PROFILE" "target/$TARGET/$APP_PROFILE"; do
-            fingerprints+=("$profile"/build/*/*/fingerprint)
-            if [[ -d "$profile/.fingerprint" ]]; then fingerprints+=("$profile/.fingerprint"); fi
-          done
-          if (( ${#fingerprints[@]} )); then
-            printf '%s\0' "${fingerprints[@]}" | tar --format=pax -cf target/fingerprints.tar --null -T -
-            printf '%s\0' "${fingerprints[@]}" | xargs -0 -n 64 rm -rf
-          fi
           if command -v zstd.exe >/dev/null; then
             echo "$GITHUB_WORKSPACE/.github/actions/rust-cache-save/windows" >> "$GITHUB_PATH"
           fi
