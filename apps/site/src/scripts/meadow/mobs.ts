@@ -1,14 +1,15 @@
-import { CAMERA_HEIGHT, type Framing, GRASS_FAR, HEIGHT_MIN, HEIGHT_RANGE, TERRAIN_FAR, TERRAIN_NEAR, TERRAIN_SLOPE, TERRAIN_WIDTH } from "./layout";
-import { lookFrom, multiply, perspective } from "./matrix";
+import { CAMERA_HEIGHT, type Framing, GRASS_FAR, HEIGHT_MIN, HEIGHT_RANGE, TERRAIN_FAR, TERRAIN_NEAR, TERRAIN_SLOPE, TERRAIN_WIDTH } from "./layout.ts";
+import { farBankDepth, lakeDistance, type Lake } from "./lake.ts";
+import { lookFrom, multiply, perspective } from "./matrix.ts";
 
 export const MOB_FLOATS = 24;
 export const MOB_CONTACTS = 16;
 export const MOB_PX = 0.75 / 16;
-export const MOB_PART_LIMIT = 160;
+export const MOB_PART_LIMIT = 512;
 export const MOB_CUBE_VERTICES = 36;
 
 type Vec3 = [number, number, number];
-type Temper = "villager" | "cow" | "sheep" | "chicken" | "zombie" | "skeleton" | "spider" | "creeper" | "enderman";
+type Temper = "villager" | "cow" | "sheep" | "penguin" | "chick" | "chicken" | "zombie" | "skeleton" | "spider" | "creeper" | "enderman";
 type Act = "rest" | "graze" | "peck" | "flap" | "look" | "stare" | "blink" | "freeze";
 
 const STILL = 0;
@@ -19,6 +20,8 @@ const ARM_A = 4;
 const ARM_B = 5;
 const SPIDER_LEG = 6;
 const WING = 7;
+const EYE = 8;
+const CROWN = 9;
 
 const IDLE = 0;
 const WALK = 1;
@@ -73,7 +76,7 @@ const linear = (hex: string): Vec3 => {
   return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255].map((c) => c ** 2.2) as Vec3;
 };
 
-function box(size: Vec3, pivot: Vec3, offset: Vec3, color: string, role = STILL, glow = 0, leg = 0): Part {
+export function box(size: Vec3, pivot: Vec3, offset: Vec3, color: string, role = STILL, glow = 0, leg = 0): Part {
   return { size, pivot, offset, color: linear(color), role, glow, side: pivot[0] < 0 ? -1 : 1, leg };
 }
 
@@ -175,6 +178,65 @@ const SHEEP = kind({
     box([7, 3, 5], [0, 17, 9], [0, 2.8, 2.5], "#e9e3d3", HEAD),
   ],
 });
+
+function emperor(chick: boolean) {
+  const back = chick ? "#9aa7bb" : "#26354b";
+  const bib = chick ? "#d2dce7" : "#fffbef";
+  const crown = "#162136";
+  const neck = chick ? 12 : 17;
+  const head: Vec3 = [0, neck, 0.7];
+  return kind({
+    temper: chick ? "chick" : "penguin",
+    night: false,
+    scale: chick ? 0.41 : 0.53,
+    speed: chick ? 0.21 : 0.17,
+    stride: chick ? 0.14 : 0.2,
+    swing: 0.48,
+    bob: 0.012,
+    armBase: 0,
+    armSwing: 0,
+    near: 2.1,
+    minShare: chick ? 0.033 : 0.054,
+    maxShare: chick ? 0.067 : 0.113,
+    parts: [
+      box([9, neck - 2, 8], [0, 2, -0.8], [0, (neck - 2) / 2, 0], back),
+      box([7.8, neck - 4, 4.5], [0, 2, 2.7], [0, (neck - 4) / 2, 0], bib),
+      box([7.2, 4.6, 6.5], [0, neck - 2, 1.1], [0, 0, 0], chick ? bib : "#ffda84"),
+      box([4.8, 2.6, 4], [0, 3, -5], [0, 0, 0], back),
+      box([7.3, 6.6, 7], head, [0, 2, 0], crown, HEAD),
+      box([5.6, 1.7, 5.8], head, [0, 5.5, 0], crown, CROWN),
+      box([2.5, 1.7, chick ? 2.6 : 4.5], head, [0, 1.4, chick ? 4.2 : 5.3], crown, HEAD),
+      box([2.3, 0.8, chick ? 2.4 : 4.3], head, [0, 0.5, chick ? 4.2 : 5.3], chick ? "#526178" : "#ff9144", HEAD),
+      ...[-1, 1].flatMap((side) => [
+        box([3.2, 1.8, 5.4], [side * 2.4, 2.7, 0], [0, -1.6, 1.6], "#31384a", side > 0 ? LEG_A : LEG_B),
+        box([1.8, neck * 0.63, 4], [side * 4.7, neck - 2, 0], [0, -neck * 0.29, 0], chick ? "#7a879f" : "#1e2a41", WING),
+        box([1.3, 4.4, 4.3], head, [side * 3.4, 0, chick ? 1.4 : -1.2], chick ? "#fffaf3" : "#ffb339", HEAD),
+        box([1.5, 1.5, 1.5], head, [side * 3.3, 2.5, 2.9], chick ? "#fffaf3" : "#b3bdd1", EYE),
+        box([1.4, 1.3, 1.4], head, [side * 3.5, 2.4, 3.1], "#080f20", EYE),
+      ]),
+    ],
+  });
+}
+
+const EMPEROR = emperor(false);
+const CHICK = emperor(true);
+const CATCH = [
+  ...EMPEROR.parts,
+  box([8, 2.4, 2.3], [0, 17, 0.7], [0, 0.2, 7.6], "#72c2d8", HEAD),
+  box([7.5, 0.9, 2.4], [0, 17, 0.7], [0, -0.7, 7.6], "#eef7fb", HEAD),
+  box([2.6, 3.6, 1.3], [0, 17, 0.7], [-4.7, 0.3, 7.6], "#de8660", HEAD),
+  box([1.1, 1.1, 2.6], [0, 17, 0.7], [2.9, 0.6, 7.6], "#102333", HEAD),
+];
+const COLONY: [Kind, boolean][] = [
+  [EMPEROR, true],
+  [CHICK, true],
+];
+const NEAR_PAIR = { adult: [0.122, 0.928], chick: [0.196, 0.91] };
+const PHONE_PAIR = { adult: [0.12, 0.752], chick: [0.214, 0.718] };
+const FALL_SECONDS = 0.34;
+const RISE_AT = 0.93;
+const RESUME_AT = 1.58;
+const REARM_AT = 2.18;
 
 const CHICKEN = kind({
   temper: "chicken",
@@ -417,6 +479,8 @@ class Mob {
   timer = 0;
   phase = 0;
   gait = 0;
+  fallAge = Infinity;
+  onTrail = false;
   pace = 1;
   head = 0;
   headTo = 0;
@@ -447,13 +511,12 @@ class Mob {
   readonly band: number;
   private seed: number;
 
-  constructor(
-    readonly kind: Kind,
-    readonly narrow: boolean,
-    seed: number,
-    order: number,
-    reduced: boolean,
-  ) {
+  readonly kind: Kind;
+  readonly narrow: boolean;
+
+  constructor(kind: Kind, narrow: boolean, seed: number, order: number, reduced: boolean) {
+    this.kind = kind;
+    this.narrow = narrow;
     this.seed = seed >>> 0;
     this.speedScale = this.between(0.78, 1.25);
     this.pauseScale = this.between(0.7, 1.45);
@@ -498,7 +561,21 @@ export interface Footprint {
   top: number;
 }
 
+class PenguinParts {
+  start = -1;
+  crown = -1;
+  end = -1;
+  shake = 0;
+
+  reset() {
+    this.start = this.crown = this.end = -1;
+  }
+}
+
 export class Mobs {
+  readonly adultParts = new PenguinParts();
+  readonly chickParts = new PenguinParts();
+  readonly walkerParts = new PenguinParts();
   readonly data = new Float32Array(MOB_PART_LIMIT * MOB_FLOATS);
   readonly contacts = new Float32Array(MOB_CONTACTS * 4);
   readonly shadow = new Float32Array(2);
@@ -533,10 +610,27 @@ export class Mobs {
   private gx = 0;
   private gz = 0;
 
-  constructor(private readonly reduced: boolean) {
+  private readonly reduced: boolean;
+  private readonly winter: boolean;
+  private lake?: Lake;
+  private bay?: Lake;
+  private walker?: Mob;
+  private walkerScale = 1;
+  private home?: { x: number; z: number };
+  private daylight?: number;
+  private fish = 0;
+  private dip = 0;
+  private feed = 0;
+  private sleep = 0;
+  private snowProbe?: (x: number, z: number) => boolean;
+
+  constructor(reduced: boolean, winter = false) {
+    this.winter = winter;
+    this.reduced = reduced;
     let day = 0;
     let night = 0;
-    this.mobs = ROSTER.map(([kind, narrow], index) => {
+    const roster = winter ? COLONY : ROSTER;
+    this.mobs = roster.map(([kind, narrow], index) => {
       const order = kind.night ? night++ : day++;
       return new Mob(kind, narrow, 0x9e3779b9 ^ Math.imul(index + 1, 2654435761), order, reduced);
     });
@@ -563,6 +657,119 @@ export class Mobs {
     return this.unsettled > 0 && this.searchFrames < SEARCH_FRAMES;
   }
 
+  setLake(lake: Lake | null) {
+    if (!this.winter) return;
+    this.lake = lake ?? undefined;
+    const [x, y] = (this.width <= 820 ? PHONE_PAIR : NEAR_PAIR).adult;
+    this.home = lake && !this.reduced ? this.groundPoint(this.width * x, this.height * y) ?? undefined : undefined;
+    this.stale = true;
+  }
+
+  setBay(bay: Lake | null) {
+    if (!this.winter) return;
+    this.bay = bay ?? undefined;
+    this.stale = true;
+  }
+
+  setDaylight(p: number, night: number, seconds: number) {
+    if (!this.winter || this.reduced) return;
+    this.daylight = p;
+    this.sleep = smooth(0.2, 0.84, night);
+    const nod = Math.sin(seconds * 4.4);
+    this.feed = smooth(0.8, 0.84, p) * (1 - smooth(0.915, 0.945, p)) * (0.87 + 0.13 * nod);
+    this.dip = smooth(0.265, 0.287, p) * (1 - smooth(0.293, 0.315, p));
+    this.fish = smooth(0.285, 0.295, p) * (1 - smooth(0.355, 0.37, p));
+  }
+
+  setSnowProbe(probe: (x: number, z: number) => boolean) {
+    if (this.winter && !this.reduced) this.snowProbe = probe;
+  }
+
+  setSnowShake(adult: number, chick: number, walker = 0) {
+    if (!this.winter || this.reduced) return;
+    this.adultParts.shake = Math.max(-1, Math.min(1, adult));
+    this.chickParts.shake = Math.max(-1, Math.min(1, chick));
+    this.walkerParts.shake = Math.max(-1, Math.min(1, walker));
+  }
+
+  get familyMoving() {
+    if (this.adultParts.shake || this.chickParts.shake || this.walkerParts.shake) return true;
+    if (!this.home || this.daylight === undefined) return false;
+    return this.dip > 0 || this.feed > 0 || this.mobs.some((mob) => mob.placed &&
+      (mob.mode === WALK || mob.gait > 0.02 || mob.fallAge < RESUME_AT || Math.abs(angleDelta(mob.yaw, mob.faceTo)) > 0.02));
+  }
+
+  get walkerStopped() {
+    return !!this.walker && this.walker.fallAge < RESUME_AT;
+  }
+
+  setWalker(x: number, z: number, yaw: number, scale: number, fade: number) {
+    if (!this.winter) return;
+    const bird = (this.walker ??= new Mob(EMPEROR, true, 0xb6d2af5, 2, this.reduced));
+    const step = bird.placed ? Math.hypot(x - bird.x, z - bird.z) : 0;
+    bird.x = x;
+    bird.z = z;
+    bird.yaw = yaw;
+    bird.placed = fade > 0 && scale > 0;
+    bird.presence = clamp01(fade);
+    this.walkerScale = scale;
+    if (!bird.placed) {
+      bird.fallAge = Infinity;
+      bird.onTrail = false;
+      bird.gait = 0;
+    } else if (!this.reduced && !this.walkerStopped) {
+      bird.gait = step > 0 ? 1 : 0;
+      if (step > 0) {
+        bird.phase += 2 * Math.PI * step * EMPEROR.scale / (EMPEROR.stride * scale);
+        this.trip(bird, scale);
+      }
+    }
+  }
+
+  private trip(mob: Mob, scale: number) {
+    if (!this.snowProbe) return false;
+    const reach = 4.8 * scale * MOB_PX;
+    const contact = this.snowProbe(mob.x + Math.sin(mob.yaw) * reach, mob.z + Math.cos(mob.yaw) * reach);
+    const stumble = contact && !mob.onTrail && mob.fallAge >= REARM_AT;
+    mob.onTrail = contact;
+    if (stumble) mob.fallAge = 0;
+    return stumble;
+  }
+
+  private onIce(x: number, z: number, tx = x, tz = z) {
+    if (this.bay) {
+      const { x: bx, z: bz, rx, rz, skew = 0 } = this.bay;
+      const u = (x - bx - (z - bz) * skew) / rx;
+      const v = (z - bz) / rz;
+      const du = (tx - x - (tz - z) * skew) / rx;
+      const dv = (tz - z) / rz;
+      if (dv === 0) {
+        if (Math.abs(v) <= 1 && Math.max(u, u + du) >= -1) return true;
+      } else {
+        const a = (-1 - v) / dv;
+        const b = (1 - v) / dv;
+        const start = Math.max(0, Math.min(a, b));
+        const end = Math.min(1, Math.max(a, b));
+        if (start <= end && u + du * (du > 0 ? end : start) >= -1) return true;
+      }
+    }
+    if (!this.lake) return false;
+    const lake = this.lake;
+    const skew = lake.skew ?? 0;
+    const u = (x - lake.x - (z - lake.z) * skew) / lake.rx;
+    const v = (z - lake.z) / lake.rz;
+    const dx = (tx - x - (tz - z) * skew) / lake.rx;
+    const dz = (tz - z) / lake.rz;
+    if (skew) {
+      const scale = Math.max(z, tz) / lake.z;
+      return Math.max(v, v + dz) >= -1.13 && Math.min(z, tz) <= lake.z * (1 + farBankDepth * 1.13)
+        && Math.min(u, u + dx) <= scale * 1.13 && Math.max(u, u + dx) >= -scale * 1.13;
+    }
+    const lengthSquared = dx * dx + dz * dz;
+    const t = lengthSquared ? clamp01(-(u * dx + v * dz) / lengthSquared) : 0;
+    return (u + dx * t) ** 2 + (v + dz * t) ** 2 <= 1.04;
+  }
+
   setKeepOut(boxes: KeepOut[], column: KeepOut | null) {
     this.keepOut = boxes;
     this.column = column;
@@ -587,7 +794,8 @@ export class Mobs {
 
   step(dt: number, night: number) {
     if (!this.laidOut) return;
-    this.time += dt;
+    if (!this.reduced) this.time += dt;
+    if (this.walker && this.walker.fallAge < REARM_AT) this.walker.fallAge += dt;
     this.budget = SEARCH_BUDGET;
     this.unsettled = 0;
     if (this.stale) {
@@ -615,47 +823,136 @@ export class Mobs {
         mob.leaving = true;
         if (this.aim(mob, 0.12, 0.3, -1)) this.walk(mob, 1.2);
       }
-      this.behave(mob, dt);
+      if (mob.fallAge < REARM_AT) {
+        mob.fallAge += dt;
+        if (mob.fallAge < RESUME_AT) continue;
+      }
+      if (this.lake && this.home && this.daylight !== undefined) this.tendFamily(mob, this.lake, this.home, this.daylight, dt);
+      else this.behave(mob, dt);
     }
     this.searchFrames = this.unsettled > 0 ? this.searchFrames + 1 : 0;
   }
 
+  private tendFamily(mob: Mob, lake: Lake, home: { x: number; z: number }, p: number, dt: number) {
+    const chick = mob.kind === CHICK;
+    const adultSize = MOB_PX * EMPEROR.scale * this.sizeAt(EMPEROR, home.z);
+    const chickSize = MOB_PX * CHICK.scale * this.sizeAt(CHICK, home.z);
+    const phone = !lake.skew;
+    const fishing = p > (chick ? 0.15 : 0.12) && p < (chick ? 0.36 : 0.38);
+    const holeZ = lake.z - (phone ? 0 : 0.94 * lake.rz);
+    const holeX = lake.x + (lake.skew ?? 0) * (holeZ - lake.z) - (phone ? 0.94 * lake.rx : 0);
+    const stride = this.sizeAt(EMPEROR, holeZ) * EMPEROR.scale * MOB_PX;
+    const huddle = (13 * adultSize + 5 * chickSize) * (1 - 0.47 * this.sleep);
+    const wander = smooth(0.46, 0.55, p) * (1 - smooth(0.63, 0.72, p));
+    let x = home.x + (chick ? huddle : 0) + adultSize * wander * (chick ? 22 : 11);
+    let z = home.z + 0.1 * wander;
+    if (fishing) {
+      x = holeX - (phone ? 17 : 12) * stride;
+      z = holeZ - (phone ? 4 : 13) * stride;
+      if (chick) {
+        x += (phone ? -8 : 22) * stride;
+        z -= (phone ? 24 : 13) * stride;
+      }
+    }
+    const dx = x - mob.x;
+    const dz = z - mob.z;
+    const distance = Math.hypot(dx, dz);
+    const partner = this.mobs[chick ? 0 : 1];
+    const towardPartner = Math.atan2(partner.x - mob.x, partner.z - mob.z);
+    const facing = fishing && !chick && p < 0.312 ? Math.atan2(holeX - mob.x, holeZ - mob.z) : towardPartner;
+    mob.mode = distance > mob.kind.stride * (mob.mode === WALK ? 0.004 : 0.015) ? WALK : IDLE;
+    mob.faceTo = mob.mode === WALK ? Math.atan2(dx, dz) : facing;
+    const response = 1 - Math.exp(-dt * 9);
+    const turn = angleDelta(mob.yaw, mob.faceTo);
+    mob.yaw += Math.sign(turn) * Math.min(Math.abs(turn) * response, 3.8 * dt);
+    const speed = mob.kind.speed * 1.65;
+    const alignment = mob.mode === WALK ? Math.max(0, Math.cos(turn)) : 1;
+    const step = Math.min(distance * response, dt * speed * alignment);
+    const moving = step > 1e-7 && !this.trip(mob, mob.kind.scale * this.sizeAt(mob.kind, mob.z));
+    if (moving) {
+      mob.x += dx * step / distance;
+      mob.z += dz * step / distance;
+      mob.phase += step / mob.kind.stride * Math.PI * 2;
+    }
+    const pace = moving ? step / (speed * dt) : 0;
+    mob.gait += (pace - mob.gait) * response;
+    const bank = lakeDistance(lake, mob.x, mob.z);
+    mob.lift = (lake.y - this.ground(mob.x, mob.z)) * (1 - smooth(1.015, 1.13, bank)) / this.sizeAt(mob.kind, mob.z);
+    const head = chick ? -0.26 - this.feed * 0.42 : 0.1 + this.feed * 0.23 + this.dip * 0.56 - this.fish * 0.35;
+    const glance = head + 0.05 * (1 - this.sleep) * Math.sin(this.time * 3 + mob.quirk);
+    mob.head += (glance * (1 - mob.gait) - mob.head) * response;
+    const yaw = (chick ? -1 : 1) * (this.sleep * 1.65 + wander * 0.45 * Math.sin(this.time));
+    mob.headYaw += (yaw - mob.headYaw) * response;
+  }
+
   fill(keyDir: ArrayLike<number>, keyStrength: number) {
     const { data, contacts } = this;
+    this.adultParts.reset();
+    this.chickParts.reset();
+    this.walkerParts.reset();
     let cursor = 0;
     let contactCount = 0;
-    for (let index = 0; index < this.mobs.length; index++) {
-      const mob = this.mobs[index];
+    const castSize = this.mobs.length + (this.walker ? 1 : 0);
+    for (let index = 0; index < castSize; index++) {
+      const mob = this.mobs[index] ?? this.walker;
+      if (!mob?.placed) continue;
       const fade = mob.presence * mob.blink;
-      if (!mob.placed || fade <= 0.002) continue;
+      if (fade <= 0.002) continue;
       const kind = mob.kind;
-      if (cursor + kind.parts.length > MOB_PART_LIMIT) break;
-      const size = this.sizeAt(kind, mob.z);
+      const penguin = mob === this.walker ? this.walkerParts
+        : kind === EMPEROR ? this.adultParts : kind === CHICK ? this.chickParts : undefined;
+      const family = this.winter && mob !== this.walker && this.home && this.daylight !== undefined;
+      const mother = family && kind === EMPEROR;
+      const sleep = family ? this.sleep * (1 - mob.gait) : 0;
+      const parts = mother && this.fish > 0 && mob.gait < 0.2 && mob.fallAge > RESUME_AT ? CATCH : kind.parts;
+      if (cursor + parts.length > MOB_PART_LIMIT) break;
+      const size = mob === this.walker ? this.walkerScale / kind.scale : this.sizeAt(kind, mob.z);
       const scale = kind.scale * size * (1 + 0.07 * mob.swell);
-      const swing = Math.sin(mob.phase) * mob.gait * kind.swing * mob.gaitScale;
+      const falling = mob.fallAge < RESUME_AT;
+      const fall = falling ? smooth(0, FALL_SECONDS, mob.fallAge) * (1 - smooth(RISE_AT, RESUME_AT, mob.fallAge)) : 0;
+      const bend = mother ? (1.11 * this.dip + 0.42 * this.feed) * (1 - mob.gait) : 0;
+      if (penguin) {
+        penguin.start = cursor;
+        penguin.end = cursor + parts.length;
+      }
+      const shake = penguin && !falling ? penguin.shake * (1 - 0.75 * sleep) * (1 - 0.6 * bend) : 0;
+      const shrug = Math.abs(shake);
+      const angle = falling ? fall * Math.PI * 0.5 : bend;
+      const sin = angle ? Math.sin(angle) : 0;
+      const cos = angle ? Math.cos(angle) : 1;
+      const gait = mob.gait * (falling ? 1 - smooth(0, 0.1, mob.fallAge) : smooth(RESUME_AT, RESUME_AT + 0.12, mob.fallAge));
+      const swing = Math.sin(mob.phase) * gait * kind.swing * mob.gaitScale;
       const drag = kind.temper === "zombie" ? 0.55 : 1;
       const rise = kind.night ? -(1 - mob.presence) * kind.height * size * 0.45 : 0;
-      const lift = (mob.lift + Math.abs(Math.cos(mob.phase)) * mob.gait * kind.bob) * size + rise;
+      const lift = (mob.lift + Math.abs(Math.cos(mob.phase)) * gait * kind.bob) * size + rise;
       const chew = mob.act === "graze" ? Math.sin(this.time * (6 + mob.quirk * 3) + index) * 0.05 * smooth(0.4, 0.8, mob.head) : 0;
-      const head = mob.head + chew;
+      const head = mob.head + chew + sleep * 0.85;
       const sway = kind.temper === "zombie" ? Math.sin(this.time * (1.4 + mob.quirk) + index) * 0.08 : 0;
       const armA = kind.armBase - swing * kind.armSwing + sway;
       const armB = kind.armBase + swing * kind.armSwing - sway;
       const flash = mob.swell * 0.3;
-      for (let p = 0; p < kind.parts.length; p++) {
-        const part = kind.parts[p];
+      const waddle = this.winter ? swing * 0.24 : 0;
+      const lean = waddle ? Math.sin(waddle) : 0;
+      const upright = waddle ? Math.cos(waddle) : 1;
+      const flipper = this.winter ? 0.18 + fall * 0.96 + 0.35 * Math.abs(swing) + 0.07 * (1 - sleep) * Math.sin(this.time * 2 + index) : mob.flap;
+      for (let p = 0; p < parts.length; p++) {
+        const part = parts[p];
         let yaw = 0;
         let pitch = 0;
         let roll = 0;
-        if (part.role === HEAD) {
-          pitch = head;
-          yaw = mob.headYaw;
+        if (part.role === HEAD || part.role === EYE || part.role === CROWN) {
+          if (part.role === CROWN && penguin) penguin.crown = cursor;
+          pitch = head * (1 - fall) - 0.86 * fall - 0.18 * shrug;
+          yaw = mob.headYaw * (1 - fall) + 0.68 * shake;
+          roll = -0.3 * shake;
         } else if (part.role === LEG_A) pitch = swing;
         else if (part.role === LEG_B) pitch = -swing * drag;
         else if (part.role === ARM_A) pitch = armA;
         else if (part.role === ARM_B) pitch = armB;
-        else if (part.role === WING) roll = part.side * mob.flap;
-        else if (part.role === SPIDER_LEG) {
+        else if (part.role === WING) {
+          roll = part.side * (flipper + 0.91 * shrug) + 0.22 * shake;
+          pitch = -0.32 * shrug;
+        } else if (part.role === SPIDER_LEG) {
           const stride = mob.phase + part.leg * Math.PI * 0.5 + (part.side > 0 ? 0 : Math.PI);
           yaw = -part.side * (0.65 - part.leg * 0.43 + Math.sin(stride) * 0.28 * mob.gait);
           roll = -part.side * (0.42 - Math.max(0, Math.cos(stride)) * 0.3 * mob.gait);
@@ -665,29 +962,38 @@ export class Mobs {
         data[o + 1] = mob.z;
         data[o + 2] = mob.yaw;
         data[o + 3] = lift;
-        data[o + 4] = part.pivot[0] * scale;
-        data[o + 5] = part.pivot[1] * scale;
-        data[o + 6] = part.pivot[2] * scale;
+        data[o + 4] = (upright * part.pivot[0] - lean * part.pivot[1]) * scale;
+        const py = upright * part.pivot[1] + lean * part.pivot[0] + (part.role === WING ? 1.1 * shrug : 0);
+        const pz = part.pivot[2];
+        if (angle && part.role !== LEG_A && part.role !== LEG_B) {
+          const toes = falling ? 4.95 : 1;
+          data[o + 5] = (cos * py - sin * (pz - toes)) * scale;
+          data[o + 6] = (sin * py + cos * (pz - toes) + toes) * scale;
+          pitch += angle;
+        } else {
+          data[o + 5] = py * scale;
+          data[o + 6] = pz * scale;
+        }
         data[o + 7] = yaw;
         data[o + 8] = part.offset[0] * scale;
         data[o + 9] = part.offset[1] * scale;
         data[o + 10] = part.offset[2] * scale;
         data[o + 11] = pitch;
         data[o + 12] = part.size[0] * scale;
-        data[o + 13] = part.size[1] * scale;
+        data[o + 13] = part.size[1] * scale * (part.role === EYE ? 1 - 0.85 * Math.max(sleep, shrug) : 1);
         data[o + 14] = part.size[2] * scale;
-        data[o + 15] = roll;
+        data[o + 15] = roll + waddle;
         data[o + 16] = part.color[0];
         data[o + 17] = part.color[1];
         data[o + 18] = part.color[2];
-        data[o + 19] = fade;
+        data[o + 19] = p >= kind.parts.length ? fade * this.fish : fade;
         data[o + 20] = part.glow;
         data[o + 21] = index * 7.13 + p * 1.37;
         data[o + 22] = flash;
         data[o + 23] = 0;
         cursor++;
       }
-      const reach = Math.max(kind.reach * size * 1.6, 0.75);
+      const reach = Math.max(kind.reach * size * 1.6, this.winter ? 0.17 : 0.75);
       if (contactCount < MOB_CONTACTS && mob.z - reach < GRASS_FAR) {
         const c = contactCount * 4;
         contacts[c] = mob.x;
@@ -720,6 +1026,7 @@ export class Mobs {
 
   private presenceFor(mob: Mob, night: number) {
     if (mob.delay > 0 || (this.narrow && !mob.narrow)) return 0;
+    if (this.winter) return 1;
     const t = mob.threshold;
     return mob.kind.night ? smooth(t - 0.08, t + 0.08, night) : 1 - smooth(t - 0.05, t + 0.05, night);
   }
@@ -772,9 +1079,18 @@ export class Mobs {
     const bottom = this.height * 0.985;
     for (let attempt = 0; attempt < 40; attempt++) {
       if (this.budget <= 0) return false;
-      const jitter = (mob.random() - 0.5) * (0.22 + attempt * 0.03);
-      const sy = top + (bottom - top) * clamp01(mob.band + jitter);
-      const sx = mob.random() * this.width;
+      let sx: number;
+      let sy: number;
+      if (this.winter && attempt < 25) {
+        const pair = this.width <= 820 ? PHONE_PAIR : NEAR_PAIR;
+        const [px, py] = mob.kind === CHICK ? pair.chick : pair.adult;
+        sx = this.width * (px + mob.between(-1, 1) * attempt * 0.006);
+        sy = this.height * (py + mob.between(-1, 1) * attempt * 0.004);
+      } else {
+        const jitter = (mob.random() - 0.5) * (0.22 + attempt * 0.03);
+        sy = top + (bottom - top) * clamp01(mob.band + jitter);
+        sx = mob.random() * this.width;
+      }
       if (!this.unproject(sx, sy)) continue;
       const x = this.gx;
       const z = this.gz;
@@ -789,7 +1105,11 @@ export class Mobs {
     const kind = mob.kind;
     mob.x = x;
     mob.z = z;
-    mob.yaw = (mob.chance(0.5) ? -1 : 1) * Math.PI * 0.5 + mob.between(-0.8, 0.8);
+    if (this.winter) {
+      mob.yaw = Math.PI + (kind === CHICK ? 0.86 : -0.86);
+      mob.fallAge = Infinity;
+      mob.onTrail = false;
+    } else mob.yaw = (mob.chance(0.5) ? -1 : 1) * Math.PI * 0.5 + mob.between(-0.8, 0.8);
     mob.placed = true;
     mob.leaving = false;
     mob.blink = 1;
@@ -811,13 +1131,16 @@ export class Mobs {
 
   private valid(kind: Kind, x: number, z: number, self: Mob, crowd: boolean) {
     if (z < kind.near * (this.narrow ? NARROW_NEAR : 1) || z > MARCH_LIMIT * 0.8) return false;
-    if (!this.frame(kind, x, z)) return false;
+    if (this.winter && z >= MEADOW_EDGE) return false;
+    const followsShore = !crowd && this.home && this.daylight !== undefined;
+    if ((!followsShore && this.onIce(x, z)) || !this.frame(kind, x, z)) return false;
     const { left, right, top, bottom } = this.rect;
+    if (!followsShore && this.winter && this.width > 820 && (right > this.width * 0.29 || bottom < this.height * 0.84)) return false;
     if (left < this.width * 0.015 || right > this.width * 0.985 || bottom > this.height * 0.96 || top < this.height * 0.02) return false;
     for (const area of this.keepOut) {
       if (right > area.left - KEEP_OUT_PAD && left < area.right + KEEP_OUT_PAD && bottom > area.top - KEEP_OUT_PAD && top < area.bottom + KEEP_OUT_PAD) return false;
     }
-    const column = this.narrow ? null : this.column;
+    const column = this.narrow || this.winter ? null : this.column;
     if (column && left < column.right + KEEP_OUT_PAD && bottom > column.top) return false;
     if (z > MEADOW_EDGE && !this.visible(x, z, (left + right) / 2, bottom)) return false;
     if (!crowd) return true;
@@ -828,10 +1151,10 @@ export class Mobs {
       if (this.frame(other.kind, other.x, other.z) && Math.abs(this.rect.bottom - bottom) <= BAND_PX) sharing++;
       else if (other.mode === WALK && this.frame(other.kind, other.tx, other.tz) && Math.abs(this.rect.bottom - bottom) <= BAND_PX) sharing++;
     }
-    if (sharing + 1 > Math.floor(this.cast(kind.night) / 2)) return false;
+    if (!this.winter && sharing + 1 > Math.floor(this.cast(kind.night) / 2)) return false;
     for (const other of this.mobs) {
       if (other === self || !other.placed || other.presence === 0) continue;
-      const gap = kind.reach * size + other.kind.reach * this.sizeAt(other.kind, other.z) + 0.4;
+      const gap = kind.reach * size + other.kind.reach * this.sizeAt(other.kind, other.z) + (this.winter ? 0.03 : 0.4);
       if (Math.hypot(x - other.x, z - other.z) < gap) return false;
       if (other.mode === WALK && Math.hypot(x - other.tx, z - other.tz) < gap) return false;
       if (this.crowds(other, left, right, top, bottom)) return false;
@@ -845,6 +1168,7 @@ export class Mobs {
   }
 
   private clearPath(mob: Mob, x: number, z: number) {
+    if (this.onIce(mob.x, mob.z, x, z)) return false;
     for (let i = 1; i <= 3; i++) {
       const t = i / 4;
       if (!this.valid(mob.kind, mob.x + (x - mob.x) * t, mob.z + (z - mob.z) * t, mob, false)) return false;
@@ -883,6 +1207,15 @@ export class Mobs {
     return true;
   }
 
+  groundPoint(sx: number, sy: number) {
+    if (!this.unproject(sx, sy)) return null;
+    const x = this.gx;
+    const z = this.gz;
+    const y = this.ground(x, z);
+    const depth = z * this.pitchCos + (y - CAMERA_HEIGHT) * this.pitchSin;
+    return { x, y, z, unit: (2 * this.tanHalfTall * depth) / this.height };
+  }
+
   private unproject(sx: number, sy: number) {
     this.budget--;
     const ndcX = (sx / this.width) * 2 - 1;
@@ -891,22 +1224,33 @@ export class Mobs {
     const dirX = ndcX * this.tanHalfWide;
     const dirY = up * this.pitchCos + this.pitchSin;
     const dirZ = this.pitchCos - up * this.pitchSin;
+    return this.traceGround(0, CAMERA_HEIGHT, 0, dirX, dirY, dirZ);
+  }
+
+  snowPoint(eye: Vec3, near: Vec3): Vec3 | null {
+    const [x, y, z] = eye;
+    const forward = near[2] - z;
+    if (forward <= 0 || !this.traceGround(x, y, z, (near[0] - x) / forward, (near[1] - y) / forward, 1)) return null;
+    return [this.gx, this.ground(this.gx, this.gz), this.gz];
+  }
+
+  private traceGround(ox: number, oy: number, oz: number, dirX: number, dirY: number, dirZ: number) {
     if (dirZ <= 0) return false;
     let before = 0.3;
     let t = before;
     while (t < MARCH_LIMIT) {
       t = t * MARCH_GROWTH + 0.04;
-      const z = dirZ * t;
-      if (CAMERA_HEIGHT + dirY * t <= this.ground(dirX * t, z)) {
+      const z = oz + dirZ * t;
+      if (oy + dirY * t <= this.ground(ox + dirX * t, z)) {
         let low = before;
         let high = t;
         for (let i = 0; i < 10; i++) {
           const mid = (low + high) / 2;
-          if (CAMERA_HEIGHT + dirY * mid <= this.ground(dirX * mid, dirZ * mid)) high = mid;
+          if (oy + dirY * mid <= this.ground(ox + dirX * mid, oz + dirZ * mid)) high = mid;
           else low = mid;
         }
-        this.gx = dirX * high;
-        this.gz = dirZ * high;
+        this.gx = ox + dirX * high;
+        this.gz = oz + dirZ * high;
         return true;
       }
       if (!this.terrain && dirY >= 0) return false;
@@ -919,6 +1263,11 @@ export class Mobs {
     if (!this.frame(mob.kind, mob.x, mob.z)) return false;
     const cx = (this.rect.left + this.rect.right) / 2;
     const cy = this.rect.bottom;
+    const family = this.winter && this.mobs.find((other) => other !== mob && other.narrow === mob.narrow && other.placed);
+    const paired = family && this.frame(family.kind, family.x, family.z);
+    const familyX = (this.rect.left + this.rect.right) / 2;
+    const familyY = this.rect.bottom;
+    const maxDistance = Math.max(this.width * 0.095, this.height * 0.1, Math.hypot(cx - familyX, cy - familyY));
     for (let attempt = 0; attempt < 18; attempt++) {
       if (this.budget <= 0) return false;
       const angle = mob.between(0, Math.PI * 2);
@@ -926,6 +1275,7 @@ export class Mobs {
       const sx = cx + Math.cos(angle) * distance;
       let sy = cy + Math.sin(angle) * distance * 0.75;
       if (depthBias !== 0 && Math.sign(sy - cy) !== Math.sign(depthBias)) sy = cy - (sy - cy);
+      if (paired && Math.hypot(sx - familyX, sy - familyY) > maxDistance) continue;
       if (!this.unproject(sx, sy)) continue;
       const tx = this.gx;
       const tz = this.gz;
@@ -1009,6 +1359,12 @@ export class Mobs {
           seconds = mob.between(1.5, 3);
         }
         break;
+      case "penguin":
+      case "chick":
+        mob.act = "look";
+        mob.faceTo = Math.atan2(-mob.x, -mob.z) + mob.between(-0.98, 0.98);
+        seconds = mob.between(2, 5);
+        break;
       case "chicken": {
         const roll = mob.random();
         if (roll < 0.45) {
@@ -1066,6 +1422,11 @@ export class Mobs {
       case "sheep":
         moved = mob.chance(0.6) && (this.flock(mob) || this.aim(mob, 0.08, 0.22));
         if (moved) this.walk(mob, 0.9);
+        break;
+      case "penguin":
+      case "chick":
+        moved = mob.chance(0.64) && this.aim(mob, 0.018, 0.065);
+        if (moved) this.walk(mob);
         break;
       case "chicken":
         moved = mob.chance(0.55) && this.aim(mob, 0.04, 0.14);
@@ -1164,8 +1525,15 @@ export class Mobs {
     const error = angleDelta(mob.yaw, heading);
     mob.yaw = turnToward(mob.yaw, heading, turnRate * dt);
     const step = Math.min(distance, pace * Math.max(0, 1 - Math.abs(error) / 1.1) * dt);
-    mob.x += Math.sin(mob.yaw) * step;
-    mob.z += Math.cos(mob.yaw) * step;
+    const x = mob.x + Math.sin(mob.yaw) * step;
+    const z = mob.z + Math.cos(mob.yaw) * step;
+    if (this.onIce(mob.x, mob.z, x, z)) {
+      this.rest(mob);
+      return false;
+    }
+    if (step > 0 && this.snowProbe && this.trip(mob, kind.scale * this.sizeAt(kind, mob.z))) return false;
+    mob.x = x;
+    mob.z = z;
     mob.phase += (step / (kind.stride * mob.strideScale * depthPace)) * Math.PI * 2;
     return step > 0;
   }

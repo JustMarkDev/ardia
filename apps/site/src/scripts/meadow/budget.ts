@@ -28,8 +28,8 @@ const median = (values: number[]) => {
 
 export class GpuClock {
   private readonly ext: TimerQuery | null;
-  private readonly pending: { query: WebGLQuery; busy: boolean }[] = [];
-  private running: { query: WebGLQuery; busy: boolean } | null = null;
+  private readonly pending: WebGLQuery[] = [];
+  private running: WebGLQuery | null = null;
 
   constructor(private readonly gl: WebGL2RenderingContext) {
     const instrumented = !isNative(gl.drawArrays) || !isNative(gl.drawElements) || !isNative(gl.drawArraysInstanced);
@@ -40,14 +40,14 @@ export class GpuClock {
     return this.ext !== null;
   }
 
-  start(busy: boolean) {
+  start() {
     const { gl, ext } = this;
     if (!ext || this.running || this.pending.length >= MAX_PENDING_QUERIES) return;
     if (gl.getQuery(ext.TIME_ELAPSED_EXT, gl.CURRENT_QUERY)) return;
     const query = gl.createQuery();
     if (!query) return;
     gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
-    this.running = { query, busy };
+    this.running = query;
   }
 
   stop() {
@@ -57,17 +57,17 @@ export class GpuClock {
     this.running = null;
   }
 
-  collect(onSample: (ms: number, busy: boolean) => void) {
+  collect(onSample: (ms: number) => void) {
     const { gl, ext } = this;
     if (!ext) return;
     while (this.pending.length) {
-      const { query, busy } = this.pending[0];
+      const query = this.pending[0];
       if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return;
       const disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT);
       const nanoseconds = gl.getQueryParameter(query, gl.QUERY_RESULT) as number;
       gl.deleteQuery(query);
       this.pending.shift();
-      if (!disjoint) onSample(nanoseconds / 1e6, busy);
+      if (!disjoint) onSample(nanoseconds / 1e6);
     }
   }
 }

@@ -7,7 +7,7 @@ import Donate from "./Donate.astro";
 import { HEART_PATH } from "../data/icons";
 import { DONATE_POP_PICKER } from "../data/donate";
 import { STARS } from "../data/github";
-import { DISCORD, DMG, LINUX_NIGHTLY, LINUX_TARBALL, LINUX_VERSION, MIN_MACOS_MAJOR, REPO, VERSION, WINDOWS_LABEL, WINDOWS_SETUP, WINDOWS_VERSION } from "../data/release";
+import { DISCORD, LINUX_NIGHTLY, MIN_MACOS_MAJOR, REPO, WINDOWS_LABEL } from "../data/release";
 
 const githubPath =
   "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12";
@@ -23,11 +23,6 @@ interface Props {
 }
 const { home = "", current } = Astro.props;
 const donateHref = pagePath("donate");
-const pcDownloads = [
-  { only: "windows-only x64-only", href: WINDOWS_SETUP.x64, platform: "windows", arch: "x64", version: WINDOWS_VERSION },
-  { only: "windows-only arm-only", href: WINDOWS_SETUP.arm64, platform: "windows", arch: "arm64", version: WINDOWS_VERSION },
-  { only: "linux-only", href: LINUX_TARBALL, platform: "linux", arch: "x64", version: LINUX_VERSION },
-];
 const pages: { page?: Page; href: string; section?: string; label: string; menuLabel: string }[] = [
   { page: "try", href: pagePath("try"), section: "demo", label: "Demo", menuLabel: "Demo" },
   { page: "cli", href: pagePath("cli"), section: "cli", label: "CLI", menuLabel: "CLI" },
@@ -119,31 +114,7 @@ const pages: { page?: Page; href: string; section?: string; label: string; menuL
           </button>
         )
       }
-      <a
-        class="bar-cta not-pc"
-        href={DMG}
-        data-download
-        data-track="download_clicked"
-        data-track-version={VERSION}
-        data-track-location="header"
-        ><span class="not-phone">Download</span><span class="phone-only" data-send-label aria-live="polite">Send to my Mac</span></a
-      >
-      {
-        pcDownloads.map(({ only, href, platform, arch, version }) => (
-          <a
-            class:list={["bar-cta", only]}
-            href={href}
-            data-track="download_clicked"
-            data-track-version={version}
-            data-track-channel={version.includes("nightly") ? "nightly" : undefined}
-            data-track-platform={platform}
-            data-track-arch={arch}
-            data-track-location="header"
-          >
-            Download
-          </a>
-        ))
-      }
+      <a class="bar-cta" href={pagePath("downloads")} aria-current={current === "downloads" ? "page" : undefined}>Download</a>
     </div>
   </div>
   <span id="site-bar-end" aria-hidden="true"></span>
@@ -199,7 +170,7 @@ const pages: { page?: Page; href: string; section?: string; label: string; menuL
   </nav>
   {
     current !== "donate" && (
-      <div id="donate-pop" class="donate-pop dark" data-paint="latenight" data-liquid-glass="dropdown" popover>
+      <div id="donate-pop" class="donate-pop dark" data-paint="latenight" data-frost="panel" popover>
         <Donate id={DONATE_POP_PICKER} location="header_popover" compact />
         <p class="donate-pop-more">
           <a class="link label" href={donateHref}>Sponsors & details</a>
@@ -438,61 +409,10 @@ const pages: { page?: Page; href: string; section?: string; label: string; menuL
     padding: 24px;
     border: 0;
     border-radius: 22px;
-    background: rgb(26 39 70 / 0.8);
-    -webkit-backdrop-filter: blur(22px) saturate(1.25);
-    backdrop-filter: blur(22px) saturate(1.25);
-    box-shadow: 0 24px 60px rgb(5 8 18 / 0.48);
-    overflow: visible;
-  }
-  .donate-pop[data-lg-managed],
-  .donate-pop[data-lg-ready] {
-    background: transparent;
-  }
-  .donate-pop[data-lg-ready] {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  .donate-pop[data-lg-tone="dark"] {
-    text-shadow: 0 1px 6px rgb(6 10 22 / 0.55);
-  }
-  .donate-pop[data-lg-tone="light"] {
-    --ink: var(--day-ink);
-    --ink-2: rgb(22 19 15 / 0.78);
-    --ink-3: rgb(22 19 15 / 0.6);
-    --ink-on: var(--paper);
-    --rule: rgb(22 19 15 / 0.16);
-    --night-ink: var(--day-ink);
-    --night-ink-2: rgb(22 19 15 / 0.78);
-    --night-ink-3: rgb(22 19 15 / 0.6);
-    --night-rule: rgb(22 19 15 / 0.16);
-    --accent: var(--day-ink);
-    color: var(--day-ink);
-    text-shadow: 0 1px 4px rgb(255 253 248 / 0.45);
-  }
-  .donate-pop[data-lg-tone="light"] :global(.frequency input:checked + span),
-  .donate-pop[data-lg-tone="light"] :global(.amount-form button) {
-    background: var(--day-ink);
-    color: var(--paper);
-    text-shadow: none;
-  }
-  .donate-pop[data-lg-tone="light"] :global(.amount:hover),
-  .donate-pop[data-lg-tone="light"] :global(.amount:focus-visible),
-  .donate-pop[data-lg-tone="light"] :global(.amount-form:focus-within),
-  .donate-pop[data-lg-tone="light"] :global(.donate-info:hover .info-btn),
-  .donate-pop[data-lg-tone="light"] :global(.donate-info:focus-within .info-btn),
-  .donate-pop[data-lg-tone="light"] :global(.donate-info[data-open] .info-btn) {
-    color: var(--day-ink);
     box-shadow:
-      0 0 0 1.5px rgb(22 19 15 / 0.48),
-      0 8px 20px rgb(5 8 18 / 0.16);
-  }
-  .donate-pop[data-lg-tone="light"] :global(.info-card) {
-    text-shadow: none;
-  }
-  .donate-pop[data-lg-ready] :global(.sixseven),
-  .donate-pop[data-lg-ready] :global(.frequency input:checked + span),
-  .donate-pop[data-lg-ready] :global(.amount-form button) {
-    text-shadow: none;
+      inset 0 0 0 1px var(--night-rule),
+      0 14px 36px rgb(5 8 18 / 0.28);
+    overflow: visible;
   }
   .donate-pop-more {
     margin-top: 14px;

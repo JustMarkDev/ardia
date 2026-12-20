@@ -20,10 +20,9 @@ interface Props {
     | "vs_helium"
     | "demo-code";
   nightly?: boolean;
-  glass?: boolean;
   platform?: Platform;
 }
-const { label, meta, class: className, location, nightly = false, glass = false, platform = "mac" } = Astro.props;
+const { label, meta, class: className, location, nightly = false, platform = "mac" } = Astro.props;
 
 const pc = {
   "windows-x64": { href: WINDOWS_SETUP.x64, label: "Download for Windows", meta: WINDOWS_LABEL, only: "windows-only x64-only", arch: "x64" },
@@ -32,7 +31,7 @@ const pc = {
 }[platform as Exclude<Platform, "mac">];
 const mac = !pc;
 const href = pc ? pc.href : nightly ? NIGHTLY : DMG;
-const shownLabel = label ?? pc?.label ?? "Download for Mac";
+const shownLabel = label ?? pc?.label ?? "Download Ardia";
 const shownMeta = meta ?? pc?.meta ?? "Apple Silicon";
 const version = platform === "linux" ? LINUX_VERSION : pc ? WINDOWS_VERSION : nightly ? "nightly" : VERSION;
 const channel = version.includes("nightly") ? "nightly" : undefined;
@@ -42,7 +41,6 @@ const channel = version.includes("nightly") ? "nightly" : undefined;
   class:list={["btn", nightly && "nightly-btn", pc?.only, className]}
   href={href}
   data-download={mac && !nightly ? "" : undefined}
-  data-liquid-glass={glass ? (nightly ? "btn-secondary" : "btn-primary") : undefined}
   data-track="download_clicked"
   data-track-version={version}
   data-track-channel={channel}

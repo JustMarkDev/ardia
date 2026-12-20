@@ -50,7 +50,7 @@ const brewCommands = [
               <button
                 class="brew-copy"
                 type="button"
-                data-liquid-glass="dark"
+                data-frost="control"
                 data-brew-copy={entry.command}
                 aria-label={`Copy ${entry.label} install command`}
               >
@@ -188,7 +188,6 @@ const brewCommands = [
     padding: 0 12px;
     border: 0;
     border-radius: 9px;
-    background: rgb(239 232 220 / 0.09);
     box-shadow: inset 0 0 0 1px rgb(239 232 220 / 0.22);
     color: var(--ink);
     font-family: var(--sans);
@@ -201,10 +200,6 @@ const brewCommands = [
       color 120ms var(--ease-out),
       background-color 120ms var(--ease-out),
       transform 120ms var(--ease-out);
-  }
-  .brew-copy[data-lg-ready] {
-    background: transparent;
-    box-shadow: 0 4px 12px rgb(5 8 18 / 0.2);
   }
   .brew-copy:hover,
   .brew-copy:focus-visible {

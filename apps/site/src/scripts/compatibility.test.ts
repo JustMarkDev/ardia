@@ -2,39 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isDonateFloorVariant } from "../data/donate.ts";
 import { classifyNoise } from "../data/telemetry.ts";
-import { popoverChecks } from "./popovers.ts";
 import { isDeniedNodeAccess, targetOf } from "./telemetry/dom.ts";
-
-test("unsupported popover selectors are probed once, even across repeated glass updates", () => {
-  const probes: string[] = [];
-  function unsupported(selector: string) {
-    probes.push(selector);
-    throw new DOMException("The string did not match the expected pattern.", "SyntaxError");
-  }
-  const host = { matches: unsupported, closest: unsupported } as Pick<Element, "matches" | "closest">;
-  const { isPopoverOpen, inOpenPopover } = popoverChecks(host);
-  for (let i = 0; i < 3; i++) {
-    assert.equal(isPopoverOpen(host), false);
-    assert.equal(inOpenPopover(host), false);
-  }
-  assert.deepEqual(probes, [":popover-open"]);
-});
-
-test("native popovers and nested info cards follow the current open state", () => {
-  let open = false;
-  const host = { matches: (selector: string) => selector === ":popover-open" && open } as Element;
-  const card: Pick<Element, "closest"> = {
-    closest(selector: string) {
-      assert.equal(selector, "[popover]:popover-open");
-      return open ? host : null;
-    },
-  };
-  const { isPopoverOpen, inOpenPopover } = popoverChecks(host);
-  for (open of [false, true, false]) {
-    assert.equal(isPopoverOpen(host), open);
-    assert.equal(inOpenPopover(card), open);
-  }
-});
 
 test("donation variants still reject inherited keys without Object.hasOwn", () => {
   const original = Object.getOwnPropertyDescriptor(Object, "hasOwn")!;

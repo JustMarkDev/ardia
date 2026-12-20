@@ -47,7 +47,7 @@ const STACKED_RISE = 1.9;
 
 export function framingFor(aspect: number, clear = 0, horizon = 0): Framing {
   const wide = smooth(0.55, 1.45, aspect);
-  if (aspect >= 0.9 || clear < 0.3 || clear > 0.85) {
+  if (aspect >= 0.9 || clear <= 0 || clear > 0.85) {
     const verticalFov = degrees(62 + (40 - 62) * wide);
     const tanHalf = Math.tan(verticalFov / 2);
     const horizonNdc = -0.4 + 0.1 * wide;
@@ -71,7 +71,11 @@ export function framingFor(aspect: number, clear = 0, horizon = 0): Framing {
   const tanHalf = Math.tan(verticalFov / 2);
   const horizonNdc = 1 - 2 * Math.max(clear + 0.1, Math.min(horizon, clear + (1 - clear) * 0.5));
   const pitch = Math.atan(-horizonNdc * tanHalf);
-  const sunRadius = SUN_RADIUS * STACKED_SUN_SCALE;
+  return stackedFraming(aspect, clear, verticalFov, pitch, SUN_RADIUS * STACKED_SUN_SCALE);
+}
+
+function stackedFraming(aspect: number, clear: number, verticalFov: number, pitch: number, sunRadius: number): Framing {
+  const tanHalf = Math.tan(verticalFov / 2);
   const sunNdc = 1 - 2 * (clear + (sunRadius / tanHalf / 2) * 1.25 + 0.006);
   const ceiling = Math.max(degrees(4), pitch + Math.atan(sunNdc * tanHalf));
   return {
@@ -109,4 +113,14 @@ export function moonPath(moon: number, framing: Framing) {
 
 export function directionFrom(azimuth: number, elevation: number): [number, number, number] {
   return [Math.sin(azimuth) * Math.cos(elevation), Math.sin(elevation), Math.cos(azimuth) * Math.cos(elevation)];
+}
+
+export function winterFraming(aspect: number, clear = 0, horizon = 0): Framing {
+  const frame = framingFor(aspect, clear, horizon);
+  const portrait = aspect < 0.9;
+  const verticalFov = frame.verticalFov + degrees(portrait ? 6 : 8);
+  const pitch = Math.atan(Math.tan(verticalFov / 2) * (portrait ? 0.2 : 0.14));
+  const sunRadius = frame.sunRadius * 1.1;
+  if (portrait && frame.hillScale === STACKED_HILL_SCALE) return stackedFraming(aspect, clear, verticalFov, pitch, sunRadius);
+  return { ...frame, verticalFov, pitch, sunRadius };
 }

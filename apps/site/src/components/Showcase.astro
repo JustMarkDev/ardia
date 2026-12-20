@@ -41,7 +41,7 @@ const demoSrc = `${base}/demo/?embed`;
       </Plate>
       <div class="demo-controls" data-demo-controls hidden>
         <div class="demo-actions">
-          <a class="btn demo-action" href={`${base}/demo/`} data-liquid-glass="light">Open full screen</a>
+          <a class="btn demo-action" href={`${base}/demo/`} data-frost="paper">Open full screen</a>
         </div>
       </div>
     </figure>
@@ -209,7 +209,6 @@ const demoSrc = `${base}/demo/?embed`;
   }
   .demo-action {
     --h: 44px;
-    --btn-bg: transparent;
     --btn-fg: var(--ink);
     --btn-wipe: color-mix(in srgb, var(--ink) 10%, transparent);
     box-shadow: inset 0 0 0 1.5px var(--ink);
@@ -217,10 +216,6 @@ const demoSrc = `${base}/demo/?embed`;
     cursor: pointer;
     border: 0;
     text-decoration: none;
-  }
-  .demo-action[data-lg-ready] {
-    --btn-bg: transparent;
-    box-shadow: 0 8px 22px rgb(22 19 15 / 0.14);
   }
   .demo-action:focus-visible {
     outline: 2px solid var(--accent);

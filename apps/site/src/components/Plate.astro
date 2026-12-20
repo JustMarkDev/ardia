@@ -165,6 +165,27 @@ const { hour = "morning", flip = false, sun = { x: 0.72, y: 0.2 }, still = false
     --grass-filter: brightness(0.4) saturate(0.7) hue-rotate(-12deg);
   }
 
+  :global(html[data-winter]) .plate {
+    --hill-back: #c5b5ce;
+    --hill-front: #fff0df;
+  }
+  :global(html[data-winter]) .plate:is(.morning, .dawn) {
+    --sky-top: #d799ac;
+    --sky-mid: #f6b9af;
+    --sky-low: #ffe3c9;
+  }
+  :global(html[data-winter]) .plate:is(.dusk, .night) {
+    --hill-back: #5d5c91;
+    --hill-front: #b1b4d3;
+  }
+  :global(html[data-winter]) .grass {
+    height: 7%;
+    background: var(--hill-front) var(--impasto-soft) center / 380px;
+    background-blend-mode: soft-light;
+    mask: var(--edge-a) 0 0 / 640px 100% repeat-x;
+    filter: none;
+  }
+
   @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
     .scenery {
       scale: 1.04;

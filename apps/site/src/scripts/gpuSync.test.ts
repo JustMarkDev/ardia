@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { FramePacer, restsWhenIdle } from "./meadow/pacing.ts";
 
@@ -17,12 +17,20 @@ function body(text: string, marker: string) {
   throw new Error(`unbalanced ${marker}`);
 }
 
-const READBACKS = /getImageData|readPixels|updateToneFromSource|checkFramebufferStatus|getError\(/;
-
-test("hero glass redraws from the live meadow without reading pixels back to the CPU", () => {
-  const glass = source("./liquidGlass.ts");
-  assert.doesNotMatch(body(glass, "  drawFromMeadowDirect("), READBACKS);
-  assert.doesNotMatch(body(glass, "  uploadMeadowDirect("), READBACKS);
+test("site controls use CSS frost without a second canvas or a meadow capture hook", () => {
+  const root = new URL("../", import.meta.url);
+  for (const file of readdirSync(root, { recursive: true, encoding: "utf8" })) {
+    if (!/\.(astro|css|ts)$/.test(file) || file.endsWith(".test.ts")) continue;
+    const text = readFileSync(new URL(file, root), "utf8");
+    assert.doesNotMatch(text, /liquidGlass|data-liquid-glass|data-lg-(ready|managed|tone)|lg-canvas|__lgMeadowCapture/, file);
+  }
+  assert.doesNotMatch(source("../components/DownloadButton.astro"), /data-frost|backdrop-filter/);
+  assert.doesNotMatch(source("./meadow/shaders.ts"), /uniform vec4 uVeil;/);
+  const css = source("../styles/global.css");
+  assert.match(css, /\[data-frost\]\s*\{[^}]*background-color: var\(--frost-base\)/);
+  assert.match(css, /backdrop-filter: blur\(/);
+  assert.match(css, /prefers-reduced-transparency: reduce/);
+  assert.match(css, /forced-colors: active/);
 });
 
 test("the meadow only checks framebuffer completeness after its last frame's fence has signalled", () => {

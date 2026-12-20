@@ -50,13 +50,29 @@ const linear = (hex: string): Rgb => {
   const value = parseInt(hex.slice(1), 16);
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255].map((c) => (c / 255) ** 2.2) as Rgb;
 };
-const LINEAR = KEYS.map((key) => ({
+const skyColors = (key: Pick<Key, "horizon" | "low" | "mid" | "top" | "glow">) => ({
   horizon: linear(key.horizon),
   low: linear(key.low),
   mid: linear(key.mid),
   top: linear(key.top),
   glow: linear(key.glow),
-}));
+});
+const LINEAR = KEYS.map(skyColors);
+const WINTER = KEYS.map((key) => {
+  switch (key.p) {
+    case DAWN_P:
+      return skyColors({ horizon: "#ffc69e", low: "#eea4a0", mid: "#c789a0", top: "#957ca3", glow: "#ffa455" });
+    case 0.14:
+      return skyColors({ horizon: "#ffe3c9", low: "#ffcdb6", mid: "#f6b9af", top: "#d799ac", glow: "#ffb560" });
+    case MORNING_P:
+    case 0.58:
+      return skyColors({ horizon: "#fff4e5", low: "#e6edf2", mid: "#cbdfef", top: "#94b8d9", glow: "#ffda9f" });
+    case GOLDEN_P:
+      return skyColors({ horizon: "#ffd9b5", low: "#ffbc9d", mid: "#e89b9c", top: "#a089b2", glow: "#ff9750" });
+    default:
+      return skyColors(key);
+  }
+});
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const mixRgb = (a: Rgb, b: Rgb, t: number): Rgb => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -84,15 +100,16 @@ export interface Daylight {
   topLuminance: number;
 }
 
-export function daylightAt(p: number, framing: Framing, moon = 0.5): Daylight {
+export function daylightAt(p: number, framing: Framing, moon = 0.5, winter = false): Daylight {
   const clamped = Math.min(1, Math.max(0, p));
   let index = 0;
   while (index < KEYS.length - 2 && KEYS[index + 1].p <= clamped) index++;
   const a = KEYS[index];
   const b = KEYS[index + 1];
   const t = smooth((clamped - a.p) / Math.max(1e-6, b.p - a.p));
-  const la = LINEAR[index];
-  const lb = LINEAR[index + 1];
+  const palette = winter ? WINTER : LINEAR;
+  const la = palette[index];
+  const lb = palette[index + 1];
   const night = mix(a.night, b.night, t);
   const sun = sunPath(clamped, framing.sunPeak, framing.sunCeiling, framing.sunSweep);
   const sunDir = directionFrom(sun.azimuth, sun.elevation);

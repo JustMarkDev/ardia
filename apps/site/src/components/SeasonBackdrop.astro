@@ -1,0 +1,61 @@
+---
+import spring from "../assets/seasons/spring.webp";
+import summer from "../assets/seasons/summer.webp";
+import autumn from "../assets/seasons/autumn.webp";
+import winter from "../assets/seasons/winter.webp";
+const seasons = [spring, summer, autumn, winter];
+---
+
+<div class="seasons" data-seasons aria-hidden="true">
+  {seasons.map((season, index) => (
+    <img
+      src={spring.src}
+      data-src={index ? season.src : undefined}
+      style={index ? `--delay: ${650 + (index - 1) * 1600}ms` : undefined}
+      width={season.width}
+      height={season.height}
+      alt=""
+      decoding="async"
+    />
+  ))}
+</div>
+
+<style>
+  .seasons {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 70% 36%;
+  }
+  img + img {
+    opacity: 0;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    [data-playing] img + img {
+      animation: arrive 1.05s ease-in-out var(--delay) forwards;
+    }
+  }
+  @keyframes arrive {
+    to { opacity: 1; }
+  }
+</style>
+
+<script>
+  const scene = document.querySelector<HTMLElement>("[data-seasons]");
+  if (scene && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const ready = [...scene.querySelectorAll("img")].map(async image => {
+      if (image.dataset.src) image.src = image.dataset.src;
+      await image.decode();
+    });
+    Promise.allSettled(ready).then(results => {
+      if (results.every(result => result.status === "fulfilled")) scene.toggleAttribute("data-playing", true);
+    });
+  }
+</script>

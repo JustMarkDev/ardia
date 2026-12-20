@@ -37,7 +37,9 @@
   --forest-deep: #113d2e;
 
   --morning: #f1ece2;
+  --noon-start: #f3e9d6;
   --noon: #f3e7cf;
+  --noon-end: #f0c983;
   --golden: #f2d39b;
   --golden-late: #eab47f;
   --dusk: #d9998b;
@@ -71,6 +73,20 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --tone-fade: 700ms;
+}
+
+:root[data-winter] {
+  --paper: #fbefe3;
+  --paper-deep: #f0dcd8;
+  --ink: #301e2b;
+  --day-ink: #301e2b;
+  --ink-2: #55414e;
+  --ink-3: #675462;
+  --noon-start: #f9e6df;
+  --noon: #f7dfd6;
+  --noon-end: #efd6dc;
+  --golden: #f5cebf;
+  --golden-late: #e9b2a7;
 }
 
 *,
@@ -382,21 +398,49 @@ h3 {
   }
 }
 
-:where([data-liquid-glass]) {
-  position: relative;
-  isolation: isolate;
+[data-frost] {
+  --frost-base: var(--night-2);
+  background-color: var(--frost-base);
 }
 
-[data-liquid-glass] > .lg-canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: -1;
+[data-frost="paper"],
+[data-frost="compact"] {
+  --frost-base: var(--paper);
 }
 
-[data-liquid-glass]:not([data-lg-ready]) > .lg-canvas {
-  opacity: 0;
+[data-frost="panel"] {
+  --frost-base: var(--night);
+  color: var(--night-ink);
+}
+
+@supports (background: color-mix(in srgb, black 85%, transparent)) and ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  [data-frost] {
+    background-color: color-mix(in srgb, var(--frost-base) 86%, transparent);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  [data-frost] {
+    background-color: var(--frost-base);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (min-width: 821px) {
+  [data-frost="compact"] {
+    background-color: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (forced-colors: active) {
+  [data-frost]:focus-visible,
+  [data-frost] :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }

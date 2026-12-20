@@ -6,8 +6,8 @@ interface Props {
   main?: boolean;
 }
 const { location, main = false } = Astro.props;
-const email = `mailto:?subject=${encodeURIComponent("Ardia for Mac")}&body=${encodeURIComponent(
-  `Here’s the link to download Ardia for Mac. ${sentLink("email")}`,
+const email = `mailto:?subject=${encodeURIComponent("Ardia")}&body=${encodeURIComponent(
+  `Here’s the link to download Ardia. ${sentLink("email")}`,
 )}`;
 ---
 
@@ -17,8 +17,7 @@ const email = `mailto:?subject=${encodeURIComponent("Ardia for Mac")}&body=${enc
   data-send-panel={main ? "main" : ""}
   data-location={location}
   data-meadow-keep-out="copy"
-  data-liquid-glass={main ? "light" : undefined}
-  data-liquid-glass-media={main ? "(max-width: 820px)" : undefined}
+  data-frost={main ? "compact" : undefined}
 >
   <div class="send-actions">
     <a class="btn send-main" href={email} data-send="main">

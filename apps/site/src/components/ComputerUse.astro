@@ -1,5 +1,6 @@
 ---
 import { computerUse as cu } from "../data/computerUse";
+import { realWorldBench as bench } from "../data/realWorldBench";
 import { pagePath } from "../data/site";
 
 interface Props {
@@ -8,6 +9,16 @@ interface Props {
 const { page = false } = Astro.props;
 
 const pct = (value: number, max: number) => `${((value / max) * 100).toFixed(2)}%`;
+const [sol, neon] = bench.runs;
+const comparisons = bench.runs.map(({ protocol, model, results }) => ({
+  protocol,
+  model,
+  metrics: [
+    { title: "Tasks passed", max: bench.tasks, values: results.map(r => ({ ...r, value: r.passes, text: `${r.passes}/${bench.tasks}` })) },
+    { title: "Average score", max: 100, values: results.map(r => ({ ...r, value: r.score, text: `${r.score.toFixed(1)}%` })) },
+    { title: "Billed tokens per pass", max: 200000, values: results.map(r => ({ ...r, value: r.tokens, text: `${r.lowerBound ? "≥" : ""}${r.tokens / 1000}k` })) },
+  ],
+}));
 const runsText = (passes: number, runs: number) => (passes === runs ? `all ${runs} passed` : `passed ${passes} of ${runs}`);
 ---
 
@@ -20,17 +31,52 @@ const runsText = (passes: number, runs: number) => (passes === runs ? `all ${run
   <div class="wrap">
     <header class="cu-head">
       <div class="cu-title">
-        <h2 class="poster cu-heading" id="cu-title">Ardia CLI</h2>
+        <h2 class="poster cu-heading" id="cu-title">Ardia MCP &amp; CLI</h2>
         <p class="lede">
-          Use <code>ardia browse</code> to control tabs and <code>ardia computer</code> to work with Mac apps. Compare how many tokens Claude Code and Codex used across eight tasks.{" "}
+          Connect an agent with <code>ardia mcp</code> or control tabs from the terminal with <code>ardia browse</code>. We tested each interface against a tool that works the same way.{" "}
           {!page && (
             <a class="link" href={pagePath("cli")}>
               Read the CLI guide →
             </a>
           )}
         </p>
-        {!cu.complete && <p class="label status">Testing in progress · {cu.runs} of {cu.planned} runs so far</p>}
       </div>
+    </header>
+    <article class="card live" aria-labelledby="live-title">
+      <div class="live-head">
+        <h3 class="card-title" id="live-title">Real-World Bench</h3>
+        <span class="label">{bench.tasks} live tasks</span>
+      </div>
+      {comparisons.map(({ protocol, model, metrics }) => (
+        <section class="model">
+          <h4>{protocol} <span>· {model}</span></h4>
+          <div class="metrics">
+            {metrics.map((metric) => (
+              <div>
+                <h5>{metric.title}</h5>
+                {metric.values.map((entry) => (
+                  <div class="result">
+                    <span>{entry.name}</span>
+                    <span class="lane" aria-hidden="true"><i style={`width:${pct(entry.value, metric.max)}`} /></span>
+                    <b>{entry.text}</b>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+      <details class="colophon">
+        <summary class="label">How we scored the live tasks</summary>
+        <p>Each pair used the same model and the same {bench.tasks} tasks. Only full marks counted as a pass. Average scores include partial credit. Billed tokens per pass include failed attempts, so lower is better. The models differ between pairs, so these results can’t tell you whether MCP or CLI is faster.</p>
+        <p>On Sol, Ardia MCP and Aside MCP 2.26.1213 used persistent profiles. Median task time was {sol.results[0].medianSeconds} seconds for Ardia and {sol.results[1].medianSeconds} seconds for Aside. We rescored two finance tasks for both tools with the test date, December 14, 2026, and reran Ardia’s Reddit task with an existing profile.</p>
+        <p>On Neon, we used the latest attempt for each task with Ardia CLI and Ego Lite’s <code>ego-browser</code> CLI. Both passed {neon.sharedPasses} tasks in common. Ego Lite 2.3.1 timed out once at 20 minutes, so its billed token count is a lower bound.</p>
+      </details>
+    </article>
+    <details class="archive" id="local-apps">
+      <summary class="label">Compare Claude Code and Codex on eight local web apps</summary>
+      <div class="archive-head">
+      {!cu.complete && <p class="label status">Testing in progress · {cu.runs} of {cu.planned} runs so far</p>}
       <ul class="key" role="list" aria-label="Chart legend">
         {
           cu.sides.map((s) => (
@@ -41,8 +87,7 @@ const runsText = (passes: number, runs: number) => (passes === runs ? `all ${run
           ))
         }
       </ul>
-    </header>
-
+      </div>
     <ul class="charts" role="list">
       {
         cu.charts.map((c) => (
@@ -159,14 +204,15 @@ const runsText = (passes: number, runs: number) => (passes === runs ? `all ${run
         </details>
       </li>
     </ul>
+    </details>
   </div>
 </section>
 
 <style>
   .cu {
     --bg: var(--noon);
-    --bg-top: #f3e9d6;
-    --wash: linear-gradient(180deg, #f3e9d6 0%, var(--noon) 45%, #f0c983 100%);
+    --bg-top: var(--noon-start);
+    --wash: linear-gradient(180deg, var(--noon-start) 0%, var(--noon) 45%, var(--noon-end) 100%);
     --ink-2: #3a372f;
     --muted: #8c6a4c;
     --card: #fbf5e8;
@@ -271,6 +317,88 @@ const runsText = (passes: number, runs: number) => (passes === runs ? `all ${run
     background-size: 520px;
     background-blend-mode: soft-light;
     box-shadow: 0 16px 28px -22px rgb(90 50 20 / 0.55);
+  }
+  .live {
+    padding: clamp(18px, 2.6vw, 36px);
+    gap: clamp(18px, 2vw, 28px);
+  }
+  .live-head, .metrics, .result {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .live details p {
+    font-size: 0.86rem;
+    color: var(--ink-2);
+  }
+  .metrics {
+    gap: clamp(24px, 3vw, 48px);
+  }
+  .metrics > div {
+    flex: 1;
+    width: 100%;
+  }
+  .model {
+    border-top: 1px solid var(--rule);
+    padding-top: 18px;
+  }
+  .model h4 {
+    font-family: var(--poster);
+    font-size: 1.35rem;
+    margin: 0 0 16px;
+  }
+  .model h4 span {
+    color: var(--ink-2);
+    font-family: var(--sans);
+    font-weight: 500;
+    font-size: 0.82em;
+  }
+  .metrics h5 {
+    font-size: 1.08rem;
+    margin: 0 0 14px;
+  }
+  .result {
+    display: grid;
+    grid-template-columns: 5.6em 1fr 4.3em;
+    font-size: 0.88rem;
+    font-variant-numeric: tabular-nums;
+    margin-top: 8px;
+  }
+  .result b {
+    text-align: right;
+  }
+  .lane, .lane i {
+    display: block;
+    height: 16px;
+    border-radius: 3px 6px 5px 2px;
+    background-color: color-mix(in srgb, var(--ink) 7%, transparent);
+  }
+  .lane i {
+    background-color: var(--c-ardia);
+    border: 1.25px solid var(--ink);
+  }
+  .result + .result i {
+    background-color: var(--c-aside);
+  }
+  .live .colophon {
+    border-bottom: none;
+    border-color: var(--rule);
+    padding-top: 12px;
+  }
+  .archive > summary, .live summary {
+    cursor: pointer;
+    padding-block: 8px;
+  }
+  .archive {
+    margin-top: 18px;
+  }
+  .archive-head {
+    margin-block: 18px;
+  }
+  @media (max-width: 880px) {
+    .metrics { flex-direction: column; }
+    .live-head { flex-wrap: wrap; }
   }
   .card-title {
     font-family: var(--poster);

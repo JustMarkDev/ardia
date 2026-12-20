@@ -24,7 +24,7 @@ const dataPath = "apps/site/src/data/bench.json";
 const dataPage = `${REPO}/blob/main/${dataPath}`;
 const dataFile = `${REPO.replace("https://github.com/", "https://raw.githubusercontent.com/")}/main/${dataPath}`;
 const description = `Ardia against ${rivals} on one Mac: launch, tabs, memory, idle CPU, Speedometer 3, power, and Claude Code / Codex agent tokens.${
-  card ? ` ${card.total} browser tests plus ${computerUse.runs} agent runs, medians only.` : ""
+  card ? ` ${card.total} browser tests, 25 live web tasks and ${computerUse.runs} local agent runs.` : ""
 }`;
 const organization = { "@type": "Organization", name: "Ardia", url: home };
 const agentSummary = agentBenchSummary()
@@ -55,7 +55,7 @@ const jsonLd = [
     : []),
   computerUseDatasetJsonLd({
     home,
-    url: `${url}#cli`,
+    url: `${url}#local-apps`,
     date: "2026-11-07",
     runs: computerUse.runs,
     taskCount: computerUse.taskCount,

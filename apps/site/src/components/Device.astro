@@ -26,7 +26,8 @@
       if (forced === "phone" || forced === "mac" || forced === "other") device = forced;
       var forcedOs = params.get("nnos");
       if (forcedOs === "mac" || forcedOs === "windows" || forcedOs === "linux" || forcedOs === "ios" || forcedOs === "android") os = forcedOs;
-      if (params.get("nnarch") === "arm") root.dataset.arch = "arm";
+      var forcedArch = params.get("nnarch");
+      if (forcedArch === "arm" || forcedArch === "x86") root.dataset.arch = forcedArch;
     }
     root.dataset.device = device;
     root.dataset.os = os;
@@ -34,10 +35,10 @@
     var ref = new URLSearchParams(location.search).get("ref");
     if ((ref === "mac" || ref === "share" || ref === "email") && device !== "phone") root.dataset.welcome = "";
     var uaData = nav.userAgentData;
-    if (os === "windows" && uaData && uaData.getHighEntropyValues) {
-      uaData.getHighEntropyValues(["architecture", "bitness"]).then(
+    if ((os === "windows" || os === "mac") && !root.dataset.arch && uaData && uaData.getHighEntropyValues) {
+      uaData.getHighEntropyValues(["architecture"]).then(
         function (values) {
-          if (values.architecture === "arm") root.dataset.arch = "arm";
+          if (values.architecture === "arm" || values.architecture === "x86") root.dataset.arch = values.architecture;
         },
         function () {},
       );

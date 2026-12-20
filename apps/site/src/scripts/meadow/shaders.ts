@@ -8,6 +8,7 @@ import {
   TERRAIN_SLOPE,
   TERRAIN_WIDTH,
 } from "./layout";
+import { farBankDepth } from "./lake";
 import { MOB_CONTACTS } from "./mobs";
 
 const linear = (hex: string) => {
@@ -42,8 +43,8 @@ uniform float uAmbient;
 uniform float uHaze;
 uniform float uMist;
 uniform float uNight;
+uniform bool uWinter;
 uniform float uTime;
-uniform vec4 uVeil;
 uniform vec2 uVeilFeather;
 uniform vec4 uTitleVeil;
 uniform float uTitleMist;
@@ -153,12 +154,9 @@ float mistDrift(vec2 uv) {
 
 float valleyMist(vec2 fragCoord) {
   vec2 uv = fragCoord / uTargetSize;
-  vec2 outside = max(max(uVeil.xy - uv, uv - uVeil.zw), 0.0) / uVeilFeather;
   float drift = uMistTable ? texelFetch(uMistTex, ivec2(fragCoord), 0).r : mistDrift(uv);
-  float bank = 1.0 - smoothstep(0.0, 1.0, length(outside) + drift);
   vec2 outsideTitle = max(max(uTitleVeil.xy - uv, uv - uTitleVeil.zw), 0.0) / uVeilFeather;
-  float rising = (1.0 - smoothstep(0.0, 1.0, length(outsideTitle) + drift * 0.5)) * uTitleMist;
-  return max(bank * (1.0 - smoothstep(0.35, 0.75, uNight)), rising);
+  return (1.0 - smoothstep(0.0, 1.0, length(outsideTitle) + drift * 0.5)) * uTitleMist;
 }
 
 vec3 mistPaint() {
@@ -195,6 +193,7 @@ vec3 encodeColor(vec3 c) {
 }
 
 const float CREATURE_REGION = 0.62;
+const float LIGHT_REGION = 0.65;
 
 vec4 encodeFlow(vec2 dir, float strokeScale, float region) {
   float angle = atan(dir.y, dir.x);
@@ -383,7 +382,43 @@ void main() {
 }
 `;
 
-const TERRAIN_VS = `${HEADER}${COMMON}
+const LAKE = `
+uniform vec4 uLake;
+uniform vec3 uLakePlane;
+uniform vec4 uBay;
+uniform vec2 uBayPlane;
+
+vec2 bayPoint(vec2 p) {
+  vec2 offset = p - uBay.xy;
+  return vec2(offset.x - offset.y * uBayPlane.y, offset.y) / max(uBay.zw, vec2(0.00001));
+}
+
+float bayBank(vec2 p) {
+  return length(vec2(min(0.0, p.x), p.y));
+}
+vec2 lakePoint(vec2 p) {
+  vec2 offset = p - uLake.xy;
+  return vec2(offset.x - offset.y * uLakePlane.y, offset.y) / max(uLake.zw, vec2(0.00001));
+}
+
+float iceHeight(float z) {
+  return uLakePlane.x + uLakePlane.z * max(0.0, z - uLake.y - 0.5 * uLake.w);
+}
+
+vec2 lakeShore(vec2 p) {
+  if (uLakePlane.y == 0.0) return p;
+  float depth = p.y * uLake.w / uLake.y;
+  return vec2(p.x / max(0.01, 1.0 + depth), p.y > 0.0 ? depth / ${float(farBankDepth)} : p.y);
+}
+
+float lakeBank(vec2 p) {
+  if (uLakePlane.y == 0.0) return length(p);
+  vec2 squared = p * p;
+  return sqrt(length(squared));
+}
+`;
+
+const TERRAIN_VS = `${HEADER}${COMMON}${LAKE}
 layout(location = 0) in vec2 aUv;
 uniform mat4 uViewProj;
 uniform sampler2D uHeightTex;
@@ -394,18 +429,183 @@ out vec3 vWorld;
 void main() {
   vec2 p = terrainWorld(aUv);
   float h = p.y < 60.0 ? meadowHeight(p) : mix(meadowHeight(p), bakedHeight(uHeightTex, aUv), uHillScale);
+  if (uWinter && uLake.z > 0.0) {
+    h = mix(iceHeight(p.y), h, smoothstep(1.015, 1.13, lakeBank(lakeShore(lakePoint(p)))));
+    h = mix(uBayPlane.x, h, smoothstep(1.06, 1.24, bayBank(bayPoint(p))));
+  }
   vWorld = vec3(p.x, h, p.y);
   vUv = aUv;
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 }
 `;
 
-const TERRAIN_FS = `${HEADER}${COMMON}
+const CONTACTS = `uniform vec4 uMobs[${MOB_CONTACTS}];
+uniform int uMobCount;
+uniform vec2 uMobShadow;`;
+
+const TRACKS = `uniform sampler2D uTracks;
+uniform mat4 uTrackView;
+uniform float uTrackCoverage;
+uniform float uTrackStrength;
+
+vec2 snowTrack(vec3 world) {
+  vec4 clip = uTrackView * vec4(world, 1.0);
+  vec2 uv = 0.5 + clip.xy / clip.w * vec2(0.5, -0.5) * uTrackCoverage;
+  vec2 track = texture(uTracks, uv).rg;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return vec2(0.0);
+  return track;
+}
+`;
+
+const TERRAIN_FS = `${HEADER}${COMMON}${LAKE}
+uniform vec4 uWildlife;
+uniform vec4 uSkateTrail[6];
+uniform vec4 uSeal;
+uniform vec2 uPlume;
+uniform vec4 uRipple;
+uniform vec4 uFracture;
+uniform vec4 uWalk;
+uniform vec4 uSteps;
+
+vec3 footprints(vec3 snow, vec2 p) {
+  if (uSteps.y <= 0.0 || p.y < uWalk.x || p.y > uSteps.x) return snow;
+  float i = floor((p.y - uWalk.x) / uSteps.y);
+  float z = uWalk.x + (i + 0.5) * uSteps.y;
+  float t = (z - uWalk.x) / (uWalk.y - uWalk.x);
+  float x = z * mix(uWalk.z, uWalk.w, t + uSteps.w * sin(3.14159265 * t));
+  vec2 q = (p - vec2(x, z)) / uSteps.y;
+  float side = mod(i, 2.0) * 2.0 - 1.0;
+  q.x -= side * (0.57 + q.y * 0.17);
+  float d = length(q * vec2(3.15, 2.35));
+  float impression = 1.0 - smoothstep(0.46, 1.13, d);
+  float rim = 1.0 - smoothstep(0.0, 0.3, abs(d - 1.0));
+  vec3 mark = snow * (1.0 - vec3(0.48, 0.39, 0.14) * impression + 0.24 * rim);
+  return mix(snow, mark, uSteps.z * smoothstep(0.0, 3.0, i));
+}
+
+float wake(vec2 p, float time, float chop) {
+  float distance = length(p * vec2(1.0, 0.82));
+  float rings = sin(distance * 66.0 - time * 5.0 + chop * 1.35);
+  return (1.0 - smoothstep(0.035, 0.38, distance)) * smoothstep(0.18, 0.94, rings);
+}
+
+vec2 icePlate(vec2 p) {
+  if (uLakePlane.y == 0.0) return p;
+  float depth = p.y * uLake.w / uLake.y;
+  return vec2(p.x, p.y * 0.68) / max(0.01, 1.0 + depth);
+}
+
+float fractureEdge(float x) {
+  vec3 teeth = abs(fract(x * vec3(3.4, 8.9, 21.0)) - 0.5) - 0.5;
+  return dot(teeth, vec3(0.16, -0.098, 0.042));
+}
+
+vec3 fracture(vec3 surface, vec3 water, vec3 sheen, vec2 local, float chop) {
+  vec2 origin = icePlate(uFracture.xy);
+  vec2 q = icePlate(local) - origin;
+  float stress = uFracture.z;
+  float opening = uFracture.w;
+  float r = length(q);
+  float jitter = fractureEdge(r);
+  vec3 spokes = abs(vec3(q.y, dot(q, vec2(0.66, 0.75)), dot(q, vec2(-0.91, 0.42))) + jitter * vec3(0.9, -0.7, 0.48));
+  float branches = min(spokes.x, min(spokes.y, spokes.z));
+  float width = 0.006 + 0.012 * stress;
+  float cracks = (1.0 - smoothstep(width, width * 2.0, branches)) * (1.0 - smoothstep(0.1 * stress, 1.12 * stress, r));
+  surface = mix(surface, water * 0.35, cracks * 0.91);
+  if (opening > 0.0) {
+    vec2 span = icePlate(uWildlife.xy) - origin;
+    vec2 axis = length(span) < 0.03 ? vec2(1.0, 0.0) : normalize(span);
+    float along = dot(q, axis);
+    float crosswise = dot(q, vec2(-axis.y, axis.x));
+    float fissure = abs(crosswise + fractureEdge(along));
+    float nearFeet = length(q - span);
+    float spread = 0.15 + 0.09 * fractureEdge(along * 0.7) + 0.15 * (1.0 - smoothstep(0.0, 0.43, nearFeet));
+    float gap = fissure - spread * opening;
+    vec3 edge = mix(vec3(0.12, 0.4, 0.61), vec3(0.85, 0.97, 1.0), smoothstep(-0.018, 0.026, gap));
+    surface = mix(surface, edge * sheen, (1.0 - smoothstep(0.019, 0.05, gap)) * smoothstep(0.0, 0.14, opening));
+    vec3 pool = water * sheen * (0.56 + 0.27 * chop) + sheen * (0.055 + 0.46 * wake(q - span, uRipple.w, chop));
+    surface = mix(surface, pool, (1.0 - smoothstep(-0.03, -0.004, gap)) * smoothstep(0.0, 0.07, opening));
+  }
+  return surface;
+}
+
+vec3 lakeColor(vec3 snow, vec2 world, vec3 sky, vec3 sun, float shadow) {
+  vec2 bay = bayPoint(world);
+  bool sea = bayBank(bay) < 1.13;
+  vec2 local = lakePoint(world);
+  vec2 p = sea ? bay : lakeShore(local);
+  float d = sea ? bayBank(p) : lakeBank(p);
+  if (d > 1.13) return snow;
+  float t = uRipple.w;
+  float bank = d + 0.075 * valueNoise(p * 4.0) + 0.03 * valueNoise(p * 15.0);
+  float chop = valueNoise(p * vec2(13.0, 48.0) + vec2(t * 0.45, -t * 0.32));
+  float cloud = valueNoise(vec2(3.0, 8.0) * p + vec2(0.08 * t, 0.0));
+  vec3 sheen = sky * uAmbient + uKeyColor * 0.22;
+  vec3 ice = mix(vec3(0.22, 0.50, 0.72), vec3(0.70, 0.90, 0.97), 0.53 + 0.18 * cloud + p.y * 0.21);
+  vec3 water = mix(vec3(0.012, 0.115, 0.24), vec3(0.17, 0.54, 0.68), 0.36 + 0.28 * chop + 0.18 * cloud + 0.22 * p.y);
+  vec3 surface = (sea ? water : ice) * (0.52 * sheen + 0.41 * uAmbient + sun * 0.32);
+  surface += ((sea ? 0.105 : 0.21) + 0.07 * cloud + 0.035 * chop) * sheen;
+  float sparkle;
+  if (sea) {
+    if (uPlume.y > 0.0) {
+      vec2 delta = p - vec2(-0.47, 0.09);
+      float reach = uPlume.x;
+      float current = cloud * 0.14 + chop * 0.028;
+      float distance = length(delta * vec2(0.89, 1.12)) + current;
+      float density = uPlume.y + (cloud * 0.46 + chop * 0.15) * uPlume.y * (1.0 - uPlume.y);
+      float dye = density * (1.0 - smoothstep(0.38 * reach, reach + 0.11, distance));
+      vec3 crimson = vec3(0.47 + 0.13 * cloud + 0.08 * chop, 0.014, 0.036) * (0.74 * sheen + 0.26 * uAmbient);
+      surface = mix(surface, crimson + surface * 0.14, 0.92 * dye);
+    }
+    sparkle = smoothstep(0.64, 0.95, chop);
+    sparkle += wake(p - uWildlife.zw, t, chop) * uSeal.w;
+    sparkle += wake((p - uSeal.xy) * 1.6, t, chop) * uSeal.z;
+    float beneath = length((p - uWildlife.zw) * vec2(0.68, 1.4));
+    surface *= 0.69 + 0.31 * smoothstep(0.02, 0.25, beneath);
+    float reflection = length((p - vec2(0.28, 0.32)) * vec2(0.63, 1.35));
+    surface += sheen * 0.27 * (1.0 - smoothstep(0.03, 0.26, reflection + 0.05 * chop));
+  } else {
+    sparkle = 0.0;
+    if (abs(local.x) < 0.86 && abs(local.y) < 0.94 && uFracture.w < 1.0) {
+      for (int i = 0; i < 6; i++) {
+        vec4 seg = uSkateTrail[i];
+        vec2 line = seg.zw - seg.xy;
+        float len2 = dot(line, line);
+        if (len2 < 0.000001) continue;
+        vec2 rel = local - seg.xy;
+        float pos = clamp(dot(rel, line) / len2, 0.0, 1.0);
+        float blade = abs(length(rel - pos * line) - 0.024);
+        float fade = 1.0 - (float(i) + pos) / 6.0;
+        sparkle = max(sparkle, (1.0 - smoothstep(0.003, 0.019, blade)) * fade);
+      }
+      sparkle *= 0.74 * (1.0 - uFracture.w);
+    }
+  }
+  float r = length(world - uRipple.xy) / (sea ? uBay.z : uLake.z);
+  float pulse = (1.0 - smoothstep(0.0, 0.15, abs(r - uRipple.z * 0.75))) * (1.0 - smoothstep(0.0, 1.6, uRipple.z));
+  sparkle += pulse * (0.4 + 0.35 * sin(86.0 * r - uRipple.z * 30.0));
+  surface += sheen * sparkle * 0.56;
+  if (!sea && uFracture.z > 0.0) surface = fracture(surface, water, sheen, local, chop);
+  surface *= 1.0 - 0.32 * shadow;
+  surface = mix(surface, snow * 1.19, 0.83 * smoothstep(0.86, 1.0, bank));
+  surface = mix(surface, snow, smoothstep(0.985, 1.015, bank));
+  if (!sea) {
+    vec2 hole = uLakePlane.y == 0.0 ? vec2(-0.94, 0.0) : vec2(0.0, -0.94);
+    vec2 delta = (local - hole) * uLake.zw;
+    delta.x += delta.y * uLakePlane.y;
+    float rim = length(delta) / min(0.12, 0.18 * uLake.z) + chop * 0.05;
+    surface = mix(ice * sheen, surface, smoothstep(1.04, 1.4, rim));
+    surface = mix(water * (0.34 + 0.36 * rim + 0.12 * chop) * sheen, surface, smoothstep(0.77, 1.02, rim));
+  }
+  return surface;
+}
+${CONTACTS}
 uniform sampler2D uHeightTex;
 uniform sampler2D uMaterialTex;
 uniform sampler2D uAuxTex;
 uniform sampler2D uHorizonTex;
 uniform float uGrassFar;
+${TRACKS}
 in vec2 vUv;
 in vec3 vWorld;
 layout(location = 0) out vec4 outColor;
@@ -418,7 +618,7 @@ void main() {
   float detailScale = max(footprint * 6.0, 0.8);
   vec2 q = vWorld.xz / detailScale;
   float base = fbm(q, 3);
-  gradient += vec2(fbm(q + vec2(0.35, 0.0), 3) - base, fbm(q + vec2(0.0, 0.35), 3) - base) / 0.35 * 0.3;
+  gradient += vec2(fbm(q + vec2(0.35, 0.0), 3) - base, fbm(q + vec2(0.0, 0.35), 3) - base) / 0.35 * (uWinter ? 0.11 : 0.3);
   vec3 n = normalize(vec3(-gradient.x, 1.0, -gradient.y));
 
   vec4 material = texture(uMaterialTex, vUv);
@@ -458,6 +658,43 @@ void main() {
   vec3 direct = uKeyColor * wrap * lit * 0.85;
   float rim = pow(1.0 - max(dot(n, V), 0.0), 3.0) * pow(max(dot(-V, L), 0.0), 2.0);
   vec3 col = albedo * (ambient + direct) + uKeyColor * rim * lit * 0.18 * (1.0 - wFar);
+  if (uWinter) {
+    float drift = smoothstep(-0.5, 0.5, patchNoise + curvature * 0.4);
+    vec3 snow = mix(vec3(0.76, 0.78, 0.98), vec3(1.0, 0.96, 0.94), drift);
+    vec3 shade = mix(skyLight, vec3(0.6, 0.58, 0.85), 0.48 * (1.0 - uNight));
+    vec3 bounce = shade * (0.74 + 0.24 * ao) * uAmbient;
+    vec3 sun = uKeyColor * wrap * lit * 0.38;
+    float shadow = 0.0;
+    for (int i = 0; i < ${MOB_CONTACTS}; i++) {
+      if (i >= uMobCount) break;
+      vec4 mob = uMobs[i];
+      vec2 offset = (vWorld.xz - mob.xy) / mob.z;
+      vec2 axis = uMobShadow * mix(4.5, 1.6, smoothstep(0.0, 0.46, uKeyElev));
+      float along = clamp(dot(offset, axis) / max(dot(axis, axis), 0.001), 0.0, 1.0);
+      float d = length(offset - axis * along);
+      shadow = max(shadow, (1.0 - smoothstep(0.12, 0.63, d)) * (1.0 - 0.44 * along) * mob.w);
+    }
+    sun *= 1.0 - shadow;
+    bounce *= mix(vec3(1.0), vec3(0.58, 0.61, 0.88), shadow);
+    col = snow * (bounce + sun) * (1.0 - 0.40 * wDark - 0.12 * wSage - 0.24 * slope);
+    if (uTrackStrength > 0.0) {
+      vec2 track = snowTrack(vWorld);
+      float imprint = track.r;
+      if (imprint > 0.0) {
+        float fleck = valueNoise(vWorld.xz * 23.0) + 0.5 * valueNoise(vWorld.xz * 49.0);
+        imprint *= 1.0 + 0.10 * fleck;
+      }
+      float pressed = smoothstep(0.18, 0.78, imprint);
+      float lip = smoothstep(0.0, 0.17, imprint) * (1.0 - smoothstep(0.17, 0.42, imprint));
+      float relief = 0.20 * lip - pressed;
+      vec2 edge = vec2(dFdx(relief), dFdy(relief));
+      vec2 light = normalize(vec2(L.x, max(0.25, L.y)));
+      float slopeLight = clamp(-dot(edge, light) * 3.7, -0.36, 0.44);
+      vec3 compressed = col * mix(vec3(1.0), vec3(0.61, 0.68, 0.84), pressed);
+      col = mix(col, compressed * (1.0 + slopeLight + 0.14 * lip), track.g * uTrackStrength);
+    }
+    if (uLake.z > 0.0) col = lakeColor(footprints(col, vWorld.xz), vWorld.xz, skyLight, sun, shadow);
+  }
   col = mix(atmosphere(col, vWorld), col, (wDark * 0.8 + wSage * 0.55) * (1.0 - uNight * 0.5));
   col = mix(col, mistPaint(), valleyMist(gl_FragCoord.xy) * 0.82);
   outColor = vec4(encodeColor(col), 1.0);
@@ -555,7 +792,7 @@ BladeSite bladeSite(vec2 cellIndex, float h1, float h2) {
 }
 `;
 
-const GRASS_VS = `${HEADER}${COMMON}
+const GRASS_VS = `${HEADER}${COMMON}${LAKE}
 layout(location = 0) in vec2 aBlade;
 uniform mat4 uViewProj;
 uniform float uWind;
@@ -563,9 +800,8 @@ uniform vec2 uWindDir;
 uniform float uPixelAngle;
 uniform sampler2D uBrushTex;
 uniform sampler2D uHorizonTex;
-uniform vec4 uMobs[${MOB_CONTACTS}];
-uniform int uMobCount;
-uniform vec2 uMobShadow;
+${CONTACTS}
+${TRACKS}
 uniform bool uBladeTable;
 uniform highp sampler2D uBladeRoots;
 uniform highp sampler2D uBladeShapes;
@@ -619,6 +855,21 @@ void main() {
   float flower = step(0.9955, h4) * (1.0 - smoothstep(4.0, 12.0, z));
   float height = mix(0.22, 0.6, h3) * mix(0.6, 1.2, clump) * mix(0.75, 1.12, meadowPatch);
   height = mix(height, 0.42 + 0.16 * h3, flower);
+  if (uWinter) {
+    flower = 0.0;
+    height *= 0.26 * smoothstep(0.56, 0.77, clump);
+    if (uLake.z > 0.0) {
+      float shore = smoothstep(1.015, 1.13, lakeBank(lakeShore(lakePoint(root))));
+      float coast = smoothstep(1.06, 1.24, bayBank(bayPoint(root)));
+      ground = mix(iceHeight(root.y) - 0.02, ground, shore);
+      ground = mix(uBayPlane.x - 0.02, ground, coast);
+      height *= shore * coast;
+    }
+    if (uTrackStrength > 0.0) {
+      vec2 track = snowTrack(vec3(root.x, ground, root.y));
+      height *= 1.0 - uTrackStrength * track.g * smoothstep(0.05, 0.38, track.r);
+    }
+  }
   height *= mix(1.0, 0.4, smoothstep(uGrassArea.y * 0.55, uGrassArea.y, z));
   float trample = 0.0;
   float shade = 0.0;
@@ -722,6 +973,7 @@ void main() {
   albedo = mix(albedo, ${rgb("#b4b26e")}, smoothstep(0.65, 1.0, s) * 0.3 * (1.0 - petals));
   albedo = mix(albedo, ${rgb("#0c3d2b")} * 1.6, uNight * 0.6 * (1.0 - petals));
   albedo = mix(albedo, ${rgb("#22200f")}, vBrushed * 0.6 * (1.0 - petals) * (1.0 - uNight));
+  if (uWinter) albedo = mix(vec3(0.58, 0.38, 0.29), vec3(0.97, 0.85, 0.75), smoothstep(0.4, 1.0, s));
   float ao = mix(0.28, 1.0, smoothstep(0.0, 0.8, s)) * (1.0 - vBrushed * 0.82 * (1.0 - s * 0.25)) * (1.0 - vShade * 0.5 * (1.0 - s * 0.5));
   float wrap = max(dot(n, L) * 0.5 + 0.5, 0.0);
   float backlight = pow(max(dot(-V, L), 0.0), 8.0);
@@ -843,16 +1095,18 @@ void main() {
   float wrap = max((dot(n, L) + 0.6) / 1.6, 0.0);
   vec3 skyLight = skyBase(normalize(vec3(n.x * 0.6, max(n.y, 0.0) + 0.45, n.z * 0.6)));
   vec3 bounce = ${rgb("#b7b56a")} * (1.0 - max(n.y, 0.0)) * (1.0 - uNight * 0.7);
+  if (uWinter) bounce = vec3(1.0, 0.91, 0.96) * (1.0 - max(n.y, 0.0)) * (1.0 - uNight);
   vec3 col = albedo * ((skyLight * 0.75 + bounce * 0.35) * uAmbient * ao + uKeyColor * wrap * vLit * 0.62 * ao);
   float rim = pow(1.0 - max(dot(n, V), 0.0), 2.0) * pow(max(dot(-V, L), 0.0), 2.0);
   col += uKeyColor * rim * vLit * 0.12;
   col *= mix(1.0, 1.35, uNight);
   col += vColor * vGlow * mix(0.5, 1.8, uNight);
   col = mix(atmosphere(col, vWorld), col, smoothstep(150.0, 900.0, vWorld.z) * 0.6 * (1.0 - uNight * 0.5));
+  if (uWinter) col = mix(col, uSkyHorizon * uAmbient, 0.50 * smoothstep(6.0, 34.0, vWorld.z));
   col = mix(mistPaint(), col, smoothstep(0.0, 0.75, vFade));
   col = mix(col, vec3(1.25), vEmit);
   outColor = vec4(encodeColor(col), 1.0);
-  outFlow = encodeFlow(length(vStroke) > 1e-4 ? vStroke : vec2(0.0, 1.0), 0.08, CREATURE_REGION);
+  outFlow = encodeFlow(length(vStroke) > 1e-4 ? vStroke : vec2(0.0, 1.0), 0.08, uWinter && vGlow > 0.0 ? LIGHT_REGION : CREATURE_REGION);
 }
 `;
 
@@ -931,6 +1185,7 @@ vec4 strokeShape(vec2 id, vec2 center, out vec2 along) {
   float size = mix(0.4, 1.0, flow.z);
   float halfLength = mix(11.0, 27.0, size) * uDpr * (0.85 + jitter.y * 0.3);
   float halfWidth = mix(3.4, 7.5, size) * uDpr * (0.85 + jitter.x * 0.3);
+  if (abs(flow.a - LIGHT_REGION) < 0.008) halfLength = halfWidth;
   return vec4(halfLength, halfWidth, flow.a, hash12(id + 7.13));
 }
 `;
@@ -970,8 +1225,9 @@ out vec4 outColor;
 
 void main() {
   vec2 pixel = gl_FragCoord.xy;
-  vec2 smear = texture(uSmear, pixel / uResolution).xy;
+  vec2 smear = uWinter ? vec2(0.0) : texture(uSmear, pixel / uResolution).xy;
   float regionAtPixel = texture(uFlow, pixel / uResolution).a;
+  bool onSnow = uWinter && abs(regionAtPixel - 0.5) < 0.04;
   vec2 painted = pixel - smear * uResolution * mix(0.35, 1.0, regionAtPixel);
   float creatureAtPixel = step(abs(regionAtPixel - CREATURE_REGION), 0.04);
   vec2 uv = painted / uResolution;
@@ -1010,17 +1266,17 @@ void main() {
       } else {
         stroke = strokeShape(id, center, along);
       }
+      if (stroke.w <= bestOrder || step(abs(stroke.z - CREATURE_REGION), 0.04) < creatureAtPixel) continue;
       float a = dot(d, along) / stroke.x;
+      if (abs(a) >= 1.0) continue;
       float b = dot(d, vec2(-along.y, along.x)) / (stroke.y * (1.0 - 0.35 * smoothstep(0.1, 1.0, a)));
-      if (pow(abs(a), 2.6) + b * b < 1.0 && step(abs(stroke.z - CREATURE_REGION), 0.04) >= creatureAtPixel) {
-        if (stroke.w > bestOrder) {
-          bestOrder = stroke.w;
-          bestLocal = vec2(a, b);
-          bestCenter = center;
-          bestSeed = hash12(id + 19.19);
-          bestRegion = stroke.z;
-          bestSize = stroke.xy;
-        }
+      if (abs(b) < 1.0 && pow(abs(a), 2.6) + b * b < 1.0) {
+        bestOrder = stroke.w;
+        bestLocal = vec2(a, b);
+        bestCenter = center;
+        bestSeed = hash12(id + 19.19);
+        bestRegion = stroke.z;
+        bestSize = stroke.xy;
       }
     }
   }
@@ -1042,13 +1298,21 @@ void main() {
   }
   vec2 weave = sin(pixel / uDpr * vec2(1.05, 1.15));
   float grain = weave.x * weave.y * 0.5 + valueNoise(pixel / uDpr * 0.7) * 0.5 * (1.0 - smoothstep(0.35, 0.7, 0.7 / uDpr));
+  if (onSnow) {
+    color = mix(base, color, 0.19);
+    height *= 0.15;
+    grain *= 0.2;
+  } else if (uWinter && creatureAtPixel > 0.5) {
+    color = mix(base, color, 0.38);
+    height *= 0.42;
+  }
   height += grain * 0.012;
 
   vec3 normal = normalize(vec3(-dFdx(height) * uRelief * uDpr, -dFdy(height) * uRelief * uDpr, 1.0));
   float diffuse = dot(normal, uLight) - uLight.z;
   vec3 halfway = normalize(uLight + vec3(0.0, 0.0, 1.0));
   float spec = max(pow(max(dot(normal, halfway), 0.0), 18.0) - pow(halfway.z, 18.0), 0.0);
-  color = color * (1.0 + diffuse * 0.8) * (1.0 + grain * 0.03) + uSpecColor * spec * mix(0.1, 0.22, bestRegion);
+  color = color * (1.0 + diffuse * 0.8) * (1.0 + grain * 0.03) + uSpecColor * spec * (onSnow ? 0.018 : mix(0.1, 0.22, bestRegion));
 
   float sunDistance = length(pixel - uSunPx);
   float sunVisible = smoothstep(-0.03, 0.06, asin(uSunDir.y) - shadowHorizon(texture(uHorizonTex, terrainUv(uCamPos.xz))));
@@ -1120,6 +1384,11 @@ const PARTICLE_VS = `${HEADER}
 layout(location = 0) in vec4 aPlace;
 layout(location = 1) in vec4 aColor;
 layout(location = 2) in float aKind;
+uniform mat4 uViewProj;
+uniform vec3 uSky;
+uniform vec3 uKey;
+uniform vec3 uLightDir;
+uniform float uNight;
 uniform vec2 uResolution;
 out vec4 vColor;
 out float vKind;
@@ -1127,6 +1396,16 @@ out float vAngle;
 void main() {
   vColor = aColor;
   vKind = aKind;
+  if (aKind > 2.5) {
+    gl_Position = uViewProj * vec4(aPlace.xyz, 1.0);
+    gl_PointSize = aPlace.w;
+    vAngle = aColor.x + aColor.y * 0.5;
+    float glint = pow(max(dot(normalize(aPlace.xyz), uLightDir), 0.0), 12.0);
+    vec3 snow = mix(vec3(0.94, 0.97, 1.0), vec3(0.51, 0.64, 0.88), uNight);
+    vec3 tint = snow * 0.8 + uSky * 0.19 + uKey * (0.16 + glint * 0.26);
+    vColor = vec4(sqrt(tint), aColor.a * (1.0 - 0.28 * smoothstep(0.62, 1.0, aColor.z)));
+    return;
+  }
   vAngle = aPlace.w;
   gl_Position = vec4(aPlace.x / uResolution.x * 2.0 - 1.0, 1.0 - aPlace.y / uResolution.y * 2.0, 0.0, 1.0);
   gl_PointSize = aPlace.z;
@@ -1147,6 +1426,19 @@ void main() {
     return;
   }
   vec2 r = mat2(cos(vAngle), sin(vAngle), -sin(vAngle), cos(vAngle)) * q;
+  if (vKind > 3.5) {
+    float edge = min(length(r + vec2(0.26, -0.06)) - 0.54, length(r - vec2(0.29, 0.04)) - 0.49);
+    float alpha = vColor.a * (1.0 - smoothstep(-0.14, 0.1, edge));
+    vec3 shade = mix(vec3(1.04), vec3(0.68, 0.76, 0.93), smoothstep(-0.2, 0.62, q.y + edge * 0.42));
+    outColor = vec4(vColor.rgb * shade * alpha, alpha);
+    return;
+  }
+  if (vKind > 2.5) {
+    float distance = length(r * vec2(1.0, 1.3 + 0.26 * sin(vAngle)));
+    float alpha = vColor.a * (1.0 - smoothstep(0.32, 0.97, distance));
+    outColor = vec4(vColor.rgb * alpha, alpha);
+    return;
+  }
   if (vKind > 1.5) {
     float edge = max(abs(r.x), abs(r.y));
     float puff = (1.0 - smoothstep(0.64, 0.7, edge)) * vColor.a;
