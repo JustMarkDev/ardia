@@ -271,12 +271,19 @@ jobs:
           fi
           need_node=false
           need_core_rs=false
+          need_apt=true
           case "$tasks" in *test_sync*) need_node=true; need_core_rs=true ;; esac
           case "$tasks" in *test_live*) need_core_rs=true ;; esac
+          if [ -n "$ONLY" ] && [ "$need_node" = false ] && [ "$need_core_rs" = false ]; then
+            if scripts/engine/linux-fixtures.sh --pure-python --only "$ONLY"; then
+              need_apt=false
+            fi
+          fi
           {
             echo "apt_bucket=$(( $(date +%s) / (6 * 86400) ))"
             echo "need_node=$need_node"
             echo "need_core_rs=$need_core_rs"
+            echo "need_apt=$need_apt"
           } >> "$GITHUB_OUTPUT"
       - name: Start the Rust fixture toolchain
         if: steps.shard-needs.outputs.need_core_rs == 'true'
@@ -287,6 +294,7 @@ jobs:
           rm -f "$RUST_TOOLCHAIN_STATUS" "$RUST_TOOLCHAIN_STATUS.part"
           nohup bash ../../.github/actions/rust-env/toolchain.sh >/dev/null 2>&1 </dev/null &
       - id: linux-setup
+        if: steps.shard-needs.outputs.need_apt == 'true'
         uses: ./.github/actions/linux-setup
         env:
           ARDIA_APT_OFFLINE: "1"
@@ -315,6 +323,7 @@ jobs:
           cd packages/core-rs
           PATH="$HOME/.cargo/bin:$PATH" cargo build --locked -p ardia-ffi
       - name: Stock Chromium
+        if: steps.shard-needs.outputs.need_apt == 'true'
         run: |
           chromium=/usr/bin/chromium
           echo "$(readlink -f "$chromium") $("$chromium" --version)"

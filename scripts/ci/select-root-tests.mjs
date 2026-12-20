@@ -25,6 +25,7 @@ const HEAVY_SECONDS = {
   "scripts/release/appcast.test.mjs": 27,
   "scripts/agent/guard-git-checks.test.mjs": 27,
   "scripts/ci/workflow-paths.test.mjs": 25,
+  "scripts/ci/workflow-embeds.test.mjs": 3,
   "scripts/agent/locked.test.mjs": 16,
   "packages/ardiacore/tests/ubo-hiding-cleanup.test.mjs": 14,
   "engine/engine-key.test.mjs": 13,
@@ -60,6 +61,15 @@ const FULL_RUN_FILES = new Set([
 const TEST_FILE_PATTERN = /\.test\.[cm]?[jt]sx?$|(?:-test\.mjs|Tests\.swift|Test\.kt)$|(?:^|\/)test_[^/]+\.py$/;
 const GPUI_CORE_PATTERN = /^(?:crates|third_party\/gpui)\//;
 const GPUI_MANIFEST_FILES = new Set(["Cargo.toml", "Cargo.lock", "clippy.toml", "rust-toolchain.toml", "version.env"]);
+const WORKFLOW_PATHS_CRATE_TRIGGER = /(?:^|\/)Cargo\.toml$|\/(?:icons|resources)\/|\.icns$/;
+const CARGO_PATH_CONSUMERS = new Set([
+  "scripts/agent/locked",
+  "scripts/agent/warm-main",
+  "scripts/agent/warm-main-lib.mjs",
+  "scripts/linux/build-gpui.sh",
+  "scripts/linux/release.sh",
+  "scripts/linux/update-verify.sh",
+]);
 const GPUI_INVARIANTS_SCAN_PATTERN = /^(?:(?:crates|engine|packages|apps|scripts|third_party\/gpui)\/.*\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)|.*\.(?:rs|mm?|swift))$/s;
 const OFFICIAL_PLUGINS_LINUX_IMPORTS = new Set(["scripts/linux/runtime_files.py", "scripts/linux/elf_fixture.py"]);
 const UBO_SOURCE_PATTERN = /^crates\/(?:ardia-app\/resources\/ubo\.sh|ardia-app\/src\/content_blocker\/|ardia-ui\/src\/settings\/data\.rs)/;
@@ -108,7 +118,10 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
       selected.add("scripts/gpui-invariants.test.mjs");
       selected.add("scripts/gpui-ux-invariants.test.mjs");
       selected.add("scripts/gpui-checks.test.mjs");
-      selected.add("scripts/ci/workflow-paths.test.mjs");
+      selected.add("scripts/ci/workflow-embeds.test.mjs");
+      if (GPUI_MANIFEST_FILES.has(file) || WORKFLOW_PATHS_CRATE_TRIGGER.test(file)) {
+        selected.add("scripts/ci/workflow-paths.test.mjs");
+      }
       selected.add("scripts/ci/parity-tests.test.mjs");
       selected.add("scripts/ci/promises.test.mjs");
       selected.add("scripts/engine/op-coverage.test.mjs");
@@ -172,12 +185,14 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
       selected.add("engine/engine-key.test.mjs");
     } else if (file.startsWith("scripts/agent/")) {
       selected.add("scripts/agent/*.test.mjs");
+      if (CARGO_PATH_CONSUMERS.has(file)) selected.add("scripts/ci/workflow-paths.test.mjs");
     } else if (file.startsWith("scripts/benchmarks/")) {
       selected.add("scripts/benchmarks/**/*.test.mjs");
     } else if (file.startsWith("scripts/linux/")) {
       selected.add("scripts/linux/*.test.mjs");
       selected.add("scripts/gpui-invariants.test.mjs");
       if (OFFICIAL_PLUGINS_LINUX_IMPORTS.has(file)) selected.add("scripts/release/official-plugins.test.mjs");
+      if (CARGO_PATH_CONSUMERS.has(file)) selected.add("scripts/ci/workflow-paths.test.mjs");
     } else if (file.startsWith("scripts/release/")) {
       selected.add("scripts/release/*.test.mjs");
       selected.add("scripts/release-notes-paths.test.mjs");

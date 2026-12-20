@@ -1,10 +1,8 @@
 name: Caches
 
 on:
-  push:
-    branches: [main]
   schedule:
-    - cron: "7,37 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -79,11 +77,12 @@ jobs:
           --drop-prefix mobile-core-linux-v1-
           --drop-prefix mobile-core-android-v1-
           --drop-prefix mobile-core-gradle-v1-
+          --drop-prefix mobile-core-gradle-v2-
           --newest-only mobile-core-linux-v2-
           --newest-only mobile-core-android-v2-
-          --newest-only mobile-core-gradle-v2-
+          --newest-only mobile-core-gradle-v3-
           --prefer-main mobile-core-android-v2-
-          --prefer-main mobile-core-gradle-v2-
+          --prefer-main mobile-core-gradle-v3-
           --prefer-main mobile-core-android-prebuilt-
           --drop-prefix mobile-core-macos-v1-
           --newest-only mobile-core-macos-v2-
@@ -91,6 +90,8 @@ jobs:
           --newest-only mobile-core-xcframework-sim-mobile-ci-v1-
           --newest-only mobile-core-android-prebuilt-arm64-mobile-ci-v1-
           --newest-only mobile-core-spm-
+          --newest-only mobile-core-spm-checkouts-v1-
+          --newest-only mobile-core-ardia-ui-v1-
           --drop-prefix homebrew-ffmpeg-v1-
           --drop-prefix homebrew-ffmpeg-v2-macos-arm64-
           --newest-only homebrew-ffmpeg-v3-macos-arm64-
@@ -140,6 +141,7 @@ jobs:
           --newest-only engine-linux-arm64-v3-
           --newest-only engine-win-x64-v1-
           --newest-only engine-win-arm64-v1-
+          --newest-only series-base-
           --newest-only gpui-ubuntu-2404-dev-packages-X64-
           --newest-only apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
           --newest-only apt-v1-ubuntu-24.04-x86_64-checks-

@@ -124,8 +124,8 @@ test("the nudge job holds only actions: write and contents: read, and lets a sta
   assert.deepEqual(job.concurrency, { group: "land-nudge", "cancel-in-progress": false });
 });
 
-test("the nudge job runs only on pull request events, never on the runs it dispatches or the checks and runs Land follows", () => {
-  assert.equal(land().jobs.nudge.if, "github.event_name == 'pull_request_target'");
+test("the nudge job runs only on PR open/sync/reopen/ready events, never on label churn, dispatched runs, or checks", () => {
+  assert.equal(land().jobs.nudge.if, "github.event_name == 'pull_request_target' && contains(fromJSON('[\"opened\",\"synchronize\",\"reopened\",\"ready_for_review\"]'), github.event.action)");
 });
 
 test("the nudge job checks out only the default branch, reads no pull request data and fetches the board anonymously", () => {

@@ -471,7 +471,11 @@ const dirtyCases = [
 const shasum = spawnSync('shasum', ['--version']).status === 0
 const xz = spawnSync('xz', ['--version']).status === 0
 const frozenBase = '08f2f45cf61703f8d9b3776d312216b8c01e7eb3'
-const inRepo = (rev) => spawnSync('git', ['cat-file', '-e', `${rev}^{commit}`], { cwd: repo }).status === 0
+const inRepo = (rev, cwd = repo) =>
+  spawnSync('git', ['merge-base', '--is-ancestor', rev, 'HEAD'], {
+    cwd,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+  }).status === 0
 
 function frozenScript() {
   const scratch = mkdtempSync(join(tmpdir(), 'engine-key-frozen-'))
@@ -548,6 +552,32 @@ const PREBUILT_TABLES = [
   'packages/ardiacore/prebuilt-engines-linux-arm64.tsv',
 ]
 
+const PROMISOR_FETCH_ATTEMPTS = 3
+const TRANSIENT_PROMISOR_ERROR = /did not send all necessary objects|early EOF|unexpected disconnect|RPC failed|connection reset|timed out|could not resolve host|TLS|HTTP\/2|50[0234]|remote end hung up/i
+
+function waitBriefly(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+function fetchPromisorObjects(oids, { run = execFileSync, wait = waitBriefly, attempts = PROMISOR_FETCH_ATTEMPTS, baseDelayMs = 1000 } = {}) {
+  const input = oids.join('\n') + '\n'
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      run('git', ['fetch', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no', '--filter=blob:none', 'origin', '--stdin'], {
+        cwd: repo,
+        input,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      return
+    } catch (error) {
+      const detail = `${error.stderr ?? ''}\n${error.message ?? ''}`
+      if (attempt >= attempts || !TRANSIENT_PROMISOR_ERROR.test(detail)) throw error
+      wait(baseDelayMs * attempt)
+    }
+  }
+}
+
 function prefetchKeyHistory() {
   if (spawnSync('git', ['config', '--bool', '--get', 'remote.origin.promisor'], { cwd: repo, encoding: 'utf8' }).stdout.trim() !== 'true') return
   const manifests = execFileSync('git', ['ls-files', '-z', '--', 'engine/*/copies.tsv', 'engine/**/BUILD.gn'], { cwd: repo, encoding: 'utf8' })
@@ -570,10 +600,7 @@ function prefetchKeyHistory() {
   const objects = execFileSync('git', ['--literal-pathspecs', 'rev-list', '--objects', '--no-object-names', '--missing=print', 'HEAD', '--', ...paths], { cwd: repo, encoding: 'utf8' })
   const missing = objects.match(/^\?[0-9a-f]{40}$/gm)
   if (missing) {
-    execFileSync('git', ['fetch', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no', '--filter=blob:none', 'origin', '--stdin'], {
-      cwd: repo,
-      input: missing.map((oid) => oid.slice(1)).join('\n') + '\n',
-    })
+    fetchPromisorObjects(missing.map((oid) => oid.slice(1)))
   }
 }
 
@@ -1651,4 +1678,90 @@ describe('engine-key', { concurrency: Math.min(availableParallelism(), 6) }, () 
       }
     }),
   )
+
+  test('promisor history prefetch retries transient fetch failures with backoff and fails immediately on permanent errors', () => {
+    const oids = ['a'.repeat(40), 'b'.repeat(40)]
+    let calls = 0
+    const waits = []
+    fetchPromisorObjects(oids, {
+      run: (cmd, args, opts) => {
+        calls += 1
+        assert.equal(cmd, 'git')
+        assert.equal(opts.input, `${oids.join('\n')}\n`)
+        if (calls < 3) throw Object.assign(new Error('Command failed'), { stderr: 'fatal: remote did not send all necessary objects\n' })
+      },
+      wait: (ms) => waits.push(ms),
+    })
+    assert.equal(calls, 3)
+    assert.deepEqual(waits, [1000, 2000])
+
+    let exhaustedCalls = 0
+    const exhaustedWaits = []
+    assert.throws(
+      () =>
+        fetchPromisorObjects(oids, {
+          run: () => {
+            exhaustedCalls += 1
+            throw Object.assign(new Error('Command failed'), { stderr: 'fatal: remote did not send all necessary objects\n' })
+          },
+          wait: (ms) => exhaustedWaits.push(ms),
+        }),
+      /Command failed/,
+    )
+    assert.equal(exhaustedCalls, 3)
+    assert.deepEqual(exhaustedWaits, [1000, 2000])
+
+    let permanentCalls = 0
+    const permanentWaits = []
+    assert.throws(
+      () =>
+        fetchPromisorObjects(oids, {
+          run: () => {
+            permanentCalls += 1
+            throw Object.assign(new Error('fatal: not a git repository'), { stderr: 'fatal: not a git repository\n' })
+          },
+          wait: (ms) => permanentWaits.push(ms),
+        }),
+      /not a git repository/,
+    )
+    assert.equal(permanentCalls, 1)
+    assert.deepEqual(permanentWaits, [])
+  })
+
+  test('inRepo requires local ancestry and never lazily fetches an unreached commit in a shallow partial clone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'engine-key-inrepo-'))
+    try {
+      const originDir = join(dir, 'origin')
+      const shallowDir = join(dir, 'shallow')
+      const fullDir = join(dir, 'full')
+      mkdirSync(originDir)
+      const gitAt = (cwd, ...args) => {
+        const res = spawnSync('git', args, { cwd, env: gitEnv, encoding: 'utf8' })
+        assert.equal(res.status, 0, `git ${args.join(' ')}: ${res.stderr}`)
+        return res.stdout.trim()
+      }
+      gitAt(originDir, 'init', '-q', '-b', 'main')
+      gitAt(originDir, 'config', 'uploadpack.allowFilter', 'true')
+      gitAt(originDir, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+      writeFileSync(join(originDir, 'a.txt'), 'one\n')
+      gitAt(originDir, 'add', 'a.txt')
+      gitAt(originDir, 'commit', '-q', '-m', 'first')
+      const base = gitAt(originDir, 'rev-parse', 'HEAD')
+      writeFileSync(join(originDir, 'a.txt'), 'two\n')
+      gitAt(originDir, 'commit', '-qam', 'second')
+      gitAt(dir, 'clone', '-q', '--depth=1', '--filter=blob:none', `file://${originDir}`, shallowDir)
+      gitAt(dir, 'clone', '-q', '--filter=blob:none', `file://${originDir}`, fullDir)
+      assert.equal(inRepo(base, shallowDir), false)
+      assert.equal(
+        spawnSync('git', ['cat-file', '-e', `${base}^{commit}`], {
+          cwd: shallowDir,
+          env: { ...gitEnv, GIT_NO_LAZY_FETCH: '1' },
+        }).status !== 0,
+        true,
+      )
+      assert.equal(inRepo(base, fullDir), true)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

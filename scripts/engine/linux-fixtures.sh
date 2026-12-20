@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -uo pipefail
-usage='usage: scripts/engine/linux-fixtures.sh [--shard I/N | --only FILE,FILE...] [--list] [--jobs N] [--logs DIR]'
+usage='usage: scripts/engine/linux-fixtures.sh [--shard I/N | --only FILE,FILE...] [--list | --pure-python] [--jobs N] [--logs DIR]'
 jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 logs=""
 only=""
 list_only=0
+pure_python=0
 shard=1
 shards=1
 while [ $# -gt 0 ]; do
@@ -14,6 +15,7 @@ while [ $# -gt 0 ]; do
     --logs) logs=$2; shift 2 ;;
     --only) only=$2; shift 2 ;;
     --list) list_only=1; shift ;;
+    --pure-python) pure_python=1; shift ;;
     --shard) case "$2" in */*) shard=${2%/*}; shards=${2#*/} ;; *) echo "$usage" >&2; exit 64 ;; esac; shift 2 ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
@@ -213,6 +215,60 @@ for kind, name, target in chosen:
 }
 
 if [ -n "$only" ]; then
+  if [ "$pure_python" = 1 ]; then
+    python3 -I -c '
+import ast, pathlib, sys
+
+PURE_MODULES = {
+    "ast", "collections", "dataclasses", "functools", "itertools",
+    "json", "os", "pathlib", "re", "string", "textwrap", "typing", "unittest",
+}
+PURE_SUPPORT = {
+    "ROOT", "REPO", "SOURCE", "LINUX", "DESKTOP_SOURCE", "DESKTOP",
+    "FIXTURES", "method", "between", "inline_body",
+}
+FORBIDDEN_NAMES = {
+    "__import__", "compile", "eval", "exec", "execl", "execle", "execlp",
+    "execlpe", "execv", "execve", "execvp", "execvpe", "fork", "forkpty",
+    "popen", "posix_spawn", "posix_spawnp", "spawnl", "spawnle", "spawnlp",
+    "spawnlpe", "spawnv", "spawnve", "spawnvp", "spawnvpe", "system",
+}
+
+def is_pure_file(path_str):
+    path = pathlib.Path(path_str)
+    if path.suffix != ".py" or not path.is_file():
+        return False
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+    except (OSError, UnicodeDecodeError, SyntaxError):
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name not in PURE_MODULES:
+                    return False
+        elif isinstance(node, ast.ImportFrom):
+            if node.level != 0:
+                return False
+            if node.module == "support":
+                if not node.names or any(alias.name not in PURE_SUPPORT for alias in node.names):
+                    return False
+            elif node.module in PURE_MODULES:
+                if any(alias.name == "*" or alias.name in FORBIDDEN_NAMES for alias in node.names):
+                    return False
+            else:
+                return False
+        elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
+            return False
+        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_NAMES:
+            return False
+    return True
+
+paths = [item for item in sys.argv[1].split(",") if item]
+sys.exit(0 if paths and all(is_pure_file(item) for item in paths) else 1)
+' "$only"
+    exit $?
+  fi
   if [ "$list_only" = 1 ]; then
     tr ',' '\n' <<<"$only"
     exit 0

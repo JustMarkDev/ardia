@@ -302,7 +302,7 @@ test("the Caches workflow prunes far enough under GitHub's free 10 GB that the l
   const total = (list) => list.reduce((sum, item) => sum + item.size, 0);
   assert.ok(total(live) > FREE_CACHE_GB * GB, "the 2026-12-11 snapshot was over the free tier and read-only");
   live.push(
-    { ...cache(100, "mobile-core-gradle-v2-1e3a437e", MAIN, "2026-12-19"), size: 2604900000 },
+    { ...cache(100, "mobile-core-gradle-v3-1e3a437e", MAIN, "2026-12-19"), size: 2604900000 },
     { ...cache(101, "mobile-core-android-v2-rust-1.100.0-main", MAIN, "2026-12-19"), size: 476800000 },
   );
   const largest = live.reduce((big, item) => (item.size > big.size ? item : big));
@@ -323,22 +323,26 @@ test("the Caches workflow prunes far enough under GitHub's free 10 GB that the l
 test("the 7.5 GB ceiling leaves space for a repeat of a large mobile Gradle save", () => {
   const options = cachesOptions();
   assert.equal(options.maxTotalBytes, 7.5 * GB);
-  const keys = ["mobile-core-gradle-v2-", "mobile-core-android-v2-", "mobile-core-android-prebuilt-", "ordinary"];
+  const keys = ["mobile-core-gradle-v3-", "mobile-core-android-v2-", "mobile-core-android-prebuilt-", "ordinary"];
   const caches = keys.map((key, i) => ({ ...cache(i, key, MAIN, String(i)), size: [2.605, 2.4, 2.38, 0.115][i] * GB }));
   assert.deepEqual(plan({ ...options, caches, openPulls: [] }).map((item) => item.id), [3]);
   caches.forEach((item) => { item.size = 1.875 * GB; });
   assert.deepEqual(plan({ ...options, caches, openPulls: [] }), []);
 });
 
-test("the Caches workflow prunes at least every half hour, since a cache over the free tier blocks every save until it runs", () => {
+test("the Caches workflow prunes on a schedule at least every 15 minutes without firing no-op main push runs", () => {
+  assert.doesNotMatch(cachesWorkflow, /^  push:/m, "caches.yml does not fire on push to main");
   const crons = [...cachesWorkflow.matchAll(/- cron: "([^"]+)"/g)].map(([, cron]) => cron);
   assert.equal(crons.length, 1, "caches.yml has one schedule");
   const [minute, hour, ...rest] = crons[0].split(/\s+/);
   assert.deepEqual([hour, ...rest], ["*", "*", "*", "*"], "it runs every hour of every day");
-  const minutes = minute.split(",").map(Number).sort((one, other) => one - other);
-  assert.ok(minutes.every((value) => Number.isInteger(value) && value >= 0 && value < 60), `${minute} lists minutes`);
+  const step = /^\*\/(\d+)$/.exec(minute);
+  const minutes = step
+    ? Array.from({ length: Math.ceil(60 / Number(step[1])) }, (_, index) => index * Number(step[1])).filter((value) => value < 60)
+    : minute.split(",").map(Number).sort((one, other) => one - other);
+  assert.ok(minutes.length > 0 && minutes.every((value) => Number.isInteger(value) && value >= 0 && value < 60), `${minute} lists minutes`);
   const gaps = minutes.map((value, index) => (index ? value - minutes[index - 1] : value + 60 - minutes.at(-1)));
-  assert.ok(Math.max(...gaps) <= 30, `the longest gap between prunes is ${Math.max(...gaps)} minutes`);
+  assert.ok(Math.max(...gaps) <= 15, `the longest gap between prunes is ${Math.max(...gaps)} minutes`);
 });
 
 test("each Linux install suite keeps only its own latest main package cache", () => {
@@ -362,6 +366,7 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     "mobile-core-linux-v1-",
     "mobile-core-android-v1-",
     "mobile-core-gradle-v1-",
+    "mobile-core-gradle-v2-",
     "core-rs-exports-v1-",
     "rust-toolchain-v1-",
     "gradle-phone-",
@@ -380,9 +385,15 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     "core-rs-macOS-",
     "core-rs-exports-v2-Linux-",
     "checks-turbo-", "checks-root-nm-", "checks-vault-nm-", "deploy-hexclave-nm-",
-    "gpui-ubo-v1-", "engine-linux-arm64-v3-", "engine-win-x64-v1-", "engine-win-arm64-v1-",
+    "gpui-ubo-v1-", "engine-linux-arm64-v3-", "engine-win-x64-v1-", "engine-win-arm64-v1-", "series-base-",
     "gpui-smoke-zips-v1-", "sparkle-sdk-v1-", "ios-release-macos-v1-", "mobile-core-macos-v2-",
+    "mobile-core-gradle-v3-", "mobile-core-spm-checkouts-v1-", "mobile-core-ardia-ui-v1-",
   ];
+  for (const drop of options.dropPrefixes) {
+    for (const keep of options.newestOnly) {
+      assert.ok(!keep.startsWith(drop), `--drop-prefix ${drop} would wipe --newest-only ${keep}`);
+    }
+  }
   for (const prefix of droppedPrefixes) {
     assert.ok(options.dropPrefixes.includes(prefix), `${prefix} is under --drop-prefix`);
   }
@@ -398,6 +409,7 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
   const isolatedPairs = [
     ["core-rs-v2-Linux-aaa", "core-rs-exports-v2-Linux-bbb"],
     ["linux-appimage-v1-x64-aaa", "linux-appimage-v1-arm64-bbb"],
+    ["mobile-core-spm-27A-aaa", "mobile-core-spm-checkouts-v1-27A-bbb"],
   ];
   for (const [first, second] of isolatedPairs) {
     const kept = [cache(1, first, MAIN, "2026-12-10T00:00:00Z"), cache(2, second, MAIN, "2026-12-11T00:00:00Z")];

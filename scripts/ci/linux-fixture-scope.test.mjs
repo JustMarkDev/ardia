@@ -342,3 +342,51 @@ assert expected and expected == actual, (expected, actual)
     assert.equal(check.status, 0, check.stderr);
   }
 });
+
+test("linux-fixtures.sh --pure-python passes only for AST-verified pure-Python text tests and linux-engine-fixtures.yml skips apt only then", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "linux-fixtures-pure-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "scripts/engine"), { recursive: true });
+  copyFileSync(join(REPO, "scripts/engine/linux-fixtures.sh"), join(root, "scripts/engine/linux-fixtures.sh"));
+  const put = (path, text) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  put("engine/ardiacore-linux/tests/test_text_a.py", "import pathlib, re, unittest\nfrom support import LINUX, between\nclass T(unittest.TestCase):\n    def test_a(self): pass\n");
+  put("engine/ardiacore-linux/tests/test_text_b.py", "import json, unittest\nclass T(unittest.TestCase):\n    def test_b(self): pass\n");
+  put("engine/ardiacore-linux/tests/test_subproc.py", "import subprocess, unittest\nclass T(unittest.TestCase):\n    def test_s(self): pass\n");
+  put("engine/ardiacore-linux/tests/test_cpp.py", "import unittest\nfrom support import run_ok_program\nclass T(unittest.TestCase):\n    def test_c(self): pass\n");
+  put("engine/ardiacore-linux/tests/test_sys.py", "import os, unittest\nclass T(unittest.TestCase):\n    def test_x(self): os.system('true')\n");
+  put("engine/ardiacore-linux/tests/test_broken.py", "def broken(:\n");
+  put("engine/ardiacore-linux/tests/ok.test.mjs", "import test from 'node:test';\n");
+  const check = (only, cwd = root) =>
+    spawnSync("bash", [join(cwd, "scripts/engine/linux-fixtures.sh"), "--pure-python", "--only", only], { cwd, encoding: "utf8" }).status;
+  assert.equal(check("engine/ardiacore-linux/tests/test_text_a.py"), 0);
+  assert.equal(check("engine/ardiacore-linux/tests/test_text_a.py,engine/ardiacore-linux/tests/test_text_b.py"), 0);
+  for (const bad of [
+    "engine/ardiacore-linux/tests/test_subproc.py",
+    "engine/ardiacore-linux/tests/test_cpp.py",
+    "engine/ardiacore-linux/tests/test_sys.py",
+    "engine/ardiacore-linux/tests/test_broken.py",
+    "engine/ardiacore-linux/tests/ok.test.mjs",
+    "engine/ardiacore-linux/tests/missing.py",
+    "engine/ardiacore-linux/tests/test_text_a.py,engine/ardiacore-linux/tests/test_cpp.py",
+  ]) {
+    assert.equal(check(bad), 1, bad);
+  }
+  assert.equal(check("engine/ardiacore-linux/tests/test_tab_wake.py,engine/ardiacore-linux/tests/test_shell_curtain.py", REPO), 0);
+  for (const native of [
+    "engine/ardiacore-linux/tests/test_cast.py",
+    "engine/ardiacore-linux/tests/test_page_keys.py",
+    "engine/ardiacore-linux/tests/test_app_host.py",
+    "engine/ardiacore-linux/tests/test_import.py",
+    "engine/ardiacore-linux/tests/test_sync.py",
+    "engine/ardiacore-linux/tests/bootstrap.test.mjs",
+  ]) {
+    assert.equal(check(native, REPO), 1, native);
+  }
+  const workflow = readFileSync(join(REPO, ".github/workflows/linux-engine-fixtures.yml"), "utf8");
+  assert.match(workflow, /echo "need_apt=\$need_apt"/);
+  assert.match(workflow, /id: linux-setup\n {8}if: steps\.shard-needs\.outputs\.need_apt == 'true'/);
+  assert.match(workflow, /name: Stock Chromium\n {8}if: steps\.shard-needs\.outputs\.need_apt == 'true'/);
+});

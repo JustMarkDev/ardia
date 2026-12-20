@@ -334,3 +334,17 @@ test("a change to the Linux ELF checks official-plugins.py imports runs the offi
   }
   assert.ok(!selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: ["scripts/linux/x11_click.py"] }).globs.includes("scripts/release/official-plugins.test.mjs"));
 });
+
+test("ordinary crate edits run the fast embed test without the full workflow-paths suite, while manifest, workflow and cargo-path changes still run workflow-paths", () => {
+  const tests = rootTests();
+  const sources = new Map(tests.map((testFile) => [testFile, readFileSync(testFile, "utf8")]));
+  const route = routing(tests, sources);
+  for (const file of ["crates/ardia-ui/src/sidebar/row.rs", "crates/ardia-state/src/tabs.rs", "crates/ardia-omnibox/src/lib.rs"]) {
+    const picked = route(file);
+    assert.ok(picked.includes("scripts/ci/workflow-embeds.test.mjs"), `${file} runs workflow-embeds.test.mjs`);
+    assert.ok(!picked.includes("scripts/ci/workflow-paths.test.mjs"), `${file} skips workflow-paths.test.mjs`);
+  }
+  for (const file of ["Cargo.toml", "crates/ardia-ui/Cargo.toml", ".github/workflows/gpui.yml", "scripts/lib/cargo-path.sh", "scripts/linux/build-gpui.sh", "scripts/agent/locked"]) {
+    assert.ok(route(file).includes("scripts/ci/workflow-paths.test.mjs"), `${file} runs workflow-paths.test.mjs`);
+  }
+});

@@ -17,12 +17,11 @@ on:
       - Linux engine fixtures
       - Mobile core
       - Rust
-      - Stale pull requests
       - Vouch
       - Windows
       - Windows engine inputs
   check_run:
-    types: [created, rerequested, completed]
+    types: [rerequested, completed]
   issue_comment:
     types: [created, edited]
   schedule:
@@ -58,9 +57,10 @@ jobs:
        (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
        contains(fromJSON('["land","hold","codex-waived","ui-approved","vouch:trusted","vouch:unvouched","vouch:denounced"]'), github.event.label.name)) &&
       (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_target')) &&
+       ((github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_target') &&
+        (github.event.action != 'in_progress' || github.event.workflow_run.run_attempt > 1))) &&
       (github.event_name != 'check_run' ||
-       (github.event.check_run.app.slug != 'github-actions' && github.event.check_run.head_sha != '')) &&
+       (!contains(fromJSON('["github-actions","coderabbitai","greptile-apps","blacksmith-sh"]'), github.event.check_run.app.slug) && github.event.check_run.head_sha != '')) &&
       (github.event_name != 'issue_comment' ||
        (github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'))
     concurrency:
@@ -119,7 +119,7 @@ jobs:
     permissions:
       actions: write
       contents: read
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request_target' && contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action)
     concurrency:
       group: land-nudge
       cancel-in-progress: false

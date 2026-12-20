@@ -41,6 +41,7 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+          filter: blob:none
           sparse-checkout: .github
       - id: vouch
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
@@ -61,27 +62,64 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/engine-series.yml
+            /engine/
+            /packages/ardiacore/ios/page_script.js
+            /packages/core-rs/
+            /scripts/engine/
+            /scripts/windows/engine/series_win.py
+            /scripts/agent/locked
+            /scripts/agent/engine-build
+            /scripts/lib/cargo-path.sh
+            /scripts/lib/paths.sh
       - name: The commit this change starts from
         id: since
         env:
           BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           if [[ -z "$BEFORE" || "$BEFORE" == 0000000000000000000000000000000000000000 ]]; then
-            echo "ref=HEAD^" >> "$GITHUB_OUTPUT"
-          elif git fetch -q --depth=1 origin "$BEFORE"; then
-            echo "ref=$BEFORE" >> "$GITHUB_OUTPUT"
+            ref=HEAD^
+          elif git fetch -q --depth=1 --filter=blob:none origin "$BEFORE"; then
+            ref=$BEFORE
           else
             echo "::error::couldn't fetch $BEFORE, the commit this push starts from, so its edited patches can't be named"
             exit 1
           fi
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+          run_checker_tests=true
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            run_checker_tests=false
+            while IFS= read -r changed; do
+              case "$changed" in
+                scripts/engine/*|.github/workflows/engine-series.yml|engine/patches/series.py|engine/patches/build/*|engine/patches/chromium-helium-canvas-noise-keeps-channel-limits.patch|engine/patches/chromium-spellcheck-dictionary-downloads.patch|engine/chromium/apply.sh|engine/chromium/src/*/favicon_*.png)
+                  run_checker_tests=true
+                  break
+                  ;;
+              esac
+            done < <(git diff --name-only "$ref" HEAD)
+          fi
+          {
+            echo "ref=$ref"
+            echo "run_checker_tests=$run_checker_tests"
+          } >> "$GITHUB_OUTPUT"
+      - id: series-base-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia/series-base
           key: series-base-${{ hashFiles('scripts/engine/series-bases.tsv', 'engine/patches/build/env.sh', 'engine/patches/build/helium-pins.ini') }}
           restore-keys: series-base-
       - name: Checker tests
+        if: steps.since.outputs.run_checker_tests == 'true'
         run: python3 -m unittest discover -s scripts/engine/tests -v
       - name: Every step applies to the published series base with zero fuzz; patches this change edits land exactly
         env:
           SINCE: ${{ steps.since.outputs.ref }}
         run: python3 scripts/engine/series-zero-fuzz.py --platform all --offsets warn --strict-since "$SINCE"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        if: ${{ !cancelled() && github.event_name == 'push' && steps.series-base-cache.outputs.cache-hit != 'true' }}
+        with:
+          path: ~/.cache/ardia/series-base
+          key: series-base-${{ hashFiles('scripts/engine/series-bases.tsv', 'engine/patches/build/env.sh', 'engine/patches/build/helium-pins.ini') }}
