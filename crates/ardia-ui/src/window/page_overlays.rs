@@ -245,7 +245,7 @@ pub const LOADING_GLOW_HEIGHT: f32 = 48.0;
 pub const LOADING_GLOW_EDGE_SHARE: f32 = 0.4;
 
 pub fn loading_glow_room(layout: &ChromeLayout, toolbar_collapsed: bool) -> bool {
-    let field_in_toolbar = layout.toolbar > 0.0 && !toolbar_collapsed;
+    let field_in_toolbar = layout.toolbar_row > 0.0 && !toolbar_collapsed;
     let field_in_sidebar = layout.sidebar_field && layout.sidebar.is_some();
     !field_in_toolbar && !field_in_sidebar
 }
@@ -2795,7 +2795,7 @@ mod tests {
             titled_by_desktop: false,
             page_full_screen: false,
             has_sidebar: true,
-            field_hidden: true,
+            address: crate::window::layout::AddressChrome::Bare,
             window_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
             window_edge_radius: crate::window::layout::WINDOW_CORNER_RADIUS,
         })
@@ -2809,6 +2809,11 @@ mod tests {
         let arc_minimal = minimal_layout_of(EffectiveLayout::ArcSidebar);
         assert!(arc_minimal.sidebar.is_some() && !arc_minimal.sidebar_field);
         assert!(loading_glow_room(&arc_minimal, false));
+        for kind in [EffectiveLayout::ArcSidebar, EffectiveLayout::TopStrip] {
+            let mut under_bars = minimal_layout_of(kind);
+            under_bars.toolbar += crate::bookmarks_bar::fit::HEIGHT;
+            assert!(loading_glow_room(&under_bars, false), "{kind:?}");
+        }
         let arc_hidden = layout_of(EffectiveLayout::ArcSidebar, 0.0, 0.0);
         assert!(loading_glow_room(&arc_hidden, false));
         let toolbar = layout_of(EffectiveLayout::Sidebar, 1.0, 0.0);

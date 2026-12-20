@@ -1318,7 +1318,7 @@ impl LittleArdiaWindowView {
             titled_by_desktop: crate::window::caption_buttons::titled_by_desktop(window),
             page_full_screen: false,
             has_sidebar: false,
-            field_hidden: false,
+            address: crate::window::layout::AddressChrome::Field,
             window_radius,
             window_edge_radius: window_corner.current,
         });

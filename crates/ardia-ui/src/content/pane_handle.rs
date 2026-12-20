@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use ardia_state::model::EffectiveLayout;
 use ardia_state::tabs::Tab;
 use ardia_state::{BrowserState, TabId};
 use ardia_theme::tokens::space;
@@ -83,10 +82,10 @@ fn peek_covers(state: &BrowserState, window: &str) -> bool {
 pub fn watches(
     state: &BrowserState,
     window: &str,
-    layout: EffectiveLayout,
+    toolbarless: bool,
     page_full_screen: bool,
 ) -> bool {
-    layout == EffectiveLayout::ArcSidebar
+    toolbarless
         && !page_full_screen
         && !peek_covers(state, window)
         && state
@@ -101,7 +100,7 @@ pub fn pane_handles(
     hovered: Option<&TabId>,
 ) -> Option<AnyElement> {
     let window = c.window.id.as_str();
-    let toolbarless = c.layout.layout == EffectiveLayout::ArcSidebar;
+    let toolbarless = c.layout.toolbarless();
     let covered = peek_covers(c.state, window);
     let in_split = panes.len() > 1;
     let plate = crate::window::caption_buttons::page_corner_plate(c.layout)

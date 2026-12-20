@@ -444,7 +444,7 @@ pub fn pane_controls(
 }
 
 pub fn has_lower_row(layout: &ChromeLayout, pane_y: f32) -> bool {
-    pane_y > 0.5 && layout.toolbar > 0.0
+    pane_y > 0.5 && layout.toolbar_row > 0.0
 }
 
 pub fn lower_pane_bar(c: &Chrome, tab: &Tab, rect: Rect) -> f32 {

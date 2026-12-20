@@ -60,6 +60,7 @@ const EXPECTED_SCENARIOS = [
   "swipe-history",
   "page-overlays",
   "update-button",
+  "minimalism-top-tabs",
   "media-marquee",
   "settings-strip-modes",
   "settings-filter-lists",

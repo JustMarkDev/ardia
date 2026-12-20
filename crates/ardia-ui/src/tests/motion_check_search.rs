@@ -1016,7 +1016,7 @@ fn short_command_bar_footer_clicks_reach_each_action_after_resize(cx: &mut TestA
     for (opener, scale, layout, address, minimal, hide) in [
         (CentredBar, 1.25, "sidebar", "toolbar", true, false),
         (ToolbarField, 1.5, "sidebar", "toolbar", false, true),
-        (ToolbarField, 1.5, "top", "toolbar", true, false),
+        (ToolbarField, 1.5, "top", "toolbar", false, false),
         (ToolbarField, 1.5, "sidebar", "toolbar", false, false),
         (NewTabHero, 1.5, "sidebar", "toolbar", false, false),
         (NewTabHero, 1.5, "sidebar", "sidebar", false, false),
@@ -1039,7 +1039,7 @@ fn short_command_bar_footer_clicks_reach_each_action_after_resize(cx: &mut TestA
                 let tab = browser.new_tab(cx, "");
                 browser.act(cx, ardia_state::Action::ActivateTab { tab });
             }
-            if opener == ToolbarField && minimal {
+            if opener == ToolbarField && layout == "top" {
                 browser.click(cx, "url-field");
             } else {
                 browser.keys(cx, opener.keys());

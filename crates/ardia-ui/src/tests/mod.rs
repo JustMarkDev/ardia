@@ -74,6 +74,7 @@ mod menu_target_gone;
 mod menus;
 mod mini_player_controls;
 mod minimal_new_tab;
+mod minimal_top_tabs;
 mod motion_check;
 mod motion_check_search;
 mod native_menus;

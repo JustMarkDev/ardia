@@ -49,12 +49,20 @@ fn toolbarless_split(
     key: &str,
     value: impl Into<serde_json::Value>,
 ) -> (Browser, TabId, TabId) {
+    toolbarless_split_with(cx, SettingsPatch::new().set(key, value.into()))
+}
+
+fn toolbarless_split_with(
+    cx: &mut TestAppContext,
+    patch: SettingsPatch,
+) -> (Browser, TabId, TabId) {
     let browser = Browser::open_with(cx, |host| host.enable_page_slots());
-    setting(&browser, cx, key, value);
-    assert_eq!(
-        browser.state().effective_layout(browser.window.as_str()),
-        EffectiveLayout::ArcSidebar
-    );
+    browser.patch(cx, patch);
+    let layout = browser
+        .view(cx, |view| view.chrome_layout())
+        .expect("laid out");
+    assert!(layout.toolbarless(), "{:?} draws a toolbar", layout.layout);
+    assert_eq!(layout.toolbar_row, 0.0);
     let (first, second) = split_pair(&browser, cx);
     (browser, first, second)
 }
@@ -93,13 +101,9 @@ fn press_label(nodes: &[super::a11y_scenes::Node], label: &str) -> usize {
         .count()
 }
 
-fn the_hovered_pane_alone_shows_its_handle(
-    cx: &mut TestAppContext,
-    key: &str,
-    value: impl Into<serde_json::Value>,
-) {
+fn the_hovered_pane_alone_shows_its_handle(cx: &mut TestAppContext, patch: SettingsPatch) {
     let _clock = SteppedClock::start();
-    let (browser, first, second) = toolbarless_split(cx, key, value);
+    let (browser, first, second) = toolbarless_split_with(cx, patch);
     assert!(!on_screen(&browser, cx, "toolbar-pane-split", &first));
     assert!(!on_screen(&browser, cx, "pane-handle", &first));
     let before = tree(cx, browser.handle.into());
@@ -134,12 +138,22 @@ fn the_hovered_pane_alone_shows_its_handle(
 fn with_the_address_bar_in_the_sidebar_a_hovered_split_pane_shows_its_handle(
     cx: &mut TestAppContext,
 ) {
-    the_hovered_pane_alone_shows_its_handle(cx, "addressBar", "sidebar");
+    the_hovered_pane_alone_shows_its_handle(cx, SettingsPatch::new().set("addressBar", "sidebar"));
 }
 
 #[gpui::test]
 fn with_minimalism_on_a_hovered_split_pane_shows_its_handle(cx: &mut TestAppContext) {
-    the_hovered_pane_alone_shows_its_handle(cx, "minimalismMode", true);
+    the_hovered_pane_alone_shows_its_handle(cx, SettingsPatch::new().set("minimalismMode", true));
+}
+
+#[gpui::test]
+fn with_minimalism_on_in_top_tabs_a_hovered_split_pane_shows_its_handle(cx: &mut TestAppContext) {
+    the_hovered_pane_alone_shows_its_handle(
+        cx,
+        SettingsPatch::new()
+            .set("tabLayout", "top")
+            .set("minimalismMode", true),
+    );
 }
 
 #[gpui::test]
