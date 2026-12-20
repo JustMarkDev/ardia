@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use super::documents::{map_bitbucket, map_confluence, map_drive, map_notion};
 use super::github::{
-    CheckTone, PrBadge, detail_nodes, listing_of, parse_rfc3339, pr_badge, pr_item, sectioned,
-    summarize_checks, with_stacks,
+    CheckTone, PrBadge, detail_nodes, details_query, latest_checks, listing_of, parse_rfc3339,
+    pr_badge, pr_item, sectioned, summarize_checks, with_stacks,
 };
 use super::query::{PullRequestQuery, UnknownTerm};
 use super::*;
@@ -269,6 +269,291 @@ fn checks_and_badges() {
     assert_eq!(pr_badge(&info), Some(PrBadge::Conflict));
 }
 
+fn minute(at: u32) -> String {
+    format!("2026-12-01T{:02}:{:02}:00Z", 10 + at / 60, at % 60)
+}
+
+fn run(
+    name: &str,
+    status: &str,
+    conclusion: Option<&str>,
+    started: Option<u32>,
+    completed: Option<u32>,
+) -> Value {
+    json!({
+        "__typename": "CheckRun",
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "detailsUrl": format!("https://x.test/{name}/{}", started.map_or(-1, i64::from)),
+        "startedAt": started.map(minute),
+        "completedAt": completed.map(minute),
+        "checkSuite": {"app": {"slug": "github-actions"}, "workflowRun": {"workflow": {"name": "CI"}}},
+    })
+}
+
+fn done(name: &str, conclusion: &str, started: u32, completed: u32) -> Value {
+    run(
+        name,
+        "COMPLETED",
+        Some(conclusion),
+        Some(started),
+        Some(completed),
+    )
+}
+
+fn numbered(mut node: Value, database_id: u32) -> Value {
+    node["databaseId"] = json!(database_id);
+    node
+}
+
+fn from_app(name: &str, app: &str, conclusion: &str) -> Value {
+    let mut node = done(name, conclusion, 0, 5);
+    node["checkSuite"] = json!({"app": {"slug": app}, "workflowRun": null});
+    node
+}
+
+fn status_context(context: &str, state: &str, created: u32) -> Value {
+    json!({"__typename": "StatusContext", "context": context, "state": state, "targetUrl": null, "createdAt": minute(created)})
+}
+
+fn tone_of(nodes: &[Value]) -> Option<CheckTone> {
+    summarize_checks(&latest_checks(nodes)).map(|s| s.tone)
+}
+
+#[test]
+fn details_query_asks_for_what_picks_the_latest_check() {
+    let query = details_query();
+    for field in [
+        "databaseId",
+        "app { slug }",
+        "startedAt",
+        "completedAt",
+        "createdAt",
+        "workflowRun { workflow { name } }",
+    ] {
+        assert!(query.contains(field), "details query lacks {field}");
+    }
+}
+
+#[test]
+fn superseded_check_runs_do_not_decide_the_pr() {
+    let passed_after_failures = [
+        done("build", "FAILURE", 0, 5),
+        done("test", "CANCELLED", 0, 3),
+        done("lint", "FAILURE", 0, 2),
+        done("build", "SUCCESS", 10, 15),
+        done("test", "SUCCESS", 10, 14),
+        done("lint", "SUCCESS", 10, 12),
+    ];
+    let summary = summarize_checks(&latest_checks(&passed_after_failures)).expect("summary");
+    assert_eq!(summary.text, "All checks have passed");
+    assert_eq!(
+        (summary.success, summary.failure, summary.pending),
+        (3, 0, 0)
+    );
+    let names: Vec<String> = latest_checks(&passed_after_failures)
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(names, ["build", "test", "lint"]);
+    let mut reversed = passed_after_failures.to_vec();
+    reversed.reverse();
+    assert_eq!(tone_of(&reversed), Some(CheckTone::Success));
+    assert_eq!(
+        tone_of(&[
+            done("build", "SUCCESS", 0, 5),
+            done("build", "FAILURE", 10, 15)
+        ]),
+        Some(CheckTone::Failure)
+    );
+    assert_eq!(
+        tone_of(&[
+            done("build", "FAILURE", 0, 5),
+            run("build", "IN_PROGRESS", None, Some(10), None)
+        ]),
+        Some(CheckTone::Pending)
+    );
+    assert_eq!(
+        tone_of(&[
+            done("build", "FAILURE", 0, 5),
+            run("build", "QUEUED", None, None, None)
+        ]),
+        Some(CheckTone::Pending)
+    );
+    assert_eq!(
+        tone_of(&[
+            done("build", "FAILURE", 0, 30),
+            done("build", "SUCCESS", 10, 12)
+        ]),
+        Some(CheckTone::Success)
+    );
+    assert_eq!(
+        tone_of(&[
+            done("build", "FAILURE", 0, 5),
+            done("test", "SUCCESS", 0, 5)
+        ]),
+        Some(CheckTone::Failure)
+    );
+    let mut other_workflow = done("build", "FAILURE", 0, 5);
+    other_workflow["checkSuite"]["workflowRun"]["workflow"]["name"] = json!("Release");
+    assert_eq!(
+        latest_checks(&[other_workflow, done("build", "SUCCESS", 10, 15)]).len(),
+        2
+    );
+    assert_eq!(
+        tone_of(&[
+            status_context("ci/jenkins", "FAILURE", 0),
+            status_context("ci/jenkins", "SUCCESS", 10)
+        ]),
+        Some(CheckTone::Success)
+    );
+    assert_eq!(
+        tone_of(&[
+            status_context("ci/jenkins", "SUCCESS", 10),
+            status_context("ci/jenkins", "ERROR", 20)
+        ]),
+        Some(CheckTone::Failure)
+    );
+    assert_eq!(
+        latest_checks(&[
+            status_context("build", "FAILURE", 0),
+            done("build", "SUCCESS", 10, 15)
+        ])
+        .len(),
+        2
+    );
+    let tied = [
+        done("build", "FAILURE", 10, 15),
+        done("build", "SUCCESS", 10, 15),
+    ];
+    assert_eq!(latest_checks(&tied)[0].state, CheckState::Success);
+    assert_eq!(
+        tone_of(&[
+            from_app("deploy", "circleci", "FAILURE"),
+            from_app("deploy", "buildkite", "SUCCESS")
+        ]),
+        Some(CheckTone::Failure)
+    );
+    assert_eq!(
+        tone_of(&[
+            from_app("deploy", "circleci", "FAILURE"),
+            numbered(from_app("deploy", "circleci", "SUCCESS"), 9)
+        ]),
+        Some(CheckTone::Success)
+    );
+    let stuck_queue = [
+        numbered(run("build", "QUEUED", None, None, None), 1),
+        numbered(done("build", "FAILURE", 10, 15), 2),
+    ];
+    assert_eq!(tone_of(&stuck_queue), Some(CheckTone::Failure));
+    assert_eq!(
+        tone_of(&[stuck_queue[1].clone(), stuck_queue[0].clone()]),
+        Some(CheckTone::Failure)
+    );
+    assert_eq!(
+        tone_of(&[
+            numbered(done("build", "FAILURE", 30, 35), 1),
+            numbered(done("build", "SUCCESS", 10, 15), 2)
+        ]),
+        Some(CheckTone::Success)
+    );
+    let undated = [
+        run("build", "COMPLETED", Some("FAILURE"), None, None),
+        done("build", "SUCCESS", 10, 15),
+    ];
+    assert_eq!(tone_of(&undated), Some(CheckTone::Success));
+}
+
+fn permutations(n: usize) -> Vec<Vec<usize>> {
+    if n == 0 {
+        return vec![Vec::new()];
+    }
+    let mut out = Vec::new();
+    for rest in permutations(n - 1) {
+        for at in 0..=rest.len() {
+            let mut p = rest.clone();
+            p.insert(at, n - 1);
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[test]
+fn the_newest_run_of_every_check_decides_in_every_order() {
+    let finished = ["SUCCESS", "FAILURE", "CANCELLED", "TIMED_OUT", "SKIPPED"];
+    let older: Vec<(&str, Option<&str>, u32)> = finished
+        .iter()
+        .flat_map(|c| [1, 25].map(move |d| ("COMPLETED", Some(*c), d)))
+        .chain([("IN_PROGRESS", None, 0)])
+        .collect();
+    let newest: Vec<(&str, Option<&str>, u32)> =
+        older.iter().copied().chain([("QUEUED", None, 0)]).collect();
+    let mut walked = 0;
+    for (numbered_runs, runs) in [false, true]
+        .into_iter()
+        .flat_map(|n| (1..=3u32).map(move |r| (n, r)))
+    {
+        let node = |generation: u32, (status, conclusion, duration): (&str, Option<&str>, u32)| {
+            let queued = status == "QUEUED";
+            let started = (!queued).then_some(generation * 10);
+            let completed = conclusion.map(|_| generation * 10 + duration);
+            let node = run("build", status, conclusion, started, completed);
+            if numbered_runs {
+                numbered(node, 100 + generation)
+            } else {
+                node
+            }
+        };
+        let mut histories: Vec<Vec<(&str, Option<&str>, u32)>> = vec![Vec::new()];
+        for generation in 0..runs {
+            let choices = if numbered_runs || generation + 1 == runs {
+                &newest
+            } else {
+                &older
+            };
+            histories = histories
+                .into_iter()
+                .flat_map(|h| {
+                    choices.iter().map(move |c| {
+                        let mut h = h.clone();
+                        h.push(*c);
+                        h
+                    })
+                })
+                .collect();
+        }
+        for history in histories {
+            let nodes: Vec<Value> = history
+                .iter()
+                .enumerate()
+                .map(|(generation, r)| node(generation as u32, *r))
+                .collect();
+            let expected = vec![latest_checks(&nodes[nodes.len() - 1..])[0].clone()];
+            let sibling = done("lint", "SUCCESS", 0, 1);
+            for order in permutations(nodes.len()) {
+                let mut shuffled: Vec<Value> = order.iter().map(|i| nodes[*i].clone()).collect();
+                assert_eq!(
+                    latest_checks(&shuffled),
+                    expected,
+                    "{history:?} in {order:?}"
+                );
+                shuffled.push(sibling.clone());
+                let both = latest_checks(&shuffled);
+                assert_eq!(both.len(), 2);
+                assert_eq!(both[0], expected[0]);
+                assert_eq!(
+                    summarize_checks(&both).map(|s| s.tone == CheckTone::Failure),
+                    Some(expected[0].state == CheckState::Failure)
+                );
+                walked += 1;
+            }
+        }
+    }
+    assert!(walked > 19_000, "walked only {walked} histories");
+}
+
 #[test]
 fn github_fixture_maps_like_the_old_app() {
     let github = fixture("github.json");
@@ -282,6 +567,12 @@ fn github_fixture_maps_like_the_old_app() {
     let mapped = pr_item(raw, Some(PullRequestSection::Authored)).expect("a pr");
     assert_eq!(mapped.id, "github:PR_101");
     assert_eq!(mapped.subtitle, "acme/browser #101");
+    let checks = &mapped.pr.as_ref().expect("pr info").checks;
+    assert_eq!(checks.len(), 3);
+    assert_eq!(
+        summarize_checks(checks).map(|s| s.text),
+        Some("All checks have passed".into())
+    );
     assert!(mapped.updated_at > 0);
     let ids = vec!["PR_101".to_owned()];
     assert_eq!(

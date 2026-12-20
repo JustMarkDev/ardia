@@ -2,6 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+mod checks;
+
+pub use checks::latest_checks;
+
 use super::{
     CheckState, LiveError, LiveErrorKind, LiveItem, LiveSourceId, Mergeable, PullRequestCheck,
     PullRequestInfo, PullRequestSection, ReviewState, StackInfo,
@@ -19,8 +23,8 @@ const PR_FIELDS: &str = "
     commits(last: 1) {
       nodes { commit { statusCheckRollup { state contexts(first: 60) { nodes {
         __typename
-        ... on CheckRun { name status conclusion detailsUrl }
-        ... on StatusContext { context state targetUrl }
+        ... on CheckRun { databaseId name status conclusion detailsUrl startedAt completedAt checkSuite { app { slug } workflowRun { workflow { name } } } }
+        ... on StatusContext { context state targetUrl createdAt }
       } } } } }
     }
   }";
@@ -106,29 +110,6 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-fn check_state(check: &Value) -> CheckState {
-    if text(check, "__typename") == Some("StatusContext") {
-        return match text(check, "state") {
-            Some("SUCCESS") => CheckState::Success,
-            Some("FAILURE" | "ERROR") => CheckState::Failure,
-            _ => CheckState::Pending,
-        };
-    }
-    let status = text(check, "status").unwrap_or_default();
-    if status != "COMPLETED" {
-        return if status == "IN_PROGRESS" {
-            CheckState::Pending
-        } else {
-            CheckState::Queued
-        };
-    }
-    match text(check, "conclusion") {
-        Some("SUCCESS") => CheckState::Success,
-        Some("NEUTRAL" | "SKIPPED" | "STALE") => CheckState::Neutral,
-        _ => CheckState::Failure,
-    }
-}
-
 pub fn pr_item(raw: &Value, section: Option<PullRequestSection>) -> Option<LiveItem> {
     let id = text(raw, "id")?;
     let repo = raw
@@ -140,22 +121,7 @@ pub fn pr_item(raw: &Value, section: Option<PullRequestSection>) -> Option<LiveI
     let checks = rollup
         .and_then(|r| r.pointer("/contexts/nodes"))
         .and_then(Value::as_array)
-        .map(|nodes| {
-            nodes
-                .iter()
-                .map(|c| {
-                    let run = text(c, "__typename") == Some("CheckRun");
-                    PullRequestCheck {
-                        name: text(c, if run { "name" } else { "context" })
-                            .unwrap_or_default()
-                            .to_owned(),
-                        state: check_state(c),
-                        url: text(c, if run { "detailsUrl" } else { "targetUrl" })
-                            .map(str::to_owned),
-                    }
-                })
-                .collect()
-        })
+        .map(|nodes| latest_checks(nodes))
         .unwrap_or_default();
     let pr = PullRequestInfo {
         number: num,

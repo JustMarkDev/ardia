@@ -47,22 +47,81 @@
              "__typename": "CheckRun",
              "name": "build",
              "status": "COMPLETED",
+             "conclusion": "FAILURE",
+             "detailsUrl": "https://github.com/acme/browser/actions/runs/64101",
+             "startedAt": "2026-09-25T08:10:00Z",
+             "completedAt": "2026-09-25T08:18:00Z",
+             "databaseId": 64101,
+             "checkSuite": {
+              "app": {
+               "slug": "github-actions"
+              },
+              "workflowRun": {
+               "workflow": {
+                "name": "CI"
+               }
+              }
+             }
+            },
+            {
+             "__typename": "CheckRun",
+             "name": "build",
+             "status": "COMPLETED",
              "conclusion": "SUCCESS",
-             "detailsUrl": "https://github.com/acme/browser/actions/runs/64123"
+             "detailsUrl": "https://github.com/acme/browser/actions/runs/64123",
+             "startedAt": "2026-09-25T08:40:00Z",
+             "completedAt": "2026-09-25T08:52:00Z",
+             "databaseId": 64111,
+             "checkSuite": {
+              "app": {
+               "slug": "github-actions"
+              },
+              "workflowRun": {
+               "workflow": {
+                "name": "CI"
+               }
+              }
+             }
             },
             {
              "__typename": "CheckRun",
              "name": "test",
              "status": "COMPLETED",
              "conclusion": "SUCCESS",
-             "detailsUrl": "https://github.com/acme/browser/actions/runs/11302"
+             "detailsUrl": "https://github.com/acme/browser/actions/runs/11302",
+             "startedAt": "2026-09-25T08:40:00Z",
+             "completedAt": "2026-09-25T08:52:00Z",
+             "databaseId": 64121,
+             "checkSuite": {
+              "app": {
+               "slug": "github-actions"
+              },
+              "workflowRun": {
+               "workflow": {
+                "name": "CI"
+               }
+              }
+             }
             },
             {
              "__typename": "CheckRun",
              "name": "lint",
              "status": "COMPLETED",
              "conclusion": "SUCCESS",
-             "detailsUrl": "https://github.com/acme/browser/actions/runs/84326"
+             "detailsUrl": "https://github.com/acme/browser/actions/runs/84326",
+             "startedAt": "2026-09-25T08:40:00Z",
+             "completedAt": "2026-09-25T08:52:00Z",
+             "databaseId": 64131,
+             "checkSuite": {
+              "app": {
+               "slug": "github-actions"
+              },
+              "workflowRun": {
+               "workflow": {
+                "name": "CI"
+               }
+              }
+             }
             }
            ]
           }
