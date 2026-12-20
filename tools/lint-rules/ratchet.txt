@@ -1,3 +1,5 @@
+clone-to-compare crates/ardia-state/src/actions/tab_ops.rs 1 only_progress_changed clones a Tab per progress tick; compare fields in place under #12505
+clone-to-compare crates/ardia-ui/src/window/active_switch.rs 2 active_tab_only and same_apart_from_active clone state to skip a field; compare fields in place under #12505
 hand-rolled-file-url crates/ardia-omnibox/src/url.rs 1 the omnibox's typed /path input keeps a typed # or ? as the URL's fragment or query, so only its spaces are encoded
 os-split-outside-adapter crates/ardia-theme/src/theme_look.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
 os-split-outside-adapter crates/ardia-ui/preview.rs 2 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077

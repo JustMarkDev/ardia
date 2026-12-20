@@ -1,0 +1,36 @@
+id: clone-to-compare
+language: rust
+severity: error
+message: "copies a whole value only to compare it"
+note: "Destructure the struct with every field named and compare the fields that matter (`let Self { a, b, skipped: _ } = self; *a == other.a && ...`), so the check allocates nothing and a new field fails to compile until it is weighed."
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/test_support.rs
+  - crates/**/src/bin/**
+  - third_party/**
+rule:
+  all:
+    - any:
+        - all:
+            - kind: base_field_initializer
+            - has:
+                kind: call_expression
+                pattern: $E.clone()
+        - all:
+            - kind: let_declaration
+            - has:
+                kind: mutable_specifier
+            - has:
+                field: value
+                kind: call_expression
+                pattern: $E.clone()
+    - inside:
+        stopBy: end
+        kind: function_item
+        has:
+          field: name
+          regex: ^(eq|ne|same|equal|equals|only|differs|matches|unchanged)(_|$)
+    - not:
+        matches: in-test-code

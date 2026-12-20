@@ -1,0 +1,38 @@
+id: clone-to-compare
+valid:
+  - |
+    impl Ui {
+        fn same_beside_a_moving_card(&self, other: &Self) -> bool {
+            let Self { menu, native_page: _ } = self;
+            *menu == other.menu
+        }
+    }
+  - |
+    fn of(c: &Chrome) -> Props {
+        Props { look: c.look.clone(), ..Props::default() }
+    }
+  - |
+    fn matches(&self, c: &Chrome) -> bool {
+        let source = Arc::clone(&self.source);
+        source.layout == *c.layout
+    }
+invalid:
+  - |
+    impl Ui {
+        fn same_beside_a_moving_card(&self, other: &Self) -> bool {
+            let without_page = |ui: &Self| Self { native_page: None, ..ui.clone() };
+            without_page(self) == without_page(other)
+        }
+    }
+  - |
+    fn only_command_changed(&self, next: &State) -> bool {
+        let mut window = (**new).clone();
+        window.command_bar = old.command_bar.clone();
+        window == **old
+    }
+  - |
+    fn eq(&self, other: &Self) -> bool {
+        let mut probe = other.clone();
+        probe.windows = self.windows.clone();
+        *self == probe
+    }

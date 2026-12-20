@@ -50,6 +50,11 @@ type PageDetailsVerdict = (Weak<BrowserState>, Weak<BrowserState>, bool);
 
 thread_local! {
     static PAGE_DETAILS_ONLY: RefCell<Option<PageDetailsVerdict>> = const { RefCell::new(None) };
+    static CHROME_COPIES: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn chrome_copies() -> u64 {
+    CHROME_COPIES.with(Cell::get)
 }
 
 pub(crate) fn page_details_only(before: &Arc<BrowserState>, after: &Arc<BrowserState>) -> bool {
@@ -219,13 +224,19 @@ impl ChromeProps {
         window: &mut Window,
         f: impl FnOnce(&Chrome<'_>, &mut Window) -> R,
     ) -> R {
-        let mut ui = self.source.ui.clone();
-        ui.scale_bits = window.scale_factor().to_bits();
-        ui.snapshot_epoch = window.view_cache_epoch();
-        ui.a11y_active = window.is_a11y_active();
+        let redrawn;
+        let ui = if self.source.ui.drawn_in(window) {
+            &self.source.ui
+        } else {
+            CHROME_COPIES.with(|copies| copies.set(copies.get() + 1));
+            let mut ui = self.source.ui.clone();
+            ui.note_window(window);
+            redrawn = ui;
+            &redrawn
+        };
         let chrome = Chrome {
             drag_source: std::cell::OnceCell::from(Rc::clone(&self.source)),
-            ui: &ui,
+            ui,
             ..self.chrome()
         };
         f(&chrome, window)

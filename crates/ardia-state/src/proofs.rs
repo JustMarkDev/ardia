@@ -182,3 +182,62 @@ fn saved_frames_land_inside_a_connected_visible_area() {
         assert!(fitted.is_none());
     }
 }
+
+#[kani::proof]
+#[kani::unwind(4)]
+#[kani::stub(std::hash::RandomState::new, crate::proofs::hash_seed)]
+fn window_equality_ignores_only_the_command_bar() {
+    use crate::ids::{ProfileId, TabId, WindowId};
+    use crate::windows::{BrowserWindow, CommandBarPlacementState, WindowKind};
+    let symbolic = || {
+        let kind = if kani::any() {
+            WindowKind::Main
+        } else {
+            WindowKind::Incognito
+        };
+        let mut window = BrowserWindow {
+            id: WindowId::new("w"),
+            kind,
+            profile_id: ProfileId::new("p"),
+            tab_ids: Vec::new(),
+            active_tab_ids: Default::default(),
+            tab_layout: None,
+            auto_hide_tabs: kani::any(),
+            frame: None,
+            restored_frame: None,
+            maximized: kani::any(),
+            full_screen: kani::any(),
+            display: None,
+            created_at: kani::any(),
+            opens_behind: None,
+            profiles_left_at: Default::default(),
+            emptied_profiles: Vec::new(),
+            docks: Default::default(),
+            chrome: Default::default(),
+            extra: Default::default(),
+        };
+        if kani::any() {
+            window.tab_ids.push(TabId::new("t"));
+        }
+        window.chrome.sidebar_peeking = kani::any();
+        window.chrome.pager_offset = kani::any();
+        window.chrome.popover_generation = kani::any();
+        window.chrome.downloads_open = kani::any();
+        window.chrome.link_pointer = kani::any();
+        window.chrome.command_bar.open = kani::any();
+        window.chrome.command_bar.placement = if kani::any() {
+            CommandBarPlacementState::Centred
+        } else {
+            CommandBarPlacementState::Field
+        };
+        if kani::any() {
+            window.chrome.command_bar.initial_text.push('x');
+        }
+        window
+    };
+    let new = symbolic();
+    let old = symbolic();
+    let mut put_back = new.clone();
+    put_back.chrome.command_bar = old.chrome.command_bar.clone();
+    assert_eq!(new.eq_ignoring_command_bar(&old), put_back == old);
+}

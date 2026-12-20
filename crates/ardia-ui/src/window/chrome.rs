@@ -48,11 +48,57 @@ impl ChromeUi {
     }
 
     pub fn same_beside_a_moving_card(&self, other: &Self) -> bool {
-        let without_page = |ui: &Self| Self {
-            native_page: None,
-            ..ui.clone()
-        };
-        without_page(self) == without_page(other)
+        let Self {
+            live_feed,
+            menu,
+            rename,
+            url_hover,
+            url_buttons_hover,
+            zoom_bubble,
+            overlay_closed_epoch,
+            edge,
+            peek_hover,
+            sidebar_drag,
+            toast_hold,
+            new_tab_bar_unasked,
+            scale_bits,
+            snapshot_epoch,
+            a11y_active,
+            middle_tab,
+            address_press,
+            native_page: _,
+            keep_on_top,
+        } = self;
+        *live_feed == other.live_feed
+            && *menu == other.menu
+            && *rename == other.rename
+            && *url_hover == other.url_hover
+            && *url_buttons_hover == other.url_buttons_hover
+            && *zoom_bubble == other.zoom_bubble
+            && *overlay_closed_epoch == other.overlay_closed_epoch
+            && *edge == other.edge
+            && *peek_hover == other.peek_hover
+            && *sidebar_drag == other.sidebar_drag
+            && *toast_hold == other.toast_hold
+            && *new_tab_bar_unasked == other.new_tab_bar_unasked
+            && *scale_bits == other.scale_bits
+            && *snapshot_epoch == other.snapshot_epoch
+            && *a11y_active == other.a11y_active
+            && *middle_tab == other.middle_tab
+            && *address_press == other.address_press
+            && *keep_on_top == other.keep_on_top
+    }
+
+    pub fn note_window(&mut self, window: &Window) {
+        self.scale_bits = window.scale_factor().to_bits();
+        self.snapshot_epoch = window.view_cache_epoch();
+        self.a11y_active = window.is_a11y_active();
+    }
+
+    pub fn drawn_in(&self, window: &Window) -> bool {
+        self.scale_bits == window.scale_factor().to_bits()
+            && self.snapshot_epoch == window.view_cache_epoch()
+            && self.a11y_active == window.is_a11y_active()
     }
 }
 
@@ -530,6 +576,228 @@ mod tests {
                 );
                 assert_eq!(read(&plain), read(&stock), "{url} from {home:?}");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod moving_card_tests {
+    use super::*;
+    use crate::window::layout::Rect;
+
+    fn cloned_without_page(ui: &ChromeUi) -> ChromeUi {
+        ChromeUi {
+            native_page: None,
+            ..ui.clone()
+        }
+    }
+
+    fn by_clone(a: &ChromeUi, b: &ChromeUi) -> bool {
+        cloned_without_page(a) == cloned_without_page(b)
+    }
+
+    fn one_field_apart() -> Vec<(&'static str, ChromeUi)> {
+        let base = ChromeUi::default;
+        let mut held = crate::popovers::toast::ToastHold::default();
+        held.hovered = Some(1);
+        let feed = Arc::new(crate::sidebar::live_folders::LiveFeed {
+            source: std::sync::Weak::new(),
+            folders: Vec::new(),
+        });
+        vec![
+            ("base", base()),
+            (
+                "live_feed",
+                ChromeUi {
+                    live_feed: Some(feed),
+                    ..base()
+                },
+            ),
+            (
+                "menu",
+                ChromeUi {
+                    menu: Some((MenuTarget::App, gpui::point(gpui::px(1.), gpui::px(2.)))),
+                    ..base()
+                },
+            ),
+            (
+                "rename",
+                ChromeUi {
+                    rename: Some(RenameTarget::Tab(TabId::new("renamed"))),
+                    ..base()
+                },
+            ),
+            (
+                "url_hover",
+                ChromeUi {
+                    url_hover: true,
+                    ..base()
+                },
+            ),
+            (
+                "url_buttons_hover",
+                ChromeUi {
+                    url_buttons_hover: true,
+                    ..base()
+                },
+            ),
+            (
+                "zoom_bubble",
+                ChromeUi {
+                    zoom_bubble: true,
+                    ..base()
+                },
+            ),
+            (
+                "overlay_closed_epoch",
+                ChromeUi {
+                    overlay_closed_epoch: 1,
+                    ..base()
+                },
+            ),
+            (
+                "edge",
+                ChromeUi {
+                    edge: true,
+                    ..base()
+                },
+            ),
+            (
+                "peek_hover",
+                ChromeUi {
+                    peek_hover: true,
+                    ..base()
+                },
+            ),
+            (
+                "sidebar_drag",
+                ChromeUi {
+                    sidebar_drag: Some(12.0),
+                    ..base()
+                },
+            ),
+            (
+                "sidebar_drag_nan",
+                ChromeUi {
+                    sidebar_drag: Some(f32::NAN),
+                    ..base()
+                },
+            ),
+            (
+                "toast_hold",
+                ChromeUi {
+                    toast_hold: held,
+                    ..base()
+                },
+            ),
+            (
+                "new_tab_bar_unasked",
+                ChromeUi {
+                    new_tab_bar_unasked: true,
+                    ..base()
+                },
+            ),
+            (
+                "scale_bits",
+                ChromeUi {
+                    scale_bits: 2.0f32.to_bits(),
+                    ..base()
+                },
+            ),
+            (
+                "snapshot_epoch",
+                ChromeUi {
+                    snapshot_epoch: (1, 0),
+                    ..base()
+                },
+            ),
+            (
+                "snapshot_atlas",
+                ChromeUi {
+                    snapshot_epoch: (0, 1),
+                    ..base()
+                },
+            ),
+            (
+                "a11y_active",
+                ChromeUi {
+                    a11y_active: true,
+                    ..base()
+                },
+            ),
+            (
+                "middle_tab",
+                ChromeUi {
+                    middle_tab: Some(TabId::new("middle")),
+                    ..base()
+                },
+            ),
+            ("address_press", base()),
+            (
+                "native_page",
+                ChromeUi {
+                    native_page: Some(Rect {
+                        x: 1.0,
+                        y: 2.0,
+                        w: 3.0,
+                        h: 4.0,
+                    }),
+                    ..base()
+                },
+            ),
+            (
+                "keep_on_top",
+                ChromeUi {
+                    keep_on_top: crate::little_ardia::KeepOnTopButton::Pinned,
+                    ..base()
+                },
+            ),
+        ]
+    }
+
+    #[test]
+    fn beside_a_moving_card_matches_the_clone_and_compare_for_every_pair() {
+        let mut uis = one_field_apart();
+        let press = uis[0].1.address_press.clone();
+        for (name, ui) in uis.iter_mut() {
+            if *name != "address_press" {
+                ui.address_press = press.clone();
+            }
+        }
+        let with_page: Vec<(String, ChromeUi)> = uis
+            .iter()
+            .flat_map(|(name, ui)| {
+                let paged = ChromeUi {
+                    native_page: Some(Rect {
+                        x: 9.0,
+                        y: 9.0,
+                        w: 9.0,
+                        h: 9.0,
+                    }),
+                    ..ui.clone()
+                };
+                [
+                    (name.to_string(), ui.clone()),
+                    (format!("{name}+page"), paged),
+                ]
+            })
+            .collect();
+        for (left, a) in &with_page {
+            for (right, b) in &with_page {
+                assert_eq!(
+                    a.same_beside_a_moving_card(b),
+                    by_clone(a, b),
+                    "{left} beside {right}"
+                );
+            }
+        }
+        let base = &uis[0].1;
+        for (name, ui) in &uis[1..] {
+            assert_eq!(
+                base.same_beside_a_moving_card(ui),
+                *name == "native_page",
+                "{name} alone decides whether a moving card keeps the pane"
+            );
         }
     }
 }

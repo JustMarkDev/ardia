@@ -67,9 +67,9 @@ use ardia_state::ProfileId;
 use ardia_state::windows::WindowKind;
 use ardia_theme::layout::sidebar;
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, MouseButton, ParentElement, Pixels, Point, ScrollDelta, SharedString, Styled, Window,
-    div, prelude::*,
+    AnyElement, App, Bounds, Element, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
+    MouseButton, ParentElement, Pixels, Point, ScrollDelta, SharedString, Styled, Window, div,
+    prelude::*,
 };
 
 use crate::msg::{MenuTarget, Msg};
@@ -649,15 +649,13 @@ fn field_load(c: &Chrome, tab: &ardia_state::tabs::Tab) -> AnyElement {
         .left(px(-border))
         .w(px(width))
         .h(px(ARC_FIELD_ROW))
-        .child(crate::content::load_fill::FieldLoadFill {
-            id: ElementId::Name(SharedString::from(format!("sidebar-field-load:{}", tab.id))),
-            loading: tab.live.loading,
-            progress: tab.live.progress,
+        .child(crate::window::browser_window::field_load::fill(
+            tab,
             width,
-            height: ARC_FIELD_ROW,
-            color: crate::content::toolbar::field_load_color_on(c, c.p.card),
-            radius: row_look::chrome_radius(),
-        })
+            ARC_FIELD_ROW,
+            crate::content::toolbar::field_load_color_on(c, c.p.card),
+            row_look::chrome_radius(),
+        ))
         .into_any_element()
 }
 
