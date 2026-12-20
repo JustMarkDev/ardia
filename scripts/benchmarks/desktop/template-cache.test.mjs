@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { cloneTree, componentDrift, copyCachedTemplate, defaultCacheDir, pruneCache, sourceChanged, storePair, entryProblems, keyId, keyProblems, lookupTemplate, storeTemplate, templateKey, uboVersion } from "./template-cache.mjs";
-import { componentsMismatch, componentsState, jointProblems } from "./template-state.mjs";
+import { componentsMismatch, componentsState, jointProblems, sidesProblems, templateProblems } from "./template-state.mjs";
 import { UBO_ID } from "./ubo-cache.mjs";
 
 const MB = 1048576;
@@ -226,6 +226,30 @@ test("a pair that fails the joint check is never cached; a matching pair is stor
   assert.ok(pairs[0]);
   assert.match(jointProblems([record, { ...record, sizes: { ...record.sizes, uboStoreMB: record.sizes.uboStoreMB * 1.7 } }]).join(), /uBO stores differ/);
 }));
+
+const stableGateSide = (uboVersion, uboStoreMB) => ({ uboVersion, sizes: { uboStoreMB, uboBlobsMB: 25.1, uboLogMB: 0.1 }, components });
+
+test("sides bundling the same or an unrecorded uBO version must still have stores within 1.6× of each other", () => {
+  for (const [candidate, control] of [["1.77.2.40", "1.77.2.40"], [null, null], [undefined, undefined], ["1.77.4.45", null], ["", "1.77.2.40"]]) {
+    const sides = [stableGateSide(candidate, 31.2), stableGateSide(control, 53.1)];
+    assert.match(sidesProblems(sides).join(), /uBO stores differ 1\.70× \(31\.2 vs 53\.1 MB\)/);
+    assert.match(jointProblems(sides).join(), /uBO stores differ 1\.70×/);
+  }
+  const { uboVersion: _, ...unrecorded } = stableGateSide(null, 31.2);
+  assert.match(jointProblems([unrecorded, { ...unrecorded, sizes: { ...unrecorded.sizes, uboStoreMB: 53.1 } }]).join(), /uBO stores differ 1\.70×/);
+});
+
+test("sides bundling different uBO versions skip the cross-side store ratio, but their components and own sizes are still checked", () => {
+  const candidate = stableGateSide("1.77.4.45", 31.2);
+  const control = stableGateSide("1.77.2.40", 53.1);
+  assert.deepEqual(sidesProblems([candidate, control]), []);
+  assert.deepEqual(jointProblems([candidate, control]), []);
+  assert.deepEqual([candidate, control].flatMap((r) => templateProblems(r)), []);
+  const drifted = { ...control, components: { ...components, PKIMetadata: { version: "1840", checked: true } } };
+  assert.deepEqual(jointProblems([candidate, drifted]), ["component PKIMetadata differs (1839 vs 1840)"]);
+  assert.match(templateProblems(stableGateSide("1.77.4.45", 24.9)).join(), /uBO's store is 24\.9 MB, outside 25–85 MB/);
+  assert.match(templateProblems(stableGateSide("1.77.2.40", 85.1)).join(), /uBO's store is 85\.1 MB, outside 25–85 MB/);
+});
 
 test("pruning renames a generation out of the lookup path before deleting it, so a reader can't take a half-deleted one", withDir((dir) => {
   const cache = join(dir, "cache");

@@ -75,8 +75,11 @@ export function templateProblems(record, limits = TEMPLATE_LIMITS) {
   return problems;
 }
 
+export const uboVersionsDiffer = (records) =>
+  records.length > 1 && records.every((r) => typeof r.uboVersion === "string" && r.uboVersion) && new Set(records.map((r) => r.uboVersion)).size > 1;
+
 export function sidesProblems(records, limits = TEMPLATE_LIMITS) {
-  if (records.length < 2) return [];
+  if (records.length < 2 || uboVersionsDiffer(records)) return [];
   const stores = records.map((r) => r.sizes.uboStoreMB);
   const ratio = Math.max(...stores) / Math.min(...stores);
   return ratio > limits.sidesUboStoreRatio ? [`the templates' uBO stores differ ${ratio.toFixed(2)}× (${stores.map((s) => s.toFixed(1)).join(" vs ")} MB)`] : [];
