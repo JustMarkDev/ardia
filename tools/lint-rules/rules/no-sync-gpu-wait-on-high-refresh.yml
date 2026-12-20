@@ -1,0 +1,36 @@
+id: no-sync-gpu-wait-on-high-refresh
+language: rust
+severity: error
+message: "A synchronous Metal wait can stall the main thread for a full refresh."
+note: "Use a scheduled handler for queued drawables and a completion handler for IOSurfaces. Only teardown and test code may wait synchronously."
+files:
+  - third_party/gpui/gpui_apple/src/**/*.rs
+  - third_party/gpui/gpui_macos/src/**/*.rs
+rule:
+  all:
+    - any:
+        - kind: call_expression
+          has:
+            field: function
+            regex: '(^|\.|::)waitUntil(Completed|Scheduled)$'
+        - kind: macro_invocation
+          has:
+            field: macro
+            regex: '(^|::)msg_send$'
+          regex: ',\s*waitUntil(Completed|Scheduled)\b'
+    - not:
+        inside:
+          stopBy: end
+          kind: impl_item
+          has:
+            field: trait
+            regex: '(^|::)Drop$'
+    - not:
+        matches: in-test-code
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          follows:
+            kind: attribute_item
+            regex: '^#\[cfg\(any\(test, feature = "bench-support", feature = "test-support"\)\)\]$'

@@ -6,10 +6,12 @@ use fast_frame::EncoderState;
 
 mod frame_tap;
 mod pipeline_archive;
+#[allow(unexpected_cfgs)]
 mod transaction_wait;
 mod uber;
 
-pub use transaction_wait::is_standard_refresh_interval;
+use transaction_wait::HandoffState;
+pub use transaction_wait::{DrawableLease, DrawablesInUse, is_standard_refresh_interval};
 
 #[cfg(test)]
 thread_local! {
@@ -395,44 +397,26 @@ fn parse_transaction_schedule_wait(value: Option<&str>) -> Option<Duration> {
     Some(Duration::from_millis(millis.min(1000)))
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum HandoffState {
-    Waiting,
-    Ready,
-    HandedOff,
-    ReadyAfterHandOff,
-    Failed,
-}
-
 struct TransactionHandoff {
     state: Mutex<HandoffState>,
     changed: Condvar,
 }
 
-impl Default for TransactionHandoff {
-    fn default() -> Self {
+impl TransactionHandoff {
+    fn new(defer_chrome: bool) -> Self {
         Self {
-            state: Mutex::new(HandoffState::Waiting),
+            state: Mutex::new(HandoffState::new(defer_chrome)),
             changed: Condvar::new(),
         }
     }
-}
 
-impl TransactionHandoff {
     fn mark_ready(&self, status: MTLCommandBufferStatus) -> bool {
         let mut state = self.state.lock();
-        if status == MTLCommandBufferStatus::Error {
-            *state = HandoffState::Failed;
+        let notify = state.complete(status == MTLCommandBufferStatus::Error);
+        if !notify || *state == HandoffState::Failed {
             self.changed.notify_all();
-            return true;
         }
-        if *state == HandoffState::HandedOff {
-            *state = HandoffState::ReadyAfterHandOff;
-            return true;
-        }
-        *state = HandoffState::Ready;
-        self.changed.notify_all();
-        false
+        notify
     }
 
     fn failed(&self) -> bool {
@@ -451,39 +435,7 @@ impl TransactionHandoff {
                 break;
             }
         }
-        if *state == HandoffState::Waiting {
-            *state = HandoffState::HandedOff;
-        }
-        *state == HandoffState::Ready
-    }
-}
-
-#[allow(missing_docs)]
-#[derive(Clone, Default)]
-pub struct DrawablesInUse(Arc<std::sync::atomic::AtomicUsize>);
-
-#[allow(missing_docs)]
-impl DrawablesInUse {
-    pub fn count(&self) -> usize {
-        self.0.load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    pub fn has_free_drawable(&self, maximum: usize) -> bool {
-        self.count() + 2 <= maximum
-    }
-
-    pub fn lease(&self) -> DrawableLease {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        DrawableLease(self.0.clone())
-    }
-}
-
-#[allow(missing_docs)]
-pub struct DrawableLease(Arc<std::sync::atomic::AtomicUsize>);
-
-impl Drop for DrawableLease {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        state.hand_off()
     }
 }
 
@@ -1852,7 +1804,14 @@ impl MetalRenderer {
         layer_opaque: bool,
         format: MTLPixelFormat,
     ) {
-        let handoff = Arc::new(TransactionHandoff::default());
+        let chrome = matches!(frame, TransactionFrame::Chrome(_));
+        let wait = transaction_schedule_wait(
+            self.deferred_present_ready.is_some(),
+            chrome,
+            self.display_refresh_interval,
+        );
+        let defer_chrome = chrome && wait.is_zero();
+        let handoff = Arc::new(TransactionHandoff::new(defer_chrome));
         let ready = self.deferred_present_ready.clone();
         let presents_itself = match &frame {
             TransactionFrame::Queued(drawable, composited) if ready.is_none() => {
@@ -1883,7 +1842,6 @@ impl MetalRenderer {
                 },
             )
         };
-        let chrome = matches!(frame, TransactionFrame::Chrome(_));
         unsafe {
             if chrome {
                 command_buffer.addCompletedHandler(RcBlock::as_ptr(&on_ready));
@@ -1892,12 +1850,7 @@ impl MetalRenderer {
             }
         }
         command_buffer.commit();
-        let wait = transaction_schedule_wait(
-            self.deferred_present_ready.is_some(),
-            chrome,
-            self.display_refresh_interval,
-        );
-        if handoff.wait_for_ready(wait) {
+        if !defer_chrome && handoff.wait_for_ready(wait) {
             set_layer_opacity(&layer, layer_opaque);
             self.chrome_surfaces.present_frame(frame);
         } else {
@@ -6052,7 +6005,7 @@ mod tests {
     #[test]
     fn zero_wait_assigns_each_completed_frame_to_exactly_one_presenter() {
         for completed_first in [false, true] {
-            let handoff = TransactionHandoff::default();
+            let handoff = TransactionHandoff::new(false);
             if completed_first {
                 assert!(!handoff.mark_ready(MTLCommandBufferStatus::Completed));
             }
@@ -6070,7 +6023,7 @@ mod tests {
     #[test]
     fn a_failed_render_releases_the_handoff_without_publishing_its_image() {
         for deferred in [false, true] {
-            let handoff = TransactionHandoff::default();
+            let handoff = TransactionHandoff::new(false);
             if deferred {
                 assert!(!handoff.wait_for_ready(Duration::ZERO));
             }

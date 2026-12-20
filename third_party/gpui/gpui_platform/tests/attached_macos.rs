@@ -5635,6 +5635,10 @@ mod macos {
             "a display link drawable reaches the screen refreshes after the transaction that places the layer, which shows the content twice: {}",
             window.debug_state()
         );
+        assert_eq!(
+            window.debug_state()["composited_groups"]["link_frames_deferred"],
+            0
+        );
         assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
         set_host_visible(&host, false);
     }
@@ -5672,7 +5676,8 @@ mod macos {
                 }
                 let drew = window.draw(&scene);
                 let state = window.debug_state();
-                assert_eq!(state["composited_groups"]["frames"], u64::from(chrome));
+                assert_eq!(state["composited_groups"]["frames"], u64::from(composited));
+                assert_eq!(state["composited_groups"]["link_frames_deferred"], 0);
                 onset.set(Some((
                     drew,
                     state["frame_source"]["gesture_mode"] == false,
@@ -5687,7 +5692,7 @@ mod macos {
             "no display link update: {}",
             window.debug_state()
         );
-        if chrome {
+        if chrome || composited {
             assert_eq!(onset.get(), Some((true, true, false, true)));
             set_host_visible(&host, false);
             return;
@@ -5698,12 +5703,12 @@ mod macos {
             window.debug_state()["renderer"]["commit_request_pending"],
             false
         );
-        assert!(run_main_queue_until(|| !in_gesture_mode(&*window)));
-        let state = window.debug_state();
-        assert_eq!(
-            state["frame_source"]["attached"],
-            state["present_mode"]["direct_present"] != true
-        );
+        assert!(run_main_queue_until(|| {
+            let state = window.debug_state();
+            state["frame_source"]["gesture_mode"] == false
+                && state["frame_source"]["attached"]
+                    == (state["present_mode"]["direct_present"] != true)
+        }));
         set_host_visible(&host, false);
     }
 

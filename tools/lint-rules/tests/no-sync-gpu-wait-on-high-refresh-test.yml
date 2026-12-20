@@ -1,0 +1,25 @@
+id: no-sync-gpu-wait-on-high-refresh
+valid:
+  - |
+    impl Drop for MetalRenderer {
+        fn drop(&mut self) { fence.waitUntilCompleted(); }
+    }
+  - |
+    #[test]
+    fn readback() { command.waitUntilCompleted(); }
+  - |
+    #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
+    pub fn wait_until_rendered(frame: &Buffer) { frame.waitUntilCompleted(); }
+  - |
+    fn present() { command.addScheduledHandler(callback); command.commit(); }
+invalid:
+  - |
+    fn draw() { self.command_buffer.waitUntilScheduled(); }
+  - |
+    fn draw() { frame.waitUntilCompleted(); }
+  - |
+    fn draw() { MTLCommandBuffer::waitUntilCompleted(frame); }
+  - |
+    fn draw() { unsafe { let _: () = msg_send![frame, waitUntilScheduled]; } }
+  - |
+    fn drop() { fence.waitUntilCompleted(); }

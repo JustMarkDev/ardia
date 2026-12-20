@@ -2296,10 +2296,15 @@ impl MacWindow {
             && metal_frames
                 .as_ref()
                 .is_some_and(|frames| frames.is_attached());
+        let supports_gesture_present = metal_frames
+            .as_ref()
+            .is_some_and(|frames| frames.supports_gesture_present());
         let chrome_transaction = material_changes
             && presentation == first_frame::Presentation::Normal
+            && (!link_callback || this.deferred_present_delivery.is_some())
             && (scene.traffic_lights.is_some()
-                || (!link_callback && native_view_layout.changes_composited_groups(&this)));
+                || native_view_layout.changes_composited_groups(&this)
+                || (link_callback && !supports_gesture_present));
         this.renderer.set_chrome_transaction(chrome_transaction);
         if this.in_commit_frame
             && !material_changes
@@ -2321,11 +2326,7 @@ impl MacWindow {
         let onset = presents_material_changes && this.in_frame_callback;
         let mut restart_link = false;
         if presents_material_changes {
-            if onset
-                && !metal_frames
-                    .as_ref()
-                    .is_some_and(|frames| frames.supports_gesture_present())
-            {
+            if onset && !supports_gesture_present {
                 this.renderer.set_frame_drawable(None);
                 this.frame_drawable_discarded = true;
                 this.unpresented_frames = this.unpresented_frames.saturating_add(1);
@@ -2362,7 +2363,7 @@ impl MacWindow {
         let draws_into_link_drawable =
             link_callback && matches!(drawable, frame_drawable::FrameDrawable::Supplied);
         if draws_into_link_drawable
-            && !chrome_transaction
+            && !this.renderer.uses_chrome_surfaces()
             && composited_groups::moves_groups(
                 &this.composited_groups.placed_keys(),
                 &composited.groups,
@@ -2370,9 +2371,7 @@ impl MacWindow {
         {
             this.renderer.set_frame_drawable(None);
             this.frame_drawable_discarded = true;
-            this.pending_material_motion = metal_frames
-                .as_ref()
-                .is_some_and(|frames| frames.supports_gesture_present());
+            this.pending_material_motion = supports_gesture_present;
             this.unpresented_frames = this.unpresented_frames.saturating_add(1);
             this.link_frames_deferred_for_groups += 1;
             return false;
