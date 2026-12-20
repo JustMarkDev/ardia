@@ -38,6 +38,7 @@ const declarationsPath = `${win}/key-inputs.json`
 const real = [
   'engine/engine-key.sh',
   'engine/engine-key.py',
+  'engine/pgo-profiles.json',
   'engine/patches/series.py',
   'engine/patches/build/pathguard.py',
   'engine/patches/build/target_config.py',
@@ -395,6 +396,7 @@ const cases = [
   ['a unit a source-root path under is_linux names in two layers', 'engine/chromium/src/ardia/core/twice.cc', { macos: true, linux: true, win: true }],
   ['the BUILD.gn', `${ardia}/BUILD.gn`, { macos: true, linux: true, win: true }],
   ['the build scripts', 'engine/patches/build/env.sh', { macos: true, linux: true, win: true }],
+  ['the PGO profile manifest', 'engine/pgo-profiles.json', { macos: true, linux: true, win: true }],
   ['series.py, the series parser', 'engine/patches/series.py', { macos: true, linux: true, win: true }],
   ['the offline game', 'apps/browser/assets/offline-game/game.js', { macos: true, linux: true, win: true }],
   ['the offline game pipeline', 'apps/browser/assets/offline-game-pipeline/inline.py', { macos: true, linux: true, win: true }],

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -11,6 +11,8 @@ import {
   mergeFinalArgs, mergeWorkloadArgs, options, parseCounts, parseShow, parseWorkloads, planLines, probeCount, profileEnv, profrawFiles,
   speedometerArgv, suiteSource, trainingLlvm, driveBrowsing, toolProblem, speedometerResults, timeLeft, STOP_SIGNALS,
 } from "./pgo-train.mjs";
+import { merge } from "../../engine/pgo/merge.mjs";
+import { mix } from "../../engine/pgo/train.mjs";
 import { QUIT_SIGNALS } from "./speedometer.mjs";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "pgo-train.mjs");
@@ -514,4 +516,32 @@ test("an app bundling an instrumented framework passes the instrumentation check
   }
   assert.equal(appProblem(join(dir, "Instrumented.app")), null);
   assert.match(appProblem(join(dir, "Plain.app")), /no framework .* is instrumented/);
+});
+
+test("real LLVM counters reach the final profile at the normalized weights and require a renderer", { skip: !toolchain && !process.env.ARDIA_REQUIRE_PGO_TOOLS && "needs Clang and llvm-profdata" }, (t) => {
+  assert.ok(toolchain);
+  const dir = scratch(t);
+  const llvm = profdata;
+  const bin = join(dir, "probe");
+  const input = `int HTMLDocumentParser(int i) { return i * 5; }
+int main(int argc, char **argv) {
+  volatile int n = 0;
+  for (int i = 0; i < 100 * argc; ++i) n += HTMLDocumentParser(i);
+  return 0;
+}`;
+  execFileSync("clang", ["-O0", "-fprofile-generate", "-x", "c", "-", "-o", bin], { input });
+  for (const [i, name] of Object.keys(mix).entries()) {
+    execFileSync(bin, Array(i).fill("x"), { env: { ...process.env, LLVM_PROFILE_FILE: join(dir, name, PROFRAW_NAME) } });
+  }
+  const out = join(dir, "output");
+  const report = merge(llvm, dir, out);
+  const profile = join(out, "candidate.profdata");
+  const show = parseShow(execFileSync(llvm, ["show", profile, "--detailed-summary"], { encoding: "utf8" }));
+  assert.equal(show.totalCount, report.workloads.reduce((n, w) => n + w.total * w.weight, 0));
+  assert.deepEqual(report.workloads.map((w) => w.probe), [100, 200, 300, 400]);
+  assert.deepEqual(JSON.parse(readFileSync(join(out, "coverage.json"))), JSON.parse(JSON.stringify(report)));
+  rmSync(join(dir, "speedometer"), { recursive: true });
+  execFileSync("clang", ["-fprofile-generate", "-x", "c", "-", "-o", bin], { input: "int main(void) { return 0; }" });
+  execFileSync(bin, [], { env: { ...process.env, LLVM_PROFILE_FILE: join(dir, "speedometer", PROFRAW_NAME) } });
+  assert.throws(() => merge(llvm, dir, join(dir, "bad")), /never counts HTMLDocumentParser/);
 });

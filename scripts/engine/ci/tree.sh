@@ -147,7 +147,7 @@ bounded() {
 metal_toolchain() {
   "$repo/scripts/ci/metal-toolchain.sh" || exit 1
 }
-[ "$os" != mac ] || case "$cmd" in seed | base | build | package) metal_toolchain ;; esac
+[ "$os" != mac ] || case "$cmd" in seed | base | build | instrument | package) metal_toolchain ;; esac
 
 win_packages() {
   local package missing=0
@@ -158,7 +158,7 @@ win_packages() {
   sudo apt-get update -qq
   sudo apt-get install -y -qq msitools librsvg2-bin python3-pil git curl unzip zip patch fuse3 libfuse2t64 >/dev/null
 }
-[ "$platform" != win-x64 ] || case "$cmd" in seed | build | package) win_packages ;; esac
+[ "$platform" != win-x64 ] || case "$cmd" in seed | build | instrument | package) win_packages ;; esac
 
 cross_binutils() {
   [ "$(uname -m)" != aarch64 ] || return 0
@@ -166,7 +166,7 @@ cross_binutils() {
   sudo apt-get update -qq
   sudo apt-get install -y -qq binutils-aarch64-linux-gnu >/dev/null
 }
-[ "$platform" != linux-arm64 ] || case "$cmd" in build | package) cross_binutils ;; esac
+[ "$platform" != linux-arm64 ] || case "$cmd" in build | instrument | package) cross_binutils ;; esac
 
 case "$cmd" in
   seed)
@@ -217,9 +217,14 @@ case "$cmd" in
     python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("generation")==sys.argv[2] and d.get("platform")==sys.argv[3] else 1)' \
       "$marker" "$generation" "$platform" || { echo "::error::the $platform tree is another generation: reseed it"; exit 1; }
     ;;
-  build)
+  build | instrument)
     sync_series
-    if [ "$os" = win ]; then
+    if [ "$cmd" = instrument ]; then
+      export AC_PGO_PHASE=1 GN_OUT_CONFIGS=PGO_Instrument
+    fi
+    if [ "$os" = mac ] && [ "$cmd" = instrument ]; then
+      bounded "$repo/scripts/agent/engine-build" --as ci --wait 60 --no-series-check --out-dir "$GN_OUT_CONFIGS" --pgo-phase 1 chrome
+    elif [ "$os" = win ]; then
       locked "$repo/scripts/windows/engine/02-gn-args.sh" --apply </dev/null
       TARGETS=chrome JOBS=$cpus BINDINGS_JOBS=4 bounded "$repo/scripts/agent/locked" chromium --wait 60 -- \
         "$repo/scripts/windows/engine/05-build.sh" --apply </dev/null
@@ -257,5 +262,5 @@ case "$cmd" in
     left=$(awk -v r="$root/" 'index($2, r) == 1 { print $2 }' /proc/mounts)
     [ -z "$left" ] || { echo "::error::still mounted under the tree: $left"; exit 1; }
     ;;
-  *) echo "usage: tree.sh seed|base|warm|build|package|release (--help)" >&2; exit 64 ;;
+  *) echo "usage: tree.sh seed|base|warm|build|instrument|package|release (--help)" >&2; exit 64 ;;
 esac

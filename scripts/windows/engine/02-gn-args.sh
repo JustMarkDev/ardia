@@ -3,7 +3,7 @@
 # scripts/windows/engine/gn_defines.sh (the Mac list with the Windows changes) and runs `gn gen`. Run it after step 4, and again whenever either list changes.
 # Usage: scripts/windows/engine/02-gn-args.sh --apply | --help (under the chromium lock)
 set -euo pipefail
-source "$(dirname "$0")/env.sh"
+source "$(dirname "$0")/build-env.sh"
 source "$AC_MAC_BUILD_DIR/step-guard.sh" "$@"
 source "$(dirname "$0")/gn_defines.sh"
 src="$CB/chromium_git/chromium/src"

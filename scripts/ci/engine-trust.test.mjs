@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const WORKFLOWS = join(REPO, ".github/workflows");
-const ENGINE = ["engine-ci.yml", "engine-seed.yml", "engine-seed-mac.yml", "engine-seed-tree.yml", "engine-store.yml", "engine-series-base.yml"];
+const ENGINE = ["engine-ci.yml", "engine-pgo.yml", "engine-seed.yml", "engine-seed-mac.yml", "engine-seed-tree.yml", "engine-store.yml", "engine-series-base.yml"];
 
 function read(name) {
   return readFileSync(join(WORKFLOWS, name), "utf8").replace(/\r\n/g, "\n");
@@ -150,8 +150,8 @@ test("only main's engine jobs publish, each in the main-only engine-publish envi
       publishers++;
       const condition = jobIf(body);
       assert.ok(conjuncts(condition).includes("github.event_name != 'pull_request'"), `${name} ${job} publishes without excluding pull requests`);
-      assert.ok(["engine-ci.yml", "engine-store.yml", "engine-series-base.yml"].includes(name), `${name} ${job} publishes outside Engine CI`);
-      if (name === "engine-ci.yml" || name === "engine-series-base.yml") {
+      assert.ok(["engine-ci.yml", "engine-store.yml", "engine-series-base.yml", "engine-pgo.yml"].includes(name), `${name} ${job} publishes outside Engine CI`);
+      if (name !== "engine-store.yml") {
         assert.match(body, /^    environment: engine-publish$/m, `${name} ${job} publishes outside the engine-publish environment`);
         assert.ok(job === "tables" || conjuncts(condition).includes("github.ref == 'refs/heads/main'"), `${name} ${job} publishes from a ref other than main`);
       }

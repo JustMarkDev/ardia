@@ -297,7 +297,7 @@ export function finalMerge({ llvm, weights, out, parts }) {
     tool(llvm, mergeFinalArgs(staged, parts.map((p) => ({ weight: weights[p.workload], file: p.file }))));
     if (!existsSync(staged) || !statSync(staged).size) throw new Error(`llvm-profdata wrote no profile for ${out}`);
     if (magicOf(staged) !== INDEXED_MAGIC) throw new Error(`llvm-profdata's output for ${out} isn't an indexed profile`);
-    const stats = { ...parseShow(tool(llvm, ["show", staged])), bytes: statSync(staged).size };
+    const stats = { ...parseShow(tool(llvm, ["show", staged, "--detailed-summary"])), bytes: statSync(staged).size };
     if (!stats.functions) throw new Error(`the merged profile for ${out} holds no functions`);
     try {
       linkSync(staged, out);
@@ -589,7 +589,7 @@ export function timeLeft(deadline, cap, now = Date.now()) {
   return ms;
 }
 
-export async function driveBrowsing({ browser, port, base, plan, deadline = Infinity, open = openTab, clock = Date.now }) {
+export async function driveBrowsing({ browser, port, base, plan, deadline = Infinity, open = openTab, clock = Date.now, strict = false }) {
   const started = Date.now();
   const tabs = [];
   let steps = 0;
@@ -606,12 +606,13 @@ export async function driveBrowsing({ browser, port, base, plan, deadline = Infi
     for (const [t, { page, targetId }] of tabs.entries()) {
       const step = plan[t][i];
       if (!step) continue;
-      await browser.send("Target.activateTarget", { targetId }).catch(() => {});
+      await browser.send("Target.activateTarget", { targetId }).catch((error) => { if (strict) throw error; });
       await within(60000, (ms) => navigate(page, base + step.path, `document.readyState === 'complete' && location.pathname === ${JSON.stringify(step.path)} && typeof __pgoExercise === 'function'`, ms));
       const done = await within(120000, (ms) => page.evaluate(`__pgoExercise(${step.seed})`, ms));
       if (!(done?.nodes > 0)) throw new Error(`browsing: ${step.path} ran no exercise`);
       for (let w = 0; w < 6; w++) {
         const delivered = await page.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 400, y: 300, deltaX: 0, deltaY: w < 4 ? 480 : -720 }, 2000).then(() => true, () => false);
+        if (!delivered && strict) throw new Error("browsing: wheel input failed");
         if (!delivered) break;
         await sleep(30);
       }

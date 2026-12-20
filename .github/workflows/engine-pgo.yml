@@ -1,0 +1,193 @@
+name: Engine PGO
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        description: Desktop engine to train
+        options: [linux-x64, linux-arm64, mac-arm64, mac-x64, win-x64, win-arm64]
+        default: linux-x64
+      chromium_ref:
+        type: string
+        description: Chromium version, refs/tags/version or commit matching the selected Ardia ref's seed
+        default: pinned
+      publish:
+        type: boolean
+        description: Also publish the verified profile as a prerelease asset from main
+        default: false
+  schedule:
+    - cron: "17 4 1 * *"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: engine-pgo-${{ inputs.platform || 'linux-x64' }}
+  cancel-in-progress: false
+
+env:
+  PLATFORM: ${{ inputs.platform || 'linux-x64' }}
+
+jobs:
+  build:
+    runs-on: >-
+      ${{ inputs.platform == 'mac-arm64' && 'blacksmith-12vcpu-macos-27' ||
+          inputs.platform == 'mac-x64' && 'blacksmith-12vcpu-macos-27' ||
+          inputs.platform == 'win-arm64' && 'blacksmith-12vcpu-macos-27' ||
+          'blacksmith-32vcpu-ubuntu-2404' }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - id: plan
+        run: |
+          python3 -I scripts/engine/ci/plan.py --generation-only --only "$PLATFORM" >> "$GITHUB_OUTPUT"
+          echo "TREE=$HOME/cb" >> "$GITHUB_ENV"
+      - if: runner.os == 'Linux'
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+        with:
+          key: engine-tree-${{ env.PLATFORM }}-${{ steps.plan.outputs.value }}
+          path: /home/runner/cb
+          commit: "false"
+      - if: runner.os == 'macOS'
+        env:
+          GENERATION: ${{ steps.plan.outputs.value }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q zstd
+          prefix=$(scripts/engine/ci/mac_tree.sh prefix --platform "$PLATFORM" --generation "$GENERATION")
+          python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "${prefix#prefix=}" --parts "$RUNNER_TEMP/parts" --require-complete
+          env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --platform "$PLATFORM" --root "$TREE" --parts "$RUNNER_TEMP/parts"
+          rm -rf "$RUNNER_TEMP/parts"
+      - name: Check the seed and build an isolated phase-one browser
+        env:
+          GENERATION: ${{ steps.plan.outputs.value }}
+          CHROMIUM_REF: ${{ inputs.chromium_ref || 'pinned' }}
+        run: |
+          src="$TREE/chromium_git/chromium/src"
+          scripts/engine/ci/tree.sh warm --platform "$PLATFORM" --root "$TREE" --generation "$GENERATION"
+          python3 -I engine/patches/build/pgo.py check "$PLATFORM" "$src" "$CHROMIUM_REF"
+          python3 "$src/tools/clang/scripts/update.py" --package=coverage_tools --host-os=linux --output-dir="$RUNNER_TEMP/llvm"
+          scripts/engine/ci/tree.sh instrument --platform "$PLATFORM" --root "$TREE" --budget-minutes 300
+          mkdir "$RUNNER_TEMP/runtime"
+          python3 -I scripts/engine/pgo/stage.py "$src/out/PGO_Instrument" "$PLATFORM" "$RUNNER_TEMP/runtime"
+      - if: always() && runner.os == 'Linux' && steps.plan.outcome == 'success'
+        run: scripts/engine/ci/tree.sh release --root "$TREE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pgo-browser
+          path: ${{ runner.temp }}/runtime
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pgo-llvm
+          path: ${{ runner.temp }}/llvm/bin/llvm-profdata
+          retention-days: 1
+          if-no-files-found: error
+
+  train:
+    needs: build
+    runs-on: >-
+      ${{ inputs.platform == 'win-arm64' && 'windows-11-arm' ||
+          inputs.platform == 'win-x64' && 'windows-latest' ||
+          inputs.platform == 'mac-arm64' && 'macos-26' ||
+          inputs.platform == 'mac-x64' && 'macos-26' ||
+          inputs.platform == 'linux-arm64' && 'ubuntu-24.04-arm' ||
+          'ubuntu-24.04' }}
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/engine/pgo
+            scripts/benchmarks/desktop
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: pgo-browser
+          path: runtime
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2t64 libatk-bridge2.0-0t64 libgbm1 libgtk-3-0t64 libnss3 libxss1
+      - if: env.PLATFORM == 'mac-x64'
+        run: arch -x86_64 /usr/bin/true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license
+      - name: Capture isolated Speedometer, MotionMark, JetStream and browsing profiles
+        shell: bash
+        run: |
+          tar -xf runtime/browser.tar -C runtime
+          if [[ "$PLATFORM" == win-* ]]; then touch runtime/Ardia.test-build; fi
+          node scripts/engine/pgo/train.mjs "runtime/$(cat runtime/binary.txt)" training
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pgo-raw
+          path: training/raw
+          retention-days: 1
+          if-no-files-found: error
+
+  merge:
+    needs: train
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: pgo-llvm
+          path: llvm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: pgo-raw
+          path: raw
+      - name: Merge and verify coverage and print the updated manifest
+        run: |
+          chmod +x llvm/llvm-profdata
+          node scripts/engine/pgo/merge.mjs "$PWD/llvm/llvm-profdata" raw candidate
+          python3 -I engine/patches/build/pgo.py candidate "$PLATFORM" candidate/candidate.profdata "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pgo-${{ env.PLATFORM }}-${{ github.sha }}
+          path: candidate
+          retention-days: 30
+          if-no-files-found: error
+
+  publish:
+    needs: merge
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: engine-publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: pgo-${{ env.PLATFORM }}-${{ github.sha }}
+          path: candidate
+      - name: Verify the downloaded profile before publishing without replacement
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -I engine/patches/build/pgo.py verify "$PLATFORM" candidate "$GITHUB_SHA"
+          tag="pgo-$GITHUB_SHA"
+          gh release view "$tag" >/dev/null 2>&1 ||
+            gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" --title "Engine training profiles $GITHUB_SHA" --notes "PGO inputs for ArdiaCore."
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)" = "$GITHUB_SHA"
+          gh release upload "$tag" candidate/*.profdata

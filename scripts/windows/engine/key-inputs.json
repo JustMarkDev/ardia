@@ -12,6 +12,7 @@
     "scripts/windows/engine"
   ],
   "files": [
+    "engine/pgo-profiles.json",
     "engine/patches/series.py",
     "scripts/windows/engine/inputs/EngineApi.h",
     "engine/ardiacore/src/ardia/core/ac_hooks.h",

@@ -48,6 +48,9 @@ fi
 case "${AC_PGO_PHASE:-}" in
   "")
     [[ -z "${AC_PGO_DATA:-}" ]] || { echo "gn_defines.sh: AC_PGO_DATA goes with AC_PGO_PHASE=2" >&2; return 64; }
+    _gn_pin=$(python3 -I "$AC_REPO/engine/patches/build/pgo.py" resolve "$AC_TARGET_OS-$AC_TARGET_CPU" "$CB/chromium_git/chromium/src" "$CHROMIUM_VERSION") || return 1
+    if [[ -n "$_gn_pin" ]]; then _gn_args+=("pgo_data_path=\"$_gn_pin\""); fi
+    unset _gn_pin
     ;;
   1 | 2)
     case "$(printf '%s' "${GN_OUT_CONFIGS:-}" | tr '[:upper:]' '[:lower:]')" in

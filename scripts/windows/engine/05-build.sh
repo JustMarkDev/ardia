@@ -6,7 +6,7 @@
 # On Linux it first mounts the toolchain's case-insensitive view when it is missing (toolchain-mount.sh).
 # Usage: scripts/windows/engine/05-build.sh --apply | --help (under the chromium lock)
 set -euo pipefail
-source "$(dirname "$0")/env.sh"
+source "$(dirname "$0")/build-env.sh"
 source "$AC_MAC_BUILD_DIR/step-guard.sh" "$@"
 CHROMIUM_SRC="$CB/chromium_git/chromium/src" "$AC_MAC_BUILD_DIR/game-resource.sh" --apply
 cd "$CB/chromium_git/chromium/src"

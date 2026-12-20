@@ -95,11 +95,11 @@ export function pairs(list) {
   return map;
 }
 
-export function launchArgs(name, { home, port, extra = [] }) {
+export function launchArgs(name, { home, port, extra = [], userDataDir = join(home, "udd") }) {
   const shared = ["--no-first-run", "--no-default-browser-check", "--password-store=basic", "--use-mock-keychain",
     "--disable-backgrounding-occluded-windows", "--mute-audio"];
   if (isArdia(name)) return ["--no-onboarding", ...shared, ...extra];
-  return [`--user-data-dir=${join(home, "udd")}`, `--remote-debugging-port=${port}`, ...shared,
+  return [`--user-data-dir=${userDataDir}`, `--remote-debugging-port=${port}`, ...shared,
     `--window-size=${WINDOW.w},${WINDOW.h}`, `--window-position=${WINDOW.x},${WINDOW.y}`, ...extra, "about:blank"];
 }
 

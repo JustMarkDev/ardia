@@ -1,4 +1,4 @@
-source "$AC_MAC_BUILD_DIR/gn_defines.sh" || return
+AC_TARGET_OS=win AC_TARGET_CPU="${WIN_CPU:-x64}" source "$AC_MAC_BUILD_DIR/gn_defines.sh" || return
 _win_drop=(target_os target_cpu enable_cdm_host_verification)
 _win_add=(
   'target_os="win"'

@@ -13,6 +13,12 @@ on:
       - "scripts/windows/engine/**"
       - "!scripts/windows/engine/prebuilt.json"
       - "scripts/engine/ci/**"
+      - "scripts/engine/pgo/**"
+      - "scripts/benchmarks/desktop/pgo-train.mjs"
+      - "scripts/benchmarks/desktop/pgo-train.test.mjs"
+      - "scripts/benchmarks/desktop/speedometer.mjs"
+      - "scripts/linux/runtime_files.py"
+      - ".github/workflows/engine-pgo.yml"
       - "scripts/ci/metal-toolchain.sh"
       - "scripts/engine/fetch-ci-engine.sh"
       - ".github/vouch/engine.cjs"
@@ -75,6 +81,15 @@ jobs:
           node-version: 24
       - name: Engine CI's helpers
         run: python3 -m unittest discover -s scripts/engine/ci/tests -v
+      - name: Profile generation and selection
+        run: |
+          python3 -m unittest discover -s scripts/engine/pgo -v
+          if [ ! -x /usr/lib/llvm-18/bin/llvm-profdata ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y clang-18 llvm-18 libclang-rt-18-dev
+          fi
+          export PATH="/usr/lib/llvm-18/bin:$PATH"
+          ARDIA_REQUIRE_PGO_TOOLS=1 node --test scripts/engine/pgo/*.test.mjs scripts/benchmarks/desktop/pgo-train.test.mjs
       - name: The engine gate's policy
         run: node --test .github/vouch/engine.test.cjs
       - name: The path filter covers every engine-key input
