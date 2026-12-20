@@ -344,7 +344,7 @@ struct MiniBar: View {
       .padding(.horizontal, Spacing.small)
       .frame(height: 46)
       .background { surface(Capsule()) }
-      circle("plus")
+      circle("square.on.square")
     }
     .foregroundStyle(dark ? .white : .black)
     .environment(\.colorScheme, dark ? .dark : .light)

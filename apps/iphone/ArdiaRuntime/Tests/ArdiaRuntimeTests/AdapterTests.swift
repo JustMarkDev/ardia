@@ -364,6 +364,17 @@ struct AdapterRuleTests {
     #expect(model.toasts.current == nil)
     await runtime.close()
   }
+
+  @Test("Transient folder unavailability maps to notConnected while a missing folder stays folderUnreadable")
+  func syncFolderErrorMapping() throws {
+    #expect(CoreMapping.sync(.folderUnavailable) == .notConnected)
+    #expect(CoreMapping.sync(.folderMissing) == .folderUnreadable)
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let bookmark = try scratch.root.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+    let resolved = try #require(SyncPairing.resolveBookmark(bookmark))
+    #expect(resolved.resolvingSymlinksInPath().standardizedFileURL == scratch.root.resolvingSymlinksInPath().standardizedFileURL)
+  }
 }
 
 actor WrittenDownloads {

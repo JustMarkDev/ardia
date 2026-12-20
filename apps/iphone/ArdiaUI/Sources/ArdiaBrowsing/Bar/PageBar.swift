@@ -90,7 +90,7 @@ struct PageBar: View {
 
   private var row: some View {
     let nav = geometry.navButton(forward: showsForward)
-    let plus = geometry.plusButton
+    let tabs = geometry.tabsButton
     return ZStack {
       navButton
         .frame(width: nav.width, height: geometry.control)
@@ -103,8 +103,8 @@ struct PageBar: View {
         .clipShape(.capsule)
         .materializedGlass(true, glass, in: .capsule, clarity: clarity)
         .position(x: nav.midX, y: nav.midY)
-      plusButton
-        .frame(width: plus.width, height: geometry.control)
+      tabsButton
+        .frame(width: tabs.width, height: geometry.control)
         .overlay {
           PullGhost(fold: fold) { _ in
             Image(systemName: "plus")
@@ -116,15 +116,14 @@ struct PageBar: View {
         .materializedGlass(true, glass, in: .circle, handedOff: hiddenAnchor == .barPlus, clarity: clarity)
         .searchAnchor(.barPlus, shape: .circle, glyph: .symbol("plus"), tint: anchorTint)
         .modifier(MorphID(id: .barPlus, namespace: morph))
-        .position(x: plus.midX, y: plus.midY)
+        .position(x: tabs.midX, y: tabs.midY)
     }
     .frame(width: geometry.screen.width, height: geometry.screen.height)
   }
 
-  private var plusButton: some View {
-    Button(action: actions.newTab) {
-      Image(systemName: "plus")
-        .font(.system(size: BarGlyph.plus, weight: .medium))
+  private var tabsButton: some View {
+    Button(action: actions.openDeck) {
+      TabCountGlyph(count: tabCount)
         .foregroundStyle(.primary)
         .frame(width: geometry.control, height: geometry.control)
         .contentShape(.rect)
@@ -133,23 +132,22 @@ struct PageBar: View {
     }
     .buttonStyle(.ardiaGlyphOnGlass)
     .roundMenuPreview()
-    .contextMenu { plusMenu }
-    .accessibilityLabel(String(localized: "New Tab"))
+    .contextMenu { tabsMenu }
+    .accessibilityLabel(String(localized: "Tabs"))
     .accessibilityShowsLargeContentViewer {
-      Label(String(localized: "New Tab"), systemImage: "plus")
+      Label(String(localized: "Tabs"), systemImage: "square.on.square")
     }
     .accessibilityValue(tabCount == 1 ? String(localized: "1 tab") : String(localized: "\(tabCount) tabs"))
-    .accessibilityHint(String(localized: "Touch and hold for tab options. Swipe up on the address bar for tabs."))
-    .accessibilityAction(named: String(localized: "Show Tabs"), actions.openDeck)
+    .accessibilityHint(String(localized: "Touch and hold for tab options."))
+    .accessibilityAction(named: String(localized: "New Tab"), actions.newTab)
     .accessibilityAction(named: String(localized: "Previous Tab"), actions.previousTab)
     .accessibilityAction(named: String(localized: "Next Tab"), actions.nextTab)
   }
 
   @ViewBuilder
-  private var plusMenu: some View {
+  private var tabsMenu: some View {
     Button(String(localized: "New Tab"), systemImage: "plus", action: actions.newTab)
     Button(String(localized: "New Incognito Tab"), systemImage: "eyes", action: actions.newIncognitoTab)
-    Button(String(localized: "Show Tabs"), systemImage: "square.on.square", action: actions.openDeck)
     if !recentTabs.isEmpty {
       Divider()
       ForEach(recentTabs) { tab in
@@ -423,7 +421,6 @@ private enum BarLabel {
 private enum BarGlyph {
   static let pointPerSide: CGFloat = 0.78
   static let nav: CGFloat = 19 * pointPerSide
-  static let plus: CGFloat = 22 * pointPerSide
   static let search: CGFloat = 17 * pointPerSide
   static let menu: CGFloat = 23.3 * pointPerSide
   static let deckGhost: CGFloat = 18

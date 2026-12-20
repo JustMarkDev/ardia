@@ -39,7 +39,7 @@ nonisolated public struct SyncPairing: Codable, Hashable, Sendable {
 
   public static func resolveBookmark(_ bookmark: Data) -> URL? {
     var stale = false
-    return try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale)
+    return try? URL(resolvingBookmarkData: bookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
   }
 
   public static func cleanDeviceName(_ name: String) -> String {

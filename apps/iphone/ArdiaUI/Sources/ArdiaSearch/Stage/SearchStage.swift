@@ -323,7 +323,10 @@ struct SearchStage: View {
         query.update("", isDeletion: true)
         wantsFocus = true
       },
-      voice: { model.present(.voiceSearch, from: .voice) },
+      voice: {
+        model.isIncognito = incognito
+        model.present(.voiceSearch, from: .voice)
+      },
       toggleIncognito: {
         let next = !incognito
         query.setIncognito(next)

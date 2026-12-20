@@ -399,15 +399,14 @@ public struct BrowsingRoot: View {
       openDeck: { openDeck(core: core, geometry: geometry) },
       newTab: {
         model.isIncognito = tab.isPrivate
-        model.selectTab(id: nil)
-        model.send(.openSearch(SearchSession(anchor: .startPlus, incognito: tab.isPrivate)))
+        model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: tab.isPrivate)))
       },
       newIncognitoTab: {
         model.isIncognito = true
-        model.selectTab(id: nil)
-        model.send(.openSearch(SearchSession(anchor: .startPlus, incognito: true)))
+        model.send(.openSearch(SearchSession(anchor: .barPlus, incognito: true)))
       },
       editAddress: {
+        model.isIncognito = tab.isPrivate
         model.send(.openSearch(SearchSession(anchor: .address, query: tab.state.url?.absoluteString ?? "", incognito: tab.isPrivate)))
       },
       pageMenu: { model.send(.present(.pageMenu)) },

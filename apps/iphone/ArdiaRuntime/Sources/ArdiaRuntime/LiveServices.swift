@@ -193,9 +193,11 @@ public final class LiveServices {
     let deckSource = deckSource
     let web = web
     ThemeTextures.tile = { themeTextureTile(name: $0).map { Array($0) } }
-    lookWatch = Task {
-      for await (look, mac, theme, dark, pageDark, iconPreview, allLooks) in Observations({
-        let profiles = sync.isEnabled ? sync.view?.profiles ?? [] : []
+    lookWatch = Task { [weak self] in
+      for await (syncOn, syncDevices, look, mac, theme, dark, pageDark, iconPreview, allLooks) in Observations({
+        let syncOn = sync.isEnabled
+        let profiles = syncOn ? sync.view?.profiles ?? [] : []
+        let syncDevices = syncOn ? (sync.view?.devices ?? []).filter { $0.canReceiveTabs && !$0.isCurrent }.map(\.name) : []
         let space = deckSource.snapshot.currentSpaceId
         let profile = profiles.first { $0.syncId == space } ?? profiles.first(where: \.isDefault) ?? profiles.first
         let macTheme = { (appDark: Bool) in profile?.theme.flatMap { spaceTheme(theme: $0, appDark: appDark) }.map(LiveThemeMaker.saved) }
@@ -204,15 +206,20 @@ public final class LiveServices {
           LiveThemeMaker.macLook(item).map { (item.syncId, $0) }
         })
         return (
-          settings.chosenLook(syncEnabled: sync.isEnabled), LiveThemeMaker.macLook(profile), profile?.theme,
-          settings.appliedDark(syncEnabled: sync.isEnabled, macAppearance: appearance, macTheme: macTheme),
-          settings.chosenDark(syncEnabled: sync.isEnabled, macAppearance: appearance),
+          syncOn, syncDevices,
+          settings.chosenLook(syncEnabled: syncOn), LiveThemeMaker.macLook(profile), profile?.theme,
+          settings.appliedDark(syncEnabled: syncOn, macAppearance: appearance, macTheme: macTheme),
+          settings.chosenDark(syncEnabled: syncOn, macAppearance: appearance),
           settings.appIcon.previewName,
           allLooks
         )
       }) {
         settings.macTheme = { appDark in theme.flatMap { spaceTheme(theme: $0, appDark: appDark) }.map(LiveThemeMaker.saved) }
+        let deckSyncChanged = deckSource.syncOn != syncOn || deckSource.devices != syncDevices || deckSource.spaceLooks != allLooks
+        if deckSource.syncOn != syncOn { deckSource.syncOn = syncOn }
+        if deckSource.devices != syncDevices { deckSource.devices = syncDevices }
         if deckSource.spaceLooks != allLooks { deckSource.spaceLooks = allLooks }
+        if deckSyncChanged, model.shell.surface == .deck { self?.deck?.deck.refresh() }
         if model.chosenLook != look { model.chosenLook = look }
         if model.macLook != mac { model.macLook = mac }
         if model.preferredDark != dark { model.preferredDark = dark }

@@ -70,7 +70,8 @@ nonisolated enum CoreMapping {
     switch code {
     case .wrongPhrase, .badKeys: .wrongPhrase
     case .damaged, .stateUnreadable: .damaged
-    case .folderMissing, .folderUnavailable: .folderUnreadable
+    case .folderMissing: .folderUnreadable
+    case .folderUnavailable: .notConnected
     case .folderTimedOut: .deadline
     case .retired, .refused, .alreadyRunning, .stateUnavailable, .couldNotSave, .noRandom, .folderTooLarge, .failed: .notConnected
     }

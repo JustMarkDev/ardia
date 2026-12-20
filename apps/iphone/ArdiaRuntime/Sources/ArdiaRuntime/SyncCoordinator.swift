@@ -259,7 +259,12 @@ public final class SyncCoordinator {
 
   private func resolveFolder(_ pairing: SyncPairing) -> URL? {
     var stale = false
-    guard let url = try? URL(resolvingBookmarkData: pairing.folderBookmark, options: [.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale) else {
+    let url: URL
+    do {
+      url = try URL(resolvingBookmarkData: pairing.folderBookmark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+    } catch {
+      let nsError = error as NSError
+      Self.log.error("sync.folder.resolve domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)")
       return nil
     }
     if stale, url.startAccessingSecurityScopedResource() {
@@ -359,6 +364,10 @@ public final class SyncCoordinator {
   @discardableResult
   public func cycleNow(deadline: Duration? = nil) async -> Bool {
     guard session != nil else {
+      if pairing != nil, health == .folderProblem || health == .offline || health == .connecting {
+        await start()
+        return lastCycleSucceeded
+      }
       if pairing == nil, SyncStopping.load(directory: paths.sync)?.pending != nil {
         await retirePending()
       } else {
