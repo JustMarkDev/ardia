@@ -164,6 +164,21 @@ impl GesturePresenter {
         self.last_commit = Some(committed);
     }
 
+    #[allow(missing_docs)]
+    pub fn claimed(&mut self, started: f64) {
+        if self.last_present.is_none() {
+            self.first_present = started;
+        }
+        self.last_present = Some(self.last_present.map_or(started, |last| last.max(started)));
+        self.last_commit = Some(self.last_commit.map_or(started, |last| last.max(started)));
+    }
+
+    #[allow(missing_docs)]
+    pub fn presented_after_handoff(&mut self, started: f64, delivered: f64) {
+        self.claimed(started.min(delivered));
+        self.last_commit = self.last_commit.map(|last| last.max(delivered));
+    }
+
     /// Records that a frame committed at `committed` reached the display at
     /// `presented`.
     pub fn observe_display(&mut self, committed: f64, presented: f64) {
@@ -225,11 +240,90 @@ impl GesturePresenter {
     }
 }
 
+#[cfg(any(test, kani))]
+const HANDOFF_RATES: [f64; 6] = [60., 90., 120., 144., 165., 240.];
+
+#[cfg(any(test, kani))]
+fn check_handoff_cadence(rate: u8, latencies: [u8; 4], inline_first: bool) {
+    let interval = 1. / HANDOFF_RATES[usize::from(rate) % HANDOFF_RATES.len()];
+    let mut presenter = GesturePresenter::default();
+    presenter.after_event(1., GesturePhase::Moving, true);
+    let mut start = 1.;
+    for (frame, latency) in latencies.into_iter().enumerate() {
+        assert!(presenter.may_present(start, interval));
+        let delivered = start + (interval - REFRESH_SLACK) * f64::from(latency % 16) / 16.;
+        if frame == 0 && inline_first {
+            presenter.presented(start, delivered);
+        } else {
+            presenter.claimed(start);
+            assert!(!presenter.may_present(start + (delivered - start) / 2., interval));
+            presenter.presented_after_handoff(start, delivered);
+        }
+        assert!(!presenter.may_present(delivered, interval));
+        let due = presenter.next_present_at(delivered, interval);
+        let slot = 1. + (frame + 1) as f64 * interval;
+        assert!((due - slot).abs() < 1e-9, "{due} drifted from {slot}");
+        start = due;
+    }
+}
+
+#[cfg(any(test, kani))]
+fn check_late_handoff_never_rewinds(newer: u8, older: u8) {
+    let interval = 1. / 120.;
+    let mut presenter = GesturePresenter::default();
+    presenter.after_event(1., GesturePhase::Moving, true);
+    let newer_start = 1. + interval;
+    let newer_commit = newer_start + interval * f64::from(newer % 8) / 16.;
+    presenter.presented(newer_start, newer_commit);
+    let older_delivery = newer_commit + interval * f64::from(older % 8) / 16.;
+    presenter.presented_after_handoff(1., older_delivery);
+    assert!(!presenter.may_present(newer_start + interval / 2., interval));
+    assert!(
+        presenter.next_present_at(older_delivery, interval)
+            >= newer_start + interval - REFRESH_SLACK
+    );
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(5)]
+fn handed_off_frames_keep_their_refresh_slots() {
+    check_handoff_cadence(kani::any(), kani::any(), kani::any());
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn a_late_handoff_never_reopens_an_earlier_slot() {
+    check_late_handoff_never_rewinds(kani::any(), kani::any());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const REFRESH: f64 = 1.0 / 120.0;
+
+    #[test]
+    fn frames_handed_off_to_the_gpu_keep_the_refresh_cadence_at_every_rate() {
+        for rate in 0..HANDOFF_RATES.len() as u8 {
+            for a in 0..16 {
+                for b in 0..16 {
+                    for inline_first in [false, true] {
+                        check_handoff_cadence(rate, [a, b, 15 - a, (a + b) % 16], inline_first);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_handoff_delivered_after_a_newer_frame_keeps_the_newer_slot() {
+        for newer in 0..8 {
+            for older in 0..8 {
+                check_late_handoff_never_rewinds(newer, older);
+            }
+        }
+    }
 
     #[test]
     fn phases_come_from_the_gesture_and_its_momentum() {

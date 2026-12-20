@@ -457,6 +457,11 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   const link = production(read("third_party/gpui/gpui_macos/src/display_link.rs"));
   assert.match(link, /fn begin_gesture_frame\(&self\)/);
   assert.deepEqual(rustFns(link).filter((fn) => /\.watch_display\(/.test(fn.body)).map((fn) => fn.name), ["watch_gesture_display"]);
+  assert.match(rustFns(link).find((fn) => fn.name === "record_deferred_gesture_present").body, /\.presented_after_handoff\(frame\.started, committed\)/, "a frame handed off to the GPU keeps the refresh slot it started in (#12548)");
+  assert.match(rustFns(link).find((fn) => fn.name === "end_gesture_frame").body, /\} else if deferred \{\s*gesture\s*\.presenter\s*\.borrow_mut\(\)\s*\.claimed\(gesture\.frame_started\.get\(\)\);/, "a frame still with the GPU holds its refresh slot, so no second frame draws in the same refresh");
+  const presenterFns = rustFns(production(read("third_party/gpui/gpui_macos/src/display_link/gesture_mode.rs")));
+  assert.match(presenterFns.find((fn) => fn.name === "claimed").body, /self\.last_present\.map_or\(started, \|last\| last\.max\(started\)\)/, "a late handoff never rewinds a newer frame's slot");
+  assert.match(presenterFns.find((fn) => fn.name === "presented_after_handoff").body, /self\.claimed\(started\.min\(delivered\)\);/);
   for (const path of [metal, ...rust("third_party/gpui/gpui_macos/src")]) {
     assert.doesNotMatch(maskLiterals(production(read(path))), /\bsetDisplaySyncEnabled\b/, path);
   }

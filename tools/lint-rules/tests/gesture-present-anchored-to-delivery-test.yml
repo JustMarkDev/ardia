@@ -1,0 +1,22 @@
+id: gesture-present-anchored-to-delivery
+valid:
+  - |
+    fn end_gesture_frame(&self) { presenter.presented(gesture.frame_started.get(), committed); }
+  - |
+    fn record(&self, frame: DeferredGesture) { presenter.presented_after_handoff(frame.started, committed); }
+  - |
+    fn presented_after_handoff(&mut self, started: f64, delivered: f64) { self.presented(slot, committed); }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn sample() { presenter.presented(host_time_seconds(), host_time_seconds()); }
+    }
+invalid:
+  - |
+    fn record(&self, frame: DeferredGesture) { presenter.presented(frame.started.max(committed), committed); }
+  - |
+    fn record(&self) { presenter.presented(host_time_seconds(), committed); }
+  - |
+    fn record(&self, delivered: f64) { presenter.presented(delivered, delivered); }
+  - |
+    fn record(&self, committed: f64) { gesture.presenter.borrow_mut().presented(committed, committed); }

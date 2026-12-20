@@ -1,0 +1,15 @@
+id: gesture-present-anchored-to-delivery
+language: rust
+severity: error
+message: "A gesture frame paced from when it was delivered pushes every later frame off the refresh cadence."
+note: "Record a frame with the time it started drawing. A frame handed off to the GPU goes through GesturePresenter::presented_after_handoff, which keeps its refresh slot."
+files:
+  - third_party/gpui/gpui_macos/src/**/*.rs
+rule:
+  all:
+    - pattern: $PRESENTER.presented($START, $COMMITTED)
+    - not:
+        matches: in-test-code
+constraints:
+  START:
+    regex: '\.max\(|host_time_seconds|committed|delivered|now\b'

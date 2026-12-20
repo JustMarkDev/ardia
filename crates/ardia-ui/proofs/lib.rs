@@ -84,6 +84,10 @@ mod display_link {
 }
 #[path = "../../../third_party/gpui/gpui_macos/src/window/frame_sequences.rs"]
 mod frame_sequences;
+#[path = "../../../third_party/gpui/gpui_macos/src/display_link/vsync_clock.rs"]
+mod vsync_clock;
+#[path = "../../../third_party/gpui/gpui_macos/src/display_link/gesture_mode.rs"]
+mod gesture_mode;
 
 #[kani::proof]
 #[kani::unwind(6)]
