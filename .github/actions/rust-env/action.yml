@@ -422,7 +422,7 @@ runs:
         path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
         key: nextest-v1-${{ runner.os }}-${{ runner.arch }}-0.9.114
     - if: inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true'
-      uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c
+      uses: ./.github/actions/rust-env/install-nextest
       with:
         tool: cargo-nextest@0.9.114
     - name: Stage cargo-nextest for caching

@@ -77,15 +77,16 @@ test("tune-runner.sh enables nodiscard, sysctl writeback and cache tuning, paral
 });
 
 test("tune-runner.sh exports CPU saturation env vars on macOS and never writes blocked NODE_OPTIONS", () => {
-  const makeMocks = (cpus, memBytes) => ({
+  const makeMocks = (cpus) => ({
     uname: 'echo "Darwin"',
     git: 'echo "git $*" >> "$CALLS_LOG"',
     sudo: 'echo "sudo $*" >> "$CALLS_LOG"',
-    sysctl: `case "$2" in hw.ncpu) echo "${cpus}" ;; hw.memsize) echo "${memBytes}" ;; esac`,
+    sysctl: `echo "sysctl $*" >> "$CALLS_LOG"; echo "${cpus}"`,
   });
 
-  const big = runWithMocks(makeMocks(16, 32 * 1024 * 1024 * 1024));
+  const big = runWithMocks(makeMocks(16));
   assert.equal(big.result.status, 0, big.result.stderr);
+  assert.deepEqual(big.calls.filter((line) => line.startsWith("sysctl")), ["sysctl -n hw.ncpu"]);
   assert.deepEqual(big.exported, {
     CARGO_HTTP_MULTIPLEXING: "true",
     CARGO_BUILD_PIPELINING: "true",
@@ -97,7 +98,7 @@ test("tune-runner.sh exports CPU saturation env vars on macOS and never writes b
   });
   assert.equal("NODE_OPTIONS" in big.exported, false);
 
-  const medium = runWithMocks(makeMocks(4, 16 * 1024 * 1024 * 1024));
+  const medium = runWithMocks(makeMocks(4));
   assert.equal(medium.result.status, 0, medium.result.stderr);
   assert.equal(medium.exported.MAKEFLAGS, "-j4");
   assert.equal("NODE_OPTIONS" in medium.exported, false);
@@ -153,28 +154,38 @@ test("tune-runner.sh applies Linux mount and VM sysctls and exports Linux CPU en
   );
 });
 
-test("tune-runner.sh detects Windows CPU fallback and skips Linux sysctls", () => {
-  const run = runWithMocks(
-    {
-      uname: 'echo "MINGW64_NT-10.0"',
-      nproc: "exit 1",
-      wmic: 'printf "TotalPhysicalMemory  \\r\\n17179869184          \\r\\n"',
-      git: 'echo "git $*" >> "$CALLS_LOG"',
-      sudo: 'echo "sudo $*" >> "$CALLS_LOG"',
-      mount: 'echo "mount $*" >> "$CALLS_LOG"',
-      sysctl: 'echo "sysctl $*" >> "$CALLS_LOG"',
-    },
-    { NUMBER_OF_PROCESSORS: "8" },
-  );
+test("Windows uses the runner CPU count and checkout settings without hardware probes", () => {
+  const probe = 'echo "${0##*/}" >> "$CALLS_LOG"';
+  const mocks = {
+    uname: 'echo "MINGW64_NT-10.0"',
+    nproc: probe + "; echo 4",
+    wmic: probe,
+    pwsh: probe,
+    powershell: probe,
+    "powershell.exe": probe,
+    git: probe,
+    sudo: probe,
+    mount: probe,
+    sysctl: probe,
+  };
+  const run = runWithMocks(mocks, {
+    NUMBER_OF_PROCESSORS: "8",
+    GIT_CONFIG_COUNT: "6",
+    GIT_CONFIG_KEY_5: "checkout.workers",
+    GIT_CONFIG_VALUE_5: "0",
+  });
   assert.equal(run.result.status, 0, run.result.stderr);
+  assert.deepEqual(run.calls, []);
+  assert.doesNotMatch(run.result.stdout, /ram_mb/);
   assert.equal(run.exported.MAKEFLAGS, "-j8");
   assert.equal(run.exported.CMAKE_BUILD_PARALLEL_LEVEL, "8");
   assert.equal(run.exported.RAYON_NUM_THREADS, "8");
-  assert.equal(
-    run.calls.some((line) => /^(?:sudo|mount|sysctl)\b/.test(line)),
-    false,
-    run.calls.join("\n"),
-  );
+  for (const value of ["", "0", "bad"]) {
+    const fallback = runWithMocks(mocks, { NUMBER_OF_PROCESSORS: value });
+    assert.equal(fallback.result.status, 0, fallback.result.stderr);
+    assert.equal(fallback.exported.MAKEFLAGS, "-j4");
+    assert.deepEqual(fallback.calls, ["git", "nproc"]);
+  }
 });
 
 test("only ephemeral host installs opt into the apt speedups", () => {

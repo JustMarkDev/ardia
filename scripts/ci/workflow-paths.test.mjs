@@ -2549,6 +2549,7 @@ test("native macOS saves long-distance zstd frames readable by plain unzstd and 
 });
 
 test("Windows Cargo cache compresses distant duplicates and restores every compiled unit fresh", (t) => {
+  assert.match(repoFile(".github/actions/rust-cache-save/windows/zstd"), /exec zstd\.exe -7 --long=27 "\$@"/);
   const dir = mkdtempSync(join(tmpdir(), "gpui cache "));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { steps } = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
@@ -3146,7 +3147,7 @@ test("rust-env stages the installed nextest executable at the cache path before 
   const { steps } = YAML.parse(repoFile(".github/actions/rust-env/action.yml")).runs;
   const index = steps.findIndex((step) => step.id === "nextest-cache");
   const [restore, install, stage, save] = steps.slice(index, index + 4);
-  assert.match(install.uses, /^taiki-e\/install-action@/);
+  assert.equal(install.uses, "./.github/actions/rust-env/install-nextest");
   assert.equal(stage.shell, "bash");
   assert.match(save.uses, /^actions\/cache\/save@/);
   assert.equal(save.with.path, restore.with.path);

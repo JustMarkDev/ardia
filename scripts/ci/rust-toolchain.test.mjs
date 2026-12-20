@@ -346,7 +346,11 @@ test("rust-env restores the pinned nextest binary and only saves main push misse
   const [restore, install, stage, save] = steps.slice(index, index + 4);
   assert.match(restore.uses, /^actions\/cache\/restore@/);
   assert.equal(restore.if, "inputs.nextest == 'true'");
-  assert.match(install.uses, /^taiki-e\/install-action@/);
+  assert.equal(install.uses, "./.github/actions/rust-env/install-nextest");
+  assert.doesNotMatch(ACTION, /taiki-e\/install-action/);
+  const [installer] = YAML.parse(readFileSync(join(REPO, install.uses, "action.yml"), "utf8")).runs.steps;
+  assert.match(installer.uses, /^taiki-e\/install-action@[0-9a-f]{40}$/);
+  assert.equal(installer.with.tool, "${{ inputs.tool }}");
   assert.match(install.with.tool, /^cargo-nextest@\d+\.\d+\.\d+$/);
   assert.equal(restore.with.key, "nextest-v1-${{ runner.os }}-${{ runner.arch }}-" + install.with.tool.split("@")[1]);
   assert.equal(install.if, "inputs.nextest == 'true' && steps.nextest-cache.outputs.cache-hit != 'true'");

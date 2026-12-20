@@ -1,2 +1,2 @@
 #!/usr/bin/env bash
-exec zstd.exe --long=27 "$@"
+exec zstd.exe -7 --long=27 "$@"

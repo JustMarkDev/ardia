@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tunes an ephemeral CI runner for throughput across Linux, macOS, and Windows:
-# exports CPU- and RAM-saturating build defaults to GITHUB_ENV, enables parallel
+# exports CPU-saturating build defaults to GITHUB_ENV, enables parallel
 # git checkout, disables online TRIM (nodiscard) and tunes Linux dirty-page and
 # VM cache sysctls, and optionally preloads libeatmydata to turn fsync into a
 # no-op on jobs that do not verify disk durability.
@@ -39,67 +39,17 @@ detect_cpus() {
       count=$(sysctl -n hw.ncpu 2>/dev/null || true)
       ;;
     *)
-      if command -v nproc >/dev/null 2>&1; then
+      if [[ ${NUMBER_OF_PROCESSORS:-} =~ ^[1-9][0-9]*$ ]]; then
+        count=$NUMBER_OF_PROCESSORS
+      elif command -v nproc >/dev/null 2>&1; then
         count=$(nproc 2>/dev/null || true)
-      fi
-      if [ -z "$count" ] && [ -n "${NUMBER_OF_PROCESSORS:-}" ]; then
-        count="$NUMBER_OF_PROCESSORS"
       fi
       ;;
   esac
-  count=$(printf '%s' "$count" | tr -d '[:space:]')
+  count=${count//[[:space:]]/}
   case "$count" in
     ''|*[!0-9]*) echo 0 ;;
     *) echo "$count" ;;
-  esac
-}
-
-detect_ram_mb() {
-  local ram=""
-  local mem_bytes=""
-  local ps_cmd=""
-  case "$os" in
-    Linux)
-      if [ -r /proc/meminfo ]; then
-        ram=$(awk '/^MemTotal:/ { kb = $2 } END { if (kb > 0) printf "%d\n", int(kb / 1024) }' /proc/meminfo 2>/dev/null || true)
-      fi
-      if [ -z "$ram" ] && command -v free >/dev/null 2>&1; then
-        ram=$(free -m 2>/dev/null | awk '/^Mem:/ { mb = $2 } END { if (mb > 0) print mb }' || true)
-      fi
-      ;;
-    Darwin)
-      mem_bytes=$(sysctl -n hw.memsize 2>/dev/null || true)
-      ;;
-    *)
-      if [ -r /proc/meminfo ]; then
-        ram=$(awk '/^MemTotal:/ { kb = $2 } END { if (kb > 0) printf "%d\n", int(kb / 1024) }' /proc/meminfo 2>/dev/null || true)
-      fi
-      if [ -z "$ram" ] && command -v wmic >/dev/null 2>&1; then
-        mem_bytes=$(wmic computersystem get TotalPhysicalMemory 2>/dev/null | tr -d '\r' | awk '/^[[:space:]]*[0-9]+[[:space:]]*$/ { b = $1 } END { if (b > 0) print b }' || true)
-      fi
-      if [ -z "$ram" ] && [ -z "$mem_bytes" ]; then
-        for ps_cmd in pwsh powershell.exe powershell; do
-          if command -v "$ps_cmd" >/dev/null 2>&1; then
-            mem_bytes=$("$ps_cmd" -NoProfile -NonInteractive -Command "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory" 2>/dev/null | tr -d '\r' | awk '/^[[:space:]]*[0-9]+[[:space:]]*$/ { b = $1 } END { if (b > 0) print b }' || true)
-            if [ -n "$mem_bytes" ]; then
-              break
-            fi
-          fi
-        done
-      fi
-      ;;
-  esac
-  if [ -z "$ram" ] && [ -n "$mem_bytes" ]; then
-    mem_bytes=$(printf '%s' "$mem_bytes" | tr -d '[:space:]')
-    case "$mem_bytes" in
-      ''|*[!0-9]*) ;;
-      *) ram=$(awk -v b="$mem_bytes" 'BEGIN { if (b > 0) printf "%d\n", int(b / 1048576) }') ;;
-    esac
-  fi
-  ram=$(printf '%s' "$ram" | tr -d '[:space:]')
-  case "$ram" in
-    ''|*[!0-9]*) echo 0 ;;
-    *) echo "$ram" ;;
   esac
 }
 
@@ -116,9 +66,8 @@ export_env_default() {
 }
 
 export_runner_env() {
-  local cpus ram_mb
+  local cpus
   cpus=$(detect_cpus)
-  ram_mb=$(detect_ram_mb)
 
   export_env_default CARGO_HTTP_MULTIPLEXING true
   export_env_default CARGO_BUILD_PIPELINING true
@@ -131,10 +80,19 @@ export_runner_env() {
     export_env_default RAYON_NUM_THREADS "$cpus"
   fi
 
-  echo "tune-runner: os=$os cpus=$cpus ram_mb=$ram_mb"
+  echo "tune-runner: os=$os cpus=$cpus"
 }
 
 configure_git() {
+  local index key value
+  for ((index = ${GIT_CONFIG_COUNT:-0} - 1; index >= 0; index--)); do
+    key=GIT_CONFIG_KEY_$index
+    value=GIT_CONFIG_VALUE_$index
+    if [[ ${!key:-} == checkout.workers ]]; then
+      if [[ ${!value:-} == 0 ]]; then return 0; fi
+      break
+    fi
+  done
   if [ "$os" = Linux ] || [ "$os" = Darwin ]; then
     if [ ${#sudo_cmd[@]} -gt 0 ] && "${sudo_cmd[@]}" git config --system checkout.workers 0 2>/dev/null; then
       return 0
