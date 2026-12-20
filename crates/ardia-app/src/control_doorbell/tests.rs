@@ -16,7 +16,22 @@ fn a_closed_write_half_has_left_but_only_a_full_close_has_hung_up() {
     assert!(!peer_hung_up(&ours), "it still waits for the answer");
     drop(theirs);
     assert!(peer_left(&ours));
-    assert!(peer_hung_up(&ours), "nobody is left to answer");
+    assert!(
+        hung_up_once_inherited_copies_close(&ours),
+        "nobody is left to answer"
+    );
+}
+
+#[cfg(unix)]
+fn hung_up_once_inherited_copies_close(ours: &Stream) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !peer_hung_up(ours) {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
 }
 
 #[test]
