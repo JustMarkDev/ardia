@@ -973,6 +973,53 @@ def stream_cargo(command, consume, cancelled):
         process.stdout.close()
 
 
+BIN_EXE_KINDS = frozenset(("test", "bench"))
+
+
+def workspace_bins(workspace):
+    bins = {}
+    for name, package in workspace.items():
+        linked = {
+            target["name"] for target in package["targets"]
+            if "bin" in target["kind"] and not target.get("required-features")
+        }
+        if linked:
+            bins[name] = linked
+    return bins
+
+
+class BinaryGate:
+    def __init__(self, package_bins, deliver):
+        self.unlinked = {package: set(names) for package, names in package_bins.items() if names}
+        self.held = []
+        self.deliver = deliver
+
+    def executable(self, pair, unit, kinds):
+        if BIN_EXE_KINDS.intersection(kinds) and pair[0] in self.unlinked:
+            self.held.append((pair, unit, kinds))
+        else:
+            self.deliver(pair, unit, kinds)
+
+    def binary(self, package, name):
+        names = self.unlinked.get(package)
+        if names is None:
+            return
+        names.discard(name)
+        if names:
+            return
+        del self.unlinked[package]
+        ready = [item for item in self.held if item[0][0] == package]
+        self.held = [item for item in self.held if item[0][0] != package]
+        for item in ready:
+            self.deliver(*item)
+
+    def finish(self):
+        self.unlinked.clear()
+        ready, self.held = self.held, []
+        for item in ready:
+            self.deliver(*item)
+
+
 def build_all_tests(
     flags,
     expected_harnesses=(),
@@ -986,13 +1033,19 @@ def build_all_tests(
     manifest_names=None,
     on_executable=None,
     cancelled=None,
+    package_bins=None,
 ):
     command = [
         *cargo_test_command(flags, "--no-run", "--message-format=json-render-diagnostics"), *target_flags,
     ]
     print("+", *(str(part) for part in command[:14]), flush=True)
+    workspace = None
+    if on_executable is not None and package_bins is None:
+        workspace = workspace_packages()
+        package_bins = workspace_bins(workspace)
     if manifest_names is None:
-        manifest_names = workspace_manifest_names()
+        manifest_names = workspace_manifest_names(workspace)
+    gate = None if on_executable is None else BinaryGate(package_bins, on_executable)
     harnesses = {}
     standard = []
     translate_builds = []
@@ -1028,25 +1081,31 @@ def build_all_tests(
         elif reason == "compiler-artifact" and message.get("executable"):
             profile = message.get("profile") or {}
             target = message.get("target") or {}
+            kinds = tuple(target.get("kind", ()))
             if not profile.get("test"):
+                if gate is not None and "bin" in kinds:
+                    manifest_path = message.get("manifest_path")
+                    pkg_name = manifest_names.get(Path(manifest_path).resolve()) if manifest_path else None
+                    if pkg_name:
+                        gate.binary(pkg_name, target["name"])
                 return
             manifest = Path(message["manifest_path"]).resolve()
             pkg_name = manifest_names.get(manifest)
             if not pkg_name:
                 return
             exe = Path(message["executable"])
-            kinds = tuple(target.get("kind", ()))
             if "test" in kinds:
                 harnesses[(pkg_name, target["name"])] = (exe, manifest.parent)
             standard.append((pkg_name, target["name"], kinds, exe, manifest.parent))
-            if on_executable is not None:
-                on_executable((pkg_name, target["name"]), (exe, manifest.parent), kinds)
+            if gate is not None:
+                gate.executable((pkg_name, target["name"]), (exe, manifest.parent), kinds)
 
-    if on_executable is None:
+    if gate is None:
         for line in capture(command).splitlines():
             consume(line)
     else:
         stream_cargo(command, consume, cancelled)
+        gate.finish()
     if require_translate_shim:
         if not translate_builds or any("translate_shim" not in build.get("cfgs", ()) for build in translate_builds):
             raise ValueError("ardia-app must build and link the translation shim on macOS")
@@ -3099,6 +3158,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
 
     workspace = workspace_packages()
     manifest_names = workspace_manifest_names(workspace)
+    bins = workspace_bins(workspace)
     selectors = focused_selectors(packages, "macos", MACOS_ONLY_TEST_CRATES)
     if streaming:
         streaming.selectors = selectors
@@ -3109,7 +3169,7 @@ def build_macos_tests(packages, harnesses, all_tests, unify_packages, active, st
     ):
         flags = package_flags(batch, expected)
         built, binaries = build_all_tests(
-            flags, expected, target_flags=targets, manifest_names=manifest_names, **options,
+            flags, expected, target_flags=targets, manifest_names=manifest_names, package_bins=bins, **options,
             require_translate_shim=(
                 "ardia-app" in packages and "ardia-app" in batch
                 and ("--lib" in targets or any(pkg == "ardia-app" for pkg, _ in expected))

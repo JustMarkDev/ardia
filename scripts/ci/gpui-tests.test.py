@@ -2668,12 +2668,102 @@ class RunnerTest(unittest.TestCase):
                 if code != 0:
                     stack.enter_context(self.assertRaises(subprocess.TimeoutExpired if code is None else subprocess.CalledProcessError))
                 try:
-                    gpui.build_all_tests([], [pair], manifest_names={manifest.resolve(): pair[0]}, on_executable=linked)
+                    gpui.build_all_tests(
+                        [], [pair], manifest_names={manifest.resolve(): pair[0]}, on_executable=linked, package_bins={},
+                    )
                 finally:
                     self.assertEqual(seen, [(pair, (self.scratch / "exe", self.scratch.resolve()))])
                     self.assertFalse(gpui.ACTIVE_PROCESSES)
                     if code == 2:
                         self.assertIn(json.dumps(dict(artifact, profile=dict(test=True))), log.getvalue().splitlines())
+
+    def stream_artifacts(self, records, manifests, package_bins, *, fail=False):
+        events = []
+
+        def stream(command, consume, cancelled):
+            for package, name, kinds, test in records:
+                events.append(("cargo", package, name))
+                consume(json.dumps(dict(
+                    reason="compiler-artifact", target=dict(kind=list(kinds), name=name), profile=dict(test=test),
+                    manifest_path=str(manifests[package]), executable=str(self.scratch / package / name),
+                )))
+            if fail:
+                raise subprocess.CalledProcessError(101, command)
+
+        def linked(pair, unit, kinds):
+            events.append(("run", *pair))
+
+        names = {path.resolve(): package for package, path in manifests.items()}
+        with patch.object(gpui, "stream_cargo", side_effect=stream), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                gpui.build_all_tests([], manifest_names=names, on_executable=linked, package_bins=package_bins)
+            except subprocess.CalledProcessError:
+                pass
+        return events
+
+    def test_streamed_integration_tests_wait_until_cargo_uplifts_their_package_binaries(self):
+        manifests = {package: self.scratch / package / "Cargo.toml" for package in ("ardia-app", "ardia-ui", "tools")}
+        workspace = {
+            "ardia-app": {"targets": [
+                {"name": "ardia", "kind": ["bin"], "test": False},
+                {"name": "ardia_app", "kind": ["lib"]},
+                {"name": "integration", "kind": ["test"]},
+            ]},
+            "ardia-ui": {"targets": [
+                {"name": "ui-preview", "kind": ["bin"], "required-features": ["preview"]},
+                {"name": "integration", "kind": ["test"]},
+            ]},
+            "tools": {"targets": [{"name": "one", "kind": ["bin"]}, {"name": "two", "kind": ["bin"]}]},
+        }
+        bins = gpui.workspace_bins(workspace)
+        self.assertEqual(bins, {"ardia-app": {"ardia"}, "tools": {"one", "two"}})
+        issue_order = [
+            ("ardia-app", "ardia_app", ("lib",), True),
+            ("ardia-app", "integration", ("test",), True),
+            ("ardia-ui", "integration", ("test",), True),
+            ("ardia-app", "ardia", ("bin",), False),
+        ]
+        self.assertEqual(self.stream_artifacts(issue_order, manifests, bins), [
+            ("cargo", "ardia-app", "ardia_app"), ("run", "ardia-app", "ardia_app"),
+            ("cargo", "ardia-app", "integration"),
+            ("cargo", "ardia-ui", "integration"), ("run", "ardia-ui", "integration"),
+            ("cargo", "ardia-app", "ardia"), ("run", "ardia-app", "integration"),
+        ])
+        bench_order = [
+            ("tools", "speed", ("bench",), True),
+            ("tools", "one", ("bin",), False),
+            ("tools", "cli", ("test",), True),
+            ("tools", "two", ("bin",), False),
+        ]
+        self.assertEqual(self.stream_artifacts(bench_order, {**manifests}, bins), [
+            ("cargo", "tools", "speed"), ("cargo", "tools", "one"), ("cargo", "tools", "cli"),
+            ("cargo", "tools", "two"), ("run", "tools", "speed"), ("run", "tools", "cli"),
+        ])
+        unlinked = [("ardia-app", "integration", ("test",), True)]
+        self.assertEqual(self.stream_artifacts(unlinked, manifests, bins), [
+            ("cargo", "ardia-app", "integration"), ("run", "ardia-app", "integration"),
+        ])
+        self.assertEqual(self.stream_artifacts(unlinked, manifests, bins, fail=True), [
+            ("cargo", "ardia-app", "integration"),
+        ])
+
+    def test_every_bin_an_integration_test_runs_is_one_the_stream_waits_for(self):
+        metadata = json.loads(subprocess.check_output(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1", "--manifest-path", str(gpui.REPO / "Cargo.toml")],
+            text=True,
+        ))
+        workspace = {package["name"]: package for package in metadata["packages"]}
+        awaited = gpui.workspace_bins(workspace)
+        referenced = []
+        for name, package in workspace.items():
+            root = Path(package["manifest_path"]).parent
+            for source in sorted(root.rglob("*.rs")):
+                if "target" in source.relative_to(root).parts:
+                    continue
+                for bin_name in re.findall(r"CARGO_BIN_EXE_([A-Za-z0-9_-]+)", source.read_text(errors="ignore")):
+                    referenced.append((name, bin_name))
+                    self.assertIn(bin_name, awaited.get(name, ()), f"{source} runs {bin_name} before the stream waits for it")
+        self.assertIn(("ardia-app", "ardia"), referenced)
 
     def test_streamed_app_waits_for_attached_in_both_orders_and_reports_once(self):
         app = ("ardia-app", "macos_harnesses")
@@ -2865,6 +2955,7 @@ class RunnerTest(unittest.TestCase):
         script = f"import threading; print({json.dumps(artifact)!r}, flush=True); threading.Event().wait(30)"
         with contextlib.ExitStack() as stack:
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            stack.enter_context(patch.object(gpui, "workspace_packages", return_value={pair[0]: {"targets": []}}))
             stack.enter_context(patch.object(gpui, "workspace_manifest_names", return_value={manifest: pair[0]}))
             stack.enter_context(patch.object(gpui, "cargo_test_command", return_value=[sys.executable, "-c", script]))
             run = stack.enter_context(patch.object(gpui, "run_harness_binary", side_effect=ValueError("harness failed")))
