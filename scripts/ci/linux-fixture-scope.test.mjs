@@ -296,20 +296,23 @@ class Cases(unittest.TestCase):
   assert.deepEqual(calls.sort(), expected.sort());
 });
 
-test("all eight Linux fixture shards partition the full task list and preserve unittest discovery", () => {
+test("all ten Linux fixture shards partition the full task list and preserve unittest discovery", () => {
   const list = (...args) => {
     const run = spawnSync("bash", ["scripts/engine/linux-fixtures.sh", "--list", ...args], { cwd: REPO, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     return run.stdout.trim().split("\n").filter(Boolean);
   };
   const full = list();
-  const shards = Array.from({ length: 8 }, (_, i) => list("--shard", `${i + 1}/8`));
+  const shards = Array.from({ length: 10 }, (_, i) => list("--shard", `${i + 1}/10`));
   assert.deepEqual(shards.flat().sort(), [...full].sort());
   assert.equal(new Set(full.map((row) => row.split(" ")[1])).size, full.length);
   assert.ok(shards.every((rows) => rows.length));
-  assert.ok(shards[7].some((row) => row.includes(" test_sync.")));
-  assert.ok(shards[7].some((row) => row.endsWith(" test_live")));
-  assert.ok(!shards.slice(0, 7).flat().some((row) => / test_(sync|live)(\.|$)/.test(row)));
+  const imports = shards.filter((rows) => rows.some((row) => row.includes(" test_import.")));
+  assert.equal(imports.length, 2);
+  assert.ok(!imports.flat().some((row) => / test_(document_close\.|media_policy$)/.test(row)));
+  assert.ok(shards.at(-1).some((row) => row.includes(" test_sync.")));
+  assert.ok(shards.at(-1).some((row) => row.endsWith(" test_live")));
+  assert.ok(!shards.slice(0, -1).flat().some((row) => / test_(sync|live)(\.|$)/.test(row)));
   assert.ok(shards[0].some((row) => row.startsWith("node ardiacore-linux-bootstrap ")));
   for (const prefix of ["test_import.ReaderTests.", "test_utility_close.", "test_cli_track_c.", "test_documents."]) {
     assert.ok(shards.filter((rows) => rows.some((row) => row.includes(` ${prefix}`))).length > 1, prefix);

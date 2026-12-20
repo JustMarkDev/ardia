@@ -31,6 +31,7 @@ case " $* " in
   *" install "*)
     if [[ "$*" == *Dir::Cache::archives=* ]]; then
       printf package > "$ARDIA_APT_CACHE/debs/tool.deb"
+      if [[ "$*" == *libasound2t64* ]]; then printf alsa > "$ARDIA_APT_CACHE/debs/libasound2t64_1_arm64.deb"; fi
       printf dependency > "$ARDIA_APT_CACHE/debs/lib.deb"
     fi
     exit "${INSTALL_RC:-0}" ;;
@@ -102,6 +103,17 @@ esac
         self.assertNotIn("apt-get", calls)
         missing = self.install("tool", DPKG_RC="0", PACKAGE_STATUS="unpacked")
         self.assertLess(missing.index(" dpkg "), missing.index("--with-source"))
+
+    def test_only_verified_alsa_archives_replace_the_build_runner_oss_provider(self):
+        opts = dict(ARDIA_APT_REPLACE_OSS="1", DPKG_RC="0")
+        purge = "dpkg --purge --force-depends liboss4-salsa-asound2"
+        self.assertNotIn(purge, self.install("libasound2t64", **opts))
+        self.assertNotIn(purge, self.install("libasound2t64", DPKG_RC="0"))
+        calls = self.install("libasound2t64", **opts)
+        self.assertIn(purge, calls)
+        self.assertLess(calls.index(purge), calls.index("dpkg --force-unsafe-io"))
+        (self.cache / "debs/libasound2t64_1_arm64.deb").write_text("corrupt")
+        self.assertNotIn(purge, self.install("libasound2t64", **opts))
 
     def test_missing_corrupt_stale_and_mismatched_caches_refresh(self):
         self.install("tool")

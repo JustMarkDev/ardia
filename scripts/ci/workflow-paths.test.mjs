@@ -216,7 +216,7 @@ test("Linux engine fixtures scope a pull request's run to the modules it reaches
   const matrix = jobs.scope.steps.find((step) => step.id === "shards");
   const dir = mkdtempSync(join(tmpdir(), "linux-matrix-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  for (const [only, expected] of [["test_cast.py", [1]], ["", [1, 2, 3, 4, 5, 6, 7, 8]]]) {
+  for (const [only, expected] of [["test_cast.py", [1]], ["", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]]]) {
     const output = join(dir, `shards-${expected.length}`);
     const run = spawnSync("bash", ["-c", matrix.run], { encoding: "utf8", env: { ...process.env, ONLY: only, GITHUB_OUTPUT: output } });
     assert.equal(run.status, 0, run.stderr);
@@ -565,9 +565,18 @@ test("sticky disk readers discard overlays before post actions and only writers 
       assert.equal(reader.with.path, env.STICKY_ROOT ?? dirname(env.CARGO_TARGET_DIR));
       const prepare = steps[steps.indexOf(writer) + 1];
       assert.match(prepare.run, /gpui-linux-sticky\.sh prepare .*steps\.sticky_reader\.outcome/);
-      const prune = steps.at(-2);
-      assert.match(prune.run, /gpui-tests\.py prune-sticky/);
-      assert.equal(prune.if, writer.if);
+      if (file === "linux.yml") {
+        assert.equal(writer.id, "sticky_writer");
+        const build = steps.find((step) => step.id === "build");
+        assert.equal(build.env.STICKY_WRITER, "${{ steps.sticky_writer.outcome }}");
+        assert.match(build.run, /cp "\$update_verify"[\s\S]*if \[\[ "\$STICKY_WRITER" == success \]\][\s\S]*gpui-cache-times\.py record[\s\S]*gpui-tests\.py prune-sticky[\s\S]*tar -C/);
+        assert.equal(steps.at(-2).if, "always() && steps.sticky_writer.outcome == 'success' && steps.build.outputs.maintenance == 'started'");
+        assert.match(steps.at(-3).uses, /^actions\/upload-artifact@/);
+      } else {
+        const prune = steps.at(-2);
+        assert.match(prune.run, /gpui-tests\.py prune-sticky/);
+        assert.equal(prune.if, writer.if);
+      }
       assert.match(steps.at(-1).run, /gpui-linux-sticky\.sh discard/);
       assert.equal(steps.at(-1).if, "always() && steps.sticky_reader.outcome == 'success'");
       const checkout = steps.find(step => step.uses?.startsWith("actions/checkout@"));
@@ -1218,6 +1227,41 @@ test("Mac release builds hand each unsigned archive to its matching signing job"
   }
 });
 
+test("Linux binary uploads join the writer and propagate record, prune and timeout failures", (t) => {
+  const { steps } = YAML.parse(workflow("linux.yml")).jobs["gpui-x64"];
+  const script = steps.find((step) => step.id === "build").run;
+  const start = script.slice(script.indexOf('if [[ "$STICKY_WRITER"'), script.indexOf('tar -C "$bins"'));
+  const finish = steps.find((step) => step.name === "Wait for sticky disk maintenance")?.run;
+  assert.ok(start && finish, "the writer starts and joins sticky disk maintenance");
+  const dir = mkdtempSync(join(tmpdir(), "linux writer "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const work = join(dir, "linux-build");
+  mkdirSync(work);
+  const output = join(dir, "output");
+  const stub = join(dir, "python3");
+  writeFileSync(stub, '#!/bin/sh\necho "$3"\nif [ "$3" = record ]; then exit "$RECORD"; fi\nexit "$PRUNE"\n', { mode: 0o755 });
+  const run = (command, env = {}) => spawnSync("bash", ["-euc", command], {
+    encoding: "utf8", timeout: 5000,
+    env: { ...process.env, PATH: dir + ":" + process.env.PATH, STICKY_ROOT: dir, GITHUB_SHA: "head", GITHUB_OUTPUT: output, RUNNER_TEMP: dir, work, ...env },
+  });
+  assert.equal(run(start, { STICKY_WRITER: "skipped" }).status, 0);
+  assert.ok(!existsSync(join(work, "sticky.log")));
+  assert.ok(!existsSync(output));
+  for (const [record, prune] of [[0, 0], [42, 0], [0, 17]]) {
+    const worker = run(start, { STICKY_WRITER: "success", RECORD: String(record), PRUNE: String(prune) });
+    assert.equal(worker.status, 0, worker.stderr);
+    assert.equal(readFileSync(output, "utf8").trim(), "maintenance=started");
+    rmSync(output);
+    const result = run(finish);
+    assert.equal(result.status, record || prune, result.stderr);
+    assert.equal(result.stdout.trim(), record ? "record" : "record\nprune-sticky");
+  }
+  rmSync(join(work, "sticky.status"));
+  const timeout = run("SECONDS=300\n" + finish);
+  assert.equal(timeout.status, 1);
+  assert.match(timeout.stdout, /maintenance timed out/);
+});
+
 test("Linux releases fan out from each compiler to native packaging and Flatpak export on free runners", () => {
   const { jobs, on } = YAML.parse(workflow("linux.yml"));
   const { jobs: release } = YAML.parse(workflow("release.yml"));
@@ -1225,7 +1269,12 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
   for (const [cpu, runner] of [["x64", "ubuntu-24.04"], ["arm64", "ubuntu-24.04-arm"]]) {
     const build = jobs[`gpui-${cpu}`];
     assert.equal(build.name, `Linux GPUI (${cpu})`);
-    assert.doesNotMatch(JSON.stringify(build.steps), /apt-install\.sh|release\.sh|flatpak|fetch-engine|actions\/ubo|actions\/cache/);
+    const setup = build.steps.find((step) => step.name === "Prepare sticky disk, dev packages and Rust toolchains");
+    assert.equal(setup.env?.ARDIA_APT_CACHE, "${{ env.STICKY_ROOT }}/build-apt");
+    assert.equal(setup.env.ARDIA_APT_OFFLINE, "1");
+    assert.equal(setup.env.ARDIA_APT_REPLACE_OSS, "1");
+    assert.match(setup.run, /apt-install\.sh libxcb1-dev[\s\S]*libasound2t64 libasound2-dev libssl-dev pkg-config lld mold/);
+    assert.doesNotMatch(JSON.stringify(build.steps), /xvfb|mesa-vulkan-drivers|gnome-keyring|gpui-linux-dev-packages|release\.sh|flatpak|fetch-engine|actions\/ubo|actions\/cache/);
     const upload = build.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
     assert.equal(upload.with.name, "linux-ci-bins-${{ env.CPU }}");
     assert.equal(upload.with.path, "${{ runner.temp }}/linux-bins-archive/linux-bins.tar.zst");
@@ -1691,6 +1740,10 @@ test("Linux fixture shards keep all triggered inputs and join the Rust installer
   assert.ok(![...kept].some((path) => /^(third_party\/gpui|apps\/videos|apps\/site\/public\/release-videos)\//.test(path)));
   const start = steps.findIndex((step) => step.run?.includes("nohup bash ../../.github/actions/rust-env/toolchain.sh"));
   const build = steps.findIndex((step) => step.run?.includes("cargo build --locked -p ardia-ffi"));
+  const setup = steps.find((step) => step.id === "linux-setup");
+  assert.equal(setup.env.ARDIA_APT_OFFLINE, "1");
+  assert.equal(setup.with["cache-key"], "debs-${{ steps.shard-needs.outputs.apt_bucket }}");
+  assert.match(steps.find((step) => step.id === "shard-needs").run, /apt_bucket=.*6 \* 86400/);
   for (const id of ["linux-setup", "core-rs-cache"]) {
     const at = steps.findIndex((step) => step.id === id);
     assert.ok(start >= 0 && start < at && at < build, id);
@@ -2268,9 +2321,9 @@ test("desktop builds expand sources during setup and join before reusing timesta
       } else {
         assert.equal(steps[restore].with.times_file, job.env.CARGO_TARGET_DIR + "/gpui-source-times.json");
         assert.ok(steps[finish].run.includes('python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"'));
-        bootstrap.push("scripts/linux/apt-install.sh");
+        bootstrap.push("scripts/ci/gpui-linux-dev-packages.sh");
       }
-      bootstrap.push("scripts/ci/free-disk.sh", "scripts/ci/gpui-linux-sticky.sh", "scripts/ci/gpui-tests.py", "scripts/ci/gpui-linux-dev-packages.sh");
+      bootstrap.push("scripts/linux/apt-install.sh", "scripts/ci/free-disk.sh", "scripts/ci/gpui-linux-sticky.sh", "scripts/ci/gpui-tests.py");
     }
     if (steps[start].env.GPUI_SOURCES) {
       if (job !== pack) bootstrap.push(".github/actions/rust-env/action.yml", ".github/actions/rust-env/toolchain.sh");

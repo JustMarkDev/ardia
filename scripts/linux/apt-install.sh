@@ -90,6 +90,10 @@ cache_matches() {
 offline_dpkg_install() {
   [ -z "${ARDIA_APT_CACHE_EXTRA:-}" ] || return 1
   local started=$SECONDS status=0 package
+  if [ "${ARDIA_APT_REPLACE_OSS:-0}" = 1 ] && compgen -G "$cache/debs/libasound2t64_*.deb" >/dev/null &&
+      [ "$(dpkg-query -W -f='${db:Status-Status}' liboss4-salsa-asound2 2>/dev/null)" = installed ]; then
+    sudo dpkg --purge --force-depends liboss4-salsa-asound2 || return 1
+  fi
   { "${package_command[@]}" dpkg "${dpkg_options[@]}" --auto-deconfigure --refuse-downgrade -i "$cache/debs/"*.deb; } >"$log" 2>&1 || status=$?
   echo "  dpkg offline: $((SECONDS - started)) s (exit $status)"
   [ "$status" = 0 ] || return 1
