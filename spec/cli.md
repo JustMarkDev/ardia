@@ -191,6 +191,12 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
     once (more are refused), each has 3 s, one stops with an error if the page or the frame at the point navigates
     meanwhile, and one still running when its session detaches or its connection closes is called off.
 
+  A background tab lays out at its window's page area, the size it has when the person opens it, so a screenshot or
+  layout read from it matches what they'll see. On macOS the app keeps every tab bound to a window and not shown
+  (opened by the app, by `Target.createTarget` or in another profile's space) on a hidden shelf that follows the shown
+  page's slot as the window, sidebar or split changes (`hidden_pages/macos.rs`, #12388). Linux and Windows size a
+  hosted page only when it's shown (#10841, #12393).
+
   Background tabs the command attaches to keep drawing while its session is attached (`ac_cli_visible_tabs.cc`), and
   every engine-side state of a connection (sessions, visible holds, running hit tests, pending `Ardia.*` replies)
   goes the moment the connection closes, so a command that crashes or is killed leaves nothing behind. The control socket's

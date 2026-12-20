@@ -816,6 +816,56 @@ mod macos {
         autoreleasepool(|_| mac::release_closed(|_| false));
         autoreleasepool(|_| mac::forget_host(ptr(&host)));
 
+        let rect =
+            |x: f64, y: f64, w: f64, h: f64| NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
+        let framed = |v: &Retained<AnyObject>| -> NSRect { unsafe { msg_send![&**v, frame] } };
+        let area_host = view();
+        let slot = view();
+        let shown = view();
+        let parked = view();
+        unsafe {
+            let _: () = msg_send![&*area_host, setFrame: rect(0.0, 0.0, 1280.0, 800.0)];
+            let _: () = msg_send![&*slot, setFrame: rect(199.0, 0.0, 1081.0, 741.0)];
+            let _: () = msg_send![&*area_host, addSubview: &*slot];
+            let _: () = msg_send![&*slot, addSubview: &*shown];
+        }
+        mac::follow_shown_pages(ptr(&area_host), &[ptr(&shown)]);
+        mac::park(
+            ptr(&area_host),
+            EngineTabId::from_raw(44).unwrap(),
+            ptr(&parked),
+            false,
+        );
+        run.check(
+            "a parked background page lays out at the window's page area, not the whole window",
+            framed(&parked).size == NSSize::new(1081.0, 741.0)
+                && mac::shelf_frame(ptr(&area_host)) == Some(rect(199.0, 0.0, 1081.0, 741.0)),
+        );
+        unsafe {
+            let _: () = msg_send![&*slot, setFrame: rect(240.0, 0.0, 801.0, 641.0)];
+        }
+        run.check(
+            "a parked background page follows the page area when the shown page's slot moves or resizes",
+            framed(&parked).size == NSSize::new(801.0, 641.0)
+                && mac::shelf_frame(ptr(&area_host)) == Some(rect(240.0, 0.0, 801.0, 641.0)),
+        );
+        unsafe {
+            let _: () = msg_send![&*slot, setFrame: rect(240.0, 0.0, 0.0, 0.0)];
+        }
+        run.check(
+            "a collapsed or unplaced slot keeps the last page area instead of a zero-sized page",
+            framed(&parked).size == NSSize::new(801.0, 641.0),
+        );
+        autoreleasepool(|_| mac::release_closed(|_| false));
+        autoreleasepool(|_| mac::forget_host(ptr(&area_host)));
+        unsafe {
+            let _: () = msg_send![&*slot, setFrame: rect(0.0, 0.0, 500.0, 500.0)];
+        }
+        run.check(
+            "forgetting a window's shelf stops following its shown page",
+            mac::shelf_count() == 0 && mac::shelf_frame(ptr(&area_host)).is_none(),
+        );
+
         let mock = Arc::new(MockBrowserEngine::started());
         let engine: Arc<dyn BrowserEngine> = mock.clone();
         let store = Arc::new(BrowserStore::in_memory(
