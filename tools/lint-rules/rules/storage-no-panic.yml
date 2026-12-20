@@ -1,0 +1,22 @@
+id: storage-no-panic
+language: rust
+severity: error
+message: "ardia-storage must not panic: a panic on the storage writer thread drops every pending session delta"
+note: "Return a StorageError or handle the None instead of unwrap, expect, panic!, unreachable!, todo! or unimplemented!."
+files:
+  - crates/ardia-storage/src/**/*.rs
+ignores:
+  - crates/ardia-storage/src/proofs.rs
+rule:
+  all:
+    - any:
+        - pattern: $E.unwrap()
+        - pattern: $E.expect($$$ARGS)
+        - pattern: $E.unwrap_err()
+        - pattern: $E.expect_err($$$ARGS)
+        - pattern: panic!($$$ARGS)
+        - pattern: unreachable!($$$ARGS)
+        - pattern: todo!($$$ARGS)
+        - pattern: unimplemented!($$$ARGS)
+    - not:
+        matches: in-test-code

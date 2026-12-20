@@ -1,0 +1,34 @@
+id: sync-all-on-read-only-handle
+language: rust
+severity: error
+message: "File::open returns a read-only handle, and Windows FlushFileBuffers fails on it with access denied"
+note: "Open the file with OpenOptions::new().write(true) before sync_all. A read-only directory sync belongs in a #[cfg(unix)] item or a unix.rs module."
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - crates/**/unix.rs
+  - crates/**/unix/**
+  - crates/**/macos.rs
+  - crates/**/linux.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - pattern: File::open($P).and_then(|$F| $F.sync_all())
+        - pattern: fs::File::open($P).and_then(|$F| $F.sync_all())
+        - pattern: std::fs::File::open($P).and_then(|$F| $F.sync_all())
+        - pattern: File::open($P)?.sync_all()
+        - pattern: fs::File::open($P)?.sync_all()
+        - pattern: std::fs::File::open($P)?.sync_all()
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          follows:
+            stopBy:
+              not:
+                kind: attribute_item
+            kind: attribute_item
+            regex: '^#\[cfg\(unix\)\]'
+    - not:
+        matches: in-test-code

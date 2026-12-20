@@ -736,6 +736,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardia-storage"
+version = "0.3.0"
+dependencies = [
+ "libc",
+ "parking_lot",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ardia-sync"
 version = "0.3.0"
 dependencies = [

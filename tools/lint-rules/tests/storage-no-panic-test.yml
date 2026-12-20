@@ -1,0 +1,14 @@
+id: storage-no-panic
+valid:
+  - "fn f(v: Option<u8>) -> u8 { v.unwrap_or(0) }"
+  - "fn f(v: Option<u8>) -> u8 { v.unwrap_or_default() }"
+  - "fn f(r: Result<u8, E>) -> Result<u8, E> { let v = r?; Ok(v) }"
+  - "#[cfg(test)] mod tests { fn f(v: Option<u8>) -> u8 { v.unwrap() } }"
+  - "#[test] fn f() { let v: Option<u8> = None; v.expect(\"set\"); }"
+invalid:
+  - "fn f(v: Option<u8>) -> u8 { v.unwrap() }"
+  - "fn f(r: Result<u8, E>) -> u8 { r.expect(\"io\") }"
+  - "fn f() { panic!(\"stopped\") }"
+  - "fn f(n: u8) -> u8 { match n { 0 => 1, _ => unreachable!() } }"
+  - "fn f(r: Result<u8, E>) -> E { r.unwrap_err() }"
+  - "fn f() -> u8 { todo!() }"

@@ -1,0 +1,10 @@
+id: sync-all-on-read-only-handle
+valid:
+  - "fn f(p: &Path) -> io::Result<()> { OpenOptions::new().write(true).open(p).and_then(|file| file.sync_all()) }"
+  - "#[cfg(unix)]\nfn sync_dir(dir: &Path) -> io::Result<()> { File::open(dir).and_then(|file| file.sync_all()) }"
+  - "fn f(file: &File) -> io::Result<()> { file.sync_all() }"
+  - "#[test]\nfn t() { File::open(p).and_then(|f| f.sync_all()).unwrap(); }"
+invalid:
+  - "fn sync_file(p: &Path) -> io::Result<()> { File::open(p).and_then(|file| file.sync_all()) }"
+  - "fn f(p: &Path) -> io::Result<()> { std::fs::File::open(p).and_then(|f| f.sync_all()) }"
+  - "fn f(p: &Path) -> io::Result<()> { File::open(p)?.sync_all() }"

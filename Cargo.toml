@@ -26,6 +26,7 @@ members = [
   "crates/ardia-content-rules",
   "crates/ardia-mobile-sync",
   "crates/ardia-mobile-store",
+  "crates/ardia-storage",
   "crates/ardia-mobile-ux",
   "crates/ardia-mobile",
   "crates/ardia-uniffi-bindgen",
@@ -168,6 +169,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.test.package.ardia-sync-merge]
+opt-level = 2
+
+[profile.test.package.ardia-storage]
 opt-level = 2
 
 [profile.dev-hot]
