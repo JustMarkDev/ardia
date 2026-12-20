@@ -1,0 +1,29 @@
+id: window-display-without-fit
+language: rust
+severity: error
+message: "chooses the display a window opens on without fitting its frame to the connected displays"
+note: "A frame saved while another monitor was connected can sit wholly off every display that is left, so picking a display by containment and opening the saved bounds as they are puts the window off screen wherever the app places its own windows (Windows today). Pass the frame through ardia_state::window_fit::fit_on_displays, which chooses the display and clamps the frame inside its visible area, or list a display taken from a live window in allow.txt."
+ignores:
+  - crates/**/tests/**
+  - third_party/**
+rule:
+  all:
+    - kind: assignment_expression
+    - has:
+        field: left
+        kind: field_expression
+        has:
+          field: field
+          regex: ^display_id$
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            stopBy: end
+            kind: call_expression
+            has:
+              field: function
+              regex: (^|::)fit_on_displays$
+    - not:
+        matches: in-test-code

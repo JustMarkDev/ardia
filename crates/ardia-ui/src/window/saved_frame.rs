@@ -3,9 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ardia_state::model::Frame;
+use ardia_state::window_fit::{Display, Rect, fit_on_displays};
 use ardia_state::windows::{BrowserWindow, WindowKind};
 use ardia_state::{Action, BrowserState, WindowId};
-use gpui::{App, Context, Task, Window, WindowBounds, WindowOptions};
+use gpui::{
+    App, Bounds, Context, Pixels, Task, Window, WindowBounds, WindowOptions, point, px, size,
+};
 
 use crate::host::UiHost;
 use crate::window::browser_window::BrowserWindowView;
@@ -44,19 +47,48 @@ pub fn place_like_last(
 }
 
 pub fn restore(options: &mut WindowOptions, saved: &BrowserWindow, cx: &App) {
-    let Some(WindowBounds::Windowed(bounds)) = options.window_bounds else {
+    let Some(WindowBounds::Windowed(mut bounds)) = options.window_bounds else {
         return;
     };
     if saved.frame.is_some() {
-        options.display_id = cx
-            .displays()
+        let displays = cx.displays();
+        let shapes: Vec<Display> = displays
             .iter()
-            .find(|display| display.bounds().contains(&bounds.center()))
-            .map(|display| display.id());
+            .map(|display| Display {
+                bounds: fit_rect(display.bounds()),
+                visible: fit_rect(display.visible_bounds()),
+            })
+            .collect();
+        let primary = cx.primary_display().map(|primary| primary.id());
+        let primary = displays
+            .iter()
+            .position(|display| Some(display.id()) == primary);
+        if let Some((index, fitted)) = fit_on_displays(fit_rect(bounds), &shapes, primary) {
+            bounds = pixel_bounds(fitted);
+            options.display_id = Some(displays[index].id());
+        }
     }
-    if saved.maximized {
-        options.window_bounds = Some(WindowBounds::Maximized(bounds));
+    options.window_bounds = Some(if saved.maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    });
+}
+
+fn fit_rect(bounds: Bounds<Pixels>) -> Rect {
+    Rect {
+        x: f32::from(bounds.origin.x).into(),
+        y: f32::from(bounds.origin.y).into(),
+        w: f32::from(bounds.size.width).into(),
+        h: f32::from(bounds.size.height).into(),
     }
+}
+
+fn pixel_bounds(rect: Rect) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(rect.x as f32), px(rect.y as f32)),
+        size(px(rect.w as f32), px(rect.h as f32)),
+    )
 }
 
 fn placement(bounds: WindowBounds) -> Option<(Frame, bool)> {
@@ -136,7 +168,7 @@ pub fn flush_all() {
 mod tests {
     use super::*;
     use ardia_state::ProfileId;
-    use gpui::{Bounds, TestAppContext, point, px, size};
+    use gpui::TestAppContext;
 
     fn bounds() -> Bounds<gpui::Pixels> {
         Bounds::new(point(px(40.), px(60.)), size(px(1100.), px(700.)))
@@ -181,6 +213,44 @@ mod tests {
             options.window_bounds,
             Some(WindowBounds::Maximized(bounds()))
         );
+    }
+
+    #[gpui::test]
+    fn a_window_saved_on_an_unplugged_monitor_opens_on_a_connected_one(cx: &mut TestAppContext) {
+        let gone = Bounds::new(point(px(2400.), px(300.)), size(px(1100.), px(700.)));
+        let mut saved = BrowserWindow::new(
+            WindowId::from("w"),
+            WindowKind::Main,
+            ProfileId::default_profile(),
+            0,
+        );
+        saved.frame = placement(WindowBounds::Windowed(gone)).map(|(frame, _)| frame);
+        for maximized in [false, true] {
+            saved.maximized = maximized;
+            let mut options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(gone)),
+                ..WindowOptions::default()
+            };
+            cx.update(|cx| {
+                restore(&mut options, &saved, cx);
+                let primary = cx.primary_display().expect("a display");
+                assert_eq!(options.display_id, Some(primary.id()));
+                let placed = options.window_bounds.expect("placed").get_bounds();
+                let screen = primary.visible_bounds();
+                assert!(
+                    placed.origin.x >= screen.origin.x
+                        && placed.origin.y >= screen.origin.y
+                        && placed.bottom_right().x <= screen.bottom_right().x
+                        && placed.bottom_right().y <= screen.bottom_right().y,
+                    "{placed:?}"
+                );
+                assert_eq!(placed.size, gone.size);
+            });
+            assert_eq!(
+                matches!(options.window_bounds, Some(WindowBounds::Maximized(_))),
+                maximized
+            );
+        }
     }
 
     #[gpui::test]

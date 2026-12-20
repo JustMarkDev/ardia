@@ -1,6 +1,7 @@
 use crate::auto_clean_up::{RETRY_FLOOR_MS, timer_delay};
 use crate::history::HistoryEntry;
 use crate::model::Frame;
+use crate::window_fit::{Display, Rect, fit_on_displays};
 
 #[kani::proof]
 #[kani::unwind(1)]
@@ -124,4 +125,60 @@ fn engine_zoom_settles() {
         world.step(STEPS[pick]);
     }
     world.check_settles();
+}
+
+fn small(lowest: i8) -> f64 {
+    let value: i8 = kani::any();
+    kani::assume((lowest..=6).contains(&value));
+    f64::from(value)
+}
+
+fn small_rect(lowest_side: i8) -> Rect {
+    Rect {
+        x: small(-4),
+        y: small(-4),
+        w: small(lowest_side),
+        h: small(lowest_side),
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(3)]
+fn saved_frames_land_inside_a_connected_visible_area() {
+    let saved = small_rect(-1);
+    let first = small_rect(1);
+    let second = small_rect(1);
+    let displays = [
+        Display {
+            bounds: first,
+            visible: first,
+        },
+        Display {
+            bounds: second,
+            visible: second,
+        },
+    ];
+    let connected: bool = kani::any();
+    let displays = if connected {
+        &displays[..]
+    } else {
+        &displays[..1]
+    };
+    let primary: Option<bool> = kani::any();
+    let fitted = fit_on_displays(saved, displays, primary.map(usize::from));
+    if saved.w > 0.0 && saved.h > 0.0 {
+        let (index, placed) = fitted.expect("a connected display");
+        let visible = displays[index].visible;
+        assert!(visible.holds(placed));
+        assert!(placed.w == saved.w.min(visible.w) && placed.h == saved.h.min(visible.h));
+        if visible.holds(saved)
+            && displays
+                .iter()
+                .all(|other| other.bounds.overlap(saved) <= visible.overlap(saved))
+        {
+            assert!(placed == saved);
+        }
+    } else {
+        assert!(fitted.is_none());
+    }
 }

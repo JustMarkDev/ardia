@@ -123,3 +123,4 @@ raw-state-file-write crates/ardia-app/src/middle_click_autoscroll.rs::remember c
 raw-state-file-write crates/ardia-app/src/instance/windows.rs::write_pid_beside writes the running instance's pid, rewritten at each launch
 raw-state-file-write crates/ardia-app/src/plugins/official/fetch.rs::copy_local copies a downloaded plugin archive that is verified by hash before use
 raw-state-file-write crates/ardia-app/src/shared_folders/unix.rs::staged stages a copy inside a private folder that is moved into the shared folder whole
+window-display-without-fit crates/ardia-ui/src/lib.rs::open_setup the welcome window opens over the live browser window's frame on the display that window is on now

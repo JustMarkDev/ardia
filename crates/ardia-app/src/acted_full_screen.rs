@@ -1,53 +1,8 @@
 #[cfg(not(kani))]
 pub use crate::platform::acted_full_screen::*;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rect {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-}
-
-impl Rect {
-    fn overlap(self, other: Rect) -> f64 {
-        let w = (self.x + self.w).min(other.x + other.w) - self.x.max(other.x);
-        let h = (self.y + self.h).min(other.y + other.h) - self.y.max(other.y);
-        if w > 0.0 && h > 0.0 { w * h } else { 0.0 }
-    }
-}
-
-pub fn on_screen(frame: Rect, screens: &[Rect], target: usize, visible: Rect) -> Rect {
-    let w = frame.w.min(visible.w);
-    let h = frame.h.min(visible.h);
-    let mine = screens
-        .get(target)
-        .map_or(0.0, |screen| frame.overlap(*screen));
-    let holds_most = mine > 0.0
-        && screens
-            .iter()
-            .enumerate()
-            .all(|(index, screen)| index == target || frame.overlap(*screen) <= mine);
-    if holds_most {
-        Rect {
-            x: frame
-                .x
-                .clamp(visible.x, (visible.x + visible.w - w).max(visible.x)),
-            y: frame
-                .y
-                .clamp(visible.y, (visible.y + visible.h - h).max(visible.y)),
-            w,
-            h,
-        }
-    } else {
-        Rect {
-            x: (visible.x + (visible.w - w) / 2.0).round(),
-            y: (visible.y + (visible.h - h) / 2.0).round(),
-            w,
-            h,
-        }
-    }
-}
+#[cfg(not(kani))]
+pub use ardia_state::window_fit::{Rect, on_screen};
 
 #[cfg(not(kani))]
 pub use ardia_webkit::media::plausible_object;

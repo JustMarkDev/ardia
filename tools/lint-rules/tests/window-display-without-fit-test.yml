@@ -1,0 +1,34 @@
+id: window-display-without-fit
+valid:
+  - |
+    pub fn restore(options: &mut WindowOptions, shapes: &[Display], frame: Rect) {
+        if let Some((index, fitted)) = fit_on_displays(frame, shapes, None) {
+            options.display_id = Some(ids[index]);
+            options.window_bounds = Some(WindowBounds::Windowed(pixel_bounds(fitted)));
+        }
+    }
+  - |
+    fn fitted(options: &mut WindowOptions, frame: Rect) {
+        let fitted = ardia_state::window_fit::fit_on_displays(frame, &shapes, None);
+        options.display_id = fitted.map(|(index, _)| ids[index]);
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn opens(options: &mut WindowOptions) {
+            options.display_id = None;
+        }
+    }
+invalid:
+  - |
+    pub fn restore(options: &mut WindowOptions, saved: &BrowserWindow, cx: &App) {
+        options.display_id = cx
+            .displays()
+            .iter()
+            .find(|display| display.bounds().contains(&bounds.center()))
+            .map(|display| display.id());
+    }
+  - |
+    fn reopen(options: &mut WindowOptions, display: DisplayId) {
+        options.display_id = Some(display);
+    }
