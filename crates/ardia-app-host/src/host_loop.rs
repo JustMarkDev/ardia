@@ -24,6 +24,11 @@ use serde_json::{Value, json};
 type Task = Box<dyn FnOnce()>;
 type Ready = Box<dyn FnMut()>;
 
+struct TabDrag {
+    window: u64,
+    drop: Box<dyn FnOnce(u64, f32, f32)>,
+}
+
 struct Watch {
     engine_watch: u64,
     ready: Option<Ready>,
@@ -34,6 +39,7 @@ struct Registry {
     next: u64,
     tasks: HashMap<u64, Task>,
     watches: HashMap<u64, Watch>,
+    tab_drag: Option<TabDrag>,
 }
 
 impl Registry {
@@ -189,6 +195,29 @@ pub(crate) fn clipboard_write_refusal(json: &str) -> Option<String> {
         .ok()?
         .get("error")
         .map(Value::to_string)
+}
+
+fn parse_tab_drop(json: &str) -> Option<(u64, f32, f32)> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    if value.get("error").is_some() {
+        return None;
+    }
+    let surface = value.get("surface")?.as_str()?.parse().ok()?;
+    let x = value.get("x")?.as_f64()? as f32;
+    let y = value.get("y")?.as_f64()? as f32;
+    (x.is_finite() && y.is_finite()).then_some((surface, x, y))
+}
+
+unsafe extern "C" fn tab_dropped(_context: *mut c_void, json: *const c_char) {
+    let drag = REGISTRY.with_borrow_mut(|registry| registry.tab_drag.take());
+    let Some(drag) = drag else { return };
+    if !json.is_null()
+        && let Ok(json) = unsafe { CStr::from_ptr(json) }.to_str()
+        && let Some((surface, x, y)) = parse_tab_drop(json)
+        && catch_unwind(AssertUnwindSafe(|| (drag.drop)(surface, x, y))).is_err()
+    {
+        log::error!("a GPUI tab drop panicked on the engine's loop");
+    }
 }
 
 unsafe extern "C" fn clipboard_written(_context: *mut c_void, json: *const c_char) {
@@ -386,6 +415,7 @@ impl TableLoop {
         remember_display_dispatch_thread(false);
         let notices = NATIVE_NOTICES.with(|slot| slot.try_borrow_mut().ok()?.take());
         drop(notices);
+        REGISTRY.with_borrow_mut(|registry| registry.tab_drag.take());
         let (watches, tasks) = REGISTRY.with_borrow_mut(|registry| {
             (
                 std::mem::take(&mut registry.watches),
@@ -489,6 +519,40 @@ impl HostLoop for TableLoop {
         unsafe { set_display_dispatch(callback, std::ptr::null_mut()) };
     }
 
+    fn start_tab_drag(
+        &self,
+        window: u64,
+        origin: u64,
+        serial: u32,
+        drop: Box<dyn FnOnce(u64, f32, f32)>,
+    ) -> bool {
+        if self.stopped.get()
+            || self.host_call.is_none()
+            || self.wayland_display.is_none()
+            || REGISTRY.with_borrow(|registry| registry.tab_drag.is_some())
+        {
+            return false;
+        }
+        REGISTRY.with_borrow_mut(|registry| registry.tab_drag = Some(TabDrag { window, drop }));
+        self.call_host(
+            "wayland.dragTab",
+            &json!({"origin": origin.to_string(), "serial": serial.to_string()}).to_string(),
+            window,
+            tab_dropped,
+        );
+        REGISTRY.with_borrow(|registry| registry.tab_drag.is_some())
+    }
+
+    fn cancel_tab_drag(&self) -> bool {
+        let Some(window) =
+            REGISTRY.with_borrow(|registry| registry.tab_drag.as_ref().map(|d| d.window))
+        else {
+            return false;
+        };
+        self.call_host("wayland.cancelTabDrag", "{}", window, ignore_reply);
+        true
+    }
+
     fn set_native_keyboard(&self, window: u64, view: Option<u64>) {
         if window == 0 {
             return;
@@ -578,6 +642,27 @@ impl HostLoop for TableLoop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancelled_or_invalid_drag_is_never_a_desktop_drop() {
+        for reply in [
+            r#"{"error":"no reply"}"#,
+            r#"{"surface":"0","x":0,"y":0,"error":"cancelled"}"#,
+            r#"{"surface":"0","x":1e100,"y":0}"#,
+            r#"{"surface":"0"}"#,
+            r#"{"x":1,"y":2}"#,
+        ] {
+            assert_eq!(parse_tab_drop(reply), None);
+        }
+        assert_eq!(
+            parse_tab_drop(r#"{"surface":"0","x":0,"y":0}"#),
+            Some((0, 0., 0.))
+        );
+        assert_eq!(
+            parse_tab_drop(r#"{"surface":"9999999999999999","x":-0.25,"y":123.5}"#),
+            Some((9999999999999999, -0.25, 123.5))
+        );
+    }
 
     #[test]
     fn a_copy_on_a_shared_display_asks_the_engine_to_write_its_clipboard() {

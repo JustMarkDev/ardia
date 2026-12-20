@@ -3541,6 +3541,13 @@ const sharedSeatReverts = [
   ["a copy on a shared display goes to the host that owns the data device", /if write_clipboard_through_host\(host, &item\) \{\s*return;\s*\}\s*/],
 ];
 
+test("Wayland tab drags start on the host device while the pointer is grabbed", () => {
+  const client = read(waylandClient);
+  assert.match(client, /get_pointer_window\(&mut state, &origin\)/);
+  assert.match(client, /host\.start_tab_drag\(\s*surface\.id\(\)\.as_ptr\(\)[^,]+,\s*origin\.as_ptr\(\)/);
+  assert.doesNotMatch(client, /refresh_hyprland_pointer|pointer_after_release/);
+});
+
 test("GPUI on Chromium's shared Wayland display leaves the seat one data device, Chromium's, and copies through it", () => {
   assert.deepEqual(sharedSeatDeviceBreaks(read(waylandClient)), [], "mutter keeps only a client's last wl_data_device and Hyprland only its first, so a second device in the shared connection starves one side of every selection (#8794, #7658)");
 });

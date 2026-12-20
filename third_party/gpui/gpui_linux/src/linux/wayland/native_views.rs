@@ -96,7 +96,7 @@ pub(crate) fn placement_shown(shown: PlacementShown) {
     }
 }
 
-fn owner_of(key: usize) -> Option<(Rc<WaylandNativeViews>, NativeViewId)> {
+pub(super) fn owner_of(key: usize) -> Option<(Rc<WaylandNativeViews>, NativeViewId)> {
     OWNERS.with_borrow(|owners| {
         let (views, id) = owners.get(&key)?;
         Some((views.upgrade()?, *id))

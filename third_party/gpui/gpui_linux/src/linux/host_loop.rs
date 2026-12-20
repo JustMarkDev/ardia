@@ -36,6 +36,20 @@ pub trait HostLoop {
 
     fn set_display_dispatch(&self, _dispatch: Option<Box<dyn FnMut()>>) {}
 
+    fn start_tab_drag(
+        &self,
+        _window: u64,
+        _origin: u64,
+        _serial: u32,
+        _drop: Box<dyn FnOnce(u64, f32, f32)>,
+    ) -> bool {
+        false
+    }
+
+    fn cancel_tab_drag(&self) -> bool {
+        false
+    }
+
     fn set_native_keyboard(&self, _window: u64, _view: Option<u64>) {}
 
     fn claim_native_key(&self, _time: u32, _key: u32) {}

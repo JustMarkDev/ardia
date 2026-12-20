@@ -44,7 +44,7 @@ use super::whole_scene_layer;
 #[derive(Default)]
 pub(crate) struct InputSurfaces {
     surfaces: HashMap<ObjectId, InputSurface>,
-    focused: Option<ObjectId>,
+    pub(crate) focused: Option<ObjectId>,
 }
 struct InputSurface {
     window: WaylandWindowStatePtr,
@@ -130,6 +130,28 @@ pub(crate) fn pointer_position(
     let Some(surface) = input.focused.as_ref().and_then(|id| input.surfaces.get(id)) else {
         return position;
     };
+    window_position(surface, position)
+}
+
+pub(crate) fn tab_target(
+    state: &WaylandClientState,
+    handle: usize,
+    position: Point<Pixels>,
+) -> Option<(WaylandWindowStatePtr, Point<Pixels>)> {
+    let (_, surface) = state
+        .fast_composition_input_surfaces
+        .surfaces
+        .iter()
+        .find(|(id, _)| id.as_ptr() as usize == handle)?;
+    if let Some(native) = &surface.native
+        && !native.upgrade()?.borrow().visible
+    {
+        return None;
+    }
+    Some((surface.window.clone(), window_position(surface, position)))
+}
+
+fn window_position(surface: &InputSurface, position: Point<Pixels>) -> Point<Pixels> {
     surface
         .native
         .as_ref()

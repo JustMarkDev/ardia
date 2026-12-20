@@ -5865,8 +5865,8 @@ impl Window {
     }
 
     #[allow(missing_docs)]
-    pub fn pointer_after_release(&self) -> Option<oneshot::Receiver<Option<crate::PointerTarget>>> {
-        self.platform_window.pointer_after_release()
+    pub fn start_tab_drag(&self) -> Option<oneshot::Receiver<Option<crate::PointerTarget>>> {
+        self.platform_window.start_tab_drag()
     }
 
     #[allow(missing_docs)]

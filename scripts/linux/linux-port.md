@@ -3192,12 +3192,13 @@ These were open at the time of the PR.
   - a shell renderer may send a strip command for another window's strip, which that window's host refuses
     (`The strip is not owned by this window`); the owning window's renderer keeps its own strips in order;
   - that a companion never maps a second toplevel has been confirmed on X11 only, not on Wayland.
-- **Tab drags across windows.** The ghost row stays in the source window. On native Wayland, the sidebar and
-  top strip use the surface entered when the pointer grab ends and its local coordinates. Hyprland 0.56 can
-  keep pointer focus on the source until a surface unmaps. GPUI maps and immediately removes a transparent,
-  input-free one-pixel child of the source to make Hyprland check the pointer again, even when the mouse stays
-  still. A display sync ends the lookup. A leave without an enter in its batch, or a point outside the window
-  in a tiling gap, still tears off the tab. Other compositors keep the original release-batch cutoff.
+- **Tab drags across windows.** The sidebar and top strip keep reordering local until the pointer leaves the
+  source window. On native Wayland the app then starts a drag on Chromium's shared data device. The compositor
+  supplies the destination surface and local coordinates, including over a hosted page. Dropping outside Ardia
+  tears the tab off. The drag offers an empty private format and leaves the clipboard alone. Wayland reports
+  both an unaccepted drop and cancellation as `cancelled`. GPUI waits for pending keyboard input so an Escape
+  delivered with that event cancels the drag. A compositor that consumes Escape can make it indistinguishable
+  from an empty desktop drop.
 - **Wayland focus.** A keyboard switch right after a window maps can be undone. A quit within about 200 ms of moving
   a fullscreen window to another output can save the old output.
 - **Closing the last window during a download** shows Chromium's own download dialog, not an Ardia dialog.

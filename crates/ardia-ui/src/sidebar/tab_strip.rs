@@ -4027,12 +4027,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
     let menu_emit = c.emit.clone();
     let hover_window = c.window.id.clone();
     let move_window = c.window.id.clone();
-    let end_window = c.window.id.clone();
-    let end_out_window = c.window.id.clone();
-    let end_emit = c.emit.clone();
-    let end_out_emit = c.emit.clone();
-    let end_store = c.host.store().clone();
-    let end_out_store = end_store.clone();
     let p = *c.p;
     let ring = (left - 4.0, frame.right - 4.0);
     let index = super::paging_index(c);
@@ -4121,7 +4115,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             if let Some(after) = hold {
                 retarget_local_later(move_window.clone(), after, w, cx);
             }
-            crate::sidebar::drag::note_cross_move(&move_window, event, w, cx);
         })
         .on_drop({
             let drop_window = c.window.id.clone();
@@ -4129,12 +4122,6 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
             move |_: &TabDrag, w, cx| {
                 local_commit(&drop_window, &drop_emit, w, cx);
             }
-        })
-        .on_mouse_up(MouseButton::Left, move |_, w, cx| {
-            crate::sidebar::drag::land_cross(&end_window, &end_store, &end_emit, w, cx)
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, w, cx| {
-            crate::sidebar::drag::land_cross(&end_out_window, &end_out_store, &end_out_emit, w, cx)
         })
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             menu_emit.send(

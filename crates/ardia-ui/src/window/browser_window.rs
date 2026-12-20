@@ -6271,8 +6271,8 @@ impl BrowserWindowView {
         } else {
             Vec::new()
         };
-        let body = div()
-            .id("browser-window")
+        let root = div().id("browser-window");
+        let body = crate::sidebar::drag::track_cross_window(root, &chrome)
             .key_context(
                 match (
                     page_full,
