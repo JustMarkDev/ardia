@@ -254,6 +254,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "arc-swap"
+version = "1.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "ardia-app"
 version = "0.3.0"
 dependencies = [
@@ -619,11 +628,16 @@ dependencies = [
 [[package]]
 name = "ardia-platform"
 version = "0.3.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "ardia-profile"
 version = "0.3.0"
 dependencies = [
+ "ardia-platform",
  "libc",
  "log",
  "mach2",
@@ -667,6 +681,7 @@ dependencies = [
 name = "ardia-state"
 version = "0.3.0"
 dependencies = [
+ "arc-swap",
  "ardia-browsing-core",
  "ardia-import-core",
  "ardia-omnibox",
@@ -708,6 +723,7 @@ dependencies = [
  "ardia-engine",
  "ardia-fs",
  "ardia-mobile-sync",
+ "ardia-platform",
  "ardia-profile",
  "ardia-state",
  "ardia-sync-protocol",
@@ -776,6 +792,7 @@ dependencies = [
 name = "ardia-telemetry"
 version = "0.3.0"
 dependencies = [
+ "ardia-platform",
  "futures",
  "libc",
  "log",

@@ -44,6 +44,7 @@ struct Row {
     frames: Frames,
 }
 
+#[derive(Clone)]
 pub struct Table {
     rows: Vec<Row>,
 }

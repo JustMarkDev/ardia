@@ -449,6 +449,8 @@ const BOUNDARIES: &[(&str, &str)] = &[
     ("cx.spawn(", "executor"),
     ("executor().spawn(", "executor"),
     ("executor.spawn(", "executor"),
+    ("executor.spawn_with_priority(", "executor"),
+    ("executor().spawn_with_priority(", "executor"),
     ("cx.defer(", "executor"),
     ("spawn_local(", "executor"),
     ("spawn_uncounted(", "uncounted"),

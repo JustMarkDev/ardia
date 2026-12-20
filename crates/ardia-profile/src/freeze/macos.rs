@@ -295,10 +295,10 @@ impl Sampler for MainThread {
             return Taken::Declined;
         }
         self.refresh_images();
-        if self.sample(out) {
-            Taken::Stack
-        } else {
-            Taken::Missed
+        match ardia_platform::scheduling::sample_interactively(|| self.sample(out)) {
+            None => Taken::Declined,
+            Some(false) => Taken::Missed,
+            Some(true) => Taken::Stack,
         }
     }
 }

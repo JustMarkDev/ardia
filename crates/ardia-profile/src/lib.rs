@@ -139,7 +139,9 @@ pub fn start(mode: Mode, data_dir: Option<&Path>) -> bool {
     let _ = report_wake();
     let spawned = std::thread::Builder::new()
         .name("ardia-profile".into())
-        .spawn(move || report_loop(mode, at));
+        .spawn(ardia_platform::scheduling::background(move || {
+            report_loop(mode, at)
+        }));
     if let Err(problem) = spawned {
         log::warn!("profiling can't report: {problem}");
     }

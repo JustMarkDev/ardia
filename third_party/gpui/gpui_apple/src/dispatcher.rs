@@ -45,14 +45,13 @@ impl PlatformDispatcher for AppleDispatcher {
             Priority::RealtimeAudio => {
                 panic!("RealtimeAudio priority should use spawn_realtime, not dispatch")
             }
-            Priority::High => DispatchQueueGlobalPriority::High,
-            Priority::Medium => DispatchQueueGlobalPriority::Default,
-            Priority::Low => DispatchQueueGlobalPriority::Low,
+            Priority::High => GlobalQueueIdentifier::QualityOfService(DispatchQoS::UserInteractive),
+            Priority::Medium => GlobalQueueIdentifier::QualityOfService(DispatchQoS::Default),
+            Priority::Low => GlobalQueueIdentifier::Priority(DispatchQueueGlobalPriority::Low),
         };
 
         unsafe {
-            DispatchQueue::global_queue(GlobalQueueIdentifier::Priority(queue_priority))
-                .exec_async_f(context, trampoline);
+            DispatchQueue::global_queue(queue_priority).exec_async_f(context, trampoline);
         }
     }
 

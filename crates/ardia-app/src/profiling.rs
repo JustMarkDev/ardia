@@ -85,11 +85,11 @@ fn submit(event: &'static str, mut fields: Map<String, Value>, epoch: &str) {
 }
 
 pub fn observe_keys(cx: &mut App) {
+    platform::watch_app_active(cx.background_executor());
     if !ardia_profile::ENABLED {
         return;
     }
     platform::watch_input_waits();
-    platform::watch_app_active();
     cx.intercept_keystrokes(|_, window, _| {
         ardia_profile::keystroke_began();
         ardia_profile::note_window_input(window.window_handle().window_id().as_u64());

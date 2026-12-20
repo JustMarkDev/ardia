@@ -656,6 +656,7 @@ impl DiskCache {
         let spawned = std::thread::Builder::new()
             .name("ardia-favicons".into())
             .spawn(move || {
+                ardia_platform::scheduling::ThreadRole::Utility.apply();
                 let mut stores = 0u32;
                 for message in inbox {
                     message.run(|message| match message {

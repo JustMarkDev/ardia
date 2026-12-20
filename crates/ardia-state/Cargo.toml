@@ -9,6 +9,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+arc-swap = "1.8"
 ardia-platform.workspace = true
 ardia-profile.workspace = true
 ardia-theme.workspace = true

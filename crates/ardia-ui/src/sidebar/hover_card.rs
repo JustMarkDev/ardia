@@ -1300,7 +1300,7 @@ fn actions(c: &Chrome, tab: &Tab) -> Vec<AnyElement> {
             ],
         ));
     }
-    let pip = c.host.media_pip_open(&tab.id);
+    let pip = c.media_pip_open(&tab.id);
     let video = pip
         || c.host
             .media_session(&tab.id)

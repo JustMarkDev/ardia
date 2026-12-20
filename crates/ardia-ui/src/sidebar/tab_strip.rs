@@ -2769,7 +2769,7 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
                         ))
                     },
                 )
-                .when(c.host.agent_holds(id), |this| {
+                .when(c.host.agent_holds_in(c.state, id), |this| {
                     this.child(crate::sidebar::tab_row::agent_mark(
                         c,
                         id,

@@ -315,7 +315,7 @@ fn status(
     let corners = row_look::tile_status_corners(under_folder_badge);
     let mute = ardia_state::mute::mute_state(c.state, tab);
     let playing = tab.live.audible || mute.is_some();
-    let pip_open = badges_on && c.host.media_pip_open(&tab.id);
+    let pip_open = badges_on && c.media_pip_open(&tab.id);
     let pip_frame = crate::sidebar::tab_badge_motion::pip(c.window.id.as_str(), &tab.id, pip_open);
     let speaker_frame = if capture.visible() {
         crate::sidebar::tab_badge_motion::speaker_held(
@@ -934,7 +934,7 @@ fn tile(
         ))
         .children(crate::live::views::tile_badge(c, tab))
         .children(status(c, tab, capture, folder.is_some()))
-        .when(c.host.agent_holds(&tab.id), |this| {
+        .when(c.host.agent_holds_in(c.state, &tab.id), |this| {
             this.child(crate::sidebar::tab_row::agent_mark(
                 c,
                 &tab.id,
@@ -1404,7 +1404,7 @@ pub fn pinned_grid(
             };
             let peek_ptr = crate::content::peek_overlay::peek_opened_from(c.state, &tab.id)
                 .map_or(0u64, |peeked| peeked as *const Tab as usize as u64);
-            cap | (u64::from(c.host.media_pip_open(&tab.id)) << 2)
+            cap | (u64::from(c.media_pip_open(&tab.id)) << 2)
                 | (u64::from(
                     crate::sidebar::tile_letters::open_tab(window).as_ref() == Some(&tab.id),
                 ) << 3)

@@ -339,7 +339,8 @@ pub fn dock_clicked(browser_shown: bool) -> bool {
 
 pub fn windows_json() -> Value {
     let now = now_ns();
-    let rows = WATCHDOG.lock().health.all(now);
+    let health = WATCHDOG.lock().health.clone();
+    let rows = health.all(now);
     Value::Array(rows.into_iter().map(Value::Object).collect())
 }
 

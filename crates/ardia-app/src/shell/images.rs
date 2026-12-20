@@ -8,7 +8,7 @@ pub(super) fn install(cx: &mut gpui::App) {
     let fallback = cx.http_client();
     cx.set_http_client(Arc::new(BoundedImageHttpClient::new(async move {
         executor
-            .spawn(async move {
+            .spawn_with_priority(gpui::Priority::Low, async move {
                 reqwest_client::ReqwestClient::user_agent(&agent)
                     .map(|client| Arc::new(client) as ImageClient)
                     .unwrap_or(fallback)

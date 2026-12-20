@@ -88,6 +88,7 @@ where
         .name("ardia-sync-folder".into())
         .spawn(move || {
             let _counting = carried.enter();
+            ardia_platform::scheduling::ThreadRole::Utility.apply();
             let (state, exists) = probe_fn(target.as_deref());
             let Some(coordinator) = me.upgrade() else {
                 return;
@@ -277,6 +278,7 @@ impl AppCoordinator {
             .name("ardia-sync-status".into())
             .spawn(move || {
                 let _counting = carried.enter();
+                ardia_platform::scheduling::ThreadRole::Utility.apply();
                 let status = read_status(&data_dir);
                 if let Some(coordinator) = me.upgrade() {
                     coordinator.post(move |coordinator| {

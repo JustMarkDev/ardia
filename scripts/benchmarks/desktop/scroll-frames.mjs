@@ -60,6 +60,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { devtools, launch, sleep } from "../../lib/instance.mjs";
+import { withPagePressure } from "./cpu-pressure.mjs";
 import { browserBusyMs, frameRates, rate, scrollDrawFailure, scrollLatency } from "./frame-rates.mjs";
 import { medianOrNull as median } from "./median.mjs";
 import { armLaunchOptions, parseArm } from "./scroll-frames-arm.mjs";
@@ -74,6 +75,7 @@ const { values: opt } = parseArgs({
     reps: { type: "string", default: "3" },
     rounds: { type: "string", default: "1" },
     cases: { type: "string" },
+    "pressure-host": { type: "string" },
     "cpu-throttle": { type: "string", default: "1" },
     port: { type: "string", default: "9561" },
     "page-port": { type: "string", default: "9571" },
@@ -344,40 +346,43 @@ try {
           const wins = windowsOf(inst.pid);
           const w = wins.find((w) => w.b.X === geo.x && w.b.Y === geo.y) ?? wins[0];
           const at = { x: Math.round(geo.x + geo.ow - geo.iw / 2), y: Math.round(geo.y + geo.oh / 2) };
-          await traceStart(b);
-          await sleep(300);
-          const done = [];
-          for (let r = 0; r < reps; r++) {
-            if (c.pdf) {
-              const pageUrl = `http://127.0.0.1:${pagePort}/${c.page}`;
-              if (r > 0) await d.send("Page.navigate", { url: pageUrl }).then(() => sleep(1500));
-              const args = ["postscroll", String(inst.pid), String(w.id), String(at.x), String(at.y), String(w.b.X), String(w.b.Y), c.src, String(c.rate ?? 120)];
-              done.push(await pdfRep({ inst, pageUrl, r, postscroll: { acperf, args } }));
-              continue;
+          const { done, busy } = await withPagePressure(opt["pressure-host"], async () => {
+            await traceStart(b);
+            await sleep(300);
+            const done = [];
+            for (let r = 0; r < reps; r++) {
+              if (c.pdf) {
+                const pageUrl = `http://127.0.0.1:${pagePort}/${c.page}`;
+                if (r > 0) await d.send("Page.navigate", { url: pageUrl }).then(() => sleep(1500));
+                const args = ["postscroll", String(inst.pid), String(w.id), String(at.x), String(at.y), String(w.b.X), String(w.b.Y), c.src, String(c.rate ?? 120)];
+                done.push(await pdfRep({ inst, pageUrl, r, postscroll: { acperf, args } }));
+                continue;
+              }
+              await d.eval("__probe.reset()");
+              await sleep(1500);
+              const mark = `scroll-frames-${r}`;
+              const now0 = await d.eval(`(__probe.start(${!c.noRaf}), performance.mark(${JSON.stringify(mark)}), performance.now())`);
+              if (c.src === "idle") await sleep(3000);
+              else if (c.src === "keys") await keys(d);
+              else if (c.src === "trackhold") {
+                const p = spawnSync(acperf, ["postmouse", String(inst.pid), String(w.id), String(at.x - 8), String(at.y), String(w.b.X), String(w.b.Y), "3000"], { encoding: "utf8", timeout: 20000 });
+                if (p.status !== 0) throw new Error(`acperf postmouse: ${p.stderr}`);
+              }
+              else {
+                const p = spawnSync(acperf, ["postscroll", String(inst.pid), String(w.id), String(at.x), String(at.y), String(w.b.X), String(w.b.Y), c.src, String(c.rate ?? 120)], { encoding: "utf8", timeout: 20000 });
+                if (p.status !== 0) throw new Error(`acperf postscroll: ${p.stderr}`);
+              }
+              await sleep(900);
+              done.push({ mark, now0, idle: c.src === "idle", res: await d.eval("__probe.stop()") });
             }
-            await d.eval("__probe.reset()");
-            await sleep(1500);
-            const mark = `scroll-frames-${r}`;
-            const now0 = await d.eval(`(__probe.start(${!c.noRaf}), performance.mark(${JSON.stringify(mark)}), performance.now())`);
-            if (c.src === "idle") await sleep(3000);
-            else if (c.src === "keys") await keys(d);
-            else if (c.src === "trackhold") {
-              const p = spawnSync(acperf, ["postmouse", String(inst.pid), String(w.id), String(at.x - 8), String(at.y), String(w.b.X), String(w.b.Y), "3000"], { encoding: "utf8", timeout: 20000 });
-              if (p.status !== 0) throw new Error(`acperf postmouse: ${p.stderr}`);
-            }
-            else {
-              const p = spawnSync(acperf, ["postscroll", String(inst.pid), String(w.id), String(at.x), String(at.y), String(w.b.X), String(w.b.Y), c.src, String(c.rate ?? 120)], { encoding: "utf8", timeout: 20000 });
-              if (p.status !== 0) throw new Error(`acperf postscroll: ${p.stderr}`);
-            }
-            await sleep(900);
-            done.push({ mark, now0, idle: c.src === "idle", res: await d.eval("__probe.stop()") });
-          }
+            return done;
+          });
           const events = await traceStop(b);
           const saver = arm.battery ? batterySaverLines(inst).at(-1) : null;
           if (arm.battery && !(saver?.on && saver.active)) throw new Error(`Battery Saver turned off during ${c.id}: ${JSON.stringify(saver)}`);
           for (const rep of done)
             for (const found of c.pdf ? pdfRates(events, rep, refreshMs) : [analyse(events, rep, refreshMs)]) {
-              const row = { round, arm: arm.label, case: c.id, ...found };
+              const row = { round, arm: arm.label, case: c.id, ...found, busy };
               results.push(row);
               console.error(JSON.stringify(row));
             }

@@ -512,7 +512,7 @@ fn icon_face(
 }
 
 fn pip_button(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
-    let open = c.host.media_pip_open(&tab.id);
+    let open = c.media_pip_open(&tab.id);
     let frame = crate::sidebar::tab_badge_motion::pip(c.window.id.as_str(), &tab.id, open);
     if !frame.visible() {
         return None;
@@ -1121,7 +1121,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         .on_mouse_up_out(MouseButton::Middle, middle_cancel(c, tab));
     let payload = drag_payload_with(c, tab, favicon.clone(), container);
     let row = attach_row_drag_with(row, c, tab, &drops, payload);
-    let row = row.when(c.host.agent_holds(&tab.id), |row| {
+    let row = row.when(c.host.agent_holds_in(c.state, &tab.id), |row| {
         row.child(agent_row_mark(c, &tab.id))
     });
     let hold = drag::group_hold(c, &tab.id);

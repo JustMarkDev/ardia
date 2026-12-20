@@ -102,7 +102,7 @@ pub fn load(dir: Option<PathBuf>, loaded: impl FnOnce(bool) + Send + 'static) {
     let finishes = Arc::clone(&loads);
     let scope = ControlScope::current();
     let started =
-        crate::counted::thread_under("ardia-app-icon-load", crate::counted::token(), move || {
+        crate::counted::utility_under("ardia-app-icon-load", crate::counted::token(), move || {
             scope.run(|| {
                 let id = dir.as_ref().and_then(read);
                 let changed = STORE.with(|store| {
@@ -167,6 +167,7 @@ fn start_writer(dir: DataDir, writes: Arc<Writes>) {
         .name("ardia-app-icon-save".into())
         .spawn(move || {
             let _counting = carried.enter();
+            ardia_platform::scheduling::ThreadRole::Utility.apply();
             scope.run(|| write_until_settled(&dir, &writer));
         });
     if let Err(problem) = started {
@@ -276,7 +277,7 @@ pub fn prepare(id: &'static str, ready: impl FnOnce() + Send + 'static) {
     }
     let scope = ControlScope::current();
     let dir = STORE.with(|store| store.dir.clone());
-    let started = crate::counted::thread_under(
+    let started = crate::counted::utility_under(
         "ardia-app-icon-prepare",
         crate::counted::token(),
         move || {

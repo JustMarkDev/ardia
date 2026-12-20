@@ -9,6 +9,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+ardia-platform.workspace = true
 ardia-fs.workspace = true
 ardia-sync-protocol.workspace = true
 ardia-theme.workspace = true

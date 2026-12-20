@@ -57,6 +57,12 @@ impl Carried {
         job()
     }
 
+    pub(crate) fn start_utility(self, name: &str, job: impl FnOnce() + Send + 'static) {
+        let _ = std::thread::Builder::new().name(name.into()).spawn(
+            ardia_platform::scheduling::background(move || self.run(job)),
+        );
+    }
+
     fn enter(&self) -> Entered {
         Entered {
             previous: ENTERED

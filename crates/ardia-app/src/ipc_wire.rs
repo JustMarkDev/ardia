@@ -184,15 +184,13 @@ fn answer_parsed(
     let usage = method == "workspace" && params.get("usage") == Some(&Value::Bool(true));
     let answers_later = crate::control_ops::table::find(&method)
         .filter(|entry| matches!(entry.run, crate::control_ops::table::Run::Later(_)));
-    let waits = coordinator.control_wait(
-        if let Some(wait) = answers_later.and_then(|entry| entry.wait) {
-            wait
-        } else if socket_family == "cli_socket_calls_workspace" {
-            APPLY_TIMEOUT
-        } else {
-            ANSWER_TIMEOUT
-        },
-    );
+    let waits = if let Some(wait) = answers_later.and_then(|entry| entry.wait) {
+        wait
+    } else if socket_family == "cli_socket_calls_workspace" {
+        APPLY_TIMEOUT
+    } else {
+        ANSWER_TIMEOUT
+    };
     let ticket =
         crate::request_ticket::Ticket::admitted(coordinator.clock(), waits, abandoned.clone());
     if let Some(entry) = answers_later {

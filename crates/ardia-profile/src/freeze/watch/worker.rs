@@ -96,7 +96,9 @@ pub(in crate::platform::freeze) fn spawn(
     let thread_timer = timer.clone();
     let spawned = std::thread::Builder::new()
         .name("ardia-freeze-watch".into())
-        .spawn(move || watch(&mut main, thread_timer.as_deref()));
+        .spawn(ardia_platform::scheduling::background(move || {
+            watch(&mut main, thread_timer.as_deref())
+        }));
     match spawned {
         Ok(handle) => {
             attach_watchdog(

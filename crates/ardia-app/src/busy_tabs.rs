@@ -506,6 +506,7 @@ impl AppCoordinator {
         let sampling = std::thread::Builder::new()
             .name("ardia-child-cpu".into())
             .spawn(move || {
+                ardia_platform::scheduling::ThreadRole::Utility.apply();
                 let _ = done.send(crate::child_cpu::sample());
             });
         if sampling.is_err() {

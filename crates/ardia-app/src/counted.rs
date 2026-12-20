@@ -33,14 +33,14 @@ pub(crate) fn prepare_in_background<T: Send + 'static>(
         let scope = ardia_telemetry::scope::Carried::here();
         let carried = carried();
         executor
-            .spawn(async move {
+            .spawn_with_priority(gpui::Priority::Low, async move {
                 scope.run(|| {
                     let _counting = carried.enter();
                     job();
                 });
             })
             .detach();
-    } else if let Err(error) = thread_under(name, token(), job) {
+    } else if let Err(error) = utility_under(name, token(), job) {
         log::debug!("{name} worker unavailable: {error}");
     }
     receive
@@ -57,7 +57,7 @@ impl AppCoordinator {
         let publish = move |value| scope.run(|| counting_under(token, || report(value)));
         if let Some(executor) = self.background_executor.get() {
             executor
-                .spawn(async move {
+                .spawn_with_priority(gpui::Priority::Low, async move {
                     if let Ok(value) = reply.await {
                         publish(value);
                     }

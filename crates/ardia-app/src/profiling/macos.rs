@@ -35,7 +35,7 @@ pub(crate) fn watch_input_waits() {
     });
 }
 
-pub(crate) fn watch_app_active() {
+pub(crate) fn watch_app_active(executor: &gpui::BackgroundExecutor) {
     use std::ptr::NonNull;
     use std::sync::Once;
 
@@ -44,18 +44,31 @@ pub(crate) fn watch_app_active() {
 
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
-        ardia_profile::set_app_active(crate::main_thread::mac::app_active());
+        let executor = executor.clone();
+        let activity = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let update = move |active: bool| {
+            ardia_profile::set_app_active(active);
+            if active {
+                activity.borrow_mut().get_or_insert_with(|| {
+                    executor.prevent_app_nap("Ardia is handling foreground input")
+                });
+            } else {
+                activity.borrow_mut().take();
+            }
+        };
+        update(crate::main_thread::mac::app_active());
         for (name, active) in [
             ("NSApplicationDidBecomeActiveNotification", true),
             ("NSApplicationDidResignActiveNotification", false),
         ] {
+            let update = update.clone();
             let handler = RcBlock::new(move |_: NonNull<AnyObject>| {
-                ardia_profile::set_app_active(active);
+                update(active);
             });
             crate::note_center::observe_forever(
                 crate::note_center::Center::App,
                 name,
-                crate::note_center::Queue::Posting,
+                crate::note_center::Queue::Main,
                 &handler,
             );
         }

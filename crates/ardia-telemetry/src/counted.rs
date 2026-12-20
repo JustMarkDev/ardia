@@ -231,6 +231,14 @@ impl<T> Counted<T> {
     }
 }
 
+pub fn utility_under(
+    name: &str,
+    token: Token,
+    job: impl FnOnce() + Send + 'static,
+) -> std::io::Result<()> {
+    thread_under(name, token, ardia_platform::scheduling::background(job))
+}
+
 pub fn thread_under(
     name: &str,
     token: Token,

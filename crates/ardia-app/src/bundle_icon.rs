@@ -507,6 +507,7 @@ impl BundleIconWriter {
             .name("ardia-bundle-icon".into())
             .spawn(move || {
                 let _counting = carried.enter();
+                ardia_platform::scheduling::ThreadRole::Utility.apply();
                 me.sync_now(ticket, &shown);
             });
         spawned

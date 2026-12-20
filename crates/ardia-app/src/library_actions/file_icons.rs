@@ -244,7 +244,7 @@ impl AppCoordinator {
     fn start_drawing_file_icons(&self) {
         let me = self.weak();
         let started =
-            crate::counted::thread_under("ardia-file-icon", crate::counted::token(), move || {
+            crate::counted::utility_under("ardia-file-icon", crate::counted::token(), move || {
                 loop {
                     let next = match me.upgrade() {
                         Some(coordinator) => coordinator.bridge.lock().file_icons.next(),

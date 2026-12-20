@@ -125,7 +125,9 @@ fn launch_events_later(
     let scope = scope::Carried::here();
     let spawned = std::thread::Builder::new()
         .name("ardia-telemetry-launch".into())
-        .spawn(move || scope.run(|| run(&queued)));
+        .spawn(ardia_platform::scheduling::background(move || {
+            scope.run(|| run(&queued))
+        }));
     if spawned.is_err() {
         run(&job);
     }

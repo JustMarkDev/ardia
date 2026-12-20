@@ -288,15 +288,13 @@ pub fn start(config: Config) -> (Arc<Client>, ClientSession) {
         let client = client.clone();
         let results = client.tx.clone();
         let scope = client.scope.clone();
-        let _ = std::thread::Builder::new()
-            .name("ardia-telemetry-upload".into())
-            .spawn(move || scope.run(|| upload_loop(client, job_rx, results)));
+        scope.start_utility("ardia-telemetry-upload", move || {
+            upload_loop(client, job_rx, results)
+        });
     }
     let worker = Worker::new(client.clone(), jobs);
     let scope = client.scope.clone();
-    let _ = std::thread::Builder::new()
-        .name("ardia-telemetry".into())
-        .spawn(move || scope.run(|| worker.run(rx)));
+    scope.start_utility("ardia-telemetry", move || worker.run(rx));
     set_current(Some(client.clone()));
     if let Some((reason, turned_sharing_on)) = ended {
         client.capture_watch_ended(reason, turned_sharing_on, None);

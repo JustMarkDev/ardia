@@ -439,6 +439,9 @@ pub fn install(
     mode: ShellMode,
 ) {
     Shell::install_identity(cx);
+    if !ardia_platform::scheduling::ThreadRole::Interactive.apply() {
+        log::debug!("the host kept the UI thread at its existing priority");
+    }
     images::install(cx);
     let icons = coordinator.weak();
     ardia_ui::primitives::favicon::start_data_uri_decoder(cx, move |uri, theme| {

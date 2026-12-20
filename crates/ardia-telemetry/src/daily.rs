@@ -234,7 +234,9 @@ pub fn start_daily(
     let scope = crate::scope::Carried::here();
     let _ = std::thread::Builder::new()
         .name("ardia-telemetry-daily".into())
-        .spawn(move || scope.run(|| daily_loop(client, existing_install, channel)));
+        .spawn(ardia_platform::scheduling::background(move || {
+            scope.run(|| daily_loop(client, existing_install, channel))
+        }));
 }
 
 fn daily_loop(

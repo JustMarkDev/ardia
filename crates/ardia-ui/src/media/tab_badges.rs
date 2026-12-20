@@ -75,10 +75,9 @@ pub fn with_capture_frame(
     favicon: AnyElement,
     frame: crate::sidebar::tab_badge_motion::CaptureFrame,
 ) -> AnyElement {
-    let active = c.host.tab_capture(&tab.id);
     match frame.badge.filter(|_| frame.visible()) {
         Some(badge) => div()
-            .when(active.is_some(), |this| {
+            .when(frame.active, |this| {
                 let id = tab.id.clone();
                 this.debug_selector(move || format!("capture-badge:{}", id.as_str()))
             })

@@ -8,7 +8,7 @@ use crate::coordinator::ShellEffect;
 
 impl AppCoordinator {
     pub fn control_gate(&self) -> Arc<ControlGate> {
-        self.bridge.lock().control_gate.clone()
+        Arc::clone(&self.control_gate)
     }
 
     pub fn control_policy(&self) -> Arc<Policy> {

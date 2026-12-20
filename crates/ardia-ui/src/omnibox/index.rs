@@ -192,7 +192,7 @@ impl CommandPanel {
         static PREWARM: std::sync::Once = std::sync::Once::new();
         PREWARM.call_once(|| {
             cx.background_executor()
-                .spawn(async {
+                .spawn_with_priority(gpui::Priority::Low, async {
                     let _ = super::Bangs::bundled();
                 })
                 .detach();
@@ -234,7 +234,7 @@ impl CommandPanel {
         let (cache, old) = self.prepare_index(state, window);
         if let Some(old) = old {
             cx.background_executor()
-                .spawn(async move { drop(old) })
+                .spawn_with_priority(gpui::Priority::Low, async move { drop(old) })
                 .detach();
         }
         if let Some(data) = cache.data.get() {
@@ -259,11 +259,13 @@ impl CommandPanel {
         }
         let data = Arc::clone(&cache.data);
         let source = state.clone();
-        let build = cx.background_executor().spawn(async move {
-            if Arc::strong_count(&data) > 1 {
-                let _ = data.set(IndexedState::build(&source, &profile));
-            }
-        });
+        let build = cx
+            .background_executor()
+            .spawn_with_priority(gpui::Priority::Low, async move {
+                if Arc::strong_count(&data) > 1 {
+                    let _ = data.set(IndexedState::build(&source, &profile));
+                }
+            });
         cx.spawn(async move |cx| {
             build.await;
             let _ = input.update(cx, |_, cx| cx.emit(IndexReady));

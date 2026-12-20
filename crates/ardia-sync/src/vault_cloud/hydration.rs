@@ -91,6 +91,7 @@ impl HydrationQueue {
         let spawned = std::thread::Builder::new()
             .name("ardia-sync-hydrate".into())
             .spawn(move || {
+                ardia_platform::scheduling::ThreadRole::Utility.apply();
                 struct Release {
                     queue: Arc<HydrationQueue>,
                     path: PathBuf,

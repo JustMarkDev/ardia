@@ -271,6 +271,22 @@ fn display_id(data: &Value) -> Option<u32> {
 }
 
 impl AppCoordinator {
+    pub(crate) fn note_capture_activity(&self, bridge: &crate::coordinator::Bridge, started: bool) {
+        use std::sync::atomic::Ordering;
+        if started {
+            self.capture_possible.store(true, Ordering::Release);
+        } else if self.capture_possible.load(Ordering::Relaxed)
+            && bridge.share.capturing.is_empty()
+            && bridge.share.popup_capturing.is_empty()
+            && !bridge
+                .tab_runtime
+                .values()
+                .any(|runtime| runtime.capturing())
+        {
+            self.capture_possible.store(false, Ordering::Release);
+        }
+    }
+
     pub(crate) fn note_share_event(&self, event: &EngineEvent) {
         match event {
             EngineEvent::PageMessage { tab, message } => match self.state_tab(*tab) {
@@ -1538,6 +1554,10 @@ mod tests {
         );
         assert!(app.media_access(&tab).screen);
         assert!(app.shared_tab(&other));
+        assert_eq!(
+            app.tab_capture(&other),
+            Some(ardia_ui::host_data::CaptureBadge::Screen)
+        );
         let (capturer, share) = app.share_bar_for(&other).expect("the share bar");
         assert_eq!(capturer, tab);
         assert_eq!(share.captured, other);
@@ -1553,6 +1573,10 @@ mod tests {
         pump_share(&app);
         assert!(app.tab_capture(&tab).is_none());
         assert!(!app.shared_tab(&other));
+        assert!(
+            !app.capture_possible
+                .load(std::sync::atomic::Ordering::Acquire)
+        );
     }
 
     #[test]

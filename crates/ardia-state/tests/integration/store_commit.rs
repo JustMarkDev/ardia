@@ -159,3 +159,29 @@ fn every_update_is_delivered_under_the_stamp_of_the_dispatch_that_made_it() {
         "the second update was delivered by the first thread under its stamp"
     );
 }
+
+#[test]
+fn a_render_snapshot_can_read_the_last_publication_while_a_commit_hook_runs() {
+    let store = store();
+    let before = store.snapshot();
+    let (writing, entered) = mpsc::sync_channel(0);
+    let (release, resume) = mpsc::channel();
+    let resume = Mutex::new(resume);
+    store.on_commit(move |state| {
+        if state.settings.cli_control {
+            writing.send(()).unwrap();
+            resume
+                .lock()
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the reader waited for commit");
+        }
+    });
+    let writer = Arc::clone(&store);
+    let worker = std::thread::spawn(move || set_control(&writer, true));
+    entered.recv().unwrap();
+    let during = store.snapshot();
+    release.send(()).unwrap();
+    worker.join().unwrap();
+    assert!(Arc::ptr_eq(&before, &during));
+    assert!(store.snapshot().settings.cli_control);
+}

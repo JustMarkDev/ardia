@@ -1,0 +1,31 @@
+id: blocking-frame-path
+language: rust
+severity: error
+message: "[ardia perf] frame and snapshot reads must not wait on workers or create unprioritized threads"
+note: "Publish immutable state for readers. Schedule I/O outside the render path on a utility worker."
+files:
+  - crates/ardia-ui/src/**
+  - crates/ardia-state/src/store.rs
+  - crates/ardia-app/src/control_doorbell/coordinator.rs
+  - crates/ardia-app/src/coordinator/ui_host.rs
+rule:
+  all:
+    - any:
+        - matches: blocking-call
+        - pattern: $S.lock()
+        - pattern: $S.read()
+        - pattern: $S.write()
+        - pattern: std::thread::spawn($$$)
+        - pattern: thread::spawn($$$)
+        - pattern: std::thread::Builder::new()
+        - pattern: thread::Builder::new()
+    - inside:
+        stopBy: end
+        kind: function_item
+        has:
+          field: name
+          regex: ^(render|render_root|request_layout|prepaint|paint|snapshot|control_gate|capture_frame|with_capture_frame)$
+    - not:
+        matches: in-deferred-closure
+    - not:
+        matches: in-test-code

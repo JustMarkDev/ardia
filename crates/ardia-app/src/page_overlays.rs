@@ -158,8 +158,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn agent_marks(&self, tab: &TabId) -> bool {
-        crate::control_tabs::held_by_cli(tab)
-            && crate::control_methods::eligible_tab(&self.store().snapshot(), tab.as_str())
+        ardia_ui::UiHost::agent_holds_in(self, &self.store().snapshot(), tab)
     }
 
     pub(crate) fn navigation_steps_of(&self, tab: &TabId) -> Vec<NavigationStep> {

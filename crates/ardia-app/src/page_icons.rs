@@ -99,7 +99,7 @@ impl WorkerSlot {
 fn spawn_page_icon_worker() -> std::io::Result<PageIconSender> {
     let (sender, inbox) =
         mpsc::sync_channel::<crate::counted::Counted<PageIconJob>>(MAX_PAGE_ICON_JOBS);
-    crate::counted::thread_under("ardia-page-icons", None, move || {
+    crate::counted::utility_under("ardia-page-icons", None, move || {
         for job in inbox {
             job.run(|job| {
                 if job.coordinator.strong_count() == 0 {

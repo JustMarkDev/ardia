@@ -926,7 +926,7 @@ fn start_writer(path: PathBuf) -> Option<Sender<PrefWrite>> {
 fn spawn_writer(mut save: impl FnMut(&str) + Send + 'static) -> Option<Sender<PrefWrite>> {
     let (writer, writes) = std::sync::mpsc::channel::<PrefWrite>();
     let started =
-        crate::counted::thread_under("update-settings", crate::counted::token(), move || {
+        crate::counted::utility_under("update-settings", crate::counted::token(), move || {
             while let Ok(first) = writes.recv() {
                 let mut newest = None;
                 let mut flushes = Vec::new();

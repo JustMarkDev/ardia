@@ -368,13 +368,6 @@ impl AppCoordinator {
         Ok(json!({ "opened": opened }))
     }
 
-    pub(crate) fn control_wait(&self, wait: std::time::Duration) -> std::time::Duration {
-        self.bridge
-            .lock()
-            .control_wait_cap
-            .map_or(wait, |cap| wait.min(cap))
-    }
-
     pub(crate) fn control_admits(&self, connection: u64, method: &str) -> Result<(), ControlError> {
         if connection == 0 {
             return Ok(());

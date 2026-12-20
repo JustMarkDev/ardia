@@ -1989,7 +1989,7 @@ async fn run_off_main<T: Send + 'static>(
     let slot = Arc::new(Mutex::new(Some(job)));
     let worker_slot = Arc::clone(&slot);
     let started =
-        crate::counted::thread_under("ardia-bookmarks", crate::counted::token(), move || {
+        crate::counted::utility_under("ardia-bookmarks", crate::counted::token(), move || {
             if let Some(work) = worker_slot.lock().take() {
                 let out = work();
                 let _ = tx.send(out);

@@ -1,0 +1,12 @@
+id: blocking-frame-path
+valid:
+  - "fn snapshot(&self) -> Arc<State> { self.shared.state.load_full() }"
+  - "fn render() { let ready = cache.try_lock(); }"
+  - "fn ingest() { cache.lock().insert(item); }"
+invalid:
+  - "fn snapshot(&self) -> Arc<State> { Arc::clone(&self.shared.state.read()) }"
+  - "fn render_root() { let b = self.bridge.lock(); }"
+  - "fn paint() { let color = std::fs::read(path); }"
+  - "fn request_layout() { std::thread::spawn(move || work()); }"
+  - "fn prepaint() { thread::Builder::new().spawn(worker); }"
+  - "fn control_gate(&self) -> Arc<Gate> { self.bridge.lock().control_gate.clone() }"

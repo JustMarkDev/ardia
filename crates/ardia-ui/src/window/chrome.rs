@@ -58,6 +58,7 @@ impl ChromeUi {
 
 #[derive(Clone, Default)]
 pub(crate) struct RenderMemo {
+    pip: std::cell::OnceCell<crate::host::PipTabs>,
     pub(crate) drops: std::cell::OnceCell<crate::sidebar::drag::DropContext>,
 }
 
@@ -79,6 +80,13 @@ pub struct Chrome<'a> {
 }
 
 impl<'a> Chrome<'a> {
+    pub(crate) fn media_pip_open(&self, tab: &ardia_state::TabId) -> bool {
+        self.memo
+            .pip
+            .get_or_init(|| self.host.media_pip_tabs())
+            .contains(tab)
+    }
+
     pub fn ink(&self) -> Chrome<'a> {
         let look = self.look.ink();
         Chrome {

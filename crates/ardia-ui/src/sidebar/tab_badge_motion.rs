@@ -200,6 +200,7 @@ impl PipFrame {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CaptureFrame {
+    pub active: bool,
     pub presence: f32,
     pub badge: Option<CaptureBadge>,
     pub moving: bool,
@@ -496,6 +497,7 @@ pub fn capture(window: &str, tab: &TabId, badge: Option<CaptureBadge>) -> Captur
         let kept = visible.then_some(entry.badge).flatten();
         wb.note_moving(tab, until);
         CaptureFrame {
+            active: badge.is_some(),
             presence,
             badge: kept,
             moving,

@@ -495,6 +495,7 @@ pub fn start(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) {
         .name("config-theme".into())
         .spawn(move || {
             let _counting = carried.enter();
+            ardia_platform::scheduling::ThreadRole::Utility.apply();
             read_at_launch(&theme, &reader);
             theme.watch();
             theme.reconcile();

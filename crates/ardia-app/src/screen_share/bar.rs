@@ -108,7 +108,7 @@ impl AppCoordinator {
         let ended = {
             let mut bridge = self.bridge.lock();
             let share = &mut bridge.share;
-            if screen {
+            let ended = if screen {
                 share.capturing.insert(tab.clone());
                 None
             } else {
@@ -117,7 +117,9 @@ impl AppCoordinator {
                     .remove(tab)
                     .then(|| share.shares.get(tab).map(|held| ids_of(held)))
                     .flatten()
-            }
+            };
+            self.note_capture_activity(&bridge, screen);
+            ended
         };
         if let Some(ids) = ended {
             let tab = tab.clone();
@@ -312,9 +314,42 @@ impl AppCoordinator {
         self.signal.emit(HostTopics::PAGE);
     }
 
-    pub(crate) fn shared_tab(&self, tab: &TabId) -> bool {
-        let bridge = self.bridge.lock();
-        let share = &bridge.share;
+    pub(crate) fn capture_badge_for(
+        &self,
+        tab: &TabId,
+    ) -> Option<ardia_ui::host_data::CaptureBadge> {
+        if !self
+            .capture_possible
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return None;
+        }
+        let (access, popups) = {
+            let bridge = self.bridge.lock();
+            if bridge.share.shared_tab(tab) {
+                return Some(ardia_ui::host_data::CaptureBadge::Screen);
+            }
+            (
+                bridge.runtime(tab).media_access.unwrap_or_default(),
+                bridge.share.popup_capturing.clone(),
+            )
+        };
+        let screen = access.screen
+            || popups
+                .into_iter()
+                .any(|popup| self.popup_target(popup).as_ref() == Some(tab));
+        ardia_ui::host_data::capture_badge(access.camera, access.microphone, screen)
+    }
+
+    #[cfg(test)]
+    pub(super) fn shared_tab(&self, tab: &TabId) -> bool {
+        self.bridge.lock().share.shared_tab(tab)
+    }
+}
+
+impl ShareState {
+    fn shared_tab(&self, tab: &TabId) -> bool {
+        let share = self;
         let captures = |live: &Vec<TabShare>| live.iter().any(|held| &held.captured == tab);
         share
             .shares

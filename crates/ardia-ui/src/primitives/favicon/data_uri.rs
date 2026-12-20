@@ -79,7 +79,7 @@ pub fn start_data_uri_decoder(
         while let Some(batch) = batches.next().await {
             let results = cx
                 .background_executor()
-                .spawn(async move {
+                .spawn_with_priority(gpui::Priority::Low, async move {
                     batch
                         .into_iter()
                         .map(|job| {

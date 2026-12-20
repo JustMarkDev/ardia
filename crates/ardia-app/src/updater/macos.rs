@@ -81,19 +81,21 @@ pub fn read_feed(
     let os = crate::telemetry::os_version().unwrap_or_default();
     let current = info_string("CFBundleVersion").unwrap_or_default();
     let failed = build.clone();
-    let started = crate::counted::thread_under("update-feed", crate::counted::token(), move || {
-        let names: Vec<&str> = allowed.iter().map(String::as_str).collect();
-        let outcome = crate::net::shared()
-            .and_then(|transport| transport.send("GET", &feed, &[], None).ok())
-            .filter(|reply| reply.ok())
-            .ok_or(())
-            .and_then(|reply| {
-                crate::update_cadence::feed_read(&reply.text(), &names, &os, &current).map_err(drop)
+    let started =
+        crate::counted::utility_under("update-feed", crate::counted::token(), move || {
+            let names: Vec<&str> = allowed.iter().map(String::as_str).collect();
+            let outcome = crate::net::shared()
+                .and_then(|transport| transport.send("GET", &feed, &[], None).ok())
+                .filter(|reply| reply.ok())
+                .ok_or(())
+                .and_then(|reply| {
+                    crate::update_cadence::feed_read(&reply.text(), &names, &os, &current)
+                        .map_err(drop)
+                });
+            later(std::time::Duration::ZERO, move || {
+                super::staged_checked(build, channel, generation, outcome)
             });
-        later(std::time::Duration::ZERO, move || {
-            super::staged_checked(build, channel, generation, outcome)
         });
-    });
     if let Err(problem) = started {
         log::warn!("[updater] couldn't read the update feed: {problem}");
         super::staged_checked(failed, channel, generation, Err(()));

@@ -33,11 +33,13 @@ fn warm_off_main() {
     let _ = std::thread::Builder::new()
         .name("ardia-net-warm".into())
         .spawn(|| {
+            ardia_platform::scheduling::ThreadRole::Utility.apply();
             crate::net::shared();
         });
     let _ = std::thread::Builder::new()
         .name("ardia-telemetry-warm".into())
         .spawn(|| {
+            ardia_platform::scheduling::ThreadRole::Utility.apply();
             ardia_telemetry::sanitize::clean_properties(&Map::from_iter([(
                 "warm".to_owned(),
                 json!("warm"),

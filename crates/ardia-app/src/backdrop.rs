@@ -630,6 +630,7 @@ impl AppCoordinator {
             .name("ardia-pinned-backdrop".into())
             .spawn(move || {
                 let _counting = carried.enter();
+                ardia_platform::scheduling::ThreadRole::Utility.apply();
                 let blurred = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     source.raster().map(|raster| BlurredIcon::of(&raster))
                 }))

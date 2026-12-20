@@ -397,6 +397,7 @@ impl CalendarHub {
         let spawned = std::thread::Builder::new()
             .name("ardia-calendar".into())
             .spawn(move || {
+                ardia_platform::scheduling::ThreadRole::Utility.apply();
                 if let Some(hub) = weak.upgrade() {
                     hub.refresh();
                 }

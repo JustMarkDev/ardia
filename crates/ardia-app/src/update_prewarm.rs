@@ -617,7 +617,7 @@ impl Attempt {
                 Some(code) => self.inner.lock().leader_status = Some(code),
                 None => {
                     gone = false;
-                    let reaped = crate::counted::thread_under(
+                    let reaped = crate::counted::utility_under(
                         "update-prewarm-reaper",
                         crate::counted::token(),
                         move || group::reap(leader),
@@ -862,7 +862,7 @@ impl Prewarmer {
         }
         let version = version.to_owned();
         guard.epoch.get_or_insert_with(|| self.epoch());
-        let found = crate::counted::thread_under(
+        let found = crate::counted::utility_under(
             "update-prewarm-find",
             crate::counted::token(),
             move || {
@@ -913,7 +913,7 @@ impl Prewarmer {
         });
         let found_slot = Arc::clone(&slot);
         let wanted = version.to_owned();
-        let found = crate::counted::thread_under(
+        let found = crate::counted::utility_under(
             "update-prewarm-find",
             crate::counted::token(),
             move || {
@@ -1277,7 +1277,7 @@ impl Prewarmer {
             .unwrap_or_default();
         let token = crate::counted::token();
         let worker = Arc::clone(&tried);
-        let spawned = crate::counted::thread_under("update-prewarm", token, move || {
+        let spawned = crate::counted::utility_under("update-prewarm", token, move || {
             let waited = self.run_attempt(&worker, &staged, &env, verifier, timeout);
             let ended = worker.end_group(self.group_teardown);
             let status = if waited == STATUS_LEADER_EXITED {
