@@ -1,6 +1,7 @@
 pub mod apply;
 pub mod area;
 pub mod extract;
+mod homes;
 pub mod open_tabs;
 pub mod small;
 
@@ -243,7 +244,7 @@ pub fn anchor_in(value: Option<&Value>) -> Option<Option<String>> {
 pub fn synced_home(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !ardia_state::tabs::is_blank_address(s))
         .map(|s| ardia_state::tabs::app_new_tab_address(s.to_owned()))
 }
 

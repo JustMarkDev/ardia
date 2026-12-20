@@ -90,11 +90,11 @@ impl Tab {
     }
 }
 
-pub(crate) fn pin_address(url: &str) -> Option<String> {
+pub fn pin_address(url: &str) -> Option<String> {
     Some(url.to_owned()).filter(|u| !super::is_blank_address(u))
 }
 
-pub(crate) fn pin_home_address(pinned_url: Option<&str>, url: &str) -> Option<String> {
+pub fn pin_home_address(pinned_url: Option<&str>, url: &str) -> Option<String> {
     first_pin_address(pinned_url, url).map(str::to_owned)
 }
 

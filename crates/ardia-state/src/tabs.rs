@@ -99,7 +99,10 @@ pub struct TabLive {
 
 mod compare;
 pub(crate) mod pins;
-pub use pins::{MAX_PINNED_FAVICON_BYTES, MAX_PINNED_FAVICON_HOST_BYTES, PinnedFavicon};
+pub use pins::{
+    MAX_PINNED_FAVICON_BYTES, MAX_PINNED_FAVICON_HOST_BYTES, PinnedFavicon, pin_address,
+    pin_home_address,
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

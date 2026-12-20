@@ -7,6 +7,7 @@ use ardia_state::model::{TabPin, TileFolder};
 use ardia_state::state::order_sections;
 use ardia_state::sync_engine::scope::{Adapter, ApplyRecords, ExtractContext, Extraction};
 use ardia_state::sync_engine::{IndexMap, IndexSet};
+use ardia_state::tabs::{is_blank_address, pin_home_address};
 use ardia_state::tile_letters::clean_tile_letters;
 use ardia_state::{BrowserState, ProfileId};
 use serde_json::{Value, json};
@@ -804,7 +805,7 @@ impl Adapter for HomesAdapter {
                     return;
                 }
                 let k = format!("{PIN_HOME}{key}");
-                match home.filter(|h| !h.is_empty()) {
+                match home.filter(|h| !is_blank_address(h)) {
                     None => {
                         held.insert(key.to_owned());
                     }
@@ -832,13 +833,8 @@ impl Adapter for HomesAdapter {
         }
         if let Some(park) = s.persisted.parked_pins.get(&self.profile) {
             for p in &park.tabs {
-                let home = p
-                    .snapshot
-                    .pinned_url
-                    .clone()
-                    .filter(|u| !u.is_empty())
-                    .unwrap_or_else(|| p.snapshot.url.clone());
-                offer(&p.id, p.group_id.is_some(), Some(&home), &mut values);
+                let home = pin_home_address(p.snapshot.pinned_url.as_deref(), &p.snapshot.url);
+                offer(&p.id, p.group_id.is_some(), home.as_deref(), &mut values);
             }
         }
         let base_tabs: HashSet<String> = cx
@@ -879,7 +875,7 @@ impl Adapter for HomesAdapter {
             }
             let synced = synced_home(records.base(&format!("{PIN_HOME}{key}")).as_ref());
             (records.rebasing
-                || current.is_none_or(str::is_empty)
+                || current.is_none_or(is_blank_address)
                 || synced.is_none()
                 || synced.as_deref() == current)
                 .then(|| home.clone())
@@ -907,13 +903,9 @@ impl Adapter for HomesAdapter {
                     if p.group_id.is_none() {
                         continue;
                     }
-                    let current = p
-                        .snapshot
-                        .pinned_url
-                        .clone()
-                        .filter(|u| !u.is_empty())
-                        .unwrap_or_else(|| p.snapshot.url.clone());
-                    if let Some(home) = wanted(&p.id, Some(&current)) {
+                    let current =
+                        pin_home_address(p.snapshot.pinned_url.as_deref(), &p.snapshot.url);
+                    if let Some(home) = wanted(&p.id, current.as_deref()) {
                         if p.snapshot.url != home {
                             p.restore_from = None;
                             p.snapshot.url = home.clone();

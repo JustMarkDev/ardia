@@ -31,6 +31,8 @@ mod growth_invariants;
 #[cfg(test)]
 mod phone_interop_tests;
 #[cfg(test)]
+mod pinned_home_tests;
+#[cfg(test)]
 mod rebase_tests;
 #[cfg(test)]
 mod settings_commit_tests;

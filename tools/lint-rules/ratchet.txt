@@ -18,8 +18,6 @@ os-split-outside-adapter crates/ardia-ui/src/window/page_overlays.rs 2 existing 
 pinned-home-blank-address crates/ardia-app/src/control_tabs.rs 1 reads a pinned home with is_empty() and treats about:blank as one; read Tab::pin_home or filter with is_blank_address under #12648
 pinned-home-blank-address crates/ardia-app/src/coordinator/links.rs 1 reads a pinned home with is_empty() and treats about:blank as one; read Tab::pin_home or filter with is_blank_address under #12648
 pinned-home-blank-address crates/ardia-app/src/page_icons.rs 1 reads a pinned home with is_empty() and treats about:blank as one; read Tab::pin_home or filter with is_blank_address under #12648
-pinned-home-blank-address crates/ardia-sync/src/adapters/pinned/apply.rs 4 synced pinned homes still filter with is_empty() and keep about:blank; route them through is_blank_address under #12647
-pinned-home-blank-address crates/ardia-sync/src/adapters/pinned/small.rs 2 synced pinned homes still filter with is_empty() and keep about:blank; route them through is_blank_address under #12647
 pinned-home-blank-address crates/ardia-ui/src/onboarding/screens.rs 1 reads a pinned home with is_empty() and treats about:blank as one; read Tab::pin_home or filter with is_blank_address under #12648
 pinned-home-blank-address crates/ardia-ui/src/popovers/pin_prompts.rs 1 reads a pinned home with is_empty() and treats about:blank as one; read Tab::pin_home or filter with is_blank_address under #12648
 pinned-home-blank-address crates/ardia-ui/src/primitives/favicon/pinned_site_icons.rs 1 reads a pinned home with is_empty() and treats about:blank as one; read Tab::pin_home or filter with is_blank_address under #12648
