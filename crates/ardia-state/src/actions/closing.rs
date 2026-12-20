@@ -1,3 +1,5 @@
+use ardia_browsing_core::tab_lifecycle::{CloseSide, LifecyclePolicy, after_close};
+
 use super::*;
 
 #[cfg(test)]
@@ -66,46 +68,6 @@ impl Tx<'_> {
             .tabs
             .get(id)
             .is_some_and(|t| matches!(t.page.kind, PageKind::Asleep | PageKind::Frozen { .. }))
-    }
-
-    fn nearest_in_own_group(
-        &self,
-        closed: &TabId,
-        first: &[&TabId],
-        second: &[&TabId],
-    ) -> Option<TabId> {
-        let groups = &self.s.groups;
-        let index = crate::groups::group_index_arc(groups);
-        let mut ancestors = HashMap::new();
-        let mut at = Some(&self.s.sidebar_group_of(closed.as_str())?.id);
-        while let Some(id) = at {
-            let rank = ancestors.len();
-            if ancestors.contains_key(id) {
-                break;
-            }
-            ancestors.insert(id, rank);
-            at = groups.get(id).and_then(|g| g.parent_id.as_ref());
-        }
-        let mut best = None;
-        let mut distance = ancestors.len();
-        for &tab in first.iter().chain(second) {
-            let mut at = index.innermost.get(tab);
-            for _ in 0..=groups.len() {
-                let Some(id) = at else { break };
-                if let Some(&rank) = ancestors.get(id) {
-                    if rank < distance && !self.hidden_in_collapsed_group(tab) {
-                        if rank == 0 {
-                            return Some(tab.clone());
-                        }
-                        distance = rank;
-                        best = Some(tab.clone());
-                    }
-                    break;
-                }
-                at = groups.get(id).and_then(|g| g.parent_id.as_ref());
-            }
-        }
-        best
     }
 
     pub(super) fn successor(
@@ -180,22 +142,48 @@ impl Tx<'_> {
             Some(first_at) => first_at.get(t).copied().unwrap_or(0),
             None => order.iter().position(|o| *o == t).unwrap_or(0),
         };
-        let below = pool.iter().copied().filter(|t| place(t) > at);
-        let above = pool.iter().copied().rev().filter(|t| place(t) < at);
-        let (first, second): (Vec<_>, Vec<_>) = match self.s.settings.after_closing_tab {
-            AfterClosingTab::PreviouslyActive => return self.previously_active(below.chain(above)),
-            AfterClosingTab::TabAbove => (above.collect(), below.collect()),
-            AfterClosingTab::TabBelow => (below.collect(), above.collect()),
+        let side = match self.s.settings.after_closing_tab {
+            AfterClosingTab::PreviouslyActive => {
+                let below = pool.iter().copied().filter(|t| place(t) > at);
+                let above = pool.iter().copied().rev().filter(|t| place(t) < at);
+                return self.previously_active(below.chain(above));
+            }
+            AfterClosingTab::TabAbove => CloseSide::Above,
+            AfterClosingTab::TabBelow => CloseSide::Below,
         };
-        if let Some(inside) = self.nearest_in_own_group(closed, &first, &second) {
-            return Some(inside);
+        let mut remaining: Vec<&TabId> = pool.iter().copied().filter(|t| place(t) < at).collect();
+        let gap = remaining.len();
+        remaining.extend(pool.iter().copied().filter(|t| place(t) > at));
+        let groups = &self.s.groups;
+        let mut ancestors = HashMap::new();
+        let mut group = self.s.sidebar_group_of(closed.as_str()).map(|g| &g.id);
+        while let Some(id) = group {
+            let rank = ancestors.len();
+            if ancestors.contains_key(id) {
+                break;
+            }
+            ancestors.insert(id, rank);
+            group = groups.get(id).and_then(|g| g.parent_id.as_ref());
         }
-        first
-            .iter()
-            .chain(second.iter())
-            .find(|t| !self.hidden_in_collapsed_group(t))
-            .or_else(|| first.first().or(second.first()))
-            .map(|t| (*t).clone())
+        let index = (!ancestors.is_empty()).then(|| crate::groups::group_index_arc(groups));
+        let distance = |tab: &&TabId| {
+            let Some(index) = index.as_ref() else {
+                return 0;
+            };
+            let mut at = index.innermost.get(*tab);
+            for _ in 0..=groups.len() {
+                let Some(id) = at else { break };
+                if let Some(&rank) = ancestors.get(id) {
+                    return rank;
+                }
+                at = groups.get(id).and_then(|g| g.parent_id.as_ref());
+            }
+            ancestors.len()
+        };
+        after_close(&remaining, gap, side, distance, |tab| {
+            !self.hidden_in_collapsed_group(tab)
+        })
+        .map(|tab| (*tab).clone())
     }
 
     fn previously_active<'a>(&self, nearest: impl Iterator<Item = &'a TabId>) -> Option<TabId> {
@@ -464,26 +452,21 @@ impl Tx<'_> {
         let at = g
             .tab_ids
             .first()
-            .and_then(|f| order.iter().position(|t| *t == f));
-        let ranked: Vec<&TabId> = match at {
-            Some(at) => order[..at]
-                .iter()
-                .rev()
-                .chain(order[at..].iter())
-                .copied()
-                .collect(),
-            None => order,
+            .and_then(|f| order.iter().position(|t| *t == f))
+            .unwrap_or(0);
+        let eligible = |t: &&TabId| {
+            !g.tab_ids.contains(t) && self.s.tabs.get(*t).is_some_and(|t| !t.is_unloaded())
         };
-        let nearest: Vec<&TabId> = ranked
-            .into_iter()
-            .filter(|t| {
-                !g.tab_ids.contains(t) && self.s.tabs.get(*t).is_some_and(|t| !t.is_unloaded())
-            })
-            .collect();
-        let pick = nearest
-            .iter()
-            .find(|t| !self.is_asleep(t))
-            .or(nearest.first())?;
+        let mut remaining: Vec<&TabId> = order[..at].iter().copied().filter(eligible).collect();
+        let gap = remaining.len();
+        remaining.extend(order[at..].iter().copied().filter(eligible));
+        let pick = after_close(
+            &remaining,
+            gap,
+            LifecyclePolicy::desktop().close_side,
+            |t| usize::from(self.is_asleep(t)),
+            |_| true,
+        )?;
         Some((g.window_id.clone(), g.profile_id.clone(), (*pick).clone()))
     }
 
@@ -911,6 +894,46 @@ impl Tx<'_> {
         }
     }
 
+    pub(super) fn restore_index(&self, window: &WindowId, entry: &ClosedTab) -> Option<usize> {
+        let earlier = |same_profile: bool, index: usize| {
+            entry.close_batch.as_deref().map_or(0, |batch| {
+                self.s
+                    .closed
+                    .tabs
+                    .iter()
+                    .chain(self.s.closed.cleaned_tabs.iter())
+                    .chain(
+                        self.s
+                            .closed
+                            .private_cleaned
+                            .get(window)
+                            .into_iter()
+                            .flatten(),
+                    )
+                    .filter(|other| {
+                        other.id != entry.id
+                            && other.close_batch.as_deref() == Some(batch)
+                            && other.window_id == entry.window_id
+                            && (!same_profile || other.tab.profile_id == entry.tab.profile_id)
+                            && if same_profile {
+                                other.profile_index.is_some_and(|opi| opi < index)
+                            } else {
+                                other.index < index
+                            }
+                    })
+                    .count()
+            })
+        };
+        match entry.profile_index {
+            Some(pi) => self.index_for_profile_index(
+                window,
+                &entry.tab.profile_id,
+                pi.saturating_sub(earlier(true, pi)),
+            ),
+            None => Some(entry.index.saturating_sub(earlier(false, entry.index))),
+        }
+    }
+
     pub(super) fn is_tile(&self, id: &TabId) -> bool {
         self.s
             .tabs
@@ -1048,9 +1071,9 @@ impl Tx<'_> {
         id: &TabId,
         closing: &HashSet<TabId>,
     ) -> Option<TabId> {
-        let above = match self.s.settings.after_closing_tab {
-            AfterClosingTab::TabAbove => true,
-            AfterClosingTab::TabBelow => false,
+        let side = match self.s.settings.after_closing_tab {
+            AfterClosingTab::TabAbove => CloseSide::Above,
+            AfterClosingTab::TabBelow => CloseSide::Below,
             AfterClosingTab::PreviouslyActive => return None,
         };
         let profile = &self.s.tabs.get(id)?.profile_id;
@@ -1068,22 +1091,22 @@ impl Tx<'_> {
             })
             .collect();
         let at = order.iter().position(|t| *t == id)?;
-        let eligible = |t: &&TabId, awake_only: bool| {
+        let eligible = |t: &&TabId| {
             !closing.contains(*t)
                 && self.s.tabs.get(*t).is_some_and(|tab| tab.holds_page())
-                && (!awake_only || !self.is_asleep(t))
                 && !self.hidden_in_collapsed_group(t)
         };
-        let pick = |awake_only: bool| {
-            let pick_above = || order[..at].iter().rev().find(|t| eligible(t, awake_only));
-            let pick_below = || order[at + 1..].iter().find(|t| eligible(t, awake_only));
-            if above {
-                pick_above().or_else(pick_below)
-            } else {
-                pick_below().or_else(pick_above)
-            }
-        };
-        pick(true).or_else(|| pick(false)).map(|t| (*t).clone())
+        let mut remaining: Vec<&TabId> = order[..at].iter().copied().filter(eligible).collect();
+        let gap = remaining.len();
+        remaining.extend(order[at + 1..].iter().copied().filter(eligible));
+        after_close(
+            &remaining,
+            gap,
+            side,
+            |t| usize::from(self.is_asleep(t)),
+            |_| true,
+        )
+        .map(|t| (*t).clone())
     }
 
     pub(super) fn last_live_pinned_tab(

@@ -714,6 +714,7 @@ dependencies = [
  "arc-swap",
  "ardia-browsing-core",
  "ardia-import-core",
+ "ardia-mobile-store",
  "ardia-omnibox",
  "ardia-platform",
  "ardia-profile",

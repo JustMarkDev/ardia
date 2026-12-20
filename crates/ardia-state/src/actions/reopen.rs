@@ -1,3 +1,5 @@
+use ardia_browsing_core::tab_lifecycle::{LifecyclePolicy, after_reopen};
+
 use super::*;
 
 pub const CLEAR_SELECTED_TAB_CLOSES: &str = "clear_selected_tab_closes";
@@ -432,13 +434,9 @@ impl Tx<'_> {
         };
         let profile_ok = entry.tab.profile_id.is_incognito()
             || self.s.profiles.contains_key(&entry.tab.profile_id);
-        let index = if window == entry.window_id && profile_ok {
-            entry.profile_index.map_or(Some(entry.index), |pi| {
-                self.index_for_profile_index(&window, &entry.tab.profile_id, pi)
-            })
-        } else {
-            None
-        };
+        let index = (window == entry.window_id && profile_ok)
+            .then(|| self.restore_index(&window, entry))
+            .flatten();
         let mut snapshot = TabSnapshot {
             pin: None,
             ..entry.tab.clone()
@@ -736,9 +734,8 @@ impl Tx<'_> {
                 })
                 .cloned()
         });
-        let shown = pin
-            .or_else(|| w.active_tab().cloned())
-            .or_else(|| w.tab_ids.first().cloned());
+        let fallback = LifecyclePolicy::desktop().reopen_fallback;
+        let shown = after_reopen(&w.tab_ids, pin.as_ref(), w.active_tab(), fallback).cloned();
         if let Some(shown) = shown {
             self.activate(&shown);
         } else {
