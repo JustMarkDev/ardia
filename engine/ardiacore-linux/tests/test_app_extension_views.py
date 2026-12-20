@@ -58,12 +58,17 @@ class AppExtensionViewTests(unittest.TestCase):
         self.assertIn('op == "nativeView"', view_op)
         self.assertIn('WaylandSurfaceOfNative(native)', view_op)
         self.assertIn('X11WindowOfNative(native)', view_op)
-        self.assertIn('reply.SendValue(base::Value());', view_op)
-        self.assertNotIn('result.Set("handle", base::Value())', view_op)
+        self.assertIn('reply.SendValue(ardia::desktop::DesktopNativeViewReply(handle));', view_op)
+        self.assertNotIn('result.Set("handle"', view_op)
         self.assertIn('ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)', view_op)
         tab_native_view = body(self.host, 'void NativeViewOp(')
         self.assertIn('std::move(reply).Run(base::Value());', tab_native_view)
-        self.assertNotIn('result.Set("handle", base::Value())', tab_native_view)
+        self.assertIn('ardia::desktop::DesktopNativeViewReply(handle)', tab_native_view)
+        self.assertNotIn('result.Set("handle"', tab_native_view)
+        shared = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
+        reply = shared[shared.index('base::Value DesktopNativeViewReply('):]
+        reply = reply[:reply.index('\n}\n')]
+        self.assertLess(reply.index('if (handle == 0) {\n    return base::Value();'), reply.index('result.Set("handle"'))
 
     def test_the_view_is_a_normal_window_wayland_hosts_like_a_page(self):
         self.assertIn('views::Widget::InitParams::TYPE_WINDOW)', self.view)

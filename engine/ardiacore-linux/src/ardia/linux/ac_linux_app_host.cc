@@ -21,6 +21,7 @@
 #include "ardia/core/ac_host_visibility.h"
 #include "chrome/browser/ardia/ac_load_signals.h"
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/desktop/ac_desktop_clipboard.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
 #include "ardia/desktop/ac_desktop_engine_ops.h"
 #include "ardia/desktop/ac_desktop_extension_view.h"
@@ -46,7 +47,6 @@
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
-#include "ardia/linux/ac_linux_search_engines.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
 #include "ardia/linux/ac_linux_wayland_host.h"
 #include "ardia/linux/ac_linux_x11_host.h"
@@ -165,9 +165,6 @@
 #include "ui/aura/env.h"
 #include "ui/aura/window.h"
 #include "ui/base/base_window.h"
-#include "ui/base/clipboard/clipboard.h"
-#include "ui/base/clipboard/scoped_clipboard_writer.h"
-#include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
@@ -2410,7 +2407,6 @@ class LinuxAppHost : public BrowserCollectionObserver,
     base::DictValue result = core_.BuildHostInfo(params);
     result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
     result.Set("launchArgs", LaunchArgsList());
-    result.Set("tabContainers", true);
     result.Set("keepAlive", keep_alive_ != nullptr);
     result.Set("askBeforeTerminating", ask_before_terminating_);
     return result;
@@ -2462,27 +2458,22 @@ class LinuxAppHost : public BrowserCollectionObserver,
   void NativeViewOp(content::WebContents* contents,
                     const base::DictValue& args,
                     ardia::desktop::DesktopTabCallReply reply) {
-    const std::optional<int> which =
-        args.contains("which") ? OptionalIntArg(args, "which")
-                                : std::optional<int>(0);
-    if (which && *which == 0) {
-      Browser* browser = BrowserOf(contents);
-      const uint64_t handle =
-          IsRunningOnWayland()
-              ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(
-                    WaylandPageSurfaceOf(browser)))
-              : X11WindowOf(browser);
-      if (handle != 0) {
-        if (auto found = hosted_.find(browser); found != hosted_.end()) {
-          found->second.app_owned_placement = true;
-        }
-        base::DictValue result;
-        result.Set("handle", FormatDecimalUint64(handle));
-        std::move(reply).Run(base::Value(std::move(result)));
-        return;
+    if (!ardia::desktop::WantsDesktopPageView(args)) {
+      std::move(reply).Run(base::Value());
+      return;
+    }
+    Browser* browser = BrowserOf(contents);
+    const uint64_t handle =
+        IsRunningOnWayland()
+            ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(
+                  WaylandPageSurfaceOf(browser)))
+            : X11WindowOf(browser);
+    if (handle != 0) {
+      if (auto found = hosted_.find(browser); found != hosted_.end()) {
+        found->second.app_owned_placement = true;
       }
     }
-    std::move(reply).Run(base::Value());
+    std::move(reply).Run(ardia::desktop::DesktopNativeViewReply(handle));
   }
 
   ardia::desktop::DesktopTabCallHooks TabCallHooks() {
@@ -2549,17 +2540,21 @@ class LinuxAppHost : public BrowserCollectionObserver,
     return hooks;
   }
 
+  static base::OnceCallback<void(base::Value)> AppValueReply(AppReply reply) {
+    return base::BindOnce(
+        [](AppReply app_reply, base::Value result) {
+          app_reply.SendValue(std::move(result));
+        },
+        std::move(reply));
+  }
+
   void DispatchTabCall(const base::DictValue& args, AppReply reply) {
     content::WebContents* contents = FindTab(StringArg(args, "key"));
     if (!contents) {
       reply.SendError("no such tab");
       return;
     }
-    ardia::desktop::DesktopTabCallReply done = base::BindOnce(
-        [](AppReply app_reply, base::Value result) {
-          app_reply.SendValue(std::move(result));
-        },
-        std::move(reply));
+    ardia::desktop::DesktopTabCallReply done = AppValueReply(std::move(reply));
     if (!ardia::desktop::DispatchDesktopTabCall(
             contents, StringArg(args, "method"), args, done, TabCallHooks())) {
       std::move(done).Run(
@@ -2578,66 +2573,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
       reply.SendError("no such tab");
       return;
     }
-    ardia::desktop::DesktopTabCallReply done = base::BindOnce(
-        [](AppReply app_reply, base::Value result) {
-          app_reply.SendValue(std::move(result));
-        },
-        std::move(reply));
+    ardia::desktop::DesktopTabCallReply done = AppValueReply(std::move(reply));
     if (!ardia::desktop::DispatchDesktopTabOp(
             contents, StringArg(args, "op"), args, done, TabCallHooks())) {
       std::move(done).Run(
           base::Value(ardia::desktop::ErrorDict("unsupported")));
     }
-  }
-
-  static void ReadClipboardText(AppReply reply) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE, base::BindOnce(&LinuxAppHost::ReadClipboardTextOutsideTheCaller,
-                                  std::move(reply)));
-  }
-
-  static void ReadClipboardTextOutsideTheCaller(AppReply reply) {
-    ui::Clipboard* clipboard = ui::Clipboard::GetForCurrentThread();
-    if (!clipboard) {
-      reply.SendError("no clipboard");
-      return;
-    }
-    ui::DataTransferEndpoint reader(ui::EndpointType::kDefault,
-                                    {.notify_if_restricted = false});
-    clipboard->ReadText(
-        ui::ClipboardBuffer::kCopyPaste, reader,
-        base::BindOnce(
-            [](AppReply done, std::u16string text) {
-              base::DictValue result;
-              result.Set("text", base::UTF16ToUTF8(text));
-              done.SendDict(std::move(result));
-            },
-            std::move(reply)));
-  }
-
-  static void WriteClipboardText(const base::DictValue& args, AppReply reply) {
-    const std::string* text = args.FindString("text");
-    if (!text) {
-      reply.SendError("no text");
-      return;
-    }
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(&LinuxAppHost::WriteClipboardTextOutsideTheCaller,
-                       base::UTF8ToUTF16(*text), std::move(reply)));
-  }
-
-  static void WriteClipboardTextOutsideTheCaller(std::u16string text,
-                                                 AppReply reply) {
-    if (!ui::Clipboard::GetForCurrentThread()) {
-      reply.SendError("no clipboard");
-      return;
-    }
-    {
-      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
-      writer.WriteText(std::move(text));
-    }
-    reply.SendDict(OkDict());
   }
 
   void DispatchEngineOp(const base::DictValue& args, AppReply reply) {
@@ -2653,21 +2594,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return;
     }
     if (op == "readClipboardText") {
-      ReadClipboardText(std::move(reply));
+      ardia::desktop::ReadDesktopClipboardText(AppValueReply(std::move(reply)));
       return;
     }
     if (op == "writeClipboardText") {
-      WriteClipboardText(args, std::move(reply));
-      return;
-    }
-    if (op == "setDefaultSearchEngine") {
-      if (auto error = SetLinuxDefaultSearchEngine(
-              StringArg(args, "name"), StringArg(args, "keyword"),
-              StringArg(args, "url"))) {
-        reply.SendError(*error);
-      } else {
-        reply.SendDict(OkDict());
-      }
+      ardia::desktop::WriteDesktopClipboardText(
+          args, AppValueReply(std::move(reply)));
       return;
     }
     if (op == "askBeforeTerminating") {
@@ -3028,24 +2960,15 @@ class LinuxAppHost : public BrowserCollectionObserver,
                                AppReply reply) {
     const std::string op = StringArg(args, "op");
     if (op == "nativeView") {
-      const std::optional<int> which =
-          args.contains("which") ? OptionalIntArg(args, "which")
-                                 : std::optional<int>(0);
       const gfx::NativeWindow native = hosted.view->native_window();
       const uint64_t handle =
-          which && *which == 0 && native
+          ardia::desktop::WantsDesktopPageView(args) && native
               ? (IsRunningOnWayland()
                      ? static_cast<uint64_t>(reinterpret_cast<uintptr_t>(
                            WaylandSurfaceOfNative(native)))
                      : X11WindowOfNative(native))
               : 0;
-      if (handle != 0) {
-        base::DictValue result;
-        result.Set("handle", FormatDecimalUint64(handle));
-        reply.SendDict(std::move(result));
-        return;
-      }
-      reply.SendValue(base::Value());
+      reply.SendValue(ardia::desktop::DesktopNativeViewReply(handle));
       return;
     }
     if (op == "hasLiveFrame") {

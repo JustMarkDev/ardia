@@ -20,6 +20,7 @@ class SharedDesktopOpsWiringTests(unittest.TestCase):
             engine_op.index('ardia::desktop::DispatchDesktopEngineOp('),
             engine_op.index('reply.SendError("unsupported")'),
         )
+        self.assertIn('DispatchDesktopEngineOp(op, args, EngineOpHooks())', engine_op)
         engine_hooks = body(self.host, 'ardia::desktop::DesktopEngineOpHooks EngineOpHooks(')
         self.assertIn('g_ardia_pip_close_pauses_video = pauses;', engine_hooks)
         window_hooks = body(self.host, 'ardia::desktop::DesktopWindowOpHooks WindowOpHooks(')

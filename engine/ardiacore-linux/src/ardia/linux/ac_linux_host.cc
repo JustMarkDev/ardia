@@ -45,10 +45,10 @@
 #include "ardia/linux/ac_linux_credential_service.h"
 #include "ardia/linux/ac_linux_credentials.h"
 #include "ardia/linux/ac_linux_live_service.h"
-#include "ardia/linux/ac_linux_search_engines.h"
 #include "ardia/linux/ac_linux_sync_service.h"
 #include "ardia/linux/ac_linux_desktop_core.h"
 #include "ardia/desktop/ac_desktop_platform.h"
+#include "ardia/desktop/ac_desktop_search_engines.h"
 #include "ardia/linux/ac_linux_hardware.h"
 #include "ardia/linux/ac_linux_dialog_views.h"
 #include "ardia/linux/ac_linux_document_service.h"
@@ -8328,7 +8328,7 @@ void ShellHostView::Invoke(
     return std::move(done).Run(true, base::Value());
   }
   if (method == "search.setEngineName") {
-    const std::optional<std::string> error = ardiacore::SetLinuxDefaultSearchEngine(
+    const std::optional<std::string> error = ardia::desktop::SetDesktopDefaultSearchEngine(
         ArgumentString(values, 0), ArgumentString(values, 1), ArgumentString(values, 2));
     if (error) return std::move(done).Run(false, base::Value(*error));
     return std::move(done).Run(true, base::Value());

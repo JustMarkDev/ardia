@@ -35,6 +35,50 @@ impl Harness {
     }
 }
 
+fn default_search_requests(h: &Harness) -> Vec<serde_json::Value> {
+    h.engine
+        .take_calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            MockCall::Global(command @ GlobalCommand::SetDefaultSearchEngine { .. }) => {
+                Some(serde_json::to_value(command).unwrap())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn windows_sends_the_default_to_chromiums_page_menu_like_linux() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::started(
+        fresh_store("windows-selection-search"),
+        MockBrowserEngine::started().reporting(EngineBackend::Windows),
+        CoordinatorConfig::default(),
+    );
+    assert_eq!(
+        default_search_requests(&h),
+        [json!({
+            "op": "setDefaultSearchEngine", "name": "Google",
+            "keyword": "google.com", "url": "https://www.google.com/search?q=%s",
+        })]
+    );
+    h.engine_choice("bing");
+    assert_eq!(default_search_requests(&h)[0]["name"], "Bing");
+}
+
+#[test]
+fn macos_keeps_its_own_page_menu_search() {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let h = Harness::started(
+        fresh_store("mac-selection-search"),
+        MockBrowserEngine::started().reporting(EngineBackend::Mac),
+        CoordinatorConfig::default(),
+    );
+    h.engine_choice("bing");
+    assert!(default_search_requests(&h).is_empty());
+}
+
 #[test]
 fn linux_sends_the_default_to_chromiums_page_menu_on_start_and_when_it_changes() {
     let _scope = ardia_app::control_scope::ControlScope::isolated();

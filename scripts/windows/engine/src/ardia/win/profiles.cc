@@ -179,4 +179,8 @@ ardia::desktop::ProfileDirectoryFn ProfileDirectoryMapping() {
   return base::BindRepeating(&ProfileDirectory);
 }
 
+ardia::desktop::ProfileDisplayNameFn ProfileDisplayNames() {
+  return base::BindRepeating(&DecodedProfileDirectory);
+}
+
 }

@@ -12,6 +12,7 @@
 
 #include "ardia/desktop/ac_desktop_extension_view.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
+#include "ardia/desktop/ac_desktop_window_ops.h"
 #include "ardia/win/api.h"
 #include "ardia/win/tab_state.h"
 #include "base/memory/raw_ptr.h"
@@ -119,6 +120,8 @@ class Host : public TabStripModelObserver,
   void CreateTabInProfile(std::string key,
                           std::string url,
                           std::string profile_name,
+                          std::string container,
+                          bool names_partition,
                           HWND parent,
                           std::optional<uint64_t> attach_generation,
                           Reply reply,
@@ -160,11 +163,8 @@ class Host : public TabStripModelObserver,
   void RefreshExtensionViewScales(HWND parent);
   void CloseExtensionViewsOf(HWND parent);
   void DispatchEngineOp(const base::DictValue& args, ValueReply reply);
-  static void ReadClipboardText(ValueReply reply);
-  static void ReadClipboardTextOutsideTheCaller(ValueReply reply);
-  static void WriteClipboardText(const base::DictValue& args, ValueReply reply);
-  static void WriteClipboardTextOutsideTheCaller(std::u16string text,
-                                                 ValueReply reply);
+  ardia::desktop::DesktopWindowOpHooks WindowOpHooks();
+  Browser* ExistingBrowserIn(HWND parent, Profile* profile) const;
 
   content::WebContents* Find(const std::string& key) const;
   content::WebContents* FindOffered(const std::string& adopt) const;

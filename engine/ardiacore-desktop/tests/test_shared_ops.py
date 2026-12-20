@@ -504,10 +504,12 @@ inline std::string StrCat(std::initializer_list<std::string_view> pieces) {
 #ifndef BASE_STRINGS_STRING_NUMBER_CONVERSIONS_H_
 #define BASE_STRINGS_STRING_NUMBER_CONVERSIONS_H_
 #include <charconv>
+#include <cstdint>
 #include <string>
 #include <string_view>
 namespace base {
 inline std::string NumberToString(int v) { return std::to_string(v); }
+inline std::string NumberToString(uint64_t v) { return std::to_string(v); }
 inline bool StringToInt(std::string_view input, int* output) {
   auto result = std::from_chars(input.data(), input.data() + input.size(), *output);
   return result.ec == std::errc() && result.ptr == input.data() + input.size();
@@ -663,6 +665,7 @@ class DictValue {
   DictValue& Set(std::string_view key, DictValue value);
   DictValue& Set(std::string_view key, ListValue value);
   const Value* Find(std::string_view key) const;
+  bool contains(std::string_view key) const;
   const std::string* FindString(std::string_view key) const;
   std::optional<bool> FindBool(std::string_view key) const;
   std::optional<int> FindInt(std::string_view key) const;
@@ -716,6 +719,7 @@ inline DictValue& DictValue::Set(std::string_view key, int value) { return Set(k
 inline DictValue& DictValue::Set(std::string_view key, double value) { return Set(key, Value(value)); }
 inline DictValue& DictValue::Set(std::string_view key, DictValue value) { return Set(key, Value(std::move(value))); }
 inline DictValue& DictValue::Set(std::string_view key, ListValue value) { return Set(key, Value(std::move(value))); }
+inline bool DictValue::contains(std::string_view key) const { return Find(key) != nullptr; }
 inline const Value* DictValue::Find(std::string_view key) const { auto it = entries_.find(key); return it == entries_.end() ? nullptr : &it->second; }
 inline const std::string* DictValue::FindString(std::string_view key) const { auto* v = Find(key); return v && v->is_string() ? &v->GetString() : nullptr; }
 inline std::optional<bool> DictValue::FindBool(std::string_view key) const { auto* v = Find(key); return v && v->is_bool() ? std::optional<bool>(v->GetBool()) : std::nullopt; }
@@ -1866,10 +1870,19 @@ class ExclusiveAccessManager {
     'chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h': '#pragma once\nnamespace mojom { enum class LifecycleUnitDiscardReason { EXTERNAL }; }\n',
     'chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h': r'''
 #pragma once
+#include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
+namespace content { class WebContents; }
 namespace resource_coordinator {
 struct TabLifecycleUnitExternal {
-  static TabLifecycleUnitExternal* FromWebContents(content::WebContents*) { return nullptr; }
-  bool DiscardTab(::mojom::LifecycleUnitDiscardReason) { return false; }
+  static inline bool available = false;
+  static inline bool (*discard)(content::WebContents*) = nullptr;
+  static TabLifecycleUnitExternal* FromWebContents(content::WebContents* contents) {
+    static TabLifecycleUnitExternal unit;
+    unit.contents_ = contents;
+    return available ? &unit : nullptr;
+  }
+  bool DiscardTab(::mojom::LifecycleUnitDiscardReason) { return discard && discard(contents_); }
+  content::WebContents* contents_ = nullptr;
 };
 }
 ''',
@@ -2321,6 +2334,7 @@ TEST_MAIN = r'''
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+#include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/ui/browser_tabrestore.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
@@ -2722,9 +2736,10 @@ void TestEngineOpsAndInstallPrompt() {
     assert(res && res->is_dict() && res->GetDict().FindBool("ok") == true);
     assert(pip_pauses == true);
 
+    pip_pauses = false;
     DesktopEngineOpHooks empty_hooks;
-    auto res2 = DispatchDesktopEngineOp("setPictureInPictureClosePausesVideo", args, empty_hooks);
-    assert(res2 && res2->is_dict() && res2->GetDict().FindBool("ok") == true);
+    assert(!DispatchDesktopEngineOp("setPictureInPictureClosePausesVideo", args, empty_hooks).has_value());
+    assert(pip_pauses == false);
   }
 
   {
@@ -3230,9 +3245,111 @@ void TestEnterPipAndMediaCommands() {
 
 }
 
+std::vector<std::string> g_search_engine_requests;
+std::optional<std::string> g_search_engine_error;
+
+namespace ardia::desktop {
+std::optional<std::string> SetDesktopDefaultSearchEngine(std::string name, std::string keyword, std::string url) {
+  g_search_engine_requests.push_back(name + "|" + keyword + "|" + url);
+  return g_search_engine_error;
+}
+}
+
+base::Value RunTabOp(content::WebContents* contents, std::string_view op, const base::DictValue& args,
+                     const DesktopTabCallHooks& hooks) {
+  base::Value reply_val;
+  DesktopTabCallReply reply = base::BindOnce([&](base::Value v) { reply_val = std::move(v); });
+  assert(DispatchDesktopTabOp(contents, op, args, reply, hooks));
+  return reply_val;
+}
+
+base::Value RunTabCall(content::WebContents* contents, std::string_view method, const base::DictValue& args,
+                       const DesktopTabCallHooks& hooks) {
+  base::Value reply_val;
+  DesktopTabCallReply reply = base::BindOnce([&](base::Value v) { reply_val = std::move(v); });
+  assert(DispatchDesktopTabCall(contents, method, args, reply, hooks));
+  return reply_val;
+}
+
+void TestDiscardAndUnloadShareOneOutcome() {
+  Profile profile("/profiles/Default", false);
+  DesktopTabCallHooks hooks;
+  using Unit = resource_coordinator::TabLifecycleUnitExternal;
+  for (const bool available : {false, true}) {
+    for (const bool accepts : {false, true}) {
+      for (const bool already : {false, true}) {
+        for (const bool unload : {false, true}) {
+          content::WebContents call_tab(&profile, 70);
+          content::WebContents op_tab(&profile, 71);
+          call_tab.discarded_ = already;
+          op_tab.discarded_ = already;
+          Unit::available = available;
+          Unit::discard = accepts ? +[](content::WebContents* c) { c->discarded_ = true; return true; }
+                                  : +[](content::WebContents*) { return false; };
+          base::DictValue args;
+          args.Set("unload", unload);
+          const base::Value call = RunTabCall(&call_tab, "discard", args, hooks);
+          const std::string outcome = *call.GetDict().FindString("outcome");
+          const std::string discard = already ? "already" : (available && accepts ? "discarded" : "refused");
+          assert(outcome == (unload ? "unsupported" : discard));
+          assert(call_tab.discarded_ == (unload ? already : (already || (available && accepts))));
+          if (unload) {
+            base::Value untouched;
+            DesktopTabCallReply refused = base::BindOnce([&](base::Value v) { untouched = std::move(v); });
+            assert(!DispatchDesktopTabOp(&op_tab, "unloadKeepingHistory", base::DictValue(), refused, hooks));
+            assert(untouched.is_none() && op_tab.discarded_ == already);
+          } else {
+            const base::Value op = RunTabOp(&op_tab, "discard", base::DictValue(), hooks);
+            assert(op.is_bool() && op.GetBool() == (discard == "discarded"));
+          }
+        }
+      }
+    }
+  }
+  Unit::available = false;
+  Unit::discard = nullptr;
+}
+
+void TestNativeViewReplyShape() {
+  base::DictValue none;
+  assert(WantsDesktopPageView(none));
+  base::DictValue page;
+  page.Set("which", 0);
+  assert(WantsDesktopPageView(page));
+  base::DictValue devtools;
+  devtools.Set("which", 1);
+  assert(!WantsDesktopPageView(devtools));
+  base::DictValue bad;
+  bad.Set("which", "page");
+  assert(!WantsDesktopPageView(bad));
+  assert(DesktopNativeViewReply(0).is_none());
+  const base::Value handle = DesktopNativeViewReply(18446744073709551615ull);
+  assert(*handle.GetDict().FindString("handle") == "18446744073709551615");
+}
+
+void TestSharedEngineOpsServeEveryDesktopHost() {
+  base::DictValue args;
+  args.Set("name", "Example");
+  args.Set("keyword", "ex");
+  args.Set("url", "https://example.org/?q=%s");
+  g_search_engine_requests.clear();
+  g_search_engine_error.reset();
+  auto ok = DispatchDesktopEngineOp("setDefaultSearchEngine", args, DesktopEngineOpHooks());
+  assert(ok && ok->GetDict().FindBool("ok") == true);
+  assert(g_search_engine_requests == std::vector<std::string>{"Example|ex|https://example.org/?q=%s"});
+  g_search_engine_error = "No installed search engine named Example";
+  auto refused = DispatchDesktopEngineOp("setDefaultSearchEngine", args, DesktopEngineOpHooks());
+  assert(refused && *refused->GetDict().FindString("error") == "No installed search engine named Example");
+  g_search_engine_error.reset();
+
+}
+
 int main() {
   TestWindowOps();
   TestTabOps();
+  TestDiscardAndUnloadShareOneOutcome();
+  TestNativeViewReplyShape();
+  TestSharedEngineOpsServeEveryDesktopHost();
   TestEngineOpsAndInstallPrompt();
   TestDesktopMediaPolicy();
   TestEnterPipAndMediaCommands();

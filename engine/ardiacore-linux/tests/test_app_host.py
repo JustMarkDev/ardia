@@ -428,27 +428,30 @@ Log("stop_fn_(now)", 'x', 1'000);
     def test_the_shell_reads_paste_text_from_chromiums_copy_paste_clipboard(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         ops = host[host.index('void DispatchEngineOp('):host.index('void CloseBrowsersOfProfile(')]
-        self.assertIn('if (op == "readClipboardText") {\n      ReadClipboardText(std::move(reply));', ops)
-        read = host[host.index('static void ReadClipboardText('):host.index('void DispatchEngineOp(')]
-        posted = read[:read.index('static void ReadClipboardTextOutsideTheCaller(')]
+        self.assertIn('if (op == "readClipboardText") {\n      ardia::desktop::ReadDesktopClipboardText(', ops)
+        self.assertNotIn('ui::Clipboard', host)
+        shared = (DESKTOP_SOURCE / 'ardia/desktop/ac_desktop_clipboard.cc').read_text()
+        read = shared[shared.index('void ReadOutsideTheCaller('):shared.index('void WriteOutsideTheCaller(')]
+        posted = shared[shared.index('void ReadDesktopClipboardText('):shared.index('void WriteDesktopClipboardText(')]
         self.assertIn('GetCurrentDefault()->PostTask(', posted)
-        self.assertIn('base::BindOnce(&LinuxAppHost::ReadClipboardTextOutsideTheCaller,', posted)
+        self.assertIn('base::BindOnce(&ReadOutsideTheCaller, std::move(reply))', posted)
         self.assertNotIn('ReadText(', posted)
-        self.assertIn('clipboard->ReadText(\n        ui::ClipboardBuffer::kCopyPaste,', read)
+        self.assertIn('clipboard->ReadText(\n      ui::ClipboardBuffer::kCopyPaste,', read)
         self.assertIn('result.Set("text", base::UTF16ToUTF8(text));', read)
-        self.assertIn('std::move(reply)));', read)
 
     def test_the_shell_writes_the_apps_copies_to_chromiums_copy_paste_clipboard(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         ops = host[host.index('void DispatchEngineOp('):host.index('void CloseBrowsersOfProfile(')]
-        self.assertIn('if (op == "writeClipboardText") {\n      WriteClipboardText(args, std::move(reply));', ops)
-        write = host[host.index('static void WriteClipboardText('):host.index('void DispatchEngineOp(')]
-        posted = write[:write.index('static void WriteClipboardTextOutsideTheCaller(')]
+        self.assertIn('if (op == "writeClipboardText") {\n      ardia::desktop::WriteDesktopClipboardText(', ops)
+        self.assertNotIn('ScopedClipboardWriter', host)
+        shared = (DESKTOP_SOURCE / 'ardia/desktop/ac_desktop_clipboard.cc').read_text()
+        posted = shared[shared.index('void WriteDesktopClipboardText('):]
+        write = shared[shared.index('void WriteOutsideTheCaller('):shared.index('void ReadDesktopClipboardText(')]
         self.assertIn('args.FindString("text")', posted)
         self.assertIn('GetCurrentDefault()->PostTask(', posted)
         self.assertNotIn('ScopedClipboardWriter', posted)
-        self.assertIn('ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);\n      writer.WriteText(std::move(text));', write)
-        self.assertLess(write.index('writer.WriteText('), write.index('reply.SendDict(OkDict());'))
+        self.assertIn('ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);\n    writer.WriteText(std::move(text));', write)
+        self.assertLess(write.index('writer.WriteText('), write.index('std::move(reply).Run(base::Value(OkDict()));'))
 
     def test_a_hidden_page_stops_rendering_but_its_window_stays_mapped_for_gpui(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()

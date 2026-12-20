@@ -1,0 +1,26 @@
+id: desktop-host-reimplements-shared-op
+language: cpp
+severity: error
+message: "A desktop host handles an engine op, clipboard access or search engine sync that the shared desktop handler in engine/ardiacore-desktop owns"
+note: "Route the op through ardia::desktop::DispatchDesktopWindowOp, DispatchDesktopEngineOp or DispatchDesktopTabOp, or call ReadDesktopClipboardText, WriteDesktopClipboardText or SetDesktopDefaultSearchEngine, and keep only the OS translation (HWND, X11 or Wayland handles, page window lookup) in the host as a hook. engine/ardiacore-desktop/tests/test_host_parity.py keeps the op list here in step with the shared dispatchers."
+files:
+  - engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc
+  - scripts/windows/engine/src/ardia/win/host.cc
+  - scripts/windows/engine/src/ardia/win/tab_calls.cc
+rule:
+  any:
+    - all:
+        - kind: binary_expression
+        - pattern: op == $NAME
+        - not:
+            inside:
+              stopBy: end
+              kind: function_definition
+              has:
+                field: declarator
+                regex: DispatchExtensionViewOp
+    - kind: qualified_identifier
+      regex: ^(ui::ScopedClipboardWriter|ui::Clipboard::GetForCurrentThread|TemplateURLServiceFactory::GetForProfile)$
+constraints:
+  NAME:
+    regex: ^"(restoreTab|duplicateTab|chromeWindowId|executeChromeCommand|resolveExtensionInstall|setAutoPictureInPicture|setDefaultSearchEngine|setPictureInPictureClosePausesVideo|actionStates|closeDevTools|devToolsCall|discard|enterPip|evaluate|executeExtensionAction|exitExclusiveAccess|exitFullscreen|exitPictureInPicture|hasLiveFrame|loadIfNeeded|nativeView|setZoom|showAutofillSuggestions|sidePanelUrl|sleepIfUnused|wakeIfSleeping)"$

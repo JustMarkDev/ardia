@@ -2095,7 +2095,7 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
 - **The page menu's search item.** Chrome's own page menu searches with Chrome's default engine, so
   GPUI sends `setDefaultSearchEngine` through `engine.op` at startup and when the search settings change.
   It carries the same `name`, `keyword` and `url` as the legacy shell's `search.setEngineName` and
-  `ac_linux_search_engines.cc` makes it Chrome's default in every regular profile, including ones loaded later.
+  `ac_desktop_search_engines.cc` (shared with Windows) makes it Chrome's default in every regular profile, including ones loaded later.
   "Search … for" then names and uses the same engine as the command bar, custom engines included.
   - A Chrome search engine (one with a search-terms placeholder) with the same name and host is selected as is.
     Otherwise one Ardia-owned engine is added or updated, with `%s` turned into `{searchTerms}`, and it's removed

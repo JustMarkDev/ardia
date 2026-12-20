@@ -306,8 +306,6 @@ source_set("linux") {
     "ac_linux_profile_service.h",
     "ac_linux_profiles.cc",
     "ac_linux_profiles.h",
-    "ac_linux_search_engines.cc",
-    "ac_linux_search_engines.h",
     "ac_linux_security.cc",
     "ac_linux_security.h",
     "ac_linux_session.cc",

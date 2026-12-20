@@ -37,7 +37,10 @@ fn flag(modifiers: &Value, key: &str) -> bool {
 
 impl AppCoordinator {
     pub(crate) fn apply_selection_search(&self, state: &BrowserState, engine: &dyn BrowserEngine) {
-        if engine.backend() != EngineBackend::Linux {
+        if !matches!(
+            engine.backend(),
+            EngineBackend::Linux | EngineBackend::Windows
+        ) {
             return;
         }
         let settings = &state.settings;

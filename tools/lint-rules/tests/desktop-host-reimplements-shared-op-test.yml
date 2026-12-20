@@ -1,0 +1,39 @@
+id: desktop-host-reimplements-shared-op
+valid:
+  - |
+    void Host::DispatchWindowOp(const std::string& op) {
+      if (op == "openExtensionView") { Open(); return; }
+      if (auto result = ardia::desktop::DispatchDesktopWindowOp(op, args, handle, WindowOpHooks())) { Reply(*result); return; }
+    }
+  - |
+    void Host::DispatchExtensionViewOp(const std::string& op) {
+      if (op == "nativeView") { ReplyHandle(); return; }
+      if (op == "hasLiveFrame") { ReplyLive(); return; }
+    }
+  - |
+    void Host::DispatchEngineOp(const std::string& op) {
+      if (op == "readClipboardText") { ardia::desktop::ReadDesktopClipboardText(std::move(reply)); return; }
+    }
+  - |
+    bool CallTabMethod(const std::string& method) { return method == "discard"; }
+invalid:
+  - |
+    void Host::DispatchWindowOp(const std::string& op) {
+      if (op == "restoreTab") { Restore(); return; }
+    }
+  - |
+    void Host::DispatchEngineOp(const std::string& op) {
+      if (op == "setDefaultSearchEngine") { SetEngine(); return; }
+    }
+  - |
+    void Host::DispatchTabOp(const std::string& op) {
+      if (op == "nativeView") { ReplyHandle(); return; }
+    }
+  - |
+    void Host::WriteClipboardTextOutsideTheCaller(std::u16string text) {
+      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+    }
+  - |
+    void Host::ReadClipboardText() { auto* clipboard = ui::Clipboard::GetForCurrentThread(); }
+  - |
+    void Apply(Profile* profile) { auto* service = TemplateURLServiceFactory::GetForProfile(profile); }

@@ -88,14 +88,19 @@ class WindowsApiV2Tests(unittest.TestCase):
         ext_op = method_body(self.host, 'void Host::DispatchExtensionViewOp(')
         self.assertIn('op == "nativeView"', ext_op)
         self.assertIn('WindowOfNative(hosted.view->native_window())', ext_op)
-        self.assertIn('std::move(reply).Run(base::Value());', ext_op)
-        self.assertNotIn('result.Set("handle", base::Value())', ext_op)
+        self.assertIn('ardia::desktop::WantsDesktopPageView(args)', ext_op)
+        self.assertIn('ardia::desktop::DesktopNativeViewReply(', ext_op)
+        self.assertNotIn('result.Set("handle"', ext_op)
         self.assertIn('op == "hasLiveFrame"', ext_op)
         self.assertIn('ardia::desktop::HasLiveDesktopFrame(hosted.view->contents(), args)', ext_op)
 
         window_op = method_body(self.host, 'void Host::DispatchWindowOp(')
         for op in ('"close"', '"setInternal"', '"setAutomation"', '"openExtensionView"'):
             self.assertIn(op, window_op)
+        self.assertIn('ardia::desktop::DispatchDesktopWindowOp(op, args, ParentId(window),', window_op)
+        engine_op = method_body(self.host, 'void Host::DispatchEngineOp(')
+        self.assertIn('ardia::desktop::DispatchDesktopEngineOp(', engine_op)
+        self.assertIn('ardia::desktop::DesktopEngineOpHooks())', engine_op)
 
         open_ext = method_body(self.host, 'void Host::OpenExtensionView(')
         self.assertIn('FindLoadedProfile(', open_ext)
@@ -278,6 +283,7 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.assertIn('BuildTabCallHooks(false,', tab_op)
         self.assertIn('DispatchDesktopTabOp(', tab_op)
         self.assertNotIn('hooks.native_view', self.tab_calls)
+        self.assertNotIn('hooks.discard', self.tab_calls)
 
 
 if __name__ == '__main__':

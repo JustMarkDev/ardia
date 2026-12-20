@@ -11,6 +11,7 @@
 #include "ardia/core/ac_content_hooks.h"
 #include "ardia/core/ac_hooks.h"
 #include "ardia/desktop/ac_desktop_engine_api.h"
+#include "ardia/desktop/ac_desktop_search_engines.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/base64.h"
 #include "base/containers/span.h"
@@ -384,17 +385,22 @@ std::optional<base::Value> DispatchDesktopEngineOp(
     SetDesktopAutoPictureInPicture(args.FindBool("enabled").value_or(false));
     return base::Value(OkDict());
   }
-  if (op == "setPictureInPictureClosePausesVideo") {
-    const bool pauses = args.FindBool("pauses").value_or(false);
-    if (hooks.set_pip_close_pauses_video) {
-      hooks.set_pip_close_pauses_video.Run(pauses);
-    }
+  if (op == "setPictureInPictureClosePausesVideo" &&
+      hooks.set_pip_close_pauses_video) {
+    hooks.set_pip_close_pauses_video.Run(
+        args.FindBool("pauses").value_or(false));
     return base::Value(OkDict());
   }
   if (op == "resolveExtensionInstall") {
     ResolveDesktopExtensionInstall(StringArg(args, "requestId"),
                                    args.FindBool("accepted").value_or(false));
     return base::Value(OkDict());
+  }
+  if (op == "setDefaultSearchEngine") {
+    const std::optional<std::string> error = SetDesktopDefaultSearchEngine(
+        StringArg(args, "name"), StringArg(args, "keyword"),
+        StringArg(args, "url"));
+    return base::Value(error ? ErrorDict(*error) : OkDict());
   }
   return std::nullopt;
 }

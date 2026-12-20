@@ -40,6 +40,8 @@ std::string NameOfProfilePath(const base::FilePath& path);
 
 ardia::desktop::ProfileDirectoryFn ProfileDirectoryMapping();
 
+ardia::desktop::ProfileDisplayNameFn ProfileDisplayNames();
+
 }
 
 #endif

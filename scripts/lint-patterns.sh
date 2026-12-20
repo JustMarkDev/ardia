@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: scripts/lint-patterns.sh [--test] [--update-ratchet] [paths...]
-# Runs the ast-grep rules in tools/lint-rules over crates/, plus the gpui_rules ones over third_party/gpui, and exits 1 on any error.
+# Runs the ast-grep rules in tools/lint-rules over crates/ and the desktop engine hosts, plus the gpui_rules ones over third_party/gpui, and exits 1 on any error.
 # Warnings are printed and counted but do not fail. Findings listed in tools/lint-rules/pending.txt ("<rule> <path> <reason>")
 # are reported as pending, for code another change is replacing. Statics and consts listed in tools/lint-rules/allow.txt
 # ("<rule> <path>::<NAME> <reason>") are accepted; NAME is the static or const a finding sits on, else its enclosing fn.
@@ -39,6 +39,8 @@ if [ "$run_tests" -eq 1 ]; then
   ast-grep test --skip-snapshot-tests >/tmp/lint-patterns-test.$$ 2>&1 || { cat /tmp/lint-patterns-test.$$; rm -f /tmp/lint-patterns-test.$$; exit 1; }
   rm -f /tmp/lint-patterns-test.$$
 fi
+
+[ "$scope" = full ] && paths+=(engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc scripts/windows/engine/src/ardia/win)
 
 scan_out="$(mktemp "${TMPDIR:-/tmp}/lint-patterns-scan.XXXXXX")"
 trap 'rm -f "$scan_out"' EXIT

@@ -1,4 +1,4 @@
-#include "ardia/linux/ac_linux_search_engines.h"
+#include "ardia/desktop/ac_desktop_search_engines.h"
 
 #include <map>
 #include <memory>
@@ -25,10 +25,10 @@
 #include "content/public/browser/browser_thread.h"
 #include "url/gurl.h"
 
-namespace ardiacore {
+namespace ardia::desktop {
 namespace {
 
-namespace policy = desktop_search_engines;
+namespace policy = ardiacore::desktop_search_engines;
 
 enum class Outcome { kApplied, kQueued, kSkipped, kNoMatch };
 
@@ -177,7 +177,7 @@ class SearchEngineProfiles : public ProfileManagerObserver {
 
 }
 
-std::optional<std::string> SetLinuxDefaultSearchEngine(std::string name, std::string keyword, std::string url) {
+std::optional<std::string> SetDesktopDefaultSearchEngine(std::string name, std::string keyword, std::string url) {
   CHECK(content::BrowserThread::CurrentlyOn(content::BrowserThread::UI));
   policy::Request request{std::move(name), std::move(keyword), std::move(url)};
   if (std::optional<std::string> error = policy::Validate(request)) return error;

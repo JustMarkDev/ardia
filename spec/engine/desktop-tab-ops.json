@@ -1431,7 +1431,7 @@
       },
       "platforms": {
         "macos": "supported",
-        "linux": "supported",
+        "linux": "tracked",
         "windows": "tracked"
       }
     },

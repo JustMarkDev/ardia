@@ -593,6 +593,7 @@ base::DictValue DesktopHostCore::BuildHostInfo(
     wanted.Append(key);
   }
   result.Set("keyboardWanted", std::move(wanted));
+  result.Set("tabContainers", true);
   return result;
 }
 

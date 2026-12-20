@@ -21,6 +21,7 @@ on:
       - "apps/browser/assets/offline-game/**"
       - "apps/browser/assets/offline-game-pipeline/**"
       - ".github/workflows/windows-engine-inputs.yml"
+      - "tools/lint-rules/rules/desktop-host-reimplements-shared-op.yml"
   push:
     branches: [main]
     paths: *inputs
@@ -83,6 +84,7 @@ jobs:
           sparse-checkout: |
             apps/browser/assets/offline-game
             apps/browser/assets/offline-game-pipeline
+            crates/ardia-engine/include
             crates/ardia-engine/src
             engine
             packages/ardiacore/ios
@@ -90,6 +92,7 @@ jobs:
             scripts/agent
             scripts/lib
             scripts/windows/engine
+            tools/lint-rules/rules
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -135,6 +138,8 @@ jobs:
           }
           launch engine-key-js env TMPDIR=/dev/shm node --test --test-name-pattern="two-platform code" engine/engine-key.test.mjs
           launch check-inputs-test python3 scripts/windows/engine/check_inputs_test.py
+          launch api-v2-test python3 scripts/windows/engine/api_v2_test.py
+          launch desktop-parity-test python3 scripts/windows/engine/desktop_parity_test.py
           launch launch-memory-test bash -c 'cd engine/ardiacore-linux/tests && python3 -m unittest test_launch_switches.LaunchSwitchTests.test_desktop_memory_policy_matches_across_browser_launchers'
           launch prebuilt-test python3 scripts/windows/engine/prebuilt_test.py
           launch check-inputs python3 scripts/windows/engine/check_inputs.py

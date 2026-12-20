@@ -270,6 +270,11 @@
       "status": "macOS-only",
       "reason": "macOS NSView ACPageCover transition overlay removal"
     },
+    "tab.unloadKeepingHistory": {
+      "status": "tracked",
+      "issue": 12586,
+      "reason": "The shared desktop discard answers unsupported for unload: it does not yet close a discarded tab while keeping its history the way macOS unloadKeepingHistory does, so the app keeps the tab instead of unbinding a live WebContents"
+    },
     "window.setActedFullScreen": {
       "status": "macOS-only",
       "reason": "macOS AppKit full-screen presentation state for ArdiaCoreWindow"
@@ -359,11 +364,6 @@
       "issue": 6739,
       "reason": "Close-with-active-downloads confirmation op is not wired in Windows Host::DispatchEngineOp"
     },
-    "engine.resolveExtensionInstall": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Extension install prompt resolution op is not wired in Windows Host::DispatchEngineOp"
-    },
     "engine.resolveExternalApp": {
       "status": "tracked",
       "issue": 6646,
@@ -379,15 +379,6 @@
       "issue": 6646,
       "reason": "Device chooser selection op is not wired in Windows Host::DispatchEngineOp"
     },
-    "engine.setAutoPictureInPicture": {
-      "status": "tracked",
-      "issue": 8567,
-      "reason": "Auto Picture-in-Picture toggle is not wired in Windows Host::DispatchEngineOp"
-    },
-    "engine.setDefaultSearchEngine": {
-      "status": "linux-only",
-      "reason": "Linux uses Chromium's native selection menu and synchronizes its default search provider"
-    },
     "engine.setPageScript": {
       "status": "tracked",
       "issue": 6646,
@@ -400,7 +391,7 @@
     "engine.setPictureInPictureClosePausesVideo": {
       "status": "tracked",
       "issue": 8567,
-      "reason": "Picture-in-Picture close-pauses-video toggle is not wired in Windows Host::DispatchEngineOp"
+      "reason": "Windows does not build chrome/browser/ardia/pip/ac_pip_window.cc, which owns the close-pauses-video switch, so its host passes no set_pip_close_pauses_video hook"
     },
     "engine.setPictureInPictureGlass": {
       "status": "macOS-only",
@@ -446,16 +437,6 @@
     "engine.videoUpscalingState": {
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling state query"
-    },
-    "profile.container_clear": {
-      "status": "tracked",
-      "issue": 9792,
-      "reason": "Windows Host::Info does not advertise tabContainers support yet"
-    },
-    "profile.container_delete": {
-      "status": "tracked",
-      "issue": 9792,
-      "reason": "Windows Host::Info does not advertise tabContainers support yet"
     },
     "profile.delete": {
       "status": "tracked",
@@ -524,7 +505,7 @@
     "tab.nativeView": {
       "status": "tracked",
       "issue": 6646,
-      "reason": "Windows Host::DispatchExtensionViewOp handles nativeView for extension views; normal tabs do not wire hooks.native_view"
+      "reason": "The Windows host places hosted page HWNDs itself; answering nativeView for a normal tab makes the GPUI app embed that HWND as well, which left the page blank and unfocusable on a Windows 11 VM, so only extension views answer it until the Windows app stops placing pages"
     },
     "tab.noteInShownSlot": {
       "status": "macOS-only",
@@ -588,28 +569,8 @@
     },
     "tab.unloadKeepingHistory": {
       "status": "tracked",
-      "issue": 6646,
-      "reason": "Windows Discard explicitly returns outcome unsupported when unload is true"
-    },
-    "window.chromeWindowId": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Chrome window id query is not wired in Windows Host::DispatchWindowOp"
-    },
-    "window.duplicateTab": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Duplicate tab op is not wired in Windows Host::DispatchWindowOp"
-    },
-    "window.executeChromeCommand": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Window Chrome command op is not wired in Windows Host::DispatchWindowOp"
-    },
-    "window.restoreTab": {
-      "status": "tracked",
-      "issue": 6646,
-      "reason": "Restore tab op is not wired in Windows Host::DispatchWindowOp"
+      "issue": 12586,
+      "reason": "The shared desktop discard answers unsupported for unload: it does not yet close a discarded tab while keeping its history the way macOS unloadKeepingHistory does, so the app keeps the tab instead of unbinding a live WebContents"
     },
     "window.setActedFullScreen": {
       "status": "macOS-only",
