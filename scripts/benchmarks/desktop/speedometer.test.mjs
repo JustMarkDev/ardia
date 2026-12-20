@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { quitOnSignal, QUIT_SIGNALS, appFingerprint, bundlePids, bundleVersion, plistStrings, readPlist, cpuDelta, RunAborted, suiteFingerprint, waitUnlessFailed, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize } from "./speedometer.mjs";
+import { quitOnSignal, QUIT_SIGNALS, appFingerprint, bundlePids, bundleVersion, plistStrings, readPlist, cpuDelta, RunAborted, suiteFingerprint, waitUnlessFailed, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize, openArgs, seedTabs, MIN_SEED_TABS, savedTabCount, scratchDataDir, seedsOnlyFreshProfiles } from "./speedometer.mjs";
+import { writeSeed } from "./seed.mjs";
 
 test("every app leads one round in turn", () => {
   assert.deepEqual(rotation(["a", "b", "c"], 0), ["a", "b", "c"]);
@@ -44,6 +45,65 @@ test("Speedometer's metrics become a score and per-suite means", () => {
   assert.equal(r.score, 80);
   assert.deepEqual(Object.keys(r.suites), ["TodoMVC-React"]);
   assert.throws(() => scoreFromMetrics({ Score: { mean: 0 } }));
+});
+
+test("a front instance is activated and Ardia leaves its background mode for it", () => {
+  assert.deepEqual(openArgs(), ["-g", "-n"]);
+  assert.deepEqual(openArgs({ front: true }), ["-n"]);
+  assert.equal(launchEnv("ardia", { home: "/h", port: 9, front: true }).ARDIA_BACKGROUND, "0");
+  assert.equal(launchEnv("ardia", { home: "/h", port: 9 }).ARDIA_BACKGROUND, "1");
+  assert.equal(launchEnv("helium", { home: "/h", port: 9, front: true }).ARDIA_BACKGROUND, undefined);
+});
+
+test("only an Ardia profile is seeded, with enough tabs for both seeded profiles", () => {
+  assert.equal(seedTabs("ardia-tabs", "200"), 200);
+  assert.equal(seedTabs("ardia", String(MIN_SEED_TABS)), MIN_SEED_TABS);
+  assert.throws(() => seedTabs("helium", "200"), /Ardia profile only/);
+  assert.throws(() => seedTabs("ardia", String(MIN_SEED_TABS - 1)), /at least 72/);
+  assert.throws(() => seedTabs("ardia", "lots"));
+  const dir = mkdtempSync(join(tmpdir(), "sp-seed-"));
+  try {
+    writeSeed(dir, "http://127.0.0.1:9472", "0.2.52", { tabs: 200 });
+    assert.equal(savedTabCount(join(dir, "session.json")), 200);
+    const { tabs } = JSON.parse(readFileSync(join(dir, "session.json"), "utf8"));
+    assert.ok(tabs.every((t) => t.url.startsWith("http://127.0.0.1:9472/")), "seeded tabs stay on the suite's own server");
+    assert.equal(savedTabCount(join(dir, "missing.json")), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("seeding never writes into a data dir other than the run's own fresh one", () => {
+  const home = "/out/runs/00-ardia-tabs/home";
+  assert.equal(scratchDataDir(launchEnv("ardia-tabs", { home, port: 9 }), home), join(home, "data"));
+  const elsewhere = launchEnv("ardia-tabs", { home, port: 9, extra: ["ARDIA_DATA_DIR=/Users/me/Library/Application Support/Ardia"] });
+  assert.throws(() => scratchDataDir(elsewhere, home), /only seeds the run's own fresh profile/);
+  assert.throws(() => seedsOnlyFreshProfiles("ardia-tabs", ["ARDIA_DATA_DIR=/Users/me/live"]), /can't be combined/);
+  assert.doesNotThrow(() => seedsOnlyFreshProfiles("ardia-tabs", ["ARDIA_INSTANCE=allowOcclusion"]));
+  assert.doesNotThrow(() => seedsOnlyFreshProfiles("ardia-tabs"));
+});
+
+test("each suite's steps split into sync and async time, summed per suite and per run", () => {
+  const metrics = {
+    "TodoMVC-React": { mean: 20 },
+    "TodoMVC-React/Adding100Items": { mean: 9 },
+    "TodoMVC-React/Adding100Items/Sync": { mean: 6 },
+    "TodoMVC-React/Adding100Items/Async": { mean: 3 },
+    "TodoMVC-React/Deleting/Sync": { mean: 8 },
+    "TodoMVC-React/Deleting/Async": { mean: 3 },
+    "Editor-TipTap": { mean: 30 },
+    "Editor-TipTap/Long/Sync": { mean: 25 },
+    "Editor-TipTap/Long/Async": { mean: 5 },
+    "Iteration-0-Total": { mean: 300 },
+    Score: { mean: 80 },
+  };
+  const r = scoreFromMetrics(metrics);
+  assert.deepEqual([r.suites["TodoMVC-React"].sync, r.suites["TodoMVC-React"].async], [14, 6]);
+  assert.deepEqual([r.sync, r.async], [39, 11]);
+  const runs = [{ name: "a", ok: true, round: 0, version: "1", ...r, seconds: 1 }, { name: "b", ok: true, round: 0, version: "1", score: 70, seconds: 1, suites: { "TodoMVC-React": { mean: 20 } } }];
+  const table = markdown(report(runs));
+  assert.match(table, /\| All suites, sync \(ms, median\) \| 39\.00 \| – \|/);
+  assert.match(table, /\| TodoMVC-React sync \/ async \(ms, median\) \| 14\.00 \/ 6\.00 \| – \/ – \|/);
 });
 
 test("CPU time parses ps's formats and splits by process kind", () => {

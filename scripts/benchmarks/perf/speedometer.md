@@ -49,6 +49,83 @@ extension CPU in the run report. Keep uBO in both shipping builds. The `ardia-ti
 on the candidate only. Verify both flags on its renderer command line. Resuming a run checks the bundled
 uBO files as well as the app and framework binaries.
 
+### Sync and async time, a focused window and a lived-in profile
+
+Every run keeps Speedometer's per-step `Sync` and `Async` means. The report prints whole-run and per-suite
+sync and async medians. Sync time is the test's own JS and DOM work. Async time runs to the next frame's
+layout. A gap in sync time points at the engine or page scripts. A gap in async time points at style,
+layout and paint.
+
+`--front <name>` launches that app activated, so its window is in front and key the way a person runs the
+benchmark. Ardia also leaves background mode for it. `--front` steals focus, so use it only on a bench Mac nobody
+is using. `--seed-tabs <name>=<n>` starts each Ardia instance from `seed.mjs`'s lived-in profile. That profile
+has `n` lazily restored tabs across two profiles, plus groups, pins, history and bookmarks, and every tab points at
+the suite's own server. The run records how many tabs the profile held when the instance quit (`sessionTabs`).
+
+```
+node scripts/benchmarks/desktop/speedometer.mjs run --suite "$SUITE" --out "$SCRATCH/out" --rounds 6 \
+  --app ardia="$ARDIA" --app helium="$HELIUM" \
+  --app ardia-fg="$ARDIA" --app helium-fg="$HELIUM" --front ardia-fg --front helium-fg \
+  --app ardia-tabs="$ARDIA" --seed-tabs ardia-tabs=200 \
+  --app ardia-fg-tabs="$ARDIA" --front ardia-fg-tabs --seed-tabs ardia-fg-tabs=200
+```
+
+## Results (2026-12-20, 0.2.52 against Helium 0.22.7.1, #12461)
+
+The owner measured Ardia 0.2.52 at 47.0 ± 3.0 and Helium 0.22.7.1 at 59.1 ± 3.8 on mbp1. Each browser ran its
+live profile in a focused window while other agents loaded the Mac. This section reproduces that comparison under
+controlled conditions. Both bundles were scratch copies of mbp1's `/Applications` apps on mini. mini is a Mac mini
+(Mac16,10), with an Apple M4, 10 cores and 24 GB, running macOS 27.2.1 on a 1920×1080 60 Hz display. Ardia 0.2.52
+runs Chromium 159.0.8154.112. Helium 0.22.7.1 runs Chromium 158.0.8127.107. Both sessions used WebKit
+`release/3.1` `1386415`, the official 10 iterations, a 20 s settle and six rotated rounds. All 90 runs completed.
+Other agents' cargo builds shared the Mac. The one-minute load ranged from 3.4 to 113 in session 1 and from 1.8
+to 22 in session 2. Each comparison pairs runs within a round.
+
+The intervals are paired score differences, mean [95 % t interval], n = 6 per session.
+
+| Arm (what differs from shipped 0.2.52, hidden, fresh profile) | Session | Δ points vs `ardia` |
+|---|---:|---:|
+| Helium 0.22.7.1 | 1 | −1.49 [−2.12, −0.85] |
+| Helium 0.22.7.1 | 2 | −1.49 [−4.66, +1.68] |
+| No `--disable-backgrounding-occluded-windows` (Ardia `allowOcclusion`) | 1 | −0.11 [−1.13, +0.92] |
+| Outside background mode, not activated | 1 | −0.38 [−1.19, +0.44] |
+| PartitionAlloc `LargeThreadCacheSize`, `LargeEmptySlotSpanRing`, `AdjustSizeWhenInForeground` back on | 1 | −1.17 [−3.18, +0.84] |
+| V8 memory reducer at V8's defaults (30 s start, 8 s delay) | 1 | −1.26 [−3.11, +0.59] |
+| Both of the above | 1 | −0.98 [−2.98, +1.02] |
+| No `--process-per-site` | 1 | −1.32 [−3.31, +0.68] |
+| `--front` | 2 | +0.20 [−5.32, +5.72] |
+| `--seed-tabs 200` | 2 | +0.31 [−4.03, +4.66] |
+| `--front` and `--seed-tabs 200` | 2 | −1.05 [−4.62, +2.51] |
+| Helium `--front`, vs Ardia `--front` | 2 | −2.26 [−5.30, +0.77] |
+
+Pooled across both sessions, Ardia beat Helium by +1.49 points [+0.17, +2.81] and won 11 of 12 rounds. Medians
+were 54.89 vs 53.19 in session 1 and 56.03 vs 55.07 in session 2. Session 2 split each run's time. Ardia's sync
+median was 292.5 ms against Helium's 295.2 ms, and its async median 130.2 ms against 134.5 ms. Ardia's GPU process
+used 1.6 s of CPU per run against Helium's 2.2 s. Renderer CPU was 15.7 s in both. No arm moved the score beyond its
+interval. The occlusion and background-mode arms ran from a one-off harness copy without the shared switch. The
+session 2 arms ran from a copy matching `--front` and `--seed-tabs`.
+
+Session 2 per-suite medians (ms), Ardia against Helium, sorted by the gap:
+
+| Suite | Ardia total | Helium total | Ardia sync / async | Helium sync / async |
+|---|---:|---:|---:|---:|
+| TodoMVC-jQuery | 51.57 | 50.46 | 48.43 / 3.06 | 47.29 / 3.17 |
+| TodoMVC-JavaScript-ES5 | 19.13 | 18.94 | 14.99 / 4.19 | 14.70 / 4.24 |
+| Charts-observable-plot | 25.96 | 25.81 | 19.32 / 6.65 | 19.30 / 6.44 |
+| NewsSite-Next | 36.15 | 37.15 | 12.91 / 23.30 | 13.42 / 23.68 |
+| Editor-TipTap | 33.52 | 36.29 | 31.25 / 2.23 | 33.37 / 2.88 |
+
+TodoMVC-jQuery is the only suite slower by more than 0.2 ms, and all of that gap is sync time. It also showed the
+largest gap on 2026-12-18 against a Helium on the same Chromium. Its cause isn't measured. The two candidates are
+Ardia's main-world page script in the suite's frame (#11561) and the Chromium 158 to 159 change, which this session
+can't separate. The `--preload` arms above price the first. Ardia is faster on 16 of the 20 suites.
+
+None of these conditions reproduces a 12-point gap, or any gap in Helium's favour. Three things in the owner's
+run sat outside these conditions. The owner's Ardia was running six extension renderers against Helium's one,
+and was carrying their live tabs and windows. Each browser also ran once, at a different moment, on a Mac whose
+load changed between the two runs. Comparing browsers on the owner's machine needs interleaved runs in fresh
+profiles. To measure a live profile's own cost, run the same live profile with its extensions turned off.
+
 ## Results (2026-12-18, #11264)
 
 Apple M6 Mac mini, 12 cores, 24 GB, macOS 27.2.1 (26B131), 1920×1080 at 60 Hz. WebKit `release/3.1`
