@@ -599,6 +599,9 @@ if [[ $skip_build -eq 0 ]]; then
     ubo_pid=$!
   fi
   build_app() {
+    if [[ -n "${ARDIA_SWIFT_SHIMS:-}" ]]; then
+      export PATH="$ARDIA_SWIFT_SHIMS:$PATH"
+    fi
     run ${slot[@]+"${slot[@]}"} env ${empty_rustflags_unset[@]+"${empty_rustflags_unset[@]}"} CARGO_TARGET_DIR="$target_dir" ${release_rustflags[@]+"${release_rustflags[@]}"} ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" MACOSX_DEPLOYMENT_TARGET="$deployment_target" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
   }
   if [[ $dry -eq 0 && $release -eq 1 && $brand == release && ${ARDIA_DEFER_SIGNING:-0} == 1 ]]; then

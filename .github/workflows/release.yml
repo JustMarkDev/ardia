@@ -582,6 +582,8 @@ jobs:
             /.github/actions/rust-env/
             /.github/release/mac-setup.sh
             /scripts/build-gpui-macos.sh
+            /scripts/release/swift-shims.py
+            /crates/ardia-app/swift/
             /scripts/engine/ci/release-eligible.sh
             /scripts/lib/
             /scripts/ci/rustup.sh
@@ -676,6 +678,11 @@ jobs:
         run: |
           set -euo pipefail
           . .github/release/mac-setup.sh
+          if [ "$GPUI_TREE" = "$GITHUB_WORKSPACE" ]; then
+            . scripts/lib/releases.sh
+            start_bg swift env MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-$(app_version_setting ARDIA_MIN_MACOS)}" scripts/release/swift-shims.py "$prep/swift"
+            echo "ARDIA_SWIFT_SHIMS=$prep/swift" >> "$GITHUB_ENV"
+          fi
           start_bg sources bash -o pipefail -c 'printenv RELEASE_SOURCES | git sparse-checkout set --no-cone --stdin'
       - id: rustup-cache
         if: steps.cargo-inputs.outputs.channel != ''
@@ -731,7 +738,20 @@ jobs:
             if [ "$ARDIA_ARCH" = x86_64 ]; then target=x86_64-apple-darwin; fi
             start_bg dependencies env PATH="$HOME/.cargo/bin:$PATH" cargo fetch --locked --target "$target"
           fi
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - &mac-node-check
+        id: mac-node
+        if: steps.paths.outcome == 'success'
+        run: |
+          for node in "$(command -v node || true)" "${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}"/node/24.*/arm64/bin/node; do
+            if [[ -x "$node" && $("$node" -v) == v24.* ]]; then
+              echo "${node%/*}" >> "$GITHUB_PATH"
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - &mac-node-fallback
+        if: steps.mac-node.outcome == 'success' && steps.mac-node.outputs.ready != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
           package-manager-cache: false
@@ -776,6 +796,8 @@ jobs:
             echo "::notice::the latest release has no appcast.xml: this release starts it"
             export APPCAST_BASE=none
           fi
+          . .github/release/mac-setup.sh
+          if [ -n "${ARDIA_SWIFT_SHIMS:-}" ]; then wait_bg swift; fi
           scripts/release.sh "${args[@]}"
       - &mac-verify
         name: Verify engine symbols and Cargo fetch
@@ -805,6 +827,7 @@ jobs:
           set -euo pipefail
           (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" record "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json")
           python3 -I scripts/ci/metal-inputs.py record "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"
+          rm -f "$GPUI_TARGET_DIR/$METAL_PROFILE/ardia" "$GPUI_TARGET_DIR/$METAL_PROFILE/libardia_app.rlib"
           find "$GPUI_TARGET_DIR" -type d \( -name incremental -o -name doc -o \( -name '*.dSYM' ! -name ardia.dSYM ! -name 'ardia-*.dSYM' \) \) -prune -exec rm -rf {} +
           find "$GPUI_TARGET_DIR" -type f \( -name '*.d' -o -name '*.rcgu.o' \) -delete
       - id: save-gpui-cache
@@ -1506,11 +1529,8 @@ jobs:
         with:
           path: ${{ steps.cargo-inputs.outputs.path }}
           key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
-      - if: steps.engine.outputs.available == 'true'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-          package-manager-cache: false
+      - *mac-node-check
+      - *mac-node-fallback
       - name: Fetch the Intel engine
         if: steps.engine.outputs.available == 'true'
         env:
@@ -1545,6 +1565,8 @@ jobs:
         run: |
           args=("$VERSION" --phase build)
           if [ "$DRY_RUN" = true ]; then args+=(--rc); fi
+          . .github/release/mac-setup.sh
+          if [ -n "${ARDIA_SWIFT_SHIMS:-}" ]; then wait_bg swift; fi
           scripts/release.sh "${args[@]}"
       - *mac-verify
       - *mac-archive
@@ -1581,6 +1603,7 @@ jobs:
     outputs:
       engine: ${{ needs.intel-build.outputs.engine }}
       zip_digest: ${{ steps.intel-zip.outputs.artifact-digest }}
+      zip_id: ${{ steps.intel-zip.outputs.artifact-id }}
     env:
       ARDIA_ARCH: x86_64
     steps:
@@ -1727,29 +1750,33 @@ jobs:
             /scripts/lib/pid.mjs
             /scripts/verify-packaged-features.mjs
             /scripts/verify-packaged-features-client.c
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-          package-manager-cache: false
       - id: paths
         run: |
           . scripts/lib/releases.sh
           dir="dist/$VERSION"
           if [ "$DRY_RUN" = true ]; then dir="$dir-rc"; fi
           echo "dist=$dir$(mac_arch_suffix)" >> "$GITHUB_OUTPUT"
+      - *mac-node-check
+      - *mac-node-fallback
       - id: parallel-zip
         name: Download and verify the signed Intel artifact in parallel
         env:
           GH_TOKEN: ${{ github.token }}
           DIGEST: ${{ needs.intel-sign-package.outputs.zip_digest }}
+          ZIP_ID: ${{ needs.intel-sign-package.outputs.zip_id }}
         run: |
           set -euo pipefail
+          prep=$(mktemp -d "$RUNNER_TEMP/launch.XXXXXX")
+          echo "LAUNCH_CHECK_PREP=$prep" >> "$GITHUB_ENV"
+          env -u GH_TOKEN scripts/release/launch-check.sh --prepare-client "$prep" &
+          client=$!
+          trap 'wait "$client" || true' EXIT
           node --input-type=module <<'JS'
           import { appendFileSync } from "node:fs";
           import { join } from "node:path";
           import { artifactResolver, FallbackError, fetchVerifiedArtifact, RangeSource } from "./scripts/release/artifact-entry-fetch.mjs";
           const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, DIGEST, RUNNER_TEMP, GITHUB_OUTPUT } = process.env;
-          const source = new RangeSource({ resolveUrl: artifactResolver({ repo, run, artifact: "intel-release-zip" }) });
+          const source = new RangeSource({ resolveUrl: artifactResolver({ repo, run, artifact: "intel-release-zip", id: process.env.ZIP_ID }) });
           try {
             await fetchVerifiedArtifact(source, join(RUNNER_TEMP, "intel-artifact.zip"), DIGEST);
             appendFileSync(GITHUB_OUTPUT, "verified=true\n");
@@ -1758,6 +1785,8 @@ jobs:
             console.warn("Parallel download unavailable, using download-artifact");
           }
           JS
+          trap - EXIT
+          wait "$client"
       - if: steps.parallel-zip.outputs.verified != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -1785,6 +1814,8 @@ jobs:
           if [ "$DRY_RUN" = true ]; then args+=(--rc); fi
           scripts/release.sh "${args[@]}" | tee "$RUNNER_TEMP/launch-check.log"
           if grep -q '^SKIP' "$RUNNER_TEMP/launch-check.log"; then echo "- Intel Mac: launch check skipped (no Rosetta 2), x86_64 slice verified" >> "$GITHUB_STEP_SUMMARY"; else echo "- Intel Mac: launched under Rosetta 2" >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always() && env.LAUNCH_CHECK_PREP != ''
+        run: rm -rf "${LAUNCH_CHECK_PREP:?}"
 
   linux:
     needs: preflight

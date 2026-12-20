@@ -21,6 +21,7 @@ import {
   inspectExecutable,
   seedControlApproval,
   waitForSocket,
+  waitForBlockerStatus,
   CHECKS,
   KNOWN_GAPS,
   NOT_SET_UP,
@@ -968,6 +969,19 @@ test("a malformed /json/list fails extensions.listed even when the control socke
 
 const liveTimers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length;
 
+test("readiness wakes a pending settings retry and shortens subsequent waits", async () => {
+  const ready = new AbortController();
+  const pending = waitForBlockerStatus(ready.signal, 500, (ms, _, { signal }) => {
+    assert.equal(ms, 500);
+    return new Promise((resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  });
+  ready.abort();
+  await pending;
+  const clock = fakeClock({ step: (ms) => ms });
+  await waitForBlockerStatus(ready.signal, 500, clock.wait);
+  assert.deepEqual(clock.waits, [100]);
+});
+
 test("the blank target opens during uBlock startup, sends no request before readiness and closes on either outcome", async () => {
   for (const ready of [true, false]) {
     const events = [];
@@ -996,9 +1010,9 @@ test("the blank target opens during uBlock startup, sends no request before read
         return "100 ms";
       },
     });
-    const verdict = await checkBlocking({ cdpPort: 1, fixture: { url: "fixture" }, deadline: Date.now() + 5000, open, load });
+    const verdict = await checkBlocking({ cdpPort: 1, fixture: { url: "fixture" }, deadline: Date.now() + 5000, open, load, onReady: () => events.push("wake") });
     assert.equal(verdict.ok, ready);
-    assert.deepEqual(events, ["open", "Network.enable", "ready", ...(ready ? ["fixture", "fetch"] : []), "close"]);
+    assert.deepEqual(events, ["open", "Network.enable", "ready", ...(ready ? ["wake", "fixture", "fetch"] : []), "close"]);
   }
 });
 

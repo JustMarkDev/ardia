@@ -150,6 +150,15 @@ process.exit(process.env.FAKE_PREMAIN_FAIL === "1" ? 1 : 0);
   assert.ok(!log.some((entry) => entry.startsWith("sleep:")));
   assert.deepEqual(log.slice(-2), [`lsregister:-u ${join(fixture, "Ardia.app")}`, `lsregister:-f ${installed}`]);
 
+  const prep = join(fixture, "prep");
+  mkdirSync(prep);
+  const prepared = spawnSync("bash", [join(fixture, "scripts/release/launch-check.sh"), "--prepare-client", prep]);
+  assert.equal(prepared.status, 0, prepared.stderr.toString());
+  writeFileSync(events, "");
+  const reused = runCheck({ LAUNCH_CHECK_PREP: prep, FAKE_CLIENT_FAIL: "1" });
+  assert.equal(reused.status, 0, reused.stderr);
+  assert.deepEqual(readFileSync(events, "utf8").trim().split("\n"), log);
+
   writeFileSync(events, "");
   const gone = runCheck({ FAKE_APP_GONE: "1" });
   assert.notEqual(gone.status, 0);

@@ -9,6 +9,7 @@ import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { crc32 } from "node:zlib";
 import {
+  artifactResolver,
   contentRange,
   EXIT_FALLBACK,
   FallbackError,
@@ -391,6 +392,14 @@ async function fakeGitHub(zipServer, { failFirst = 0, zipFailures = [], listed =
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return { api: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise((done) => { server.closeAllConnections(); server.close(done); }) };
 }
+
+test("the signed artifact ID goes directly to the authenticated redirect", async (t) => {
+  const github = await fakeGitHub({ url: () => "https://example.org/zip" });
+  t.after(github.close);
+  const resolve = artifactResolver({ repo: "o/r", run: "77", artifact: "release", id: "5", env: { GITHUB_API_URL: github.api, GH_TOKEN: "test-token" } });
+  assert.equal(await resolve(), "https://example.org/zip");
+  assert.deepEqual(github.seen, [{ url: "/repos/o/r/actions/artifacts/5/zip", auth: "Bearer test-token" }]);
+});
 
 test("the CLI resolves the live artifact's signed redirect through the API, past a GitHub blip, and fetches only the DMG", async () => {
   const zipServer = await serve(STORED);

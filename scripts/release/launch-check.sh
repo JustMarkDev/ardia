@@ -1,31 +1,42 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release/launch-check.sh <exported Ardia.app>  (an x86_64 app on an Apple Silicon Mac runs under Rosetta 2; without Rosetta the check is skipped once the executable is shown to have the x86_64 slice)"
+usage="usage: [ARDIA_ARCH=arm64|x86_64] scripts/release/launch-check.sh <exported Ardia.app> | --prepare-client <fresh directory for LAUNCH_CHECK_PREP>  (an x86_64 app on an Apple Silicon Mac runs under Rosetta 2; without Rosetta the check is skipped once the executable is shown to have the x86_64 slice)"
 app="${1:?$usage}"
 . "$(dirname "$0")/lib.sh"
 arch="$(mac_arch)" || exit 1
 
-echo "==> Launch check"
-check_data="$(mktemp -d "${TMPDIR:-/tmp}/ac-release.XXXXXX")"
-client_pid=""
-client_dir=""
-cleanup_setup() {
-  if [ -n "$client_pid" ]; then wait "$client_pid" || true; fi
-  if [ -n "$client_dir" ]; then rm -rf "$client_dir"; fi
-  rm -rf "$check_data"
-}
-trap cleanup_setup EXIT
-client_dir="$(mktemp -d "${TMPDIR:-/tmp}/ardia-check-client.XXXXXX")"
-node --input-type=module -e '
+prepare_client() {
+  mkdir "$1/data" "$1/client"
+  node --input-type=module -e '
 import { pathToFileURL } from "node:url";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 const [, , verifier, data, dir] = process.argv;
 const { buildCheckClient, seedControlApproval, SOCKET_NAME } = await import(pathToFileURL(verifier).href);
 seedControlApproval(data, buildCheckClient(join(data, SOCKET_NAME), realpathSync(dir)));
-' prepare-client "$root/scripts/verify-packaged-features.mjs" "$check_data" "$client_dir" &
-client_pid=$!
+' prepare-client "$root/scripts/verify-packaged-features.mjs" "$1/data" "$1/client"
+}
+if [ "$app" = --prepare-client ]; then
+  prepare_client "${2:?missing client directory}"
+  exit 0
+fi
+
+echo "==> Launch check"
+client_pid=""
+prep="${LAUNCH_CHECK_PREP:-}"
+cleanup_setup() {
+  if [ -n "$client_pid" ]; then wait "$client_pid" || true; fi
+  if [ -z "${LAUNCH_CHECK_PREP:-}" ]; then rm -rf "$prep"; fi
+}
+trap cleanup_setup EXIT
+if [ -z "$prep" ]; then
+  prep="$(mktemp -d "${TMPDIR:-/tmp}/ac-release.XXXXXX")"
+  prepare_client "$prep" &
+  client_pid=$!
+fi
+check_data="$prep/data"
+client_dir="$prep/client"
 node "$root/scripts/release/gpui-premain-dylibs.mjs" "$app" || die "the app's executable loads a library from outside the OS before main(), which stalls a cold launch (scripts/release/gpui-premain-dylibs.mjs)"
 host_arch="${LAUNCH_CHECK_HOST_ARCH:-$(uname -m)}"
 features_timeout=90
@@ -43,7 +54,7 @@ if [ "$arch" = x86_64 ] && [ "$host_arch" != x86_64 ]; then
   features_timeout=180
   launch_timeout=180
 fi
-wait "$client_pid" || die "could not prepare the signed feature check client"
+if [ -n "$client_pid" ]; then wait "$client_pid" || die "could not prepare the signed feature check client"; fi
 client_pid=""
 cleanup() {
   node --input-type=module -e '

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -192,6 +192,9 @@ test("Intel launch verifies the complete artifact against the signing job before
   assert.equal(sign.outputs.zip_digest, "${{ steps.intel-zip.outputs.artifact-digest }}");
   const { steps } = jobs["intel-launch"];
   const fast = steps.find((step) => step.id === "parallel-zip");
+  assert.equal(sign.outputs.zip_id, "${{ steps.intel-zip.outputs.artifact-id }}");
+  assert.equal(fast.env.ZIP_ID, "${{ needs.intel-sign-package.outputs.zip_id }}");
+  assert.match(fast.run, /--prepare-client .* &[\s\S]*id: process.env.ZIP_ID[\s\S]*await fetchVerifiedArtifact[\s\S]*wait "\$client"/);
   assert.equal(fast.env.DIGEST, "${{ needs.intel-sign-package.outputs.zip_digest }}");
   assert.match(fast.run, /await fetchVerifiedArtifact.*DIGEST[\s\S]*verified=true[\s\S]*if \(!\(error instanceof FallbackError\)\) throw error/);
   const fallback = steps.find((step) => step.with?.name === "intel-release-zip");
@@ -380,4 +383,73 @@ test("reusing main checks requires all repository shards and accepts skipped typ
   });
   assert.equal(skippedNoPrior.status, 0, skippedNoPrior.stderr);
   assert.equal(readFileSync(output, "utf8").includes("covered=true"), false, "skipped code check refused without passing prior run");
+});
+
+test("paid Mac jobs use Node 24 when present and retain setup-node for misses", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "release-node-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const name of ["build", "intel-build", "intel-launch"]) {
+    const { steps } = jobs[name];
+    const check = steps.findIndex((s) => s.id === "mac-node");
+    assert.ok(check > steps.findIndex((s) => s.id === "paths"));
+    const fallback = steps[check + 1];
+    assert.match(fallback.uses, /^actions\/setup-node@/);
+    assert.match(fallback.if, /steps.mac-node.outputs.ready != 'true'/);
+    assert.equal(fallback.with["node-version"], 24);
+    for (const [installed, cached, wanted] of [[24, 0, "bin"], [22, 24, "cache/node/24.1/arm64/bin"], [22, 22, null]]) {
+      for (const [folder, version] of [["bin", installed], ["cache/node/24.1/arm64/bin", cached]]) {
+        mkdirSync(join(dir, folder), { recursive: true });
+        writeFileSync(join(dir, folder, "node"), `#!/bin/sh\necho v${version}.0.0\n`, { mode: 0o755 });
+      }
+      const output = join(dir, "out");
+      writeFileSync(output, "");
+      const result = spawnSync("/bin/bash", ["--norc", "-ec", steps[check].run], {
+        env: { PATH: join(dir, "bin"), RUNNER_TOOL_CACHE: join(dir, "cache"), GITHUB_PATH: output, GITHUB_OUTPUT: output },
+      });
+      assert.equal(result.status, 0, result.stderr.toString());
+      assert.equal(readFileSync(output, "utf8"), wanted ? join(dir, wanted) + "\nready=true\n" : "");
+    }
+  }
+});
+
+test("both Mac builds reuse only matching Swift invocations and pass Metal through", { skip: process.platform === "win32" }, (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "release-swift-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const name of ["build", "intel-build"]) {
+    const { steps, env: { ARDIA_ARCH } } = jobs[name];
+    const start = steps.findIndex((s) => s.run?.includes("start_bg swift"));
+    assert.ok(start > 0 && start < steps.findIndex((s) => s.id === "gpui-cache"));
+    assert.match(steps[start].run, /ARDIA_SWIFT_SHIMS=.*GITHUB_ENV/);
+    assert.match(steps.find((s) => s.name === "Build").run, /wait_bg swift[\s\S]*scripts\/release.sh/);
+    const tree = join(dir, name);
+    const swift = join(tree, "crates/ardia-app/swift");
+    const folder = join(tree, "prepared");
+    for (const module of ["translate", "popovers"]) {
+      mkdirSync(join(swift, module), { recursive: true });
+      writeFileSync(join(swift, module, "A.swift"), "original");
+    }
+    writeFileSync(join(tree, "xcrun"), `#!/bin/bash
+if [[ $1 != swiftc ]]; then echo "$*"; exit; fi
+while [[ $1 != -o ]]; do shift; done
+echo compiled > "$2"
+`, { mode: 0o755 });
+    const env = { ...process.env, PATH: tree + ":" + process.env.PATH, GPUI_TREE: tree, ARDIA_ARCH };
+    const prepared = spawnSync("scripts/release/swift-shims.py", [folder], { env });
+    assert.equal(prepared.status, 0, prepared.stderr.toString());
+    env.PATH = folder + ":" + env.PATH;
+    const xcrun = (...args) => {
+      const result = spawnSync("xcrun", args, { env, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout + result.stderr;
+    };
+    assert.equal(xcrun("-sdk", "macosx", "metal"), "-sdk macosx metal\n");
+    const source = join(swift, "popovers/A.swift");
+    const compile = (flag) => xcrun("swiftc", "-parse-as-library", "-emit-library", "-Xlinker", "-install_name",
+      "-Xlinker", "@rpath/libardia_popovers.dylib", "-module-name", "ArdiaPopovers", "-target", ARDIA_ARCH + "-apple-macos12.0",
+      flag, "-swift-version", "5", "-o", join(tree, "libardia_popovers.dylib"), source);
+    assert.match(compile("-O"), /Reused libardia_popovers/);
+    assert.doesNotMatch(compile("-Onone"), /Reused/);
+    writeFileSync(source, "changed");
+    assert.doesNotMatch(compile("-O"), /Reused/);
+  }
 });

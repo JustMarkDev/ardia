@@ -6,6 +6,7 @@ import http from "node:http";
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const USAGE = `usage: node scripts/verify-packaged-features.mjs --app PATH --out DIR [options]
@@ -579,7 +580,8 @@ export function judgeUboMissing(reach, targets, waited) {
   return { ok: false, symptom: "ubo-missing", detail: `${waited}; DevTools answered (${reach.browser}) and listed ${targets.length} targets, none of them uBlock Origin` };
 }
 
-export async function checkBlocking({ cdpPort, fixture, out, deadline, open = openPage, load = devtoolsLib }) {
+export async function checkBlocking({ cdpPort, fixture, out, deadline, open = openPage, load = devtoolsLib, onReady }) {
+  const started = Date.now();
   const prepare = async () => {
     const page = await open(cdpPort, deadline);
     try {
@@ -605,6 +607,7 @@ export async function checkBlocking({ cdpPort, fixture, out, deadline, open = op
     return judgeUboMissing(reach, targets, error.message);
   }
   const readyAt = Date.now();
+  onReady?.();
   let first = await opening;
   return attempt(deadline, 1000, async () => {
     const { page, failures } = first ?? await prepare();
@@ -622,7 +625,7 @@ export async function checkBlocking({ cdpPort, fixture, out, deadline, open = op
       const [own, ad] = answer ?? [];
       const blocked = failures.find((text) => /ERR_BLOCKED_BY_CLIENT/.test(text));
       if (own === "loaded" && ad === "failed" && blocked) {
-        return { ok: true, symptom: null, detail: `uBlock Origin ready (${ready}); ${Date.now() - readyAt} ms from readiness to proof; the fixture's first-party request loaded and its ad request was blocked (${blocked})` };
+        return { ok: true, symptom: null, detail: `uBlock Origin ready (${ready} internal, observed after ${readyAt - started} ms); ${Date.now() - readyAt} ms from readiness to proof; the fixture's first-party request loaded and its ad request was blocked (${blocked})` };
       }
       const file = await screenshot(page.session, join(out, "features-adblock.blocks.png"), deadline);
       return { ok: false, symptom: own === "loaded" && ad === "loaded" ? "not-blocked" : null, detail: `the ad request wasn't blocked (first-party ${own}, ad ${ad}, network failures: ${failures.join(", ") || "none"})`, screenshot: file };
@@ -749,6 +752,15 @@ async function checkExtensionsListed({ control, cdpPort, deadline }) {
   return judgeExtensionsList(seen.value.list, seen.value.targets);
 }
 
+export async function waitForBlockerStatus(signal, ms, wait = delay) {
+  if (signal.aborted) return wait(Math.min(ms, 100));
+  try {
+    await wait(ms, undefined, { signal });
+  } catch (error) {
+    if (error.name !== "AbortError") throw error;
+  }
+}
+
 export async function runFeatureChecks({ control, cdpPort, platform, out, app = null, expectUpdates = "auto", expectedVersion = "", only = null, known = [], enforceAll = false, timeoutSeconds = DEFAULT_TIMEOUT_SECONDS }) {
   mkdirSync(out, { recursive: true });
   const started = Date.now();
@@ -768,6 +780,7 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
       ["updates.configured", (value) => judgeUpdates(value.updates, updatesExpectation({ platform, app, expect: expectUpdates }), expectedVersion)],
       ["copy.platform", (value) => judgeCopy(value.syncCopy, platform)],
     ].filter(([id]) => wanted(id));
+    const blockerReady = new AbortController();
     const checkStatus = async () => {
       if (!checks.length) return;
       const record = (value, error) => {
@@ -780,6 +793,7 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
       };
       const settings = await pollUntil(() => control.call("features.status", {}, left(deadline, 20_000)), {
         timeoutMs: left(deadline), everyMs: 500, fatal: permanentControlError,
+        wait: (ms) => waitForBlockerStatus(blockerReady.signal, ms),
         settled(value) {
           record(value);
           const updates = value?.updates;
@@ -794,7 +808,7 @@ export async function runFeatureChecks({ control, cdpPort, platform, out, app = 
     [reach] = await Promise.all([
       devtoolsReach(cdpPort, Math.min(deadline, Date.now() + 5000)),
       checkStatus(),
-      settle("adblock.blocks", () => checkBlocking({ cdpPort, fixture, out, deadline })),
+      settle("adblock.blocks", () => checkBlocking({ cdpPort, fixture, out, deadline, onReady: () => blockerReady.abort() })),
       settle("extensions.listed", () => checkExtensionsListed({ control, cdpPort, deadline })),
       settle("extensions.page", () => checkExtensionsPage({ cdpPort, out, deadline })),
       settle("settings.page", () => checkSettingsPage({ cdpPort, out, deadline })),
