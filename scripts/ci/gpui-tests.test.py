@@ -3495,6 +3495,20 @@ class RunnerTest(unittest.TestCase):
 
 
 class CacheTimeTest(unittest.TestCase):
+    def test_matching_mtime_avoids_a_metadata_write_and_preserves_atime(self):
+        spec = importlib.util.spec_from_file_location("gpui_cache_times", Path(__file__).with_name("gpui-cache-times.py"))
+        cache = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cache)
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "source")
+            Path(path).touch()
+            os.utime(path, ns=(1_000_000_000, 2_000_000_000))
+            entries = [(path, "blob"), (path + ".missing", "blob")]
+            receipt = {name: [identity, 2_000_000_000] for name, identity in entries}
+            with patch.object(cache, "tracked_entries", return_value=entries):
+                self.assertEqual(cache.restore_times("commit", receipt), 1)
+            self.assertEqual(os.lstat(path).st_atime_ns, 1_000_000_000)
+
     def test_regular_files_restore_on_hosts_without_symlink_timestamp_support(self):
         spec = importlib.util.spec_from_file_location("gpui_cache_times", Path(__file__).with_name("gpui-cache-times.py"))
         cache = importlib.util.module_from_spec(spec)

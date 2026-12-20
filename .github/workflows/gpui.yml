@@ -509,7 +509,23 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: *linux-bootstrap
-      - *start-linux-sources
+      - name: Expand Linux sources using main's cached blobs
+        env:
+          GPUI_SOURCES: *gpui-sources
+          EXPAND_SOURCES: *expand-sources
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/sticky-ready" "$RUNNER_TEMP/sources.status"
+          nohup bash -s >"$RUNNER_TEMP/source-pack.log" 2>&1 <<'BASH' &
+          if [[ $(git config --get remote.origin.promisor) == true ]]; then
+            until [[ -f "$RUNNER_TEMP/sticky-ready" || $SECONDS -ge 3 ]]; do sleep 0.05; done
+            pack="${CARGO_TARGET_DIR%/target}/sources.pack"
+            if [[ -f "$RUNNER_TEMP/sticky-ready" && -s "$pack" ]]; then
+              timeout 10 git index-pack --stdin <"$pack" || echo "Source pack unavailable, fetching from origin"
+            fi
+          fi
+          bash -ec "$EXPAND_SOURCES" || echo 1 > "$RUNNER_TEMP/sources.status"
+          BASH
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -531,7 +547,9 @@ jobs:
           path: /home/runner/.gpui-cache/linux
           commit: "true"
       - name: Prepare sticky disk writes
-        run: scripts/ci/gpui-linux-sticky.sh prepare "${CARGO_TARGET_DIR%/target}" "${{ steps.sticky_reader.outcome }}"
+        run: |
+          scripts/ci/gpui-linux-sticky.sh prepare "${CARGO_TARGET_DIR%/target}" "${{ steps.sticky_reader.outcome }}"
+          touch "$RUNNER_TEMP/sticky-ready"
       - name: Prepare Linux build cache directories and dev packages
         run: |
           set -euo pipefail
@@ -541,11 +559,14 @@ jobs:
             cp -a "$HOME/.rustup/." "$RUSTUP_HOME/"
           fi
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          PATH="$CARGO_HOME/bin:$PATH" bash .github/actions/rust-env/toolchain.sh --start
           scripts/ci/gpui-linux-dev-packages.sh "$sticky/gpui-apt"
       - id: env
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-linux-v3
+          toolchain_started: "true"
+          cache_toolchain: "false"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           cache_path: |
             ~/.cargo/registry/index
@@ -557,6 +578,8 @@ jobs:
           times_file: /home/runner/.gpui-cache/linux/target/gpui-source-times.json
           use_mold: "true"
       - *finish-linux-sources
+      - name: Show source pack reuse
+        run: cat "$RUNNER_TEMP/source-pack.log"
       - name: Build and archive Linux tests
         env:
           HARNESSES: ${{ needs.plan.outputs.run_linux_os == 'true' && '--harnesses' || '' }}
@@ -583,6 +606,14 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env: *sticky-lock
         run: *record-sticky-cache
+      - name: Cache checked-out source blobs for the next sparse checkout
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          pack="${CARGO_TARGET_DIR%/target}/sources.pack"
+          git ls-files -ts | awk '$1 == "H" && $2 != "160000" {print $3}' |
+            git pack-objects --window=0 --stdout >"$pack.part"
+          mv "$pack.part" "$pack"
       - name: Bound sticky disk usage
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: python3 -I scripts/ci/gpui-tests.py prune-sticky "${CARGO_TARGET_DIR%/target}"

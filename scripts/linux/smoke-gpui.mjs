@@ -201,18 +201,34 @@ function runChecked(command, args, options = {}) {
   return res;
 }
 
-export function unpackPackage(pkgPath, scratch) {
+function extractPackage(command, args, scratch, cache, pkgPath) {
+  if (!cache) return runChecked(command, [...args, scratch]);
+  const { dev, ino, size, ctimeNs } = statSync(pkgPath, { bigint: true });
+  const snapshot = join(cache, `${dev}-${ino}-${size}-${ctimeNs}`);
+  runChecked("flock", [snapshot + ".lock", "bash", "-ec", `
+    snapshot=$1
+    shift
+    if [[ ! -d "$snapshot" ]]; then
+      work=$(mktemp -d "$snapshot.XXXXXX")
+      "$@" "$work"
+      mv "$work" "$snapshot"
+    fi
+  `, "extract", snapshot, command, ...args]);
+  runChecked("cp", ["-a", "--reflink=auto", snapshot + "/.", scratch]);
+}
+
+export function unpackPackage(pkgPath, scratch, cache = process.env.ARDIA_SMOKE_EXTRACT_CACHE) {
   if (!existsSync(pkgPath) || !statSync(pkgPath).isFile()) throw new Error(`no package at ${pkgPath}`);
   const name = basename(pkgPath);
   if (name.endsWith(".tar.xz")) {
-    runChecked("tar", ["-xJf", pkgPath, "-C", scratch]);
+    extractPackage("tar", ["-xJf", pkgPath, "-C"], scratch, cache, pkgPath);
     const root = join(scratch, "ardia");
     return { format: "tar.xz", root, runtime: join(root, "lib/ardia"), launcher: join(root, "bin/ardia") };
   }
   if (name.endsWith(".deb")) {
     const root = join(scratch, "deb");
     mkdirSync(root, { recursive: true });
-    runChecked("dpkg-deb", ["-x", pkgPath, root]);
+    extractPackage("dpkg-deb", ["-x", pkgPath], root, cache, pkgPath);
     return { format: "deb", root, runtime: join(root, "usr/lib/ardia"), launcher: join(root, "usr/lib/ardia/ardia-launch") };
   }
   if (name.endsWith(".rpm")) {

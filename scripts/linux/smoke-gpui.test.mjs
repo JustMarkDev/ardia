@@ -4,9 +4,27 @@ import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
-import { EXTENSION_SETTINGS, LOAD_EXTENSION_SWITCH, PROBE_NAME, siteControlsPoint, verifyExtensionPopup, FIELD_COLOR, PAGE_COLOR, X11_COMMAND_BAR_SHOTS, X11_MENU_SHOTS, verifyX11CommandBar, backtraceCommand, displayLaunch, isTransientStartupTimeout, menuBoxOverPage, pagePressAway, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
+import { EXTENSION_SETTINGS, LOAD_EXTENSION_SWITCH, PROBE_NAME, siteControlsPoint, verifyExtensionPopup, FIELD_COLOR, PAGE_COLOR, X11_COMMAND_BAR_SHOTS, X11_MENU_SHOTS, verifyX11CommandBar, backtraceCommand, displayLaunch, isTransientStartupTimeout, menuBoxOverPage, pagePressAway, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, unpackPackage, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
 import { test } from "node:test";
 import { EXTENSION_UI, extensionDraw, extensionPress, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT } from "./smoke-gpui-fixtures.mjs";
+
+test("release smokes reuse one complete extraction in independent trees", { skip: process.platform !== "linux" }, (t) => {
+  const dir = makeTempDir(t);
+  const cache = join(dir, "cache");
+  const source = join(dir, "ardia");
+  mkdirSync(cache);
+  mkdirSync(source);
+  const archive = join(dir, "package.tar.xz");
+  writeFileSync(join(source, "install.sh"), "original", { mode: 0o755 });
+  assert.equal(spawnSync("tar", ["-cJf", archive, "-C", dir, "ardia"]).status, 0);
+  const first = unpackPackage(archive, makeTempDir(t), cache);
+  writeFileSync(join(first.root, "install.sh"), "changed");
+  const second = unpackPackage(archive, makeTempDir(t), cache);
+  assert.equal(readFileSync(join(second.root, "install.sh"), "utf8"), "original");
+  assert.equal(readdirSync(cache).filter((name) => !name.endsWith(".lock")).length, 1);
+  writeFileSync(archive, "broken");
+  assert.throws(() => unpackPackage(archive, makeTempDir(t), cache), /exited/);
+});
 
 test("parseArgs validates required flags and options", () => {
   const parsed = parseArgs(["--app", "/tmp/app", "--out", "/tmp/out", "--expected-version", "0.2.50", "--timeout-seconds", "30", "--no-xvfb", "--require-ubo", "--layout-only"]);

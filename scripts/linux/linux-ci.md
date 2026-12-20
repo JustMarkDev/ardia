@@ -4,6 +4,10 @@ The Linux engine builds in the engine workflows. The Linux engine fixture workfl
 
 ## GPUI test runners
 
+The Linux builder stores a pack of checked-out Git blobs on the main sticky disk. Import it with
+`git index-pack --stdin` before expanding the sparse checkout. Git still uses the current commit's tree and
+index and fetches any missing objects from origin. Only a successful main build writes the next pack.
+
 Linux shards run prebuilt binaries. They still need the crate sources scanned by the telemetry and UI tests,
 the app tests scanned by the control scope guard, and both font families referenced by `test-fonts.conf`.
 Keep runtime reads in the shard checkout and its `workflow-paths.test.mjs` contract. Rust embeds stay on the builder.
@@ -171,8 +175,12 @@ package job red after almost every merge.
   and enforce glibc 2.28 so the same library can run on AlmaLinux 9.
 - **Releases.** On free native Ubuntu runners, `release-packages-<cpu>` and `release-flatpak-<cpu>` independently
   stage the same binaries, exact engine, pinned CLI and uBlock Origin with `release.sh`. The native matrix splits
-  tarball and deb from RPM and AppImage. Each check waits for its format's completion marker before taking a
-  browser slot or starting its timeout. On free x64 Ubuntu, `release-native-<cpu>` checks both lanes' identities
+  tarball, deb and RPM plus AppImage across three lanes. Each lane and Flatpak export caches its own apt
+  archives. Tar and deb compression can start while the runtime installs if the packaging tools are present.
+  Each check waits for installation and its format's completion marker before taking a browser slot or starting
+  its timeout. X11 and Wayland use independent copies of one tar extraction. The deb smoke and Widevine checks
+  share extraction in the same way. The x64 release also requires the parallel `gpui-scripts` suites, which
+  install the RPM and Flatpak fixture tools. On free x64 Ubuntu, `release-native-<cpu>` checks all three lanes' identities
   and checksums and merges provenance while Flatpak exports and bundles run independently.
   These 4-vCPU runners render every Ardia on llvmpipe, so the package smokes and the DRM check each run
   through [`browser_slot.py`](browser_slot.py), which lets half the CPUs' worth of Ardias run at once (two
