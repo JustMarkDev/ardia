@@ -36,6 +36,7 @@ fn is_check_run(check: &Value) -> bool {
 enum CheckIdentity {
     Run {
         app: String,
+        workflow_id: String,
         workflow: String,
         name: String,
     },
@@ -55,6 +56,7 @@ fn check_identity(check: &Value) -> CheckIdentity {
     if is_check_run(check) {
         CheckIdentity::Run {
             app: owned("/checkSuite/app/slug"),
+            workflow_id: owned("/checkSuite/workflowRun/workflow/id"),
             workflow: owned("/checkSuite/workflowRun/workflow/name"),
             name: owned("/name"),
         }

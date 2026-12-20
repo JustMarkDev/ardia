@@ -23,7 +23,7 @@ const PR_FIELDS: &str = "
     commits(last: 1) {
       nodes { commit { statusCheckRollup { state contexts(first: 60) { nodes {
         __typename
-        ... on CheckRun { databaseId name status conclusion detailsUrl startedAt completedAt checkSuite { app { slug } workflowRun { workflow { name } } } }
+        ... on CheckRun { databaseId name status conclusion detailsUrl startedAt completedAt checkSuite { app { slug } workflowRun { workflow { id name } } } }
         ... on StatusContext { context state targetUrl createdAt }
       } } } } }
     }

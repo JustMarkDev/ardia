@@ -288,7 +288,7 @@ fn run(
         "detailsUrl": format!("https://x.test/{name}/{}", started.map_or(-1, i64::from)),
         "startedAt": started.map(minute),
         "completedAt": completed.map(minute),
-        "checkSuite": {"app": {"slug": "github-actions"}, "workflowRun": {"workflow": {"name": "CI"}}},
+        "checkSuite": {"app": {"slug": "github-actions"}, "workflowRun": {"workflow": {"id": "W_ci", "name": "CI"}}},
     })
 }
 
@@ -330,7 +330,7 @@ fn details_query_asks_for_what_picks_the_latest_check() {
         "startedAt",
         "completedAt",
         "createdAt",
-        "workflowRun { workflow { name } }",
+        "workflowRun { workflow { id name } }",
     ] {
         assert!(query.contains(field), "details query lacks {field}");
     }
@@ -400,6 +400,12 @@ fn superseded_check_runs_do_not_decide_the_pr() {
     assert_eq!(
         latest_checks(&[other_workflow, done("build", "SUCCESS", 10, 15)]).len(),
         2
+    );
+    let mut same_name_other_file = done("build", "FAILURE", 0, 5);
+    same_name_other_file["checkSuite"]["workflowRun"]["workflow"]["id"] = json!("W_nightly");
+    assert_eq!(
+        tone_of(&[same_name_other_file, done("build", "SUCCESS", 10, 15)]),
+        Some(CheckTone::Failure)
     );
     assert_eq!(
         tone_of(&[
