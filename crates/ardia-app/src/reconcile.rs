@@ -2306,7 +2306,7 @@ impl AppCoordinator {
             self.restore_through_engine(tab, &key, &listed.profile_id, engine);
             return None;
         }
-        if self.restore_saved_history(listed, engine) {
+        if self.restore_saved_history(listed, &listed.id, engine) {
             return None;
         }
         if self.engine_profile(&listed.profile_id) != Some(profile) {
@@ -2377,6 +2377,7 @@ impl AppCoordinator {
         let engine = engine.clone();
         let me = self.weak();
         let tab = tab.clone();
+        let key = TabId::new(key);
         self.spawn(async move {
             let saved = reply.await.ok();
             let entry = saved
@@ -2384,7 +2385,7 @@ impl AppCoordinator {
                 .and_then(|reply| reply.get("entry"))
                 .and_then(Value::as_i64);
             if let Some(me) = me.upgrade()
-                && me.finish_restore(&tab, generation, saved)
+                && me.finish_reopen_restore(&tab, &key, generation, saved, &folder, &engine)
                 && let Some(entry) = entry
             {
                 let _ = engine

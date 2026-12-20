@@ -451,11 +451,7 @@ impl Tx<'_> {
                 .tab_ids
                 .iter()
                 .filter_map(|t| self.s.tabs.get(t))
-                .map(|t| {
-                    t.page
-                        .pending_restore()
-                        .map_or_else(|| t.id.to_string(), str::to_owned)
-                })
+                .map(|t| t.history_key().to_string())
                 .collect();
             let entry = ClosedGroup {
                 kind: crate::closed::ClosedKind::Group,

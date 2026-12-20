@@ -73,6 +73,7 @@ mod sync_rebase;
 mod sync_recovery;
 mod sync_snapshot_order;
 mod sync_stamps;
+mod tab_history_keys;
 mod tab_membership;
 mod tear_off;
 mod tile_folders;

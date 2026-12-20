@@ -3303,6 +3303,77 @@ pub(crate) mod tests {
         drop(started);
     }
 
+    fn reopen_with_saved_file(chromium: Option<&'static str>) -> (usize, bool, bool) {
+        let world = World::new(1);
+        let tab = world.hidden[0].clone();
+        let dir = tempfile::tempdir().unwrap();
+        world.engine.set_profile_root(dir.path().to_string_lossy());
+        world.app.bridge.lock().profile_paths.clear();
+        let folder = dir.path().join("Default");
+        let file = crate::saved_history::history_file(&folder, &tab);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let saved = serde_json::json!({
+            "version": 1,
+            "state": r#"["https://before.example/","https://hidden-0.example/"]"#,
+            "url": "https://hidden-0.example/",
+            "generation": "g",
+        });
+        std::fs::write(&file, saved.to_string()).unwrap();
+        let take = serde_json::json!({ "state": chromium });
+        let generation = serde_json::json!({ "generation": "g" });
+        let engine = &world.engine;
+        engine.set_service_handler("ac_tab_restore_take", move |_, _| Ok(take.clone()));
+        engine.set_service_handler("ac_tab_history_generation", move |_, _| {
+            Ok(generation.clone())
+        });
+        let window = world.app.store().snapshot().tabs[&tab].window_id.clone();
+        let (tabs, last_closes_window) = (vec![tab], false);
+        world.app.dispatch_quietly(Action::CloseTabs {
+            tabs,
+            last_closes_window,
+        });
+        world.pump();
+        world.app.dispatch_quietly(Action::ReopenClosed {
+            window: Some(window),
+        });
+        world.pump();
+        world.pump();
+        let state = world.app.store().snapshot();
+        let back = state
+            .tabs
+            .values()
+            .find(|t| t.url.contains("hidden-0"))
+            .unwrap();
+        let page = world.app.engine_tab(&back.id).expect("the page came back");
+        let entries = world.engine.navigation_entries(page).unwrap().len();
+        let moved = crate::saved_history::history_file(&folder, &back.id).exists();
+        (entries, file.exists(), moved)
+    }
+
+    #[test]
+    fn a_reopened_tab_takes_chromiums_history_first_and_its_saved_file_only_without_it() {
+        let started = crate::telemetry::test_client::start(true);
+        let consent = ardia_telemetry::consent_now();
+        let from_file = reopen_with_saved_file(None);
+        assert_eq!(
+            from_file,
+            (2, false, true),
+            "restored from the file, which moves"
+        );
+        let restored = field(&taken(consent.as_ref()), "reopen_history_from_file");
+        assert_eq!(restored, 1);
+        let chromium = r#"["https://a.example/","https://b.example/","https://hidden-0.example/"]"#;
+        let from_chromium = reopen_with_saved_file(Some(chromium));
+        assert_eq!(
+            from_chromium,
+            (3, false, false),
+            "Chromium wins; the file is removed"
+        );
+        let restored = field(&taken(consent.as_ref()), "reopen_history_from_file");
+        assert_eq!(restored, 0);
+        drop(started);
+    }
+
     #[test]
     fn menu_sleeps_count_the_tabs_kept_awake_and_those_slept_past_automatic_protections() {
         use ardia_ui::{HostCommand, UiHost};

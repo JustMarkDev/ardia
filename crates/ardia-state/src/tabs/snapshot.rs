@@ -85,6 +85,12 @@ impl TabSnapshot {
 }
 
 impl Tab {
+    pub fn history_key(&self) -> TabId {
+        self.page
+            .pending_restore()
+            .map_or_else(|| self.id.clone(), TabId::new)
+    }
+
     pub fn snapshot(&self) -> TabSnapshot {
         TabSnapshot {
             url: self.saved_url().to_owned(),
