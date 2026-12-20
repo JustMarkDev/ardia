@@ -266,7 +266,8 @@ mod mac {
                 *self.sites.entry(format!("animation {id}")).or_default() += 1;
             }
             for site in gpui::take_frame_request_sites() {
-                let file = site.file().rsplit("/src/").next().unwrap_or(site.file());
+                let normalized = site.file().replace('\\', "/");
+                let file = normalized.rsplit("/src/").next().unwrap_or(&normalized);
                 *self
                     .sites
                     .entry(format!("{file}:{}", site.line()))

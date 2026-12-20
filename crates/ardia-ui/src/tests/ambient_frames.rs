@@ -330,10 +330,36 @@ impl Hosted {
     }
 }
 
+fn matches_source_path(file: &str, path: &str) -> bool {
+    if file.contains('\\') || path.contains('\\') {
+        file.replace('\\', "/").contains(&path.replace('\\', "/"))
+    } else {
+        file.contains(path)
+    }
+}
+
+#[test]
+fn source_paths_match_across_platforms() {
+    for (file, path) in [
+        ("live/card.rs", "live/card.rs"),
+        ("live/views.rs", "live/views.rs"),
+        ("onboarding/tour/ring.rs", "onboarding/tour/ring.rs"),
+        ("onboarding/tour/ring.rs", "onboarding/tour"),
+    ] {
+        let unix = format!("crates/ardia-ui/src/{file}");
+        let windows = unix.replace('/', "\\");
+        for source in [&unix, &windows] {
+            assert!(matches_source_path(source, path), "{source} matches {path}");
+            assert!(matches_source_path(source, &path.replace('/', "\\")));
+            assert!(!matches_source_path(source, "sidebar/card.rs"));
+        }
+    }
+}
+
 pub(crate) fn asked_from(path: &str) -> bool {
     gpui::take_frame_request_sites()
         .iter()
-        .any(|site| site.file().contains(path))
+        .any(|site| matches_source_path(site.file(), path))
 }
 
 pub(crate) fn an_isolated_loop_moves_alone_and_holds_through_gestures(

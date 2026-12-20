@@ -2798,10 +2798,28 @@ function checkRustStructure(paths, ceilings, source = read) {
   assert.deepEqual(changes, [], "split growing files or structs so they stay within scripts/gpui-structure-baseline.json");
 }
 
+const crateRustPaths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
+  .split("\0").filter(Boolean).sort();
+
+const rawFileMatch = /\.file\s*\(\s*\)\s*\.\s*(?:contains|starts_with|ends_with|rsplit)\s*\(\s*(?:(?:r#*)?"[^"]*\/|\w+\s*[,)])/;
+
+test("Location::file() paths use portable separators in Rust sources and tests", () => {
+  const violations = crateRustPaths.filter((path) => rawFileMatch.test(withoutComments(read(path))));
+  assert.deepEqual(violations, [], "normalize Windows separators before matching Location::file() paths");
+});
+
+test("the source path guard catches slash literals and variable paths but allows bare filenames", () => {
+  for (const method of ["contains", "starts_with", "ends_with", "rsplit"]) {
+    assert.match('site.file()\n    .' + method + '("live/card.rs")', rawFileMatch);
+  }
+  assert.match("site.file().contains(path)", rawFileMatch);
+  assert.match('site.file().rsplit(r#"/src/"#)', rawFileMatch);
+  assert.doesNotMatch('site.file().ends_with("marquee.rs")', rawFileMatch);
+  assert.doesNotMatch("site.file().replace('\\\\', \"/\").contains(path)", rawFileMatch);
+});
+
 test("Rust files stay within 600 production lines and structs within three bool fields", () => {
-  const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
-    .split("\0").filter(Boolean).sort();
-  checkRustStructure(paths, JSON.parse(read("scripts/gpui-structure-baseline.json")));
+  checkRustStructure(crateRustPaths, JSON.parse(read("scripts/gpui-structure-baseline.json")));
 });
 
 test("the Rust ratchet catches new and growing files and structs at their exact boundaries", () => {
@@ -2919,9 +2937,7 @@ function checkClippySuppressions(paths, ceilings, source = read) {
 }
 
 test("desktop crates never add clippy::too_many_arguments or clippy::missing_safety_doc suppressions", () => {
-  const paths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
-    .split("\0").filter(Boolean).sort();
-  checkClippySuppressions(paths, baseline.clippySuppressions);
+  checkClippySuppressions(crateRustPaths, baseline.clippySuppressions);
 });
 
 test("the Clippy suppression ratchet rejects new allows, expects and cfg_attr suppressions while ignoring tests and literals", () => {
