@@ -5,8 +5,12 @@ the test trees the key leaves out moves the pin without a new engine, and that t
 series_win.py applies. The macOS and Linux tables get the same check for each four-field row added since
 CARRIED_BEFORE: the commit its built key's engine-<built key:12> tag names must key to the built key, and to the row's
 key with the test paths of the commit that added the row (this checkout's for a row not committed yet), so a later
-test path leaves earlier rows valid. Needs the source commits and tags in this checkout (CI checks out with
-fetch-depth: 0).
+test path leaves earlier rows valid. The pin's source must also be the source pinned where HEAD meets the base branch
+(origin/$GITHUB_BASE_REF, origin/main by default), in each of HEAD's parents and, on a push, at the commit the push
+replaced, or a commit after them, so a pull request that moves the Windows pin back fails, and a push that does is
+reported once its run completes. A pin whose key is HEAD's own
+Windows key is exempt: it is the engine of this tree's inputs, the rule commit-tables.sh pins by. Needs
+the source commits, tags and the base branch's history in this checkout (CI checks out with fetch-depth: 0).
 
 Usage: python3 scripts/windows/engine/prebuilt_test.py
 """
@@ -29,6 +33,8 @@ PREBUILT = os.path.join(build.HERE, 'prebuilt.json')
 ENGINE_KEY = os.path.join(build.REPO, 'engine', 'engine-key.sh')
 TEST_PATHS = 'engine/engine-key.test-paths'
 CARRIED_BEFORE = '24a4654cd144e6b6418e3c13db34c7108922ad33'
+PIN_PATH = 'scripts/windows/engine/prebuilt.json'
+BASE = f'origin/{os.environ.get("GITHUB_BASE_REF") or "main"}'
 TABLES = {
     'packages/ardiacore/prebuilt-engines.tsv': 'macos',
     'packages/ardiacore/prebuilt-engines-mac-x64.tsv': 'macos',
@@ -118,6 +124,52 @@ def carried_row_problems(table, platform, text, before_text, current_test_paths=
     return problems
 
 
+def pushed_from():
+    if os.environ.get('GITHUB_EVENT_NAME') != 'push':
+        return None
+    with open(os.environ['GITHUB_EVENT_PATH']) as f:
+        before = json.load(f).get('before') or ''
+    return before if before.strip('0') else None
+
+
+def rollback_problem(repo, source, base, before=None, keys_this_tree=lambda: False):
+    def run(*args):
+        return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True)
+
+    if run('rev-parse', '--is-shallow-repository').stdout.strip() == 'true':
+        return f'this checkout is shallow, so the pins on {base} cannot be compared: fetch its history (fetch-depth: 0)'
+    tip = run('rev-parse', '--verify', '--quiet', f'{base}^{{commit}}').stdout.strip()
+    if not tip:
+        return f'{base}, the base branch, is not in this checkout: fetch it (fetch-depth: 0)'
+    fork = run('merge-base', 'HEAD', tip).stdout.strip()
+    if not fork:
+        return f'HEAD shares no history with {base}: fetch its history (fetch-depth: 0)'
+    for at in dict.fromkeys([fork, *run('rev-parse', 'HEAD^@').stdout.split(), *([before] if before else [])]):
+        listed = run('ls-tree', '--name-only', at, '--', PIN_PATH)
+        if listed.returncode != 0:
+            return f'git ls-tree {at[:12]} failed: {listed.stderr.strip()}'
+        if not listed.stdout.strip():
+            continue
+        shown = run('show', f'{at}:{PIN_PATH}')
+        if shown.returncode != 0:
+            return f'{PIN_PATH} at {at[:12]} could not be read: {shown.stderr.strip()}'
+        pinned = json.loads(shown.stdout).get('source')
+        if not pinned:
+            continue
+        for commit in (pinned, source):
+            if run('cat-file', '-e', f'{commit}^{{commit}}').returncode != 0:
+                return f'{commit}, a pinned Windows engine source, is not in this checkout: fetch its history (fetch-depth: 0)'
+        descends = run('merge-base', '--is-ancestor', pinned, source)
+        if descends.returncode == 1:
+            if keys_this_tree():
+                continue
+            return (f'{PIN_PATH}: source {source[:12]} is not {pinned[:12]}, the source pinned at {at[:12]}, or a commit '
+                    'after it, and its key is not HEAD\'s Windows key, so the change would move the Windows engine pin back')
+        if descends.returncode != 0:
+            return f'git merge-base --is-ancestor failed: {descends.stderr.strip()}'
+    return None
+
+
 class CarriedRowTest(unittest.TestCase):
     def before(self, table):
         if git('cat-file', '-e', f'{CARRIED_BEFORE}^{{commit}}').returncode != 0:
@@ -197,6 +249,11 @@ class PrebuiltKeyTest(unittest.TestCase):
                          f'is {keyed.stdout.strip()}, not the pinned key: pin the key engine/engine-key.sh --platform win gives '
                          'the engine\'s source commit with this checkout\'s test paths')
 
+    def test_the_source_is_the_base_branchs_pinned_source_or_a_commit_after_it(self):
+        problem = rollback_problem(build.REPO, self.pin['source'], BASE, pushed_from(),
+                                   lambda: engine_key('win', 'HEAD') == self.pin['key'])
+        self.assertIsNone(problem)
+
     def test_the_key_hashes_the_patches_the_build_applies_in_order(self):
         planned = build.plan_patches(build.checkout_text)
         self.assertEqual([(name, build.checkout_path(rel)) for name, rel in planned], build.names())
@@ -205,6 +262,105 @@ class PrebuiltKeyTest(unittest.TestCase):
         steps = subprocess.run([sys.executable, '-I', '-c', KEY_STEPS, build.REPO], capture_output=True, text=True)
         self.assertEqual(steps.returncode, 0, steps.stderr)
         self.assertEqual(steps.stdout.split(), [rel for _, rel in planned])
+
+
+class RollbackTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = tempfile.mkdtemp(prefix='prebuilt-rollback-')
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.git('init', '-q', '--bare')
+        self.root = self.commit('root')
+        self.older = self.commit('older', self.root)
+        self.pinned = self.commit('pinned', self.older, pin=self.older)
+        self.later = self.commit('later', self.pinned, pin=self.older)
+        self.side = self.commit('side', self.root)
+        self.branch('main', self.later)
+        self.branch('work', self.later)
+        self.git('symbolic-ref', 'HEAD', 'refs/heads/work')
+
+    def git(self, *args, stdin=None):
+        done = subprocess.run(['git', '-C', self.repo, '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                              input=stdin, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def commit(self, message, parent=None, pin=None):
+        tree = self.git('mktree', stdin='')
+        if pin:
+            blob = self.git('hash-object', '-w', '--stdin', stdin=json.dumps({'source': pin}))
+            engine = self.git('mktree', stdin=f'100644 blob {blob}\tprebuilt.json\n')
+            windows = self.git('mktree', stdin=f'040000 tree {engine}\tengine\n')
+            scripts = self.git('mktree', stdin=f'040000 tree {windows}\twindows\n')
+            tree = self.git('mktree', stdin=f'040000 tree {scripts}\tscripts\n')
+        return self.git('commit-tree', tree, '-m', message, *(['-p', parent] if parent else []))
+
+    def branch(self, name, commit):
+        self.git('update-ref', f'refs/heads/{name}', commit)
+
+    def test_a_source_after_the_base_branchs_pin_or_equal_to_it_passes(self):
+        self.assertIsNone(rollback_problem(self.repo, self.later, 'main'))
+        self.assertIsNone(rollback_problem(self.repo, self.older, 'main'))
+
+    def test_a_source_before_the_base_branchs_pin_is_refused(self):
+        problem = rollback_problem(self.repo, self.root, 'main')
+        self.assertIn(f'source {self.root[:12]} is not {self.older[:12]}', problem)
+        self.assertIn('move the Windows engine pin back', problem)
+
+    def test_a_source_on_a_branch_apart_from_the_base_branchs_pin_is_refused(self):
+        self.assertIn('move the Windows engine pin back', rollback_problem(self.repo, self.side, 'main'))
+
+    def test_a_base_branch_without_a_pin_passes(self):
+        self.branch('unpinned', self.root)
+        self.branch('work', self.side)
+        self.assertIsNone(rollback_problem(self.repo, self.side, 'unpinned'))
+
+    def test_a_branch_behind_the_base_branch_is_held_to_the_pin_where_it_forked(self):
+        repinned = self.commit('repinned', self.later, pin=self.later)
+        self.branch('main', repinned)
+        self.branch('work', self.pinned)
+        self.assertIsNone(rollback_problem(self.repo, self.older, 'main'))
+        self.branch('work', self.commit('merged', repinned))
+        self.assertIn('move the Windows engine pin back', rollback_problem(self.repo, self.older, 'main'))
+
+    def test_a_push_that_moves_the_base_branchs_pin_back_is_refused(self):
+        rolled = self.commit('rolled back', self.later, pin=self.root)
+        self.branch('main', rolled)
+        self.branch('work', rolled)
+        problem = rollback_problem(self.repo, self.root, 'main')
+        self.assertIn(f'the source pinned at {self.later[:12]}', problem)
+
+    def test_a_push_of_several_commits_is_held_to_the_pin_it_replaced(self):
+        repinned = self.commit('repinned', self.later, pin=self.later)
+        rolled = self.commit('rolled back', repinned, pin=self.older)
+        pushed = self.commit('pushed', rolled, pin=self.older)
+        self.branch('main', pushed)
+        self.branch('work', pushed)
+        problem = rollback_problem(self.repo, self.older, 'main', before=repinned)
+        self.assertIn(f'the source pinned at {repinned[:12]}', problem)
+
+    def test_an_older_source_whose_key_is_this_trees_windows_key_passes(self):
+        self.assertIsNone(rollback_problem(self.repo, self.root, 'main', keys_this_tree=lambda: True))
+
+    def test_the_key_exemption_still_reports_a_later_pin_whose_source_is_missing(self):
+        gone = self.commit('gone', self.root, pin='0' * 40)
+        problem = rollback_problem(self.repo, self.root, 'main', before=gone, keys_this_tree=lambda: True)
+        self.assertIn('is not in this checkout', problem)
+
+    def test_a_base_branch_pin_that_cannot_be_read_is_reported(self):
+        blob = self.git('rev-parse', f'{self.later}:{PIN_PATH}')
+        os.remove(os.path.join(self.repo, 'objects', blob[:2], blob[2:]))
+        self.assertIn('could not be read', rollback_problem(self.repo, self.root, 'main'))
+
+    def test_a_missing_base_branch_or_source_is_reported(self):
+        self.assertIn('is not in this checkout', rollback_problem(self.repo, self.later, 'origin/nowhere'))
+        self.assertIn('is not in this checkout', rollback_problem(self.repo, '0' * 40, 'main'))
+
+    def test_a_shallow_checkout_is_told_to_fetch_the_history(self):
+        shallow = os.path.join(self.repo, 'shallow')
+        self.git('clone', '-q', '--depth=1', '--no-local', '--branch', 'work', f'file://{self.repo}', shallow)
+        problem = rollback_problem(shallow, self.later, 'origin/main')
+        self.assertIn('shallow', problem)
+        self.assertIn('fetch-depth: 0', problem)
 
 
 KEY_STEPS = '''
