@@ -5,7 +5,7 @@ const PLUGINS_REPO = "https://github.com/ardia-browser/plugins";
 export const OPERATING_SYSTEMS = [
   `${MIN_MACOS} or later (Apple Silicon)`,
   "Windows 10 and 11 (x64 and Arm64)",
-  "Linux (x86-64, Wayland and X11)",
+  "Linux (x86-64 and Arm64, Wayland and X11)",
   "iOS (TestFlight)",
   "Android (APK)",
 ].join(", ");

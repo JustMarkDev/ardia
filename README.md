@@ -10,14 +10,14 @@
 </p>
 
 <h3 align="center">
-  <a href="https://github.com/ardia-browser/ardia/releases/download/v0.2.51/Ardia-0.2.51.dmg">Download Ardia 0.2.51 for Mac</a> · <a href="https://ardia.dev/downloads/">Windows, Linux, iPhone &amp; Android</a>
+  <a href="https://github.com/ardia-browser/ardia/releases/download/v0.2.52/Ardia-0.2.52.dmg">Download Ardia 0.2.52 for Mac</a> · <a href="https://ardia.dev/downloads/">Windows, Linux, iPhone &amp; Android</a>
 </h3>
 
 <p align="center">
-  156 MB DMG · macOS 14 Sonoma or later · Apple Silicon · Notarized by Apple<br>
+  196 MB DMG · macOS 14 Sonoma or later · Apple Silicon · Notarized by Apple<br>
   Like your paint wet? <a href="https://ardia.dev/nightly">The nightly</a> has every fix the day it’s made, smudges and all.<br>
   Homebrew: <code>brew install ardia-browser/tap/ardia</code> · nightly: <code>brew install ardia-browser/tap/ardia@nightly</code><br>
-  Also on: <a href="https://ardia.dev/downloads/">Windows (x64 &amp; Arm64)</a> · <a href="https://ardia.dev/downloads/">Linux (x86-64)</a> · <a href="https://testflight.apple.com/join/yXHasDmr">iPhone (TestFlight)</a> · <a href="https://github.com/ardia-browser/ardia/releases/download/android-v1.0.2/Ardia-1.0.2.apk">Android (APK)</a><br>
+  Also on: <a href="https://ardia.dev/downloads/">Windows (x64 &amp; Arm64)</a> · <a href="https://ardia.dev/downloads/">Linux (x86-64 &amp; Arm64)</a> · <a href="https://testflight.apple.com/join/yXHasDmr">iPhone (TestFlight)</a> · <a href="https://github.com/ardia-browser/ardia/releases/download/android-v1.0.2/Ardia-1.0.2.apk">Android (APK)</a><br>
   <a href="https://ardia.dev">ardia.dev</a> · <a href="https://ardia.dev/arc/">Moving from Arc</a> · <a href="https://ardia.dev/cli/">CLI for Claude Code &amp; Codex</a> · <a href="https://ardia.dev/benchmarks/">Benchmarks</a> · <a href="https://ardia.dev/release-notes/">Changelog</a> · <a href="https://discord.gg/TdhuXrbcA6">Discord</a>
 </p>
 
@@ -86,11 +86,11 @@ Not WebKit. Not Electron. Every window is Chrome’s own, so sites, extensions a
 | Intel Macs | Signed [Intel (x86_64) builds](https://ardia.dev/downloads/) on stable releases and [nightlies](https://ardia.dev/nightly-intel). | ✓ Yes |
 
 <h3 align="center">
-  <a href="https://github.com/ardia-browser/ardia/releases/download/v0.2.51/Ardia-0.2.51.dmg">Download Ardia 0.2.51</a>
+  <a href="https://github.com/ardia-browser/ardia/releases/download/v0.2.52/Ardia-0.2.52.dmg">Download Ardia 0.2.52</a>
 </h3>
 
 <p align="center">
-  It’s 156 MB and one drag into Applications.<br>
+  It’s 196 MB and one drag into Applications.<br>
   Find builds for other platforms on the <a href="https://ardia.dev/downloads/">downloads page</a>.
 </p>
 

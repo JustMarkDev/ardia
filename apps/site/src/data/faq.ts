@@ -18,7 +18,7 @@ export const FAQ: Question[] = [
   {
     question: "Which platforms does Ardia run on?",
     answer:
-      "Ardia runs on macOS (Apple Silicon and Intel, macOS 14 Sonoma+), Windows 10 and 11 (x64 and Arm64), Linux (x86-64 on Wayland and X11), iPhone and iPad (TestFlight), and Android (signed APK).",
+      "Ardia runs on macOS (Apple Silicon and Intel, macOS 14 Sonoma+), Windows 10 and 11 (x64 and Arm64), Linux (x86-64 and Arm64, on Wayland and X11), iPhone and iPad (TestFlight), and Android (signed APK).",
     more: { path: "downloads/", label: "Download for your platform." },
   },
   {
