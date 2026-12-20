@@ -255,7 +255,13 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
                 scripts.mkdir(parents=True)
                 (scripts / 'linux_formats.py').symlink_to(HERE / 'linux_formats.py')
                 env = dict(os.environ, CPU=cpu, VERSION='0.3.0', GITHUB_RUN_ID='42', GITHUB_STEP_SUMMARY=str(root / 'summary'))
-                subprocess.run([HERE / 'bundle-release.sh', repo, root], cwd=root, env=env, check=True, timeout=30)
+                parallel = all(shutil.which(tool) for tool in ('cc', 'ostree')) and pathlib.Path('/usr/include/lzma.h').is_file()
+                if parallel:
+                    env['ARDIA_FLATPAK_PARALLEL_XZ'] = '1'
+                result = subprocess.run([HERE / 'bundle-release.sh', repo, root], cwd=root, env=env, check=True, timeout=30,
+                                        text=True, capture_output=True)
+                if parallel:
+                    self.assertIn(f'Verified parallel XZ bundle for app/dev.ardia.Ardia/{arch}/stable', result.stderr)
                 package = root / f'Ardia-0.3.0-linux-{cpu}.flatpak'
                 self.assertGreater(package.stat().st_size, 0)
                 subprocess.run(['sha256sum', '--check', package.name + '.sha256'], cwd=root, check=True)

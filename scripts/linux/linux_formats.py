@@ -972,6 +972,23 @@ def export_flatpak_repo_from_dir(root, repo, version, screenshots_ref=None, cpu=
     return build_flatpak_from_source({'dir': str(root)}, repo, version, work=repo.parent, screenshots_ref=screenshots_ref, bundle=False, cpu=cpu, fast_repo=fast)
 
 
+def build_parallel_bundle(command, repo, destination, arch, scratch):
+    encoder = scratch / 'flatpak-xz.so'
+    subprocess.run(['cc', '-shared', '-fPIC', HERE / 'flatpak-xz.c', '-llzma', '-o', encoder], check=True)
+    ref = f'app/{FLATPAK_ID}/{arch}/stable'
+    expected = subprocess.check_output(['ostree', f'--repo={repo}', 'rev-parse', ref])
+    subprocess.run(command, check=True, stdout=subprocess.DEVNULL, env=dict(os.environ, LD_PRELOAD=str(encoder)))
+    user = scratch / 'user'
+    env = dict(os.environ, HOME=str(scratch), FLATPAK_USER_DIR=str(user), XDG_DATA_HOME=str(scratch / 'data'))
+    subprocess.run(['flatpak', 'install', '--user', '--bundle', '--noninteractive', '--no-deps', '--no-related', destination],
+                   env=env, check=True)
+    installed = subprocess.check_output(['flatpak', 'info', '--user', '--show-commit', f'--arch={arch}', FLATPAK_ID, 'stable'], env=env)
+    if installed != expected:
+        raise ValueError(f'installed {ref} differs from the export')
+    subprocess.run(['ostree', f'--repo={user / "repo"}', 'fsck', '--quiet'], check=True)
+    print(f'Verified parallel XZ bundle for {ref} at {installed.decode().strip()}', file=sys.stderr)
+
+
 def bundle_flatpak_repo(repo, destination, cpu='x64'):
     arch = RPM_ARCH[check_cpu(cpu)]
     if shutil.which('flatpak') is None:
@@ -980,8 +997,17 @@ def bundle_flatpak_repo(repo, destination, cpu='x64'):
     destination = pathlib.Path(destination).absolute()
     destination.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    subprocess.run(['flatpak', 'build-bundle', f'--arch={arch}', f'--runtime-repo={FLATHUB}', str(repo), str(destination), FLATPAK_ID, 'stable'],
-                   check=True, stdout=subprocess.DEVNULL)
+    command = ['flatpak', 'build-bundle', f'--arch={arch}', f'--runtime-repo={FLATHUB}', str(repo), str(destination), FLATPAK_ID, 'stable']
+    if os.environ.get('ARDIA_FLATPAK_PARALLEL_XZ') == '1':
+        try:
+            with tempfile.TemporaryDirectory(prefix='ardia-bundle-') as scratch:
+                build_parallel_bundle(command, repo, destination, arch, pathlib.Path(scratch))
+        except (OSError, subprocess.CalledProcessError, ValueError) as error:
+            print(f'Parallel XZ unavailable ({error}), retrying with stock flatpak', file=sys.stderr)
+            destination.unlink(missing_ok=True)
+            subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+    else:
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     print(f'flatpak build-bundle: done in {time.monotonic() - started:.1f}s', file=sys.stderr)
     return destination
 

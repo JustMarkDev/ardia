@@ -1326,7 +1326,9 @@ test("Linux releases fan out from each compiler to native packaging and Flatpak 
     assert.match(exported.with.path, /flatpak-repo\.tar/);
     assert.equal(bundle.steps.find((step) => step.id === "repository").with.name, exported.with.name);
     assert.equal(bundle["runs-on"], "ubuntu-24.04");
-    assert.ok(bundle.steps.some((step) => step.run?.includes("scripts/linux/bundle-release.sh")));
+    const bundling = bundle.steps.find((step) => step.run?.includes("scripts/linux/bundle-release.sh"));
+    assert.equal(bundling.env.ARDIA_FLATPAK_PARALLEL_XZ, "1");
+    assert.ok(bundle.steps.some((step) => step.run?.includes("apt-install.sh flatpak ostree liblzma-dev || scripts/linux/apt-install.sh flatpak")));
     assert.deepEqual(bundle.needs, ["identity", `release-flatpak-${cpu}`]);
     const assemble = jobs[`release-assemble-${cpu}`];
     assert.ok(assemble.needs.includes(`release-native-${cpu}`));
@@ -2695,17 +2697,89 @@ test("Windows Defender timeout only terminates the matching native worker tree",
   }
 });
 
+test("Windows package cache restores host and target fingerprints without rebuilding or hiding edits", (t) => {
+  const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-x64-build"];
+  const pack = steps[steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save") - 1].run;
+  const restore = steps.find((step) => step.run?.includes("gpui-cache-times.py restore")).run;
+  if (spawnSync("bash", ["-c", "command -v cargo && command -v rustc && command -v tar && command -v zstd && command -v python3"]).status !== 0) {
+    return t.skip("requires cargo, rustc, tar, zstd and python3");
+  }
+  const dir = mkdtempSync(join(tmpdir(), "windows package "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (script) => {
+    const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
+      cwd: dir, encoding: "utf8",
+      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_WORKSPACE: REPO, GITHUB_PATH: join(dir, "paths"),
+        CARGO_INCREMENTAL: "0", CARGO_TARGET_DIR: join(dir, "target"), APP_PROFILE: "debug" },
+    });
+    assert.equal(result.status, 0, result.error?.message ?? result.stdout + result.stderr);
+    return result.stdout;
+  };
+  writeFileSync(join(dir, "Cargo.toml"), '[package]\nname="package_probe"\nversion="0.1.0"\n[lib]\npath="lib.rs"\n');
+  writeFileSync(join(dir, "build.rs"), 'fn main() { println!("cargo:rerun-if-changed=build.rs"); }');
+  writeFileSync(join(dir, "lib.rs"), "pub fn probe() -> u32 { 119 }");
+  const target = run("rustc -vV | sed -n 's/^host: //p'").trim();
+  const build = () => run(`cargo build --offline --target ${target} --message-format=json`).trim().split("\n")
+    .map(JSON.parse).filter((row) => row.reason === "compiler-artifact");
+  const cold = build();
+  assert.ok(cold.length >= 2 && cold.every((unit) => !unit.fresh));
+  run(`
+    export TARGET="${target}"
+    git init -q
+    git add Cargo.toml build.rs lib.rs
+    git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false commit -qm fixture
+    GITHUB_SHA=$(git rev-parse HEAD)
+    mkdir -p System32 scripts/ci
+    ln -s "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" scripts/ci/gpui-cache-times.py
+    python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" target/gpui-source-times.json
+    ln -s "$(command -v bsdtar || command -v tar)" System32/tar.exe
+    if command -v gtar >/dev/null; then ln -s "$(command -v gtar)" tar; fi
+    ln -s "$(command -v zstd)" zstd.exe
+    export PATH="$PWD:$PATH"
+    mkdir -p target/debug/.fingerprint/legacy
+    echo marker > target/debug/.fingerprint/legacy/dep-lib-marker
+    cp -R target original
+    ${pack}
+    test -s target/fingerprints.tar
+    test -z "$(find target -type d -name '*fingerprint')"
+    tar --format=pax -cf - target | PATH="$(cat paths):$PATH" zstd -T2 -q > cache.zst
+    mv target packed
+    zstd -dc cache.zst | tar -xf -
+    echo 0 > sources.status
+    touch sources.log lib.rs build.rs
+    cygpath() { echo "$PWD"; }
+    python() { test -f target/debug/.fingerprint/legacy/dep-lib-marker && python3 "$@"; }
+    ${restore}
+    diff -qr original target
+  `);
+  const warm = build();
+  assert.equal(warm.length, cold.length);
+  assert.deepEqual(warm.filter((unit) => !unit.fresh), []);
+  writeFileSync(join(dir, "lib.rs"), "pub fn probe() -> u32 { 120 }");
+  assert.ok(build().some((unit) => unit.target.name === "package_probe" && !unit.fresh));
+});
+
 test("Windows builds use their Cargo profile for both cache selection and pruning", () => {
   const { jobs } = YAML.parse(workflow("windows.yml"));
   for (const cpu of ["x64", "arm64"]) {
     const { env, steps } = jobs[`gpui-${cpu}-build`];
     assert.equal(env.SLUG, cpu);
     assert.equal(env.APP_PROFILE, "${{ inputs.version != '' && 'release' || 'ci-package' }}");
-    assert.equal(steps.find((step) => step.id === "env").with.cache_prefix, "gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}");
+    const rust = steps.find((step) => step.id === "env").with;
+    assert.equal(rust.fallback_cache_prefix, "gpui-win-app-v4-${{ env.SLUG }}-${{ env.APP_PROFILE }}");
+    assert.equal(rust.cache_prefix, rust.fallback_cache_prefix + "-pax");
+    assert.equal(rust.toolchain_started, "true");
+    assert.equal(rust.toolchain, "${{ steps.windows-rust.outputs.channel }}");
+    const launch = steps.findIndex((step) => step.id === "windows-rust");
+    assert.ok(launch > steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")));
+    assert.ok(launch < steps.findIndex((step) => step.env?.WINDOWS_SOURCES));
+    assert.equal(steps[launch].if, "env.PACKAGE_BUILD == 'true'");
+    assert.match(steps[launch].run, /TOOLCHAIN="\$channel" bash \.github\/actions\/rust-env\/toolchain.sh --start/);
+    assert.equal(env.TARGET, cpu === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc");
     const save = steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
     assert.equal(steps[save].with.cache_path, "~/.cargo/registry/index\n~/.cargo/git/db\ntarget\n");
     assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
-    const dll = steps[save - 1];
+    const dll = steps[save - 2];
     assert.equal(dll.shell, "pwsh");
     assert.match(dll.if, /APP_PROFILE == 'ci-package'.*outputs.save == 'true'/);
     assert.ok(dll.run.includes('$profileDir = "target\\$env:TARGET\\$env:APP_PROFILE"'));
@@ -2734,6 +2808,13 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.match(steps[start].run, /GITHUB_JOB -like "gpui-\*-build"[^}]+CARGO_HOME[^}]+RUSTUP_HOME[^}]+git\.exe[^}]+rustc\.exe[^}]+lld-link\.exe/);
     const build = steps.findIndex((step) => step.id === "build");
     assert.match(steps[build].run, /--profile "\$APP_PROFILE".*--message-format=json-render-diagnostics/);
+    assert.equal(steps[save - 1].if, "env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true'");
+    assert.match(steps[save - 1].run, /if command -v zstd\.exe[^]+rust-cache-save\/windows/);
+    if (cpu === "arm64") {
+      const tools = steps.findIndex((step) => step.run?.includes("Microsoft.VisualStudio.Component.VC.Tools.ARM64"));
+      assert.ok(tools > restore && tools < build);
+      assert.match(steps[tools].run, /libcmt\.lib[^]+vcruntime140\.dll/);
+    }
     const prune = steps.findIndex((step) => step.run?.includes("gpui-tests.py prune-package"));
     assert.ok(prune > build && prune < steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save"));
     assert.match(steps[prune].if, /steps\.env\.outputs\.save == 'true'/);

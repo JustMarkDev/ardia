@@ -69,6 +69,24 @@ class FlatpakExportTest(unittest.TestCase):
                 self.assertIn(['flatpak', 'build-bundle', f'--arch={arch}', f'--runtime-repo={linux_formats.FLATHUB}',
                                repo, str(destination), linux_formats.FLATPAK_ID, 'stable'], commands)
 
+    def test_unverified_parallel_bundle_is_removed_before_stock_retry(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            destination = pathlib.Path(scratch) / 'Ardia.flatpak'
+
+            def build(command, **options):
+                if command[:2] == ['flatpak', 'build-bundle']:
+                    self.assertFalse(destination.exists())
+                    destination.write_bytes(b'parallel' if 'LD_PRELOAD' in options.get('env', {}) else b'stock')
+                else:
+                    self.assertNotIn('LD_PRELOAD', options.get('env', {}))
+
+            with mock.patch.dict(linux_formats.os.environ, {'ARDIA_FLATPAK_PARALLEL_XZ': '1'}, clear=True), \
+                    mock.patch.object(linux_formats.shutil, 'which', return_value='/usr/bin/tool'), \
+                    mock.patch.object(linux_formats.subprocess, 'check_output', side_effect=[b'export', b'other']), \
+                    mock.patch.object(linux_formats.subprocess, 'run', side_effect=build):
+                linux_formats.bundle_flatpak_repo(scratch, destination)
+            self.assertEqual(destination.read_bytes(), b'stock')
+
     def test_fast_install_repo_uses_uncompressed_local_objects(self):
         with tempfile.TemporaryDirectory() as scratch:
             destination, builder, commands = self.build(scratch, bundle=False, fast=True)

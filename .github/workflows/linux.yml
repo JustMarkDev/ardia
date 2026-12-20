@@ -1843,10 +1843,12 @@ jobs:
         name: Install Flatpak tools during the repository download
         run: |
           nohup bash -s >"$RUNNER_TEMP/apt-release.log" 2>&1 <<'EOF' &
-          tool=flatpak
-          if [ -n "${IMAGE:-}" ]; then tool=ostree; fi
           rc=0
-          scripts/linux/apt-install.sh "$tool" || rc=optional
+          if [ -n "${IMAGE:-}" ]; then
+            scripts/linux/apt-install.sh ostree || rc=optional
+          else
+            scripts/linux/apt-install.sh flatpak ostree liblzma-dev || scripts/linux/apt-install.sh flatpak || rc=optional
+          fi
           echo "$rc" >"$RUNNER_TEMP/apt-release.status.part"
           mv "$RUNNER_TEMP/apt-release.status.part" "$RUNNER_TEMP/apt-release.status"
           EOF
@@ -1874,6 +1876,8 @@ jobs:
             fi
           fi
       - name: Bundle the exported Flatpak
+        env:
+          ARDIA_FLATPAK_PARALLEL_XZ: "1"
         run: |
           scripts/linux/bundle-release.sh "$RUNNER_TEMP/linux-flatpak-repo" "$RUNNER_TEMP/flatpak"
           if [ -f "$RUNNER_TEMP/export/flatpak-engine.txt" ]; then
