@@ -144,10 +144,15 @@ export function trackedShellFiles(root) {
     .filter((path) => !path.startsWith("third_party/") && !path.includes("node_modules/"));
 }
 
+export function scansPath(path) {
+  if (path.startsWith("third_party/") || path.includes("node_modules/")) return false;
+  return SHELL_EXTENSIONS.test(path) || WORKFLOW.test(path) || !/\.[A-Za-z0-9]+$/.test(path.split("/").pop());
+}
+
 export function lintRepository(root) {
   const findings = [];
   for (const path of trackedShellFiles(root)) {
-    if (!SHELL_EXTENSIONS.test(path) && !WORKFLOW.test(path) && /\.[A-Za-z0-9]+$/.test(path.split("/").pop())) continue;
+    if (!scansPath(path)) continue;
     let text;
     try {
       text = readFileSync(join(root, path), "utf8");

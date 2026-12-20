@@ -86,6 +86,18 @@ test("full runs and unavailable file lists plan four shards", () => {
   assert.deepEqual(chooseShards({ full: false, files: null }), fullShards);
 });
 
+test("a PR changing any file the pipefail lint scans runs that lint, wherever the file sits", () => {
+  for (const file of ["scripts/engine/ci/commit-tables.sh", "engine/patches/build/env.sh", "scripts/agent/guard-git", "crates/ardia-app/resources/ubo.sh", "scripts/windows/engine/toolchain.bash"]) {
+    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
+    assert.equal(full, false, file);
+    assert.ok(globs.includes("scripts/lint-pipefail-readers.test.mjs"), file);
+  }
+  for (const file of ["scripts/engine/ci/superseded_tables.py", "crates/ardia-app/src/lib.rs", "third_party/gpui/script.sh"]) {
+    const { globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
+    assert.ok(!globs.includes("scripts/lint-pipefail-readers.test.mjs"), file);
+  }
+});
+
 test("scoped PRs use one shard for small subsets and two for larger or slow subsets", () => {
   const files = Array.from({ length: 20 }, (_, i) => `test-${i}.test.mjs`);
   assert.deepEqual(chooseShards({ full: false, files }), [1]);

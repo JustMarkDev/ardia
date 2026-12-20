@@ -41,7 +41,7 @@ fetch_branches() {
   git -C "$repo" fetch -q --prune ${depth[@]+"${depth[@]}"} origin '+refs/heads/engine-tables/*:refs/remotes/origin/engine-tables/*' || return
   [ ${#depth[@]} -gt 0 ] || return 0
   oldest=$(git -C "$repo" for-each-ref --format='%(refname)' refs/remotes/origin/engine-tables/ |
-    while read -r ref; do git -C "$repo" log -1 --format=%ct "$ref^" 2>/dev/null || true; done | sort -n | head -1)
+    while read -r ref; do git -C "$repo" log -1 --format=%ct "$ref^" 2>/dev/null || true; done | sort -n | awk 'NR == 1')
   [ -z "$oldest" ] || git -C "$repo" fetch -q --shallow-since="@$((oldest - 86400))" origin main || return
 }
 prune_branches() {

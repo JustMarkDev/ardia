@@ -6,6 +6,7 @@ on:
       - "scripts/benchmarks/desktop/**"
       - "scripts/lib/pid.mjs"
       - "scripts/agent/locked"
+      - "scripts/lib/cargo-path.sh"
       - ".github/workflows/perf-gate.yml"
 
 permissions:

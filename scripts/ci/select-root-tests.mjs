@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs"
 import { availableParallelism } from "node:os";
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scansPath as pipefailLintScans } from "../lint-pipefail-readers.mjs";
 
 const FULL_RUN_SHARDS = [1, 2, 3, 4];
 const SMALL_SUBSET_FILE_LIMIT = 20;
@@ -123,6 +124,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles }) {
     if (FULL_RUN_FILES.has(file) || file.startsWith("scripts/lib/") || file.startsWith("scripts/ci/")) {
       return { full: true, globs: allGlobs };
     }
+    if (pipefailLintScans(file)) selected.add("scripts/lint-pipefail-readers.test.mjs");
     if (GPUI_INVARIANTS_SCAN_PATTERN.test(file)) selected.add("scripts/gpui-invariants.test.mjs");
     if (TEST_FILE_PATTERN.test(file)) {
       selected.add("scripts/ci/parity-tests.test.mjs");

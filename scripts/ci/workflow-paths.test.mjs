@@ -1769,6 +1769,26 @@ function sparseSelection(t, checkout) {
   };
 }
 
+test("every Checks job that runs the root test selector checks out each module the selector imports", (t) => {
+  const modules = [];
+  const visit = (path) => {
+    if (modules.includes(path)) return;
+    modules.push(path);
+    for (const [, spec] of repoFile(path).matchAll(/^import [^;]*?from "(\.\.?\/[^"]+)";$/gm)) visit(posix.normalize(posix.join(posix.dirname(path), spec)));
+  };
+  visit("scripts/ci/select-root-tests.mjs");
+  assert.ok(modules.includes("scripts/lint-pipefail-readers.mjs"), modules.join(", "));
+  const { jobs } = YAML.parse(workflow("checks.yml"));
+  const runners = Object.entries(jobs).filter(([, job]) => job.steps?.some((step) => step.run?.includes("scripts/ci/select-root-tests.mjs")));
+  assert.ok(runners.some(([id]) => id === "changes"), runners.map(([id]) => id).join(", "));
+  const selected = sparseSelection(t, (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with);
+  for (const [id, job] of runners) {
+    const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@"))?.with;
+    if (!checkout?.["sparse-checkout"]) continue;
+    assert.deepEqual(selected(id, modules), modules, `${id} checks out the selector and everything it imports`);
+  }
+});
+
 test("GPUI lint keeps the design diff base, pattern rules, workspace and embedded build inputs", (t) => {
   const { steps } = YAML.parse(workflow("gpui.yml")).jobs.lint;
   const checkout = steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
