@@ -12,6 +12,7 @@
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 #include "components/download/public/common/download_item.h"
 #include "components/performance_manager/public/graph/page_node.h"
+#include "components/performance_manager/public/performance_manager.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/download_item_utils.h"
@@ -124,6 +125,16 @@ bool HasBeforeUnloadHandler(content::WebContents* contents) {
   return found;
 }
 
+bool UsesLiveWebRTC(content::WebContents* contents) {
+  if (!performance_manager::PerformanceManager::IsAvailable()) {
+    return false;
+  }
+  base::WeakPtr<performance_manager::PageNode> page =
+      performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(
+          contents);
+  return page && page->UsesWebRTC();
+}
+
 bool PageVetoed(const performance_manager::PageNode* page) {
   if (g_bypassed) {
     return false;
@@ -165,6 +176,9 @@ std::vector<DiscardVeto> DiscardVetoesFor(content::WebContents* contents) {
   }
   if (HeldNow(contents)) {
     vetoes.push_back(DiscardVeto::kCliHold);
+  }
+  if (UsesLiveWebRTC(contents)) {
+    vetoes.push_back(DiscardVeto::kLiveWebRTC);
   }
   return vetoes;
 }

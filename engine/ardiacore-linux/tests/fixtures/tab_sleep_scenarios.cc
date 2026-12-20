@@ -136,6 +136,24 @@ void HardKeepsRefuseEvenWhenChromeWouldSleep() {
   assert(w.discarding.discarded.empty());
 }
 
+void ALiveWebRTCPeerKeepsTheTabUntilItCloses() {
+  using R = policies::CannotDiscardReason;
+  World w;
+  w.page.uses_web_rtc = true;
+  assert(Codes(SleepLinuxTabIfHidden(&w.contents, 60)) == (std::vector<int>{ardia::desktop::kDesktopKeptByLiveWebRTC}));
+  assert(Codes(SleepLinuxTabIfUnused(&w.contents, 60, {})) == (std::vector<int>{104}));
+  assert(Codes(SleepLinuxTabIfHidden(&w.contents, 60, {.download = true})) == (std::vector<int>{102, 104}));
+  w.eligibility.result = policies::CanDiscardResult::kProtected;
+  w.eligibility.reasons = {R::kNotificationsEnabled, R::kBackgroundActivity};
+  assert(Codes(SleepLinuxTabIfUnused(&w.contents, 60, {})) == (std::vector<int>{104, 13, 25}));
+  assert(w.discarding.discarded.empty());
+  w.page.uses_web_rtc = false;
+  w.eligibility.result = policies::CanDiscardResult::kEligible;
+  w.eligibility.reasons = {};
+  assert(Codes(SleepLinuxTabIfHidden(&w.contents, 60)).empty());
+  assert(w.discarding.discarded.size() == 1);
+}
+
 void UnusedPassesOnlySoftKeeps() {
   using R = policies::CannotDiscardReason;
   {
@@ -181,6 +199,7 @@ int main() {
   ReportsWhatKeptIt();
   UnavailableWithoutChrome();
   HardKeepsRefuseEvenWhenChromeWouldSleep();
+  ALiveWebRTCPeerKeepsTheTabUntilItCloses();
   UnusedPassesOnlySoftKeeps();
   std::puts("tab sleep scenarios passed");
 }

@@ -12,6 +12,7 @@ class WebContents;
 namespace ardia::desktop {
 
 inline constexpr int kDesktopSleepUnavailable = -1;
+inline constexpr int kDesktopKeptByLiveWebRTC = 104;
 inline constexpr int kDesktopSleptPastSoftKeeps = 200;
 
 std::vector<int> KeptAwakeCodes(const std::vector<int>& platform_codes,

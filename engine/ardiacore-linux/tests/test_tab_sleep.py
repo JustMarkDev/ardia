@@ -51,7 +51,9 @@ namespace performance_manager {
 class PageNode {
  public:
   Graph* graph = nullptr;
+  bool uses_web_rtc = false;
   Graph* GetGraph() const { return graph; }
+  bool UsesWebRTC() const { return uses_web_rtc; }
 };
 }
 ''',
@@ -147,6 +149,24 @@ class TabSleepTests(unittest.TestCase):
                 ROOT / 'tests/fixtures/tab_sleep_scenarios.cc',
             ], extra_includes=[include, ROOT.parent / 'ardiacore-desktop/src'])
         self.assertIn('tab sleep scenarios passed', output)
+
+    def test_every_desktop_sleep_keeps_a_live_webrtc_peer_by_its_open_connection_only(self):
+        mac = (ROOT.parent / 'ardiacore/src/ardia/core/ac_discard_veto.mm').read_text()
+        vetoes = mac[mac.index('std::vector<DiscardVeto> DiscardVetoesFor('):]
+        vetoes = vetoes[:vetoes.index('\n}\n')]
+        self.assertIn('UsesLiveWebRTC(contents)', vetoes)
+        self.assertIn('DiscardVeto::kLiveWebRTC', vetoes)
+        self.assertIn('page->UsesWebRTC()', mac)
+        mac_codes = (ROOT.parent / 'ardiacore/src/ardia/core/ac_discard_veto.h').read_text()
+        self.assertIn('kLiveWebRTC = 104,', mac_codes)
+        core = (ROOT.parent / 'ardiacore-desktop/src/ardia/desktop/ac_desktop_sleep_core.cc').read_text()
+        self.assertIn('page->UsesWebRTC()', core)
+        self.assertIn('WithLiveWebRTC(kept_awake, target->page.get())', core)
+        windows = (ROOT.parent.parent / 'scripts/windows/engine/src/ardia/win/kept_pages.h').read_text()
+        self.assertIn('kLiveConnection = 104;', windows)
+        for source in (mac, core):
+            self.assertNotIn('Sticky', source)
+            self.assertNotIn('ArdiaFrameHasLiveConnection', source)
 
     def test_the_mac_checks_and_sleeps_an_unused_tab_in_one_call(self):
         mac = (ROOT.parent / 'ardiacore/src/ardia/core/ardiacore_tab.mm').read_text()

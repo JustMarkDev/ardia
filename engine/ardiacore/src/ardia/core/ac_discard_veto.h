@@ -17,6 +17,7 @@ enum class DiscardVeto {
   kBeforeUnload = 101,
   kDownload = 102,
   kCliHold = 103,
+  kLiveWebRTC = 104,
 };
 
 inline constexpr int kSleptPastSoftKeeps = 200;
