@@ -6,10 +6,12 @@ plugins {
 }
 
 val upgradeTarget = providers.gradleProperty("ardiaUpgradeTarget").orNull
-require(upgradeTarget in listOf(null, "dev", "store")) { "Expected ardiaUpgradeTarget=dev or store" }
+require(upgradeTarget in listOf(null, "dev", "store", "play")) { "Expected ardiaUpgradeTarget=dev, store or play" }
 val storeUpgrade = upgradeTarget == "store"
+val playStore = upgradeTarget == "play"
+val releaseTarget = storeUpgrade || playStore
 val nativePackage = when (upgradeTarget) {
-    "store" -> "com.ardia.browser.android"
+    "store", "play" -> "com.ardia.browser.android"
     "dev" -> "com.ardia.browser.android.dev"
     else -> "com.shivamhwp.ardiarust"
 }
@@ -327,7 +329,7 @@ android {
     ndkVersion = "29.0.14206865"
     val architectures = providers.gradleProperty("ardia.core.abis").orElse("arm64-v8a,x86_64").get().split(",")
     val phonon = providers.gradleProperty("ardiaPhononDir").orNull?.let { file(it) }
-    if (storeUpgrade) requireNotNull(phonon) { "Build Talk to Me with scripts/phonon/build-phonon-android first" }
+    if (releaseTarget) requireNotNull(phonon) { "Build Talk to Me with scripts/phonon/build-phonon-android first" }
     if (phonon != null) {
         require(phonon.resolve("assets/phonon/THIRD_PARTY_NOTICES.txt").isFile())
         architectures.forEach { abi -> require(phonon.resolve("jniLibs/$abi/libptts_ffi.so").isFile()) }
@@ -339,20 +341,21 @@ android {
     }
     defaultConfig {
         applicationId = nativePackage
-        val clientVariable = if (storeUpgrade) "ARDIA_GOOGLE_DRIVE_ANDROID_CLIENT_ID" else "ARDIA_RUST_GOOGLE_DRIVE_ANDROID_CLIENT_ID"
+        val clientVariable = if (releaseTarget) "ARDIA_GOOGLE_DRIVE_ANDROID_CLIENT_ID" else "ARDIA_RUST_GOOGLE_DRIVE_ANDROID_CLIENT_ID"
         val client = providers.environmentVariable(clientVariable).orElse("").get()
         require(client.isEmpty() || client.matches(Regex("[0-9]+-[A-Za-z0-9_-]+[.]apps[.]googleusercontent[.]com"))) {
             "$clientVariable must be a Google OAuth client ID"
         }
         buildConfigField("String", "ARDIA_GOOGLE_DRIVE_ANDROID_CLIENT_ID", "\"$client\"")
-        manifestPlaceholders["ardiaLabel"] = if (storeUpgrade) "Ardia" else "@string/app_name"
+        buildConfigField("boolean", "ARDIA_SELF_UPDATE_ENABLED", "$storeUpgrade")
+        manifestPlaceholders["ardiaLabel"] = if (releaseTarget) "Ardia" else "@string/app_name"
         minSdk = 29
         targetSdk = 36
-        versionCode = if (storeUpgrade) providers.gradleProperty("ardiaVersionCode").get().toInt() else if (upgradeTarget == "dev") 2 else 1
-        versionName = if (storeUpgrade) providers.gradleProperty("ardiaVersionName").get() else "0.1.0"
-        if (storeUpgrade) {
+        versionCode = if (releaseTarget) providers.gradleProperty("ardiaVersionCode").get().toInt() else if (upgradeTarget == "dev") 2 else 1
+        versionName = if (releaseTarget) providers.gradleProperty("ardiaVersionName").get() else "0.1.0"
+        if (releaseTarget) {
             val commit = providers.gradleProperty("ardiaCommit").orNull
-            require(commit != null && commit.matches(Regex("[0-9a-f]{40}"))) { "A store build needs -PardiaCommit=<the full commit it builds>" }
+            require(commit != null && commit.matches(Regex("[0-9a-f]{40}"))) { "A release build needs -PardiaCommit=<the full commit it builds>" }
             resValue("string", "ardia_build_commit", commit)
             resValue("string", "ardia_release_version", versionName!!)
         }
@@ -380,7 +383,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (!storeUpgrade) signingConfig = signingConfigs.getByName("debug")
+            if (!releaseTarget) signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -419,7 +422,7 @@ tasks.withType<Test>().configureEach {
 
 androidComponents {
     beforeVariants(selector().withBuildType("debug")) { variant ->
-        if (storeUpgrade) variant.enable = false
+        if (releaseTarget) variant.enable = false
     }
     onVariants { variant ->
         variant.sources.java?.addGeneratedSourceDirectory(generateSeededSchemes, GenerateSeededSchemes::destination)

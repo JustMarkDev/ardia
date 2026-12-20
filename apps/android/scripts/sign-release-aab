@@ -1,0 +1,29 @@
+#!/bin/bash
+# sign-release-aab <aab> <signed aab>
+# Signs an Android App Bundle (.aab) with the release/upload key from three environment variables and never writes the
+# password anywhere: ANDROID_RELEASE_KEYSTORE_B64 (a PKCS12 keystore, base64), ANDROID_RELEASE_KEYSTORE_PASSWORD
+# (store and key share it) and ANDROID_RELEASE_KEY_ALIAS. The keystore is decoded into a private folder under TMPDIR
+# that is removed on exit, and jarsigner reads the password from that variable via -storepass:env. Prints the signer's
+# certificate SHA-256.
+set -euo pipefail
+if [ $# -ne 2 ] || [ "$1" = "--help" ] || [ "$1" = "-h" ]; then
+  sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+  [ $# -eq 1 ] && { [ "$1" = "--help" ] || [ "$1" = "-h" ]; } && exit 0
+  exit 64
+fi
+unsigned="$1"
+signed="$2"
+for needed in ANDROID_RELEASE_KEYSTORE_B64 ANDROID_RELEASE_KEYSTORE_PASSWORD ANDROID_RELEASE_KEY_ALIAS; do
+  [ -n "${!needed:-}" ] || { echo "sign-release-aab: $needed is empty" >&2; exit 1; }
+done
+[ -f "$unsigned" ] || { echo "sign-release-aab: no AAB at $unsigned" >&2; exit 1; }
+keys="$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/release-keys.XXXXXX")"
+trap 'rm -rf "$keys"' EXIT
+(umask 077 && printf '%s' "$ANDROID_RELEASE_KEYSTORE_B64" | base64 -d > "$keys/release.p12")
+cp "$unsigned" "$signed"
+jarsigner -keystore "$keys/release.p12" -storetype PKCS12 -storepass:env ANDROID_RELEASE_KEYSTORE_PASSWORD \
+  -keypass:env ANDROID_RELEASE_KEYSTORE_PASSWORD -sigalg SHA256withRSA -digestalg SHA-256 \
+  "$signed" "$ANDROID_RELEASE_KEY_ALIAS" >/dev/null
+jarsigner -verify "$signed" >/dev/null
+keytool -list -v -keystore "$keys/release.p12" -storetype PKCS12 -alias "$ANDROID_RELEASE_KEY_ALIAS" \
+  -storepass:env ANDROID_RELEASE_KEYSTORE_PASSWORD | sed -n 's/.*SHA256: //p' | awk 'NR == 1' | tr -d ':' | tr '[:upper:]' '[:lower:]'

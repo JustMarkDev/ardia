@@ -1,0 +1,57 @@
+name: Mobile Release
+run-name: ${{ format('Mobile {0} release ({1}{2})', inputs.channel, inputs.platforms, inputs.dry_run && ', dry run' || '') }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: beta ships iOS to TestFlight and Android as a GitHub Releases APK; stable ships iOS to the App Store and prepares a signed Google Play AAB artifact for manual Play Console upload
+        type: choice
+        options: [beta, stable]
+        default: beta
+      platforms:
+        description: Platforms to build and release in parallel
+        type: choice
+        options: [both, ios, android]
+        default: both
+      dry_run:
+        description: Build, sign and verify artifacts without uploading or publishing
+        type: boolean
+        default: true
+      android_version:
+        description: Android release version (e.g. 1.1.0 for stable or 1.1.0-nightly.1 for beta)
+        type: string
+        default: ""
+      ios_build:
+        description: Optional iOS build number (empty auto-increments on upload; set to submit a processed build in stable mode)
+        type: string
+        default: ""
+      ios_notes:
+        description: Optional repo path to What's New text for iOS App Store submission
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    if: inputs.platforms == 'both' || inputs.platforms == 'ios'
+    uses: ./.github/workflows/ios-release.yml
+    with:
+      mode: ${{ inputs.dry_run && 'dry-run' || (inputs.channel == 'stable' && inputs.ios_build != '' && 'app-store' || 'upload') }}
+      app: native
+      build: ${{ inputs.ios_build }}
+      notes: ${{ inputs.ios_notes }}
+    secrets: inherit
+
+  android:
+    if: inputs.platforms == 'both' || inputs.platforms == 'android'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/android-release.yml
+    with:
+      mode: ${{ inputs.channel == 'stable' && (inputs.dry_run && 'play-dry-run' || 'play-release') || (inputs.dry_run && 'dry-run' || 'draft') }}
+      app: native
+      version: ${{ inputs.android_version }}
+    secrets: inherit

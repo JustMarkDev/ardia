@@ -12,7 +12,7 @@ import zipfile
 HELP = """Checks a signed release APK of the native Android app (apps/android) before it leaves CI, prints every check,
 and exits 1 if any fails.
 
-  check-release-apk APK --commit SHA --version RELEASE --signer SHA256 [--abis arm64-v8a] [--updater required|optional]
+  check-release-apk ARTIFACT --commit SHA --version RELEASE --signer SHA256 [--abis arm64-v8a] [--updater required|optional|forbidden]
 
 It holds the APK to what phones running the published Expo app already have, so Android installs it over them as an
 update and keeps their data:
@@ -181,12 +181,147 @@ def registrar_checks(manifest, kept):
     ]
 
 
-def dex_constructors(apk, dexdump):
+def read_varint(data, pos):
+    value = 0
+    shift = 0
+    while True:
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if not (byte & 0x80):
+            return value, pos
+        shift += 7
+
+
+def proto_fields(data):
+    pos = 0
+    end = len(data)
+    while pos < end:
+        tag, pos = read_varint(data, pos)
+        field = tag >> 3
+        wire = tag & 7
+        if wire == 0:
+            val, pos = read_varint(data, pos)
+            yield field, wire, val
+        elif wire == 1:
+            yield field, wire, data[pos:pos + 8]
+            pos += 8
+        elif wire == 2:
+            length, pos = read_varint(data, pos)
+            yield field, wire, data[pos:pos + length]
+            pos += length
+        elif wire == 5:
+            yield field, wire, data[pos:pos + 4]
+            pos += 4
+        else:
+            raise ValueError(f"unsupported protobuf wire type {wire}")
+
+
+def decode_proto_primitive(data):
+    for field, wire, val in proto_fields(data):
+        if field == 6 and wire == 0:
+            return str(val if val < (1 << 31) else val - (1 << 32))
+        if field == 7 and wire == 0:
+            return hex(val)
+        if field == 8 and wire == 0:
+            return "true" if val else "false"
+    return None
+
+
+def decode_proto_attribute(data):
+    name = ""
+    value = ""
+    compiled = None
+    for field, wire, val in proto_fields(data):
+        if field == 2 and wire == 2:
+            name = val.decode("utf-8", "replace")
+        elif field == 3 and wire == 2:
+            value = val.decode("utf-8", "replace")
+        elif field == 6 and wire == 2:
+            for item_field, item_wire, item_val in proto_fields(val):
+                if item_field == 7 and item_wire == 2:
+                    compiled = decode_proto_primitive(item_val)
+    return name, (compiled if compiled is not None and value == "" else value)
+
+
+def decode_proto_element(data):
+    element = Element("")
+    for field, wire, val in proto_fields(data):
+        if field == 3 and wire == 2:
+            element.tag = val.decode("utf-8", "replace")
+        elif field == 4 and wire == 2:
+            name, value = decode_proto_attribute(val)
+            if name:
+                element.attributes[name] = value
+        elif field == 5 and wire == 2:
+            child = decode_proto_node(val)
+            if child is not None:
+                element.children.append(child)
+    return element
+
+
+def decode_proto_node(data):
+    for field, wire, val in proto_fields(data):
+        if field == 1 and wire == 2:
+            return decode_proto_element(val)
+    return None
+
+
+def parse_proto_manifest(data):
+    root = decode_proto_node(data)
+    if root is None or root.tag != "manifest":
+        raise ValueError("the protobuf manifest has no <manifest> root")
+    return root
+
+
+def parse_proto_string_resources(data):
+    strings = {}
+    for table_field, table_wire, pkg in proto_fields(data):
+        if table_field != 2 or table_wire != 2:
+            continue
+        for pkg_field, pkg_wire, typ in proto_fields(pkg):
+            if pkg_field != 3 or pkg_wire != 2:
+                continue
+            type_name = ""
+            entries = []
+            for typ_field, typ_wire, typ_val in proto_fields(typ):
+                if typ_field == 2 and typ_wire == 2:
+                    type_name = typ_val.decode("utf-8", "replace")
+                elif typ_field == 3 and typ_wire == 2:
+                    entries.append(typ_val)
+            if type_name != "string":
+                continue
+            for entry in entries:
+                entry_name = ""
+                entry_value = None
+                for ent_field, ent_wire, ent_val in proto_fields(entry):
+                    if ent_field == 2 and ent_wire == 2:
+                        entry_name = ent_val.decode("utf-8", "replace")
+                    elif ent_field == 6 and ent_wire == 2 and entry_value is None:
+                        for cv_field, cv_wire, cv_val in proto_fields(ent_val):
+                            if cv_field != 2 or cv_wire != 2:
+                                continue
+                            for val_field, val_wire, item_val in proto_fields(cv_val):
+                                if val_field != 4 or val_wire != 2:
+                                    continue
+                                for item_field, item_wire, str_val in proto_fields(item_val):
+                                    if item_field != 2 or item_wire != 2:
+                                        continue
+                                    for str_field, str_wire, text in proto_fields(str_val):
+                                        if str_field == 1 and str_wire == 2:
+                                            entry_value = text.decode("utf-8", "replace")
+                if entry_name and entry_value is not None:
+                    strings[entry_name] = entry_value
+    return strings
+
+
+def dex_constructors(artifact, dexdump, is_aab=False):
     kept = set()
-    with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as folder:
+    pattern = r"base/dex/classes\d*\.dex" if is_aab else r"classes\d*\.dex"
+    with zipfile.ZipFile(artifact) as archive, tempfile.TemporaryDirectory() as folder:
         for entry in archive.namelist():
-            if re.fullmatch(r"classes\d*\.dex", entry):
-                target = pathlib.Path(folder) / entry
+            if re.fullmatch(pattern, entry):
+                target = pathlib.Path(folder) / pathlib.Path(entry).name
                 target.write_bytes(archive.read(entry))
                 dumped = subprocess.run([str(dexdump), str(target)], check=False, capture_output=True)
                 kept |= classes_with_no_argument_constructor(dumped.stdout.decode("utf-8", "replace"))
@@ -207,13 +342,15 @@ def elf_alignment_problems(name, data):
     return []
 
 
-def native_checks(apk, abis):
+def native_checks(artifact, abis, is_aab=False):
     results = []
-    with zipfile.ZipFile(apk) as archive:
-        libraries = [info.filename for info in archive.infolist() if info.filename.startswith("lib/") and info.filename.endswith(".so")]
-        present = sorted({name.split("/")[1] for name in libraries})
+    prefix = "base/lib/" if is_aab else "lib/"
+    abi_index = 2 if is_aab else 1
+    with zipfile.ZipFile(artifact) as archive:
+        libraries = [info.filename for info in archive.infolist() if info.filename.startswith(prefix) and info.filename.endswith(".so")]
+        present = sorted({name.split("/")[abi_index] for name in libraries})
         results.append(("the native code", ",".join(present), ",".join(sorted(abis)), present == sorted(abis)))
-        missing = [f"lib/{abi}/{CORE_LIBRARY}" for abi in abis if f"lib/{abi}/{CORE_LIBRARY}" not in libraries]
+        missing = [f"{prefix}{abi}/{CORE_LIBRARY}" for abi in abis if f"{prefix}{abi}/{CORE_LIBRARY}" not in libraries]
         results.append(("the Rust core missing", ", ".join(missing) or "none", "none", not missing))
         loose = [problem for name in libraries for problem in elf_alignment_problems(name, archive.read(name))]
         results.append(("native libraries not 16 KB aligned", ", ".join(loose) or "none", "none", not loose))
@@ -239,6 +376,18 @@ def plain(fingerprint):
     return fingerprint.replace(":", "").replace(" ", "").lower()
 
 
+def updater_verdict(has_updater, mode):
+    if mode == "forbidden":
+        if has_updater:
+            return False, "FAILED: REQUEST_INSTALL_PACKAGES is present: Google Play forbids self-updating permissions"
+        return True, "ok: no REQUEST_INSTALL_PACKAGES, as Google Play requires"
+    if has_updater:
+        return True, "ok: REQUEST_INSTALL_PACKAGES asked for, for the in-app updater"
+    if mode == "optional":
+        return True, "warning: no REQUEST_INSTALL_PACKAGES, so this build can't install its own updates; a draft requires it"
+    return False, "FAILED: no REQUEST_INSTALL_PACKAGES: with no in-app updater, phones that take this update stay on it"
+
+
 def main():
     parser = argparse.ArgumentParser(description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("apk")
@@ -246,13 +395,14 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--signer", required=True)
     parser.add_argument("--abis", default="arm64-v8a")
-    parser.add_argument("--updater", choices=("required", "optional"), default="required")
+    parser.add_argument("--updater", choices=("required", "optional", "forbidden"), default="required")
     options = parser.parse_args()
     here = pathlib.Path(__file__).resolve().parent
     root = here.parents[2]
     sdk = pathlib.Path(os.environ.get("ANDROID_HOME") or pathlib.Path.home() / "Library/Android/sdk")
     tools = max((sdk / "build-tools").iterdir(), key=lambda path: [int(part) if part.isdigit() else 0 for part in re.split(r"[.-]", path.name)])
     abis = options.abis.split(",")
+    is_aab = options.apk.lower().endswith(".aab")
 
     planned = run(["node", "--no-warnings", str(root / "apps/android/scripts/android-version.ts"), options.version])
     if planned.returncode != 0:
@@ -261,33 +411,57 @@ def main():
     expected = dict(line.split("=", 1) for line in planned.stdout.splitlines() if "=" in line)
 
     results = []
-    verified = run([str(tools / "apksigner"), "verify", "--verbose", "--print-certs", options.apk])
-    schemes = {scheme for scheme in ("v2", "v3") if re.search(rf"Verified using {scheme} scheme.*: true", verified.stdout)}
-    results.append(("the signature", "verifies" if verified.returncode == 0 else "fails", "verifies", verified.returncode == 0))
-    results.append(("a v2 or v3 signature", ", ".join(sorted(schemes)) or "none", "v2 or v3", bool(schemes)))
-    signers = re.findall(r"certificate SHA-256 digest: ([0-9a-fA-F:]+)", verified.stdout)
-    signer = plain(signers[0]) if signers else ""
-    results.append(("the signer", signer or "nothing", plain(options.signer), signer == plain(options.signer)))
+    if is_aab:
+        verified = run(["jarsigner", "-verify", "-verbose", options.apk])
+        sig_ok = verified.returncode == 0 and "jar verified." in verified.stdout and "unsigned entr" not in (verified.stdout + verified.stderr).lower()
+        results.append(("the signature", "verifies" if sig_ok else "fails", "verifies", sig_ok))
+        certs = run(["keytool", "-printcert", "-jarfile", options.apk])
+        signers = re.findall(r"SHA256:\s*([0-9a-fA-F:]+)", certs.stdout)
+        signer = plain(signers[0]) if signers else ""
+        results.append(("the signer", signer or "nothing", plain(options.signer), signer == plain(options.signer)))
+        with zipfile.ZipFile(options.apk) as archive:
+            manifest = parse_proto_manifest(archive.read("base/manifest/AndroidManifest.xml"))
+            entries = set(archive.namelist())
+            proto_strings = parse_proto_string_resources(archive.read("base/resources.pb")) if "base/resources.pb" in entries else {}
+        checks, has_updater = manifest_checks(manifest, expected)
+        results += checks
+        results += registrar_checks(manifest, dex_constructors(options.apk, tools / "dexdump", is_aab=True))
+        results += native_checks(options.apk, abis, is_aab=True)
+        missing_phonon = [abi for abi in abis if f"base/lib/{abi}/libptts_ffi.so" not in entries]
+        has_notices = "base/assets/phonon/THIRD_PARTY_NOTICES.txt" in entries
+        phonon_ok = not missing_phonon and has_notices
+        phonon_status = "none" if phonon_ok else ", ".join(([f"missing libptts_ffi.so for {abi}" for abi in missing_phonon] + ([] if has_notices else ["missing THIRD_PARTY_NOTICES.txt"])))
+        results.append(("Talk to Me's engine problems", phonon_status, "none", phonon_ok))
+        results.append(("the commit stamp", proto_strings.get("ardia_build_commit"), options.commit, proto_strings.get("ardia_build_commit") == options.commit))
+        results.append(("the release version stamp", proto_strings.get("ardia_release_version"), options.version, proto_strings.get("ardia_release_version") == options.version))
+    else:
+        verified = run([str(tools / "apksigner"), "verify", "--verbose", "--print-certs", options.apk])
+        schemes = {scheme for scheme in ("v2", "v3") if re.search(rf"Verified using {scheme} scheme.*: true", verified.stdout)}
+        results.append(("the signature", "verifies" if verified.returncode == 0 else "fails", "verifies", verified.returncode == 0))
+        results.append(("a v2 or v3 signature", ", ".join(sorted(schemes)) or "none", "v2 or v3", bool(schemes)))
+        signers = re.findall(r"certificate SHA-256 digest: ([0-9a-fA-F:]+)", verified.stdout)
+        signer = plain(signers[0]) if signers else ""
+        results.append(("the signer", signer or "nothing", plain(options.signer), signer == plain(options.signer)))
 
-    dumped = run([str(tools / "aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", options.apk])
-    if dumped.returncode != 0:
-        print(f"FAILED: aapt2 couldn't read the manifest: {dumped.stderr.strip()}")
-        return 1
-    manifest = parse_xmltree(dumped.stdout)
-    checks, has_updater = manifest_checks(manifest, expected)
-    results += checks
-    results += registrar_checks(manifest, dex_constructors(options.apk, tools / "dexdump"))
-    results += native_checks(options.apk, abis)
+        dumped = run([str(tools / "aapt2"), "dump", "xmltree", "--file", "AndroidManifest.xml", options.apk])
+        if dumped.returncode != 0:
+            print(f"FAILED: aapt2 couldn't read the manifest: {dumped.stderr.strip()}")
+            return 1
+        manifest = parse_xmltree(dumped.stdout)
+        checks, has_updater = manifest_checks(manifest, expected)
+        results += checks
+        results += registrar_checks(manifest, dex_constructors(options.apk, tools / "dexdump"))
+        results += native_checks(options.apk, abis)
 
-    engine = run([sys.executable, "-I", str(root / "scripts/phonon/phonon-check.py"), "apk", options.apk, "--abis", options.abis])
-    engine_problems = "none" if engine.returncode == 0 else "; ".join((engine.stdout + engine.stderr).strip().splitlines()) or "the check failed without saying why"
-    results.append(("Talk to Me's engine problems", engine_problems, "none", engine.returncode == 0))
-    aligned = run([str(tools / "zipalign"), "-c", "-P", "16", "4", options.apk])
-    results.append(("the zip's 16 KB alignment of native libraries", "kept" if aligned.returncode == 0 else "broken", "kept", aligned.returncode == 0))
+        engine = run([sys.executable, "-I", str(root / "scripts/phonon/phonon-check.py"), "apk", options.apk, "--abis", options.abis])
+        engine_problems = "none" if engine.returncode == 0 else "; ".join((engine.stdout + engine.stderr).strip().splitlines()) or "the check failed without saying why"
+        results.append(("Talk to Me's engine problems", engine_problems, "none", engine.returncode == 0))
+        aligned = run([str(tools / "zipalign"), "-c", "-P", "16", "4", options.apk])
+        results.append(("the zip's 16 KB alignment of native libraries", "kept" if aligned.returncode == 0 else "broken", "kept", aligned.returncode == 0))
 
-    resources = run([str(tools / "aapt2"), "dump", "resources", options.apk]).stdout
-    results.append(("the commit stamp", resource_string(resources, "ardia_build_commit"), options.commit, resource_string(resources, "ardia_build_commit") == options.commit))
-    results.append(("the release version stamp", resource_string(resources, "ardia_release_version"), options.version, resource_string(resources, "ardia_release_version") == options.version))
+        resources = run([str(tools / "aapt2"), "dump", "resources", options.apk]).stdout
+        results.append(("the commit stamp", resource_string(resources, "ardia_build_commit"), options.commit, resource_string(resources, "ardia_build_commit") == options.commit))
+        results.append(("the release version stamp", resource_string(resources, "ardia_release_version"), options.version, resource_string(resources, "ardia_release_version") == options.version))
 
     failed = False
     for label, actual, wanted, passed in results:
@@ -296,14 +470,12 @@ def main():
         else:
             print(f"FAILED: {label}: {actual if actual not in (None, '') else 'nothing'}, expected {wanted}")
             failed = True
-    if has_updater:
-        print("ok: REQUEST_INSTALL_PACKAGES asked for, for the in-app updater")
-    elif options.updater == "optional":
-        print("warning: no REQUEST_INSTALL_PACKAGES, so this build can't install its own updates; a draft requires it")
-    else:
-        print("FAILED: no REQUEST_INSTALL_PACKAGES: with no in-app updater, phones that take this update stay on it")
+    updater_ok, updater_msg = updater_verdict(has_updater, options.updater)
+    print(updater_msg)
+    if not updater_ok:
         failed = True
-    print("the release APK failed its checks" if failed else "all checks passed")
+    kind = "AAB" if is_aab else "APK"
+    print(f"the release {kind} failed its checks" if failed else "all checks passed")
     return 1 if failed else 0
 
 

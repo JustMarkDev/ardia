@@ -87,7 +87,9 @@ jobs:
           --drop-prefix mobile-core-macos-v1-
           --newest-only mobile-core-macos-v2-
           --newest-only ios-release-macos-v1-
+          --newest-only mobile-core-xcframework-ios-mobile-v1-
           --newest-only mobile-core-xcframework-sim-mobile-ci-v1-
+          --newest-only mobile-core-android-prebuilt-arm64-mobile-v1-
           --newest-only mobile-core-android-prebuilt-arm64-mobile-ci-v1-
           --newest-only mobile-core-spm-
           --newest-only mobile-core-spm-checkouts-v1-

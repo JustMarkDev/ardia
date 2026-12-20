@@ -172,7 +172,11 @@ extra_xcodebuild_args=()
 if [ -n "${RELEASE_SPM_CACHE_DIR:-}" ]; then
   extra_xcodebuild_args=(-clonedSourcePackagesDirPath "$RELEASE_SPM_CACHE_DIR")
 fi
-run_logged core "$root/scripts/mobile/build-core.sh" --device-only
+if [ "${ARDIA_MOBILE_PREBUILT:-0}" = "1" ]; then
+  run_logged core "$root/scripts/mobile/build-core.sh" --check
+else
+  run_logged core "$root/scripts/mobile/build-core.sh" --device-only
+fi
 core_hash_file="$root/packages/mobile-core/.inputs-hash"
 saved_core_hash=""
 restore_core_hash() {

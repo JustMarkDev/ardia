@@ -104,7 +104,8 @@ object ReleaseCheck {
 
     fun offeredOnChannel(installed: ReleaseChannel, candidate: AndroidRelease) = installed == ReleaseChannel.Nightly || candidate.channel == ReleaseChannel.Stable
 
-    fun installedReleaseVersion(releaseVersion: String?, isDebug: Boolean): AndroidRelease? = if (isDebug) null else AndroidRelease.parse(releaseVersion)
+    fun installedReleaseVersion(releaseVersion: String?, isDebug: Boolean, selfUpdateEnabled: Boolean = true): AndroidRelease? =
+        if (isDebug || !selfUpdateEnabled) null else AndroidRelease.parse(releaseVersion)
 
     fun releaseTag(version: AndroidRelease) = "$RELEASE_TAG_PREFIX${version.text}"
 

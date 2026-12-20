@@ -361,9 +361,29 @@ jobs:
         run: |
           echo "::error::Upload with public_testers=false. Use public-link after App Store Connect processes the build."
           exit 1
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            apps/iphone
+            crates
+            packages/core
+            packages/core-rs
+            packages/mobile-core
+            scripts/ci
+            scripts/lib
+            scripts/mobile
+            third_party
+            Cargo.toml
+            Cargo.lock
+            rust-toolchain.toml
+            version.env
+      - uses: ./.github/actions/tune-runner
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -389,18 +409,44 @@ jobs:
             native) echo "### Archiving the $APP iPhone app" >> "$GITHUB_STEP_SUMMARY" ;;
             *) echo "::error::app must be native, not '$APP'"; exit 1 ;;
           esac
+      - id: prebuilt
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            packages/mobile-core/ArdiaMobileFFI.xcframework
+            packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift
+            packages/mobile-core/.inputs-hash
+          key: mobile-core-xcframework-ios-mobile-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-core.sh', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: cas-key
+        env:
+          PREBUILT_KEY: ${{ steps.prebuilt.outputs.cache-primary-key }}
         run: |
           xcode="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
-          echo "xcode=$xcode" >> "$GITHUB_OUTPUT"
-          echo "prefix=xcode-cas-iphone-native-release-$xcode-$(date -u +%Y-%m)-" >> "$GITHUB_OUTPUT"
+          tree_oids=""
+          for p in apps/iphone/App apps/iphone/Ardia.xcodeproj apps/iphone/ArdiaRuntime apps/iphone/ArdiaUI apps/iphone/Config apps/iphone/Extensions packages/mobile-core; do
+            oid="$(git rev-parse --verify -q "HEAD:$p" 2>/dev/null || true)"
+            if [ -n "$oid" ]; then
+              tree_oids+="$p=$oid"$'\n'
+            fi
+          done
+          if [ -n "$tree_oids" ]; then
+            src_hash="$(printf '%s%s\n' "$tree_oids" "$PREBUILT_KEY" | shasum -a 256 | cut -c1-12)"
+          else
+            src_hash="${GITHUB_SHA:0:12}"
+          fi
+          {
+            echo "xcode=$xcode"
+            echo "prefix=xcode-cas-iphone-native-release-$xcode-$(date -u +%Y-%m)-"
+            echo "src_hash=$src_hash"
+          } >> "$GITHUB_OUTPUT"
       - id: cas
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/cas
-          key: ${{ steps.cas-key.outputs.prefix }}${{ github.sha }}
+          key: ${{ steps.cas-key.outputs.prefix }}${{ steps.cas-key.outputs.src_hash }}
           restore-keys: ${{ steps.cas-key.outputs.prefix }}
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - id: spm
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/spm
           key: mobile-core-spm-checkouts-v1-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.resolved') }}
@@ -408,6 +454,7 @@ jobs:
             mobile-core-spm-checkouts-v1-${{ steps.cas-key.outputs.xcode }}-
             mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-
       - id: rust-env
+        if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: ios-release-macos-v1
@@ -466,6 +513,7 @@ jobs:
       - name: Archive, sign${{ inputs.mode == 'upload' && ', export' || '' }}
         env:
           BUILD: ${{ steps.plan.outputs.build }}
+          ARDIA_MOBILE_PREBUILT: ${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}
         run: |
           set -euo pipefail
           args=("$BUILD" --out "$OUT")
@@ -485,12 +533,25 @@ jobs:
           export RELEASE_COMPILATION_CACHE_CAS_PATH="$GITHUB_WORKSPACE/.ci/cas"
           export RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm"
           apps/iphone/scripts/release-ios "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() && steps.prebuilt.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            packages/mobile-core/ArdiaMobileFFI.xcframework
+            packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift
+            packages/mobile-core/.inputs-hash
+          key: ${{ steps.prebuilt.outputs.cache-primary-key }}
       - if: ${{ !cancelled() && steps.cas.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/cas
-          key: ${{ steps.cas-key.outputs.prefix }}${{ github.sha }}
-      - if: ${{ !cancelled() && inputs.app == 'native' }}
+          key: ${{ steps.cas.outputs.cache-primary-key }}
+      - if: ${{ !cancelled() && steps.spm.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .ci/spm
+          key: ${{ steps.spm.outputs.cache-primary-key }}
+      - if: ${{ !cancelled() && inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.rust-env.outputs.key_prefix }}

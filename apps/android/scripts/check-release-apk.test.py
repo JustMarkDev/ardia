@@ -209,6 +209,95 @@ class Alignment(unittest.TestCase):
         self.assertEqual(checker.elf_alignment_problems("lib/x/a.so", b"\x7fELF\x01"), ["lib/x/a.so (not a 64-bit ELF)"])
 
 
+def encode_varint(value):
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def encode_len(field, payload):
+    return encode_varint((field << 3) | 2) + encode_varint(len(payload)) + payload
+
+
+def encode_attr(name, value=None, int_val=None, bool_val=None):
+    parts = [encode_len(2, name.encode("utf-8"))]
+    if value is not None:
+        parts.append(encode_len(3, value.encode("utf-8")))
+    if int_val is not None:
+        prim = encode_varint((6 << 3) | 0) + encode_varint(int_val)
+        parts.append(encode_len(6, encode_len(7, prim)))
+    if bool_val is not None:
+        prim = encode_varint((8 << 3) | 0) + encode_varint(1 if bool_val else 0)
+        parts.append(encode_len(6, encode_len(7, prim)))
+    return b"".join(parts)
+
+
+def encode_node(tag, attrs=(), children=()):
+    parts = [encode_len(3, tag.encode("utf-8"))]
+    for attr in attrs:
+        parts.append(encode_len(4, attr))
+    for child in children:
+        parts.append(encode_len(5, child))
+    return encode_len(1, b"".join(parts))
+
+
+class PlayBundleRules(unittest.TestCase):
+    def test_updater_verdict_modes(self):
+        self.assertTrue(checker.updater_verdict(True, "required")[0])
+        self.assertFalse(checker.updater_verdict(False, "required")[0])
+        self.assertTrue(checker.updater_verdict(False, "optional")[0])
+        self.assertTrue(checker.updater_verdict(False, "forbidden")[0])
+        self.assertFalse(checker.updater_verdict(True, "forbidden")[0])
+
+    def test_proto_manifest_decodes_for_play_aab(self):
+        web_filter = encode_node("intent-filter", children=(
+            encode_node("action", (encode_attr("name", "android.intent.action.VIEW"),)),
+            encode_node("category", (encode_attr("name", "android.intent.category.BROWSABLE"),)),
+            encode_node("data", (encode_attr("scheme", "http"),)),
+            encode_node("data", (encode_attr("scheme", "https"),)),
+        ))
+        launcher_filter = encode_node("intent-filter", children=(
+            encode_node("action", (encode_attr("name", "android.intent.action.MAIN"),)),
+            encode_node("category", (encode_attr("name", "android.intent.category.LAUNCHER"),)),
+        ))
+        manifest_bytes = encode_node("manifest", attrs=(
+            encode_attr("package", "com.ardia.browser.android"),
+            encode_attr("versionName", "1.1.0"),
+            encode_attr("versionCode", int_val=101000999),
+        ), children=(
+            encode_node("uses-sdk", (encode_attr("minSdkVersion", int_val=29),)),
+            encode_node("uses-permission", (encode_attr("name", "android.permission.POST_NOTIFICATIONS"),)),
+            encode_node("application", (encode_attr("label", "Ardia"), encode_attr("debuggable", bool_val=False)), (
+                encode_node("activity", (encode_attr("name", "com.ardia.android.MainActivity"), encode_attr("exported", bool_val=True)), (web_filter,)),
+                encode_node("activity-alias", (encode_attr("name", PUBLISHED_LAUNCHER), encode_attr("exported", bool_val=True)), (launcher_filter,)),
+            )),
+        ))
+        manifest = checker.parse_proto_manifest(manifest_bytes)
+        results, has_updater = checker.manifest_checks(manifest, EXPECTED)
+        self.assertEqual({label for label, _, _, passed in results if not passed}, set())
+        self.assertFalse(has_updater)
+
+    def test_proto_string_resources_extracts_build_stamps(self):
+        def string_entry(name, value):
+            str_msg = encode_len(1, value.encode("utf-8"))
+            item_msg = encode_len(2, str_msg)
+            val_msg = encode_len(4, item_msg)
+            cv_msg = encode_len(2, val_msg)
+            return encode_len(2, name.encode("utf-8")) + encode_len(6, cv_msg)
+
+        type_msg = encode_len(2, b"string") + encode_len(3, string_entry("ardia_build_commit", "a" * 40)) + encode_len(3, string_entry("ardia_release_version", "1.1.0"))
+        pkg_msg = encode_len(3, type_msg)
+        table_bytes = encode_len(2, pkg_msg)
+        parsed = checker.parse_proto_string_resources(table_bytes)
+        self.assertEqual(parsed, {"ardia_build_commit": "a" * 40, "ardia_release_version": "1.1.0"})
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] in ("--help", "-h"):
         print(HELP)

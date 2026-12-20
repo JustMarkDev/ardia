@@ -61,6 +61,7 @@ class ReleaseCheckTest {
         assertEquals("1.0.3", ReleaseCheck.installedReleaseVersion("1.0.3", false)?.text)
         assertEquals(2, ReleaseCheck.installedReleaseVersion("1.0.3-nightly.2", false)?.nightly)
         assertNull(ReleaseCheck.installedReleaseVersion("1.0.3", true))
+        assertNull(ReleaseCheck.installedReleaseVersion("1.0.3", false, selfUpdateEnabled = false))
         for (text in listOf(null, "", "dev", "0.1.0-dev")) assertNull(ReleaseCheck.installedReleaseVersion(text, false))
     }
 

@@ -1,0 +1,1 @@
+Fast, private, open-source browser with ad blocking and encrypted Mac sync.

@@ -1,13 +1,13 @@
 name: Android Release
-run-name: ${{ inputs.mode == 'draft' && (inputs.version != '' && format('Prepare Android release draft {0} ({1})', inputs.version, inputs.app) || format('Prepare Android release draft ({0})', inputs.app)) || format('Android release dry run ({0})', inputs.app) }}
+run-name: ${{ inputs.mode == 'draft' && (inputs.version != '' && format('Prepare Android GitHub APK draft {0} ({1})', inputs.version, inputs.app) || format('Prepare Android GitHub APK draft ({0})', inputs.app)) || inputs.mode == 'play-release' && (inputs.version != '' && format('Prepare Google Play AAB {0} ({1})', inputs.version, inputs.app) || format('Prepare Google Play AAB ({0})', inputs.app)) || inputs.mode == 'play-dry-run' && format('Google Play AAB dry run ({0})', inputs.app) || format('Android APK dry run ({0})', inputs.app) }}
 
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: dry-run builds, signs and checks the APK and keeps it as a workflow artifact; draft does the same and attaches it to a new draft prerelease android-v<version>, which only the owner publishes
+        description: dry-run builds, signs and checks the direct APK; draft does the same and attaches it to a draft GitHub prerelease android-v<version>; play-dry-run builds, signs and checks a Google Play .aab without REQUEST_INSTALL_PACKAGES; play-release builds, signs, checks and uploads a Google Play .aab workflow artifact for manual Play Console submission
         type: choice
-        options: [dry-run, draft]
+        options: [dry-run, draft, play-dry-run, play-release]
         default: dry-run
       app:
         description: native builds the Compose and Rust app in apps/android
@@ -19,7 +19,21 @@ on:
         type: string
         default: ""
       version:
-        description: The release version, 0.2.47 or 0.2.47-nightly.2 (empty takes ARDIA_VERSION in version.env at that commit, as the iPhone release does)
+        description: The release version, 1.1.0 or 1.1.0-nightly.1 (empty takes ARDIA_VERSION in version.env at that commit)
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      app:
+        type: string
+        default: native
+      commit:
+        type: string
+        default: ""
+      version:
         type: string
         default: ""
 
@@ -27,7 +41,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-release
+  group: android-release-${{ inputs.mode == 'play-dry-run' || inputs.mode == 'play-release' && 'play' || 'github' }}
   cancel-in-progress: false
 
 env:
@@ -44,18 +58,44 @@ jobs:
       APP: ${{ inputs.app }}
       VERSION_INPUT: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
+      IS_PLAY: ${{ inputs.mode == 'play-dry-run' || inputs.mode == 'play-release' }}
+      CARGO_INCREMENTAL: "0"
+      GRADLE_OPTS: -Xmx2g -XX:+UseParallelGC
+      GRADLE_DAEMON_JVMARGS: -Xmx6g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.commit || github.sha }}
           fetch-depth: 1
           filter: blob:none
           persist-credentials: false
+          sparse-checkout: |
+            .github/actions
+            apps/android
+            crates
+            packages/core
+            packages/core-rs
+            packages/mobile-core
+            packages/phone
+            scripts/ci
+            scripts/lib
+            scripts/mobile
+            scripts/phonon
+            third_party
+            Cargo.toml
+            Cargo.lock
+            rust-toolchain.toml
+            version.env
+      - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
       - name: The release scripts are at this commit
         run: |
           set -euo pipefail
           missing=""
-          needed="apps/android/scripts/android-version.ts packages/core/src/androidRelease.ts apps/android/scripts/sign-release-apk apps/android/scripts/sign-release-apk.test.sh apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py scripts/phonon/phonon-check.py"
+          needed="apps/android/scripts/android-version.ts packages/core/src/androidRelease.ts apps/android/scripts/sign-release-apk apps/android/scripts/sign-release-apk.test.sh apps/android/scripts/sign-release-aab apps/android/scripts/release-plan apps/android/scripts/release-plan.test.sh apps/android/scripts/build-release-apk apps/android/scripts/check-release-apk apps/android/scripts/check-release-apk.test.py scripts/phonon/phonon-check.py"
           for file in $needed; do
             [ -f "$file" ] || missing="$missing $file"
           done
@@ -80,6 +120,10 @@ jobs:
           channel="$(sed -n 's/^channel=//p' <<<"$planned")"
           tag="$(sed -n 's/^tag=//p' <<<"$planned")"
           newest="$(sed -n 's/^published=//p' <<<"$planned")"
+          if [ "$IS_PLAY" = true ] && [ "$channel" != stable ]; then
+            echo "::error::Google Play builds require a stable version (got $version, channel $channel)"
+            exit 1
+          fi
           if [ "$MODE" = draft ] && gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::$tag already exists: a release version is built once"
             exit 1
@@ -88,29 +132,61 @@ jobs:
             echo "commit=$commit"
             echo "version=$version"
             echo "code=$code"
+            echo "channel=$channel"
             echo "tag=$tag"
           } >> "$GITHUB_OUTPUT"
-          echo "### Ardia for Android $version ($APP app, $channel, versionCode $code, above the published $newest) from $commit, $MODE" >> "$GITHUB_STEP_SUMMARY"
-      - name: Room for the build
-        run: '[ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] || sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost'
+          format="APK"
+          [ "$IS_PLAY" != true ] || format="Play AAB"
+          echo "### Ardia for Android $version ($format, $APP app, $channel, versionCode $code, above the published $newest) from $commit, $MODE" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: 17
+      - name: Start Android SDK check in background
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          ndk="$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)"
+          nohup bash -c '
+            set -euo pipefail
+            sdk="$1"; ndk="$2"; log="$3"; rc_file="$4"
+            manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+            rc=0
+            {
+              missing=()
+              for pkg in "platforms;android-37.0" "build-tools;37.0.0" "platforms;android-36" "ndk;$ndk"; do
+                dir="$sdk/${pkg//;//}"
+                [ -f "$dir/package.xml" ] || missing+=("$pkg")
+              done
+              if [ "${#missing[@]}" -gt 0 ]; then
+                { yes | "$manager" --licenses > /dev/null || true; }
+                "$manager" --install "${missing[@]}" > /dev/null
+              fi
+            } >"$log" 2>&1 || rc=$?
+            printf "%s\n" "$rc" > "$rc_file.tmp"
+            mv "$rc_file.tmp" "$rc_file"
+          ' _ "$sdk" "$ndk" "$RUNNER_TEMP/sdk-install.log" "$RUNNER_TEMP/sdk-install.rc" </dev/null >/dev/null 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/sdk-install.pid"
+      - id: prebuilt
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packages/mobile-core/android/core
+          key: mobile-core-android-prebuilt-arm64-mobile-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-android-core.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: mobile-lock
-        if: inputs.app == 'native'
+        if: inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           if [ -f scripts/ci/mobile-lock-hash.py ]; then
             echo "hash=$(python3 -I scripts/ci/mobile-lock-hash.py --lock Cargo.lock --manifest Cargo.toml --toolchain rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
           fi
       - id: rust-env
-        if: inputs.app == 'native'
+        if: inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: mobile-core-android-v2
           lock_hash: ${{ steps.mobile-lock.outputs.hash || hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           target: aarch64-linux-android
+          use_lld: "true"
       - id: gradle-key
         env:
           HASH: ${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
@@ -129,27 +205,34 @@ jobs:
           restore-keys: |
             ${{ steps.gradle-key.outputs.prefix }}
             mobile-core-gradle-v3-
-      - name: The Android SDK parts the build pins
+      - name: Join Android SDK install
         run: |
           set -euo pipefail
-          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-          pkgs=("platforms;android-37.0" "build-tools;37.0.0" "platforms;android-36" "ndk;$(sed -n 's/^ndkVersion=//p' packages/mobile-core/android/core.properties)")
-          missing=()
-          for pkg in "${pkgs[@]}"; do
-            dir="$sdk/${pkg//;//}"
-            [ -f "$dir/package.xml" ] || missing+=("$pkg")
+          pid="$(cat "$RUNNER_TEMP/sdk-install.pid")"
+          for _ in $(seq 1 300); do
+            [ -f "$RUNNER_TEMP/sdk-install.rc" ] && break
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
           done
-          if [ "${#missing[@]}" -gt 0 ]; then
-            { yes | "$manager" --licenses > /dev/null || true; }
-            "$manager" --install "${missing[@]}" > /dev/null
+          rc="$(cat "$RUNNER_TEMP/sdk-install.rc" 2>/dev/null || echo 1)"
+          if [ "$rc" != 0 ]; then
+            cat "$RUNNER_TEMP/sdk-install.log" 2>/dev/null || true
+            exit "$rc"
           fi
       - id: phonon
         name: Talk to Me's engine (Phonon, built from source or restored)
         if: ${{ hashFiles('.github/actions/phonon-android/action.yml') != '' }}
         uses: ./.github/actions/phonon-android
+      - name: Build Android Rust release core
+        if: inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true'
+        run: scripts/mobile/build-android-core.sh --abi arm64-v8a --profile mobile
+      - if: ${{ success() && inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packages/mobile-core/android/core
+          key: ${{ steps.prebuilt.outputs.cache-primary-key }}
       - if: inputs.app == 'native'
-        name: Build the native release APK (unsigned, store package)
+        name: Build the native release artifact (unsigned)
         env:
           VERSION: ${{ steps.plan.outputs.version }}
           PHONON: ${{ steps.phonon.outputs.dir }}
@@ -157,8 +240,10 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "$PHONON" ] || { echo "::error::a native release carries Talk to Me's engine, and the Phonon step gave no folder"; exit 1; }
-          TMPDIR="$RUNNER_TEMP" apps/android/scripts/build-release-apk "$RUNNER_TEMP/android-release" --version "$VERSION" --phonon "$PHONON"
-      - if: ${{ success() && inputs.app == 'native' }}
+          format="apk"
+          [ "$IS_PLAY" != true ] || format="aab"
+          TMPDIR="$RUNNER_TEMP" apps/android/scripts/build-release-apk "$RUNNER_TEMP/android-release" --version "$VERSION" --phonon "$PHONON" --format "$format" --prebuilt
+      - if: ${{ success() && inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.rust-env.outputs.key_prefix }}
@@ -195,55 +280,76 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ steps.gradle-key.outputs.save_key }}
       - name: The signing script loads a PKCS12 keystore (a throwaway key)
+        if: ${{ inputs.mode != 'play-dry-run' && inputs.mode != 'play-release' }}
         run: apps/android/scripts/sign-release-apk.test.sh
       - name: Sign with the release key
         env:
           VERSION: ${{ steps.plan.outputs.version }}
-          ANDROID_RELEASE_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
-          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
-          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEYSTORE_B64: ${{ (inputs.mode == 'play-dry-run' || inputs.mode == 'play-release') && (secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_B64 || secrets.ANDROID_RELEASE_KEYSTORE_B64) || secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ (inputs.mode == 'play-dry-run' || inputs.mode == 'play-release') && (secrets.ANDROID_PLAY_UPLOAD_KEYSTORE_PASSWORD || secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD) || secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ (inputs.mode == 'play-dry-run' || inputs.mode == 'play-release') && (secrets.ANDROID_PLAY_UPLOAD_KEY_ALIAS || secrets.ANDROID_RELEASE_KEY_ALIAS) || secrets.ANDROID_RELEASE_KEY_ALIAS }}
         run: |
           set -euo pipefail
           [ -n "$ANDROID_RELEASE_KEYSTORE_B64" ] && [ -n "$ANDROID_RELEASE_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_RELEASE_KEY_ALIAS" ] \
-            || { echo "::error::missing the secrets ANDROID_RELEASE_KEYSTORE_B64, ANDROID_RELEASE_KEYSTORE_PASSWORD and ANDROID_RELEASE_KEY_ALIAS"; exit 1; }
+            || { echo "::error::missing the keystore secrets ANDROID_RELEASE_KEYSTORE_B64, ANDROID_RELEASE_KEYSTORE_PASSWORD and ANDROID_RELEASE_KEY_ALIAS"; exit 1; }
           out="$RUNNER_TEMP/android-release"
           mkdir -p "$RUNNER_TEMP/release-keys"
-          TMPDIR="$RUNNER_TEMP/release-keys" apps/android/scripts/sign-release-apk "$out/android-$VERSION.apk" "$out/Ardia-$VERSION.apk" > /dev/null
-          rm -f "$out/android-$VERSION.apk"
+          if [ "$IS_PLAY" = true ]; then
+            signer="$(TMPDIR="$RUNNER_TEMP/release-keys" apps/android/scripts/sign-release-aab "$out/android-$VERSION.aab" "$out/Ardia-$VERSION.aab")"
+            echo "ACTUAL_SIGNER=$signer" >> "$GITHUB_ENV"
+            rm -f "$out/android-$VERSION.aab"
+          else
+            TMPDIR="$RUNNER_TEMP/release-keys" apps/android/scripts/sign-release-apk "$out/android-$VERSION.apk" "$out/Ardia-$VERSION.apk" > /dev/null
+            rm -f "$out/android-$VERSION.apk"
+          fi
       - if: inputs.app == 'native'
         name: The native release check's rules
         run: python3 -I apps/android/scripts/check-release-apk.test.py
-      - name: Check the signed APK
+      - name: Check the signed artifact
         env:
           COMMIT: ${{ steps.plan.outputs.commit }}
           VERSION: ${{ steps.plan.outputs.version }}
+          PLAY_SIGNER: ${{ secrets.ANDROID_PLAY_UPLOAD_SIGNER }}
         run: |
           set -euo pipefail
-          apk="$RUNNER_TEMP/android-release/Ardia-$VERSION.apk"
-          updater=required
-          [ "$MODE" = draft ] || updater=optional
-          python3 -I apps/android/scripts/check-release-apk "$apk" --commit "$COMMIT" --version "$VERSION" --signer "$RELEASE_SIGNER" --updater "$updater" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$IS_PLAY" = true ]; then
+            artifact="$RUNNER_TEMP/android-release/Ardia-$VERSION.aab"
+            signer="${PLAY_SIGNER:-${ACTUAL_SIGNER:-$RELEASE_SIGNER}}"
+            python3 -I apps/android/scripts/check-release-apk "$artifact" --commit "$COMMIT" --version "$VERSION" --signer "$signer" --updater forbidden | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            artifact="$RUNNER_TEMP/android-release/Ardia-$VERSION.apk"
+            updater=required
+            [ "$MODE" = draft ] || updater=optional
+            python3 -I apps/android/scripts/check-release-apk "$artifact" --commit "$COMMIT" --version "$VERSION" --signer "$RELEASE_SIGNER" --updater "$updater" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Stamp and checksum
         env:
           COMMIT: ${{ steps.plan.outputs.commit }}
           VERSION: ${{ steps.plan.outputs.version }}
           CODE: ${{ steps.plan.outputs.code }}
+          PLAY_SIGNER: ${{ secrets.ANDROID_PLAY_UPLOAD_SIGNER }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/android-release"
-          apk="Ardia-$VERSION.apk"
-          sum="$(sha256sum "$out/$apk" | cut -d' ' -f1)"
+          ext="apk"
+          signer_fp="$(printf '%s' "$RELEASE_SIGNER" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [ "$IS_PLAY" = true ]; then
+            ext="aab"
+            signer_fp="$(printf '%s' "${PLAY_SIGNER:-${ACTUAL_SIGNER:-$RELEASE_SIGNER}}" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          fi
+          artifact="Ardia-$VERSION.$ext"
+          sum="$(sha256sum "$out/$artifact" | cut -d' ' -f1)"
           {
-            echo "apk: $apk"
+            echo "$ext: $artifact"
             echo "release version: $VERSION (versionCode $CODE)"
-            grep -v -E '^(apk|sha256|size|signer sha256):' "$out/android-$VERSION.txt"
-            echo "signer sha256: $(printf '%s' "$RELEASE_SIGNER" | tr -d ':' | tr '[:upper:]' '[:lower:]') (the release key)"
+            grep -v -E '^(apk|aab|sha256|size|signer sha256):' "$out/android-$VERSION.txt"
+            echo "signer sha256: $signer_fp"
             echo "sha256: $sum"
-            echo "size: $(wc -c < "$out/$apk" | tr -d ' ')"
+            echo "size: $(wc -c < "$out/$artifact" | tr -d ' ')"
             echo "built on: GitHub Actions run $GITHUB_RUN_ID"
-          } > "$out/$apk.txt"
-          echo "$sum  $apk" > "$out/$apk.sha256"
-          cat "$out/$apk.txt" >> "$GITHUB_STEP_SUMMARY"
+          } > "$out/$artifact.txt"
+          echo "$sum  $artifact" > "$out/$artifact.sha256"
+          cat "$out/$artifact.txt" >> "$GITHUB_STEP_SUMMARY"
       - if: inputs.mode == 'dry-run'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -254,6 +360,23 @@ jobs:
             ${{ runner.temp }}/android-release/Ardia-${{ steps.plan.outputs.version }}.apk.sha256
           if-no-files-found: error
           retention-days: 14
+      - if: inputs.mode == 'play-dry-run' || inputs.mode == 'play-release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-play-${{ steps.plan.outputs.version }}
+          path: |
+            ${{ runner.temp }}/android-release/Ardia-${{ steps.plan.outputs.version }}.aab
+            ${{ runner.temp }}/android-release/Ardia-${{ steps.plan.outputs.version }}.aab.txt
+            ${{ runner.temp }}/android-release/Ardia-${{ steps.plan.outputs.version }}.aab.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - if: inputs.mode == 'play-release'
+        name: Report manual Google Play Console upload requirement
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          echo "::notice::Signed Google Play bundle Ardia-$VERSION.aab uploaded as workflow artifact android-play-$VERSION. Manual upload to Google Play Console is required."
+          echo "Signed Google Play bundle Ardia-$VERSION.aab is attached as workflow artifact android-play-$VERSION; manual upload to Google Play Console is required." >> "$GITHUB_STEP_SUMMARY"
       - if: inputs.mode == 'draft'
         name: Attach to a draft prerelease (never published here)
         env:
@@ -268,11 +391,7 @@ jobs:
             echo "Ardia for Android $VERSION, built from $COMMIT."
             echo
             echo "For Android 10 or newer on a 64-bit Arm phone. Download $apk, check it against $apk.sha256, and let your browser install it."
-            if [ "$APP" = native ]; then
-              echo "It installs over Ardia for Android as an update and brings its tabs, history and settings across. Keep a copy of anything you can't lose: going back to an earlier version means uninstalling, which deletes the app's data."
-            else
-              echo "This release doesn't sync with Ardia for Mac yet."
-            fi
+            echo "It installs over Ardia for Android as an update and brings its tabs, history and settings across. Keep a copy of anything you can't lose: going back to an earlier version means uninstalling, which deletes the app's data."
             echo "A test build of Ardia installed before this one was signed with another key: uninstall it first."
           } > "$out/notes.md"
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --draft --prerelease --latest=false --target "$COMMIT" \
