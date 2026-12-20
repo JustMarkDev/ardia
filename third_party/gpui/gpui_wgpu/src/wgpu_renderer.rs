@@ -1403,7 +1403,7 @@ impl WgpuRendererCore {
         target_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
-    ) -> Result<wgpu::SubmissionIndex> {
+    ) -> Result<()> {
         anyhow::ensure!(
             size.width.0 > 0 && size.height.0 > 0,
             "invalid render target size: {size:?}"
@@ -1444,11 +1444,9 @@ impl WgpuRendererCore {
         frame_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
-    ) -> Result<wgpu::SubmissionIndex> {
-        if let Some(submission) =
-            crate::fast::frame::record_frame(self, scene, frame_view, size, clear_color)?
-        {
-            return Ok(submission);
+    ) -> Result<()> {
+        if crate::fast::frame::record_frame(self, scene, frame_view, size, clear_color)? {
+            return Ok(());
         }
         let mut instance_offset = 0;
         let instance_bindings = self
@@ -1628,11 +1626,10 @@ impl WgpuRendererCore {
             }
         }
 
-        let submission = self
-            .resources()
+        self.resources()
             .queue
             .submit(std::iter::once(encoder.finish()));
-        Ok(submission)
+        Ok(())
     }
 
     fn ensure_depth_texture(&mut self, size: Size<DevicePixels>) {

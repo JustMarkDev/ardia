@@ -3656,7 +3656,7 @@ impl Display for DefiniteLength {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DefiniteLength::Absolute(length) => write!(f, "{length}"),
-            DefiniteLength::Fraction(fraction) => write!(f, "{}%", (fraction * 100.0) as i32),
+            DefiniteLength::Fraction(fraction) => write!(f, "{}%", fraction * 100.0),
         }
     }
 }
@@ -4113,6 +4113,14 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fractional_percentages_round_trip() {
+        for value in ["12.5%", "0.5%", "-12.5%", "150.25%"] {
+            let length = Length::try_from(value).unwrap();
+            assert_eq!(length.to_string(), value);
+        }
+    }
 
     #[test]
     fn test_pixels_to_i32() {

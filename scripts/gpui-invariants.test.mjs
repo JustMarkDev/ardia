@@ -1312,6 +1312,22 @@ test("the tour, onboarding, toolbar and tab motion tests step the motion clock i
   assert.deepEqual(offenders, [], "use motion_clock::step_by_hand and motion_clock::advance so a loaded machine cannot move the card between a click's aim and its press");
 });
 
+test("GPUI rounds accessibility edges from logical bounds on draw and replay", () => {
+  for (const path of ["element.rs", "elements/div.rs", "fast/a11y.rs"]) {
+    const source = production(read(`third_party/gpui/gpui/src/${path}`));
+    assert.match(source, /node\.set_bounds\((?:crate::element::)?a11y_device_rect\(/, path);
+    assert.doesNotMatch(source, /node\.set_bounds\(accesskit::Rect\s*\{/, path);
+  }
+});
+
+test("GPUI WGPU frame completion is independent of the queue submission index", () => {
+  const frame = production(read("third_party/gpui/gpui_wgpu/src/fast/frame.rs"));
+  const renderer = production(read("third_party/gpui/gpui_wgpu/src/wgpu_renderer.rs"));
+  const record = rustFns(frame).find((fn) => fn.name === "record_frame").body;
+  assert.match(record, /record_into\([^;]+\)\?;\s*Ok\(true\)/);
+  assert.match(renderer, /if crate::fast::frame::record_frame\([^;]+\)\?\s*\{\s*return Ok\(\(\)\);/);
+});
+
 test("GPUI text caches bound raster keys, idle wrappers and character widths", () => {
   const text = production(read("third_party/gpui/gpui/src/text_system.rs"));
   const wrapper = production(read("third_party/gpui/gpui/src/text_system/line_wrapper.rs"));

@@ -4910,6 +4910,17 @@ unsafe fn holds_keyboard_input(view: &AnyObject) -> bool {
     }
 }
 
+fn should_send_printable_key_to_ime(keystroke: &gpui::Keystroke) -> bool {
+    keystroke
+        .key_char
+        .as_ref()
+        .is_some_and(|key_char| key_char.chars().all(|c| !c.is_control()))
+        && !keystroke.modifiers.control
+        && !keystroke.modifiers.alt
+        && !keystroke.modifiers.function
+        && !keystroke.modifiers.platform
+}
+
 extern "C" fn handle_key_event(
     this: &AnyObject,
     native_event: *mut AnyObject,
@@ -5008,14 +5019,7 @@ extern "C" fn handle_key_event(
             // (e.g. typing 'ji' should produce 'じ', not 'jい'). If the IME doesn't handle the key,
             // it calls `doCommandBySelector:` which routes it back to keybinding matching.
             let is_ime_printable_key = !is_composing
-                && key_down_event
-                    .keystroke
-                    .key_char
-                    .as_ref()
-                    .is_some_and(|key_char| key_char.chars().all(|c| !c.is_control()))
-                && !key_down_event.keystroke.modifiers.control
-                && !key_down_event.keystroke.modifiers.function
-                && !key_down_event.keystroke.modifiers.platform
+                && should_send_printable_key_to_ime(&key_down_event.keystroke)
                 && unsafe { is_ime_input_source_active() }
                 && with_input_handler(this, |input_handler| {
                     input_handler.query_prefers_ime_for_printable_keys()
@@ -7279,6 +7283,43 @@ mod tests {
             assert_eq!(utf8.to_string(), text);
             let _: () = unsafe { msg_send![&*pasteboard, releaseGlobally] };
         });
+    }
+
+    #[test]
+    fn ime_printable_key_excludes_option_shortcuts() {
+        let plain = gpui::Keystroke {
+            modifiers: Modifiers::none(),
+            key: "a".into(),
+            key_char: Some("a".into()),
+            shift_consumed: false,
+        };
+        let shifted = gpui::Keystroke {
+            modifiers: Modifiers::shift(),
+            key: "a".into(),
+            key_char: Some("A".into()),
+            shift_consumed: false,
+        };
+        let option_g = gpui::Keystroke {
+            modifiers: Modifiers::alt(),
+            key: "g".into(),
+            key_char: Some("©".into()),
+            shift_consumed: false,
+        };
+        let shift_option_o = gpui::Keystroke {
+            modifiers: Modifiers {
+                shift: true,
+                alt: true,
+                ..Modifiers::none()
+            },
+            key: "o".into(),
+            key_char: Some("Ø".into()),
+            shift_consumed: false,
+        };
+
+        assert!(should_send_printable_key_to_ime(&plain));
+        assert!(should_send_printable_key_to_ime(&shifted));
+        assert!(!should_send_printable_key_to_ime(&option_g));
+        assert!(!should_send_printable_key_to_ime(&shift_option_o));
     }
 
     fn key_down(key: &'static str) -> KeyDownEvent {

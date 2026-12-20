@@ -50,7 +50,7 @@ impl WgpuAtlas {
         queue: Arc<wgpu::Queue>,
         color_texture_format: wgpu::TextureFormat,
     ) -> Self {
-        let max_texture_size = device.limits().max_texture_dimension_2d;
+        let max_texture_size = crate::fast::atlas::max_texture_size(&device);
         WgpuAtlas(Mutex::new(AtlasState::new(WgpuAtlasTextures {
             device,
             queue,
@@ -103,7 +103,7 @@ impl WgpuAtlas {
         self.0.lock().clear(|textures| {
             textures.device = context.device.clone();
             textures.queue = context.queue.clone();
-            textures.max_texture_size = textures.device.limits().max_texture_dimension_2d;
+            textures.max_texture_size = crate::fast::atlas::max_texture_size(&context.device);
             textures.color_texture_format = context.color_texture_format();
             textures.storage = WgpuAtlasStorage::default();
             textures.pending_uploads.clear();

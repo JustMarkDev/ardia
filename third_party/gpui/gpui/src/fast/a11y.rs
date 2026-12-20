@@ -378,22 +378,6 @@ fn reuse_ops(window: &mut Window, range: Range<usize>) {
 /// Does again what `source` logged, its nodes moved by `delta`.
 fn replay(window: &mut Window, source: &Source, delta: Point<Pixels>) {
     let scale = window.scale_factor();
-    let shift = (delta != Point::default())
-        .then(|| ((delta.x.0 * scale) as f64, (delta.y.0 * scale) as f64));
-    let moved = |node: &accesskit::Node| {
-        let mut node = node.clone();
-        if let Some((dx, dy)) = shift
-            && let Some(rect) = node.bounds()
-        {
-            node.set_bounds(accesskit::Rect {
-                x0: rect.x0 + dx,
-                y0: rect.y0 + dy,
-                x1: rect.x1 + dx,
-                y1: rect.y1 + dy,
-            });
-        }
-        node
-    };
     let logged = window.a11y.nodes.fast.ops.len();
     for op in source.ops {
         match *op {
@@ -416,7 +400,7 @@ fn replay(window: &mut Window, source: &Source, delta: Point<Pixels>) {
                     debug_assert!(false, "a leaf missing from last frame's tree");
                     continue;
                 };
-                let _pushed = window.a11y.nodes.push_leaf(*id, moved(node));
+                let _pushed = window.a11y.nodes.push_leaf(*id, node.clone());
                 #[cfg(debug_assertions)]
                 if _pushed && let Some(info) = source.info.get(id) {
                     window.a11y.nodes.record_node_info(*id, info.clone());
@@ -427,7 +411,15 @@ fn replay(window: &mut Window, source: &Source, delta: Point<Pixels>) {
                     continue;
                 }
                 let mut node = match source.nodes.get(at) {
-                    Some((_, node)) => moved(node),
+                    Some((id, node)) => {
+                        let mut node = node.clone();
+                        if delta != Point::default()
+                            && let Some(bounds) = window.a11y.node_bounds.get(id)
+                        {
+                            node.set_bounds(crate::element::a11y_device_rect(*bounds, scale));
+                        }
+                        node
+                    }
                     None => {
                         debug_assert!(false, "a node missing from last frame's tree");
                         accesskit::Node::default()
