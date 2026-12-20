@@ -104,7 +104,7 @@ fn all_frame_sequences() {
 pub(super) fn acquisition(resize: bool, driver: bool, pending: bool, failures: u32) {
     use super::drawable_budget::{PRESENT_RETRIES, frame_drawable_wait};
     let wait = frame_drawable_wait(resize, driver);
-    assert_eq!(wait.as_millis(), if driver && !resize { 4 } else { 17 });
+    assert_eq!(wait.as_micros(), if driver && resize { 0 } else { 1500 });
     let mut commit = CommitRequest::default();
     commit.request();
     assert_eq!(commit.take_for_layer(pending), !pending);

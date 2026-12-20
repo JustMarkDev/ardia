@@ -33,7 +33,7 @@ for arg in "$@"; do
 done
 scope=partial
 [ ${#paths[@]} -eq 0 ] && { paths=(crates packages/core-rs/crates/ardia-crypto/src packages/core-rs/crates/ardia-import-core/src); scope=full; }
-gpui_rules='^(active-window-from-main-window-alone|glass-view-outside-constructor|low-qos-gpui-timer|metal-layer-presentation-outside-renderer|no-sync-gpu-wait-on-high-refresh|phase-match-drops-cancel)$'
+gpui_rules='^(active-window-from-main-window-alone|glass-view-outside-constructor|low-qos-gpui-timer|metal-layer-presentation-outside-renderer|no-per-frame-channel-alloc|no-sync-gpu-wait-on-high-refresh|phase-match-drops-cancel)$'
 
 if [ "$run_tests" -eq 1 ]; then
   ast-grep test --skip-snapshot-tests >/tmp/lint-patterns-test.$$ 2>&1 || { cat /tmp/lint-patterns-test.$$; rm -f /tmp/lint-patterns-test.$$; exit 1; }

@@ -1,5 +1,6 @@
 use super::{
-    frame_drawable::{Acquisition, IMMEDIATE_DRAWABLE_WAIT},
+    drawable_budget::{FRAME_DRAWABLE_WAIT, quantize_drawable_size},
+    frame_drawable::{Acquisition, FrameRequest},
     layout_writes::{self, Writer},
     liquid_glass::{configure_glass, glass_class, new_glass_view, ns_color, transparent_class},
 };
@@ -17,7 +18,7 @@ use objc2_app_kit::{NSView, NSWindowOrderingMode};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_metal::{MTLPixelFormat, MTLTexture};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
-use std::sync::OnceLock;
+use std::{cell::Cell, sync::OnceLock, time::Instant};
 
 const COMPOSITED_DRAWABLES: usize = 3;
 
@@ -54,6 +55,26 @@ impl PixelRect {
             width: (right - left) as u32,
             height: (bottom - top) as u32,
         })
+    }
+
+    fn backing(self) -> (u32, u32) {
+        quantize_drawable_size(self.width, self.height)
+    }
+
+    fn backing_size(self) -> NSSize {
+        let (width, height) = self.backing();
+        NSSize::new(f64::from(width), f64::from(height))
+    }
+
+    fn viewport(self) -> NSRect {
+        let (width, height) = self.backing();
+        NSRect::new(
+            NSPoint::new(0., f64::from(height - self.height) / f64::from(height)),
+            NSSize::new(
+                f64::from(self.width) / f64::from(width),
+                f64::from(self.height) / f64::from(height),
+            ),
+        )
     }
 
     pub(super) fn frame_in_host(self, scale_factor: f64, gpui_frame: [f64; 4]) -> [f64; 4] {
@@ -110,9 +131,10 @@ impl Prepared {
 
 pub(super) struct GroupLayer {
     group: PreparedGroup,
-    layer: Retained<CAMetalLayer>,
     in_use: DrawablesInUse,
-    acquisition: Acquisition,
+    format: MTLPixelFormat,
+    request: FrameRequest,
+    deadline: Instant,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,6 +204,7 @@ fn surface_frame_in_container(
 pub(super) struct ContainerPlacement {
     pub(super) key: u64,
     pub(super) frame: [f64; 4],
+    viewport: NSRect,
     pub(super) effect_origin: [f64; 2],
     pub(super) alpha: f64,
     pub(super) glass: Option<SurfaceGlass>,
@@ -227,6 +250,7 @@ impl CompositedLayout {
                     let stage_origin = glass_frame.map_or([0., 0.], |[gx, gy, _, _]| [gx, gy]);
                     ContainerPlacement {
                         key: prepared.group.key,
+                        viewport: prepared.pixels.viewport(),
                         frame,
                         effect_origin: [x, y],
                         alpha: f64::from(prepared.group.alpha).clamp(0., 1.),
@@ -425,8 +449,19 @@ impl CompositedLayer {
             layout_writes::record_in_view(Writer::VisualEffect, &self.container);
             self.content.setFrame(content_frame);
         }
+        if self.layer.contentsRect() != placement.viewport {
+            self.layer.setContentsRect(placement.viewport);
+        }
         if self.container.alphaValue() != placement.alpha {
             self.container.setAlphaValue(placement.alpha);
+        }
+        if self
+            .applied
+            .as_ref()
+            .is_some_and(|old| old.frame != placement.frame)
+            && self.in_use.has_free_drawable(COMPOSITED_DRAWABLES)
+        {
+            self.acquisition.prefetch(&self.layer);
         }
         self.applied = Some(placement);
     }
@@ -556,6 +591,8 @@ impl ShownSurfaces {
 #[derive(Default)]
 pub(super) struct CompositedHost {
     pub(super) surfaces: ShownSurfaces,
+    deadline: Cell<Option<Instant>>,
+    incoming: Cell<Vec<CompositedLayer>>,
     layers: Vec<CompositedLayer>,
     preparations: u64,
     shown: u64,
@@ -563,6 +600,12 @@ pub(super) struct CompositedHost {
 }
 
 impl CompositedHost {
+    pub(super) fn set_deadline(&self, deadline: Instant, continuing_gesture: bool) {
+        let previous = self.deadline.get().filter(|_| continuing_gesture);
+        self.deadline
+            .set(Some(previous.map_or(deadline, |first| first.min(deadline))));
+    }
+
     pub(super) fn is_idle(&self) -> bool {
         self.layers.is_empty()
     }
@@ -591,7 +634,64 @@ impl CompositedHost {
         self.torn_down
     }
 
+    pub(super) fn prefetch(&self, groups: &[CompositedGroup], main: &CAMetalLayer) {
+        let size = main.drawableSize();
+        let window = gpui::size(
+            DevicePixels(size.width as i32),
+            DevicePixels(size.height as i32),
+        );
+        let mut incoming = self.incoming.take();
+        incoming.retain(|surface| {
+            groups.iter().any(|group| {
+                group.key == surface.key && group.glass.is_some() == surface.glass.is_some()
+            })
+        });
+        for group in groups {
+            if self.layers.iter().any(|surface| surface.key == group.key) {
+                continue;
+            }
+            let Some(pixels) = PixelRect::covering(group.bounds, window) else {
+                continue;
+            };
+            let surface = match incoming.iter().position(|layer| layer.key == group.key) {
+                Some(index) => &incoming[index],
+                None => {
+                    incoming.push(CompositedLayer::new(group.key, main, group.glass.is_some()));
+                    incoming.last().unwrap()
+                }
+            };
+            let backing = pixels.backing_size();
+            if surface.layer.drawableSize() != backing {
+                surface.acquisition.cancel_prefetch();
+                surface.layer.setDrawableSize(backing);
+            }
+            surface.acquisition.prefetch(&surface.layer);
+        }
+        self.incoming.set(incoming);
+        for layer in &self.layers {
+            if layer.in_use.has_free_drawable(COMPOSITED_DRAWABLES)
+                && let Some(group) = groups.iter().find(|group| group.key == layer.key)
+                && group.glass.is_some() == layer.glass.is_some()
+                && let Some(pixels) = PixelRect::covering(group.bounds, window)
+                && layer.layer.pixelFormat() == main.pixelFormat()
+                && layer.layer.drawableSize() == pixels.backing_size()
+            {
+                layer.acquisition.prefetch(&layer.layer);
+            } else {
+                layer.acquisition.cancel_prefetch();
+            }
+        }
+    }
+
+    pub(super) fn cancel_prefetch(&self) {
+        self.incoming.take();
+        for layer in &self.layers {
+            layer.acquisition.cancel_prefetch();
+        }
+    }
+
     pub(super) fn park_drawables(&self) {
+        self.cancel_prefetch();
         let parked = NSSize::new(1., 1.);
         for layer in &self.layers {
             if layer.layer.drawableSize() != parked {
@@ -607,6 +707,11 @@ impl CompositedHost {
         scale_factor: f64,
         window: Size<DevicePixels>,
     ) -> Vec<GroupLayer> {
+        self.layers.append(self.incoming.get_mut());
+        let deadline = self
+            .deadline
+            .take()
+            .unwrap_or_else(|| Instant::now() + FRAME_DRAWABLE_WAIT);
         self.preparations += 1;
         let preparation = self.preparations;
         groups
@@ -632,30 +737,38 @@ impl CompositedHost {
                     }
                 };
                 self.layers[index].prepared = preparation;
-                let layer = &self.layers[index].layer;
+                let surface = &self.layers[index];
+                let layer = &surface.layer;
                 if layer.presentsWithTransaction() != like.presentsWithTransaction() {
                     layer.setPresentsWithTransaction(like.presentsWithTransaction());
                 }
                 if layer.pixelFormat() != like.pixelFormat() {
+                    surface.acquisition.cancel_prefetch();
                     layer.setPixelFormat(like.pixelFormat());
                     layer.setColorspace(like.colorspace().as_deref());
                 }
-                let in_use = self.layers[index].in_use.clone();
-                let size = NSSize::new(f64::from(pixels.width), f64::from(pixels.height));
+                let size = pixels.backing_size();
                 if layer.drawableSize() != size {
+                    surface.acquisition.cancel_prefetch();
                     layer.setDrawableSize(size);
                 }
                 if layer.contentsScale() != scale_factor {
                     layer.setContentsScale(scale_factor);
                 }
+                if !surface.in_use.has_free_drawable(COMPOSITED_DRAWABLES) {
+                    surface.acquisition.cancel_prefetch();
+                    return None;
+                }
+                let request = surface.acquisition.frame_request(layer)?;
                 Some(GroupLayer {
                     group: PreparedGroup {
                         group: group.clone(),
                         pixels,
                     },
-                    layer: layer.clone(),
-                    acquisition: self.layers[index].acquisition.clone(),
-                    in_use,
+                    request,
+                    format: layer.pixelFormat(),
+                    deadline,
+                    in_use: surface.in_use.clone(),
                 })
             })
             .collect()
@@ -735,8 +848,9 @@ fn drawable_fits(
     pixels: PixelRect,
     format: MTLPixelFormat,
 ) -> bool {
-    texture.width() == pixels.width as usize
-        && texture.height() == pixels.height as usize
+    let (width, height) = pixels.backing();
+    texture.width() == width as usize
+        && texture.height() == height as usize
         && texture.pixelFormat() == format
 }
 
@@ -749,22 +863,15 @@ pub(super) fn prepare(
     }
     let layers = acquire(groups);
     let mut prepared = Prepared::none();
-    let started = std::time::Instant::now();
     for GroupLayer {
         group,
-        layer,
+        request,
+        format,
+        deadline,
         in_use,
-        acquisition,
     } in layers
     {
-        if !in_use.has_free_drawable(layer.maximumDrawableCount()) {
-            continue;
-        }
-        let Some(wait) = IMMEDIATE_DRAWABLE_WAIT.checked_sub(started.elapsed()) else {
-            break;
-        };
-        let format = layer.pixelFormat();
-        let Some(drawable) = acquisition.acquire(layer, wait) else {
+        let Some(drawable) = request.drawable(deadline) else {
             continue;
         };
         let texture = drawable.texture();
@@ -789,6 +896,18 @@ pub(super) fn prepare(
 mod tests {
     use super::*;
     use gpui::{point, size};
+
+    #[test]
+    fn a_gesture_callback_cannot_restart_the_main_drawable_budget() {
+        let host = CompositedHost::default();
+        let first = Instant::now() + FRAME_DRAWABLE_WAIT;
+        let next = first + FRAME_DRAWABLE_WAIT;
+        host.set_deadline(first, false);
+        host.set_deadline(next, true);
+        assert_eq!(host.deadline.get(), Some(first));
+        host.set_deadline(next, false);
+        assert_eq!(host.deadline.get(), Some(next));
+    }
 
     fn scaled(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
         Bounds {
@@ -973,7 +1092,14 @@ mod tests {
             glass_children: Vec::new(),
         };
         let mut composited = CompositedHost::default();
+        like.setDrawableSize(NSSize::new(800., 600.));
+        composited.prefetch(std::slice::from_ref(&group), &like);
+        assert!(composited.layers.is_empty());
+        let warming = composited.incoming.get_mut()[0].layer.clone();
+        composited.prefetch(std::slice::from_ref(&group), &like);
         let prepared = composited.layers_for(std::slice::from_ref(&group), &like, 2., window);
+        assert!(composited.incoming.get_mut().is_empty());
+        assert!(std::ptr::eq(&*warming, &*composited.layers[0].layer));
         let groups = prepared
             .into_iter()
             .map(|layer| layer.group)
@@ -1190,6 +1316,34 @@ mod tests {
         let hit: Option<Retained<NSView>> =
             unsafe { msg_send![&*host, hitTest: NSPoint::new(25., 275.)] };
         assert!(hit.is_some_and(|hit| std::ptr::eq(&*hit, &*gpui_view)));
+    }
+
+    #[test]
+    fn bucket_padding_below_and_right_of_the_top_left_viewport_is_cropped() {
+        for width in 1..=2048 {
+            let pixels = PixelRect {
+                x: 7,
+                y: 9,
+                width,
+                height: 2049 - width,
+            };
+            let (w, h) = pixels.backing();
+            let viewport = pixels.viewport();
+            assert_eq!(viewport.origin.x, 0.);
+            assert_eq!(
+                (viewport.origin.y * f64::from(h)).round() as u32,
+                h - pixels.height
+            );
+            assert_eq!(
+                ((viewport.origin.y + viewport.size.height) * f64::from(h)).round() as u32,
+                h
+            );
+            assert_eq!((viewport.size.width * f64::from(w)).round() as u32, width);
+            assert_eq!(
+                (viewport.size.height * f64::from(h)).round() as u32,
+                pixels.height
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,13 @@
+id: no-per-frame-channel-alloc
+valid:
+  - "fn prepare() { let request = layer.start(); }"
+  - "fn draw() { let pair = oneshot::channel(); }"
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn stalled() { let pair = mpsc::channel(); }
+    }
+invalid:
+  - "fn run() { let pair = mpsc::sync_channel(1); }"
+  - "fn prepare() { let pair = mpsc::channel::<u32>(); }"
+  - "fn draw_scene() { let pair = std::sync::mpsc::channel(); }"

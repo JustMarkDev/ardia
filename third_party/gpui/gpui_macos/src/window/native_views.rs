@@ -135,7 +135,8 @@ pub(super) struct NativeViews {
     passed_up_key_equivalent: Option<Retained<AnyObject>>,
     stacked: Vec<*const NSView>,
     promoted: Vec<NativeViewId>,
-    last_material_order: Vec<(MaterialUnit, [f64; 4])>,
+    last_material_order: Rc<[(MaterialUnit, [f64; 4])]>,
+    cached_layout: std::cell::Cell<Option<Layout>>,
     /// The color the window was last given behind its native views.
     pub(super) background: Option<Rgba>,
     pub(super) hit_test_callback: Option<HitTestCallback>,
@@ -935,10 +936,96 @@ fn has_overlapping_restack(
     false
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct MaterialView {
+    id: NativeViewId,
+    order: DrawOrder,
+    visible: Bounds<ScaledPixels>,
+    covered: bool,
+}
+
+fn material_views(scene: &Scene) -> impl Iterator<Item = MaterialView> {
+    scene.attached_native_views().map(|view| {
+        let visible = view.bounds.intersect(&view.content_mask.bounds);
+        MaterialView {
+            id: view.id,
+            order: view.order,
+            visible,
+            covered: has_overlay_above(scene, view.order, visible),
+        }
+    })
+}
+
+struct Materials {
+    appearance: gpui::BackdropAppearance,
+    backdrop: bool,
+    glass: Vec<gpui::LiquidGlassRegion>,
+    effects: Vec<gpui::VisualEffectRegion>,
+    holes: Vec<(DrawOrder, Bounds<ScaledPixels>)>,
+    backings: Vec<(u64, Rgba, Bounds<ScaledPixels>)>,
+    views: Vec<MaterialView>,
+    attachments: Vec<(NativeViewId, [f64; 4], bool)>,
+}
+
+fn glass_backings(scene: &Scene) -> impl Iterator<Item = (u64, Rgba, Bounds<ScaledPixels>)> {
+    scene.liquid_glass_regions.iter().filter_map(|region| {
+        let (color, bounds) = scene.glass_backing(region)?;
+        Some((region.id, color, bounds))
+    })
+}
+
+impl Materials {
+    fn matches_scene(&self, scene: &Scene, appearance: gpui::BackdropAppearance) -> bool {
+        self.appearance == appearance
+            && self.glass == scene.liquid_glass_regions
+            && self.effects == scene.visual_effect_regions
+            && self.holes == scene.native_holes
+            && self.backings.iter().copied().eq(glass_backings(scene))
+            && self.views.iter().copied().eq(material_views(scene))
+    }
+
+    fn matches_views(
+        &self,
+        state: &MacWindowState,
+        scene: &Scene,
+        scale: f64,
+        frame: [f64; 4],
+    ) -> bool {
+        self.backdrop == state.backdrop.is_some()
+            && self.attachments.len() == state.native_views.views.len()
+            && self
+                .attachments
+                .iter()
+                .zip(&state.native_views.views)
+                .all(|(key, attached)| {
+                    if *key
+                        != (
+                            attached.id,
+                            attached.corner_radii,
+                            attached.is_in_container(),
+                        )
+                    {
+                        return false;
+                    }
+                    let placement = scene
+                        .attached_native_views()
+                        .find(|view| view.id == attached.id)
+                        .and_then(|view| Placement::new(view, scale, frame).map(|p| (view, p)));
+                    let background = placement.and_then(|(view, _)| {
+                        let color = Rgba::from(view.background);
+                        (color.a > 0.).then_some(color)
+                    });
+                    !attached.needs_placement(placement.map(|(_, p)| p))
+                        && attached.background == background
+                })
+    }
+}
+
 /// What a scene changes about the window's attached views.
 #[derive(Default)]
 pub(super) struct Layout {
-    material_order: std::cell::OnceCell<Vec<(MaterialUnit, [f64; 4])>>,
+    materials: Option<Materials>,
+    material_order: std::cell::OnceCell<Rc<[(MaterialUnit, [f64; 4])]>>,
     placements: Vec<(NativeViewId, Option<Placement>, Option<Rgba>)>,
     shown: Vec<(DrawOrder, NativeViewId)>,
     shown_rects: Vec<(DrawOrder, NativeViewId, [f64; 4])>,
@@ -959,7 +1046,7 @@ pub(super) struct Layout {
 }
 
 impl Layout {
-    fn material_order(&self) -> Vec<(MaterialUnit, [f64; 4])> {
+    fn material_order(&self) -> Rc<[(MaterialUnit, [f64; 4])]> {
         let mut entries = self
             .glass
             .order_entries()
@@ -1047,6 +1134,7 @@ impl Layout {
             {
                 return;
             }
+            self.materials = None;
             self.reuse_surfaces = false;
             self.idle = false;
         }
@@ -1145,6 +1233,7 @@ pub(super) fn plan_layout(
     places_every_view: bool,
     groups: &[gpui::CompositedGroup],
 ) -> Layout {
+    super::frame_drawable::prefetch(state, groups);
     let scale_factor = state.scale_factor() as f64;
     // SAFETY: The GPUI view is live for as long as the window state.
     let gpui_frame: NSRect = unsafe { msg_send![state.native_view.as_ptr(), frame] };
@@ -1154,7 +1243,38 @@ pub(super) fn plan_layout(
         gpui_frame.size.width,
         gpui_frame.size.height,
     ];
+    let has_groups = !groups.is_empty();
+    let reuse_surfaces = has_groups
+        && !places_every_view
+        && !state
+            .composited_groups
+            .surfaces
+            .changes(groups, scale_factor, gpui_frame);
+    let appearance = state.glass_appearance();
+    let cacheable = !places_every_view
+        && (reuse_surfaces || !has_groups && state.composited_groups.is_idle())
+        && (!state.native_views.views.is_empty()
+            || !scene.liquid_glass_regions.is_empty()
+            || !scene.visual_effect_regions.is_empty())
+        && scene.liquid_glass_regions.iter().all(|r| r.alpha >= 1.)
+        && scene.visual_effect_regions.iter().all(|r| r.alpha >= 1.)
+        && scene.attached_native_views().all(|view| view.opacity >= 1.);
+    if let Some(mut layout) = state.native_views.cached_layout.take()
+        && cacheable
+        && layout.scale_factor == scale_factor
+        && layout.gpui_frame == gpui_frame
+        && layout.materials.as_ref().is_some_and(|materials| {
+            materials.matches_scene(scene, appearance)
+                && materials.matches_views(state, scene, scale_factor, gpui_frame)
+        })
+    {
+        layout.has_groups = has_groups;
+        layout.reuse_surfaces = reuse_surfaces;
+        layout.composited.planned_after = state.composited_groups.preparations();
+        return layout;
+    }
     let underlay = Underlay::for_layout(scene, || state.unpainted_base());
+    let backings = underlay.glass_backings(&scene.liquid_glass_regions);
     let glass = GlassLayout::new(
         underlay
             .adjusted_glass()
@@ -1163,14 +1283,10 @@ pub(super) fn plan_layout(
         glass_occluders(scene),
         scale_factor,
         gpui_frame,
-        state.glass_appearance(),
+        appearance,
     )
     .with_holes(&scene.native_holes, scale_factor, gpui_frame)
-    .with_backings(
-        &underlay.glass_backings(&scene.liquid_glass_regions),
-        scale_factor,
-        gpui_frame,
-    )
+    .with_backings(&backings, scale_factor, gpui_frame)
     .join_pointers(scale_factor);
     let glass_idle = state
         .liquid_glass
@@ -1185,13 +1301,6 @@ pub(super) fn plan_layout(
         gpui_frame,
     )
     .with_holes(&scene.native_holes, scale_factor, gpui_frame);
-    let has_groups = !groups.is_empty();
-    let reuse_surfaces = has_groups
-        && !places_every_view
-        && !state
-            .composited_groups
-            .surfaces
-            .changes(groups, scale_factor, gpui_frame);
     let containers = CompositedLayout {
         planned_after: state.composited_groups.preparations(),
         ..Default::default()
@@ -1216,8 +1325,24 @@ pub(super) fn plan_layout(
             ..Layout::default()
         };
     }
+    let materials = cacheable.then(|| Materials {
+        appearance,
+        backdrop: state.backdrop.is_some(),
+        glass: scene.liquid_glass_regions.clone(),
+        effects: scene.visual_effect_regions.clone(),
+        holes: scene.native_holes.clone(),
+        backings,
+        views: material_views(scene).collect(),
+        attachments: state
+            .native_views
+            .views
+            .iter()
+            .map(|v| (v.id, v.corner_radii, v.is_in_container()))
+            .collect(),
+    });
     if state.native_views.views.is_empty() {
         return Layout {
+            materials,
             glass,
             effects,
             composited: containers,
@@ -1287,6 +1412,7 @@ pub(super) fn plan_layout(
         }
     }
     Layout {
+        materials,
         material_order: Default::default(),
         placements,
         shown,
@@ -1366,7 +1492,11 @@ pub(super) fn with_backdrop(
 
 fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layout) {
     with_backdrop(window_state, |backdrop, host, looks_key| {
-        backdrop.set_holes(host, std::mem::take(&mut layout.backdrop_holes), looks_key);
+        if layout.materials.is_none() || layout.backdrop_holes.is_empty() {
+            backdrop.set_holes(host, std::mem::take(&mut layout.backdrop_holes), looks_key);
+        } else if backdrop.holes_changed(&layout.backdrop_holes) {
+            backdrop.set_holes(host, layout.backdrop_holes.clone(), looks_key);
+        }
         backdrop.relayout(host.bounds().size, layout.scale_factor, looks_key);
     });
     if layout.idle {
@@ -1382,15 +1512,15 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
     let mut layout = layout;
     let material_order = layout
         .material_order
-        .take()
-        .unwrap_or_else(|| layout.material_order());
+        .get_or_init(|| layout.material_order())
+        .clone();
     let (native_window, gpui_view, placements, shown, glass, effects) = {
         let mut lock = window_state.lock();
         if !layout.placements.is_empty() {
             lock.native_views.drew_since_pointer_check = true;
         }
         let mut placements = Vec::new();
-        for (id, placement, background) in layout.placements {
+        for (id, placement, background) in layout.placements.drain(..) {
             if let Some(attached) = lock
                 .native_views
                 .views
@@ -1511,7 +1641,7 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
                 let units = effects.sync(&layout.effects, &host, gpui_ns_view, &containers);
                 drop(containers);
                 composited.retire_unplaced(&layout.composited);
-                composited.surfaces = layout.surfaces;
+                composited.surfaces = std::mem::take(&mut layout.surfaces);
                 units
             });
             super::restore_visual_effects(window_state, Some(effects));
@@ -1541,7 +1671,7 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
         let changed =
             lock.native_views.stacked != stacked || lock.native_views.promoted != layout.promoted;
         changed.then(|| {
-            lock.native_views.promoted = layout.promoted;
+            lock.native_views.promoted.clone_from(&layout.promoted);
             lock.native_views.stacked = stacked.clone();
             let mut attached = lock
                 .native_views
@@ -1572,6 +1702,16 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
             }
         })
     };
+    if layout.materials.is_some() {
+        layout.traffic_light = None;
+        layout.deferred_gesture = None;
+        layout.deferred_input = None;
+        window_state
+            .lock()
+            .native_views
+            .cached_layout
+            .set(Some(layout));
+    }
     let restacked = stacking.is_some();
     if let Some(mut stacking) = stacking {
         // SAFETY: The GPUI view is live and in the content view, the comparison
@@ -1905,7 +2045,7 @@ fn place_in_window(
     false
 }
 
-const K_CALAYER_FULL_SIZE: u32 = (1 << 1) | (1 << 4);
+pub(super) const K_CALAYER_FULL_SIZE: u32 = (1 << 1) | (1 << 4);
 const MAX_AUTORESIZING_DRIFT: f64 = 4.0;
 
 thread_local! {
@@ -3587,6 +3727,44 @@ mod tests {
             Some([2., 2., 97., 47.])
         );
         assert_eq!(backdrop_hole(pane, [50.; 4]), None);
+    }
+
+    #[test]
+    fn unchanged_materials_reject_moved_views_holes_appearance_and_new_paint() {
+        let bounds = Bounds {
+            origin: point(ScaledPixels(20.), ScaledPixels(20.)),
+            size: size(ScaledPixels(60.), ScaledPixels(40.)),
+        };
+        let mut scene = Scene::default();
+        scene.native_views.push(native_view(bounds, bounds));
+        let appearance = gpui::BackdropAppearance::Dark;
+        let materials = Materials {
+            appearance,
+            backdrop: false,
+            glass: vec![],
+            effects: vec![],
+            holes: vec![],
+            backings: vec![],
+            attachments: vec![],
+            views: material_views(&scene).collect(),
+        };
+        assert!(materials.matches_scene(&scene, appearance));
+        assert!(!materials.matches_scene(&scene, gpui::BackdropAppearance::Light));
+        scene.native_holes.push((1, bounds));
+        assert!(!materials.matches_scene(&scene, appearance));
+        scene.native_holes.clear();
+        scene.native_views[0].bounds.size.width = ScaledPixels(55.);
+        assert!(!materials.matches_scene(&scene, appearance));
+        scene.native_views[0].bounds = bounds;
+        assert!(materials.matches_scene(&scene, appearance));
+        scene.quads.push(gpui::Quad {
+            order: 5,
+            bounds,
+            background: gpui::white().into(),
+            content_mask: gpui::ContentMask { bounds },
+            ..Default::default()
+        });
+        assert!(!materials.matches_scene(&scene, appearance));
     }
 
     #[test]

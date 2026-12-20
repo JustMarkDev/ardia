@@ -1,0 +1,17 @@
+id: no-per-frame-channel-alloc
+language: rust
+severity: error
+message: "Allocates a channel on a macOS frame path"
+note: "Use the layer's reusable drawable slot so a stalled layer cannot build up requests."
+files:
+  - third_party/gpui/gpui_macos/src/window.rs
+  - third_party/gpui/gpui_macos/src/window/frame_drawable.rs
+  - third_party/gpui/gpui_macos/src/window/composited_groups.rs
+rule:
+  all:
+    - kind: call_expression
+    - has:
+        field: function
+        regex: '(^|::)mpsc::(sync_channel|channel)(::<.*>)?$'
+    - not:
+        matches: in-test-code
