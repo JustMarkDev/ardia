@@ -304,7 +304,19 @@ test("GPUI planner, Windows lint, macOS and Linux build jobs share their checkou
   const sources = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with["sparse-checkout"];
   const paths = jobs.macos.steps.find((step) => step.env?.GPUI_SOURCES).env.GPUI_SOURCES;
   assert.ok(paths);
-  for (const id of ["planner-tests", "bundle"]) assert.equal(sources(id), paths, id);
+  assert.equal(sources("planner-tests"), paths);
+  for (const id of ["macos", "macos-lint", "bundle"]) {
+    const { steps } = jobs[id];
+    const start = steps.findIndex((step) => step.env?.GPUI_SOURCES);
+    const setup = steps.findIndex((step) => step.id === "env");
+    assert.equal(sources(id), sources("macos"), id);
+    assert.doesNotMatch(sources(id), /crates|third_party/);
+    assert.deepEqual(steps[start], jobs.macos.steps.find((step) => step.env?.GPUI_SOURCES), id);
+    assert.ok(start >= 0 && start < setup, id);
+    assert.equal(steps[setup].with.restore_times, "false", id);
+    assert.deepEqual(steps[setup + 1], jobs.macos.steps.find((step) => step.name === "Finish macOS checkout and restore source timestamps"), id);
+    assert.equal(steps[setup + 2].name, "Check cached Metal shaders", id);
+  }
   for (const id of ["lint", "linux", "windows-lint"]) {
     assert.equal(jobs[id].steps.find((step) => step.env?.GPUI_SOURCES).env.GPUI_SOURCES, paths, id);
     assert.equal(sources(id), sources("linux"), id);
@@ -401,16 +413,14 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.equal(inputs(macos).nextest, undefined);
   assert.equal(inputs(bundle).fallback_cache_prefix, inputs(macos).cache_prefix);
   assert.equal(inputs(bundle).lock_hash, inputs(macos).lock_hash);
-  assert.equal(inputs(bundle).metal, "false");
-  const checkout = bundle.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
-  assert.match(checkout.with["sparse-checkout"], /^scripts$/m);
-  const check = bundle.steps[bundle.steps.findIndex((step) => step.id === "env") + 1];
-  assert.equal(check.name, "Check cached Metal shaders");
-  assert.equal(check.run, macos.steps.find((step) => step.name === check.name).run);
+  assert.equal(inputs(bundle).metal, "if-needed");
+  const check = bundle.steps.find((step) => step.name === "Check cached Metal shaders");
+  assert.deepEqual(check, macos.steps.find((step) => step.name === check.name));
   assert.doesNotMatch(check.run, /MAIN_LOCK_HIT/);
   assert.equal(check.env.XCODE, "${{ steps.env.outputs.xcode_build }}");
-  assert.equal(check.env.METAL_STAMP, "target/gpui-metal-inputs.sha256");
+  assert.equal(check.env.METAL_STAMP, "${{ steps.env.outputs.metal_stamp }}");
   const save = bundle.steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+  assert.equal(save.with.save, "${{ steps.env.outputs.save }}");
   assert.equal(save.with.metal_stamp, check.env.METAL_STAMP);
   assert.equal(save.with.xcode_build, check.env.XCODE);
   for (const name of ["CARGO_INCREMENTAL", "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_DEV_OPT_LEVEL", "CARGO_PROFILE_DEV_CODEGEN_UNITS", "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS"]) {
@@ -443,7 +453,29 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   }
   const key = (FALLBACK_PREFIX) => run("key", { PREFIX: inputs(bundle).cache_prefix, FALLBACK_PREFIX, XCODE: "27A9275", TOOLCHAIN: "1.100.0" });
   assert.equal(key(action.inputs.fallback_cache_prefix.default).fallback_base, undefined);
-  const { base, fallback_base } = key(inputs(bundle).fallback_cache_prefix);
+  const { base, fallback_base, suffix } = key(inputs(bundle).fallback_cache_prefix);
+  assert.equal(action.outputs.cache_suffix.value, "${{ steps.key.outputs.suffix }}");
+  const probe = macos.steps.findIndex((item) => item.id === "bundle-cache");
+  const [nativeSave, lookup, warm, seed] = macos.steps.slice(probe - 1, probe + 3);
+  assert.equal(nativeSave.uses, save.uses);
+  assert.equal(lookup.if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.run_macos_bundle == 'true'");
+  assert.equal(lookup["continue-on-error"], true);
+  assert.equal(lookup["timeout-minutes"], 2);
+  assert.equal(lookup.with["lookup-only"], true);
+  assert.equal(lookup.with.path, action.inputs.cache_path.default);
+  assert.equal(warm.id, "warm-bundle");
+  assert.equal(warm.if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bundle-cache.outcome == 'success' && steps.bundle-cache.outputs.cache-hit != 'true'");
+  assert.equal(warm["continue-on-error"], true);
+  assert.equal(warm["timeout-minutes"], 10);
+  assert.match(warm.run, /ARDIA_LINK_CHROMIUM_FRAMEWORK="" cargo build --locked -p ardia-app\n?$/);
+  assert.equal(seed.if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.warm-bundle.outcome == 'success'");
+  assert.equal(seed["continue-on-error"], true);
+  assert.equal(seed["timeout-minutes"], 5);
+  assert.equal(seed.uses, save.uses);
+  assert.equal(seed.with.crates, "ardia-app");
+  assert.equal(seed.with.key_prefix.replace("${{ steps.env.outputs.cache_suffix }}", suffix), base);
+  assert.equal(lookup.with.key, seed.with.key_prefix + "-" + seed.with.main_scope);
+  assert.equal(seed.with.main_scope, "main-${{ steps.env.outputs.lock }}-bundle");
   assert.equal(base, "gpui-bundle-macos-v2-27A9275-rust-1.100.0");
   assert.equal(fallback_base, "gpui-macos-v3-27A9275-rust-1.100.0");
   const restore = step("cache").with["restore-keys"].trim().split("\n");

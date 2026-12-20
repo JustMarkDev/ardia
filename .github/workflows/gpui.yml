@@ -924,6 +924,41 @@ jobs:
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
           crates: ${{ env.GPUI_CRATES }}
+      - id: bundle-cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.run_macos_bundle == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          lookup-only: true
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: gpui-bundle-macos-v2${{ steps.env.outputs.cache_suffix }}-main-${{ steps.env.outputs.lock }}-bundle
+      - id: warm-bundle
+        name: Warm the default app features for PR bundles
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bundle-cache.outcome == 'success' && steps.bundle-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          . scripts/lib/releases.sh
+          MACOSX_DEPLOYMENT_TARGET="$(app_version_setting ARDIA_MIN_MACOS)"
+          export MACOSX_DEPLOYMENT_TARGET
+          ARDIA_LINK_CHROMIUM_FRAMEWORK="" cargo build --locked -p ardia-app
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.warm-bundle.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/rust-cache-save
+        with:
+          key_prefix: gpui-bundle-macos-v2${{ steps.env.outputs.cache_suffix }}
+          lock: ${{ steps.env.outputs.lock }}
+          main_scope: main-${{ steps.env.outputs.lock }}-bundle
+          metal_stamp: ${{ steps.env.outputs.metal_stamp }}
+          xcode_build: ${{ steps.env.outputs.xcode_build }}
+          save: "true"
+          crates: ardia-app
 
   macos-lint:
     name: GPUI lint (macOS)
@@ -990,24 +1025,22 @@ jobs:
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        timeout-minutes: 6
-        with:
-          persist-credentials: false
-          filter: blob:none
-          sparse-checkout: *gpui-sources
+      - *macos-checkout
       - uses: ./.github/actions/tune-runner
+      - *start-macos-sources
       - id: env
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-bundle-macos-v2
           fallback_cache_prefix: gpui-macos-v3
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          metal: "false"
+          metal: "if-needed"
+          restore_times: "false"
+      - *finish-macos-sources
       - name: Check cached Metal shaders
         env:
           XCODE: ${{ steps.env.outputs.xcode_build }}
-          METAL_STAMP: &bundle-metal-stamp target/gpui-metal-inputs.sha256
+          METAL_STAMP: ${{ steps.env.outputs.metal_stamp }}
         run: *check-metal
       - run: GPUI_CHECKS_OUT="$RUNNER_TEMP/gpui-app" scripts/gpui-checks.sh bundle
       - name: Package the app as a dmg
@@ -1074,7 +1107,7 @@ jobs:
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
-          metal_stamp: *bundle-metal-stamp
+          metal_stamp: ${{ steps.env.outputs.metal_stamp }}
           xcode_build: ${{ steps.env.outputs.xcode_build }}
 
   windows-lint:

@@ -51,6 +51,8 @@ outputs:
     value: ${{ runner.os == 'macOS' && inputs.metal == 'if-needed' && 'target/gpui-metal-inputs.sha256' || '' }}
   xcode_build:
     value: ${{ steps.xcode.outputs.build }}
+  cache_suffix:
+    value: ${{ steps.key.outputs.suffix }}
   key_prefix:
     value: ${{ steps.key.outputs.base }}
   lock:
@@ -118,6 +120,7 @@ runs:
           fi
         fi
         {
+          echo "suffix=$suffix"
           echo "base=$PREFIX$suffix"
           if [ -n "${FALLBACK_PREFIX:-}" ]; then
             echo "fallback_base=$FALLBACK_PREFIX$suffix"
