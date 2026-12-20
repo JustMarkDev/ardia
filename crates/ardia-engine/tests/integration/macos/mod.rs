@@ -10,3 +10,4 @@ mod pip_auto_reopen;
 mod pip_click;
 mod pip_document_window;
 mod pip_zoom;
+mod tab_adopt;

@@ -1652,6 +1652,13 @@ impl DesktopShared {
                     opener,
                     disposition,
                 });
+                if entry.info.loading {
+                    events.push(EngineEvent::LoadingChanged { tab, loading: true });
+                    events.push(EngineEvent::ProgressChanged {
+                        tab,
+                        progress: entry.info.progress,
+                    });
+                }
                 Settled::Inserted {
                     show: frame.filter(|_| show).map(|frame| DeferredShow {
                         key,
@@ -4482,6 +4489,77 @@ mod tests {
         assert_eq!(events.drain(), vec![EngineEvent::TabWillClose { tab }]);
         assert_eq!(host.calls.lock().last().unwrap().0, "tab.close");
         assert_eq!(engine.tab_info(tab), Err(EngineError::UnknownTab(tab)));
+    }
+
+    #[test]
+    fn a_load_that_starts_while_opening_reports_loading_once_live() {
+        let (engine, host, window, profile) = desktop();
+        *host.defer.lock() = true;
+        let events = engine.subscribe();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        navigate(
+            &host,
+            &key,
+            json!({ "url": "https://a.test/", "title": "a.test/", "canGoBack": false, "canGoForward": false, "isLoading": true }),
+        );
+        send(
+            &host,
+            "tab",
+            json!({ "key": key, "name": "progress", "data": { "progress": 0.3 } }),
+        );
+        assert!(events.drain().is_empty());
+        let done = host.deferred.lock().pop().unwrap();
+        done(Ok(json!({ "tab": 9 })));
+        assert_eq!(
+            events.drain(),
+            vec![
+                EngineEvent::TabInserted {
+                    window,
+                    tab,
+                    opener: None,
+                    disposition: "foreground".into()
+                },
+                EngineEvent::LoadingChanged { tab, loading: true },
+                EngineEvent::ProgressChanged { tab, progress: 0.3 },
+            ]
+        );
+        navigate(
+            &host,
+            &key,
+            json!({ "url": "https://a.test/", "title": "A", "canGoBack": false, "canGoForward": false, "isLoading": false }),
+        );
+        assert!(events.drain().contains(&EngineEvent::LoadingChanged {
+            tab,
+            loading: false
+        }));
+    }
+
+    #[test]
+    fn a_load_that_ends_while_opening_reports_no_loading_once_live() {
+        let (engine, host, window, profile) = desktop();
+        *host.defer.lock() = true;
+        let events = engine.subscribe();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        for loading in [true, false] {
+            navigate(
+                &host,
+                &key,
+                json!({ "url": "https://a.test/", "title": "A", "canGoBack": false, "canGoForward": false, "isLoading": loading }),
+            );
+        }
+        let done = host.deferred.lock().pop().unwrap();
+        done(Ok(json!({ "tab": 9 })));
+        assert_eq!(
+            events.drain(),
+            vec![EngineEvent::TabInserted {
+                window,
+                tab,
+                opener: None,
+                disposition: "foreground".into()
+            }]
+        );
     }
 
     #[test]

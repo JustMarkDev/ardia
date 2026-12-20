@@ -132,7 +132,13 @@ fn build_bridge(manifest: &Path, repo: &Path) {
         );
     }
     let bridge_dir = manifest.join("src/macos");
-    for file in ["answers.h", "bridge.h", "bridge.mm", "code_range.h"] {
+    for file in [
+        "answers.h",
+        "bridge.h",
+        "bridge.mm",
+        "code_range.h",
+        "tab_adopt.h",
+    ] {
         println!("cargo:rerun-if-changed=src/macos/{file}");
     }
     let pip_dir = bridge_dir.join("pip");

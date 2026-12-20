@@ -11,6 +11,7 @@
 #import "pip/ACPiPHost.h"
 #import "capture/ACCapture.h"
 #import "sheets/instant_sheets.h"
+#import "tab_adopt.h"
 
 @interface ACPageCover : NSView
 @property(nonatomic, readonly) uint64_t serial;
@@ -1210,7 +1211,7 @@ ABScrollObserver *ScrollObserver() {
 uint64_t TabIdent(ArdiaCoreTab *tab) {
   if (!tab) return 0;
   const uint64_t ident = [Tabs() idFor:tab];
-  if (tab.delegate != (id)TabDelegate()) tab.delegate = TabDelegate();
+  ardia_tab_adopt::Adopt(tab, TabDelegate());
   return ident;
 }
 
@@ -4867,6 +4868,7 @@ extern "C" uint64_t ardia_bridge_hosted_window_count(void) {
 
 @interface ABTestPopupTab : NSObject
 @property(nonatomic, weak) id delegate;
+@property(nonatomic) BOOL loading;
 @end
 
 @implementation ABTestPopupTab

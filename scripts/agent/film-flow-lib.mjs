@@ -1,6 +1,7 @@
 import { execFile, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import net from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
@@ -514,7 +515,74 @@ export const SCENARIOS = Object.freeze({
       { label: "resumed", atSec: 10.5 },
     ],
   },
+  "page-loading": {
+    name: "page-loading",
+    description: "Open a page whose headers arrive after 1.5 s and whose body then streams for 6 s, so the address-field load fill, the toolbar Stop button and the page loading glow show for the whole load and clear once it ends",
+    route: "ardia://newtab",
+    fixture: "slow-page",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "toolbar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-start" },
+      { type: "rpc", method: "new_tab", params: { url: "$fixture.url", background: false }, label: "open-slow-page" },
+      { type: "wait", ms: 1000, label: "waiting-for-headers", capture: "waiting" },
+      { type: "wait", ms: 4000, label: "streaming-body", capture: "streaming" },
+      { type: "wait", ms: 4500, label: "settle-loaded", capture: "loaded" },
+    ],
+    keyframes: [
+      { label: "waiting", atSec: 2.5 },
+      { label: "streaming", atSec: 6.5 },
+      { label: "loaded", atSec: 11.0 },
+    ],
+  },
 });
+
+export const SLOW_PAGE = Object.freeze({ headerDelayMs: 1500, chunks: 30, chunkMs: 200 });
+
+export function serveSlowPage({ headerDelayMs, chunks, chunkMs } = SLOW_PAGE) {
+  const timers = new Set();
+  const later = (ms, run) => {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      run();
+    }, ms);
+    timers.add(timer);
+  };
+  const server = createServer((_request, response) => {
+    later(headerDelayMs, () => {
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      response.write("<!doctype html><title>Slow page</title><body style=\"font:16px system-ui;margin:32px\"><h1>Slow page</h1>");
+      const stream = (left) => {
+        if (left === 0) return response.end("<p>Loaded.</p></body>");
+        response.write(`<p>Chunk ${chunks - left + 1} of ${chunks}</p>${" ".repeat(2048)}`);
+        later(chunkMs, () => stream(left - 1));
+      };
+      stream(chunks);
+    });
+  });
+  return new Promise((done, fail) => {
+    server.once("error", fail);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      done({
+        url: `http://127.0.0.1:${port}/`,
+        close: () => {
+          for (const timer of timers) clearTimeout(timer);
+          timers.clear();
+          server.closeAllConnections();
+          server.close();
+        },
+      });
+    });
+  });
+}
+
+const FIXTURES = Object.freeze({ "slow-page": serveSlowPage });
 
 export class UsageError extends Error {
   constructor(message) {
@@ -1393,6 +1461,11 @@ export function defaultDeps() {
   return {
     now: () => Date.now(),
     waitMs: (ms) => new Promise((done) => setTimeout(done, ms)),
+    startFixture: (name) => {
+      const start = FIXTURES[name];
+      if (!start) throw new Error(`unknown film-flow fixture "${name}"`);
+      return start();
+    },
     prepareAppCopy: (sourceApp, copyDir) => prepareApp(sourceApp, copyDir, { adhoc: true, entitlements: INJECTION_ENTITLEMENTS }),
     launchApp: ({ appCopy, env, logPath }) => {
       const restEnv = Object.entries(env)
@@ -1601,7 +1674,7 @@ export function motionIntervals(frames, motions, leadInSec, finishedMs) {
   });
 }
 
-async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, createdCopies, checkMotion, deps }) {
+async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, createdCopies, checkMotion, fixture, deps }) {
   seedDataDir(side, deps);
   const copy = deps.prepareAppCopy(side.sourceApp, side.appCopyDir);
   createdCopies.add(copy);
@@ -1610,7 +1683,9 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
   let client = null;
   let launchedPids = [];
   let seq = 1;
+  let served = null;
   try {
+    if (fixture) served = await deps.startFixture(fixture);
     const launchMs = deps.now();
     await deps.launchApp({ appCopy: copy, env: side.env, logPath: side.logPath });
     const deadline = deps.now() + timeoutSeconds * 1000;
@@ -1628,7 +1703,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     }
     if (!started) throw new Error(`Ardia did not report a started window on ${side.socketPath}`);
     launchedPids = deps.listPids(copy).filter((pid) => !beforePids.has(pid));
-    const saved = {};
+    const saved = served ? { fixture: { url: served.url } } : {};
     const captures = new Map();
     const motions = [];
     let anchorWallMs = deps.now();
@@ -1678,6 +1753,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     }
     const lingering = [...new Set([...launchedPids, ...deps.listPids(copy).filter((pid) => !beforePids.has(pid))])];
     if (lingering.length) await waitForExit(lingering, 4_000, deps);
+    served?.close();
   }
 }
 
@@ -1722,6 +1798,7 @@ export async function executePlan(plan, customDeps = {}) {
       const beforeRun = await runSide({
         side: pass.before,
         checkMotion,
+        fixture: scenario.fixture,
         actions: pass.actions,
         syncAnchor,
         windowKind: plan.scenario.window,
@@ -1732,6 +1809,7 @@ export async function executePlan(plan, customDeps = {}) {
       const afterRun = await runSide({
         side: pass.after,
         checkMotion,
+        fixture: scenario.fixture,
         actions: pass.actions,
         syncAnchor,
         windowKind: plan.scenario.window,

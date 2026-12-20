@@ -7,7 +7,7 @@
 //                           [--scratch-root <dir>]
 //   scripts/agent/film-flow -h | --help
 //
-// Scenarios: omnibox, sidebar, sidebar-peek, sidebar-outer-edge, ntp-whats-sent, settings-updates, settings-general, group-merge, split-view, swipe-history, page-overlays, update-button, media-marquee, settings-strip-modes.
+// Scenarios: omnibox, sidebar, sidebar-peek, sidebar-outer-edge, ntp-whats-sent, settings-updates, settings-general, group-merge, split-view, swipe-history, page-overlays, update-button, media-marquee, settings-strip-modes, page-loading.
 //
 // Launches isolated ad-hoc scratch copies via `open -g -n` with ARDIA_BACKGROUND=1, a short private
 // ARDIA_DATA_DIR under ~, ARDIA_TEST_INPUT=1, and ARDIA_FRAME_TAP=<dir>. Drives each scenario over
