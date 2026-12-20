@@ -5,6 +5,7 @@ members = [
   "crates/ardia-motion",
   "crates/ardia-state",
   "crates/ardia-engine",
+  "crates/ardia-engine-ipc",
   "crates/ardia-import-readers",
   "crates/ardia-fs",
   "crates/ardia-platform",

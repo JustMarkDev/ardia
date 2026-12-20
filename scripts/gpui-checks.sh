@@ -37,7 +37,7 @@ export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 . "$repo/scripts/lib/runtime-shaders.sh"
 refuse_old_copy "$0"
 cd "$repo"
-all_crates=(ardia-app ardia-app-host ardia-state ardia-sync-merge ardia-sync-protocol ardia-omnibox ardia-content-rules ardia-engine ardia-ui ardia-theme ardia-telemetry ardia-flight-recorder ardia-profile ardia-shell ardia-import-readers ardia-fs ardia-platform ardia-units ardia-doctor ardia-sync ardia-webkit ardia-storage)
+all_crates=(ardia-app ardia-app-host ardia-state ardia-sync-merge ardia-sync-protocol ardia-omnibox ardia-content-rules ardia-engine ardia-engine-ipc ardia-ui ardia-theme ardia-telemetry ardia-flight-recorder ardia-profile ardia-shell ardia-import-readers ardia-fs ardia-platform ardia-units ardia-doctor ardia-sync ardia-webkit ardia-storage)
 rust_inputs=(crates third_party/gpui Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml clippy.toml)
 
 package_flags() {

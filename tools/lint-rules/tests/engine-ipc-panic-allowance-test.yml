@@ -1,0 +1,9 @@
+id: engine-ipc-panic-allowance
+valid:
+  - "#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]\nmod client;"
+  - "#[allow(dead_code)]\nfn helper() {}"
+invalid:
+  - "#[allow(clippy::unwrap_used)]\nfn decode() {}"
+  - "#![allow(clippy::expect_used)]\nmod client;"
+  - "#[expect(dead_code, clippy::panic)]\nfn decode() {}"
+  - "#[warn(clippy::unwrap_used)]\nfn decode() {}"

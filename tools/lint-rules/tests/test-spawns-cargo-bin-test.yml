@@ -1,0 +1,7 @@
+id: test-spawns-cargo-bin
+valid:
+  - "fn launch() -> std::path::PathBuf { std::env::current_exe().unwrap_or_default() }"
+  - "fn root() -> &'static str { env!(\"CARGO_MANIFEST_DIR\") }"
+invalid:
+  - "fn launch() -> &'static str { env!(\"CARGO_BIN_EXE_ardia-engine-stub\") }"
+  - "fn launch() { let _ = std::process::Command::new(env!(\"CARGO_BIN_EXE_helper\")); }"

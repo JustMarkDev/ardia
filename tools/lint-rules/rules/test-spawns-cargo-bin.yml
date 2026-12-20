@@ -1,0 +1,12 @@
+id: test-spawns-cargo-bin
+language: rust
+severity: error
+message: "an integration test that runs a workspace binary through CARGO_BIN_EXE fails on the Linux and Windows CI shards, which receive only the packed test executables"
+note: "Re-run the test binary itself as the helper process: spawn std::env::current_exe() with an exact-match child test and a role variable, as crates/ardia-engine-ipc/tests/common/mod.rs does. Only macOS-only tests, which the runner streams with their binaries, may name CARGO_BIN_EXE."
+files:
+  - crates/**/tests/**/*.rs
+ignores:
+  - crates/ardia-app/tests/integration/macos_integration/**
+rule:
+  kind: macro_invocation
+  regex: '^env!\s*\(\s*"CARGO_BIN_EXE_'

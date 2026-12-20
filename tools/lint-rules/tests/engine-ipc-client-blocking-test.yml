@@ -1,0 +1,13 @@
+id: engine-ipc-client-blocking
+valid:
+  - "fn submit(&mut self, command: Command) { let _ = self.commands.try_send(command); }"
+  - "fn poll(&mut self) { while let Ok(event) = self.events.try_recv() { self.out.push(event); } }"
+  - "fn epoch(&self) -> u64 { self.published_epoch.load(Ordering::Acquire) }"
+invalid:
+  - "fn poll(&mut self) { let event = self.events.recv(); }"
+  - "fn poll(&mut self) { let event = self.events.recv_timeout(Duration::from_millis(1)); }"
+  - "fn submit(&mut self, command: Command) { self.commands.send(command); }"
+  - "fn latest(&self) -> Frame { *self.slot.lock().unwrap() }"
+  - "fn stop(self) { self.driver.join(); }"
+  - "fn pace(&self) { std::thread::sleep(Duration::from_millis(1)); }"
+  - "fn pace(&self) { thread::park_timeout(Duration::from_millis(1)); }"

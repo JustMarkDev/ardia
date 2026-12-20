@@ -463,6 +463,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardia-engine-ipc"
+version = "0.3.0"
+dependencies = [
+ "ardia-platform",
+ "libc",
+ "log",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ardia-ffi"
 version = "0.1.0"
 dependencies = [

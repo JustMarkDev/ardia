@@ -1,0 +1,13 @@
+id: engine-ipc-panic-allowance
+language: rust
+severity: error
+message: "ardia-engine-ipc denies unwrap, expect and panic; allowing them lets a malformed engine frame or a dead engine crash the shell"
+note: "Return a Result or drop the frame and log it. Test code asserts with assert!/assert_eq! instead of unwrap."
+files:
+  - crates/ardia-engine-ipc/src/**/*.rs
+rule:
+  all:
+    - any:
+        - kind: attribute_item
+        - kind: inner_attribute_item
+    - regex: "^#!?\\[\\s*(allow|expect|warn)\\s*\\([^)\\]]*clippy::(unwrap_used|expect_used|panic)\\b"
