@@ -44,6 +44,7 @@ import { parseArgs } from "node:util";
 import { appEnv, isAlive, launchVariables, mergeLaunchEnv, sleep } from "../../lib/instance.mjs";
 import { median } from "./median.mjs";
 import { kindOf, processRows } from "./processes.mjs";
+import { onCancel, stopApps } from "./rival-stop.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "../../..");
@@ -905,19 +906,16 @@ function clean(names) {
 
 const names = opt.browsers.split(",").filter(Boolean);
 for (const n of names) if (!spec(n)) throw new Error(`unknown browser ${n}`);
-for (const signal of ["SIGINT", "SIGTERM"])
-  process.on(signal, () => {
-    for (const app of live) {
-      for (const p of app.ownPids()) try {
-        process.kill(p.pid, "SIGTERM");
-      } catch {}
-      try {
-        if (app.prefs) spawnSync("sleep", ["3"]), app.prefs.restore();
-      } catch {}
-    }
+onCancel(() => {
+  try {
+    stopApps(live);
+    for (const app of live) try {
+      app.prefs?.restore();
+    } catch {}
+  } finally {
     if (lockHeld) releaseLock();
-    process.exit(130);
-  });
+  }
+});
 const command = positionals[0];
 if (command === "report") {
   const md = report(names);
