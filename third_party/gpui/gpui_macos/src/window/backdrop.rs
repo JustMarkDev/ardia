@@ -1146,6 +1146,61 @@ mod tests {
         assert_eq!(host.subviews().len(), 0);
     }
 
+    unsafe fn first_stop(layer: &AnyObject) -> Vec<f64> {
+        unsafe {
+            let colors: Option<Retained<objc2_foundation::NSArray<AnyObject>>> =
+                msg_send![layer, colors];
+            let first = colors
+                .and_then(|colors| colors.firstObject())
+                .expect("a gradient stop");
+            let color: *const CGColor = Retained::as_ptr(&first).cast();
+            let color = color.as_ref().expect("a colour");
+            let count = CGColor::number_of_components(Some(color));
+            std::slice::from_raw_parts(CGColor::components(Some(color)), count).to_vec()
+        }
+    }
+
+    #[test]
+    fn every_swipe_frames_gradient_reaches_the_layer_while_the_spec_holds_still() {
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(320., 180.));
+        let host: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        let mut backdrop = Backdrop::new(&host);
+        let spec = BackdropLayerSpec::default();
+        let mut last_red = f64::INFINITY;
+        for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+            let leading = gpui::Rgba {
+                r: 1. - t,
+                g: 0.2,
+                b: t,
+                a: 1.,
+            };
+            let gradients = BackdropGradients {
+                base: Some(BackdropGradient::even(
+                    &[leading, gpui::rgba(0x336699ff)],
+                    [0., 0.],
+                    [320., 180.],
+                )),
+                overlay: None,
+                opacity: 1.,
+            };
+            backdrop.update(&host, Some(&spec), &gradients, 2., true, false);
+            let overlay = backdrop.overlay.as_ref().expect("a themed overlay");
+            let stop = unsafe { first_stop(&overlay.layers.gradient) };
+            let (red, blue) = (stop[0], stop[2]);
+            assert!(
+                (red - f64::from(1. - t)).abs() < 0.01 && (blue - f64::from(t)).abs() < 0.01,
+                "at {t} the gradient layer shows the frame's own first stop, got {stop:?}"
+            );
+            assert!(
+                red < last_red,
+                "at {t} the layer moved on from the last frame"
+            );
+            last_red = red;
+        }
+        backdrop.remove();
+    }
+
     #[test]
     fn fullscreen_has_a_backing_before_a_theme_is_set() {
         let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(320., 180.));

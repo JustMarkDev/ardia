@@ -416,6 +416,11 @@ impl BackdropDriver {
         self.gradients
     }
 
+    #[cfg(test)]
+    pub fn gradients_shown(&self) -> Option<BackdropGradients> {
+        self.gradients_shown
+    }
+
     pub fn fit(&mut self, look: &crate::look::Look, window: &Window) {
         let viewport = window.viewport_size();
         let size = [f32::from(viewport.width), f32::from(viewport.height)];
