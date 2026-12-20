@@ -272,6 +272,7 @@ pub struct Globals {
     pub system_bell: Option<xdg_system_bell_v1::XdgSystemBellV1>,
     pub executor: ForegroundExecutor,
     pub frame_ping: Ping,
+    hyprland: bool,
 }
 
 impl Globals {
@@ -284,6 +285,10 @@ impl Globals {
     ) -> anyhow::Result<Self> {
         let dialog_v = XdgWmDialogV1::interface().version;
         Ok(Globals {
+            hyprland: globals.contents().with_list(|list| {
+                list.iter()
+                    .any(|global| global.interface == "hyprland_surface_manager_v1")
+            }),
             activation: globals.bind(&qh, 1..=1, ()).ok(),
             compositor: globals
                 .bind(
@@ -416,7 +421,7 @@ pub(crate) struct WaylandClientState {
     enter_token: Option<()>,
     button_pressed: Option<MouseButton>,
     mouse_focused_window: Option<WaylandWindowStatePtr>,
-    release_target: Option<oneshot::Sender<Option<gpui::PointerTarget>>>,
+    release_target: Option<PointerRelease>,
     keyboard_focused_window: Option<WaylandWindowStatePtr>,
     pending_keyboard_leave: Option<WaylandWindowStatePtr>,
     last_active_window: Option<WaylandWindowStatePtr>,
@@ -1114,7 +1119,27 @@ impl WaylandClientStatePtr {
         let client = self.get_client();
         let mut state = client.borrow_mut();
         let (send, receive) = oneshot::channel();
-        state.release_target = Some(send);
+        let globals = &state.globals;
+        let sync = match (
+            &state.mouse_focused_window,
+            &globals.subcompositor,
+            &globals.single_pixel_buffer,
+        ) {
+            (Some(source), Some(subcompositor), Some(pixels)) if globals.hyprland => {
+                refresh_hyprland_pointer(
+                    &source.surface(),
+                    &globals.compositor,
+                    subcompositor,
+                    pixels,
+                    &globals.qh,
+                )
+            }
+            _ => None,
+        };
+        state.release_target = Some(PointerRelease { sync, target: send });
+        if state.globals.hyprland {
+            flush_state_host(&state);
+        }
         Some(receive)
     }
 
@@ -1396,9 +1421,8 @@ impl WaylandClientStatePtr {
             let Ok(mut state) = client.try_borrow_mut() else {
                 return;
             };
-            if let Some(send) = state.release_target.take() {
-                let _ = send.send(None);
-            }
+            let source_focused = state.mouse_focused_window.is_some();
+            finish_release_batch(&mut state.release_target, source_focused);
             let Some(window) = state.pending_keyboard_leave.take() else {
                 return;
             };
@@ -2563,6 +2587,62 @@ delegate_noop!(WaylandClientStatePtr: ignore wp_viewporter::WpViewporter);
 delegate_noop!(WaylandClientStatePtr: ignore wp_viewport::WpViewport);
 delegate_noop!(WaylandClientStatePtr: ignore wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1);
 
+fn refresh_hyprland_pointer(
+    parent: &wl_surface::WlSurface,
+    compositor: &wl_compositor::WlCompositor,
+    subcompositor: &wl_subcompositor::WlSubcompositor,
+    pixels: &wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
+    qh: &QueueHandle<WaylandClientStatePtr>,
+) -> Option<WlCallback> {
+    let connection = Connection::from_backend(compositor.backend().upgrade()?);
+    let surface = compositor.create_surface(qh, ());
+    let child = subcompositor.get_subsurface(&surface, parent, qh, ());
+    child.set_desync();
+    let empty = compositor.create_region(qh, ());
+    surface.set_input_region(Some(&empty));
+    empty.destroy();
+    let pixel = pixels.create_u32_rgba_buffer(0, 0, 0, 0, qh, ());
+    surface.attach(Some(&pixel), 0, 0);
+    surface.commit();
+    child.destroy();
+    surface.destroy();
+    pixel.destroy();
+    Some(connection.display().sync(qh, ReleaseSync))
+}
+
+struct ReleaseSync;
+
+struct PointerRelease {
+    sync: Option<WlCallback>,
+    target: oneshot::Sender<Option<gpui::PointerTarget>>,
+}
+
+fn finish_release_batch(pending: &mut Option<PointerRelease>, source_focused: bool) {
+    if let Some(release) = pending.take_if(|release| !source_focused || release.sync.is_none()) {
+        let _ = release.target.send(None);
+    }
+}
+
+fn finish_release_sync(pending: &mut Option<PointerRelease>, callback: &WlCallback) {
+    if let Some(release) = pending.take_if(|release| release.sync.as_ref() == Some(callback)) {
+        let _ = release.target.send(None);
+    }
+}
+
+impl Dispatch<WlCallback, ReleaseSync> for WaylandClientStatePtr {
+    fn event(
+        this: &mut Self,
+        callback: &WlCallback,
+        _: wl_callback::Event,
+        _: &ReleaseSync,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let client = this.get_client();
+        finish_release_sync(&mut client.borrow_mut().release_target, callback);
+    }
+}
+
 impl Dispatch<WlCallback, ObjectId> for WaylandClientStatePtr {
     fn event(
         state: &mut WaylandClientStatePtr,
@@ -3381,16 +3461,18 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     &mut state,
                     &surface.id(),
                 );
-                if let Some(send) = state.release_target.take() {
-                    let target = window.as_ref().map(|w| (w.handle(), position)).or_else(|| {
-                        let (views, id) = state.pointer_native_view.as_ref()?;
-                        let parent = state.windows.get(&views.parent_surface())?;
-                        Some((
-                            parent.handle(),
-                            views.window_position(*id, state.pointer_native_location?)?,
-                        ))
-                    });
-                    let _ = send.send(target);
+                if let Some(release) = state.release_target.take() {
+                    let target = window
+                        .as_ref()
+                        .and_then(|w| w.pointer_target(position))
+                        .or_else(|| {
+                            let (views, id) = state.pointer_native_view.as_ref()?;
+                            let parent = state.windows.get(&views.parent_surface())?;
+                            parent.pointer_target(
+                                views.window_position(*id, state.pointer_native_location?)?,
+                            )
+                        });
+                    let _ = release.target.send(target);
                 }
                 if let Some(window) = window {
                     state.mouse_focused_window = Some(window.clone());
@@ -4318,6 +4400,82 @@ mod tests {
             at += (header >> 16) as usize;
         }
         requests
+    }
+
+    #[test]
+    fn hyprland_refresh_unmaps_an_input_free_child_before_the_release_sync() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let probe = connection.new_event_queue::<SeatProbe>();
+        let registry = connection.display().get_registry(&probe.handle(), ());
+        let queue = connection.new_event_queue::<WaylandClientStatePtr>();
+        let qh = queue.handle();
+        let compositor: wl_compositor::WlCompositor = registry.bind(1, 1, &qh, ());
+        let subcompositor = registry.bind(2, 1, &qh, ());
+        let pixels = registry.bind(3, 1, &qh, ());
+        let parent = compositor.create_surface(&qh, ());
+        connection.flush().unwrap();
+        requests_sent(&mut server);
+        refresh_hyprland_pointer(&parent, &compositor, &subcompositor, &pixels, &qh).unwrap();
+        connection.flush().unwrap();
+        let requests = requests_sent(&mut server);
+        let opcodes: Vec<_> = requests.iter().map(|&(_, opcode)| opcode as u16).collect();
+        assert_eq!(
+            opcodes,
+            [
+                wl_compositor::REQ_CREATE_SURFACE_OPCODE,
+                wl_subcompositor::REQ_GET_SUBSURFACE_OPCODE,
+                wl_subsurface::REQ_SET_DESYNC_OPCODE,
+                wl_compositor::REQ_CREATE_REGION_OPCODE,
+                wl_surface::REQ_SET_INPUT_REGION_OPCODE,
+                wl_region::REQ_DESTROY_OPCODE,
+                wp_single_pixel_buffer_manager_v1::REQ_CREATE_U32_RGBA_BUFFER_OPCODE,
+                wl_surface::REQ_ATTACH_OPCODE,
+                wl_surface::REQ_COMMIT_OPCODE,
+                wl_subsurface::REQ_DESTROY_OPCODE,
+                wl_surface::REQ_DESTROY_OPCODE,
+                wl_buffer::REQ_DESTROY_OPCODE,
+                wayland_client::protocol::wl_display::REQ_SYNC_OPCODE,
+            ]
+        );
+        assert!(
+            !requests
+                .iter()
+                .any(|&(id, _)| id == parent.id().protocol_id())
+        );
+    }
+
+    #[test]
+    fn only_a_pending_hyprland_refresh_can_carry_a_drop_across_input_batches() {
+        let (client, _server) = UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let queue = connection.new_event_queue::<WaylandClientStatePtr>();
+        let sync = || connection.display().sync(&queue.handle(), ReleaseSync);
+        let stale = sync();
+        let destination = gpui::WindowHandle::<gpui::Empty>::new(2.into());
+        let hit = (destination.into(), point(px(123.0), px(212.0)));
+        for refresh in [false, true] {
+            for source_focused in [false, true] {
+                for enter_before_sync in [false, true] {
+                    let (target, mut received) = oneshot::channel();
+                    let done = sync();
+                    let mut pending = Some(PointerRelease {
+                        sync: refresh.then(|| done.clone()),
+                        target,
+                    });
+                    finish_release_batch(&mut pending, source_focused);
+                    finish_release_sync(&mut pending, &stale);
+                    assert_eq!(pending.is_some(), refresh && source_focused);
+                    if enter_before_sync && let Some(release) = pending.take() {
+                        release.target.send(Some(hit)).unwrap();
+                    }
+                    finish_release_sync(&mut pending, &done);
+                    assert!(pending.is_none());
+                    let moved = refresh && source_focused && enter_before_sync;
+                    assert_eq!(received.try_recv().unwrap(), Some(moved.then_some(hit)));
+                }
+            }
+        }
     }
 
     #[test]
