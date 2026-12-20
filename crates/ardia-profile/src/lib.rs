@@ -1,6 +1,8 @@
 pub mod expect;
 mod hist;
 mod names;
+#[cfg(test)]
+mod parity;
 #[cfg_attr(target_os = "macos", path = "platform/macos.rs")]
 mod platform;
 pub mod report;
@@ -34,6 +36,31 @@ pub use record::{
 };
 
 pub const ENV: &str = "ARDIA_PROFILE";
+
+#[derive(Clone, Copy, Debug)]
+pub struct MainLoopHooks {
+    pub woke: fn(),
+    pub waiting: fn(),
+}
+
+pub fn host_main_loop_hooks() -> Option<MainLoopHooks> {
+    (ENABLED && runloop::attach_host()).then_some(MainLoopHooks {
+        woke: main_loop_woke,
+        waiting: main_loop_waiting,
+    })
+}
+
+pub fn main_loop_woke() {
+    if ENABLED && record::on_main() {
+        record::main_busy_began_reading(now_ns, |_| now_ns());
+    }
+}
+
+pub fn main_loop_waiting() {
+    if ENABLED && record::on_main() {
+        record::main_busy_ended(now_ns());
+    }
+}
 pub const TELEMETRY_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

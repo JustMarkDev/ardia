@@ -7,8 +7,13 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 
-pub const MAX_FRAMES: usize = 24;
-pub const RAW_FIELDS: [&str; 3] = ["freeze_frames", "freeze_images", "freeze_system_cache"];
+pub const MAX_FRAMES: usize = 32;
+pub const RAW_FIELDS: [&str; 4] = [
+    "freeze_frames",
+    "freeze_late_frames",
+    "freeze_images",
+    "freeze_system_cache",
+];
 const SIGNATURE_FRAMES: usize = 3;
 const ACTIVE_UNKNOWN: u8 = 0;
 const ACTIVE_NO: u8 = 1;
@@ -144,6 +149,7 @@ pub(crate) struct Captured {
     pub app_active: Option<bool>,
     pub samples: Option<u8>,
     pub stack: Stack,
+    pub late_stack: Stack,
 }
 
 fn fnv1a(text: &str) -> u32 {
@@ -192,6 +198,23 @@ pub fn signature(thread: &str, stack: &Stack, images: &Images) -> String {
     }
 }
 
+pub fn top_signature(thread: &str, stack: &Stack, images: &Images) -> String {
+    let top: Vec<String> = stack
+        .frames()
+        .iter()
+        .take(SIGNATURE_FRAMES)
+        .map(|frame| {
+            format!(
+                "{}@{}+{:x}",
+                frame.image.name(),
+                build_of(images, frame.image),
+                frame.offset
+            )
+        })
+        .collect();
+    format!("top_{:08x}", fnv1a(&format!("{thread}|{}", top.join("|"))))
+}
+
 fn frames_json(stack: &Stack) -> Value {
     Value::Array(
         stack
@@ -218,11 +241,16 @@ fn frames_json(stack: &Stack) -> Value {
     )
 }
 
-fn images_json(stack: &Stack, images: &Images) -> Value {
+fn images_json(stacks: [&Stack; 2], images: &Images) -> Value {
+    let used = |image: Image| {
+        stacks
+            .iter()
+            .any(|stack| stack.frames().iter().any(|frame| frame.image == image))
+    };
     Value::Array(
         [Image::Ardia, Image::Chromium]
             .into_iter()
-            .filter(|image| stack.frames().iter().any(|frame| frame.image == *image))
+            .filter(|image| used(*image))
             .filter_map(|image| {
                 let range = images.range(image)?;
                 Some(json!({"name": image.name(), "uuid": uuid_text(&range.uuid)}))
@@ -234,7 +262,7 @@ fn images_json(stack: &Stack, images: &Images) -> Value {
 pub(crate) fn describe(
     app_active: Option<bool>,
     samples: Option<u8>,
-    stack: &Stack,
+    stacks: [&Stack; 2],
     fields: &mut Map<String, Value>,
 ) {
     if let Some(active) = app_active {
@@ -244,17 +272,32 @@ pub(crate) fn describe(
         return;
     };
     fields.insert("samples".into(), samples.into());
+    let [stack, late] = stacks;
     if stack.is_empty() {
         return;
     }
     let images = images();
     fields.insert("signature".into(), signature("main", stack, &images).into());
+    fields.insert(
+        "top_signature".into(),
+        top_signature("main", stack, &images).into(),
+    );
     fields.insert("freeze_frames".into(), frames_json(stack));
-    fields.insert("freeze_images".into(), images_json(stack, &images));
-    let in_system = stack
-        .frames()
+    if !late.is_empty() {
+        fields.insert(
+            "late_signature".into(),
+            signature("main", late, &images).into(),
+        );
+        fields.insert(
+            "late_top_signature".into(),
+            top_signature("main", late, &images).into(),
+        );
+        fields.insert("freeze_late_frames".into(), frames_json(late));
+    }
+    fields.insert("freeze_images".into(), images_json(stacks, &images));
+    let in_system = stacks
         .iter()
-        .any(|frame| frame.image == Image::System);
+        .any(|stack| stack.frames().iter().any(|frame| frame.image == Image::System));
     fields.insert(
         "freeze_system_cache".into(),
         match images.system {

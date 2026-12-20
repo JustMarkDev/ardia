@@ -1,8 +1,6 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::record::{main_busy_began_reading, main_busy_ended, now_ns};
-
 type Observer = *mut c_void;
 type Callout = extern "C" fn(Observer, usize, *mut c_void);
 
@@ -25,14 +23,18 @@ unsafe extern "C" {
 }
 
 extern "C" fn woke(_: Observer, _: usize, _: *mut c_void) {
-    main_busy_began_reading(now_ns, |_| now_ns());
+    crate::main_loop_woke();
 }
 
 extern "C" fn waiting(_: Observer, _: usize, _: *mut c_void) {
-    main_busy_ended(now_ns());
+    crate::main_loop_waiting();
 }
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+pub fn attach_host() -> bool {
+    false
+}
 
 pub fn install() -> bool {
     if INSTALLED.swap(true, Ordering::AcqRel) {

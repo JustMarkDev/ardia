@@ -96,6 +96,7 @@ pub fn start(
     anyhow::ensure!(!is_running(), "the app already runs on this thread");
     platform::remember_own_executable();
     let instance = prepare_profile(&config)?;
+    crate::profiling::start(&config.data_dir);
     let native_messaging = platform::sync_native_messaging(&config);
     if !engine.is_started() {
         crate::content_blocker::migrate_legacy_storage(&config.chromium_data_dir());

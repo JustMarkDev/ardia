@@ -330,6 +330,7 @@ impl WindowsWindowInner {
                 );
             }
         }
+        gpui::main_loop::modal_loop_entered();
         None
     }
 
@@ -337,6 +338,7 @@ impl WindowsWindowInner {
         unsafe {
             KillTimer(Some(handle), SIZE_MOVE_LOOP_TIMER_ID).log_err();
         }
+        gpui::main_loop::modal_loop_exited();
         None
     }
 

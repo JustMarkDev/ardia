@@ -1,8 +1,13 @@
 #[path = "../freeze"]
 pub(super) mod freeze {
+    #[cfg(test)]
+    #[path = "lazy_timer.rs"]
+    mod lazy_timer;
     #[path = "macos.rs"]
     mod platform;
-    #[path = "watch/macos.rs"]
+    #[path = "stacks.rs"]
+    mod stacks;
+    #[path = "watch/active.rs"]
     mod watch;
 
     include!("../freeze/mod.rs");

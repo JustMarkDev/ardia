@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 use crate::platform::profiling as platform;
 
 pub fn start(data_dir: &Path) {
+    attach_main_loop();
     let mode = ardia_profile::Mode::from_env(std::env::var(ardia_profile::ENV).ok().as_deref());
     if !ardia_profile::start(mode, Some(data_dir)) {
         return;
@@ -17,6 +18,15 @@ pub fn start(data_dir: &Path) {
         Arc::new(submit),
     );
     ardia_profile::set_action_in_flight(action_in_flight);
+}
+
+fn attach_main_loop() {
+    if let Some(hooks) = ardia_profile::host_main_loop_hooks() {
+        gpui::main_loop::observe_main_loop(gpui::main_loop::MainLoopObserver {
+            woke: hooks.woke,
+            waiting: hooks.waiting,
+        });
+    }
 }
 
 pub fn action_in_flight() -> &'static str {

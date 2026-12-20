@@ -22,6 +22,7 @@ extern crate self as gpui;
 
 pub mod colors;
 pub mod frame_tap;
+pub mod main_loop;
 pub mod prelude;
 pub mod profiler;
 

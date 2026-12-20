@@ -1,6 +1,0 @@
-{
-  "source": "crates/ardia-profile/src/freeze/platform.rs",
-  "stubs": {
-    "start": "tracked:#5077"
-  }
-}

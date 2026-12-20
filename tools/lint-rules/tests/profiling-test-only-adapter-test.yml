@@ -1,0 +1,8 @@
+id: profiling-test-only-adapter
+valid:
+  - "#[path = \"watch/active.rs\"]\nmod watch;"
+  - "#[cfg(test)]\n#[path = \"lazy_timer.rs\"]\nmod lazy_timer;"
+  - "#[cfg_attr(target_os = \"macos\", path = \"platform/macos.rs\")]\nmod platform;"
+invalid:
+  - "#[cfg_attr(test, path = \"watch/portable.rs\")]\n#[cfg_attr(not(test), path = \"inactive.rs\")]\nmod watch;"
+  - "#[cfg_attr(not(test), path = \"hangs/inactive.rs\")]\nmod hangs;"

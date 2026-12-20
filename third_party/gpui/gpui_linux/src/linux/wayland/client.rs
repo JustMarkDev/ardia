@@ -2029,7 +2029,7 @@ impl WaylandConnection {
         if let Some(host) = host {
             let queue: HostQueue = Rc::new(RefCell::new(event_queue));
             let flush_retry = Rc::new(Cell::new(None));
-            host.set_display_dispatch(Some(Box::new({
+            host.set_display_dispatch(Some(main_loop_turn_around({
                 let queue = queue.clone();
                 let client = pointer.clone();
                 let host = Rc::downgrade(&host);
@@ -4229,9 +4229,30 @@ impl Dispatch<XdgDialogV1, ()> for WaylandClientStatePtr {
     }
 }
 
+fn main_loop_turn_around(mut dispatch: impl FnMut() + 'static) -> Box<dyn FnMut()> {
+    Box::new(move || {
+        let _turn = gpui::main_loop::main_loop_turn();
+        dispatch();
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+
+    #[test]
+    fn each_direct_display_dispatch_from_the_host_is_one_main_loop_turn() {
+        let turns = crate::linux::main_loop_phases::observed::watch();
+        let ran = std::rc::Rc::new(Cell::new(0));
+        let mut dispatch = super::main_loop_turn_around({
+            let ran = ran.clone();
+            move || ran.set(ran.get() + 1)
+        });
+        dispatch();
+        assert_eq!((ran.get(), turns.since()), (1, (1, 1)));
+        dispatch();
+        assert_eq!((ran.get(), turns.since()), (2, (2, 2)));
+    }
 
     use super::*;
 

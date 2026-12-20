@@ -442,7 +442,23 @@ pub fn freeze_event(hang: &Hang, uptime: Duration) -> Map<String, Value> {
         "uptime".into(),
         bucket(&UPTIMES, uptime.as_secs() / 60).into(),
     );
-    crate::freeze::describe(hang.app_active, hang.samples, &hang.stack, &mut fields);
+    fields.insert(
+        "last_activity".into(),
+        crate::names::field_name(hang.last_activity).into(),
+    );
+    fields.insert("unmeasured_ms".into(), hang.unmeasured_ms.into());
+    fields.insert(
+        "last_action".into(),
+        crate::names::field_name(hang.last_action).into(),
+    );
+    fields.insert("last_action_ago_ms".into(), hang.last_action_ago_ms.into());
+    fields.insert("input_ago_ms".into(), hang.input_ago_ms.into());
+    crate::freeze::describe(
+        hang.app_active,
+        hang.samples,
+        [&hang.stack, &hang.late_stack],
+        &mut fields,
+    );
     fields
 }
 

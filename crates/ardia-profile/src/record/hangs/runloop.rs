@@ -6,8 +6,8 @@ use std::sync::atomic::{
 use crate::freeze;
 use crate::names::{FrameMetric, FrameSlot, Span};
 use crate::record::{
-    CULPRIT, CULPRIT_US, Culprit, Deciding, INPUT_WAIT_NS, LABELS, SPANS, began_in_period,
-    current_period, current_span,
+    CULPRIT, CULPRIT_US, Culprit, Deciding, INPUT_WAIT_NS, LABELS, LAST_ACTION, LAST_DONE,
+    LAST_INPUT_NS, PERIOD_STARTED_NS, SPANS, began_in_period, current_period, current_span,
 };
 
 use super::{BUSY_SINCE_NS, HANGS, Hang, REPORTED_UNTIL_NS, STALL_FLOOR_US, stall};
@@ -119,17 +119,19 @@ pub(crate) fn main_still_busy(since_ns: u64, now_ns: u64, captured: freeze::Capt
     if BUSY_SINCE_NS.load(Relaxed) != since_ns {
         return;
     }
-    let hang = Hang {
+    let mut hang = Hang {
         at_ns: since_ns,
         us: now_ns.saturating_sub(since_ns) / 1_000,
         culprit,
         input_wait_us,
-        action_in_flight: "none",
         app_active: captured.app_active,
         samples: captured.samples,
         stack: captured.stack,
+        late_stack: captured.late_stack,
         ongoing: true,
+        ..Hang::default()
     };
+    attribute(&mut hang);
     let Some(deciding) = Deciding::begin() else {
         return;
     };
@@ -149,9 +151,101 @@ pub(crate) fn main_still_busy(since_ns: u64, now_ns: u64, captured: freeze::Capt
     crate::wake_reporter();
 }
 
+fn unstamped(raw: u64) -> (Option<Culprit>, u64) {
+    (
+        Culprit::decode((raw >> 32) as u32),
+        raw & u64::from(u32::MAX),
+    )
+}
+
+fn this_period(raw: u64, period_started_ms: u64) -> (Option<Culprit>, u64) {
+    match unstamped(raw) {
+        (Some(culprit), ms) if ms >= period_started_ms => (Some(culprit), ms),
+        _ => (None, 0),
+    }
+}
+
+pub(super) fn attribute(hang: &mut Hang) {
+    let period_started_ns = PERIOD_STARTED_NS.load(Relaxed);
+    let period_started_ms = period_started_ns / 1_000_000;
+    let start_ms = hang.at_ns / 1_000_000;
+    let end_ms = hang.at_ns.saturating_add(hang.us.saturating_mul(1_000)) / 1_000_000;
+    let (done, done_ms) = this_period(LAST_DONE.load(Relaxed), period_started_ms);
+    hang.last_activity = done.map_or("none", Culprit::name);
+    hang.unmeasured_ms = unmeasured_tail_ms(start_ms, end_ms, done.map(|_| done_ms));
+    let (action, action_ms) = this_period(LAST_ACTION.load(Relaxed), period_started_ms);
+    hang.last_action = action.map_or("none", Culprit::name);
+    hang.last_action_ago_ms = action.map(|_| start_ms.saturating_sub(action_ms));
+    let input_ns = LAST_INPUT_NS.load(Relaxed);
+    hang.input_ago_ms = (input_ns != 0 && input_ns >= period_started_ns)
+        .then(|| hang.at_ns.saturating_sub(input_ns) / 1_000_000);
+}
+
 fn culprit_so_far() -> &'static str {
     Culprit::decode(CULPRIT.load(Relaxed))
         .map(Culprit::name)
         .or_else(|| current_span().map(Span::name))
         .unwrap_or("unattributed")
+}
+
+fn unmeasured_tail_ms(start_ms: u64, end_ms: u64, done_ms: Option<u64>) -> u64 {
+    end_ms.saturating_sub(done_ms.map_or(start_ms, |done| done.max(start_ms)))
+}
+
+#[cfg(any(test, kani))]
+fn check_unmeasured_tail(start_ms: u64, length_ms: u64, done_ms: Option<u64>) {
+    let end_ms = start_ms.saturating_add(length_ms);
+    let tail = unmeasured_tail_ms(start_ms, end_ms, done_ms);
+    assert!(tail <= end_ms - start_ms);
+    match done_ms {
+        Some(done) if done > start_ms => assert_eq!(tail, end_ms.saturating_sub(done)),
+        _ => assert_eq!(tail, end_ms - start_ms),
+    }
+}
+
+#[cfg(kani)]
+#[kani::proof]
+fn an_unmeasured_tail_never_outgrows_its_freeze() {
+    check_unmeasured_tail(kani::any(), kani::any(), kani::any());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_edge_keeps_the_unmeasured_tail_inside_its_freeze() {
+        let edges = [
+            0,
+            1,
+            399,
+            400,
+            10_000,
+            u64::from(u32::MAX),
+            u64::MAX - 1,
+            u64::MAX,
+        ];
+        for start in edges {
+            for length in edges {
+                check_unmeasured_tail(start, length, None);
+                for done in edges {
+                    check_unmeasured_tail(start, length, Some(done));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stamp_keeps_its_culprit_and_saturates_its_millisecond() {
+        for (culprit, at_ns) in [
+            (Culprit::Span(Span::OmniboxQuery), 1_234_000_000),
+            (Culprit::Frame(FrameSlot::Main), 0),
+            (Culprit::Label(511), u64::MAX),
+        ] {
+            let (decoded, ms) = unstamped(crate::record::stamped(culprit, at_ns));
+            assert_eq!(decoded, Some(culprit));
+            assert_eq!(ms, (at_ns / 1_000_000).min(u64::from(u32::MAX)));
+        }
+        assert_eq!(unstamped(0), (None, 0));
+    }
 }

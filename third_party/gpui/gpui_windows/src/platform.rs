@@ -122,7 +122,10 @@ thread_local! {
 
 pub fn pre_translate_message(msg: &MSG) -> bool {
     let inner = ATTACHED_PLATFORM.with(|attached| attached.borrow().upgrade());
-    inner.is_some_and(|inner| inner.pre_translate(msg))
+    inner.is_some_and(|inner| {
+        let _turn = gpui::main_loop::main_loop_turn();
+        inner.pre_translate(msg)
+    })
 }
 
 pub(crate) struct WindowsPlatformInner {
@@ -674,6 +677,7 @@ impl Platform for WindowsPlatform {
         crate::fast::app_borrow::drain(&self.inner);
         unsafe {
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _turn = gpui::main_loop::main_loop_turn();
                 if !self.inner.translate_accelerator(&msg) {
                     _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
@@ -2216,6 +2220,7 @@ unsafe extern "system" fn window_procedure(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    let _turn = gpui::main_loop::main_loop_turn();
     if msg == WM_NCCREATE {
         let params = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
         let creation_context = params.lpCreateParams as *mut PlatformWindowCreateContext;

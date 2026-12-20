@@ -137,8 +137,8 @@ mod tests {
     }
 
     #[test]
-    fn the_walk_keeps_at_most_24_frames_and_strips_pointer_authentication() {
-        let records: Vec<(usize, [u64; 2])> = (0..40)
+    fn the_walk_keeps_at_most_max_frames_and_strips_pointer_authentication() {
+        let records: Vec<(usize, [u64; 2])> = (0..MAX_FRAMES * 2)
             .map(|index| {
                 let at = 0x7100 + index * 0x20;
                 (
@@ -160,6 +160,9 @@ mod tests {
         assert_eq!(out.len(), MAX_FRAMES);
         assert_eq!(out.addresses[0], 0xa1);
         assert_eq!(out.addresses[1], 0x100);
-        assert_eq!(out.addresses[MAX_FRAMES - 1], 0x100 + 22);
+        assert_eq!(
+            out.addresses[MAX_FRAMES - 1],
+            0x100 + (MAX_FRAMES as u64 - 2)
+        );
     }
 }

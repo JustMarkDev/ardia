@@ -44,6 +44,8 @@ mod fake_engine {
     static NEXT_TAB: AtomicU64 = AtomicU64::new(100);
     static UI_THREAD: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
     static OFF_THREAD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static STALL_FIRST_TAB_CREATE: AtomicBool = AtomicBool::new(true);
+    const ENGINE_STALL: Duration = Duration::from_millis(450);
 
     fn note(what: &str) {
         if ASKING.load(Ordering::Acquire) {
@@ -81,6 +83,9 @@ mod fake_engine {
     ) {
         let verb = text(verb);
         note(&format!("hostCall {verb}"));
+        if verb == "tab.create" && STALL_FIRST_TAB_CREATE.swap(false, Ordering::AcqRel) {
+            std::thread::sleep(ENGINE_STALL);
+        }
         let args: Value = serde_json::from_str(&text(args)).unwrap_or(Value::Null);
         let call = HostCall {
             verb: verb.clone(),
@@ -293,6 +298,37 @@ mod fake_engine {
         platform::pump_events();
     }
 
+    fn longest_profiled_ms(dir: &std::path::Path) -> f64 {
+        let mut longest: f64 = 0.0;
+        let mut folders = vec![dir.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            let Ok(entries) = std::fs::read_dir(&folder) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !(name.starts_with("profile-") && name.ends_with(".json")) {
+                    continue;
+                }
+                let trace: Value = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| serde_json::from_str(&text).ok())
+                    .unwrap_or(Value::Null);
+                for event in trace["traceEvents"].as_array().into_iter().flatten() {
+                    if let Some(microseconds) = event["dur"].as_f64() {
+                        longest = longest.max(microseconds / 1_000.0);
+                    }
+                }
+            }
+        }
+        longest
+    }
+
     fn pump_until(what: &str, seconds: u64, mut done: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(seconds);
         while !done() {
@@ -358,6 +394,7 @@ mod fake_engine {
         unsafe {
             std::env::set_var("ARDIA_DATA_DIR", data.path());
             std::env::set_var("ARDIA_BACKGROUND", "1");
+            std::env::set_var("ARDIA_PROFILE", "trace");
         }
         *UI_THREAD.lock().unwrap() = Some(std::thread::current().id());
         let path = library_path();
@@ -616,6 +653,13 @@ mod fake_engine {
         while Instant::now() < quiet {
             turn();
         }
+        let longest = longest_profiled_ms(data.path());
+        assert!(
+            longest >= (ENGINE_STALL.as_millis() - 50) as f64,
+            "the hosted app's freeze watcher must see the engine call that held the UI thread for {} ms, but its profile trace's longest event was {longest} ms",
+            ENGINE_STALL.as_millis()
+        );
+        eprintln!("fake_engine: freeze watcher saw a {longest} ms main-thread stall");
         let late = AFTER_STOP.lock().unwrap().clone();
         assert!(
             late.is_empty(),

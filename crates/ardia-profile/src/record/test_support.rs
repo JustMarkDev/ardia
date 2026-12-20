@@ -78,6 +78,7 @@ pub(crate) fn reset_for_tests() {
     for stall in &STALLS {
         stall.store(0, Relaxed);
     }
+    forget_attribution();
     LONGEST_STALL_US.store(0, Relaxed);
     PERIOD_LONGEST_STALL_US.store(0, Relaxed);
     PERIOD_STARTED_NS.store(0, Relaxed);

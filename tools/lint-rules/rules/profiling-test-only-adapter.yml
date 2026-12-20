@@ -1,0 +1,15 @@
+id: profiling-test-only-adapter
+language: rust
+severity: error
+message: "a profiling or telemetry module picks its file on cfg(test): cargo test runs one implementation while release builds ship another, so a production no-op passes every test"
+note: "Route modules only on the OS (cfg_attr(<os>, path = ...)) and let the test build compile the exact adapter production ships. Test-only helpers go in a #[cfg(test)] mod, never in a path swap (#12391)."
+files:
+  - crates/ardia-profile/src/**/*.rs
+  - crates/ardia-telemetry/src/**/*.rs
+  - crates/ardia-app/src/profiling.rs
+  - crates/ardia-app/src/profiling/**/*.rs
+  - crates/ardia-app/src/telemetry_events.rs
+  - crates/ardia-app/src/telemetry_events/**/*.rs
+rule:
+  kind: attribute_item
+  regex: '^#\s*\[\s*cfg_attr\s*\(\s*(not\s*\(\s*)?test\s*\)?\s*,\s*path\s*='

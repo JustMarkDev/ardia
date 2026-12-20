@@ -8,7 +8,7 @@ use crate::trace;
 
 use super::{
     Culprit, Deciding, ENABLED, LAST_ACTIVE_NS, began_in_period, began_this_period, current_period,
-    now_ns, ns_at, offer_culprit, settle_opens,
+    note_done, note_last_input, now_ns, ns_at, offer_culprit, settle_opens,
 };
 
 pub const FRAME_BUDGET_US: u64 = 16_667;
@@ -303,6 +303,7 @@ pub fn note_input(slot: FrameSlot, window: u64) {
     }
     let period = current_period();
     let now = now_ns();
+    note_last_input(now);
     with_window(window, Some(slot), |entry| {
         if (entry.input_ns == 0 || entry.input_period < period) && period == current_period() {
             entry.input_ns = now;
@@ -428,6 +429,7 @@ pub(crate) fn record_frame(slot: FrameSlot, window: u64, frame: &PresentedFrame,
     }
     LAST_ACTIVE_NS.store(end_ns, Relaxed);
     offer_culprit(Culprit::Frame(slot), total_us);
+    note_done(Culprit::Frame(slot), ns_at(frame.draw_start), end_ns);
     settle_opens(window, end_ns, deciding.is_some());
     drop(deciding);
     if trace::on() {

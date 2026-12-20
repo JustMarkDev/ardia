@@ -14,7 +14,7 @@ use crate::freeze::{self, Stack};
 use crate::trace;
 
 pub const STALL_FLOOR_US: u64 = 250_000;
-const MAX_HANGS: usize = 16;
+const MAX_HANGS: usize = 8;
 pub const MAX_HANG_EVENTS: usize = 5;
 pub const STALL_LIMITS_US: [u64; 5] = [500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000];
 pub const STALL_NAMES: [&str; 6] = ["250_500ms", "500ms_1s", "1_2s", "2_5s", "5_10s", "over_10s"];
@@ -33,7 +33,13 @@ pub struct Hang {
     pub app_active: Option<bool>,
     pub samples: Option<u8>,
     pub stack: Stack,
+    pub late_stack: Stack,
     pub ongoing: bool,
+    pub last_activity: &'static str,
+    pub unmeasured_ms: u64,
+    pub last_action: &'static str,
+    pub last_action_ago_ms: Option<u64>,
+    pub input_ago_ms: Option<u64>,
 }
 
 impl Default for Hang {
@@ -47,7 +53,13 @@ impl Default for Hang {
             app_active: None,
             samples: None,
             stack: Stack::EMPTY,
+            late_stack: Stack::EMPTY,
             ongoing: false,
+            last_activity: "none",
+            unmeasured_ms: 0,
+            last_action: "none",
+            last_action_ago_ms: None,
+            input_ago_ms: None,
         }
     }
 }
@@ -125,7 +137,7 @@ fn stall(at_ns: u64, us: u64, culprit: &'static str, period: Option<u64>) {
     let eventful = us >= HANG_EVENT_FLOOR_US;
     let action_in_flight = if eventful { action_in_flight() } else { "none" };
     let captured = eventful.then(|| freeze::take(at_ns));
-    let hang = Hang {
+    let mut hang = Hang {
         at_ns,
         us,
         culprit,
@@ -133,9 +145,13 @@ fn stall(at_ns: u64, us: u64, culprit: &'static str, period: Option<u64>) {
         action_in_flight,
         app_active: captured.as_ref().and_then(|taken| taken.app_active),
         samples: captured.as_ref().and_then(|taken| taken.samples),
-        stack: captured.map_or(Stack::EMPTY, |taken| taken.stack),
-        ongoing: false,
+        stack: captured.as_ref().map_or(Stack::EMPTY, |taken| taken.stack),
+        late_stack: captured.map_or(Stack::EMPTY, |taken| taken.late_stack),
+        ..Hang::default()
     };
+    if eventful {
+        attribute(&mut hang);
+    }
     if trace::on() {
         trace::push(culprit, at_ns, Duration::from_micros(us));
     }
@@ -191,6 +207,7 @@ pub(crate) fn begin_period<T>(baseline: impl FnOnce() -> T) -> T {
     }
     PERIOD_STARTED_NS.store(now_ns(), Relaxed);
     PERIOD.fetch_add(1, Release);
+    super::forget_attribution();
     if let Ok(mut hangs) = HANGS.lock() {
         hangs.queued.clear();
         hangs.queued_ever = 0;

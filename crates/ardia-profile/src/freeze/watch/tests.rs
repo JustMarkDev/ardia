@@ -1,6 +1,8 @@
+mod state_space;
 mod timers;
 
 use super::*;
+use crate::freeze::stacks::set_images;
 use crate::freeze::*;
 use crate::record::{self, now_ns};
 use crate::tests::GLOBALS;
@@ -87,7 +89,7 @@ fn fnv1a_matches_the_published_vectors() {
 }
 
 #[test]
-fn a_stretch_is_sampled_at_400_ms_then_every_100_ms_up_to_three_times() {
+fn a_stretch_is_sampled_at_400_ms_then_every_100_ms_three_times_then_whenever_it_doubles() {
     let _guard = setup();
     sampling_for_tests(true);
     let since = began();
@@ -107,11 +109,11 @@ fn a_stretch_is_sampled_at_400_ms_then_every_100_ms_up_to_three_times() {
     );
     assert_eq!(
         turn(mark + 200 * MS, &mut fake),
-        Wait::Until(since + LIVE_HANG_NS)
+        Wait::Until(since + 1_200 * MS)
     );
     assert_eq!(
         turn(mark + 300 * MS, &mut fake),
-        Wait::Until(since + LIVE_HANG_NS)
+        Wait::Until(since + 1_200 * MS)
     );
     assert_eq!(fake.calls, MAX_SAMPLES);
     record::main_busy_ended(since + 700 * MS);
@@ -429,7 +431,7 @@ fn a_stretch_still_running_after_ten_seconds_is_reported_before_it_ends() {
     assert_eq!(hang.at_ns, since);
     assert_eq!(hang.us, 10_000_000);
     assert_eq!(hang.app_active, Some(true));
-    assert_eq!(hang.samples, Some(4));
+    assert_eq!(hang.samples, Some(5));
     assert_eq!(
         hang.stack.frames()[0],
         Frame {
@@ -526,6 +528,7 @@ fn a_live_report_never_takes_the_next_stretchs_input_wait_or_culprit() {
         app_active: Some(true),
         samples: Some(3),
         stack: Stack::EMPTY,
+        late_stack: Stack::EMPTY,
     };
     record::main_busy_ended(first + 500 * MS);
     record::take_queued_hangs();
@@ -550,7 +553,7 @@ fn a_fallback_rest_never_sleeps_through_the_next_stretch() {
 }
 
 #[test]
-fn the_watchdog_waits_for_ten_seconds_after_its_samples() {
+fn after_its_first_samples_the_watchdog_samples_each_time_the_stretch_doubles_until_ten_seconds() {
     let _guard = setup();
     sampling_for_tests(true);
     let since = began();
@@ -558,7 +561,69 @@ fn the_watchdog_waits_for_ten_seconds_after_its_samples() {
     sampled_three_times(since, &mut fake);
     assert_eq!(
         turn(since + 700 * MS, &mut fake),
+        Wait::Until(since + 1_200 * MS)
+    );
+    for (at, next) in [(1_200, 2_400), (2_400, 4_800), (4_800, 9_600)] {
+        assert_eq!(
+            turn(since + at * MS, &mut fake),
+            Wait::Until(since + next * MS)
+        );
+    }
+    assert_eq!(
+        turn(since + 9_600 * MS, &mut fake),
         Wait::Until(since + LIVE_HANG_NS)
+    );
+    assert_eq!(fake.calls, MAX_SAMPLES + 4);
+}
+
+#[test]
+fn a_freeze_whose_first_samples_all_missed_keeps_its_late_sample_as_its_stack() {
+    let _guard = setup();
+    sampling_for_tests(true);
+    let since = began();
+    let mut fake = Fake::with(&[0x1100]);
+    fake.replies = vec![Taken::Missed; MAX_SAMPLES];
+    sampled_three_times(since, &mut fake);
+    turn(since + 1_200 * MS, &mut fake);
+    record::main_busy_ended(since + 1_300 * MS);
+    let hang = only_hang();
+    assert_eq!(hang.samples, Some(1));
+    assert_eq!(hang.stack.frames()[0].offset, 0x100);
+    assert!(hang.late_stack.is_empty());
+    let event = crate::report::freeze_event(&hang, std::time::Duration::from_secs(60));
+    assert!(
+        event["signature"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("sig_"))
+    );
+    assert_eq!(event["freeze_frames"][0]["image_offset"], json!("0x100"));
+}
+
+#[test]
+fn a_freeze_whose_culprit_starts_after_the_first_samples_still_names_it_in_its_late_stack() {
+    let _guard = setup();
+    sampling_for_tests(true);
+    let since = began();
+    let mut fake = Fake::with(&[0x1100]);
+    sampled_three_times(since, &mut fake);
+    fake.addresses = vec![0x1300, 0x1400, 0x1500];
+    turn(since + 1_200 * MS, &mut fake);
+    turn(since + 2_400 * MS, &mut fake);
+    record::main_busy_ended(since + 2_500 * MS);
+    let hang = only_hang();
+    assert_eq!(hang.samples, Some(5));
+    assert_eq!(hang.stack.frames()[0].offset, 0x100);
+    assert_eq!(hang.late_stack.frames()[0].offset, 0x300);
+    let event = crate::report::freeze_event(&hang, std::time::Duration::from_secs(60));
+    assert_ne!(event["signature"], event["late_signature"]);
+    assert!(
+        event["late_signature"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("sig_"))
+    );
+    assert_eq!(
+        event["freeze_late_frames"][2]["image_offset"],
+        json!("0x300")
     );
 }
 

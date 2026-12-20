@@ -1,6 +1,0 @@
-{
-  "source": "crates/ardia-profile/src/freeze/inactive.rs",
-  "stubs": {
-    "stop_watching": "tracked:#5077"
-  }
-}

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::Thread;
 
 use super::{
-    Captured, Frame, IMAGES, Image, Images, MAX_FRAMES, NO_FRAME, Stack, app_active, images,
+    Captured, Frame, Image, Images, MAX_FRAMES, NO_FRAME, Stack, app_active, images,
 };
 use crate::record::{BUSY_SINCE_NS, HANG_EVENT_FLOOR_US};
 
@@ -24,19 +24,15 @@ impl Images {
     }
 }
 
-pub(super) fn set_images(images: Images) {
-    *IMAGES.lock().unwrap_or_else(PoisonError::into_inner) = images;
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct RawStack {
-    at_ns: u64,
-    len: usize,
-    addresses: [u64; MAX_FRAMES],
+    pub(super) at_ns: u64,
+    pub(super) len: usize,
+    pub(super) addresses: [u64; MAX_FRAMES],
 }
 
 impl RawStack {
-    const EMPTY: RawStack = RawStack {
+    pub(super) const EMPTY: RawStack = RawStack {
         at_ns: 0,
         len: 0,
         addresses: [0; MAX_FRAMES],
@@ -51,20 +47,6 @@ impl RawStack {
         stack
     }
 
-    fn push(&mut self, address: u64) -> bool {
-        match self.addresses.get_mut(self.len) {
-            Some(slot) => {
-                *slot = address;
-                self.len += 1;
-                true
-            }
-            None => false,
-        }
-    }
-
-    pub(super) fn len(&self) -> usize {
-        self.len
-    }
 }
 
 struct Pending {
@@ -72,6 +54,8 @@ struct Pending {
     active: Option<bool>,
     taken: u8,
     stacks: [RawStack; MAX_SAMPLES],
+    late: RawStack,
+    late_taken: u8,
     progress: Progress,
 }
 
@@ -81,6 +65,8 @@ impl Pending {
         active: None,
         taken: 0,
         stacks: [RawStack::EMPTY; MAX_SAMPLES],
+        late: RawStack::EMPTY,
+        late_taken: 0,
         progress: Progress::EMPTY,
     };
 }
@@ -101,9 +87,22 @@ pub(crate) fn take(at_ns: u64) -> Captured {
     let kept = usize::from(pending.taken);
     let mut matched = pending.stacks[..kept]
         .iter()
-        .filter(|stack| ours && stack.at_ns >= at_ns);
-    let first = matched.next().copied();
-    let samples = u8::from(first.is_some()) + u8::try_from(matched.count()).unwrap_or(u8::MAX);
+        .filter(|stack| ours && stack.at_ns >= at_ns)
+        .copied();
+    let first = matched.next();
+    let (mut latest, mut samples) = (None, u8::from(first.is_some()));
+    for stack in matched {
+        latest = Some(stack);
+        samples = samples.saturating_add(1);
+    }
+    if ours && pending.late_taken > 0 && pending.late.at_ns >= at_ns {
+        latest = Some(pending.late);
+        samples = samples.saturating_add(pending.late_taken);
+    }
+    let (first, latest) = match first {
+        Some(first) => (Some(first), latest),
+        None => (latest, None),
+    };
     let at_mark = ours.then_some(pending.active).flatten();
     let active = at_mark.or_else(app_active);
     if pending.since_ns == at_ns {
@@ -113,7 +112,12 @@ pub(crate) fn take(at_ns: u64) -> Captured {
         app_active: active,
         samples: sampling.then_some(samples),
         stack: first.map_or(Stack::EMPTY, |raw| raw.resolved(&images)),
+        late_stack: latest.map_or(Stack::EMPTY, |raw| raw.resolved(&images)),
     }
+}
+
+fn late_due(since_ns: u64, last_ns: u64) -> u64 {
+    last_ns.saturating_add(last_ns.saturating_sub(since_ns).max(GAP_NS))
 }
 
 pub(super) const MARK_NS: u64 = HANG_EVENT_FLOOR_US * 1_000;
@@ -134,6 +138,14 @@ pub(super) enum Taken {
 
 pub(super) trait Sampler {
     fn take(&mut self, out: &mut RawStack) -> Taken;
+}
+
+pub(super) struct Unsampled;
+
+impl Sampler for Unsampled {
+    fn take(&mut self, _: &mut RawStack) -> Taken {
+        Taken::Missed
+    }
 }
 
 struct Progress {
@@ -390,7 +402,7 @@ fn turn(now_ns: u64, sampler: &mut impl Sampler) -> Wait {
     if now_ns < mark {
         return Wait::Until(mark);
     }
-    let due = {
+    let (due, late) = {
         let mut pending = pending();
         if pending.since_ns != since {
             *pending = Pending::at_mark(since);
@@ -400,18 +412,21 @@ fn turn(now_ns: u64, sampler: &mut impl Sampler) -> Wait {
                 return Wait::Idle(since);
             }
             let live_at = since.saturating_add(LIVE_HANG_NS);
-            if now_ns < live_at {
-                return Wait::Until(live_at);
+            if now_ns >= live_at {
+                pending.progress.live_settled = true;
+                drop(pending);
+                report_still_busy(since, now_ns, sampler);
+                return Wait::Idle(since);
             }
-            pending.progress.live_settled = true;
-            drop(pending);
-            report_still_busy(since, now_ns, sampler);
-            return Wait::Idle(since);
-        }
-        if pending.progress.attempts == 0 {
-            mark
+            let late_at = late_due(since, pending.progress.last_ns);
+            if now_ns < late_at {
+                return Wait::Until(late_at.min(live_at));
+            }
+            (late_at, true)
+        } else if pending.progress.attempts == 0 {
+            (mark, false)
         } else {
-            pending.progress.last_ns.saturating_add(GAP_NS)
+            (pending.progress.last_ns.saturating_add(GAP_NS), false)
         }
     };
     if now_ns < due {
@@ -423,15 +438,20 @@ fn turn(now_ns: u64, sampler: &mut impl Sampler) -> Wait {
     if pending.since_ns != since || BUSY_SINCE_NS.load(Ordering::SeqCst) != since {
         return Wait::Until(now_ns);
     }
-    match taken {
-        Taken::Declined => {
+    stack.at_ns = now_ns;
+    match (taken, late) {
+        (Taken::Declined, _) => {
             pending.progress.attempts = MAX_SAMPLES as u8;
             pending.progress.live_settled = true;
         }
-        Taken::Missed => pending.progress.attempts += 1,
-        Taken::Stack => {
+        (Taken::Missed, true) => {}
+        (Taken::Stack, true) => {
+            pending.late = stack;
+            pending.late_taken = pending.late_taken.saturating_add(1);
+        }
+        (Taken::Missed, false) => pending.progress.attempts += 1,
+        (Taken::Stack, false) => {
             pending.progress.attempts += 1;
-            stack.at_ns = now_ns;
             let slot = usize::from(pending.taken);
             if let Some(kept) = pending.stacks.get_mut(slot) {
                 *kept = stack;
@@ -443,7 +463,7 @@ fn turn(now_ns: u64, sampler: &mut impl Sampler) -> Wait {
     if pending.progress.live_settled {
         Wait::Idle(since)
     } else if usize::from(pending.progress.attempts) >= MAX_SAMPLES {
-        Wait::Until(since.saturating_add(LIVE_HANG_NS))
+        Wait::Until(late_due(since, now_ns).min(since.saturating_add(LIVE_HANG_NS)))
     } else {
         Wait::Until(now_ns.saturating_add(GAP_NS))
     }
@@ -464,16 +484,20 @@ fn report_still_busy(since: u64, now_ns: u64, sampler: &mut impl Sampler) {
         let kept = &pending.stacks[..usize::from(pending.taken)];
         let latest = if taken == Taken::Stack {
             Some(fresh)
+        } else if pending.late_taken > 0 {
+            Some(pending.late)
         } else {
             kept.last().copied()
         };
         let samples = pending
             .taken
+            .saturating_add(pending.late_taken)
             .saturating_add(u8::from(taken == Taken::Stack));
         Captured {
             app_active: pending.active.or_else(app_active),
             samples: SAMPLING.load(Ordering::Acquire).then_some(samples),
             stack: latest.map_or(Stack::EMPTY, |raw| raw.resolved(&images)),
+            late_stack: Stack::EMPTY,
         }
     };
     crate::record::main_still_busy(since, now_ns, captured);
@@ -487,5 +511,5 @@ pub(crate) fn reset_for_tests() {
     APP_ACTIVE.store(ACTIVE_UNKNOWN, Ordering::Relaxed);
     SAMPLING.store(false, Ordering::Release);
     CORE.reset();
-    set_images(Images::NONE);
+    *super::IMAGES.lock().unwrap_or_else(PoisonError::into_inner) = Images::NONE;
 }
