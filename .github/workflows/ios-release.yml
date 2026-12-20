@@ -397,12 +397,10 @@ jobs:
           restore-keys: ${{ steps.cas-key.outputs.prefix }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: |
-            .ci/ardia-ui
-            .ci/spm
-          key: mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-${{ github.sha }}
+          path: .ci/spm
+          key: mobile-core-spm-checkouts-v1-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.resolved') }}
           restore-keys: |
-            mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-${{ hashFiles('apps/iphone/**/Package.swift', 'apps/iphone/**/Package.resolved', 'packages/mobile-core/Package.swift', 'packages/mobile-core/Package.resolved') }}-
+            mobile-core-spm-checkouts-v1-${{ steps.cas-key.outputs.xcode }}-
             mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-
       - id: rust-env
         uses: ./.github/actions/rust-env

@@ -3508,7 +3508,7 @@ test("Checks and its repository job start on every manifest, lockfile and Rust s
   }
 });
 
-test("Mobile core coalesces main pushes, scopes ios_native without negations, source-hashes iOS caches, and avoids Gradle lockouts", () => {
+test("Mobile core coalesces main pushes, scopes ios_native without negations, splits iOS caches, scopes Cargo lock hashing, and slims Gradle v3", (t) => {
   const text = workflow("mobile-core.yml");
   const doc = YAML.parse(text);
   assert.equal(doc.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
@@ -3517,6 +3517,13 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, so
   const filters = changeFilters(text);
   assertTriggersMatchFilters(triggers, filters, ".github/workflows/mobile-core.yml");
   assert.ok(filters.ios_native.every((glob) => !glob.startsWith("!")));
+  assert.deepEqual(filters.cargo_manifests, ["Cargo.toml", "Cargo.lock"]);
+  assert.ok(filters.rust.includes("scripts/ci/mobile-lock-hash.py"));
+  assert.ok(!filters.rust.includes("Cargo.lock"));
+  assert.ok(!filters.rust.includes("Cargo.toml"));
+  assert.equal(doc.jobs.changes.outputs.mobile_lock_hash, "${{ steps.lock.outputs.mobile_lock_hash }}");
+  assert.ok(doc.jobs.changes.outputs.rust.includes("steps.lock.outputs.manifest_changed == 'true'"));
+
   const iphone = (path) => `apps/iphone/${path}`;
   for (const included of [
     iphone("App/ArdiaApp.swift"),
@@ -3540,24 +3547,54 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, so
     assert.ok(!matched(triggers, excluded) && !matched(filters.ios_native, excluded), excluded);
   }
 
+  const rustEnv = doc.jobs.rust.steps.find((step) => step.id === "env");
+  assert.equal(rustEnv.with.lock_hash, "${{ needs.changes.outputs.mobile_lock_hash }}");
+
   const xcSteps = doc.jobs.xcframework.steps;
+  const xcPrebuilt = xcSteps.find((step) => step.id === "prebuilt");
+  assert.ok(xcPrebuilt.with.key.includes("${{ needs.changes.outputs.mobile_lock_hash }}"));
+  assert.ok(!xcPrebuilt.with.key.includes("'Cargo.lock'"));
+  assert.ok(!xcPrebuilt.with.key.includes("'Cargo.toml'"));
+  const xcRustEnv = xcSteps.find((step) => step.id === "env");
+  assert.equal(xcRustEnv.with.lock_hash, "${{ needs.changes.outputs.mobile_lock_hash }}");
   const casKey = xcSteps.find((step) => step.id === "cas-key");
   assert.ok(casKey.run.includes("src_hash="));
+  assert.ok(casKey.run.includes("ardia_ui_hash="));
   assert.ok(!casKey.run.includes("date -u +%d"));
   const casRestore = xcSteps.find((step) => step.id === "cas");
   assert.equal(casRestore.with.key, "${{ steps.cas-key.outputs.prefix }}${{ steps.cas-key.outputs.src_hash }}");
   const spmRestore = xcSteps.find((step) => step.id === "spm");
-  assert.ok(spmRestore.with.key.endsWith("-${{ steps.cas-key.outputs.src_hash }}"));
-  assert.deepEqual(spmRestore.with.path.trim().split("\n"), [".ci/ardia-ui", ".ci/spm"]);
+  assert.ok(spmRestore.with.key.startsWith("mobile-core-spm-checkouts-v1-"));
+  assert.equal(spmRestore.with.path.trim(), ".ci/spm");
   const spmSave = xcSteps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.spm.outputs.cache-primary-key }}");
-  assert.deepEqual(spmSave.with.path.trim().split("\n"), [".ci/ardia-ui", ".ci/spm"]);
+  assert.equal(spmSave.with.path.trim(), ".ci/spm");
+  const uiRestore = xcSteps.find((step) => step.id === "ardia-ui");
+  assert.equal(uiRestore.with.key, "mobile-core-ardia-ui-v1-${{ steps.cas-key.outputs.xcode }}-${{ steps.cas-key.outputs.ardia_ui_hash }}");
+  assert.equal(uiRestore.with.path.trim(), ".ci/ardia-ui");
+  const uiSave = xcSteps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.ardia-ui.outputs.cache-primary-key }}");
+  assert.equal(uiSave.with.path.trim(), ".ci/ardia-ui");
+  const restoreTimesIdx = xcSteps.findIndex((step) => step.run?.includes('gpui-cache-times.py restore "$GITHUB_SHA" .ci/ardia-ui/source-times.json'));
+  const simTestIdx = xcSteps.findIndex((step) => step.name === "Simulator tests, iPhone UI tests, and app build");
+  const rustSaveIdx = xcSteps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
+  const recordTimesIdx = xcSteps.findIndex((step) => step.run?.includes('gpui-cache-times.py record "$GITHUB_SHA" .ci/ardia-ui/source-times.json'));
+  assert.ok(restoreTimesIdx >= 0 && xcSteps[restoreTimesIdx].if === undefined, "ArdiaUI timestamp restore runs unconditionally even on prebuilt hits");
+  assert.ok(rustSaveIdx < restoreTimesIdx && restoreTimesIdx < simTestIdx);
+  assert.ok(simTestIdx < recordTimesIdx && recordTimesIdx < xcSteps.indexOf(uiSave));
 
   const androidSteps = doc.jobs.android.steps;
+  const androidPrebuilt = androidSteps.find((step) => step.id === "prebuilt");
+  assert.ok(androidPrebuilt.with.key.includes("${{ needs.changes.outputs.mobile_lock_hash }}"));
+  assert.ok(!androidPrebuilt.with.key.includes("'Cargo.lock'"));
+  const androidRustEnv = androidSteps.find((step) => step.id === "env");
+  assert.equal(androidRustEnv.with.lock_hash, "${{ needs.changes.outputs.mobile_lock_hash }}");
   const gradleKey = androidSteps.find((step) => step.id === "gradle-key");
+  assert.ok(gradleKey.run.includes("mobile-core-gradle-v3-"));
   assert.ok(gradleKey.run.includes("GITHUB_RUN_ID"));
   const gradleRestore = androidSteps.find((step) => step.id === "gradle");
   assert.equal(gradleRestore.with.key, "${{ steps.gradle-key.outputs.save_key }}");
   assert.ok(!gradleRestore.with["restore-keys"].includes("gradle-phone-"));
+  assert.ok(!gradleRestore.with["restore-keys"].includes("mobile-core-gradle-v2-"));
+  assert.ok(gradleRestore.with["restore-keys"].includes("mobile-core-gradle-v3-"));
   const gradleSave = androidSteps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.gradle-key.outputs.save_key }}");
   assert.ok(gradleSave);
   assert.ok(gradleSave.if.includes("!startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix)"));
@@ -3570,10 +3607,82 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, so
   assert.equal(iosRelease["timeout-minutes"], 30);
   const iosRustEnv = iosRelease.steps.find((step) => step.id === "rust-env");
   assert.equal(iosRustEnv.with.cache_prefix, "ios-release-macos-v1");
-  const iosSpmRestore = iosRelease.steps.find((step) => step.uses?.startsWith("actions/cache/restore@") && step.with.key?.startsWith("mobile-core-spm-"));
-  assert.deepEqual(iosSpmRestore.with.path.trim().split("\n"), [".ci/ardia-ui", ".ci/spm"]);
+  const iosSpmRestore = iosRelease.steps.find((step) => step.uses?.startsWith("actions/cache/restore@") && step.with.key?.startsWith("mobile-core-spm-checkouts-v1-"));
+  assert.equal(iosSpmRestore.with.path.trim(), ".ci/spm");
+  assert.ok(iosSpmRestore.with["restore-keys"].includes("mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-"));
   const iosArchive = iosRelease.steps.find((step) => step.run?.includes("RELEASE_SPM_CACHE_DIR="));
   assert.ok(iosArchive.run.includes('RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm"'));
+
+  const androidRelease = YAML.parse(workflow("android-release.yml")).jobs.release;
+  const androidRelRust = androidRelease.steps.find((step) => step.id === "rust-env");
+  assert.equal(androidRelRust.with.cache_prefix, "mobile-core-android-v2");
+  const androidRelGradleKey = androidRelease.steps.find((step) => step.id === "gradle-key");
+  assert.ok(androidRelGradleKey.run.includes("mobile-core-gradle-v3-"));
+  const androidRelGradle = androidRelease.steps.find((step) => step.id === "gradle");
+  assert.ok(!androidRelGradle.with["restore-keys"].includes("mobile-core-gradle-v1-"));
+  assert.ok(!androidRelGradle.with["restore-keys"].includes("mobile-core-gradle-v2-"));
+  assert.ok(androidRelGradle.with["restore-keys"].includes("mobile-core-gradle-v3-"));
+
+  for (const [label, steps] of [["mobile-core.yml", androidSteps], ["android-release.yml", androidRelease.steps]]) {
+    const trim = steps.find((step) => step.name === "Trim volatile Gradle files before cache save");
+    assert.ok(trim, `${label} has Gradle trim step`);
+    const dir = mkdtempSync(join(tmpdir(), "gradle-trim-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const home = join(dir, "home");
+    const wrapperProps = join(dir, "apps/android/gradle/wrapper/gradle-wrapper.properties");
+    mkdirSync(dirname(wrapperProps), { recursive: true });
+    writeFileSync(wrapperProps, "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.1-bin.zip\n");
+    for (const rel of [
+      ".gradle/caches/9.9.1/transforms/a",
+      ".gradle/caches/9.9.1/generated-gradle-jars/b",
+      ".gradle/caches/9.9.1/fileHashes/c",
+      ".gradle/caches/9.9.1/scripts/keep",
+      ".gradle/caches/8.14/scripts/stale",
+      ".gradle/caches/transforms-4/old",
+      ".gradle/caches/jars-9/old",
+      ".gradle/caches/build-cache-1/old",
+      ".gradle/caches/journal-1/old",
+      ".gradle/caches/modules-2/files-2.1/keep",
+      ".gradle/caches/modules-2/metadata-2.107/keep",
+      ".gradle/wrapper/dists/gradle-9.9.1-bin/hash/gradle-9.9.1/bin",
+      ".gradle/wrapper/dists/gradle-8.14-bin/hash/gradle-8.14/bin",
+    ]) {
+      mkdirSync(join(home, rel), { recursive: true });
+    }
+    writeFileSync(join(home, ".gradle/caches/9.9.1/file-access.bin"), "x");
+    writeFileSync(join(home, ".gradle/caches/modules-2/modules-2.lock"), "x");
+    writeFileSync(join(home, ".gradle/caches/modules-2/gc.properties"), "x");
+    writeFileSync(join(home, ".gradle/wrapper/dists/gradle-9.9.1-bin/hash/gradle-9.9.1-bin.zip"), "zip");
+    writeFileSync(join(home, ".gradle/wrapper/dists/gradle-9.9.1-bin/hash/gradle-9.9.1-bin.zip.ok"), "ok");
+    const result = spawnSync("bash", ["-c", trim.run], { cwd: dir, env: { ...process.env, HOME: home }, encoding: "utf8" });
+    assert.equal(result.status, 0, `${label}: ${result.stdout}${result.stderr}`);
+    for (const removed of [
+      ".gradle/caches/9.9.1/transforms",
+      ".gradle/caches/9.9.1/generated-gradle-jars",
+      ".gradle/caches/9.9.1/fileHashes",
+      ".gradle/caches/9.9.1/file-access.bin",
+      ".gradle/caches/8.14",
+      ".gradle/caches/transforms-4",
+      ".gradle/caches/jars-9",
+      ".gradle/caches/build-cache-1",
+      ".gradle/caches/journal-1",
+      ".gradle/caches/modules-2/modules-2.lock",
+      ".gradle/caches/modules-2/gc.properties",
+      ".gradle/wrapper/dists/gradle-9.9.1-bin/hash/gradle-9.9.1-bin.zip",
+      ".gradle/wrapper/dists/gradle-8.14-bin",
+    ]) {
+      assert.ok(!existsSync(join(home, removed)), `${label} removed ${removed}`);
+    }
+    for (const kept of [
+      ".gradle/caches/9.9.1/scripts/keep",
+      ".gradle/caches/modules-2/files-2.1/keep",
+      ".gradle/caches/modules-2/metadata-2.107/keep",
+      ".gradle/wrapper/dists/gradle-9.9.1-bin/hash/gradle-9.9.1-bin.zip.ok",
+      ".gradle/wrapper/dists/gradle-9.9.1-bin/hash/gradle-9.9.1/bin",
+    ]) {
+      assert.ok(existsSync(join(home, kept)), `${label} kept ${kept}`);
+    }
+  }
 });
 
 test("Mobile core android_native watches every cross-platform file read by Android unit tests", (t) => {
@@ -3643,6 +3752,75 @@ test("Mobile core seeds an isolated runtime SwiftPM directory on cold and warm c
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(readFileSync(join(dir, ".ci/spm/checkouts/fixture"), "utf8"), "cached\n");
   assert.equal(readFileSync(join(dir, "tmp/spm-runtime/checkouts/fixture"), "utf8"), "cached\nchanged\n");
+});
+
+test("Mobile core changes lock step skips desktop-only Cargo.lock churn and triggers on mobile closure edits or missing base", (t) => {
+  const lockStep = YAML.parse(workflow("mobile-core.yml")).jobs.changes.steps.find((step) => step.id === "lock");
+  assert.ok(lockStep);
+  const dir = mkdtempSync(join(tmpdir(), "mobile-lock-step-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => {
+    const res = spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@e", ...args], { cwd: dir, encoding: "utf8" });
+    assert.equal(res.status, 0, `${args.join(" ")}: ${res.stdout}${res.stderr}`);
+    return res.stdout.trim();
+  };
+  mkdirSync(join(dir, "scripts/ci"), { recursive: true });
+  writeFileSync(join(dir, "scripts/ci/mobile-lock-hash.py"), repoFile("scripts/ci/mobile-lock-hash.py"));
+  writeFileSync(join(dir, "rust-toolchain.toml"), '[toolchain]\nchannel = "1.100.0"\n');
+  writeFileSync(join(dir, "Cargo.toml"), '[workspace]\nresolver = "2"\nmembers = []\n');
+  const roots = [
+    "ardia-mobile", "ardia-browsing-core", "ardia-content-rules", "ardia-mobile-store",
+    "ardia-mobile-sync", "ardia-mobile-ux", "ardia-omnibox", "ardia-sync-merge",
+    "ardia-sync-protocol", "ardia-theme", "ardia-uniffi-bindgen",
+    "ardia-ffi", "ardia-import-ffi", "ardia-import-core", "ardia-sync-core", "ardia-crypto",
+  ];
+  const makeLock = (mobileDepVer, desktopDepVer) => [
+    "version = 4",
+    ...roots.map((name) => `\n[[package]]\nname = "${name}"\nversion = "0.3.0"${name === "ardia-mobile" ? '\ndependencies = [\n "mobile-leaf",\n]' : ""}`),
+    `\n[[package]]\nname = "mobile-leaf"\nversion = "${mobileDepVer}"\nchecksum = "m-${mobileDepVer}"`,
+    `\n[[package]]\nname = "ardia-app"\nversion = "0.3.0"\ndependencies = [\n "desktop-leaf",\n]`,
+    `\n[[package]]\nname = "desktop-leaf"\nversion = "${desktopDepVer}"\nchecksum = "d-${desktopDepVer}"`,
+  ].join("\n") + "\n";
+
+  git("init", "-b", "main");
+  writeFileSync(join(dir, "Cargo.lock"), makeLock("1.0.0", "1.0.0"));
+  git("add", ".");
+  git("commit", "-m", "base");
+
+  const runLock = (extraEnv) => {
+    const out = join(dir, "github_output");
+    writeFileSync(out, "");
+    const shim = 'command -v timeout >/dev/null 2>&1 || timeout() { shift; "$@"; }\n';
+    const res = spawnSync("bash", ["-c", shim + lockStep.run], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_OUTPUT: out, FILTER_OUTCOME: "success", RUST_CHANGED: "false", MANIFEST_CHANGED: "true", BEFORE: "", ...extraEnv },
+    });
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split("=")));
+  };
+
+  git("checkout", "-b", "desktop-pr");
+  writeFileSync(join(dir, "Cargo.lock"), makeLock("1.0.0", "2.0.0"));
+  git("commit", "-am", "bump desktop leaf");
+  git("checkout", "main");
+  git("merge", "--no-ff", "desktop-pr", "-m", "pr merge desktop");
+  const desktopRes = runLock({ GITHUB_EVENT_NAME: "pull_request" });
+  assert.equal(desktopRes.manifest_changed, "false");
+  assert.match(desktopRes.mobile_lock_hash, /^[0-9a-f]{64}$/);
+
+  git("checkout", "-b", "mobile-pr", "HEAD^1");
+  writeFileSync(join(dir, "Cargo.lock"), makeLock("1.1.0", "1.0.0"));
+  git("commit", "-am", "bump mobile leaf");
+  git("checkout", "main");
+  git("reset", "--hard", "HEAD^1");
+  git("merge", "--no-ff", "mobile-pr", "-m", "pr merge mobile");
+  const mobileRes = runLock({ GITHUB_EVENT_NAME: "pull_request" });
+  assert.equal(mobileRes.manifest_changed, "true");
+  assert.notEqual(mobileRes.mobile_lock_hash, desktopRes.mobile_lock_hash);
+
+  const missingBaseRes = runLock({ GITHUB_EVENT_NAME: "push", BEFORE: "1111111111111111111111111111111111111111" });
+  assert.equal(missingBaseRes.manifest_changed, "true");
 });
 
 test("Android host library and depfile follow Cargo's emitted path even with a stale default artifact", (t) => {

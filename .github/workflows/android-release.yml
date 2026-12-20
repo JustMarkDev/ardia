@@ -97,26 +97,38 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - id: mobile-lock
+        if: inputs.app == 'native'
+        run: |
+          set -euo pipefail
+          if [ -f scripts/ci/mobile-lock-hash.py ]; then
+            echo "hash=$(python3 -I scripts/ci/mobile-lock-hash.py --lock Cargo.lock --manifest Cargo.toml --toolchain rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+          fi
       - id: rust-env
         if: inputs.app == 'native'
         uses: ./.github/actions/rust-env
         with:
-          cache_prefix: mobile-core-android-v1
-          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          cache_prefix: mobile-core-android-v2
+          lock_hash: ${{ steps.mobile-lock.outputs.hash || hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           target: aarch64-linux-android
       - id: gradle-key
+        env:
+          HASH: ${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
         run: |
-          echo "key=mobile-core-gradle-v1-${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/**/*.gradle*', 'packages/mobile-core/android/**/*.gradle*', 'packages/mobile-core/android/core.properties') }}" >> "$GITHUB_OUTPUT"
+          {
+            echo "prefix=mobile-core-gradle-v3-$HASH-"
+            echo "save_key=mobile-core-gradle-v3-$HASH-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_OUTPUT"
       - id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ steps.gradle-key.outputs.key }}-${{ steps.plan.outputs.commit }}
+          key: ${{ steps.gradle-key.outputs.save_key }}
           restore-keys: |
-            ${{ steps.gradle-key.outputs.key }}-
-            mobile-core-gradle-v1-
+            ${{ steps.gradle-key.outputs.prefix }}
+            mobile-core-gradle-v3-
       - name: The Android SDK parts the build pins
         run: |
           set -euo pipefail
@@ -153,13 +165,35 @@ jobs:
           lock: ${{ steps.rust-env.outputs.lock }}
           save: ${{ steps.rust-env.outputs.save }}
           main_scope: ${{ steps.rust-env.outputs.main_scope }}
-      - if: ${{ success() && steps.gradle.outputs.cache-hit != 'true' }}
+      - name: Trim volatile Gradle files before cache save
+        if: ${{ success() && !startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) }}
+        run: |
+          set -euo pipefail
+          gradle_ver="$(sed -nE 's@^distributionUrl=.*gradle-([0-9][^/]*)-(bin|all)\.zip$@\1@p' apps/android/gradle/wrapper/gradle-wrapper.properties)"
+          rm -rf ~/.gradle/caches/build-cache-* ~/.gradle/caches/*/fileHashes ~/.gradle/caches/*/file-access.bin ~/.gradle/caches/*/transforms ~/.gradle/caches/transforms-* ~/.gradle/caches/*/generated-gradle-jars ~/.gradle/caches/jars-* ~/.gradle/caches/journal-1 ~/.gradle/caches/modules-2/modules-2.lock ~/.gradle/caches/modules-2/gc.properties
+          if [ -d ~/.gradle/wrapper/dists ]; then
+            find ~/.gradle/wrapper/dists -type f -name '*.zip' -delete
+          fi
+          if [ -n "$gradle_ver" ]; then
+            for d in ~/.gradle/caches/[0-9]*; do
+              [ -d "$d" ] || continue
+              [ "$(basename "$d")" = "$gradle_ver" ] || rm -rf "$d"
+            done
+            for d in ~/.gradle/wrapper/dists/gradle-*; do
+              [ -e "$d" ] || continue
+              case "$(basename "$d")" in
+                "gradle-${gradle_ver}-"*) ;;
+                *) rm -rf "$d" ;;
+              esac
+            done
+          fi
+      - if: ${{ success() && !startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ steps.gradle-key.outputs.key }}-${{ steps.plan.outputs.commit }}
+          key: ${{ steps.gradle-key.outputs.save_key }}
       - name: The signing script loads a PKCS12 keystore (a throwaway key)
         run: apps/android/scripts/sign-release-apk.test.sh
       - name: Sign with the release key
