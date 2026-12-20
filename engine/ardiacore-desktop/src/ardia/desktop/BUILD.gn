@@ -149,6 +149,7 @@ source_set("host") {
     "//ui/base",
     "//ui/base/mojom",
     "//ui/base/mojom:ui_base_types",
+    "//ui/display",
     "//ui/events",
     "//ui/gfx",
     "//ui/gfx/codec",

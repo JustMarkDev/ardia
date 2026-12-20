@@ -4,10 +4,12 @@
 #include <memory>
 #include <string>
 
+#include "ardia/desktop/ac_desktop_extension_view_policy.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/values.h"
 #include "chrome/browser/extensions/extension_view.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
@@ -16,6 +18,7 @@
 #include "extensions/browser/extension_host_registry.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_registry_observer.h"
+#include "ui/display/display_observer.h"
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/native_ui_types.h"
 #include "ui/views/widget/widget.h"
@@ -37,6 +40,10 @@ namespace ardia::desktop {
 
 enum class DesktopExtensionViewKind { kPopup, kSidePanel };
 
+base::DictValue PreferredSizeEvent(const std::string& key,
+                                   const gfx::Size& size,
+                                   float content_scale);
+
 struct DesktopExtensionViewOptions {
   DesktopExtensionViewOptions();
   DesktopExtensionViewOptions(DesktopExtensionViewOptions&&);
@@ -52,7 +59,8 @@ class DesktopExtensionView : public extensions::ExtensionView,
                              public BrowserCollectionObserver,
                              public extensions::ExtensionRegistryObserver,
                              public extensions::ExtensionHostRegistry::Observer,
-                             public ProfileObserver {
+                             public ProfileObserver,
+                             public display::DisplayObserver {
  public:
   using Resized = base::RepeatingCallback<void(const gfx::Size&)>;
 
@@ -73,6 +81,8 @@ class DesktopExtensionView : public extensions::ExtensionView,
   views::Widget* widget() const;
   void ShowInactive();
   void SetMaximumWidth(int width);
+  float ContentScale() const;
+  void RefreshContentScale();
 
   gfx::NativeView GetNativeView() override;
   void ResizeDueToAutoResize(content::WebContents* web_contents,
@@ -100,6 +110,9 @@ class DesktopExtensionView : public extensions::ExtensionView,
 
   void OnProfileWillBeDestroyed(Profile* profile) override;
 
+  void OnDisplayMetricsChanged(const display::Display& display,
+                               uint32_t changed_metrics) override;
+
  private:
   DesktopExtensionView(
       std::unique_ptr<extensions::ExtensionViewHost> host,
@@ -122,7 +135,7 @@ class DesktopExtensionView : public extensions::ExtensionView,
   Resized resized_;
   base::OnceClosure closed_;
   base::OnceCallback<void(gfx::NativeWindow)> before_widget_close_;
-  gfx::Size preferred_size_;
+  PopupSizeReport report_;
   gfx::Size maximum_size_;
   std::unique_ptr<views::WidgetDelegate> delegate_;
   std::unique_ptr<views::Widget> widget_;
@@ -136,6 +149,7 @@ class DesktopExtensionView : public extensions::ExtensionView,
                           extensions::ExtensionHostRegistry::Observer>
       hosts_observation_{this};
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
+  display::ScopedOptionalDisplayObserver display_observation_{this};
   base::WeakPtrFactory<DesktopExtensionView> weak_factory_{this};
 };
 

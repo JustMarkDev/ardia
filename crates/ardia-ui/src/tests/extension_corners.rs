@@ -30,6 +30,7 @@ fn popup(size: (f32, f32)) -> ExtensionPopupView {
         name: "Alpha".into(),
         view: Some(handle_of(0x5000)),
         size,
+        content_scale: None,
         sized: true,
     }
 }
@@ -667,4 +668,48 @@ fn an_open_extension_popup_follows_the_appearance_behind_its_page(cx: &mut TestA
     assert_one_card_layer(&popup_body_fills(&browser, cx), dark, "dark again");
     assert_page_background(&browser, cx, "extension-popup");
     motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_popup_the_engine_draws_at_a_larger_scale_gets_a_card_that_holds_all_of_it(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let window_scale = cx.in_window(browser.handle.into(), |_, window, _| window.scale_factor());
+    for (content_scale, grows) in [
+        (None, 1.0),
+        (Some(window_scale), 1.0),
+        (Some(window_scale * 1.25), 1.25),
+    ] {
+        browser.host.set_extension_popup(
+            browser.window.clone(),
+            Some(ExtensionPopupView {
+                content_scale,
+                ..popup((240.0, 300.0))
+            }),
+        );
+        assert_eq!(
+            browser
+                .host
+                .extension_popup(&browser.window)
+                .and_then(|popup| popup.content_scale),
+            content_scale,
+            "the host hands back the scale the engine reported"
+        );
+        settle(&browser, cx);
+        let body = popup_body(&browser, cx);
+        for (drawn, page) in [(body.size.width, 240.0), (body.size.height, 300.0)] {
+            let drawn = f32::from(drawn);
+            let needed = page * grows;
+            assert!(
+                drawn >= needed - 1e-3,
+                "{content_scale:?}: card body {drawn} is smaller than the page's {needed} points"
+            );
+            assert!(
+                drawn <= needed + 1.0,
+                "{content_scale:?}: card body {drawn} is more than a point larger than the page's {needed}"
+            );
+        }
+    }
 }

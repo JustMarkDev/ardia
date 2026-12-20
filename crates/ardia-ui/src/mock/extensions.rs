@@ -36,6 +36,7 @@ impl MockUiHost {
                         popup.name,
                         popup.view.map_or(0, |view| view.as_ptr() as usize),
                         popup.size,
+                        popup.content_scale,
                         popup.sized,
                     ),
                 ),

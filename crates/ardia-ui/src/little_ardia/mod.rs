@@ -1648,8 +1648,13 @@ impl LittleArdiaWindowView {
                 )
             })
             .when_some(popup, |this, popup| {
-                let card =
-                    crate::popovers::extensions::extension_popup(&chrome, &popup, width, body);
+                let card = crate::popovers::extensions::extension_popup(
+                    &chrome,
+                    &popup,
+                    width,
+                    window.scale_factor(),
+                    body,
+                );
                 this.child(deferred(card).with_priority(overlay_layers::POPOVER_PRIORITY))
             })
             .when_some(toast_layer, |this, toasts| {

@@ -66,6 +66,7 @@ pub(super) fn shoot_an_extension_popup_before_its_page_paints() {
                 name: "Popup".into(),
                 view: None,
                 size: (320.0, 400.0),
+                content_scale: None,
                 sized: true,
             }),
         );

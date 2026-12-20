@@ -302,7 +302,7 @@ pub enum HostCall {
     },
 }
 
-type PopupRecord = (String, String, usize, (f32, f32), bool);
+type PopupRecord = (String, String, usize, (f32, f32), Option<f32>, bool);
 type SidePanelRecord = (String, String, Option<Arc<Image>>, usize);
 
 pub struct HookAsk {
@@ -2265,13 +2265,14 @@ impl UiHost for MockUiHost {
     }
 
     fn extension_popup(&self, window_id: &WindowId) -> Option<ExtensionPopupView> {
-        let (extension_id, name, view, size, sized) =
+        let (extension_id, name, view, size, content_scale, sized) =
             self.recorded.lock().popups.get(window_id).cloned()?;
         Some(ExtensionPopupView {
             extension_id,
             name,
             view: (view != 0).then_some(NativeViewHandle(view as *mut c_void)),
             size,
+            content_scale,
             sized,
         })
     }

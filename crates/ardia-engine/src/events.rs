@@ -218,6 +218,7 @@ pub enum EngineEvent {
     PreferredSizeChanged {
         tab: EngineTabId,
         size: Size,
+        content_scale: Option<f64>,
     },
     ResizeAcked {
         tab: EngineTabId,

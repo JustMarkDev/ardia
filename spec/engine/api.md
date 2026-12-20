@@ -717,6 +717,11 @@ Everything `decode_bridge_value` decodes except `TAB_TOPIC_EVENTS` and `MAC_ONLY
 | Context menu | `contextMenuCommand`, `contextMenuShown`, `shareFromContextMenu` | the same names |
 | App | `openUrls`, `openWindow`, `continueActivity`, `reopen`, `menuCommand` | `OpenUrls`, `WindowRequested`, `ContinuedActivity`, `DockReopen`, `MenuCommand` |
 
+`preferredSize` carries an extension popup's autoresized `width` and `height` in Chromium DIPs and, from v2 Windows and Linux
+engines, the `scale` Chromium draws the popup at (`RenderWidgetHostView::GetDeviceScaleFactor`). On Windows that
+scale folds in the accessibility text size, so it can differ from the window's DPI scale; the app sizes the popup card
+as `width * scale / window scale` and treats a missing `scale` as the window's own.
+
 ## Questions
 
 Some engine decisions need the app's answer before the engine can go on (a key the page is about to get, whether a

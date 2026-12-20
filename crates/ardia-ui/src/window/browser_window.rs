@@ -6607,7 +6607,14 @@ impl BrowserWindowView {
             .when_some(popup, |this, popup| {
                 let width = crate::scale::points(window.viewport_size().width);
                 this.child(
-                    deferred(extension_popup(&chrome, &popup, width, popup_body)).with_priority(2),
+                    deferred(extension_popup(
+                        &chrome,
+                        &popup,
+                        width,
+                        window.scale_factor(),
+                        popup_body,
+                    ))
+                    .with_priority(2),
                 )
             })
             .when(command_bar_open || catcher_occludes, |this| {

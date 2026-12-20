@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import pathlib
+import re
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -26,6 +27,17 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.tab_calls = (WIN / 'tab_calls.cc').read_text()
         self.desktop_tab_calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
         self.extension_view = (DESKTOP / 'ac_desktop_extension_view.cc').read_text()
+
+    def test_every_host_entry_point_outside_the_class_is_public(self):
+        header = (WIN / 'host.h').read_text()
+        body = header[header.index('class Host '):]
+        public = body[body.index(' public:'):body.index(' private:')]
+        declared = set(re.findall(r'\b([A-Z][A-Za-z0-9]*)\(', public))
+        called = set()
+        for source in sorted(WIN.glob('*.cc')):
+            called.update(re.findall(r'Host::Get\(\)\s*->\s*([A-Za-z0-9]+)\s*\(', source.read_text()))
+        self.assertIn('ExtensionViewPlaced', called)
+        self.assertEqual(called - declared, set())
 
     def test_devtools_uses_shared_tab_observation_and_close(self):
         state = (WIN / 'tab_state.cc').read_text()
@@ -117,7 +129,9 @@ class WindowsApiV2Tests(unittest.TestCase):
 
         self.assertLess(finish.index('MakeBareExtensionView('),
                         finish.index('::SetWindowSubclass(hwnd, &ExtensionViewProcedure'))
-        self.assertIn('view->SetMaximumWidth(PopupMaxWidthIn(parent))', finish)
+        self.assertIn('view->SetMaximumWidth(PopupMaxWidthIn(parent, *view))', finish)
+        max_width = method_body(self.host, 'int PopupMaxWidthIn(')
+        self.assertIn('view.ContentScale()', max_width)
 
         procedure = method_body(self.host, 'LRESULT CALLBACK ExtensionViewProcedure(')
         self.assertIn('HostedAsChild(window)', procedure)
@@ -138,7 +152,18 @@ class WindowsApiV2Tests(unittest.TestCase):
         moved = method_body(self.host, 'void Host::ParentMoved(')
         self.assertIn('FitExtensionViewsTo(parent)', moved)
         fit = method_body(self.host, 'void Host::FitExtensionViewsTo(')
-        self.assertIn('SetMaximumWidth(width)', fit)
+        self.assertIn('RefreshExtensionViewScales(parent);', fit)
+        self.assertIn('base::BindOnce(&Host::RefreshExtensionViewScales', fit)
+        refresh = method_body(self.host, 'void Host::RefreshExtensionViewScales(')
+        self.assertLess(refresh.index('PopupMaxWidthIn(parent, *entry.second.view)'),
+                        refresh.index('RefreshContentScale()'))
+        placed = method_body(self.host, 'void Host::ExtensionViewPlaced(')
+        self.assertIn('base::BindOnce(&Host::RefreshExtensionViewScales', placed)
+        self.assertIn('RefreshesScaleOn(message)', procedure)
+        self.assertLess(procedure.index('::DefSubclassProc(window, message'),
+                        procedure.index('ExtensionViewPlaced(window)'))
+        self.assertIn('static_assert(extension_view_policy::kWindowPosChanged == WM_WINDOWPOSCHANGED);',
+                      self.host)
         self.assertIn('EnableAutoResize(kPopupMinimum, maximum_size_)', self.extension_view)
 
         detach = method_body(self.host, 'void Host::DetachWindow(')
@@ -164,7 +189,27 @@ class WindowsApiV2Tests(unittest.TestCase):
         self.assertLess(closed.index('extension_views_.erase(found)'), closed.index('"windowClose"'))
 
         resized = method_body(self.host, 'void Host::ExtensionViewResized(')
-        self.assertIn('"preferredSize"', resized)
+        self.assertIn('ardia::desktop::PreferredSizeEvent(', resized)
+        self.assertIn('ContentScale()', resized)
+        self.assertLess(resized.index('SetMaximumWidth(PopupMaxWidthIn('),
+                        resized.index('PreferredSizeEvent('))
+        auto_resize = self.extension_view[self.extension_view.index('void DesktopExtensionView::ResizeDueToAutoResize('):]
+        auto_resize = auto_resize[:auto_resize.index('\n}\n')]
+        self.assertIn('report_.Take(new_size.width(), new_size.height(), ContentScale())', auto_resize)
+        rescale = self.extension_view[self.extension_view.index('void DesktopExtensionView::RefreshContentScale('):]
+        rescale = rescale[:rescale.index('\n}\n')]
+        self.assertIn('report_.Rescale(ContentScale())', rescale)
+        metrics = self.extension_view[self.extension_view.index('void DesktopExtensionView::OnDisplayMetricsChanged('):]
+        metrics = metrics[:metrics.index('\n}\n')]
+        self.assertIn('DISPLAY_METRIC_DEVICE_SCALE_FACTOR', metrics)
+        self.assertIn('&DesktopExtensionView::RefreshContentScale', metrics)
+        event = self.extension_view[self.extension_view.index('base::DictValue PreferredSizeEvent('):]
+        event = event[:event.index('\n}\n')]
+        self.assertIn('"preferredSize"', event)
+        self.assertIn('event.Set("scale"', event)
+        scale = self.extension_view[self.extension_view.index('float DesktopExtensionView::ContentScale('):]
+        scale = scale[:scale.index('\n}\n')]
+        self.assertIn('GetDeviceScaleFactor()', scale)
 
         info = method_body(self.host, 'base::DictValue Host::Info(')
         self.assertNotIn('"askBeforeTerminating"', info)

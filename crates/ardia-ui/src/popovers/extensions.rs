@@ -58,7 +58,24 @@ pub fn anchor_probe(window: &WindowId, slot: &str) -> AnyElement {
     .into_any_element()
 }
 
-pub fn popup_size(popup: &ExtensionPopupView) -> (f32, f32) {
+fn usable_scale(scale: f32) -> Option<f32> {
+    (scale.is_finite() && scale > 0.0).then_some(scale)
+}
+
+pub fn content_points(
+    dips: f32,
+    content_scale: Option<f32>,
+    window_scale: f32,
+    interface_scale: f32,
+) -> f32 {
+    let window = usable_scale(window_scale).unwrap_or(1.0);
+    let content = content_scale.and_then(usable_scale).unwrap_or(window);
+    let interface = usable_scale(interface_scale).unwrap_or(1.0);
+    let device = (dips * content - 1e-3).ceil();
+    device / window / interface
+}
+
+pub fn popup_size(popup: &ExtensionPopupView, window_scale: f32) -> (f32, f32) {
     let (width, height) = if popup.sized { popup.size } else { POPUP_MIN };
     let clamp = |value: f32, min: f32, max: f32| {
         if value.is_finite() {
@@ -67,9 +84,17 @@ pub fn popup_size(popup: &ExtensionPopupView) -> (f32, f32) {
             min
         }
     };
+    let points = |dips: f32| {
+        content_points(
+            dips,
+            popup.content_scale,
+            window_scale,
+            crate::scale::current(),
+        )
+    };
     (
-        clamp(width, POPUP_MIN.0, POPUP_MAX.0) + 1.0,
-        clamp(height, POPUP_MIN.1, POPUP_MAX.1) + 1.0,
+        points(clamp(width, POPUP_MIN.0, POPUP_MAX.0)) + 1.0,
+        points(clamp(height, POPUP_MIN.1, POPUP_MAX.1)) + 1.0,
     )
 }
 
@@ -138,9 +163,10 @@ pub fn extension_popup(
     c: &Chrome,
     popup: &ExtensionPopupView,
     window_width: f32,
+    window_scale: f32,
     body: Option<AnyElement>,
 ) -> AnyElement {
-    let (width, height) = popup_size(popup);
+    let (width, height) = popup_size(popup, window_scale);
     let width = fitted_width(width, window_width);
     let anchor = anchor_of(&c.window.id, &popup.extension_id)
         .map(|bounds| {
@@ -197,25 +223,119 @@ mod tests {
             name: "X".into(),
             view: None,
             size,
+            content_scale: None,
             sized,
         }
     }
 
     #[test]
     fn popups_size_like_the_old_action_popup() {
-        assert_eq!(popup_size(&popup((320.0, 480.0), true)), (321.0, 481.0));
-        assert_eq!(popup_size(&popup((5000.0, 1.0), true)), (801.0, 26.0));
         assert_eq!(
-            popup_size(&popup((f32::NAN, f32::INFINITY), true)),
+            popup_size(&popup((320.0, 480.0), true), 1.0),
+            (321.0, 481.0)
+        );
+        assert_eq!(popup_size(&popup((5000.0, 1.0), true), 1.0), (801.0, 26.0));
+        assert_eq!(
+            popup_size(&popup((f32::NAN, f32::INFINITY), true), 1.0),
             (26.0, 26.0)
         );
-        assert_eq!(popup_size(&popup((320.0, 480.0), false)), (26.0, 26.0));
+        assert_eq!(popup_size(&popup((320.0, 480.0), false), 1.0), (26.0, 26.0));
+    }
+
+    fn scaled(size: (f32, f32), content_scale: Option<f32>) -> ExtensionPopupView {
+        ExtensionPopupView {
+            content_scale,
+            ..popup(size, true)
+        }
+    }
+
+    #[test]
+    fn a_popup_drawn_larger_than_the_window_scale_gets_a_card_that_holds_all_of_it() {
+        assert_eq!(
+            popup_size(&scaled((320.0, 480.0), Some(1.1)), 1.0),
+            (353.0, 529.0)
+        );
+        assert_eq!(
+            popup_size(&scaled((800.0, 600.0), Some(1.1)), 1.0),
+            (881.0, 661.0)
+        );
+        assert_eq!(
+            popup_size(&scaled((320.0, 480.0), Some(1.875)), 1.5),
+            (401.0, 601.0)
+        );
+    }
+
+    #[test]
+    fn a_popup_without_an_engine_scale_follows_the_window_scale() {
+        for window_scale in [1.0, 1.25, 1.5, 2.0] {
+            let (width, height) = popup_size(&scaled((320.0, 480.0), None), window_scale);
+            assert_eq!((width, height), (321.0, 481.0), "{window_scale}");
+            let (width, height) =
+                popup_size(&scaled((320.0, 480.0), Some(window_scale)), window_scale);
+            assert_eq!((width, height), (321.0, 481.0), "{window_scale}");
+        }
+        for unusable in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                popup_size(&scaled((320.0, 480.0), Some(unusable)), 1.0),
+                (321.0, 481.0)
+            );
+        }
+    }
+
+    #[test]
+    fn every_scale_mix_gives_the_page_at_least_its_device_pixels() {
+        let content_scales = [
+            None,
+            Some(1.0),
+            Some(1.1),
+            Some(1.25),
+            Some(1.5),
+            Some(1.65),
+            Some(2.25),
+            Some(3.0),
+        ];
+        let window_scales = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+        for interface in [0.8, 0.9, 1.0, 1.1, 1.25, 1.5] {
+            for content_scale in content_scales {
+                for window_scale in window_scales {
+                    for dips in (25..=800).step_by(7) {
+                        let dips = dips as f32;
+                        let points = content_points(dips, content_scale, window_scale, interface);
+                        let card = (points * interface * window_scale).round();
+                        let page = dips * content_scale.unwrap_or(window_scale);
+                        assert!(
+                            card + 0.01 >= page.floor(),
+                            "{dips} dips at {content_scale:?} on {window_scale} with interface {interface}: card {card} < page {page}"
+                        );
+                        assert!(
+                            card <= page.ceil() + 1.0,
+                            "{dips} dips at {content_scale:?} on {window_scale} with interface {interface}: card {card} >> page {page}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_interface_scale_never_shrinks_a_popup_below_its_page() {
+        crate::scale::for_each_test_scale(|interface| {
+            let (width, height) = popup_size(&scaled((320.0, 480.0), None), 1.0);
+            assert!(
+                ((width - 1.0) * interface - 320.0).abs() < 0.01,
+                "{interface}"
+            );
+            assert!(
+                ((height - 1.0) * interface - 480.0).abs() < 0.01,
+                "{interface}"
+            );
+        });
     }
 
     #[test]
     fn popups_wider_than_the_window_shrink_to_fit_between_its_edges() {
         let window_width = 600.0;
-        let (width, _) = popup_size(&popup((800.0, 480.0), true));
+        let (width, _) = popup_size(&popup((800.0, 480.0), true), 1.0);
         let width = fitted_width(width, window_width);
         let (left, _) = popup_origin((560.0, 10.0, 28.0, 28.0), width, window_width);
         assert_eq!(width, 584.0);

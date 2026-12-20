@@ -508,6 +508,7 @@ fn answer_host(browser: &Browser, cx: &mut TestAppContext, case: &Case, tab: Tab
                 name: "Alpha".into(),
                 view: None,
                 size: (280.0, 220.0),
+                content_scale: None,
                 sized: true,
             };
             browser

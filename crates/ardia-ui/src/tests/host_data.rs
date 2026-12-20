@@ -213,6 +213,7 @@ fn an_extension_popup_cuts_no_page_hole_until_it_is_sized_and_shown(cx: &mut Tes
         name: "Alpha".into(),
         view: None,
         size: (400.0, 300.0),
+        content_scale: None,
         sized,
     };
     browser.redraw(cx);
@@ -250,6 +251,7 @@ fn an_extension_popup_waits_for_its_size_and_closes_on_escape(cx: &mut TestAppCo
         name: "Alpha".into(),
         view: None,
         size: (2000.0, 300.0),
+        content_scale: None,
         sized,
     };
     browser

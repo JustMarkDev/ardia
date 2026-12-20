@@ -2984,14 +2984,12 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void ExtensionViewResized(const std::string& key, const gfx::Size& size) {
-    if (!extension_views_.contains(key)) {
+    auto found = extension_views_.find(key);
+    if (found == extension_views_.end() || !found->second.view) {
       return;
     }
-    Emit("bridge", base::DictValue()
-                       .Set("event", "preferredSize")
-                       .Set("key", key)
-                       .Set("width", size.width())
-                       .Set("height", size.height()));
+    Emit("bridge", ardia::desktop::PreferredSizeEvent(
+                       key, size, found->second.view->ContentScale()));
   }
 
   void ExtensionViewClosed(const std::string& key) {

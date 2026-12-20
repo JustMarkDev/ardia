@@ -74,6 +74,7 @@ class Host : public TabStripModelObserver,
   void ParentMoved(HWND parent);
   void ParentActivated(HWND parent);
   void ExtensionViewFocusChanged(HWND window, bool focused);
+  void ExtensionViewPlaced(HWND window);
   bool DockedDevToolsFocused(HWND window) const;
   bool HandOverWindowCommand(HWND window, WPARAM command, LPARAM point);
   void HoldPagePlace(HWND window, WINDOWPOS& change);
@@ -156,6 +157,7 @@ class Host : public TabStripModelObserver,
   void ExtensionViewResized(const std::string& key, const gfx::Size& size);
   void ExtensionViewClosed(const std::string& key);
   void FitExtensionViewsTo(HWND parent);
+  void RefreshExtensionViewScales(HWND parent);
   void CloseExtensionViewsOf(HWND parent);
   void DispatchEngineOp(const base::DictValue& args, ValueReply reply);
   static void ReadClipboardText(ValueReply reply);

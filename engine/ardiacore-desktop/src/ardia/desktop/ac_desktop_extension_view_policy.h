@@ -1,10 +1,47 @@
 #ifndef ARDIA_DESKTOP_AC_DESKTOP_EXTENSION_VIEW_POLICY_H_
 #define ARDIA_DESKTOP_AC_DESKTOP_EXTENSION_VIEW_POLICY_H_
 
+#include <cmath>
 #include <map>
 #include <string>
 
 namespace ardia::desktop {
+
+inline bool UsableContentScale(float scale) {
+  return std::isfinite(scale) && scale > 0;
+}
+
+class PopupSizeReport {
+ public:
+  bool Take(int width, int height, float scale) {
+    const bool rescaled = UsableContentScale(scale) &&
+                          std::fabs(scale - scale_) > kScaleTolerance;
+    if (sized_ && width == width_ && height == height_ && !rescaled) {
+      return false;
+    }
+    sized_ = true;
+    width_ = width;
+    height_ = height;
+    if (rescaled) {
+      scale_ = scale;
+    }
+    return true;
+  }
+
+  bool Rescale(float scale) { return sized_ && Take(width_, height_, scale); }
+
+  bool sized() const { return sized_; }
+  int width() const { return width_; }
+  int height() const { return height_; }
+  float scale() const { return scale_; }
+
+ private:
+  static constexpr float kScaleTolerance = 1e-3f;
+  bool sized_ = false;
+  int width_ = 0;
+  int height_ = 0;
+  float scale_ = 0;
+};
 
 template <typename Browser, typename Hosted, typename Window, typename Profile>
 Browser* ShownBrowserIn(const std::map<Browser*, Hosted>& hosted,

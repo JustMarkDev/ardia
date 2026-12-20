@@ -93,7 +93,8 @@ class AppExtensionViewTests(unittest.TestCase):
         closed = body(self.host, 'void ExtensionViewClosed(')
         self.assertLess(closed.index('"windowClose"'), closed.index('extension_views_.erase(found)'))
         resized = body(self.host, 'void ExtensionViewResized(')
-        self.assertIn('"preferredSize"', resized)
+        self.assertIn('ardia::desktop::PreferredSizeEvent(', resized)
+        self.assertIn('ContentScale()', resized)
         for teardown in ('OnBrowserClosed', 'OnExtensionUnloaded', 'OnProfileWillBeDestroyed', 'OnShutdown',
                          'OnExtensionHostRegistryShutdown'):
             method = self.view[self.view.index(f'void DesktopExtensionView::{teardown}('):]

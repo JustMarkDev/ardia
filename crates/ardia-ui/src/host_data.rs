@@ -254,6 +254,7 @@ pub struct ExtensionPopupView {
     pub name: String,
     pub view: Option<NativeViewHandle>,
     pub size: (f32, f32),
+    pub content_scale: Option<f32>,
     pub sized: bool,
 }
 
