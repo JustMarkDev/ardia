@@ -63,7 +63,8 @@ holds the rest.
 - CI runs on GitHub's free hosted runners; the [runner allowlist](ci-runners.md) names the Blacksmith exceptions.
   On fresh Mac releases, `gpui-smoke` and `gpui-invariants` consume the signed ZIP while `appcast-deltas` builds
   Sparkle updates on `macos-26`. Both `gpui-update-smoke` and `publish` require that feed.
-  `intel-launch` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622).
+  `intel-launch` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622). `engine-ci.yml` `main-mac` runs on
+  `blacksmith-6vcpu-macos-27` and overlaps `publish.sh` (using `AC_LOCK_ROOT=$dest/.locks`) with `mac_tree.sh pack`.
   Linux x64 uses 8 vCPUs for all `ci-package` builds, including full CI, and 16 vCPUs for versioned releases.
   Each non-release Linux display smoke runs on its own free runner.
   Versioned Linux builds fan out to three free native packaging jobs per CPU. The tar lane runs X11 and

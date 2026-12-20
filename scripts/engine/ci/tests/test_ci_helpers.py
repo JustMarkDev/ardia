@@ -1456,6 +1456,115 @@ esac
                 self.assertIn(f"steps.plan.outputs.row-{platform}", workflow)
                 self.assertIn(f"steps.publish.outputs.row-{platform} || steps.todo.outputs.row-{platform}", body)
 
+    def test_main_mac_overlaps_publish_and_pack_with_isolated_lock_root(self):
+        publish_sh = (CI / "publish.sh").read_text()
+        self.assertIn("AC_LOCK_ROOT=$dest/.locks", publish_sh)
+        self.assertNotIn("AC_LOCK_ROOT=$root/.locks", publish_sh)
+        workflow = (CI.parents[2] / ".github/workflows/engine-ci.yml").read_text()
+        main_mac = workflow.split("\n  main-mac:\n", 1)[1].split("\n\n  ", 1)[0]
+        self.assertIn("runs-on: blacksmith-6vcpu-macos-27", main_mac)
+        publish_step = main_mac.split("      - id: publish\n", 1)[1].split("      - id: pack\n", 1)[0]
+        pack_step = main_mac.split("      - id: pack\n", 1)[1].split("      - id: upload-overlay\n", 1)[0]
+        pub_script = "\n".join(line[10:] for line in publish_step.split("        run: |\n", 1)[1].splitlines())
+        pack_script = "\n".join(line[10:] for line in pack_step.split("        run: |\n", 1)[1].splitlines())
+        pack_script = (pack_script
+                       .replace("${{ matrix.platform }}", "mac-arm64")
+                       .replace("${{ steps.prefix.outputs.prefix }}", "engine-mac-g1-27A-27")
+                       .replace("${{ github.run_id }}-${{ github.run_attempt }}", "9-1"))
+        for pub_rc, pack_rc in ((0, 0), (1, 0), (0, 2)):
+            case_dir = self.tmp / f"overlap-{pub_rc}-{pack_rc}"
+            repo = case_dir / "repo"
+            runner_temp = case_dir / "temp"
+            parts = case_dir / "parts"
+            index_dir = case_dir / "index"
+            tree_root = case_dir / "tree"
+            for folder in (repo / "scripts/engine/ci", runner_temp, parts, tree_root):
+                folder.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                            "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "c"], check=True)
+            started = case_dir / "started"
+            write(repo / "scripts/engine/ci/publish.sh", f"""#!/usr/bin/env bash
+set -euo pipefail
+[ -z "${{TRIPWIRE_KEY:-}}" ] || exit 91
+echo pub >> "{started}"
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  grep -qx pack "{started}" 2>/dev/null && break
+  sleep 0.05
+done
+grep -qx pack "{started}" || exit 92
+echo "row-mac-arm64=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tengine-aaaaaaaaaaaa\tbbbb"
+exit {pub_rc}
+""", 0o755)
+            write(repo / "scripts/engine/ci/mac_tree.sh", f"""#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = pack ]; then
+  [ -z "${{GH_TOKEN:-}}" ] || exit 93
+  echo pack >> "{started}"
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    grep -qx pub "{started}" 2>/dev/null && break
+    sleep 0.05
+  done
+  grep -qx pub "{started}" || exit 94
+  mkdir -p "{parts}"
+  echo '{{}}' > "{parts}/index.json"
+  exit {pack_rc}
+fi
+echo "overlay=k-overlay"
+echo "out=k-out"
+echo "listing=k-listing"
+""", 0o755)
+            pub_out_file = case_dir / "pub_github_output"
+            pub_out_file.write_text("")
+            env = dict(os.environ, RUNNER_TEMP=str(runner_temp), TREE_ROOT_MAC=str(tree_root),
+                       MAC_PARTS=str(parts), MAC_INDEX=str(index_dir), GITHUB_OUTPUT=str(pub_out_file),
+                       GH_TOKEN="tok", TRIPWIRE_KEY="secret", PLATFORM="mac-arm64",
+                       PREFIX="engine-mac-g1-27A-27", RUN_ID="9-1", BUILD_STATUS="complete")
+            r_pub = subprocess.run(["bash", "-c", pub_script], cwd=repo, capture_output=True, text=True, env=env)
+            self.assertEqual(r_pub.returncode, pub_rc, (pub_rc, pack_rc, r_pub.stdout, r_pub.stderr))
+            outputs = dict(line.split("=", 1) for line in pub_out_file.read_text().splitlines() if "=" in line)
+            self.assertEqual(outputs.get("packed"), "true" if pack_rc == 0 else "false")
+            if pub_rc == 0:
+                self.assertIn("row-mac-arm64", outputs)
+            else:
+                self.assertNotIn("row-mac-arm64", outputs)
+            pack_out_file = case_dir / "pack_github_output"
+            pack_out_file.write_text("")
+            pack_env = dict(env, GITHUB_OUTPUT=str(pack_out_file), PACKED=outputs.get("packed", ""),
+                            PACK_CODE=outputs.get("pack_code", ""))
+            r_pack = subprocess.run(["bash", "-c", pack_script], cwd=repo, capture_output=True, text=True, env=pack_env)
+            self.assertEqual(r_pack.returncode, pack_rc, (pub_rc, pack_rc, r_pack.stdout, r_pack.stderr))
+            if pack_rc == 0:
+                self.assertTrue((index_dir / "index.json").is_file())
+                self.assertIn("overlay=k-overlay", pack_out_file.read_text())
+            else:
+                self.assertFalse((index_dir / "index.json").exists())
+        fallback_dir = self.tmp / "overlap-fallback"
+        repo = fallback_dir / "repo"
+        parts = fallback_dir / "parts"
+        index_dir = fallback_dir / "index"
+        (repo / "scripts/engine/ci").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                        "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "c"], check=True)
+        write(repo / "scripts/engine/ci/mac_tree.sh", f"""#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = pack ]; then
+  mkdir -p "{parts}"
+  echo '{{"fallback":true}}' > "{parts}/index.json"
+  exit 0
+fi
+echo "overlay=fb-overlay"
+""", 0o755)
+        fb_out = fallback_dir / "fb_out"
+        fb_out.write_text("")
+        fb_env = dict(os.environ, TREE_ROOT_MAC=str(fallback_dir / "tree"), MAC_PARTS=str(parts),
+                      MAC_INDEX=str(index_dir), GITHUB_OUTPUT=str(fb_out), PACKED="", PACK_CODE="")
+        r_fb = subprocess.run(["bash", "-c", pack_script], cwd=repo, capture_output=True, text=True, env=fb_env)
+        self.assertEqual(r_fb.returncode, 0, r_fb.stdout + r_fb.stderr)
+        self.assertIn('"fallback":true', (index_dir / "index.json").read_text())
+        self.assertIn("overlay=fb-overlay", fb_out.read_text())
+
     def test_each_cpu_is_published_by_its_own_table(self):
         import plan
         root = self.tmp / "root"

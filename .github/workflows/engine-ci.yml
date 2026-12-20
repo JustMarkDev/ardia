@@ -523,7 +523,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON(needs.plan.outputs.macrunner) }}
-    runs-on: blacksmith-12vcpu-macos-27
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 300
     environment: engine-publish
     concurrency:
@@ -595,11 +595,59 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/engine/ci/publish.sh --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --dest "$RUNNER_TEMP/engine" >> "$GITHUB_OUTPUT"
+          PLATFORM: ${{ matrix.platform }}
+          PREFIX: ${{ steps.prefix.outputs.prefix }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          BUILD_STATUS: ${{ steps.build.outputs.status }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          pub_out=$RUNNER_TEMP/publish.out
+          pack_log=$RUNNER_TEMP/pack.log
+          : > "$pub_out"
+          pub_pid=""
+          pack_pid=""
+          trap 'for pid in "$pub_pid" "$pack_pid"; do [ -z "$pid" ] || kill "$pid" 2>/dev/null || true; done' EXIT
+          env -u TRIPWIRE_KEY scripts/engine/ci/publish.sh --platform "$PLATFORM" --root "$TREE_ROOT_MAC" --dest "$RUNNER_TEMP/engine" > "$pub_out" &
+          pub_pid=$!
+          if [ "$BUILD_STATUS" = complete ] || [ "$BUILD_STATUS" = stopped ]; then
+            env -u GH_TOKEN scripts/engine/ci/mac_tree.sh pack --platform "$PLATFORM" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS" --prefix "$PREFIX" --run "$RUN_ID" --commit "$commit" --complete > "$pack_log" 2>&1 &
+            pack_pid=$!
+          fi
+          pub_rc=0
+          wait "$pub_pid" || pub_rc=$?
+          pub_pid=""
+          pack_rc=""
+          if [ -n "$pack_pid" ]; then
+            pack_rc=0
+            wait "$pack_pid" || pack_rc=$?
+            pack_pid=""
+            cat "$pack_log"
+          fi
+          trap - EXIT
+          if [ "$pack_rc" = 0 ]; then
+            echo "packed=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$pack_rc" ]; then
+            echo "packed=false" >> "$GITHUB_OUTPUT"
+            echo "pack_code=$pack_rc" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$pub_rc" = 0 ]; then
+            cat "$pub_out" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$pub_rc"
       - id: pack
         if: ${{ !cancelled() && steps.todo.outputs.needed == 'true' && (steps.build.outputs.status == 'complete' || steps.build.outputs.status == 'stopped') }}
+        env:
+          PACKED: ${{ steps.publish.outputs.packed }}
+          PACK_CODE: ${{ steps.publish.outputs.pack_code }}
         run: |
-          scripts/engine/ci/mac_tree.sh pack --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS" --prefix "${{ steps.prefix.outputs.prefix }}" --run "${{ github.run_id }}-${{ github.run_attempt }}" --commit "$(git rev-parse HEAD)" --complete
+          if [ "$PACKED" = false ]; then
+            echo "::error::mac_tree.sh pack failed with exit ${PACK_CODE:-1}"
+            exit "${PACK_CODE:-1}"
+          fi
+          if [ "$PACKED" != true ]; then
+            scripts/engine/ci/mac_tree.sh pack --platform "${{ matrix.platform }}" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS" --prefix "${{ steps.prefix.outputs.prefix }}" --run "${{ github.run_id }}-${{ github.run_attempt }}" --commit "$(git rev-parse HEAD)" --complete
+          fi
           scripts/engine/ci/mac_tree.sh keys --parts "$MAC_PARTS" >> "$GITHUB_OUTPUT"
           rm -rf "$MAC_INDEX" && mkdir -p "$MAC_INDEX" && cp "$MAC_PARTS/index.json" "$MAC_INDEX/index.json"
       - id: upload-overlay

@@ -3790,3 +3790,23 @@ test("the cargo-path checkout and filter checks catch a helper left out of a con
     assert.ok(!loadsCargoPath(names), names);
   }
 });
+
+test("release preflight waits boundedly for in-progress checks and engine main-mac overlaps publish with pack on 6vcpu", () => {
+  const release = YAML.parse(workflow("release.yml"));
+  assert.equal(release.concurrency["cancel-in-progress"], false);
+  assert.ok(release.jobs.preflight["timeout-minutes"] >= 12);
+  const plan = release.jobs.preflight.steps.find((step) => step.id === "plan").run;
+  assert.match(plan, /RELEASE_PREFLIGHT_WAIT_INTERVAL:-20/);
+  assert.match(plan, /RELEASE_PREFLIGHT_WAIT_BUDGET:-360/);
+  assert.ok(plan.indexOf("has failed checks:") < plan.indexOf("while [ -n \"$unfinished\" ]"));
+
+  const engine = YAML.parse(workflow("engine-ci.yml"));
+  assert.equal(engine.jobs["main-mac"]["runs-on"], "blacksmith-6vcpu-macos-27");
+  assert.equal(engine.jobs["main-mac"].concurrency["cancel-in-progress"], false);
+  const publish = engine.jobs["main-mac"].steps.find((step) => step.id === "publish");
+  const pack = engine.jobs["main-mac"].steps.find((step) => step.id === "pack");
+  assert.match(publish.run, /env -u TRIPWIRE_KEY scripts\/engine\/ci\/publish\.sh/);
+  assert.match(publish.run, /env -u GH_TOKEN scripts\/engine\/ci\/mac_tree\.sh pack/);
+  assert.equal(pack.env.PACKED, "${{ steps.publish.outputs.packed }}");
+  assert.match(repoFile("scripts/engine/ci/publish.sh"), /AC_LOCK_ROOT=\$dest\/\.locks/);
+});

@@ -15,7 +15,7 @@ const BLACKSMITH_ALLOWED = {
     "pr-mac": "blacksmith-12vcpu-macos-27",
     keepalive: "blacksmith-2vcpu-ubuntu-2404",
     "main-tree": "blacksmith-32vcpu-ubuntu-2404",
-    "main-mac": "blacksmith-12vcpu-macos-27",
+    "main-mac": "blacksmith-6vcpu-macos-27",
   },
   "engine-seed-mac.yml": { chunk: "blacksmith-12vcpu-macos-27" },
   "engine-series-base.yml": { "pack-linux": "blacksmith-32vcpu-ubuntu-2404", "pack-mac": "blacksmith-12vcpu-macos-27" },
