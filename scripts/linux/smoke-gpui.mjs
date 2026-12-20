@@ -1933,7 +1933,7 @@ export function xDisplayOf(environs, inherited = {}) {
   return movedDisplay ?? movedAuthorityOnly ?? null;
 }
 
-function markedEnvirons(marker) {
+export function markedEnvirons(marker) {
   const environs = [];
   for (const pid of markedPids(marker)) {
     try {

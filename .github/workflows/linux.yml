@@ -733,7 +733,7 @@ jobs:
           tests_pid=""
           if [ "$CPU" = x64 ] && [ "$LANE" = tar ]; then
             (
-              node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs
+              node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/reauth-check.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs
               ARDIA_REQUIRE_HOST_TOOLS=1 python3 -m unittest discover -s scripts/linux -p 'test_*.py' -v
               python3 -m unittest discover -s engine/patches/build/tests -p 'test_linux_distro_packages.py' -v
             ) >"$logs/tests.log" 2>&1 &
@@ -1052,7 +1052,7 @@ jobs:
           logs="$RUNNER_TEMP/script-test-logs"
           mkdir -p "$logs"
           (
-            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs
+            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/reauth-check.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs
           ) >"$logs/node.log" 2>&1 &
           node_pid=$!
           (
@@ -1176,7 +1176,7 @@ jobs:
             libx11-6 libx11-xcb1 libxcb1 libxcb-xinput0 libxcb-xkb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxinerama1 libxrandr2 libxtst6 libxkbcommon0 libxkbcommon-x11-0 \
             libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 gnome-keyring \
             libgbm1 libdrm2 libexpat1 libcairo2 libpango-1.0-0 libudev1 libasound2t64 libglib2.0-0t64 \
-            libgtk-3-0t64 libsecret-1-0 xz-utils zstd curl openssl dbus-x11 \
+            libgtk-3-0t64 libsecret-1-0 xz-utils zstd curl openssl dbus-x11 x11-utils \
             gdb xcompmgr ffmpeg sway grim wtype wf-recorder || rc=$?
           echo "$rc" >"$RUNNER_TEMP/apt-runtime.status.part"
           mv "$RUNNER_TEMP/apt-runtime.status.part" "$RUNNER_TEMP/apt-runtime.status"
@@ -1277,7 +1277,7 @@ jobs:
       - name: Smoke ${{ matrix.display }}
         id: smoke
         if: ${{ !cancelled() && steps.ci-package.outcome == 'success' }}
-        timeout-minutes: 30
+        timeout-minutes: 40
         env:
           SMOKE_DISPLAY: ${{ matrix.display }}
           HAS_LOADER: ${{ steps.prep.outputs.has_loader }}
@@ -1331,12 +1331,34 @@ jobs:
             mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" || exit 1
             run_timed "$kind" timeout -k 30s 10m dbus-run-session -- node scripts/linux/smoke-gpui.mjs "${smoke_args[@]}"
           ) || smoke_rc=$?
+          reauth_rc=""
+          if [ "$kind" = x11 ] && [ "$HAS_LOADER" = true ]; then
+            reauth_rc=0
+            login_password="$(openssl rand -hex 16)"
+            echo "::add-mask::$login_password"
+            if ! printf '%s:%s\n' "$(id -un)" "$login_password" | sudo chpasswd; then
+              echo "::error::chpasswd couldn't give the runner user a login password for reauth-check.mjs"
+              reauth_rc=1
+              login_password=""
+            fi
+            for format in tar appimage; do
+              reauth_package="$package"
+              if [ "$format" = appimage ]; then
+                reauth_package="$out/Ardia-$VERSION-linux-$CPU.AppImage"
+              fi
+              [ -f "$reauth_package" ] || continue
+              (
+                export ARDIA_LOGIN_PASSWORD="$login_password"
+                run_timed "reauth-$format" timeout -k 30s 4m node scripts/linux/reauth-check.mjs --package "$reauth_package" --out "$RUNNER_TEMP/reauth/$format"
+              ) || reauth_rc=1
+            done
+          fi
           if [ "$DRM_CHECK" = true ] && [ "$kind" = x11 ]; then
             drm_rc=0
             run_timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" || drm_rc=$?
           fi
           printf '\n| Linux check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
-          for kind in x11 wayland drm; do
+          for kind in x11 wayland drm reauth-tar reauth-appimage; do
             if [ -f "$logs/$kind.log" ]; then
               echo "::group::$kind"
               cat "$logs/$kind.log"
@@ -1357,8 +1379,17 @@ jobs:
           if [ -f "$RUNNER_TEMP/drm/drm-check.md" ]; then
             cat "$RUNNER_TEMP/drm/drm-check.md" >> "$GITHUB_STEP_SUMMARY"
           fi
+          for format in tar appimage; do
+            if [ -f "$RUNNER_TEMP/reauth/$format/reauth-check.md" ]; then
+              sed "s/^### Linux reauth check (no polkit)$/### Linux reauth check (no polkit, $format)/" "$RUNNER_TEMP/reauth/$format/reauth-check.md" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
           failed=0
           [ "$smoke_rc" = 0 ] || failed=1
+          if [ -n "$reauth_rc" ] && [ "$reauth_rc" != 0 ]; then
+            echo "::error::Ardia didn't ask for the login password before showing the sync recovery phrase without polkit (reauth-check.md above)"
+            failed=1
+          fi
           if [ -n "$drm_rc" ] && [ "$drm_rc" != 0 ]; then
             echo "::error::Widevine video doesn't play in Ardia-$VERSION-linux-$CPU.tar.xz (drm-check.md above)"
             failed=1
@@ -1398,6 +1429,7 @@ jobs:
             ${{ runner.temp }}/smoke-logs
             ${{ runner.temp }}/smoke-gpui/scratch-data/logs
             ${{ runner.temp }}/drm
+            ${{ runner.temp }}/reauth
           if-no-files-found: ignore
           retention-days: 14
 

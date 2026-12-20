@@ -64,6 +64,7 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
 | [`scripts/linux/release-assets.sh`](release-assets.sh) | Checks a Linux release folder can ship and lists its uploads: the packages and their `.sha256` files, the signed `.rpm` and, for a stable, its repository |
 | [`scripts/linux/flatpak-install-test.sh`](flatpak-install-test.sh) | Installs, runs and uninstalls the Flatpak bundle, or CI's exported OSTree repository, in Ubuntu 24.04 and Fedora 43 containers; `--drm` also plays Widevine video in the first |
 | [`scripts/linux/drm-check.mjs`](drm-check.mjs) | Proves a package plays Widevine video: the component updater installs the CDM, and after a restart [`widevine-check.html`](widevine-check.html) plays Shaka's "Angel One" stream |
+| [`scripts/linux/reauth-check.mjs`](reauth-check.mjs) | Proves a package without the polkit policy asks for the login password before it shows the sync recovery phrase ([Reauth check](#reauth-check)) |
 | [`scripts/linux/arch/`](arch) | The Arch package `ardia-bin`: PKGBUILD and `.SRCINFO`, `update-pkgbuild.sh` to point them at a release, `publish-aur.sh` to push them to the AUR |
 
 ## Engine archives
@@ -190,7 +191,9 @@ package job red after almost every merge.
      `xz -6`, `dpkg-deb -Zxz`, zstd 19 squashfs and `w9T.zstdio`. package.py prints how long each format took.
   3. For unversioned CI, separate X11 and Wayland jobs package the same compiled binaries and run
      `scripts/linux/smoke-gpui.mjs` under Xvfb and headless sway (`--wayland`) respectively. Only X11 builds
-     the AppImage and runs optional DRM verification. Each job checks the layout, then `hello`, `status`, a loaded tab,
+     the AppImage, runs `scripts/linux/reauth-check.mjs` on the tarball and the AppImage once the engine loads `libardia_app.so` (see
+     [Reauth check](#reauth-check))
+     and runs optional DRM verification. Each job checks the layout, then `hello`, `status`, a loaded tab,
      that tab's solid-colour page on the X screen (`scripts/linux/screen_color.py` reads the root window; a tab can
      finish loading while its page never draws) and `quit` over `ArdiaControl.sock` (layout only while the engine
      can't load `libardia_app.so`). An unpainted page fails the smoke unless the engine is the nearest published one
@@ -305,7 +308,27 @@ fails `window-state`. `old` fails the gate unless
 
 It takes about 8 s without the CLI, and writes `results.json`, the launch logs and `cli.log`.
 
-A headless smoke can't cover focus, GPU, keyring or desktop dialogs, and no automated check here does.
+A headless smoke can't cover focus, GPU, keyring or desktop dialogs; the [reauth check](#reauth-check) covers the keyring and the login-password dialog.
+
+## Reauth check
+
+`node scripts/linux/reauth-check.mjs --package <tar.xz|.deb|.rpm|.AppImage> --out <dir>` proves that a package which
+can't install `dev.ardia.linux.reauthenticate` (an AppImage, an extracted tarball) still asks before it shows the
+sync recovery phrase, through the engine's login-password dialog ([linux-port.md](linux-port.md) › Passwords, cards
+and system authentication). It launches Ardia in the foreground (a background instance never asks) under Xvfb, in its
+own D-Bus session with an unlocked gnome-keyring (Sync's key store) and `DBUS_SYSTEM_BUS_ADDRESS` pointing at a
+missing socket, turns Sync on through Settings search and opens Connect Another Device. Then Show Code must open
+"Confirm It's You" (`xwininfo -name`) three times: its Cancel button must log the engine's `Denied` and leave the
+code's box dark; a wrong password must make it ask again in a new window, then Escape must log `Denied`; and with `ARDIA_LOGIN_PASSWORD`, the
+password must log `Granted` and draw the code. CI gives its throwaway runner user a random password for that last case
+(`chpasswd`); never set it for a real account, since it is typed for real. Without it the case reports `SKIP`. That case runs in a second launch with its own profile: after a wrong password, a
+later reauth in the same launch can lose its answer (#12259).
+
+A Show Code that opens no window fails, saying whether the owner check answered without asking (the app asking
+polkit alone, or an engine that can't show the dialog: #10233) or never ran (the click missed because the Settings
+layout moved). It writes a capture per step beside `reauth-check.md`, `results.json` and `ardia.log`. Not covered: a
+system bus with polkit running but no policy, the polkit prompt of a `.deb` or `.rpm` install, closing the dialog
+through a window manager, and a mounted AppImage (the check runs the extracted `AppRun`).
 
 ## Widevine check
 
