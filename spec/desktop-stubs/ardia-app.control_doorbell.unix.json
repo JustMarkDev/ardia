@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/control_doorbell/unix/platform.rs",
+  "stubs": {
+    "launch_only": "tracked:#5077",
+    "refused": "tracked:#5077"
+  }
+}

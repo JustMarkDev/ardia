@@ -1,0 +1,25 @@
+{
+  "source": "crates/ardia-app/src/coordinator/platform/mod.rs",
+  "stubs": {
+    "AppCoordinator::CAN_WAKE_HIDDEN_PAGE": "tracked:#5077",
+    "AppCoordinator::PRELOAD_MENU_EXTENSIONS": "tracked:#5077",
+    "AppCoordinator::SUPPORTS_APP_SHIMS": "tracked:#5077",
+    "AppCoordinator::SUPPORTS_PIP_GLASS": "tracked:#5077",
+    "AppCoordinator::SUPPORTS_WEBKIT": "desktop-only:webkit-engine-is-macos-only",
+    "AppCoordinator::USES_PAGE_SCRIPT_TINT": "tracked:#5077",
+    "AppCoordinator::cancel_scroll_for_engine_tab": "tracked:#5077",
+    "AppCoordinator::docked_devtools_focused": "tracked:#5077",
+    "AppCoordinator::open_meadow_view": "tracked:#5077",
+    "close_meadow": "tracked:#5077",
+    "cover_screen": "tracked:#5077",
+    "forget_replaced_host": "tracked:#5077",
+    "pip_window_is_key": "tracked:#5077",
+    "press_uptime_seconds": "tracked:#5077",
+    "report_player": "tracked:#5077",
+    "report_record": "tracked:#5077",
+    "safari_access": "desktop-only:safari-exists-only-on-macos",
+    "set_meadow_alpha": "tracked:#5077",
+    "settings_pane_shown": "tracked:#5077",
+    "will_exit_page_full_screen": "tracked:#5077"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-webkit/src/site_data/platform.rs",
+  "stubs": {
+    "cancel_queued_writes": "desktop-only:webkit-engine-is-macos-only"
+  }
+}

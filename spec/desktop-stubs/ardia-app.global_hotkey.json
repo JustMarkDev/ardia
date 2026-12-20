@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/global_hotkey/platform.rs",
+  "stubs": {
+    "WORKS_FROM_OTHER_APPS": "tracked:#5077",
+    "sync": "tracked:#5077"
+  }
+}

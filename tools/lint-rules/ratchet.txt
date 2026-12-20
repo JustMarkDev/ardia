@@ -1,1 +1,15 @@
 hand-rolled-file-url crates/ardia-omnibox/src/url.rs 1 the omnibox's typed /path input keeps a typed # or ? as the URL's fragment or query, so only its spaces are encoded
+os-split-outside-adapter crates/ardia-theme/src/theme_look.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/preview.rs 2 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/lib.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/little_search.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/mock.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/mock/menus.rs 2 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/pages/components/forms.rs 2 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/primitives/controls/forms.rs 2 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/primitives/controls/navigation.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/primitives/web_image.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/settings/panes.rs 2 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/sidebar/update_button.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/window/browser_window/store_draw.rs 1 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077
+os-split-outside-adapter crates/ardia-ui/src/window/page_overlays.rs 2 existing per-OS split predates the adapter rule; move it behind a platform adapter under #5077

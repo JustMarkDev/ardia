@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-webkit/src/platform.rs",
+  "stubs": {
+    "schedule_orphan_sweep": "desktop-only:webkit-engine-is-macos-only"
+  }
+}

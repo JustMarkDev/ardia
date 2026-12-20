@@ -1,0 +1,11 @@
+{
+  "source": "crates/ardia-webkit/src/content_rules/platform.rs",
+  "stubs": {
+    "host_trusted": "desktop-only:webkit-engine-is-macos-only",
+    "is_filtering": "desktop-only:webkit-engine-is-macos-only",
+    "loads_waiting": "desktop-only:webkit-engine-is-macos-only",
+    "settings_changed": "desktop-only:webkit-engine-is-macos-only",
+    "start": "desktop-only:webkit-engine-is-macos-only",
+    "user_filters_text": "desktop-only:webkit-engine-is-macos-only"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/sync_engine/actions/platform/mod.rs",
+  "stubs": {
+    "share_file": "tracked:#5077"
+  }
+}

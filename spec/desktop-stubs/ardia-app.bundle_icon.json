@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/bundle_icon/platform.rs",
+  "stubs": {
+    "has_custom_icon_flag": "tracked:#5077"
+  }
+}

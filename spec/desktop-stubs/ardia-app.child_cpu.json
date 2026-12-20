@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/child_cpu/platform.rs",
+  "stubs": {
+    "process_tree_footprint_bytes": "tracked:#5077"
+  }
+}

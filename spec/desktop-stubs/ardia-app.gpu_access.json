@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/gpu_access/platform.rs",
+  "stubs": {
+    "hardware": "tracked:#5077"
+  }
+}

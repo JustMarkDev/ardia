@@ -1,0 +1,10 @@
+{
+  "source": "crates/ardia-app/src/boot/platform.rs",
+  "stubs": {
+    "configure_prewarm": "tracked:#5077",
+    "enter_pty_if_requested": "tracked:#5077",
+    "install_background_guard": "tracked:#5077",
+    "start_gpu_access": "tracked:#5077",
+    "watch_appkit": "desktop-only:appkit-event-path"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/page_window_drag/platform.rs",
+  "stubs": {
+    "install": "tracked:#5077",
+    "press_now": "tracked:#5077"
+  }
+}

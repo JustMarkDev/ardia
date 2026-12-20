@@ -1,0 +1,10 @@
+{
+  "source": "crates/ardia-app/src/plugins/os_fs/unsupported.rs",
+  "stubs": {
+    "live_since": "tracked:#5077",
+    "pointer::read": "tracked:#5077",
+    "pointer::remove": "tracked:#5077",
+    "pointer::swap": "tracked:#5077",
+    "start_token": "tracked:#5077"
+  }
+}

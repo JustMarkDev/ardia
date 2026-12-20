@@ -1,0 +1,8 @@
+{
+  "source": "crates/ardia-app/src/system_permissions/platform.rs",
+  "stubs": {
+    "ask_for_location": "tracked:#5077",
+    "ask_for_notifications": "tracked:#5077",
+    "bundle_id": "tracked:#5077"
+  }
+}

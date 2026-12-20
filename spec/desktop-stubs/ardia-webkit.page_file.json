@@ -1,0 +1,8 @@
+{
+  "source": "crates/ardia-webkit/src/page_file/platform.rs",
+  "stubs": {
+    "print": "desktop-only:webkit-engine-is-macos-only",
+    "show_inspector": "desktop-only:webkit-engine-is-macos-only",
+    "web_archive": "desktop-only:webkit-engine-is-macos-only"
+  }
+}

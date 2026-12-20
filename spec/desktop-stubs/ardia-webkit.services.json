@@ -1,0 +1,8 @@
+{
+  "source": "crates/ardia-webkit/src/services/platform.rs",
+  "stubs": {
+    "forget_frames": "desktop-only:webkit-engine-is-macos-only",
+    "page_loading": "desktop-only:webkit-engine-is-macos-only",
+    "page_url": "desktop-only:webkit-engine-is-macos-only"
+  }
+}

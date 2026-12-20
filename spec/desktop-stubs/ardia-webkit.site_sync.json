@@ -1,0 +1,8 @@
+{
+  "source": "crates/ardia-webkit/src/site_sync/platform.rs",
+  "stubs": {
+    "native::read_all": "desktop-only:webkit-engine-is-macos-only",
+    "native::unwatch": "desktop-only:webkit-engine-is-macos-only",
+    "native::watch": "desktop-only:webkit-engine-is-macos-only"
+  }
+}

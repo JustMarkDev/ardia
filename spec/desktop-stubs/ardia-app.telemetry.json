@@ -1,0 +1,10 @@
+{
+  "source": "crates/ardia-app/src/telemetry/platform.rs",
+  "stubs": {
+    "boot_time_ms": "tracked:#12383",
+    "memory_gb": "tracked:#12383",
+    "os_version": "tracked:#12383",
+    "recorded_engine_match": "tracked:#12383",
+    "share_native_consent": "tracked:#12383"
+  }
+}

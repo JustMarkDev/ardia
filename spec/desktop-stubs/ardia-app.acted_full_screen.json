@@ -1,0 +1,9 @@
+{
+  "source": "crates/ardia-app/src/acted_full_screen/platform.rs",
+  "stubs": {
+    "act": "tracked:#5077",
+    "join_full_screen_spaces": "desktop-only:mission-control-spaces",
+    "move_to_display": "tracked:#5077",
+    "transitions": "tracked:#5077"
+  }
+}

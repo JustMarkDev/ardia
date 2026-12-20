@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/symbols/platform.rs",
+  "stubs": {
+    "mask": "tracked:#5077",
+    "render": "tracked:#5077"
+  }
+}

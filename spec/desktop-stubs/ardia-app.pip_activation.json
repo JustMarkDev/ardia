@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/pip_activation/platform.rs",
+  "stubs": {
+    "install": "tracked:#5077"
+  }
+}

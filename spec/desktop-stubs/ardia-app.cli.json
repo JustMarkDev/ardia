@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/cli/platform.rs",
+  "stubs": {
+    "main_bundle_id": "tracked:#5077",
+    "native_share_picker": "tracked:#5077"
+  }
+}

@@ -1,0 +1,15 @@
+id: os-split-outside-adapter
+valid:
+  - "#[cfg_attr(target_os = \"macos\", path = \"platform/macos.rs\")]\nmod platform;"
+  - "#[cfg(target_os = \"macos\")]\nmod mac_adapter;"
+  - "#[cfg(target_os = \"macos\")]\n#[path = \"menus/macos.rs\"]\npub(crate) mod menus;"
+  - "#[cfg(windows)]\nfn caption() {}"
+  - "#[cfg(test)]\nmod tests {\n    #[cfg(target_os = \"macos\")]\n    fn mac_case() {}\n}"
+  - "fn tint() -> bool {\n    platform::USES_GLASS\n}"
+invalid:
+  - "#[cfg(target_os = \"macos\")]\nfn tint() -> bool {\n    true\n}"
+  - "#[cfg(not(target_os = \"macos\"))]\nfn tint() -> bool {\n    false\n}"
+  - "#[cfg(all(unix, not(target_os = \"macos\")))]\nuse std::os::unix::fs::PermissionsExt;"
+  - "fn tint() -> bool {\n    cfg!(target_os = \"macos\") && glass\n}"
+  - "const MONO: &str = if cfg!(target_os = \"linux\") { \"DejaVu Sans Mono\" } else { \"Menlo\" };"
+  - "fn draw() {\n    #[cfg(target_os = \"macos\")]\n    {\n        paint_glass();\n    }\n}"

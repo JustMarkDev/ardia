@@ -1,0 +1,8 @@
+{
+  "source": "crates/ardia-app/src/hidden_pages/stub.rs",
+  "stubs": {
+    "AppCoordinator::forget_hidden_page_shelf": "tracked:#5077",
+    "AppCoordinator::park_hidden_page": "tracked:#5077",
+    "AppCoordinator::release_closed_hidden_pages": "tracked:#5077"
+  }
+}

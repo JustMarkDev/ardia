@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-import-readers/src/platform/mod.rs",
+  "stubs": {
+    "open_full_disk_access_settings": "desktop-only:full-disk-access-is-a-macos-privacy-gate",
+    "safari_has_access": "desktop-only:safari-exists-only-on-macos"
+  }
+}

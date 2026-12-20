@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/hosted_desktop/platform.rs",
+  "stubs": {
+    "remember_own_executable": "tracked:#5077",
+    "sync_native_messaging": "tracked:#5077"
+  }
+}

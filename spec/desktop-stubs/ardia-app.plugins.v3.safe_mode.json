@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/plugins/v3/safe_mode/platform.rs",
+  "stubs": {
+    "shift_held_now": "tracked:#5077"
+  }
+}

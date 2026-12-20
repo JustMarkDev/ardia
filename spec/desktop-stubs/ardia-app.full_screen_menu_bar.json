@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/full_screen_menu_bar/platform.rs",
+  "stubs": {
+    "shown_over": "desktop-only:macos-full-screen-menu-bar",
+    "watch": "desktop-only:macos-full-screen-menu-bar"
+  }
+}

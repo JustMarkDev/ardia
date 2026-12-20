@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/system_contrast/platform.rs",
+  "stubs": {
+    "reduce_motion": "tracked:#5077"
+  }
+}

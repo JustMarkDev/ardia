@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/control_signals/platform.rs",
+  "stubs": {
+    "observe": "tracked:#5077",
+    "seconds_since_input": "tracked:#5077"
+  }
+}

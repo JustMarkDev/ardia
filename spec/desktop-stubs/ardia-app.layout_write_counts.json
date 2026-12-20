@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/layout_write_counts/platform.rs",
+  "stubs": {
+    "install": "tracked:#5077"
+  }
+}

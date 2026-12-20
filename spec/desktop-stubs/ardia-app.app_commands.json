@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/app_commands/platform.rs",
+  "stubs": {
+    "info_string": "tracked:#5077",
+    "show_about_panel": "tracked:#5077"
+  }
+}

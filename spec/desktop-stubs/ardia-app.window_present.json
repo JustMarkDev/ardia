@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/window_present/platform.rs",
+  "stubs": {
+    "flush_ca_transaction": "desktop-only:core-animation-transaction",
+    "order_window_inactive": "tracked:#5077"
+  }
+}

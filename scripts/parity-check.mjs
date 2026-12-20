@@ -3,6 +3,8 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { checkDesktopStubs } from "./desktop-stubs.mjs";
+
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const VALID_SIMPLE_STATUSES = new Set(["shared", "implemented"]);
 const DESKTOP_ONLY_PATTERN = /^desktop-only:[a-z0-9][a-z0-9-]*$/;
@@ -221,15 +223,21 @@ export function checkRepositoryParity(repoRoot = REPO_ROOT) {
   const desktopSettings = extractDesktopSettings(readFileSync(desktopSettingsPath, "utf8"));
   const desktopCommands = extractDesktopCommands(readFileSync(desktopCommandsPath, "utf8"));
   const mobileSettings = extractMobileSettings(readFileSync(mobileSettingsPath, "utf8"));
+  const desktopStubs = checkDesktopStubs(repoRoot);
 
   return {
-    errors: validateParity({
-      matrix,
-      desktopSettings,
-      desktopCommands,
-      mobileSettings,
-    }),
+    errors: [
+      ...validateParity({
+        matrix,
+        desktopSettings,
+        desktopCommands,
+        mobileSettings,
+      }),
+      ...desktopStubs.errors,
+    ],
     counts: {
+      stubModules: desktopStubs.modules,
+      stubs: desktopStubs.stubs,
       features: Object.keys(matrix.features ?? {}).length,
       settings: desktopSettings.length,
       commands: desktopCommands.length,
@@ -251,6 +259,6 @@ if (
     process.exit(1);
   }
   console.log(
-    `parity-check: ok (${counts.features} features, ${counts.settings} desktop settings, ${counts.commands} desktop commands, ${counts.mobileSettings} mobile settings)`,
+    `parity-check: ok (${counts.features} features, ${counts.settings} desktop settings, ${counts.commands} desktop commands, ${counts.mobileSettings} mobile settings, ${counts.stubs} baselined non-macOS stubs in ${counts.stubModules} modules)`,
   );
 }

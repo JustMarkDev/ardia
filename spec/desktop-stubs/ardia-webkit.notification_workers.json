@@ -1,0 +1,9 @@
+{
+  "source": "crates/ardia-webkit/src/notification_workers/platform.rs",
+  "stubs": {
+    "act_persistent_page": "desktop-only:webkit-engine-is-macos-only",
+    "act_worker": "desktop-only:webkit-engine-is-macos-only",
+    "announce_policy": "desktop-only:webkit-engine-is-macos-only",
+    "forget_profile": "desktop-only:webkit-engine-is-macos-only"
+  }
+}

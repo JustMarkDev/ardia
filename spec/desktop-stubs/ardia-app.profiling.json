@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/profiling/platform.rs",
+  "stubs": {
+    "watch_app_active": "tracked:#5077",
+    "watch_input_waits": "tracked:#5077"
+  }
+}

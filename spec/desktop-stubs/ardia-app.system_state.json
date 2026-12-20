@@ -1,0 +1,9 @@
+{
+  "source": "crates/ardia-app/src/system_state/platform.rs",
+  "stubs": {
+    "CAN_FORCE_LOW_POWER": "tracked:#5077",
+    "read": "tracked:#5077",
+    "start_notifications": "tracked:#5077",
+    "trim_process_memory": "tracked:#5077"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "source": "crates/ardia-app/src/native_ui/platform.rs",
+  "stubs": {
+    "file_icon_png": "tracked:#5077",
+    "haptic_alignment": "desktop-only:force-touch-haptics",
+    "prepare_menu_art": "tracked:#5077",
+    "start_dictation": "tracked:#5077"
+  }
+}

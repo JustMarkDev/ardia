@@ -1,0 +1,9 @@
+{
+  "source": "crates/ardia-app/src/link_activation/platform.rs",
+  "stubs": {
+    "install": "tracked:#5077",
+    "link_arrived": "tracked:#5077",
+    "little_opened": "tracked:#5077",
+    "reopened": "tracked:#5077"
+  }
+}

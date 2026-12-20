@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/system_probe/platform.rs",
+  "stubs": {
+    "login_item_supported": "tracked:#5077",
+    "set_open_at_login": "tracked:#5077"
+  }
+}

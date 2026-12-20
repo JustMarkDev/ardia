@@ -1,0 +1,8 @@
+{
+  "source": "crates/ardia-app/src/shell/platform.rs",
+  "stubs": {
+    "MenuState::invalidate": "tracked:#5077",
+    "Shell::sync_menu": "tracked:#5077",
+    "install_shift_layer": "tracked:#5077"
+  }
+}

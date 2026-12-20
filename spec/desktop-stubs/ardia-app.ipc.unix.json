@@ -1,0 +1,7 @@
+{
+  "source": "crates/ardia-app/src/ipc/unix/platform.rs",
+  "stubs": {
+    "clear": "tracked:#5077",
+    "repair_owned_lock_mode": "tracked:#5077"
+  }
+}

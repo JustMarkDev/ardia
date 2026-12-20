@@ -1,0 +1,10 @@
+{
+  "source": "crates/ardia-app/src/screen_capture/platform.rs",
+  "stubs": {
+    "clear_thumbs": "tracked:#5077",
+    "request_screen_recording": "tracked:#5077",
+    "screen_recording_allowed": "tracked:#5077",
+    "sources_with": "tracked:#5077",
+    "thumbnails": "tracked:#5077"
+  }
+}

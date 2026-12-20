@@ -1,0 +1,11 @@
+{
+  "source": "crates/ardia-app/src/window_frames/platform.rs",
+  "stubs": {
+    "place": "tracked:#5077",
+    "place_utility": "tracked:#5077",
+    "remember_utility_frame": "tracked:#5077",
+    "rescale_utility": "tracked:#5077",
+    "utility_native": "tracked:#5077",
+    "watch": "tracked:#5077"
+  }
+}

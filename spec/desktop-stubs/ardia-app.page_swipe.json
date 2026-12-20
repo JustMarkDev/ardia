@@ -1,0 +1,8 @@
+{
+  "source": "crates/ardia-app/src/page_swipe/platform.rs",
+  "stubs": {
+    "haptic": "desktop-only:force-touch-haptics",
+    "install_monitor": "tracked:#5077",
+    "system_swipe_enabled": "tracked:#5077"
+  }
+}

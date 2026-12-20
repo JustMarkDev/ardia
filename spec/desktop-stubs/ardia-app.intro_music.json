@@ -1,0 +1,8 @@
+{
+  "source": "crates/ardia-app/src/intro_music/platform.rs",
+  "stubs": {
+    "play": "tracked:#5077",
+    "set_muted": "tracked:#5077",
+    "stop": "tracked:#5077"
+  }
+}

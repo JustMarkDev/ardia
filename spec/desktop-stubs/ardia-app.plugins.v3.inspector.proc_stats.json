@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/plugins/v3/inspector/proc_stats/platform.rs",
+  "stubs": {
+    "sample": "tracked:#12381"
+  }
+}

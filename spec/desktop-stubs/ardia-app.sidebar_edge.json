@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/sidebar_edge/platform.rs",
+  "stubs": {
+    "watch": "tracked:#5077"
+  }
+}

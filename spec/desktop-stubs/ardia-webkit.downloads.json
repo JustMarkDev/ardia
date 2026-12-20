@@ -1,0 +1,8 @@
+{
+  "source": "crates/ardia-webkit/src/downloads/platform.rs",
+  "stubs": {
+    "command": "desktop-only:webkit-engine-is-macos-only",
+    "count": "desktop-only:webkit-engine-is-macos-only",
+    "install": "desktop-only:webkit-engine-is-macos-only"
+  }
+}

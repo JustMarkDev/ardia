@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-import-readers/src/chromium_search_engine/platform.rs",
+  "stubs": {
+    "keyword": "tracked:#5077"
+  }
+}
