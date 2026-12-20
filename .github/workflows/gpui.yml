@@ -1402,6 +1402,13 @@ jobs:
             /scripts/ci/gpui-tests.py
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
+      - name: Start minimal Rust before source checkout and cache action downloads
+        id: windows-rust
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          [[ $channel =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          TOOLCHAIN="$channel" bash .github/actions/rust-env/toolchain.sh --start
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - name: Check out Windows sources during Rust cache restore
         env:
           WINDOWS_SOURCES: |
@@ -1466,6 +1473,8 @@ jobs:
         with:
           cache_prefix: gpui-windows-v4
           cache_toolchain: "false"
+          toolchain: ${{ steps.windows-rust.outputs.channel }}
+          toolchain_started: "true"
           skip_defender: "true"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           use_lld: "true"
@@ -1501,6 +1510,12 @@ jobs:
           overwrite: true
           compression-level: 0
           retention-days: 7
+      - name: Enable long-distance compression for the Windows Cargo cache
+        if: steps.env.outputs.save == 'true'
+        run: |
+          if command -v zstd.exe >/dev/null; then
+            echo "$GITHUB_WORKSPACE/.github/actions/rust-cache-save/windows" >> "$GITHUB_PATH"
+          fi
       - uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}

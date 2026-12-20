@@ -32,6 +32,8 @@ inputs:
   metal:
     description: "true installs during restore. if-needed returns metal_stamp for the caller to verify after checkout."
     default: "false"
+  toolchain_started:
+    default: "false"
   cache_toolchain:
     default: "true"
   restore_cargo_cache:
@@ -199,17 +201,14 @@ runs:
         path: ${{ steps.rustup-key.outputs.path }}
         key: ${{ steps.rustup-key.outputs.key }}-${{ hashFiles('rust-toolchain.toml') }}
     - name: Start the Rust toolchain install
+      if: inputs.toolchain_started != 'true'
       shell: bash
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
         COMPONENTS: ${{ inputs.components }}
         TARGET: ${{ inputs.target }}
       run: |
-        set -euo pipefail
-        export RUST_TOOLCHAIN_LOG="$RUNNER_TEMP/rust-toolchain.log"
-        export RUST_TOOLCHAIN_STATUS="$RUNNER_TEMP/rust-toolchain.status"
-        rm -f "$RUST_TOOLCHAIN_STATUS" "$RUST_TOOLCHAIN_STATUS.part"
-        nohup bash "$GITHUB_ACTION_PATH/toolchain.sh" >/dev/null 2>&1 </dev/null &
+        bash "$GITHUB_ACTION_PATH/toolchain.sh" --start
     - name: Start the Metal toolchain install
       if: runner.os == 'macOS' && inputs.metal == 'true'
       shell: bash

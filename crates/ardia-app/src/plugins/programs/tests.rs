@@ -956,6 +956,75 @@ fn a_failed_pointer_swap_preserves_the_live_link_and_leaves_no_sibling() {
 }
 
 #[test]
+fn launcher_reads_reopen_after_transient_windows_conflicts_and_collect_short_reads() {
+    use std::io::{self, Read};
+
+    let mut errors = [
+        io::Error::from_raw_os_error(32),
+        io::Error::from_raw_os_error(6800),
+        io::ErrorKind::PermissionDenied.into(),
+    ]
+    .into_iter();
+    let mut pauses = Vec::new();
+    let bytes = os::cmd::read_bytes(
+        || match errors.next() {
+            Some(error) => Err(error),
+            None => Ok((b"first".as_slice().chain(b"second".as_slice()), 11)),
+        },
+        |delay| pauses.push(delay.as_millis()),
+    )
+    .unwrap();
+    assert_eq!(bytes, b"firstsecond");
+    assert_eq!(pauses, [1, 2, 4]);
+    let mut snapshots = [(b"old++".as_slice(), 3), (b"newer".as_slice(), 5)].into_iter();
+    assert_eq!(
+        os::cmd::read_bytes(|| Ok(snapshots.next().unwrap()), |_| {}).unwrap(),
+        b"newer"
+    );
+}
+
+#[test]
+fn launcher_reads_bound_retries_and_reject_oversize_or_permanent_errors() {
+    use os::cmd::{LAUNCHER_LIMIT, read_bytes};
+    use std::io::{self, ErrorKind};
+
+    let mut attempts = 0;
+    let error = read_bytes::<&[u8]>(
+        || {
+            attempts += 1;
+            Err(io::Error::from_raw_os_error(6800))
+        },
+        |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(6800));
+    assert_eq!(attempts, 7);
+    for kind in [ErrorKind::NotFound, ErrorKind::InvalidData] {
+        let error = read_bytes::<&[u8]>(|| Err(kind.into()), |_| panic!()).unwrap_err();
+        assert_eq!(error.kind(), kind);
+    }
+    let bytes = [0; LAUNCHER_LIMIT + 1];
+    assert_eq!(
+        read_bytes(
+            || Ok((&bytes[..LAUNCHER_LIMIT], LAUNCHER_LIMIT as u64)),
+            |_| panic!()
+        )
+        .unwrap()
+        .len(),
+        LAUNCHER_LIMIT
+    );
+    assert_eq!(
+        read_bytes(
+            || Ok((bytes.as_slice(), LAUNCHER_LIMIT as u64)),
+            |_| panic!()
+        )
+        .unwrap_err()
+        .kind(),
+        ErrorKind::FileTooLarge
+    );
+}
+
+#[test]
 fn concurrent_readers_always_find_the_launcher_and_both_version_pointers() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{TrySendError, sync_channel};

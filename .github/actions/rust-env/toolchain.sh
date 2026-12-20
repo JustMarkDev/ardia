@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ ${1:-} == --start ]]; then
+  export RUST_TOOLCHAIN_LOG="$RUNNER_TEMP/rust-toolchain.log"
+  export RUST_TOOLCHAIN_STATUS="$RUNNER_TEMP/rust-toolchain.status"
+  rm -f "$RUST_TOOLCHAIN_STATUS" "$RUST_TOOLCHAIN_STATUS.part"
+  nohup bash "${BASH_SOURCE[0]}" >/dev/null 2>&1 </dev/null &
+  exit 0
+fi
 if [[ ${1:-} != --check ]]; then
   exec >"$RUST_TOOLCHAIN_LOG" 2>&1 </dev/null
   trap 'printf "%s\n" "$?" >"$RUST_TOOLCHAIN_STATUS.part" && mv "$RUST_TOOLCHAIN_STATUS.part" "$RUST_TOOLCHAIN_STATUS"' EXIT

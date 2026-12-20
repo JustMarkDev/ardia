@@ -8,6 +8,45 @@ pub(super) mod ardia_launcher;
 
 #[cfg(any(windows, test))]
 pub mod cmd {
+    use std::io::{self, Read};
+    use std::time::Duration;
+
+    pub const LAUNCHER_LIMIT: usize = 8192;
+
+    pub fn read_bytes<R: Read>(
+        mut open: impl FnMut() -> io::Result<(R, u64)>,
+        mut pause: impl FnMut(Duration),
+    ) -> io::Result<Vec<u8>> {
+        let mut delays = [1, 2, 4, 8, 16, 32].into_iter();
+        loop {
+            let result = open().and_then(|(reader, length)| {
+                let mut bytes = Vec::with_capacity(LAUNCHER_LIMIT + 1);
+                reader
+                    .take(LAUNCHER_LIMIT as u64 + 1)
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() > LAUNCHER_LIMIT {
+                    return Err(io::ErrorKind::FileTooLarge.into());
+                }
+                Ok((bytes.len() as u64 == length).then_some(bytes))
+            });
+            let conflict = match result {
+                Ok(Some(bytes)) => return Ok(bytes),
+                Ok(None) => io::Error::other("launcher length changed while reading"),
+                Err(error)
+                    if matches!(error.raw_os_error(), Some(32 | 6800))
+                        || error.kind() == io::ErrorKind::PermissionDenied =>
+                {
+                    error
+                }
+                Err(error) => return Err(error),
+            };
+            let Some(delay) = delays.next() else {
+                return Err(conflict);
+            };
+            pause(Duration::from_millis(delay));
+        }
+    }
+
     pub const MARKER: &str = "@set \"ARDIA_LAUNCHER=";
     const VERSION_FIRST: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     const VERSION_REST: &str = "._+-";
@@ -288,7 +327,6 @@ mod imp {
     };
     use crate::plugins::os_fs::{is_reparse, pointer};
 
-    const LAUNCHER_LIMIT: usize = 8192;
     const RUNNABLE: [&str; 4] = ["exe", "com", "cmd", "bat"];
 
     pub fn system_dirs() -> Vec<PathBuf> {
@@ -370,20 +408,22 @@ mod imp {
     }
 
     pub fn read_launcher(entry: &Path, store: &Path) -> Option<Vec<u8>> {
-        let mut file = OpenOptions::new()
-            .read(true)
-            .open_flags(NO_FOLLOW)
-            .open(entry)
-            .ok()?;
-        if !file.metadata().ok()?.is_file() {
-            return None;
-        }
-        let mut buffer = vec![0; LAUNCHER_LIMIT + 1];
-        let count = file.read(&mut buffer).ok()?;
-        if count > LAUNCHER_LIMIT {
-            return None;
-        }
-        let text = std::str::from_utf8(&buffer[..count]).ok()?;
+        let bytes = cmd::read_bytes(
+            || {
+                let file = OpenOptions::new()
+                    .read(true)
+                    .open_flags(NO_FOLLOW)
+                    .open(entry)?;
+                let meta = file.metadata()?;
+                if !meta.is_file() || is_reparse(&meta) {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                Ok((file, meta.len()))
+            },
+            std::thread::sleep,
+        )
+        .ok()?;
+        let text = std::str::from_utf8(&bytes).ok()?;
         let base = normalized(store);
         let target =
             format!("{}/{}", base.trim_end_matches('/'), cmd::marker_of(text)?).into_bytes();
@@ -459,14 +499,30 @@ mod imp {
         let pinned = folder.open_regular(name)?;
         let path = folder.path()?.join(name);
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        let ktm: libloading::Library =
-            unsafe { Library::load_with_flags("ktmw32.dll", LOAD_LIBRARY_SEARCH_SYSTEM32) }
-                .map_err(io::Error::other)?
-                .into();
-        let create_transaction = unsafe { ktm.get::<CreateTransactionFn>(b"CreateTransaction\0") }
-            .map_err(io::Error::other)?;
-        let commit_transaction = unsafe { ktm.get::<CommitTransactionFn>(b"CommitTransaction\0") }
-            .map_err(io::Error::other)?;
+        struct Transactions {
+            _library: libloading::Library,
+            create: CreateTransactionFn,
+            commit: CommitTransactionFn,
+        }
+        static KTM: std::sync::LazyLock<io::Result<Transactions>> =
+            std::sync::LazyLock::new(|| {
+                let ktm: libloading::Library =
+                    unsafe { Library::load_with_flags("ktmw32.dll", LOAD_LIBRARY_SEARCH_SYSTEM32) }
+                        .map_err(io::Error::other)?
+                        .into();
+                Ok(Transactions {
+                    create: *unsafe { ktm.get(b"CreateTransaction\0") }
+                        .map_err(io::Error::other)?,
+                    commit: *unsafe { ktm.get(b"CommitTransaction\0") }
+                        .map_err(io::Error::other)?,
+                    _library: ktm,
+                })
+            });
+        let functions = KTM
+            .as_ref()
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        let create_transaction = functions.create;
+        let commit_transaction = functions.commit;
         let raw = unsafe { create_transaction(null_mut(), null_mut(), 0, 0, 0, 0, null()) };
         if raw == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());

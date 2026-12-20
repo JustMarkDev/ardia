@@ -2432,6 +2432,49 @@ test("native macOS saves long-distance zstd frames readable by plain unzstd and 
   assert.ok(!existsSync(join(bin, "zstdmt")));
 });
 
+test("Windows Cargo cache compresses distant duplicates and restores every compiled unit fresh", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gpui cache "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { steps } = YAML.parse(workflow("gpui.yml")).jobs["windows-build"];
+  const save = steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
+  const enable = steps[save - 1];
+  assert.equal(enable.if, "steps.env.outputs.save == 'true'");
+  const prune = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs.steps[0];
+  if (spawnSync("bash", ["-c", "command -v cargo && command -v zstd && command -v tar && command -v python3"]).status !== 0) {
+    return;
+  }
+  const run = (script) => {
+    const result = spawnSync("bash", ["-euo", "pipefail", "-c", script], {
+      cwd: dir, encoding: "utf8",
+      env: { ...process.env, RUNNER_OS: "Windows", GITHUB_WORKSPACE: REPO, GITHUB_PATH: join(dir, "paths"),
+        CARGO_TARGET_DIR: join(dir, "target"), CARGO_INCREMENTAL: "0", CARGO_PROFILE_TEST_DEBUG: "0" },
+    });
+    assert.equal(result.status, 0, result.error?.message ?? result.stdout + result.stderr);
+    return result.stdout;
+  };
+  writeFileSync(join(dir, "Cargo.toml"), '[package]\nname="cache_probe"\nversion="0.1.0"\n[lib]\npath="lib.rs"\n');
+  writeFileSync(join(dir, "build.rs"), 'fn main() { println!("cargo:rerun-if-changed=build.rs"); }');
+  writeFileSync(join(dir, "lib.rs"), "pub fn probe() -> u32 { 115 }");
+  const build = "cargo test --offline --no-run --message-format=json";
+  run(build);
+  run(prune.run);
+  run(`
+    ln -s "$(command -v zstd)" zstd.exe
+    export PATH="$PWD:$PATH"
+    ${enable.run}
+    python3 -c 'import random; open("target/sample", "wb").write(random.Random(115).randbytes(5 << 20) * 2)'
+    tar --format=pax -cf - target | zstd -T2 -q > control.zst
+    tar --format=pax -cf - target | PATH="$(cat paths):$PATH" zstd -T2 -q > cache.zst
+    mv target original
+    zstd -dc cache.zst | tar -xf -
+    diff -qr original target
+  `);
+  assert.ok(statSync(join(dir, "cache.zst")).size + 4 * 2 ** 20 < statSync(join(dir, "control.zst")).size);
+  const artifacts = run(build).trim().split("\n").map(JSON.parse).filter((row) => row.reason === "compiler-artifact");
+  assert.ok(artifacts.some((row) => row.profile.test));
+  assert.deepEqual(artifacts.filter((row) => !row.fresh), []);
+});
+
 for (const os of ["macOS", "Windows"]) test(`${os} cache saves prune transient artifacts without disk usage walks and preserve generated outputs`, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "gpui-win-save-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -2501,8 +2544,10 @@ test("Windows starts the detached Rust worker before either Cargo restore and jo
   const wait = steps.findIndex((step) => step.name === "Rust toolchain");
   assert.equal(steps[start].shell, "bash");
   assert.doesNotMatch(steps[start].run, /pwsh|Start-Process/i);
-  assert.match(steps[start].run, /export RUST_TOOLCHAIN_LOG="\$RUNNER_TEMP\/rust-toolchain\.log"/);
-  assert.match(steps[start].run, /export RUST_TOOLCHAIN_STATUS="\$RUNNER_TEMP\/rust-toolchain\.status"/);
+  const helper = repoFile(".github/actions/rust-env/toolchain.sh");
+  assert.match(steps[start].run, /toolchain\.sh" --start/);
+  assert.match(helper, /export RUST_TOOLCHAIN_LOG="\$RUNNER_TEMP\/rust-toolchain\.log"/);
+  assert.match(helper, /export RUST_TOOLCHAIN_STATUS="\$RUNNER_TEMP\/rust-toolchain\.status"/);
   assert.deepEqual(steps.slice(start + 1, wait).filter((step) => step.with?.path === "${{ inputs.cache_path }}").map((step) => step.id), ["main-cache", "cache"]);
 });
 
