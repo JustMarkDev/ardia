@@ -1006,29 +1006,52 @@ jobs:
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
           crates: ${{ env.GPUI_CRATES }}
-      - id: bundle-cache
+      - id: bundle-probe
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.run_macos_bundle == 'true'
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           lookup-only: true
-          path: |
+          path: &bundle-paths |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: gpui-bundle-macos-v2${{ steps.env.outputs.cache_suffix }}-main-${{ steps.env.outputs.lock }}-bundle
+          key: &bundle-key gpui-bundle-macos-v2${{ steps.env.outputs.cache_suffix }}-main-${{ steps.env.outputs.lock }}-bundle
+      - id: isolate-native
+        if: steps.bundle-probe.outcome == 'success' && steps.bundle-probe.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: mv target "$RUNNER_TEMP/native-target"
+      - id: bundle-cache
+        if: steps.isolate-native.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: *bundle-paths
+          key: *bundle-key
+          restore-keys: gpui-bundle-macos-v2${{ steps.env.outputs.cache_suffix }}-main-
       - id: warm-bundle
         name: Warm the default app features for PR bundles
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bundle-cache.outcome == 'success' && steps.bundle-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         timeout-minutes: 10
+        env:
+          MATCHED: ${{ steps.bundle-cache.outputs.cache-matched-key }}
         run: |
+          if [[ -z "$MATCHED" ]]; then
+            if [[ -d target ]]; then mv target "$RUNNER_TEMP/incomplete-target"; fi
+            mv "$RUNNER_TEMP/native-target" target
+          else
+            find . \( -path ./.git -o -path ./target \) -prune -o -exec touch -ch {} +
+            python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" target/gpui-source-times.json
+          fi
           . scripts/lib/releases.sh
           MACOSX_DEPLOYMENT_TARGET="$(app_version_setting ARDIA_MIN_MACOS)"
           export MACOSX_DEPLOYMENT_TARGET
-          ARDIA_LINK_CHROMIUM_FRAMEWORK="" cargo build --locked -p ardia-app
+          ARDIA_LINK_CHROMIUM_FRAMEWORK="" cargo build --locked -p ardia-app --message-format=json-render-diagnostics > "$RUNNER_TEMP/bundle.jsonl"
+          python3 -I scripts/ci/gpui-tests.py prune-bundle "$RUNNER_TEMP/bundle.jsonl"
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.warm-bundle.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
@@ -1124,7 +1147,10 @@ jobs:
           XCODE: ${{ steps.env.outputs.xcode_build }}
           METAL_STAMP: ${{ steps.env.outputs.metal_stamp }}
         run: *check-metal
-      - run: GPUI_CHECKS_OUT="$RUNNER_TEMP/gpui-app" scripts/gpui-checks.sh bundle
+      - name: Build the app bundle
+        env:
+          GPUI_BUNDLE_MESSAGES: ${{ steps.env.outputs.save == 'true' && format('{0}/bundle.jsonl', runner.temp) || '' }}
+        run: GPUI_CHECKS_OUT="$RUNNER_TEMP/gpui-app" scripts/gpui-checks.sh bundle
       - name: Package the app as a dmg
         if: github.event_name == 'pull_request'
         env:
@@ -1136,8 +1162,9 @@ jobs:
           set -euo pipefail
           volume="Ardia-PR-$PR"
           built=$(git rev-parse HEAD)
-          mkdir -p "$RUNNER_TEMP/dmg-notes"
-          readme="$RUNNER_TEMP/dmg-notes/README.txt"
+          stage=$(mktemp -d "$RUNNER_TEMP/dmg.XXXXXX")
+          mv "$RUNNER_TEMP/gpui-app/Ardia.app" "$stage/"
+          readme="$stage/README.txt"
           cat > "$readme" <<EOF
           Ardia Dev for pull request $PR: built from $built, its head
           $HEAD_SHA merged into its base branch
@@ -1161,12 +1188,21 @@ jobs:
             xattr -d com.apple.quarantine Ardia-$HEAD_SHA.dmg
           EOF
           for attempt in 1 2 3; do
-            hdiutil create -quiet -volname "$volume" -srcfolder "$RUNNER_TEMP/gpui-app/Ardia.app" -srcfolder "$readme" -ov -format UDZO -imagekey zlib-level=1 "$DMG" && break
-            [ "$attempt" = 3 ] && { echo "::error::hdiutil create failed 3 times"; exit 1; }
-            echo "::warning::hdiutil create failed on attempt $attempt, retrying"
+            if [[ "$attempt" == 1 ]]; then
+              diskutil image create from --format ULFO --volumeName "$volume" "$stage" "$DMG" && break
+            else
+              hdiutil create -quiet -volname "$volume" -srcfolder "$stage/Ardia.app" -srcfolder "$readme" -ov -format ULFO "$DMG" && break
+            fi
+            [ "$attempt" = 3 ] && { echo "::error::DMG creation failed 3 times"; exit 1; }
+            echo "::warning::DMG creation failed on attempt $attempt, retrying"
             sleep $((attempt * 5))
           done
           hdiutil verify -quiet "$DMG"
+          mount=$(mktemp -d "$RUNNER_TEMP/mount.XXXXXX")
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$DMG"
+          trap 'hdiutil detach -quiet "$mount"' EXIT
+          cmp "$readme" "$mount/README.txt"
+          codesign --verify --deep --strict "$mount/Ardia.app"
           {
             echo "### macOS dmg: $ARTIFACT, $(du -h "$DMG" | awk '{ print $1 }')"
             echo
@@ -1183,6 +1219,9 @@ jobs:
           overwrite: true
           compression-level: 0
           retention-days: 14
+      - name: Prune the bundle cache
+        if: steps.env.outputs.save == 'true'
+        run: python3 -I scripts/ci/gpui-tests.py prune-bundle "$RUNNER_TEMP/bundle.jsonl"
       - uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}

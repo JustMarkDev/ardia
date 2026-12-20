@@ -565,7 +565,7 @@ def propagate_stale_dependencies(units, providers, current, reasons, variants):
                 pending.append(unit)
 
 
-def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, full_windows=False, test_cache=False):
+def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, complete_graph=False, test_cache=False):
     declared = workspace_executable_targets() if test_cache else {}
     units = {}
     variants = {}
@@ -592,8 +592,8 @@ def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, 
         current.update(unit for _, unit in newest.values())
         replaced.update(newest)
 
-    if full_windows and not current:
-        raise ValueError("no active Windows Cargo units found")
+    if complete_graph and not current:
+        raise ValueError("no active Cargo units found")
     providers = {}
     reasons = {}
     for unit, (key, fingerprint, dependencies) in units.items():
@@ -603,9 +603,9 @@ def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, 
                    and target not in declared[package])
         unused = package in focused_packages and target.startswith(TEST_TARGETS)
         superseded = key in replaced or (test_cache and unit != newest[key][1])
-        if (full_windows or superseded or unused or deleted) and unit not in current:
+        if (complete_graph or superseded or unused or deleted) and unit not in current:
             reasons[unit] = "deleted targets" if deleted else "superseded" if superseded else "unselected"
-    native_cache = test_cache and not full_windows and cutoff is None
+    native_cache = test_cache and not complete_graph and cutoff is None
     if native_cache:
         propagate_stale_dependencies(units, providers, current, reasons, variants)
     live = cargo_dependency_closure(units, providers, units.keys() - reasons.keys())
@@ -616,13 +616,13 @@ def stale_cargo_units(directories, active, focused_packages=(), *, cutoff=None, 
     return stale
 
 
-def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cutoff=None, full_windows=False, test_cache=False):
+def prune_stale_artifacts(active, directories=None, *, focused_packages=(), cutoff=None, complete_graph=False, test_cache=False):
     if not active and cutoff is None:
         return
     debug = target_root() / "debug"
     try:
         stale = stale_cargo_units(
-            directories or [debug], active, focused_packages, cutoff=cutoff, full_windows=full_windows,
+            directories or [debug], active, focused_packages, cutoff=cutoff, complete_graph=complete_graph,
             test_cache=test_cache,
         )
         removed = Counter()
@@ -939,20 +939,33 @@ def collect_artifacts(message, active):
         active.add(Path(message["out_dir"]))
 
 
-def prune_package(messages, target, profile):
-    root = target_root()
-    directory = root / target / profile
+def build_artifacts(messages):
     active = set()
     with messages.open(encoding="utf-8") as stream:
         for line in stream:
             message = json.loads(line)
             if message["reason"] == "build-finished" and message["success"]:
-                prune_stale_artifacts(active, [root / profile, directory])
-                for tree in (root / profile, directory):
-                    prune_compiler_outputs(tree, active)
-                return
+                return active
             collect_artifacts(message, active)
     raise ValueError("missing successful Cargo build")
+
+
+def prune_bundle(messages):
+    active = build_artifacts(messages)
+    debug = target_root() / "debug"
+    if not any(path in active and path.is_file() for path in (debug / "ardia", debug / "ardia.exe")):
+        raise ValueError("missing built Ardia executable")
+    prune_stale_artifacts(active, complete_graph=True)
+    prune_compiler_outputs(debug, active, test_artifacts=active, macos=True)
+
+
+def prune_package(messages, target, profile):
+    root = target_root()
+    directory = root / target / profile
+    active = build_artifacts(messages)
+    prune_stale_artifacts(active, [root / profile, directory])
+    for tree in (root / profile, directory):
+        prune_compiler_outputs(tree, active)
 
 
 def cargo_test_command(flags, *options, focused_macos=False):
@@ -3032,7 +3045,7 @@ def build_windows_tests(
             focused_packages.update(portable)
         prune_stale_artifacts(
             active, [target_root(root) / "debug"], focused_packages=focused_packages,
-            full_windows=full_windows and run_harnesses == "focused", test_cache=True,
+            complete_graph=full_windows and run_harnesses == "focused", test_cache=True,
         )
         try:
             prune_compiler_outputs(target_root(root) / "debug", test_artifacts=active)
@@ -3653,6 +3666,7 @@ def main():
     sticky_cmd = subparsers.add_parser("prune-sticky")
     sticky_cmd.add_argument("root", type=Path)
 
+    subparsers.add_parser("prune-bundle").add_argument("messages", type=Path)
     package_cmd = subparsers.add_parser("prune-package")
     package_cmd.add_argument("messages", type=Path)
     package_cmd.add_argument("target", choices=("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"))
@@ -3727,6 +3741,8 @@ def dispatch(args):
         prune_stale_artifacts(set(), cutoff=time.time() - 86400)
     elif args.command == "prune-sticky":
         prune_sticky(args.root)
+    elif args.command == "prune-bundle":
+        prune_bundle(args.messages)
     elif args.command == "prune-package":
         prune_package(args.messages, args.target, args.profile)
     elif args.command == "linux":

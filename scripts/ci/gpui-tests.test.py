@@ -4983,7 +4983,7 @@ class WindowsArchiveTest(unittest.TestCase):
             gpui.build_windows_tests(packages, out, run_harnesses="mixed", portable_packages=["uncovered"], root=self.root,
                                      prune_stale=True)
             self.assertEqual(prune.call_args.kwargs["focused_packages"], set(packages))
-            self.assertFalse(prune.call_args.kwargs["full_windows"])
+            self.assertFalse(prune.call_args.kwargs["complete_graph"])
             docs.assert_called_once_with(gpui.package_flags(packages), {"uncovered"}, root=self.root)
             _, standard, counted = gpui.load_windows_tests(out, packages, [], self.root, portable_packages=["uncovered"])
             with self.assertRaisesRegex(ValueError, "disagree on portable crates"):
@@ -5534,7 +5534,7 @@ class WindowsArchiveTest(unittest.TestCase):
             deleted = self.cargo_unit("gone", 6, "bin-gone")
             inactive = self.cargo_unit("test", 7, "test-integration-test-test", dependencies=[6])
             with patch.object(gpui, "workspace_executable_targets", return_value={"gone": set()}):
-                gpui.prune_stale_artifacts({active, new}, [self.target], full_windows=full_windows, test_cache=True)
+                gpui.prune_stale_artifacts({active, new}, [self.target], complete_graph=full_windows, test_cache=True)
             for path in (old, new, bridge, active):
                 self.assertTrue(path.exists(), path)
             self.assertEqual(sibling.exists(), not full_windows)
@@ -5768,6 +5768,40 @@ class WindowsArchiveTest(unittest.TestCase):
         ]:
             self.assertTrue(path.exists(), path)
 
+    def test_bundle_cache_removes_native_tests_and_keeps_the_app_build_fresh(self):
+        self.put("Cargo.toml", (
+            '[package]\nname="ardia-app"\nversion="0.1.0"\nedition="2021"\n'
+            '[[bin]]\nname="ardia"\npath="src/main.rs"\n'
+            '[dependencies]\nhelper={path="helper"}\n[dev-dependencies]\nfixture={path="fixture"}\n'
+        ).encode())
+        for name in ("helper", "fixture"):
+            self.put(f"{name}/Cargo.toml", f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n'.encode())
+            self.put(f"{name}/src/lib.rs", b'pub fn answer() -> u32 { 42 }')
+        self.put("build.rs", b'fn main() { println!("cargo:rerun-if-changed=build.rs"); }')
+        self.put("src/lib.rs", b'pub fn answer() -> u32 { helper::answer() }')
+        self.put("src/main.rs", b'fn main() { println!("{}", ardia_app::answer()); }')
+        self.put("tests/native.rs", b'#[test] fn check() { assert_eq!(ardia_app::answer(), fixture::answer()); }')
+        cargo = self.scratch_cargo([])
+        flags = ["--locked", "-p", "ardia-app", "--message-format=json-render-diagnostics"]
+        with patch.dict(os.environ, CARGO_INCREMENTAL="0", CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_DEV_CODEGEN_UNITS="128"):
+            native = cargo(["cargo", "test", "--no-run", *flags])
+            stale = {Path(path) for row in map(json.loads, native.splitlines())
+                     if row.get("profile", {}).get("test") or row.get("target", {}).get("name") == "fixture"
+                     for path in row["filenames"]}
+            self.assertTrue(stale and all(path.exists() for path in stale))
+            build = ["cargo", "build", *flags]
+            messages = cargo(build)
+            for incomplete in ("\n".join(messages.splitlines()[:-1]), '{"reason":"build-finished","success":true}'):
+                with self.assertRaises(ValueError):
+                    gpui.prune_bundle(self.put("bundle.jsonl", incomplete.encode()))
+                self.assertTrue(all(path.exists() for path in stale))
+            gpui.prune_bundle(self.put("bundle.jsonl", messages.encode()))
+            self.assertFalse([path for path in stale if path.exists()])
+            records = [row for row in map(json.loads, cargo(build).splitlines()) if row["reason"] == "compiler-artifact"]
+            self.assertEqual([row["target"]["name"] for row in records if not row["fresh"]], [])
+            app, = [row["executable"] for row in records if row["target"]["name"] == "ardia"]
+            self.assertEqual(subprocess.check_output([app]), b"42\n")
+
     def test_package_pruning_tracks_the_promoted_library_and_keeps_the_next_build_fresh(self):
         self.put("Cargo.toml", (
             '[package]\nname="app-host"\nversion="0.1.0"\nedition="2021"\n'
@@ -5886,7 +5920,7 @@ class WindowsArchiveTest(unittest.TestCase):
             self.assertFalse(old.exists())
             self.assertTrue(inactive.exists())
             self.put(promoted, b"active")
-            gpui.prune_stale_artifacts({promoted, test}, full_windows=True)
+            gpui.prune_stale_artifacts({promoted, test}, complete_graph=True)
         for path in (test, live, script, lib):
             self.assertTrue(path.exists(), path)
         for path in (inactive, old, promoted):

@@ -431,19 +431,42 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.equal(key(action.inputs.fallback_cache_prefix.default).fallback_base, undefined);
   const { base, fallback_base, suffix } = key(inputs(bundle).fallback_cache_prefix);
   assert.equal(action.outputs.cache_suffix.value, "${{ steps.key.outputs.suffix }}");
-  const probe = macos.steps.findIndex((item) => item.id === "bundle-cache");
-  const [nativeSave, lookup, warm, seed] = macos.steps.slice(probe - 1, probe + 3);
+  const probe = macos.steps.findIndex((item) => item.id === "bundle-probe");
+  const [nativeSave, lookup, isolate, restoreBundle, warm, seed] = macos.steps.slice(probe - 1, probe + 5);
   assert.equal(nativeSave.uses, save.uses);
   assert.equal(lookup.if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.run_macos_bundle == 'true'");
   assert.equal(lookup["continue-on-error"], true);
   assert.equal(lookup["timeout-minutes"], 2);
   assert.equal(lookup.with["lookup-only"], true);
   assert.equal(lookup.with.path, action.inputs.cache_path.default);
+  assert.equal(isolate.if, "steps.bundle-probe.outcome == 'success' && steps.bundle-probe.outputs.cache-hit != 'true'");
+  assert.equal(isolate.run, 'mv target "$RUNNER_TEMP/native-target"');
+  assert.equal(restoreBundle.id, "bundle-cache");
+  assert.equal(restoreBundle.if, "steps.isolate-native.outcome == 'success'");
+  assert.match(restoreBundle.uses, /^actions\/cache\/restore@/);
+  assert.deepEqual(restoreBundle.with, {
+    key: lookup.with.key,
+    path: lookup.with.path,
+    "restore-keys": seed.with.key_prefix + "-main-",
+  });
+  assert.equal(warm.env.MATCHED, "${{ steps.bundle-cache.outputs.cache-matched-key }}");
+  assert.match(warm.run, /if \[\[ -z "\$MATCHED" \]\][\s\S]*mv "\$RUNNER_TEMP\/native-target" target[\s\S]*else[\s\S]*touch -ch[\s\S]*gpui-cache-times.py restore/);
   assert.equal(warm.id, "warm-bundle");
   assert.equal(warm.if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.bundle-cache.outcome == 'success' && steps.bundle-cache.outputs.cache-hit != 'true'");
   assert.equal(warm["continue-on-error"], true);
   assert.equal(warm["timeout-minutes"], 10);
-  assert.match(warm.run, /ARDIA_LINK_CHROMIUM_FRAMEWORK="" cargo build --locked -p ardia-app\n?$/);
+  const prune = 'python3 -I scripts/ci/gpui-tests.py prune-bundle "$RUNNER_TEMP/bundle.jsonl"';
+  assert.deepEqual(warm.run.trim().split("\n").slice(-2), [
+    'ARDIA_LINK_CHROMIUM_FRAMEWORK="" cargo build --locked -p ardia-app --message-format=json-render-diagnostics > "$RUNNER_TEMP/bundle.jsonl"',
+    prune,
+  ]);
+  const build = bundle.steps.find((step) => step.env?.GPUI_BUNDLE_MESSAGES);
+  assert.equal(build.env.GPUI_BUNDLE_MESSAGES, "${{ steps.env.outputs.save == 'true' && format('{0}/bundle.jsonl', runner.temp) || '' }}");
+  assert.match(build.run, /gpui-checks\.sh bundle/);
+  const cleanup = bundle.steps[bundle.steps.indexOf(save) - 1];
+  assert.equal(cleanup.if, "steps.env.outputs.save == 'true'");
+  assert.equal(cleanup.run, prune);
+  assert.ok(bundle.steps.indexOf(build) < bundle.steps.indexOf(cleanup));
   assert.equal(seed.if, "github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.warm-bundle.outcome == 'success'");
   assert.equal(seed["continue-on-error"], true);
   assert.equal(seed["timeout-minutes"], 5);
@@ -485,7 +508,13 @@ test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requir
   const text = workflow("gpui.yml");
   const bundle = text.match(/^  bundle:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(bundle, "gpui.yml has a bundle job");
-  assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$RUNNER_TEMP\/gpui-app\/Ardia\.app" -srcfolder "\$readme" -ov -format UDZO -imagekey zlib-level=1 "\$DMG"/);
+  assert.match(bundle, /mv "\$RUNNER_TEMP\/gpui-app\/Ardia\.app" "\$stage\/"\n +readme="\$stage\/README.txt"/);
+  assert.match(bundle, /diskutil image create from --format ULFO --volumeName "\$volume" "\$stage" "\$DMG" && break/);
+  assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$stage\/Ardia\.app" -srcfolder "\$readme" -ov -format ULFO "\$DMG"/);
+  assert.match(bundle, /hdiutil attach -quiet -readonly -nobrowse -mountpoint "\$mount" "\$DMG"/);
+  assert.match(bundle, /trap 'hdiutil detach -quiet "\$mount"' EXIT/);
+  assert.match(bundle, /cmp "\$readme" "\$mount\/README.txt"/);
+  assert.match(bundle, /codesign --verify --deep --strict "\$mount\/Ardia\.app"/);
   assert.match(bundle, /^          volume="Ardia-PR-\$PR"$/m);
   assert.match(bundle, /^          built=\$\(git rev-parse HEAD\)\n/m, "the README names the merge commit the checkout built, not only the head");
   assert.match(bundle, /^          Ardia Dev for pull request \$PR: built from \$built, its head$/m);
