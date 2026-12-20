@@ -1104,6 +1104,7 @@ impl Tx<'_> {
         window: &WindowId,
         blank: &[TabId],
     ) -> Result<(), ActionError> {
+        let carried = self.groups_held_by(tabs);
         let mut shown: Vec<TabId> = Vec::new();
         for tab in tabs {
             let t = self.require_listed_tab(tab)?;
@@ -1119,6 +1120,7 @@ impl Tx<'_> {
                 }
             }
         }
+        self.land_carried_groups(window, &carried);
         if let Some(first) = shown.first() {
             self.activate(first);
         }

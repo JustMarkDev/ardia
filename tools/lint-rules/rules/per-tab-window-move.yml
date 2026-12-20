@@ -1,0 +1,27 @@
+id: per-tab-window-move
+language: rust
+severity: error
+message: "Moves tabs to another window one MoveTab at a time: each move drops its tab out of its group, so a group whose every tab moves disappears."
+note: "Send the whole set as one Action::MoveTabs, which carries every group whose tabs all move (Action::MoveGroupToWindow for one group, Action::TearOffTabs for a new window)."
+files:
+  - crates/**/src/**/*.rs
+rule:
+  all:
+    - kind: struct_expression
+      has:
+        field: name
+        regex: '^(Action::)?MoveTab$'
+    - any:
+        - inside:
+            stopBy: end
+            kind: for_expression
+        - inside:
+            stopBy: end
+            kind: closure_expression
+            inside:
+              kind: arguments
+              inside:
+                kind: call_expression
+                regex: '\.(map|for_each|flat_map|filter_map)\s*\('
+    - not:
+        matches: in-test-code

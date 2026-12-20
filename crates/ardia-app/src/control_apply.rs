@@ -1165,18 +1165,29 @@ impl<'a> Runner<'a> {
             {
                 id = moved;
             }
-            if self
-                .s()
-                .tab(id.as_str())
-                .is_some_and(|t| t.window_id != to.window)
-            {
-                self.act(Action::MoveTab {
-                    tab: id.clone(),
-                    window: to.window.clone(),
-                    index: usize::MAX,
-                });
-            }
             out.push(id);
+        }
+        let state = self.s();
+        let mut runs: Vec<(WindowId, Vec<TabId>)> = Vec::new();
+        for id in &out {
+            let Some(from) = state
+                .tab(id.as_str())
+                .map(|t| t.window_id.clone())
+                .filter(|w| *w != to.window)
+            else {
+                continue;
+            };
+            match runs.last_mut() {
+                Some((window, tabs)) if *window == from => tabs.push(id.clone()),
+                _ => runs.push((from, vec![id.clone()])),
+            }
+        }
+        for (_, tabs) in runs {
+            self.act(Action::MoveTabs {
+                tabs,
+                window: to.window.clone(),
+                before: None,
+            });
         }
         out
     }

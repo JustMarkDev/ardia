@@ -1,0 +1,10 @@
+id: per-tab-window-move
+valid:
+  - "fn merge() { dispatch(Action::MoveTabs { tabs: w.tab_ids.clone(), window: target.clone(), before: None }); }"
+  - "fn down() { act(Action::MoveTab { tab, window, index }) }"
+  - "#[cfg(test)] mod tests { fn t() { for tab in tabs { act(Action::MoveTab { tab, window: w.clone(), index: 0 }); } } }"
+  - "fn reorder() { for t in tabs { act(Action::MoveTabs { tabs: vec![t], window: w.clone(), before: None }); } }"
+invalid:
+  - "fn merge() { for tab in moving { dispatch(Action::MoveTab { tab, window: target.clone(), index: usize::MAX }); } }"
+  - "fn drop() { let a: Vec<Action> = tabs.into_iter().enumerate().map(|(i, tab)| Action::MoveTab { tab, window: w.clone(), index: i }).collect(); }"
+  - "fn each() { tabs.iter().for_each(|tab| { act(MoveTab { tab: tab.clone(), window: w.clone(), index: 0 }); }); }"

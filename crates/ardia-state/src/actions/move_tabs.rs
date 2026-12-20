@@ -1,4 +1,5 @@
-use super::{ActionError, HashSet, TabId, Tx, WindowId};
+use super::*;
+use crate::group_carry::{Carry, carry_plan, held_by};
 
 impl Tx<'_> {
     pub(super) fn move_tabs(
@@ -8,6 +9,11 @@ impl Tx<'_> {
         before: Option<&TabId>,
     ) -> Result<(), ActionError> {
         self.require_window(window)?;
+        if let Some(first) = ids.first()
+            && self.require_listed_tab(first)?.window_id != *window
+        {
+            return self.move_tabs_in_from(ids, window, before);
+        }
         let mut moving = Vec::with_capacity(ids.len());
         let mut seen = (ids.len() > 8).then(|| HashSet::with_capacity(ids.len()));
         for id in ids {
@@ -39,5 +45,124 @@ impl Tx<'_> {
         self.sidebar_moves.extend(moving);
         self.reorder_window(window);
         Ok(())
+    }
+
+    fn move_tabs_in_from(
+        &mut self,
+        ids: &[TabId],
+        window: &WindowId,
+        before: Option<&TabId>,
+    ) -> Result<(), ActionError> {
+        let mut seen = HashSet::with_capacity(ids.len());
+        let moving: Vec<TabId> = ids.iter().filter(|t| seen.insert(*t)).cloned().collect();
+        let source = self.require_listed_tab(&moving[0])?.window_id.clone();
+        for id in &moving {
+            if self.require_listed_tab(id)?.window_id != source {
+                return Err(ActionError::Invalid(
+                    "tabs only move together from one window",
+                ));
+            }
+        }
+        let index = before
+            .and_then(|b| {
+                self.s
+                    .windows
+                    .get(window)?
+                    .tab_ids
+                    .iter()
+                    .position(|t| t == b)
+            })
+            .unwrap_or(usize::MAX);
+        self.move_tabs_across(&moving, window, index)
+    }
+}
+
+impl Tx<'_> {
+    pub(super) fn groups_held_by(&self, tabs: &[TabId]) -> Vec<Arc<TabGroup>> {
+        let moving: HashSet<&TabId> = tabs.iter().collect();
+        self.s
+            .groups
+            .values()
+            .filter(|g| !g.pinned && held_by(&g.tab_ids, &moving))
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn move_tabs_across(
+        &mut self,
+        tabs: &[TabId],
+        window: &WindowId,
+        index: usize,
+    ) -> Result<(), ActionError> {
+        let carried = self.groups_held_by(tabs);
+        for (i, tab) in tabs.iter().enumerate() {
+            self.move_tab(tab, window, index.saturating_add(i))?;
+        }
+        self.land_carried_groups(window, &carried);
+        Ok(())
+    }
+
+    pub(super) fn land_carried_groups(&mut self, window: &WindowId, carried: &[Arc<TabGroup>]) {
+        if carried.is_empty() {
+            return;
+        }
+        let members: Vec<Vec<TabId>> = carried
+            .iter()
+            .map(|g| {
+                g.tab_ids
+                    .iter()
+                    .filter(|t| self.s.tabs.get(*t).is_some_and(|t| t.pin.is_none()))
+                    .cloned()
+                    .collect()
+            })
+            .collect();
+        let covered: Vec<bool> = {
+            let arrived: HashSet<&TabId> = self
+                .s
+                .windows
+                .get(window)
+                .map(|w| w.tab_ids.iter().collect())
+                .unwrap_or_default();
+            members.iter().map(|m| held_by(m, &arrived)).collect()
+        };
+        let parents: Vec<Option<usize>> = carried
+            .iter()
+            .map(|g| {
+                g.parent_id
+                    .as_ref()
+                    .and_then(|p| carried.iter().position(|c| c.id == *p))
+            })
+            .collect();
+        let mut blocks: Vec<Vec<TabId>> = Vec::new();
+        let mut landed: Vec<TabGroup> = Vec::new();
+        let plans = carry_plan(&covered, &parents);
+        for ((group, plan), kept) in carried.iter().zip(plans).zip(members) {
+            let Carry::Lands { parent } = plan else {
+                continue;
+            };
+            let mut moved = (**group).clone();
+            moved.tab_ids = kept;
+            moved.window_id = window.clone();
+            moved.parent_id = parent.map(|p| carried[p].id.clone());
+            if moved.parent_id.is_none() {
+                blocks.push(moved.tab_ids.clone());
+            }
+            landed.push(moved);
+        }
+        if landed.is_empty() {
+            return;
+        }
+        let all = Arc::make_mut(&mut self.s.groups);
+        for moved in landed {
+            push_unique(&mut self.out.changes.groups, &moved.id);
+            all.insert(moved.id.clone(), Arc::new(moved));
+        }
+        self.out.changes.note(Topics::GROUPS, false);
+        if let Some(w) = self.window_mut(window) {
+            for block in &blocks {
+                w.tab_ids = groups::place_block(&w.tab_ids, block);
+            }
+        }
+        self.reorder_window(window);
     }
 }

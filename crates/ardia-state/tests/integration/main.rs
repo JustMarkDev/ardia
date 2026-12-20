@@ -21,6 +21,7 @@ mod group_menu_actions;
 mod group_moves;
 mod group_nesting;
 mod group_unload;
+mod group_window_moves;
 mod groups_placement_io_scale;
 mod hot_path_scale;
 mod last_profile_tab;

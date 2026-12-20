@@ -49,6 +49,7 @@ const EXPECTED_SCENARIOS = [
   "ntp-whats-sent",
   "settings-updates",
   "settings-general",
+  "group-merge",
   "split-view",
   "swipe-history",
   "page-overlays",

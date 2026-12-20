@@ -70,7 +70,7 @@ pub fn land_cross(
     };
     let tabs = carried_tabs(window.as_str(), tab);
     end(window.as_str());
-    emit.send(cross_message(release, tabs), win, cx);
+    emit.send(cross_message(&store.snapshot(), release, tabs), win, cx);
     cx.refresh_windows();
 }
 
@@ -131,25 +131,26 @@ fn surface_drop(
                 .tab(id.as_str())
                 .is_some_and(|tab| &tab.window_id == source)
         })
-        .then(|| cross_message(release, tabs))
+        .then(|| cross_message(state, release, tabs))
 }
 
-fn cross_message(release: Release, tabs: Vec<TabId>) -> Msg {
+fn cross_message(state: &ardia_state::BrowserState, release: Release, tabs: Vec<TabId>) -> Msg {
     match release {
         Release::Across(landing) => {
             let last = tabs.last().cloned().unwrap_or_else(|| landing.tab.clone());
-            let index = landing.index.unwrap_or(usize::MAX);
-            let mut actions: Vec<Action> = tabs
-                .into_iter()
-                .enumerate()
-                .map(|(i, tab)| Action::MoveTab {
-                    tab,
-                    window: landing.window.clone(),
-                    index: index.saturating_add(i),
-                })
-                .collect();
-            actions.push(Action::ActivateTab { tab: last });
-            Msg::Stores(actions)
+            let before = landing.index.and_then(|i| {
+                state
+                    .window(landing.window.as_str())
+                    .and_then(|w| w.tab_ids.get(i).cloned())
+            });
+            Msg::Stores(vec![
+                Action::MoveTabs {
+                    tabs,
+                    window: landing.window,
+                    before,
+                },
+                Action::ActivateTab { tab: last },
+            ])
         }
         Release::Outside { at, .. } => Msg::TearOff { tabs, at },
     }
