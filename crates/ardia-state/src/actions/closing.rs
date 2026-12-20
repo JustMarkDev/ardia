@@ -643,7 +643,20 @@ impl Tx<'_> {
         }
         let groups = groups::leave_groups(&self.s.groups, &gone);
         if groups != *self.s.groups {
+            let mut unpinned_survivors: Vec<WindowId> = Vec::new();
+            for g in self.s.groups.values() {
+                if g.pinned
+                    && !groups.contains_key(&g.id)
+                    && g.tab_ids.iter().any(|t| !gone.contains(t))
+                    && !unpinned_survivors.contains(&g.window_id)
+                {
+                    unpinned_survivors.push(g.window_id.clone());
+                }
+            }
             self.set_groups(groups);
+            for window in &unpinned_survivors {
+                self.reorder_window(window);
+            }
         }
         self.detach_closed_from_splits(&gone);
         for (w, _) in windows {

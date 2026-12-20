@@ -487,18 +487,19 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
             profile: pick(&p.profiles, *pr)?,
         },
         Op::Settings(k) => Action::UpdateSettings {
-            patch: match k % 6 {
+            patch: match k % 7 {
                 0 => SettingsPatch::new().set(
                     "newTabPosition",
-                    NewTabPosition::ALL[usize::from(*k) / 6 % 3],
+                    NewTabPosition::ALL[usize::from(*k) / 7 % 3],
                 ),
                 1 => SettingsPatch::new().set(
                     "afterClosingTab",
-                    AfterClosingTab::ALL[usize::from(*k) / 6 % 3],
+                    AfterClosingTab::ALL[usize::from(*k) / 7 % 3],
                 ),
                 2 => SettingsPatch::new().set("autoHideTabs", k % 10 < 5),
                 3 => SettingsPatch::new().set("pinnedTabsReopenAtPinnedUrl", k % 10 < 5),
                 4 => SettingsPatch::new().set("shareTabsAcrossWindows", k % 10 < 5),
+                5 => SettingsPatch::new().set("cmdClickCreatesTabGroup", k % 10 < 5),
                 _ => SettingsPatch::new().set("restoreSession", k % 10 < 5),
             },
             from_sync: k % 7 == 0,
@@ -861,6 +862,21 @@ fn moving_a_split_group_to_another_profile_keeps_its_panes_unpinned() {
         .split_of(panes[0].as_str())
         .expect("the moved split");
     assert_eq!(&split.tab_ids(), panes);
+}
+
+#[test]
+fn forgetting_a_tab_after_duplicating_a_pinned_automatic_group_keeps_pins_on_top() {
+    use Op::*;
+    replay(&[
+        Settings(5),
+        Close(vec![0], true),
+        OpenWindow(0, false),
+        NewTab(0, false, Some(0), true),
+        OpenWindow(1, false),
+        MoveGroup(0, None, true, None),
+        DuplicateGroup(0),
+        ForgetTabs(vec![5]),
+    ]);
 }
 
 #[test]
