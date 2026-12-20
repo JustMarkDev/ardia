@@ -62,3 +62,6 @@ objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
 
 [lints.cargo]
 missing_lints_inheritance = "allow"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

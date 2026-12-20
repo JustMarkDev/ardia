@@ -1354,6 +1354,38 @@ test("GPUI text caches bound raster keys, idle wrappers and character widths", (
   assert.doesNotMatch(text, /self\.order\.remove\(0\)/);
 });
 
+test("Apple text keeps every UI font style in a sixteen-slot move-to-front thread cache", () => {
+  const tables = production(read("third_party/gpui/gpui_apple/src/fast/ascii_tables.rs"));
+  const slots = Number(/const TLS_ASCII_TABLE_SLOTS:\s*usize\s*=\s*(\d+)\s*;/.exec(tables)?.[1]);
+  assert.ok(slots >= 16, `TLS_ASCII_TABLE_SLOTS is ${slots}; Ardia draws at least eight font styles at once, and fewer than sixteen slots sends text runs back to the shared table lock`);
+  const hit = rustFns(tables).find((fn) => fn.name === "hit")?.body ?? "";
+  assert.match(hit, /self\.promote\(at\)/, "a cache hit must move its table to the most recent slot");
+  const text = production(read("third_party/gpui/gpui_apple/src/text_system.rs"));
+  assert.match(text, /static TLS_ASCII_TABLES:\s*RefCell<\s*MruSlots<[^;]*?,\s*TLS_ASCII_TABLE_SLOTS\s*>,?\s*>/);
+  assert.doesNotMatch(text, /entries\.remove\(0\)|entries\.push\(/, "evicting the oldest insert ignores hits; go through MruSlots");
+});
+
+test("Apple glyph rasterization releases the text system lock before CoreGraphics draws", () => {
+  const text = production(read("third_party/gpui/gpui_apple/src/text_system.rs"));
+  const entry = rustFns(text).find((fn) => fn.name === "rasterize_glyph" && /&self/.test(fn.body.split("{")[0]))?.body ?? "";
+  assert.match(entry, /let font = self\.0\.read\(\)\.raster_font\([^;]*\);\s*AppleTextSystemState::rasterize_glyph\(&font,/, "take the kept CTFont under the read guard and drop the guard before drawing");
+  assert.doesNotMatch(text, /\.read\(\)\s*\.rasterize_glyph\(/, "a read guard held across CGContext drawing stalls every font load behind glyph rasterization");
+  const raster = rustFns(text).find((fn) => fn.name === "rasterize_glyph" && /font: &CTFont/.test(fn.body))?.body ?? "";
+  assert.match(raster, /\bfont\.draw_glyphs\(/);
+  assert.doesNotMatch(raster, /\bself\b|synthetic_italic::sized\(/, "the rasterizer must draw with the kept font and never reach back into the locked state");
+});
+
+test("the software window backdrop rasterizes a small fixed grid and batches few swipe rasters", () => {
+  const fallback = production(read("crates/ardia-ui/src/window/backdrop_fallback.rs"));
+  const backdrop = production(read("crates/ardia-ui/src/window/backdrop.rs"));
+  const longSide = Number(/const RASTER_LONG_SIDE:\s*f32\s*=\s*([\d.]+)\s*;/.exec(fallback)?.[1]);
+  const retired = Number(/const SWIPE_RASTER_LIMIT:\s*usize\s*=\s*(\d+)\s*;/.exec(backdrop)?.[1]);
+  assert.ok(longSide > 0 && longSide <= 128, `RASTER_LONG_SIDE is ${longSide}; the GPU stretches the backdrop, so the CPU raster must stay a small grid, never the window's size`);
+  assert.ok(retired > 0 && retired <= 32, `SWIPE_RASTER_LIMIT is ${retired}; retired swipe rasters must drain in small batches`);
+  const raster = rustFns(fallback).find((fn) => fn.name === "raster")?.body ?? "";
+  assert.match(raster, /Self::raster_size\(size\)/, "size the backdrop raster from raster_size, not from the viewport");
+});
+
 const clockFreeGestures = ["third_party/gpui/gpui/src/gestures.rs"];
 
 test("GPUI gesture recognizers and the scroll axis lock read time only from their caller", () => {

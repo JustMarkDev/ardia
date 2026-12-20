@@ -62,6 +62,7 @@ use {
     std::sync::OnceLock,
 };
 
+use crate::fast::ascii_tables::{MruSlots, TLS_ASCII_TABLE_SLOTS};
 use crate::open_type::apply_features_and_fallbacks;
 
 #[allow(non_upper_case_globals)]
@@ -366,7 +367,8 @@ impl PlatformTextSystem for AppleTextSystem {
         glyph_id: &RenderGlyphParams,
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
-        self.0.read().rasterize_glyph(glyph_id, raster_bounds)
+        let font = self.0.read().raster_font(glyph_id);
+        AppleTextSystemState::rasterize_glyph(&font, glyph_id, raster_bounds)
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
@@ -574,8 +576,21 @@ impl AppleTextSystemState {
         Ok(bounds.dilate(DevicePixels(1)))
     }
 
+    fn raster_font(&self, params: &RenderGlyphParams) -> CTFont {
+        let face = &self.registered_faces[params.font_id.0];
+        self.sized_fonts
+            .lock()
+            .get(
+                params.font_id,
+                &self.fonts[params.font_id.0],
+                params.font_size,
+                face.synthetic,
+            )
+            .clone()
+    }
+
     fn rasterize_glyph(
-        &self,
+        font: &CTFont,
         params: &RenderGlyphParams,
         glyph_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
@@ -648,12 +663,7 @@ impl AppleTextSystemState {
                 crate::fast::text_system::smooth_undilated(&cx, font_smoothing_allowed_by_user());
                 cx.set_gray_fill_color(0.0, 1.0);
             }
-            crate::fast::synthetic_italic::sized(
-                &self.fonts[params.font_id.0],
-                f32::from(params.font_size).into(),
-                self.registered_faces[params.font_id.0].synthetic,
-            )
-            .draw_glyphs(
+            font.draw_glyphs(
                 &[params.glyph_id.0 as CGGlyph],
                 &[CGPoint::new(
                     (subpixel_shift.x / params.scale_factor) as CGFloat,
@@ -720,17 +730,10 @@ impl AppleTextSystem {
         let generation = self.2.load(Ordering::Acquire);
         let instance_id = self.3;
 
-        if let Some(table) = TLS_ASCII_TABLES.with_borrow(|entries| {
+        if let Some(table) = TLS_ASCII_TABLES.with_borrow_mut(|entries| {
             entries
-                .iter()
-                .rev()
-                .find_map(|(id, entry_gen, fid, sz, tbl)| {
-                    (*id == instance_id
-                        && *entry_gen == generation
-                        && *fid == font_id
-                        && *sz == size_bits)
-                        .then(|| Arc::clone(tbl))
-                })
+                .hit((instance_id, generation, font_id, size_bits))
+                .map(Arc::clone)
         }) {
             return table;
         }
@@ -762,16 +765,10 @@ impl AppleTextSystem {
 
         let current_gen = self.2.load(Ordering::Acquire);
         TLS_ASCII_TABLES.with_borrow_mut(|entries| {
-            if entries.len() >= 4 {
-                entries.remove(0);
-            }
-            entries.push((
-                instance_id,
-                current_gen,
-                font_id,
-                size_bits,
+            entries.insert(
+                (instance_id, current_gen, font_id, size_bits),
                 Arc::clone(&table),
-            ));
+            );
         });
         table
     }
@@ -781,17 +778,10 @@ impl AppleTextSystem {
         let generation = self.2.load(Ordering::Acquire);
         let instance_id = self.3;
 
-        let outcome = TLS_ASCII_TABLES.with_borrow(|entries| {
+        let outcome = TLS_ASCII_TABLES.with_borrow_mut(|entries| {
             entries
-                .iter()
-                .rev()
-                .find_map(|(id, entry_gen, fid, sz, tbl)| {
-                    (*id == instance_id
-                        && *entry_gen == generation
-                        && *fid == font_id
-                        && *sz == size_bits)
-                        .then(|| tbl.read().try_shape(text, font_size, font_id))
-                })
+                .hit((instance_id, generation, font_id, size_bits))
+                .map(|table| table.read().try_shape(text, font_size, font_id))
         });
         match outcome {
             Some(FastShapeOutcome::Hit(layout)) => Some(layout),
@@ -1105,14 +1095,15 @@ const SLOT_COUNT: usize = ASCII_COUNT + EXTRA_CHARS.len();
 const PAIR_STRIDE: usize = 128;
 const PAIR_CHUNK_SIZE: usize = 1000;
 const MAX_ASCII_TABLES: usize = 256;
+type AsciiTableKey = (u64, u64, FontId, u32);
 const COLON_SLOT: usize = (b':' - ASCII_BASE) as usize;
 const X_SLOT: usize = (b'x' - ASCII_BASE) as usize;
 const MINUS_SLOT: usize = (b'-' - ASCII_BASE) as usize;
 
 thread_local! {
     static TLS_ASCII_TABLES: RefCell<
-        SmallVec<[(u64, u64, FontId, u32, Arc<RwLock<AsciiShapeTable>>); 4]>,
-    > = const { RefCell::new(SmallVec::new_const()) };
+        MruSlots<AsciiTableKey, Arc<RwLock<AsciiShapeTable>>, TLS_ASCII_TABLE_SLOTS>,
+    > = const { RefCell::new(MruSlots::new()) };
 }
 
 #[inline(always)]
@@ -2321,5 +2312,81 @@ mod tests {
         let layout = fonts.layout_line(text, px(16.), font_runs);
         assert_eq!(layout.len, 0);
         assert!(layout.runs.is_empty());
+    }
+
+    #[test]
+    fn eight_simultaneous_ui_font_sizes_stay_in_the_thread_cache() {
+        let fonts = AppleTextSystem::new();
+        let font_id = fonts.font_id(&font("Helvetica")).unwrap();
+        let sizes = [10., 11., 12., 13., 14., 15., 16., 18.];
+        let text = "Sidebar row";
+        let runs = [FontRun {
+            font_id,
+            len: text.len(),
+        }];
+        for _ in 0..3 {
+            for size in sizes {
+                fonts.layout_line(text, px(size), &runs);
+            }
+        }
+        let cached = super::TLS_ASCII_TABLES.with_borrow(|entries| {
+            entries
+                .keys()
+                .filter(|(instance, generation, id, _)| {
+                    *instance == fonts.3
+                        && *generation == fonts.2.load(std::sync::atomic::Ordering::Acquire)
+                        && *id == font_id
+                })
+                .map(|(_, _, _, size)| f32::from_bits(size))
+                .collect::<Vec<_>>()
+        });
+        for size in sizes {
+            assert!(
+                cached.contains(&size),
+                "{size}px fell out of the thread cache: {cached:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn glyphs_rasterize_from_the_kept_sized_font_exactly_as_from_a_fresh_one() {
+        use gpui::{FontStyle, RenderGlyphParams, point};
+        let fonts = AppleTextSystem::new();
+        for style in [FontStyle::Normal, FontStyle::Italic] {
+            let mut request = font("Helvetica");
+            request.style = style;
+            let font_id = fonts.font_id(&request).unwrap();
+            let glyph_id = fonts.glyph_for_char(font_id, 'R').unwrap();
+            for (subpixel_variant, dilation) in [(point(0, 0), 0), (point(2, 0), 3)] {
+                let params = RenderGlyphParams {
+                    font_id,
+                    glyph_id,
+                    font_size: px(13.),
+                    subpixel_variant,
+                    scale_factor: 2.,
+                    is_emoji: false,
+                    subpixel_rendering: false,
+                    dilation,
+                };
+                let bounds = fonts.glyph_raster_bounds(&params).unwrap();
+                let kept = fonts.rasterize_glyph(&params, bounds).unwrap();
+                assert!(
+                    fonts.0.read().sized_fonts.lock().contains(font_id, px(13.)),
+                    "rasterizing made a throwaway font instead of reusing the kept one"
+                );
+                let fresh = {
+                    let state = fonts.0.read();
+                    crate::fast::synthetic_italic::sized(
+                        &state.fonts[font_id.0],
+                        13.,
+                        state.registered_faces[font_id.0].synthetic,
+                    )
+                };
+                let expected =
+                    super::AppleTextSystemState::rasterize_glyph(&fresh, &params, bounds).unwrap();
+                assert_eq!(kept, expected);
+                assert!(kept.1.iter().any(|&coverage| coverage > 0));
+            }
+        }
     }
 }

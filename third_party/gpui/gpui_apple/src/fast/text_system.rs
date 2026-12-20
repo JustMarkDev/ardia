@@ -33,6 +33,12 @@ impl SizedFonts {
             super::synthetic_italic::sized(font, f32::from(font_size).into(), italic)
         })
     }
+
+    #[cfg(test)]
+    pub(crate) fn contains(&self, font_id: FontId, font_size: Pixels) -> bool {
+        self.0
+            .contains_key(&(font_id, f32::from(font_size).to_bits()))
+    }
 }
 
 /// A glyph drawn at dilation 0 is smoothed only when the user allows smoothing.
