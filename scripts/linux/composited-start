@@ -3,8 +3,8 @@
   Runs the command on a compositing X display, the way Chromium sees GNOME, KDE and XWayland. It opens $DISPLAY,
   reads the compositing selection of its default screen (_NET_WM_CM_S<XDefaultScreen>, what Chromium's
   IsWindowCompositingSupported reads) and, when no compositing manager owns it, starts xcompmgr and waits until one
-  does. It then runs the command with SIGINT, SIGQUIT, SIGTERM and SIGHUP at their defaults and an empty signal mask,
-  passes TERM, INT and HUP on to it, and exits with its status (128 + the signal when a signal ended it).
+  does. It then runs the command with SIGINT, SIGQUIT, SIGTERM, SIGHUP and SIGPIPE at their defaults and an empty
+  signal mask, passes TERM, INT and HUP on to it, and exits with its status (128 + the signal when a signal ended it).
   Exits 70 when the display can't be opened, no compositing manager takes the selection within
   COMPOSITED_START_SECONDS (default 10), or a compositing manager already on the display can't be watched (no
   XFixes). Exits 71, whatever the command's own status, when the compositing manager it started exits, or the
@@ -23,7 +23,7 @@ import sys
 import time
 
 FORWARDED = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
-RESET = {signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP}
+RESET = {signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP, signal.SIGPIPE}
 NO_COMPOSITOR = 70
 COMPOSITOR_LOST = 71
 POLL = 0.05

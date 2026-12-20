@@ -208,6 +208,8 @@ test("the release download lock serializes runs, bounds waits, and frees itself 
     process.kill(-holder.child.pid, "SIGKILL");
     await exited(holder, null, "SIGKILL");
     assert.match(await exited(waiter, 0), /^after-kill$/m);
+
+    assert.match(await exited(locked('yes | head -1 >/dev/null; echo "yes-status ${PIPESTATUS[0]}"'), 0), /^yes-status 141$/m);
   } finally {
     const errors = [];
     for (const { child } of runs) {

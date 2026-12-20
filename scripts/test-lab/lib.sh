@@ -87,6 +87,7 @@ except BlockingIOError:
     fcntl.flock(fd, fcntl.LOCK_EX)
     signal.alarm(0)
 os.set_inheritable(fd, True)
+signal.signal(signal.SIGPIPE, signal.SIG_DFL)
 os.execvp(command[0], command)
 ' "$lock" "$@"
 }
