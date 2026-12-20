@@ -12,6 +12,7 @@ use ardia_state::settings::SettingsPatch;
 use serde_json::{Map, Value, json};
 
 use crate::coordinator::AppCoordinator;
+use crate::webkit::swap::SWAP_DEADLINE;
 use crate::webkit::tabs::{OPENER_GIVE_UP, OPENER_RETRY, SITE_MOVE_SPACING};
 
 use super::{
@@ -1485,6 +1486,7 @@ fn site_moves_a_mode_switch_asks_again_for_a_tab_whose_page_changed_while_it_ask
 #[test]
 fn site_moves_a_mode_switch_holds_its_pages_from_after_its_last_prompt() {
     let (_offered, lab, opener, answers) = streaming_lab(json!({ "engineMode": "chromium" }));
+    let time = lab.hold_time();
     let _popup = opened_tab(
         &lab,
         &opener,
@@ -1504,8 +1506,7 @@ fn site_moves_a_mode_switch_holds_its_pages_from_after_its_last_prompt() {
     lab.settle();
     lab.app.answer_confirm(1, true);
     settle_a_while(&lab);
-    let past_the_deadline = crate::webkit::swap::SWAP_DEADLINE + Duration::from_millis(500);
-    wait_for(&lab, past_the_deadline, |_| false);
+    time.advance(&lab, SWAP_DEADLINE + Duration::from_millis(500));
     lab.app.answer_confirm(2, true);
     lab.settle();
     assert_eq!(
@@ -1515,6 +1516,11 @@ fn site_moves_a_mode_switch_holds_its_pages_from_after_its_last_prompt() {
     assert!(
         crate::webkit::swap::swapping(&ruled),
         "the old page still covers the move, because nothing was held while the second prompt was open"
+    );
+    time.advance(&lab, SWAP_DEADLINE);
+    assert!(
+        !crate::webkit::swap::swapping(&ruled),
+        "the held clock passing the deadline ends the swap, as it would have ended one held before the second prompt"
     );
 }
 

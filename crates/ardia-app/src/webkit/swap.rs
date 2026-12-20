@@ -200,8 +200,9 @@ impl AppCoordinator {
             });
             let weak = Arc::downgrade(&me);
             let watched = tab.clone();
+            let deadline = me.clock().sleep("ardia-engine-swap-timer", SWAP_DEADLINE);
             me.spawn_under(consent, async move {
-                let _ = timer(SWAP_DEADLINE).await;
+                let _ = deadline.await;
                 if let Some(me) = weak.upgrade() {
                     me.finish_swap(&watched, id, true);
                 }
