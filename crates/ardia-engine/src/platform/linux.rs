@@ -22,6 +22,11 @@ mod tests {
             assert!(
                 matches!(event, Some(EngineEvent::OpenUrls { activation, .. }) if activation == expected)
             );
+            let window_message = json!({"event":"openWindow","private":true,"urls":["https://a/"],"activationToken":token,"focus":focus});
+            let window = crate::bridge_event::decode_bridge_event(&window_message.to_string());
+            assert!(
+                matches!(window, Some(EngineEvent::WindowRequested { activation, .. }) if activation == expected)
+            );
         }
     }
 }

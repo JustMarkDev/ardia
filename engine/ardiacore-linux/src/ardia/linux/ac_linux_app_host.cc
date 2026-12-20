@@ -1263,7 +1263,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
         !event_sink_ || !ardia::LinuxOpenUrlsPending()) {
       return;
     }
-    const bool window_requested = ardia::TakeLinuxWindowRequest();
+    std::vector<ardia::linux_open_urls::WindowAsk> windows =
+        ardia::TakeLinuxWindowRequests();
     for (auto& batch : ardia::TakeLinuxOpenUrls()) {
       base::ListValue urls;
       for (auto& url : batch.urls) urls.Append(std::move(url));
@@ -1274,8 +1275,20 @@ class LinuxAppHost : public BrowserCollectionObserver,
       payload.Set("urls", std::move(urls));
       Emit("bridge", std::move(payload));
     }
-    if (window_requested) {
-      Emit("bridge", base::DictValue().Set("event", "openWindow"));
+    for (ardia::linux_open_urls::WindowAsk& window : windows) {
+      base::ListValue window_urls;
+      for (std::string& url : window.urls) {
+        window_urls.Append(std::move(url));
+      }
+      base::DictValue payload;
+      payload.Set("event", "openWindow");
+      payload.Set("private", window.private_window);
+      if (window.activation.background) payload.Set("focus", false);
+      if (!window.activation.token.empty()) {
+        payload.Set("activationToken", std::move(window.activation.token));
+      }
+      payload.Set("urls", std::move(window_urls));
+      Emit("bridge", std::move(payload));
     }
   }
 

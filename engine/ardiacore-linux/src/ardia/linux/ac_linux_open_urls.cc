@@ -52,9 +52,21 @@ bool ShellTakesLaunch(const Launch& launch) {
   return std::ranges::all_of(launch.urls, [](const std::string& url) { return ShellTakesUrl(url); });
 }
 
-bool ShellOpensWindowFor(const Launch& launch) {
-  if (launch.background || launch.process_startup || !launch.has_window || !launch.urls.empty()) return false;
-  return std::ranges::none_of(launch.switches, SwitchKeepsChromiumOpening);
+std::optional<WindowAsk> ShellWindowFor(const Launch& launch) {
+  if (launch.background || launch.process_startup || !launch.has_window) return std::nullopt;
+  WindowAsk ask;
+  bool switched = false;
+  for (const std::string& name : launch.switches) {
+    if (!SwitchKeepsChromiumOpening(name)) continue;
+    if (name != "incognito" && name != "new-window") return std::nullopt;
+    switched = true;
+    ask.private_window |= name == "incognito";
+  }
+  if (!switched && !launch.urls.empty()) return std::nullopt;
+  if (launch.urls.size() > kLaunchUrls) return std::nullopt;
+  if (!std::ranges::all_of(launch.urls, [](const std::string& url) { return ShellTakesUrl(url); })) return std::nullopt;
+  ask.urls = launch.urls;
+  return ask;
 }
 
 bool ChromiumOpensWebApp(bool background, std::string_view app_id, bool has_app_url) {

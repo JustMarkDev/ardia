@@ -117,7 +117,7 @@ impl Destination {
         if urls.is_empty() {
             if self.private {
                 self.progress
-                    .open_decided(app, true, None, None, WINDOWS_OPENED)?;
+                    .open_decided(app, true, None, None, &[WINDOWS_OPENED])?;
             } else {
                 app.open_launch_home()?;
             }
@@ -128,7 +128,13 @@ impl Destination {
             };
             let before = self.progress.links;
             self.progress
-                .decide_link(&app.weak(), self.private, url, WINDOWS_OPENED, connection)
+                .decide_link(
+                    &app.weak(),
+                    self.private,
+                    url,
+                    &[WINDOWS_OPENED],
+                    connection,
+                )
                 .await?;
             if self.progress.links > before {
                 accepted.push(index);

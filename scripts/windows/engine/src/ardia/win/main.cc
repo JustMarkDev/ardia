@@ -916,6 +916,8 @@ bool Relaunched(const base::CommandLine& command_line,
   }
   base::DictValue payload;
   payload.Set("urls", std::move(urls));
+  payload.Set("private", command_line.HasSwitch("incognito"));
+  payload.Set("newWindow", command_line.HasSwitch("new-window"));
   Emit("relaunch", std::move(payload));
   return true;
 }

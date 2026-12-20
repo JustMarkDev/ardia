@@ -2,6 +2,7 @@
 #define ARDIA_LINUX_AC_LINUX_OPEN_URLS_H_
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +18,7 @@ inline constexpr char kAddedNoStartupWindow[] = "ardia-added-no-startup-window";
 inline constexpr size_t kUrlBytes = 32 * 1024;
 inline constexpr size_t kLaunchUrls = 64;
 inline constexpr size_t kPendingUrls = 256;
+inline constexpr size_t kPendingWindows = 16;
 
 struct Launch {
   std::vector<std::string> switches;
@@ -30,15 +32,21 @@ bool SwitchKeepsChromiumOpening(std::string_view name);
 bool SchemeGoesToShell(std::string_view url);
 bool ShellTakesUrl(std::string_view url);
 bool ShellTakesLaunch(const Launch& launch);
-bool ShellOpensWindowFor(const Launch& launch);
-bool ChromiumOpensWebApp(bool background, std::string_view app_id, bool has_app_url);
-
 struct Activation {
   std::string token;
   bool background = false;
 };
 
 Activation LinkActivation(std::string_view xdg, std::string_view desktop, bool background);
+
+struct WindowAsk {
+  bool private_window = false;
+  std::vector<std::string> urls;
+  Activation activation;
+};
+
+std::optional<WindowAsk> ShellWindowFor(const Launch& launch);
+bool ChromiumOpensWebApp(bool background, std::string_view app_id, bool has_app_url);
 
 struct LinkBatch {
   std::vector<std::string> urls;

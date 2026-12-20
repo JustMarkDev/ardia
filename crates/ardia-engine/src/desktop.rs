@@ -1117,15 +1117,24 @@ impl DesktopShared {
     }
 
     fn deliver_relaunch(&self, json: &str) {
-        let urls = serde_json::from_str::<Value>(json)
-            .ok()
+        let payload = serde_json::from_str::<Value>(json).ok();
+        let urls = payload
+            .as_ref()
             .and_then(|payload| payload.get("urls").cloned())
             .filter(Value::is_array);
         let Some(urls) = urls else {
             return self.reject("a relaunch without a list of urls");
         };
-        let event = if urls.as_array().is_some_and(Vec::is_empty) {
-            json!({ "event": "openWindow" })
+        let asked = |field: &str| {
+            payload
+                .as_ref()
+                .and_then(|payload| payload.get(field))
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        };
+        let private = asked("private");
+        let event = if private || asked("newWindow") || urls.as_array().is_some_and(Vec::is_empty) {
+            json!({ "event": "openWindow", "private": private, "urls": urls })
         } else {
             json!({ "event": "openUrls", "urls": urls })
         };
@@ -4745,10 +4754,61 @@ mod tests {
         assert_eq!(
             events.drain(),
             [
-                EngineEvent::WindowRequested,
+                EngineEvent::WindowRequested {
+                    private: false,
+                    urls: Vec::new(),
+                    activation: Default::default(),
+                },
                 EngineEvent::OpenUrls {
                     activation: Default::default(),
                     urls: vec!["https://ardia.dev/".to_owned()],
+                    sender: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_private_or_new_window_relaunch_asks_for_that_window_with_its_links() {
+        let (engine, host, _window, _profile) = desktop();
+        let events = engine.subscribe();
+        send(&host, "relaunch", json!({ "urls": [], "private": true }));
+        send(
+            &host,
+            "relaunch",
+            json!({ "urls": ["https://ardia.dev/"], "private": true, "newWindow": true }),
+        );
+        send(
+            &host,
+            "relaunch",
+            json!({ "urls": ["https://a.test/", "https://b.test/"], "newWindow": true }),
+        );
+        send(
+            &host,
+            "relaunch",
+            json!({ "urls": ["https://c.test/"], "private": "yes" }),
+        );
+        assert_eq!(
+            events.drain(),
+            [
+                EngineEvent::WindowRequested {
+                    private: true,
+                    urls: Vec::new(),
+                    activation: Default::default(),
+                },
+                EngineEvent::WindowRequested {
+                    private: true,
+                    urls: vec!["https://ardia.dev/".to_owned()],
+                    activation: Default::default(),
+                },
+                EngineEvent::WindowRequested {
+                    private: false,
+                    urls: vec!["https://a.test/".to_owned(), "https://b.test/".to_owned()],
+                    activation: Default::default(),
+                },
+                EngineEvent::OpenUrls {
+                    activation: Default::default(),
+                    urls: vec!["https://c.test/".to_owned()],
                     sender: None,
                 },
             ]

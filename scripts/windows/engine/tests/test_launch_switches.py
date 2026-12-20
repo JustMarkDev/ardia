@@ -354,6 +354,12 @@ class LaunchSwitches(unittest.TestCase):
                 r'AddDefaultEnabledFeatures\(\s*command_line,\s*ardia_win::launch_features::kCanvas2dDeferredFlush\)',
             )
 
+    def test_a_relaunch_tells_the_app_about_incognito_and_new_window(self):
+        relaunched = function((WIN / 'main.cc').read_text(), 'bool Relaunched(')
+        self.assertIn('payload.Set("private", command_line.HasSwitch("incognito"));', relaunched)
+        self.assertIn('payload.Set("newWindow", command_line.HasSwitch("new-window"));', relaunched)
+        self.assertLess(relaunched.index('payload.Set("newWindow"'), relaunched.index('Emit("relaunch", std::move(payload));'))
+
     def test_disk_cache_size_and_feature_switches_preserve_explicit_overrides(self):
         compiler = shutil.which('clang++') or shutil.which('c++')
         if compiler is None:

@@ -2572,8 +2572,7 @@ Mac leaves `source` out too when it doesn't know.
   convey no permission to switch workspaces. Background launches request no activation.
 - **What the shell takes** (`ShellTakesLaunch` in `ac_linux_open_urls.cc`, no Chromium in it): 1 to 64 valid `http`,
   `https` or `file` URLs of at most 32 KiB each. Anything else stays with Chromium, which opens it as before and the
-  window adopts the tab (`unclaimedTabs.ts`): another scheme, a launch with `--incognito`, `--new-window`, `--app`,
-  `--app-id`, `--kiosk`, `--guest`, `--headless`, `--no-startup-window`, `--silent-launch`, `--profile-directory` or
+  window adopts the tab (`unclaimedTabs.ts`): another scheme, a launch with `--app`, `--app-id`, `--kiosk`, `--guest`, `--headless`, `--no-startup-window`, `--silent-launch`, `--profile-directory` or
   `--profile-email`, a background instance (`ARDIA_BACKGROUND`), and a running Ardia with no regular browser window
   (only private or utility windows).
 - **At launch.** The URLs are taken off the command line Chromium starts from (`LinuxLaunchWithoutUrls` keeps the
@@ -2584,8 +2583,10 @@ Mac leaves `source` out too when it doesn't know.
   `crates/ardia-app/src/launch_open.rs`): once the restored windows are up, `--incognito` opens an Ardia private window
   holding all the launch's links, which never reach a regular window or Little Ardia, and `--new-window` with links
   opens them all in a new window after `tab.opening` decides its first link, as for a link from another app. A second
-  launch with either switch into a running Ardia still opens nothing; that needs the engine to pass them on (#6810,
-  #9596).
+  launch with either switch reaches a running Ardia through Chromium's singleton. `ShellWindowFor`
+  (`ac_linux_open_urls.cc`) turns it into a window request with `private` set for `--incognito` and the launch's links
+  (the same 1 to 64 links the shell takes), and the app opens that window the same way. Windows passes the switches on
+  in its `relaunch` event (`private`, `newWindow`).
 - **Delivery.** Links wait natively (at most 256) until a regular browser window says it listens
   (`ArdiaShell.listenForOpenURLs`, which `openUrls.ts` sends once the shared listener is registered). They go as one
   event to the listening window that was active most recently; private and utility windows are never chosen and
@@ -2818,7 +2819,7 @@ prerequisite for naming the Linux executable `ardia`.
   belongs to another user or another process, it refused, it sent an invalid reply, it didn't answer or open in time, it
   quit, a switch needs a launch of its own, or the links were more than 64 or not ones it takes from another app) and
   exits `PROFILE_IN_USE` (21); it never opens the profile.
-- **A bare launch through Chromium's singleton.** The app library adds `--no-startup-window` to every launch, and the
+- **A window launch through Chromium's singleton.** The app library adds `--no-startup-window` to every launch, and the
   singleton hands that command line to the running browser, so stock Chromium would open nothing. Ardia marks the
   switch it adds with `--ardia-added-no-startup-window`. `ProcessCmdLineImpl` (`chromium-linux-open-urls.patch`) drops
   the marked switch for a launch that names a web app (`ChromiumOpensWebApp`: a nonempty `--app-id`, or an `--app` URL
@@ -2828,12 +2829,13 @@ prerequisite for naming the Linux executable `ardia`.
   `--no-startup-window` without the marker. Wrappers that reuse Chromium's arguments must remove
   `--ardia-added-no-startup-window` when requesting explicit suppression.
 
-  A bare launch forwarded to a running app-library instance takes a separate path. `TakeLinuxLaunchUrls`
-  ignores `--no-startup-window` with or without the marker when checking for a shell window request.
-  If `ShellOpensWindowFor` accepts the launch, the app host emits the `openWindow` bridge event. The app brings
-  back the last window it kept
-  when no main window is open, or opens a new one when one is. A hidden (`ARDIA_BACKGROUND`) instance keeps Chromium's
-  path.
+  A bare launch, or one with `--incognito` or `--new-window` and links the shell takes, forwarded to a running
+  app-library instance takes a separate path. `TakeLinuxLaunchUrls` ignores `--no-startup-window` with or without the
+  marker when checking for a shell window request. If `ShellWindowFor` (`ac_linux_open_urls.cc`) accepts the launch,
+  the app host emits the `openWindow` bridge event with `private` and `urls` (at most 16 requests wait). A bare one
+  brings back the last window the app kept when no main window is open, or opens a new one when one is; one with a
+  switch opens a private or new window holding its links, the way a launch with that switch does at start. A hidden
+  (`ARDIA_BACKGROUND`) instance keeps Chromium's path.
 - **The last window.** Linux has no Dock to bring a windowless Ardia back from, so when the last GPUI window closes
   (browser windows and Settings or Import alike) and the session holds no window, Ardia quits through its own quit,
   keeping the closed window to reopen at the next launch. The shell checks GPUI's windows when it handles the check,

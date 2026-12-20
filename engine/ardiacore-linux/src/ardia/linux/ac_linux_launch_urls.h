@@ -27,7 +27,7 @@ base::CommandLine LinuxLaunchWithoutUrls(const base::CommandLine& command_line);
 base::CommandLine LinuxLaunchForChromium(const base::CommandLine& command_line);
 bool LinuxOpenUrlsPending();
 std::vector<linux_open_urls::LinkBatch> TakeLinuxOpenUrls();
-bool TakeLinuxWindowRequest();
+std::vector<linux_open_urls::WindowAsk> TakeLinuxWindowRequests();
 
 }
 
