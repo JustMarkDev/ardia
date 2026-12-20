@@ -516,6 +516,20 @@
   "synced": true
  },
  {
+  "key": "switchToExistingTab",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "off",
+    "sameWindow",
+    "everywhere"
+   ]
+  },
+  "default": "off",
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "popupsOpenAsTabs",
   "schema": {
    "type": "boolean"

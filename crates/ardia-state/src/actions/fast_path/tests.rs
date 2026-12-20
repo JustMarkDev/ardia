@@ -188,6 +188,35 @@ fn assert_equivalent(state: &BrowserState, full: &BrowserState, prior_seq: u64) 
     assert_eq!(state.session_json(), full.session_json());
 }
 
+#[test]
+fn a_history_update_does_not_change_a_frozen_pins_opening_link() {
+    let state = fixture(4);
+    let (copy, holder) = state
+        .tabs
+        .values()
+        .find_map(|t| match &t.page.kind {
+            PageKind::Frozen { holder } => Some((t.id.clone(), holder.clone())),
+            _ => None,
+        })
+        .unwrap();
+    for tab in [holder, copy] {
+        let action = Action::UpdatePage {
+            tab,
+            update: PageUpdate {
+                can_go_back: Some(true),
+                ..Default::default()
+            },
+        };
+        assert!(state.is_fast_live_update(&action));
+        let (full, expected) = full_settled_reduce(&state, action.clone(), 200);
+        let (fast, outcome) = state
+            .reduce(action, 200, &IdGen::with_launch("step"))
+            .unwrap();
+        assert_eq!(outcome, expected);
+        assert_eq!(fast.tabs, full.tabs);
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
     #[test]

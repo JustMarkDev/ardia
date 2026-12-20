@@ -1,4 +1,5 @@
 mod command_bar;
+mod link_options;
 
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
@@ -499,16 +500,6 @@ const SLEEP_UNUSED: Options = &[
     ("12h", "12 hours"),
     ("24h", "1 day"),
 ];
-const NEW_TAB_LINKS: Options = &[
-    ("tab", "New tab"),
-    ("peek", "Peek"),
-    ("littleArdia", "Little Ardia"),
-];
-const PEEK_BUTTONS: Options = &[
-    ("top", "In the title bar"),
-    ("left", "On the left"),
-    ("right", "On the right"),
-];
 pub const CLEAN_UP: Options = &[
     ("never", "Never"),
     ("720", "12 hours"),
@@ -958,13 +949,16 @@ pub const ROWS: &[Row] = &[
     row("tabs.peekLinksToOtherSites", Tabs, "Links", "Links to other sites open in", Control::Custom(C::PeekOtherSites))
         .explains("From Top Apps and pinned tabs.")
         .keys("peek preview external links other sites pinned pinned tabs top apps favorites glance arc zen gmail target blank"),
-    row("tabs.newTabLinksOpenIn", Tabs, "Links", "Links that would open a new tab", Popup("newTabLinksOpenIn", NEW_TAB_LINKS))
+    row("tabs.newTabLinksOpenIn", Tabs, "Links", "Links that would open a new tab", Popup("newTabLinksOpenIn", link_options::NEW_TAB_LINKS))
         .says("When you click a link that would open a new tab.")
         .keys("peek new tab target blank links preview open links open new-tab links in"),
+    row("tabs.switchToExistingTab", Tabs, "Links", "Switch to existing tabs", Popup("switchToExistingTab", link_options::SWITCH_TO_EXISTING_TAB))
+        .explains("Reuse tabs in this profile when a link would open a new tab. Peek and Little Ardia take priority.")
+        .keys("duplicate tabs duplicates dedupe reuse tab already open links from other apps same window all windows"),
     row("tabs.popupsOpenAsTabs", Tabs, "Links", "Open pop-ups as tabs", Toggle("popupsOpenAsTabs"))
         .says("Pop-up windows from pages open as tabs instead.")
         .keys("popup pop-up pop up window.open new window outlook sign in oauth as tab links"),
-    row("tabs.peekButtons", Tabs, "Links", "Show Peek buttons", Popup("peekButtons", PEEK_BUTTONS))
+    row("tabs.peekButtons", Tabs, "Links", "Show Peek buttons", Popup("peekButtons", link_options::PEEK_BUTTONS))
         .says("Close, Open as Tab and Split View, in the title bar or beside it.")
         .keys("peek buttons close expand split view left right side position arc zen glance open as tab title bar float beside"),
     row("tabs.cleanUp", Tabs, "Clean up", "Close unused tabs after", Control::Custom(C::CleanUp))

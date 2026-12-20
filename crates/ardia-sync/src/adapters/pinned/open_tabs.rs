@@ -874,7 +874,7 @@ fn synced(t: &Tab, v: &OpenTabValue) -> Option<Tab> {
     let mut next = t.clone();
     let mut changed = false;
     if unloaded && t.url != v.u {
-        next.url = v.u.clone();
+        next.replace_synced_url(&v.u);
         next.title = v.t.clone();
         next.page.wake = None;
         changed = true;
@@ -1273,4 +1273,36 @@ fn newly_cleaned_up(prev: &BrowserState, next: &BrowserState) -> HashSet<(Profil
         .filter(|c| !before.contains(c.id.as_str()))
         .filter_map(|c| Some((c.tab.profile_id.clone(), cleaned_key(c)?)))
         .collect()
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn syncing_a_new_page_drops_the_old_opening_link() {
+        let mut tab = Tab::new(
+            TabId::new("tab"),
+            WindowId::new("window"),
+            ProfileId::default_profile(),
+            "https://a.test/old?q=1",
+            1,
+        );
+        tab.page = TabPage::ASLEEP;
+        tab.opening_link = ardia_state::duplicate_tabs::OpeningLink::query_added(&tab.url);
+        let remote = |url: &str| OpenTabValue {
+            u: url.into(),
+            t: String::new(),
+            pos: String::new(),
+            g: None,
+            a: 2,
+        };
+        let mut same = synced(&tab, &remote("https://a.test/old?q=1#section")).unwrap();
+        assert!(same.matches_open_link("https://a.test/old"));
+        same.live.navigation = Some("https://a.test/pending".into());
+        let changed = synced(&same, &remote("https://a.test/new?q=2")).unwrap();
+        assert!(changed.matches_open_link("https://a.test/new?q=2"));
+        assert!(!changed.matches_open_link("https://a.test/pending"));
+        assert!(!changed.matches_open_link("https://a.test/new"));
+    }
 }

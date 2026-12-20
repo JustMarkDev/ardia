@@ -115,6 +115,7 @@ impl AppCoordinator {
         batch: crate::links::Batch,
         origin: &crate::links::LinkOrigin,
         opened: &crate::links::BatchOpened,
+        options: &crate::links::LinkOptions,
     ) -> bool {
         let state = self.store.snapshot();
         let profile = plan.profile().clone();
@@ -125,10 +126,14 @@ impl AppCoordinator {
             return false;
         };
         let fallback = {
+            let options = crate::links::LinkOptions {
+                skip_capture: true,
+                ..options.clone()
+            };
             let (url, plan) = (url.to_owned(), plan.clone());
             let (origin, opened) = (origin.clone(), opened.clone());
             move |me: &AppCoordinator| {
-                me.open_planned_link(url, plan, batch, origin, &opened, true);
+                me.open_planned_link(url, plan, batch, origin, &opened, options);
                 me.release_link_batch(batch, true);
             }
         };

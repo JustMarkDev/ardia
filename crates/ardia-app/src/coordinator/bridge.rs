@@ -360,6 +360,7 @@ pub struct Bridge {
     pub unattached: HashMap<WindowId, (u64, ardia_engine::Rect)>,
     pub menu_signature: Option<u64>,
     pub pin_handoffs: crate::pin_handoff::Handoffs,
+    pub(crate) pin_links: HashMap<u64, (crate::links::LinkTab, Vec<crate::links::Batch>)>,
     pub pin_moves: Vec<futures::channel::oneshot::Sender<()>>,
     pub tab_pictures: crate::tab_pictures::TabPictures,
     pub capture: crate::capture::Captures,

@@ -914,6 +914,11 @@
       "android": "implemented",
       "mobileBasis": "built-in-bar-tab-swipe"
     },
+    "switchToExistingTab": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-session-and-resource-policy",
+      "android": "desktop-only:desktop-session-and-resource-policy"
+    },
     "tabCornerRadius": {
       "desktop": "implemented",
       "iphone": "implemented",

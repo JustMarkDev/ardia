@@ -86,6 +86,7 @@
   "tabs.littleArdiaShortcutFromAnyApp": ["global shortcut", "global hotkey", "hotkey", "shortcut", "any app", "other apps", "system wide", "option command n", "new little ardia window", "in front", "keeps the shortcut"],
   "tabs.peekLinksToOtherSites": ["peek", "preview", "external links", "other sites", "pinned", "pinned tabs", "top apps", "favorites", "glance", "arc", "zen", "gmail", "target blank", "open a peek window when clicking on links to other sites"],
   "tabs.newTabLinksOpenIn": ["peek", "new tab", "target blank", "links", "preview", "open links", "open new-tab links in"],
+  "tabs.switchToExistingTab": ["duplicate tabs", "duplicates", "dedupe", "reuse tab", "already open", "links from other apps", "same window", "all windows"],
   "tabs.popupsOpenAsTabs": ["popup", "pop-up", "pop up", "window.open", "new window", "outlook", "sign in", "oauth", "as tab", "links", "open pop-up windows as tabs"],
   "tabs.peekButtons": ["peek", "buttons", "close", "expand", "split view", "left", "right", "side", "position", "arc", "zen", "glance", "open as tab", "title bar", "float", "beside"],
   "tabs.cleanUp": ["archive", "auto close", "inactive tabs", "duplicates", "custom", "minutes", "clean up tabs i haven't used in"],

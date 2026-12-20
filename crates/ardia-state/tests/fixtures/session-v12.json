@@ -946,6 +946,7 @@
   "strikeSleepingTabs": false,
   "suggestCleanUp": true,
   "swipeBetweenTabs": true,
+  "switchToExistingTab": "off",
   "tabCornerRadius": 9,
   "tabHold": "group",
   "tabLayout": "sidebar",

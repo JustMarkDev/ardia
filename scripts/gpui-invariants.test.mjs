@@ -3453,8 +3453,15 @@ test("Wayland external links forward the launch token to the routed surface", ()
   assert.match(fn(`${app}/ipc.rs`, "answer_control_with_activation"), /open_url_activated\(url, crate::links::Batch::SINGLE, activation\)/);
   assert.match(production(read("crates/ardia-engine/src/bridge_event.rs")), /"openUrls" => EngineEvent::OpenUrls \{\s*activation: LinkActivation::from_wire\(\s*event.get\("activationToken"\)/);
   assert.match(fn(`${app}/events_pump.rs`, "apply_event"), /EngineEvent::OpenUrls[^]*?activation\.take_for_link\(\)/);
-  const routed = fn(`${app}/coordinator/links.rs`, "open_planned_link");
-  assert.deepEqual(matches(routed, /self\.focus_link_window\(window, origin\.activation, (true|false)\)/g), ["false", "true"]);
+  const links = (name) => fn(`${app}/coordinator/links.rs`, name);
+  const planned = links("open_planned_link");
+  assert.match(planned, /origin\.activation != LinkActivation::Background[^]*?target\.activation = origin\.activation\.clone\(\)[^]*?self\.activate_link_tab\(target\)/);
+  assert.match(planned, /self\.create_planned_link\(url, plan, &opened, private_window, origin\)/);
+  assert.match(links("finish_link_activation"), /self\.focus_existing_link_window\(window, target\.activation\.clone\(\)\)/);
+  const routed = links("create_planned_link");
+  assert.match(routed, /self\.focus_existing_link_window\(window, origin\.activation\)/);
+  assert.match(links("focus_existing_link_window"), /self\.focus_link_window\(window, activation, false\)/);
+  assert.match(routed, /self\.focus_link_window\(window, origin\.activation, true\)/);
   assert.match(fn(`${app}/coordinator/links.rs`, "focus_link_window"), /if self.config.background \{\s*return;[^]*?LinkActivation::Token\(token\)[^]*?FocusWindowWithToken \{ window, token \}/);
   assert.match(routed, /LinkPlan::NewWindow[^]*?if origin\.activation == LinkActivation::Background \{\s*Action::OpenBackgroundWindow/);
   assert.match(fn(`${state}/actions/mod.rs`, "run"), /Action::OpenBackgroundWindow[^]*?\.open_window_with_focus\(kind, Some\(profile\), Some\(url\), None, false\)/);

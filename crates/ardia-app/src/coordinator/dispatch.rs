@@ -81,7 +81,7 @@ impl AppCoordinator {
             _ => {}
         }
         if let Action::ActivateTab { tab } = &action
-            && self.hands_off_pin(tab)
+            && self.hands_off_pin(tab, None)
         {
             return Ok(Outcome::default());
         }

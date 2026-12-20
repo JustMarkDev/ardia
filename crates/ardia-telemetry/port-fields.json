@@ -392,6 +392,7 @@
     "usage_counts.layout_write_bursts_page": "Times one window's combined layout writes passed 16 in a single run-loop pass, counted once per window and pass, when page view moves had the highest count",
     "usage_counts.layout_write_bursts_traffic": "Times one window's combined layout writes passed 16 in a single run-loop pass, counted once per window and pass, when window button and title bar moves had the highest count",
     "usage_counts.link_tabs_kept_from_closed_window": "Times a tab a page had just opened, still waiting for its first address, was moved out of a window that was closing (Little Ardia opened in Ardia) into its page's new window instead of being closed with it",
+    "usage_counts.links_switched_to_existing_tab": "Links that switched to an existing tab instead of adding a new one",
     "usage_counts.linux_chromium_new_tabs_rerouted": "Times Chromium's own New Tab page in a Linux window joined Ardia's tabs as Ardia's New Tab, keeping its tab",
     "usage_counts.linux_engine_tabs_adopted": "Times a tab Chromium opened on its own in a Linux window joined Ardia's tabs",
     "usage_counts.linux_page_shortcuts_taken": "Times a browser shortcut pressed while a Linux page had the keyboard ran Ardia's command instead of going to the page",

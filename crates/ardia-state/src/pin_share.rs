@@ -313,7 +313,7 @@ fn swap_window(w: &mut BrowserWindow, a: &TabId, b: &TabId) {
 }
 
 fn take_shown_fields(into: &mut Tab, from: &Tab) {
-    into.url = from.url.clone();
+    into.copy_link_from(from);
     into.title = from.title.clone();
     into.favicon = from.favicon.clone();
     into.pinned_favicon = from.pinned_favicon.clone();
@@ -327,7 +327,7 @@ pub fn freeze_onto(copy: &mut Tab, holder: &Tab) {
 }
 
 fn shown_fields_differ(a: &Tab, b: &Tab) -> bool {
-    a.url != b.url
+    !a.has_same_link(b)
         || a.title != b.title
         || a.favicon != b.favicon
         || a.pinned_favicon != b.pinned_favicon

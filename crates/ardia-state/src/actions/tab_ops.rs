@@ -67,13 +67,12 @@ impl Tx<'_> {
                 tab.page = TabPage::IDLE;
             }
             None => {
-                tab.url = spec
-                    .url
-                    .as_deref()
-                    .map(|u| self.resolve_url(u))
-                    .unwrap_or_default();
-                if !tab.url.is_empty() {
+                if let Some(url) = spec.url.as_deref().map(|u| self.resolve_url(u))
+                    && !url.is_empty()
+                {
+                    tab.url = url;
                     tab.page = TabPage::loaded_at(&tab.url);
+                    tab.live.opening_started_at = Some(self.now);
                 }
             }
         }
@@ -651,15 +650,14 @@ impl Tx<'_> {
         if url.is_empty() {
             return Err(ActionError::Invalid("there is nothing to open"));
         }
-        if !tab.url.is_empty() {
+        if !tab.url.is_empty() && !tab.same_link_page(&url) {
             self.forget_openers(&tab.window_id, &tab.profile_id);
         }
         let switching = crate::engines::typed_navigation_engine(self.s, &tab, &url)
             != crate::engines::tab_engine(self.s, id.as_str());
+        let now = self.now;
         if let Some(t) = self.tab_mut(id) {
-            if t.url.is_empty() {
-                t.url = url.clone();
-            }
+            t.start_link_navigation(&url, now);
             let made_by = t.page.adopted_from().filter(|_| !switching);
             if t.page.kind != PageKind::Adopted {
                 t.page = TabPage::LOADED;
@@ -755,7 +753,9 @@ impl Tx<'_> {
         } else {
             Topics::LIVE
         };
+        let now = self.now;
         self.edit_tab(id, topics, !persisted && !restore_taken, |t| {
+            t.note_link_navigation(&update, now);
             t.update_new_tab_home(&update);
             if restore_taken || persisted {
                 t.page.wake = None;

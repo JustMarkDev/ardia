@@ -51,6 +51,7 @@
   "peekModifier": "shift",
   "peekLinksToOtherSites": true,
   "newTabLinksOpenIn": "peek",
+  "switchToExistingTab": "off",
   "popupsOpenAsTabs": false,
   "peekButtons": "top",
   "splitLinkModifier": "altShift",

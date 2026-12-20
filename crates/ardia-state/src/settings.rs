@@ -28,6 +28,7 @@ string_enum!(TabSwitcherProfiles { Current = "current", All = "all" } default Cu
 string_enum!(TabSwitcherView { Thumbnails = "thumbnails", CompactList = "compactList", None = "none" } default Thumbnails);
 string_enum!(PeekModifier { Alt = "alt", Shift = "shift", Off = "off" } default Shift);
 string_enum!(NewTabLinksOpenIn { Tab = "tab", Peek = "peek", LittleArdia = "littleArdia" } default Peek);
+string_enum!(SwitchToExistingTab { Off = "off", SameWindow = "sameWindow", Everywhere = "everywhere" } default Off);
 string_enum!(PeekButtons { Top = "top", Left = "left", Right = "right" } default Top);
 string_enum!(SplitLinkModifier { AltShift = "altShift", Alt = "alt" } default AltShift);
 string_enum!(TabHold { Group = "group", Split = "split" } default Group);
@@ -412,6 +413,7 @@ settings! {
     peek_modifier: "peekModifier" => PeekModifier = PeekModifier::Shift, any, true;
     peek_links_to_other_sites: "peekLinksToOtherSites" => bool = true, any, true;
     new_tab_links_open_in: "newTabLinksOpenIn" => NewTabLinksOpenIn = NewTabLinksOpenIn::Peek, any, true;
+    switch_to_existing_tab: "switchToExistingTab" => SwitchToExistingTab = SwitchToExistingTab::Off, any, true;
     popups_open_as_tabs: "popupsOpenAsTabs" => bool = false, any, true;
     peek_buttons: "peekButtons" => PeekButtons = PeekButtons::Top, any, true;
     split_link_modifier: "splitLinkModifier" => SplitLinkModifier = SplitLinkModifier::AltShift, any, true;
@@ -847,7 +849,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 162);
+        assert_eq!(SETTINGS.len(), 163);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 
@@ -875,6 +877,19 @@ mod tests {
             assert_eq!(settings.get(key), Some(value));
         }
         assert_eq!(Settings::from_value(Some(&settings.to_value())), settings);
+    }
+
+    #[test]
+    fn switching_to_existing_tabs_is_opt_in_and_keeps_the_chosen_scope() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.switch_to_existing_tab, SwitchToExistingTab::Off);
+        for scope in SwitchToExistingTab::ALL {
+            settings.set("switchToExistingTab", &json!(scope)).unwrap();
+            let loaded = Settings::from_value(Some(&json!(settings)));
+            assert_eq!(loaded.switch_to_existing_tab, *scope);
+            assert!(settings.set("switchToExistingTab", &json!(true)).is_err());
+            assert_eq!(settings.switch_to_existing_tab, *scope);
+        }
     }
 
     #[test]

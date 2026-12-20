@@ -6,6 +6,15 @@ pub struct PageKey<'a> {
     fragment: (&'a str, &'a str),
 }
 
+impl<'a> PageKey<'a> {
+    #[must_use]
+    pub fn parts(self) -> [&'a str; 4] {
+        let (path, query) = self.document;
+        let (route, route_query) = self.fragment;
+        [path, query, route, route_query]
+    }
+}
+
 fn path_and_query(part: &str) -> (&str, &str) {
     let (path, query) = part
         .find('?')
