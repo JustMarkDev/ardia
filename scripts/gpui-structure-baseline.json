@@ -62,7 +62,7 @@
     "crates/ardia-app/src/sync_engine/ui_bridge.rs": 677,
     "crates/ardia-app/src/tab_lifecycle.rs": 1920,
     "crates/ardia-app/src/tab_pictures.rs": 620,
-    "crates/ardia-app/src/translate/mod.rs": 1375,
+    "crates/ardia-app/src/translate/mod.rs": 1373,
     "crates/ardia-app/src/update_prewarm.rs": 1628,
     "crates/ardia-app/src/webkit/notifications.rs": 1464,
     "crates/ardia-app/src/webkit/site_data.rs": 1987,

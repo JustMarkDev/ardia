@@ -99,4 +99,32 @@ mod tests {
         assert_eq!(page_answer(Some(json!("{\"a\":1}"))), Some(json!({"a": 1})));
         assert_eq!(page_answer(Some(Value::Null)), None);
     }
+
+    #[test]
+    fn every_op_but_sample_checks_the_run_it_was_sent_for() {
+        for op in [
+            PageOp::Sample,
+            PageOp::Holds,
+            PageOp::Start,
+            PageOp::Next,
+            PageOp::Apply,
+            PageOp::Revert,
+        ] {
+            let head = format!("\n    {}(token", op.name());
+            let body = INSTALL
+                .split_once(&head)
+                .and_then(|(_, rest)| rest.split_once("\n    },"))
+                .map(|(body, _)| body);
+            let checked = body.is_some_and(|body| {
+                body.contains("this.token !== token") || body.contains("this.token === token")
+            });
+            let acts_on_a_run = match op {
+                PageOp::Sample => false,
+                PageOp::Holds | PageOp::Start | PageOp::Next | PageOp::Apply | PageOp::Revert => {
+                    true
+                }
+            };
+            assert_eq!(checked, acts_on_a_run, "{}", op.name());
+        }
+    }
 }

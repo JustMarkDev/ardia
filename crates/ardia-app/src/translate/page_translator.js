@@ -300,7 +300,8 @@ if (!window[KEY]) {
       }
       return true;
     },
-    revert() {
+    revert(token) {
+      if (token && this.token !== token) return false;
       this.active = false;
       this.token = null;
       if (this.observer) this.observer.disconnect();

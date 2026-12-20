@@ -277,6 +277,19 @@ pageTest("show original puts every block back, and text added while translating 
   assert.equal((await page.call("next", TOKEN, 24, 600)).gone, true);
 });
 
+pageTest("a late show original for an earlier run leaves a newer run translated", async (page) => {
+  const original = await page.eval("document.body.innerHTML");
+  assert.equal(await page.call("start", "t-0"), true);
+  assert.equal(await page.call("revert", ""), true);
+  assert.equal(await page.call("start", TOKEN), true);
+  await page.drain();
+  assert.equal(await page.call("revert", "t-0"), false);
+  assert.equal(await page.call("holds", TOKEN), true);
+  assert.deepEqual(await page.untranslated(), []);
+  assert.equal(await page.call("revert", TOKEN), true);
+  assert.equal(await page.eval("document.body.innerHTML"), original);
+});
+
 pageTest("text that keeps changing off screen or hidden waits until it comes into view", async (page) => {
   await page.call("start", TOKEN);
   await page.drain();

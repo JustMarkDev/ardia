@@ -1312,11 +1312,9 @@ impl AppCoordinator {
         } else {
             self.translate_to_idle(tab);
         }
-        let _ = self.page_call(tab, PageOp::Revert, &[]).await;
-        if !quiet
-            && !before.is_idle()
-            && let Some(source) = before.source()
-        {
+        let token = before.token();
+        let _ = self.page_call(tab, PageOp::Revert, &[json!(token)]).await;
+        if !quiet && let Some(source) = token.and(before.source()) {
             let name = self.language_name(source);
             self.translate_toast(tab, &format!("Translated back to {name}"), None, false);
         }

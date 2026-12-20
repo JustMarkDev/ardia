@@ -3,6 +3,7 @@ use std::sync::Arc;
 use ardia_app::translate::native::{Answer, Blocks, LanguageStatus, Translator};
 use ardia_app::translate::page::{PageOp, args_of, op_of};
 use ardia_app::{AppCoordinator, CoordinatorConfig};
+use ardia_engine::mock::MockCall;
 use ardia_engine::{BrowserEngine, ContextMenuTarget, EngineEvent, MockBrowserEngine};
 use ardia_state::TabId;
 use ardia_state::actions::{Action, NewTab};
@@ -299,6 +300,18 @@ fn a_foreign_page_is_detected_translated_and_reverted() {
     h.pump();
     assert!(!h.app.translate_view(&tab).translated);
     assert_eq!(h.page.lock().reverted, 2);
+    let token = h.model.opened.lock()[0].clone();
+    assert!(!token.is_empty());
+    let mut reverts = Vec::new();
+    for call in h.engine.calls() {
+        if let MockCall::DevTools(_, _, Some(params)) = call
+            && let Some(expression) = params["expression"].as_str()
+            && op_of(expression) == Some(PageOp::Revert)
+        {
+            reverts.push(args_of(expression));
+        }
+    }
+    assert_eq!(reverts, [vec![Value::Null], vec![json!(token)]]);
     assert_eq!(h.model.cancelled.lock().len(), 1);
     assert!(h.toasts().iter().any(|t| t == "Translated back to French"));
 }
