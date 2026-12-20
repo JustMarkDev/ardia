@@ -2268,3 +2268,84 @@ fn strip_peek_keeps_the_buttons(
     crate::sidebar::tab_strip::reset_peek(&browser.window);
     browser.redraw(cx);
 }
+
+#[gpui::test]
+fn hidden_top_strip_peek_starts_the_tabs_after_the_buttons_it_draws(cx: &mut TestAppContext) {
+    use crate::sidebar::motion_clock;
+    use gpui::WindowButton as B;
+    let lead: &[B] = &[B::Close, B::Minimize, B::Maximize];
+    let cases: [(Platform, Option<ButtonSides>); 4] = [
+        (Platform::Mac, None),
+        (Platform::Windows, None),
+        (Platform::Linux, None),
+        (Platform::Linux, Some((lead, &[]))),
+    ];
+    for (platform, desktop) in cases {
+        let _drawn = super::support::DrawnPlatform::on(cx, platform);
+        let _desktop = desktop.map(|(left, right)| DesktopLayout::of(left, right));
+        let browser = Browser::open(cx);
+        let first = browser.view(cx, |view| view.state.windows[0].tab_ids[0].clone());
+        let first_tab: &'static str = Box::leak(format!("strip-tab:{first}").into_boxed_str());
+        browser.new_tab(cx, "https://example.com/");
+        set(&browser, cx, "tabLayout", "top");
+        browser.update(cx, |view, window, cx| {
+            view.handle(crate::msg::Msg::command("toggleSidebar"), window, cx);
+            view.snap_dock(0.0);
+        });
+        motion_clock::step_by_hand();
+        crate::sidebar::tab_strip::with_peek(&browser.window, |peek| {
+            peek.out = true;
+            peek.from = 0.0;
+            peek.leave_at = None;
+            peek.moved_at = Some(motion_clock::now());
+        });
+        motion_clock::advance(std::time::Duration::from_millis(400));
+        browser.redraw(cx);
+        let case = format!("{platform:?} {desktop:?}, top strip peek");
+        let strip = browser.drawn(cx, "strip-peek");
+        let tab = browser.drawn(cx, first_tab);
+        let scale = crate::scale::current();
+        let points = |x: Pixels| f32::from(x) / scale;
+        if platform == Platform::Mac {
+            assert!(
+                points(tab.left()) >= 86.0,
+                "{case}: the tabs clear the native traffic lights {tab:?}"
+            );
+            motion_clock::run_freely();
+            continue;
+        }
+        let in_strip: Vec<(&str, Bounds<Pixels>)> = [
+            "app-menu",
+            "caption-minimize",
+            "caption-maximize",
+            "caption-close",
+        ]
+        .into_iter()
+        .filter_map(|selector| {
+            browser
+                .bounds(cx, selector)
+                .map(|bounds| (selector, bounds))
+        })
+        .filter(|(_, bounds)| strip.contains(&bounds.center()))
+        .collect();
+        for (selector, bounds) in &in_strip {
+            assert!(
+                !overlap(*bounds, tab),
+                "{case}: the first tab {tab:?} overlaps {selector} {bounds:?}"
+            );
+        }
+        let drawn: Vec<f32> = in_strip
+            .iter()
+            .filter(|(_, bounds)| bounds.left() < tab.left())
+            .map(|(_, bounds)| points(bounds.right()))
+            .collect();
+        let drawn_right = drawn.iter().copied().fold(points(strip.left()), f32::max);
+        let most = if drawn.is_empty() { 32.0 } else { 16.0 };
+        let gap = points(tab.left()) - drawn_right;
+        assert!(
+            (0.0..=most).contains(&gap),
+            "{case}: the first tab {tab:?} starts {gap}pt after the last button it follows, with no empty traffic-light slot"
+        );
+        motion_clock::run_freely();
+    }
+}

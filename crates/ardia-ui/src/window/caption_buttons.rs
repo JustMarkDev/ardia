@@ -899,10 +899,9 @@ pub fn strip_corner_room(layout: &crate::window::layout::ChromeLayout, platform:
 }
 
 pub fn strip_slot_empty(platform: Platform, frame: WindowFrame) -> bool {
-    platform == Platform::Linux
-        && placement(platform, Spot::Strip, false, frame)
-            .spot
-            .is_empty()
+    placement(platform, Spot::Strip, false, frame)
+        .spot
+        .is_empty()
 }
 
 pub fn bar_trailing_edge(
