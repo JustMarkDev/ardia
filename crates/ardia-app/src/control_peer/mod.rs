@@ -223,6 +223,16 @@ impl Policy {
         approvals: &[StoredApproval],
         now_seconds: f64,
     ) -> Verdict {
+        self.verdict_reading(peer, approvals, now_seconds, &installed_version)
+    }
+
+    pub fn verdict_reading(
+        &self,
+        peer: &ControlPeer,
+        approvals: &[StoredApproval],
+        now_seconds: f64,
+        installed: &InstalledVersion,
+    ) -> Verdict {
         if self.same_user_is_enough {
             return Verdict::SameUser;
         }
@@ -247,8 +257,70 @@ impl Policy {
         {
             return Verdict::Approved(key.clone());
         }
+        if let Some(key) = &key
+            && let Some(kept) = approvals
+                .iter()
+                .find(|a| a.live(now_seconds) && carries_over(&a.key, key, installed))
+        {
+            return Verdict::Approved(kept.key.clone());
+        }
         Verdict::Ask(key)
     }
+}
+
+pub const APPROVALS_CARRIED_OVER: &str = "cli_socket_approvals_carried_over";
+
+pub type InstalledVersion = dyn Fn(&std::path::Path) -> Option<String>;
+
+pub fn installed_version(plugin_store: &std::path::Path) -> Option<String> {
+    crate::plugins::programs::link_target(&plugin_store.join(crate::plugins::programs::CURRENT))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct InstalledProgram<'a> {
+    pub plugin_store: &'a str,
+    pub version: &'a str,
+    pub inside: &'a str,
+}
+
+fn plain_segment(segment: &str) -> bool {
+    !segment.is_empty() && !segment.starts_with('.')
+}
+
+pub fn installed_program(path: &str) -> Option<InstalledProgram<'_>> {
+    let marker = format!("/{}/", crate::plugins::v3::programs::STORE);
+    let start = path.rfind(&marker)? + marker.len();
+    let (plugin, rest) = path[start..].split_once('/')?;
+    let (version, inside) = rest.split_once('/')?;
+    let walks_out = inside
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..");
+    (plain_segment(plugin) && plain_segment(version) && !walks_out).then(|| InstalledProgram {
+        plugin_store: &path[..start + plugin.len()],
+        version,
+        inside,
+    })
+}
+
+fn code_key(key: &str) -> Option<(&str, &str)> {
+    key.strip_prefix("code:")?
+        .split_once(':')
+        .filter(|(hash, path)| !hash.is_empty() && path.starts_with('/'))
+}
+
+pub fn carries_over(stored: &str, peer: &str, installed: &InstalledVersion) -> bool {
+    let (Some((kept_hash, kept_path)), Some((hash, path))) = (code_key(stored), code_key(peer))
+    else {
+        return false;
+    };
+    let (Some(kept), Some(now)) = (installed_program(kept_path), installed_program(path)) else {
+        return false;
+    };
+    kept_hash == hash
+        && kept.plugin_store == now.plugin_store
+        && kept.inside == now.inside
+        && kept.version != now.version
+        && installed(std::path::Path::new(now.plugin_store)).as_deref() == Some(now.version)
 }
 
 pub fn truthy(value: &str) -> bool {
@@ -410,6 +482,10 @@ pub fn acts_for_others(path: &str) -> bool {
         .flat_map(|names| names.iter())
         .any(|root| stem.strip_prefix(root).is_some_and(is_version_suffix))
 }
+
+#[cfg(test)]
+#[path = "tests/carry_over.rs"]
+mod carry_over_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {

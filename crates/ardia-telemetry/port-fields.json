@@ -311,6 +311,7 @@
     "usage_counts.cli_offscreen_windows_released": "Hidden off-screen windows Ardia asked to close that the engine then reported closed",
     "usage_counts.cli_page_signal_network_reads": "Ardia.networkDelta reads made on a DevTools token connection",
     "usage_counts.cli_page_signal_page_delta_reads": "Ardia.pageDelta reads made on a DevTools token connection",
+    "usage_counts.cli_socket_approvals_carried_over": "Programs Ardia let in under an Always Allow or Allow for 30 Minutes saved for an earlier version of the same plugin program, because the file it runs hashes the same and now sits in the version folder the plugin's current link names; never counts a path, name or pid",
     "usage_counts.cli_socket_devtools_grants_revoked": "Times Ardia took back a program's DevTools token because the approval it was handed out under was removed, ran out or its Allow Once connection ended",
     "usage_counts.cli_socket_left_while_served": "Connections of the ardia command or another program that Ardia found closed by the program while it was still answering a request or sending events on them, so it stopped that work",
     "usage_counts.cli_whole_decimals": "Requests from the ardia command whose params held a whole number written as a decimal, such as 1.0 or 3e0, which Ardia read as an integer, counted before the method is checked",

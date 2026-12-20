@@ -56,6 +56,7 @@ impl AppCoordinator {
                 return Err(Some(Outcome::Off));
             }
             Verdict::Approved(key) => {
+                let carried_over = peer.approval_key().as_ref() != Some(&key);
                 let until = approvals
                     .iter()
                     .find(|a| a.key == key)
@@ -65,7 +66,11 @@ impl AppCoordinator {
                     until,
                     ..Grant::default()
                 };
-                return self.register_stream(&gate, connection, grant, stream);
+                let registered = self.register_stream(&gate, connection, grant, stream);
+                if carried_over && registered.is_ok() {
+                    ardia_telemetry::counts::count(crate::control_peer::APPROVALS_CARRIED_OVER);
+                }
+                return registered;
             }
             Verdict::Ask(key) => key,
         };
