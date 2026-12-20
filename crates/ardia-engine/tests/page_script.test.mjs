@@ -1471,6 +1471,13 @@ test("a video paused and hidden but kept on the page stays in the player as paus
 });
 
 const TOP_FRAME_ONLY_MESSAGES = ["theme", "scroll", "selection", "pinch"];
+const TOP_FRAME_ONLY_LISTENERS = ["scroll", "transitionend", "resize"];
+
+test("the top frame does listen for scroll, transitionend and resize, so the subframe check below can fail", () => {
+  const env = loadPageScript({ idle: true });
+  const types = env.listenerTypes(env.sandbox);
+  for (const type of TOP_FRAME_ONLY_LISTENERS) assert.ok(types.includes(type), type);
+});
 
 test("a subframe runs none of the top frame's theme, scroll, selection or pinch work", () => {
   const env = loadPageScript({ top: false, idle: true });
@@ -1483,11 +1490,23 @@ test("a subframe runs none of the top frame's theme, scroll, selection or pinch 
   assert.deepEqual(env.pendingDelays().filter((ms) => ms >= 300), []);
   assert.equal(env.listenerTypes(env.document).includes("selectionchange"), false);
   assert.equal(env.listenerTypes(env.sandbox).includes("load"), false);
+  for (const target of [env.sandbox, env.document]) {
+    assert.deepEqual(env.listenerTypes(target).filter((type) => TOP_FRAME_ONLY_LISTENERS.includes(type)), []);
+  }
   env.flushTimers();
   env.runIdle();
   env.runFrames();
   assert.equal(env.layoutReads(), 0);
   assert.deepEqual(env.messages.filter((m) => TOP_FRAME_ONLY_MESSAGES.includes(m.kind)), []);
+});
+
+test("a subframe with login fields on adds only the key placement's scroll and resize listeners, never the theme's", () => {
+  const counts = (env, target) => Object.fromEntries(TOP_FRAME_ONLY_LISTENERS.map((type) => [type, env.listenerTypes(target).filter((t) => t === type).length]));
+  const env = loadPageScript({ top: false, idle: true });
+  env.receive("fieldProvider", JSON.stringify({ login: true, generation: 1 }));
+  env.flushTimers();
+  assert.deepEqual(counts(env, env.sandbox), { scroll: 1, transitionend: 0, resize: 1 });
+  assert.deepEqual(counts(env, env.document), { scroll: 0, transitionend: 0, resize: 0 });
 });
 
 test("the top frame reports its theme right after its first paint and watches the page for changes", () => {
