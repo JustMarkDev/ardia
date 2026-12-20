@@ -1,0 +1,28 @@
+id: no-main-thread-cg-bitmap-resize
+language: cpp
+severity: error
+message: "[ardia perf] Move bitmap rasterization to a worker queue before publishing on the main thread"
+files:
+  - crates/ardia-engine/src/macos/**/*.mm
+  - crates/ardia-engine/src/macos/**/*.m
+rule:
+  all:
+    - kind: call_expression
+    - any:
+        - regex: '^(CreatePreview|CreateSRGBFrame)\s*\('
+        - all:
+            - regex: '^(CGBitmapContextCreate|CGContextDrawImage)\s*\('
+            - not:
+                inside:
+                  kind: function_definition
+                  regex: '^static\s+CGImageRef\s+(CreatePreview|CreateSRGBFrame)\s*\('
+                  stopBy:
+                    kind: call_expression
+                    regex: '^dispatch_(async|sync|after)\s*\('
+    - not:
+        inside:
+          kind: call_expression
+          regex: '^dispatch_async\s*\(\s*(CaptureWork\s*\(\s*\)|dispatch_get_global_queue\s*\(\s*QOS_CLASS_UTILITY\s*,\s*0\s*\))\s*,'
+          stopBy:
+            kind: call_expression
+            regex: '^dispatch_(async|sync|after)\s*\('

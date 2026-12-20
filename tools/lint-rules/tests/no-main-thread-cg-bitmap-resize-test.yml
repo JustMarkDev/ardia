@@ -1,0 +1,42 @@
+id: no-main-thread-cg-bitmap-resize
+valid:
+  - |
+    static CGImageRef CreatePreview(CGImageRef src) {
+      CGContextRef ctx = CGBitmapContextCreate(nullptr, w, h, 8, 0, space, flags);
+      CGContextDrawImage(ctx, rect, src);
+      return CGBitmapContextCreateImage(ctx);
+    }
+  - |
+    void prepare() {
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        CGImageRef preview = CreatePreview(picture);
+      });
+    }
+  - 'void copy() { dispatch_async(CaptureWork(), ^{ CreateSRGBFrame(picture, &pixels); }); }'
+invalid:
+  - |
+    void capture() {
+      [tab copyPicture:0.25 completion:^(CGImageRef picture) {
+        CGImageRef preview = CreatePreview(picture);
+      }];
+    }
+  - |
+    void capture() {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        CGContextRef ctx = CGBitmapContextCreate(data, w, h, 8, 0, space, flags);
+      });
+    }
+  - |
+    void capture() {
+      dispatch_async(CaptureWork(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+          CGContextDrawImage(ctx, bounds, src);
+        });
+      });
+    }
+  - 'void capture() { CreateSRGBFrame(picture, &pixels); }'
+  - |
+    static CGImageRef CreatePreview(CGImageRef src) {
+      dispatch_async(dispatch_get_main_queue(), ^{ CGContextDrawImage(ctx, bounds, src); });
+      return src;
+    }

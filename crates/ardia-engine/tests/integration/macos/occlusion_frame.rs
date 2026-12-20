@@ -38,3 +38,6 @@ fn an_occluded_page_keeps_pixels_behind_the_replacement_compositor() {
         String::from_utf8_lossy(&ran.stderr)
     );
 }
+
+#[path = "../../../proofs/occlusion.rs"]
+mod lifecycle;

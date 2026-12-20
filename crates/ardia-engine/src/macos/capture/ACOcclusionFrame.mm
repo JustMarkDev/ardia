@@ -36,6 +36,19 @@ static CGImageRef CreatePreview(CGImageRef image) {
   return result;
 }
 
+static void PreparePreview(CGImageRef picture, void (^completion)(CGImageRef)) {
+  CGImageRetain(picture);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    CGImageRef preview = CreatePreview(picture);
+    CGImageRelease(picture);
+    if (!preview) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      completion(preview);
+      CGImageRelease(preview);
+    });
+  });
+}
+
 @interface ACOcclusionFrame : NSObject
 @property(nonatomic, weak) ArdiaCoreTab *tab;
 - (void)clear;
@@ -61,6 +74,24 @@ static CGImageRef CreatePreview(CGImageRef image) {
   [_preview removeFromSuperlayer];
 }
 
+- (BOOL)canPreview:(NSView *)view inWindow:(NSWindow *)window generation:(NSUInteger)generation {
+  return generation == _generation && window && view.window == window && view.superview == _tab.view &&
+         view.layer && !view.hiddenOrHasHiddenAncestor && PageOccluded(window);
+}
+
+- (void)showPreview:(CGImageRef)preview inLayer:(CALayer *)parent {
+  CALayer *layer = [CALayer layer];
+  layer.frame = parent.bounds;
+  layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+  layer.contents = (__bridge id)preview;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  [parent insertSublayer:layer atIndex:0];
+  [_preview removeFromSuperlayer];
+  _preview = layer;
+  [CATransaction commit];
+}
+
 - (void)capture:(NSWindow *)window {
   _timer = nil;
   NSView *page = _tab.view;
@@ -71,25 +102,16 @@ static CGImageRef CreatePreview(CGImageRef image) {
     __weak ACOcclusionFrame *owner = self;
     __weak NSView *target = widget;
     __weak NSWindow *host = window;
+    __weak CALayer *destination = widget.layer;
     NSUInteger generation = _generation;
     [_tab copyPicture:0.25 completion:^(CGImageRef picture) {
-      ACOcclusionFrame *frame = owner;
-      NSView *view = target;
-      if (!picture || !frame || generation != frame->_generation || !view.window || view.window != host ||
-          view.superview != frame.tab.view || view.hiddenOrHasHiddenAncestor || !PageOccluded(host)) return;
-      CGImageRef preview = CreatePreview(picture);
-      if (!preview) return;
-      CALayer *layer = [CALayer layer];
-      layer.frame = view.layer.bounds;
-      layer.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
-      layer.contents = (__bridge id)preview;
-      CGImageRelease(preview);
-      [CATransaction begin];
-      [CATransaction setDisableActions:YES];
-      [view.layer insertSublayer:layer atIndex:0];
-      [frame->_preview removeFromSuperlayer];
-      frame->_preview = layer;
-      [CATransaction commit];
+      if (!picture || ![owner canPreview:target inWindow:host generation:generation]) return;
+      PreparePreview(picture, ^(CGImageRef preview) {
+        ACOcclusionFrame *frame = owner;
+        NSView *view = target;
+        if (![frame canPreview:view inWindow:host generation:generation] || view.layer != destination) return;
+        [frame showPreview:preview inLayer:view.layer];
+      });
     }];
     return;
   }

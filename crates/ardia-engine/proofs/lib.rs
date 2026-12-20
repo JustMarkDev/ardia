@@ -1,5 +1,7 @@
 #![cfg(kani)]
 
+mod occlusion;
+
 mod table {
     pub use std::{borrow, hash, iter, ops};
 

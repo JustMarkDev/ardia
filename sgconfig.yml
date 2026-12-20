@@ -5,3 +5,7 @@ utilDirs:
 testConfigs:
   - testDir: tools/lint-rules/tests
     snapshotDir: tools/lint-rules/tests/__snapshots__
+languageGlobs:
+  cpp:
+    - "*.mm"
+    - "*.m"

@@ -1,5 +1,51 @@
-#import "../src/macos/capture/ACOcclusionFrame.mm"
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #include <cassert>
+
+static dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+static dispatch_block_t delivery;
+
+static void DrawPreview(CGContextRef context, CGRect bounds, CGImageRef image) {
+  assert(!NSThread.isMainThread);
+  CGContextDrawImage(context, bounds, image);
+}
+
+[[maybe_unused]] static void DispatchPreview(dispatch_queue_t queue, dispatch_block_t block) {
+  if (queue != dispatch_get_main_queue()) {
+    assert(dispatch_queue_get_qos_class(queue, nullptr) == QOS_CLASS_UTILITY);
+    dispatch_async(queue, block);
+    return;
+  }
+  assert(!NSThread.isMainThread && !delivery);
+  delivery = block;
+  dispatch_semaphore_signal(ready);
+}
+
+static dispatch_block_t TakeDelivery() {
+  assert(NSThread.isMainThread);
+  assert(dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0);
+  dispatch_block_t block = delivery;
+  delivery = nil;
+  return block;
+}
+
+static CGImageRef TrackedPicture(bool *released) {
+  static const uint32_t pixel = 0;
+  CGDataProviderRef data = CGDataProviderCreateWithData(released, &pixel, sizeof(pixel),
+      [](void *info, const void *, size_t) { *static_cast<bool *>(info) = true; });
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGImageRef picture = CGImageCreate(1, 1, 8, 32, 4, space, kCGImageAlphaPremultipliedLast,
+                                     data, nullptr, false, kCGRenderingIntentDefault);
+  CGColorSpaceRelease(space);
+  CGDataProviderRelease(data);
+  return picture;
+}
+
+#define CGContextDrawImage DrawPreview
+#define dispatch_async DispatchPreview
+#import "../src/macos/capture/ACOcclusionFrame.mm"
+#undef dispatch_async
+#undef CGContextDrawImage
 
 @interface TestTab : NSObject
 @property(nonatomic, strong) NSView *view;
@@ -73,6 +119,8 @@ int main() {
     [[tab change:YES] fire];
     assert(tab.reply);
     tab.reply(picture);
+    assert(widget.layer.sublayers.count == 1);
+    TakeDelivery()();
     assert(widget.layer.sublayers.lastObject == live);
     [live removeFromSuperlayer];
     CALayer *preview = widget.layer.sublayers.firstObject;
@@ -101,11 +149,21 @@ int main() {
     [tab.timer fire];
     assert(tab.reply);
     tab.reply(picture);
+    dispatch_block_t older = TakeDelivery();
+    ACPageDocumentCommitted(core);
+    assert(widget.layer.sublayers.count == 1 && tab.timer.valid);
+    [tab.timer fire];
+    tab.reply(picture);
+    TakeDelivery()();
+    CALayer *newer = widget.layer.sublayers.firstObject;
+    older();
+    assert(widget.layer.sublayers.firstObject == newer);
     assert(widget.layer.sublayers.count == 2);
     ACPageDocumentCommitted(core);
     assert(widget.layer.sublayers.count == 1 && tab.timer.valid);
     [tab.timer fire];
     tab.reply(picture);
+    TakeDelivery()();
     assert(widget.layer.sublayers.count == 2);
     NSTimer *cleanup = [tab change:NO];
     [[tab change:YES] fire];
@@ -124,9 +182,42 @@ int main() {
     assert(widget.layer.sublayers.count == 1);
     [[tab change:NO] fire];
     [[tab change:YES] fire];
+    tab.reply(picture);
+    [tab change:NO];
+    TakeDelivery()();
+    assert(widget.layer.sublayers.count == 1);
+
+    [[tab change:YES] fire];
+    tab.reply(picture);
+    widget.superview = nil;
+    TakeDelivery()();
+    assert(widget.layer.sublayers.count == 1);
+    widget.superview = page;
+
+    [[tab change:YES] fire];
+    tab.reply(picture);
+    CALayer *original = widget.layer;
+    widget.layer = [CALayer layer];
+    TakeDelivery()();
+    assert(!widget.layer.sublayers.count && original.sublayers.count == 1);
+    widget.layer = original;
+
+    [[tab change:YES] fire];
     ACNotePageShown(core, NO);
     tab.reply(picture);
     assert(widget.layer.sublayers.count == 1);
     CGImageRelease(picture);
+
+    ACNotePageShown(core, YES);
+    [[tab change:YES] fire];
+    bool released = false;
+    CGImageRef small = TrackedPicture(&released);
+    tab.reply(small);
+    CGImageRelease(small);
+    __weak id owner = objc_getAssociatedObject(tab, &kOcclusionFrame);
+    ACNotePageShown(core, NO);
+    assert(!owner && !released);
+    TakeDelivery()();
+    assert(released && widget.layer.sublayers.count == 1);
   }
 }
