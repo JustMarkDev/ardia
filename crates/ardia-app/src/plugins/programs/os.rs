@@ -12,6 +12,7 @@ pub mod cmd {
     use std::time::Duration;
 
     pub const LAUNCHER_LIMIT: usize = 8192;
+    pub(super) static LAUNCHER_IO: parking_lot::RwLock<()> = parking_lot::RwLock::new(());
 
     pub fn read_bytes<R: Read>(
         mut open: impl FnMut() -> io::Result<(R, u64)>,
@@ -19,6 +20,7 @@ pub mod cmd {
     ) -> io::Result<Vec<u8>> {
         let mut delays = [1, 2, 4, 8, 16, 32].into_iter();
         loop {
+            let snapshot = LAUNCHER_IO.read();
             let result = open().and_then(|(reader, length)| {
                 let mut bytes = Vec::with_capacity(LAUNCHER_LIMIT + 1);
                 reader
@@ -29,6 +31,7 @@ pub mod cmd {
                 }
                 Ok((bytes.len() as u64 == length).then_some(bytes))
             });
+            drop(snapshot);
             let conflict = match result {
                 Ok(Some(bytes)) => return Ok(bytes),
                 Ok(None) => io::Error::other("launcher length changed while reading"),
@@ -496,9 +499,6 @@ mod imp {
         ) -> HANDLE;
         type CommitTransactionFn = unsafe extern "system" fn(HANDLE) -> BOOL;
 
-        let pinned = folder.open_regular(name)?;
-        let path = folder.path()?.join(name);
-        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         struct Transactions {
             _library: libloading::Library,
             create: CreateTransactionFn,
@@ -523,6 +523,10 @@ mod imp {
             .map_err(|error| io::Error::other(error.to_string()))?;
         let create_transaction = functions.create;
         let commit_transaction = functions.commit;
+        let _exclusive = cmd::LAUNCHER_IO.write();
+        let pinned = folder.open_regular(name)?;
+        let path = folder.path()?.join(name);
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         let raw = unsafe { create_transaction(null_mut(), null_mut(), 0, 0, 0, 0, null()) };
         if raw == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
@@ -555,6 +559,7 @@ mod imp {
         {
             return Ok(false);
         }
+        drop(pinned);
         let mut actual = vec![0; expected.len()];
         file.read_exact(&mut actual)?;
         if actual != expected {
@@ -665,6 +670,7 @@ mod imp {
             let entry = root.join(name);
             std::fs::write(&entry, b"previous launcher").unwrap();
             let changed = replace_checked(&folder, name, b"previous launcher", b"next", || {
+                assert!(cmd::LAUNCHER_IO.is_locked_exclusive());
                 assert_eq!(std::fs::read(&entry).unwrap(), b"previous launcher");
                 assert!(folder.replace(name, b"another installer").is_err());
                 Ok(())
@@ -691,5 +697,39 @@ mod imp {
             assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
             assert_eq!(std::fs::read(entry).unwrap(), b"original");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cmd::{LAUNCHER_IO, read_bytes};
+    use std::io::{self, Read};
+
+    #[test]
+    fn launcher_read_excludes_transactions_from_open_through_close() {
+        struct Reader;
+
+        impl Read for Reader {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                assert!(LAUNCHER_IO.try_write().is_none());
+                Ok(0)
+            }
+        }
+
+        impl Drop for Reader {
+            fn drop(&mut self) {
+                assert!(LAUNCHER_IO.try_write().is_none());
+            }
+        }
+
+        let bytes = read_bytes(
+            || {
+                assert!(LAUNCHER_IO.try_write().is_none());
+                Ok((Reader, 0))
+            },
+            |_| panic!(),
+        )
+        .unwrap();
+        assert!(bytes.is_empty());
     }
 }
