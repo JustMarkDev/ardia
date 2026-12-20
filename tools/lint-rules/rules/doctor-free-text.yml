@@ -1,0 +1,13 @@
+id: doctor-free-text
+language: rust
+severity: error
+message: "Keep diagnostic fields closed. Convert free text, paths, payloads and errors to a fixed category before collecting a report."
+files:
+  - crates/ardia-doctor/src/**/*.rs
+rule:
+  kind: field_declaration
+  has:
+    field: type
+    regex: '\b(String|PathBuf|OsString|Value|Vec|Error|Cow|Path|OsStr|str)\b'
+    not:
+      regex: '^&\s*''static\s+str$'

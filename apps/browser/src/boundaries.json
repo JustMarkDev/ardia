@@ -37,6 +37,26 @@
   },
   "rows": [
     {
+      "id": "socket:doctor-hello",
+      "source": "socket",
+      "guard": "Doctor sends only hello when cliControl is enabled. It accepts a framed reply of up to 4096 bytes and emits a fixed status. No peer metadata, error messages or paths enter the local snapshot.",
+      "checks": [
+        "crates/ardia-doctor/src/tests.rs#socket_protocol_and_framing",
+        "crates/ardia-doctor/src/tests.rs#report_never_copies_untrusted_text"
+      ],
+      "detected": false
+    },
+    {
+      "id": "plugin-extension:doctor-status",
+      "source": "plugin-extension",
+      "guard": "Doctor accepts four exact bridge status words. All other bytes become unknown. The snapshot never includes extension names, identifiers or free text.",
+      "checks": [
+        "crates/ardia-doctor/src/tests.rs#bridge_accepts_only_whole_status_words",
+        "crates/ardia-doctor/src/proofs.rs#only_exact_status_words_survive_scrubbing"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:ui-response-diagnostics",
       "source": "native",
       "guard": "Native GPUI input and display callbacks produce only fixed activity, control, window and source categories, code line numbers, counts and timings. No event text, control labels, page content, positions or identifiers. Private browser windows count only under the fixed category private (spec/privacy.md: a private window adds to counts, never a URL or a title), and windows the store doesn't know stay unreported. Require the same sharing period to report an outcome. The local reporting CLI independently validates categories and numbers before printing.",

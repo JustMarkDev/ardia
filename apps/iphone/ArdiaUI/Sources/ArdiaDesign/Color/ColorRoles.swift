@@ -95,8 +95,8 @@ nonisolated private struct SchemeColorProvider: ShapeStyle, Hashable {
 nonisolated public enum ColorRoles {
   public static let barInk = SchemeColor(light: RGBA(red: 14, green: 15, blue: 16, alpha: 0.9), dark: RGBA(.white, alpha: 0.8))
   public static let barSecondaryInk = SchemeColor(light: RGBA(.black, alpha: 0.5), dark: RGBA(.white, alpha: 0.5))
-  public static let notSecure = SchemeColor(light: RGBA(hex: 0xFF3B30), dark: RGBA(hex: 0xFF453A))
-  public static let formAccent = SchemeColor(light: RGBA(hex: 0x007AFF), dark: RGBA(hex: 0x0A84FF))
+  public static let notSecure = SharedColors.destructive
+  public static let formAccent = SharedColors.formAccent
   public static let warningTile = SchemeColor(RGBA(hex: 0xFFB224))
   public static let warningGlyph = SchemeColor(RGBA(hex: 0x1C1C1E))
   public static let rowIconInk = SchemeColor(light: RGBA(.black, alpha: 0.42), dark: RGBA(.white, alpha: 0.5))

@@ -7,6 +7,8 @@ members = [
   "crates/ardia-import-readers",
   "crates/ardia-fs",
   "crates/ardia-platform",
+  "crates/ardia-units",
+  "crates/ardia-doctor",
   "crates/ardia-sync",
   "crates/ardia-webkit",
   "crates/ardia-ui",
@@ -93,6 +95,7 @@ ardia-sync-core = { path = "packages/core-rs/crates/ardia-sync-core", default-fe
 ardia-import-readers = { path = "crates/ardia-import-readers" }
 ardia-fs = { path = "crates/ardia-fs" }
 ardia-platform = { path = "crates/ardia-platform" }
+ardia-units = { path = "crates/ardia-units" }
 ardia-sync = { path = "crates/ardia-sync" }
 ardia-webkit = { path = "crates/ardia-webkit" }
 ardia-dev-dylib = { path = "crates/ardia-dev-dylib" }

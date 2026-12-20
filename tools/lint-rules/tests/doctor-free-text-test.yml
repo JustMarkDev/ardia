@@ -1,0 +1,12 @@
+id: doctor-free-text
+valid:
+  - "struct Report { bridge: ExtensionBridge, scale: f32, online: bool }"
+  - "struct Report { os: &'static str }"
+invalid:
+  - "struct Report { message: String }"
+  - "struct Report { raw: serde_json::Value }"
+  - "struct Report { details: Option<std::path::PathBuf> }"
+  - "struct Report { issues: Vec<u8> }"
+  - "struct Report { label: &str }"
+  - "struct Report<'a> { label: &'a str }"
+  - "struct Report<'a> { label: Option<&'a str> }"

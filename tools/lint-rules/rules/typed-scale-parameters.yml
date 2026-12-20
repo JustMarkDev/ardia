@@ -1,0 +1,29 @@
+id: typed-scale-parameters
+language: rust
+severity: error
+message: "Keep display and text scale factors distinct at the conversion boundary."
+files:
+  - crates/ardia-units/src/**/*.rs
+rule:
+  kind: parameter
+  any:
+    - inside:
+        stopBy: end
+        kind: function_item
+        has:
+          field: name
+          regex: '^(to_logical|to_physical)$'
+      not:
+        has:
+          field: type
+          regex: '^ScaleFactor$'
+    - inside:
+        stopBy: end
+        kind: function_item
+        has:
+          field: name
+          regex: '^apply_text_scale$'
+      not:
+        has:
+          field: type
+          regex: '^TextScaleFactor$'

@@ -1,3 +1,5 @@
+@import "./design-tokens.css";
+
 @property --ground {
   syntax: "<color>";
   inherits: true;
@@ -65,7 +67,7 @@
   --t-small: 0.9rem;
   --t-label: 0.7rem;
 
-  --gutter: clamp(16px, 3.2vw, 40px);
+  --gutter: clamp(var(--ardia-space-page), 3.2vw, 40px);
   --max: 1440px;
   --section: clamp(96px, 7rem + 6vw, 220px);
   --edge: clamp(28px, 3.4vw, 52px);

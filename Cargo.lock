@@ -430,6 +430,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardia-doctor"
+version = "0.3.0"
+dependencies = [
+ "ardia-units",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ardia-engine"
 version = "0.3.0"
 dependencies = [
@@ -887,6 +896,10 @@ version = "0.3.0"
 dependencies = [
  "uniffi",
 ]
+
+[[package]]
+name = "ardia-units"
+version = "0.3.0"
 
 [[package]]
 name = "ardia-update-core"

@@ -8,6 +8,7 @@ android {
     defaultConfig {
         minSdkVersion rootProject.ext.minSdkVersion
     }
+    sourceSets.main.java.srcDir file("../../../../apps/android/design/src/main/java")
     testOptions {
         unitTests.returnDefaultValues = true
         unitTests.all { test -> test.filter.failOnNoMatchingTests = false }

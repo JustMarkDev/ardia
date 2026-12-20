@@ -1,0 +1,15 @@
+:root {
+  --ardia-space-none: 0px;
+  --ardia-space-micro: 2px;
+  --ardia-space-hairline: 4px;
+  --ardia-space-tight: 8px;
+  --ardia-space-small: 12px;
+  --ardia-space-page: 16px;
+  --ardia-space-medium: 20px;
+  --ardia-space-large: 24px;
+  --ardia-space-section: 32px;
+  --ardia-form-accent-light: #007AFF;
+  --ardia-form-accent-dark: #0A84FF;
+  --ardia-destructive-light: #FF3B30;
+  --ardia-destructive-dark: #FF453A;
+}

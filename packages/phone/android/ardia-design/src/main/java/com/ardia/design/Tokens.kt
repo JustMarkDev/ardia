@@ -6,7 +6,7 @@ import androidx.compose.ui.unit.dp
 
 object Palette {
     val accent = adaptive(ardiaColor(0x6395FC), ardiaColor(0x4A77D4))
-    val formAccent = adaptive(ardiaColor(0x007AFF), ardiaColor(0x0A84FF))
+    val formAccent = SharedColors.formAccent
     val primaryAction = adaptive(ardiaColor(0x0F182C), ardiaColor(0xDCCBD8))
     val onPrimaryAction = adaptive(Color.White, Color.Black)
     val success = adaptive(ardiaColor(0x34C759), ardiaColor(0x30D158))
@@ -14,20 +14,6 @@ object Palette {
     val panelBorder = adaptive(Color.Black.copy(alpha = 0.1f), Color.White.copy(alpha = 0.1f))
     val toast = adaptive(Color.White.copy(alpha = 0.92f), ardiaColor(0x2C2A2B, 0.9f))
     val toastShadow = adaptive(Color.Black.copy(alpha = 0.18f), Color.Black.copy(alpha = 0.5f))
-}
-
-object Spacing {
-    val none = 0.dp
-    val micro = 2.dp
-    val hairline = 4.dp
-    val tight = 8.dp
-    val small = 12.dp
-    val page = 16.dp
-    val medium = 20.dp
-    val large = 24.dp
-    val section = 32.dp
-
-    val scale: List<Dp> = listOf(none, micro, hairline, tight, small, page, medium, large, section)
 }
 
 object Radius {
@@ -54,5 +40,5 @@ object SystemPalette {
     val secondaryGroupedBackground = adaptive(ardiaColor(0xFFFFFF), ardiaColor(0x1C1C1E))
     val tertiaryGroupedBackground = adaptive(ardiaColor(0xFFFFFF), ardiaColor(0x2C2C2E))
     val green = adaptive(ardiaColor(0x34C759), ardiaColor(0x30D158))
-    val red = adaptive(ardiaColor(0xFF3B30), ardiaColor(0xFF453A))
+    val red = SharedColors.destructive
 }

@@ -1,0 +1,9 @@
+id: typed-scale-parameters
+valid:
+  - "fn to_physical(self, scale: ScaleFactor) {}"
+  - "fn apply_text_scale(self, scale: TextScaleFactor) {}"
+  - "fn new(value: f32) {}"
+invalid:
+  - "fn to_physical(self, scale: f32) {}"
+  - "fn to_logical(self, scale: TextScaleFactor) {}"
+  - "fn apply_text_scale(self, scale: ScaleFactor) {}"
