@@ -1,0 +1,18 @@
+id: blocking-window-animation
+language: rust
+severity: error
+message: "An animated AppKit frame change spins NSMoveHelper's nested run loop and blocks the main thread until it ends. Pass animate: false and drive motion from the frame clock."
+ignores:
+  - third_party/**
+rule:
+  any:
+    - kind: macro_invocation
+      regex: '^msg_send!\[[\s\S]*\banimate:\s*(true|YES|Bool::YES)\s*[\],]'
+    - kind: call_expression
+      all:
+        - has:
+            field: function
+            regex: '(^|\.)setFrame_display_animate$'
+        - has:
+            field: arguments
+            regex: ',\s*true\s*,?\s*\)$'

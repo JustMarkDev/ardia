@@ -147,6 +147,12 @@ fn build_bridge(manifest: &Path, repo: &Path) {
             .into_iter()
             .filter(|path| path.extension().is_some_and(|ext| ext == "mm"))
             .collect();
+    let sheets_dir = bridge_dir.join("sheets");
+    let sheets_sources: Vec<PathBuf> =
+        emit_relative_dir_files(&sheets_dir, "src/macos/sheets", &["h", "mm"])
+            .into_iter()
+            .filter(|path| path.extension().is_some_and(|ext| ext == "mm"))
+            .collect();
     if custom_header_dir.is_some() {
         println!("cargo:rerun-if-changed={}", header.display());
     } else {
@@ -158,6 +164,7 @@ fn build_bridge(manifest: &Path, repo: &Path) {
         .file(bridge_dir.join("bridge.mm"))
         .files(&pip_sources)
         .files(&capture_sources)
+        .files(&sheets_sources)
         .include(&bridge_dir)
         .include(&pip_dir)
         .link_lib_modifier("+whole-archive")

@@ -1,0 +1,13 @@
+id: blocking-window-animation
+valid:
+  - 'fn move_window() { let _: () = unsafe { msg_send![&*window, setFrame: frame, display: true, animate: false] }; }'
+  - 'fn move_window() { unsafe { window.setFrame_display_animate(frame, true, false) }; }'
+  - 'fn move_window() { unsafe { window.setFrame_display_animate(frame, true, false,) }; }'
+  - 'fn move_window() { unsafe { window.setFrame_display_animate(frame, std::cmp::max(false, true,), false) }; }'
+  - 'fn follow() { list.follow(&profile, index, now, true); }'
+invalid:
+  - 'fn move_window() { let _: () = unsafe { msg_send![&*window, setFrame: frame, display: true, animate: true] }; }'
+  - 'fn move_window() { let _: () = unsafe { msg_send![&*window, setFrame: frame, display: Bool::YES, animate: Bool::YES] }; }'
+  - 'fn move_window() { unsafe { window.setFrame_display_animate(frame, true, true) }; }'
+  - 'fn move_window() { unsafe { window.setFrame_display_animate(frame, true, true,) }; }'
+  - 'fn move_window() { let _: () = unsafe { msg_send![&*window, setFrame: frame, display: true, animate: YES] }; }'
