@@ -562,12 +562,10 @@ pub fn tab_layout(p: &Palette, top: bool, right: bool) -> AnyElement {
     .render()
 }
 
-pub fn mode(dark: bool, corners: (f32, f32)) -> AnyElement {
-    let roles = ardia_theme::tokens::roles(dark);
-    let page = super::theme_section::preview_page_fill(dark);
-    let tint = hsla(ardia_theme::ProfileColor::Plum.spec().swatch);
-    let window = page.blend(tint.opacity(ardia_theme::tokens::opacity::TINT_WASH));
-    let line = hsla(roles.row_selected);
+pub fn mode(theme: &ardia_theme::Theme, corners: (f32, f32)) -> AnyElement {
+    let page = super::theme_section::preview_page_fill(theme.dark());
+    let window = hsla(theme.window_tint[0]);
+    let line = hsla(theme.sidebar_ink().roles.row_selected);
     MiniWindow::new(
         Layout::Side,
         Look {
@@ -586,11 +584,9 @@ pub fn mode(dark: bool, corners: (f32, f32)) -> AnyElement {
 }
 
 pub fn style(look: &crate::look::Look, glass: bool) -> AnyElement {
-    let p = &look.p;
-    let tint = hsla(ardia_theme::ProfileColor::Plum.spec().swatch);
-    let backdrop = p
-        .canvas()
-        .blend(tint.opacity(ardia_theme::tokens::opacity::TINT_HOVER));
+    let p = &look.ink().p;
+    let tint = look.profile_accent();
+    let backdrop = hsla(look.theme.window_tint[0]);
     let tile = p.toolbar_hover;
     let stroke = p.popover_border;
     let tiles = div()

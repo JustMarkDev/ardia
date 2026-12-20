@@ -1353,21 +1353,17 @@ fn card_picture(
             "auto" => div()
                 .size_full()
                 .flex()
-                .child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .child(mw::mode(false, (mw::CARD_INNER_RADIUS, 0.))),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .h_full()
-                        .child(mw::mode(true, (0., mw::CARD_INNER_RADIUS))),
-                )
+                .child(div().flex_1().h_full().child(mw::mode(
+                    &view.look.theme_in(false),
+                    (mw::CARD_INNER_RADIUS, 0.),
+                )))
+                .child(div().flex_1().h_full().child(mw::mode(
+                    &view.look.theme_in(true),
+                    (0., mw::CARD_INNER_RADIUS),
+                )))
                 .into_any_element(),
             other => mw::mode(
-                other == "dark",
+                &view.look.theme_in(other == "dark"),
                 (mw::CARD_INNER_RADIUS, mw::CARD_INNER_RADIUS),
             ),
         },

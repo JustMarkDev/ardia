@@ -1,8 +1,7 @@
 use std::{rc::Rc, sync::Arc};
 
-use ardia_state::profiles::Profile;
 use ardia_state::settings::{Appearance, Settings};
-use ardia_state::{BrowserState, ProfileId};
+use ardia_state::{BrowserState, ProfileId, profiles::Profile};
 use ardia_theme::tokens::{self, DiaTokens};
 use ardia_theme::{
     ColorRoles, FieldSurface, RgbaColor, SidebarTextSize, Theme, WindowTreatment,
@@ -13,6 +12,8 @@ use gpui::{BackdropLayerSpec, Hsla, WindowAppearance};
 use crate::primitives::glass::{GlassLook, panel_glass_tint};
 use crate::primitives::theme_bridge::{backdrop_spec, backdrop_spec_sized, hsla};
 use crate::primitives::tokens::typography::PanelText;
+
+mod preview;
 
 pub const UI_FONT: &str = ".SystemUIFont";
 
