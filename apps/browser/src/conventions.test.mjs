@@ -805,6 +805,20 @@ if (ARGS.includes("--expired")) {
     assert.deepEqual(violationsOf("packages/phone/ios/PhoneSync/Package.swift", "// swift-tools-version:6.2\n// a note\nimport PackageDescription\n"), { comments: 1 });
   });
 
+  for (const path of [
+    "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Research/Fetch/ResearchProxy.swift",
+    "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Research/ResearchProxy.swift",
+  ]) {
+    test(`ResearchProxy listener binds IPv4 loopback without acceptLocalOnly in ${path}`, () => {
+      const { code } = scanFile(repoFile(path), "swift");
+      assert.doesNotMatch(code, /\.\s*acceptLocalOnly\b/);
+      assert.match(
+        code,
+        /\b(\w+)\.requiredLocalEndpoint = \.hostPort\(host: \.ipv4\(\.loopback\), port: \.any\)\s+let \w+ = try NWListener\(using: \1\)/,
+      );
+    });
+  }
+
   test("a closing JSX tag doesn't hide a comment after it", () => {
     assert.deepEqual(violationsOf("packages/phone/src/Hello.tsx", "<Text>Hello</Text>; // comment\n"), { comments: 1 });
   });

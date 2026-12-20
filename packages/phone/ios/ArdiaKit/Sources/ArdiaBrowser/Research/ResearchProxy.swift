@@ -45,7 +45,6 @@ public final class ResearchProxy: @unchecked Sendable {
     if queue.sync(execute: { stopped }) { throw CancellationError() }
     let parameters = NWParameters.tcp
     parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
-    parameters.acceptLocalOnly = true
     let listener = try NWListener(using: parameters)
     listener.newConnectionHandler = { [weak self] client in self?.accept(client) }
     let port: NWEndpoint.Port = try await withCheckedThrowingContinuation { continuation in
@@ -127,7 +126,11 @@ public final class ResearchProxy: @unchecked Sendable {
   }
 
   private func serve(_ client: NWConnection, head: Data, rest: Data) {
-    guard !stopped, let request = ProxyRequest(head: head, expectedAuth: authorizationHeader) else { return refuse(client, counted: false) }
+    guard !stopped else { return refuse(client, counted: false) }
+    guard let request = ProxyRequest(head: head, expectedAuth: authorizationHeader) else {
+      if ProxyRequest.missingTunnelAuth(head: head) { return challenge(client) }
+      return refuse(client, counted: false)
+    }
     let portAllowed = request.isTunnel ? (request.port == 443 || request.port == 80) : request.port == 80
     guard portAllowed, ResearchAddressPolicy.allowsHost(request.host) else { return refuse(client) }
     let resolve = resolve
@@ -237,6 +240,15 @@ public final class ResearchProxy: @unchecked Sendable {
     forget(second)
   }
 
+  private func challenge(_ client: NWConnection) {
+    client.send(
+      content: Data("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"\(Self.username)\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8),
+      completion: .contentProcessed { [weak self] _ in
+        self?.queue.async { self?.forget(client) }
+      }
+    )
+  }
+
   private func refuse(_ client: NWConnection, counted: Bool = true) {
     if counted { onRefused() }
     client.send(content: Data("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8), completion: .contentProcessed { [weak self] _ in
@@ -316,6 +328,14 @@ struct ProxyRequest {
     guard let blank = lines.firstIndex(of: "") else { return nil }
     lines.insert("Connection: close", at: blank)
     originHead = Data(lines.joined(separator: "\r\n").utf8)
+  }
+
+  static func missingTunnelAuth(head: Data) -> Bool {
+    guard let text = String(data: head, encoding: .isoLatin1) else { return false }
+    let lines = text.components(separatedBy: "\r\n")
+    let parts = lines.first?.split(separator: " ", omittingEmptySubsequences: false) ?? []
+    guard parts.count == 3, parts[0] == "CONNECT", parts[2].hasPrefix("HTTP/1.") else { return false }
+    return !lines.dropFirst().contains { $0.lowercased().hasPrefix("proxy-authorization:") }
   }
 
   static func authority(_ target: String) -> (String, UInt16)? {

@@ -251,12 +251,65 @@ nonisolated final class FakeWeb: @unchecked Sendable {
     let proxy = ResearchProxy(resolve: FakeWeb.names, route: web.route)
     let endpoint = try await proxy.start()
     defer { proxy.stop() }
-    let unauthReply = try await Self.rawRoundTrip(to: endpoint, send: "CONNECT public.example:443 HTTP/1.1\r\nHost: public.example:443\r\n\r\n")
-    #expect(unauthReply.hasPrefix("HTTP/1.1 403"))
+    let missingAuthReply = try await Self.rawRoundTrip(to: endpoint, send: "CONNECT public.example:443 HTTP/1.1\r\nHost: public.example:443\r\n\r\n")
+    #expect(missingAuthReply.hasPrefix("HTTP/1.1 407"))
+    #expect(missingAuthReply.contains("Proxy-Authenticate: Basic"))
+    let wrongAuthReply = try await Self.rawRoundTrip(to: endpoint, send: "CONNECT public.example:443 HTTP/1.1\r\nHost: public.example:443\r\nProxy-Authorization: Basic d3Jvbmc6d3Jvbmc=\r\n\r\n")
+    #expect(wrongAuthReply.hasPrefix("HTTP/1.1 403"))
+    #expect(web.requested.isEmpty)
     let authPayload = "CONNECT public.example:443 HTTP/1.1\r\nHost: public.example:443\r\nProxy-Authorization: \(proxy.authorizationHeader)\r\n\r\nGET /tunnel HTTP/1.1\r\nHost: public.example\r\nConnection: close\r\n\r\n"
     let tunnelReply = try await Self.rawRoundTrip(to: endpoint, send: authPayload)
     #expect(tunnelReply.contains("HTTP/1.1 200 Connection Established"))
     #expect(tunnelReply.contains("Belem tower"))
+  }
+
+  @Test func urlSessionConnectProxyReachesCheckedRouteWithoutFailover() async throws {
+    let upstream = try await TunnelRecorder()
+    let routed = Mutex<[String]>([])
+    let refused = Mutex(0)
+    let fetcher = ResearchPageFetcher(
+      makeProxy: {
+        ResearchProxy(
+          resolve: FakeWeb.names,
+          route: { address, port in
+            routed.withLock { $0.append("\(address):\(port)") }
+            return .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: upstream.port)!)
+          },
+          onRefused: { refused.withLock { $0 += 1 } }
+        )
+      },
+      onRefused: { refused.withLock { $0 += 1 } }
+    )
+    defer { fetcher.stop() }
+    var caught: NSError?
+    do {
+      _ = try await fetcher.fetch(
+        URL(string: "https://public.example/tunnel")!,
+        userAgent: ResearchPageLoader.userAgent,
+        languages: "en-US",
+        timeout: .seconds(5),
+        allowsHost: { _ in true }
+      )
+    } catch {
+      caught = error as NSError
+    }
+    let received = upstream.receivedBytes
+    let routes = routed.withLock { $0 }
+    #expect(!routes.isEmpty && routes.allSatisfy { $0 == "[93, 184, 216, 34]:443" }, "error=\(String(describing: caught))")
+    #expect(received.first == 0x16, "bytes=\(received.prefix(8)) error=\(String(describing: caught))")
+    let beforePrivateCount = routes.count
+    do {
+      _ = try await fetcher.fetch(
+        URL(string: "https://rebind.example/secret")!,
+        userAgent: ResearchPageLoader.userAgent,
+        languages: "en-US",
+        timeout: .seconds(5),
+        allowsHost: { _ in true }
+      )
+      Issue.record("expected private rebind tunnel to fail")
+    } catch {}
+    #expect(routed.withLock { $0 }.count == beforePrivateCount)
+    #expect(refused.withLock { $0 } >= 1)
   }
 
   private static func rawRoundTrip(to endpoint: NWEndpoint, send text: String) async throws -> String {
@@ -316,6 +369,47 @@ nonisolated private final class RawRoundTripReader: @unchecked Sendable {
     if let continuation {
       connection.cancel()
       continuation.resume(with: result)
+    }
+  }
+}
+
+nonisolated private final class TunnelRecorder: @unchecked Sendable {
+  private let queue = DispatchQueue(label: "ardia.research.test.recorder")
+  private let listener: NWListener
+  private let received = Mutex<Data>(Data())
+  private(set) var port: UInt16 = 0
+
+  var receivedBytes: Data { received.withLock { $0 } }
+
+  init() async throws {
+    let parameters = NWParameters.tcp
+    parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+    listener = try NWListener(using: parameters)
+    listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+    let listener = listener
+    let queue = queue
+    port = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt16, any Error>) in
+      let resumed = Mutex(false)
+      listener.stateUpdateHandler = { state in
+        switch state {
+        case .ready:
+          if resumed.withLock({ let was = $0; $0 = true; return !was }) { continuation.resume(returning: listener.port?.rawValue ?? 0) }
+        case .failed(let error):
+          if resumed.withLock({ let was = $0; $0 = true; return !was }) { continuation.resume(throwing: error) }
+        default: break
+        }
+      }
+      listener.start(queue: queue)
+    }
+  }
+
+  deinit { listener.cancel() }
+
+  private func accept(_ connection: NWConnection) {
+    connection.start(queue: queue)
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, _, _ in
+      if let data { self?.received.withLock { $0.append(data) } }
+      connection.cancel()
     }
   }
 }
