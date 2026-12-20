@@ -192,6 +192,7 @@ pub fn clear_divider(c: &Chrome, profile: &ardia_state::ProfileId, clearable: us
             crate::sidebar::row_look::set_hovered(&key, DIVIDER_GROUP, *hovered, redraw, window, cx)
         })
         .debug_selector(|| "clear-divider".into())
+        .on_drag_move(crate::sidebar::drag::link_left_rows(c))
         .group(DIVIDER_GROUP)
         .flex_none()
         .h(px(height))

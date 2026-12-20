@@ -119,14 +119,14 @@ impl AppCoordinator {
         });
         match settled {
             Some(Some(Opening::Cancel)) => Gated::Done(Box::default()),
-            Some(Some(Opening::Url(target))) => Gated::Proceed(Action::NewTab {
+            Some(Some(Opening::Url(target))) => Gated::Proceed(Box::new(Action::NewTab {
                 window,
                 tab: NewTab {
                     url: Some(target),
                     ..tab
                 },
-            }),
-            Some(None) => Gated::Proceed(Action::NewTab { window, tab }),
+            })),
+            Some(None) => Gated::Proceed(Box::new(Action::NewTab { window, tab })),
             None => {
                 let blank = Action::NewTab {
                     window,

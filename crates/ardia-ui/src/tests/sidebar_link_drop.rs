@@ -3,7 +3,7 @@ use ardia_state::model::TabPin;
 use ardia_state::settings::SettingsPatch;
 use gpui::{InputEvent as _, Pixels, Point, TestAppContext, point, px};
 
-use super::support::{Browser, InWindow, peeking, tab_selector as selector};
+use super::support::{Browser, InWindow, SteppedClock, peeking, tab_selector as selector};
 use crate::msg::Msg;
 
 const DROPPED: &str = "https://dropped.example/saved";
@@ -323,5 +323,185 @@ fn a_dragged_url_opens_one_tab_whatever_else_the_drag_carries(cx: &mut TestAppCo
         enter_items_at(&browser, cx, at, items);
         release_link_at(&browser, cx, at);
         assert_saved_in_background(&browser, &first, before, true);
+    }
+}
+
+fn pinned_folder_beside_shown(
+    cx: &mut TestAppContext,
+) -> (Browser, TabId, Vec<TabId>, ardia_state::GroupId) {
+    let (browser, first) = two_tabs_first_shown(cx);
+    let members: Vec<TabId> = ["https://a.member.test/", "https://b.member.test/"]
+        .iter()
+        .map(|url| browser.new_tab(cx, url))
+        .collect();
+    browser.group_tabs(cx, members.clone(), "Folder", true);
+    browser.activate_tab(cx, &first);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let folder = browser
+        .state()
+        .group_of(members[0].as_str())
+        .expect("a pinned folder")
+        .id
+        .clone();
+    (browser, first, members, folder)
+}
+
+fn folder_order(browser: &Browser, folder: &ardia_state::GroupId) -> Vec<TabId> {
+    let state = browser.state();
+    state
+        .windows
+        .get(&browser.window)
+        .expect("the window")
+        .tab_ids
+        .iter()
+        .filter(|id| state.group_of(id.as_str()).is_some_and(|g| g.id == *folder))
+        .cloned()
+        .collect()
+}
+
+#[gpui::test]
+fn a_link_dropped_above_a_pinned_folder_row_joins_the_folder_there(cx: &mut TestAppContext) {
+    let (browser, first, members, folder) = pinned_folder_beside_shown(cx);
+    let before = browser.tab_count();
+    let row = browser
+        .bounds(cx, selector("tab-row", &members[0]))
+        .expect("the folder's first row");
+    drop_link_at(&browser, cx, point(row.center().x, row.origin.y + px(3.)));
+    assert_saved_in_background(&browser, &first, before, false);
+    let dropped = dropped_tabs(&browser);
+    assert_eq!(
+        folder_order(&browser, &folder),
+        [dropped[0].clone(), members[0].clone(), members[1].clone()],
+        "a link dropped above the folder's first row joins the folder in that spot"
+    );
+}
+
+#[gpui::test]
+fn a_link_dropped_in_a_nested_folder_joins_the_inner_folder(cx: &mut TestAppContext) {
+    let (browser, first, _, folder) = pinned_folder_beside_shown(cx);
+    browser.act(
+        cx,
+        ardia_state::Action::NewNestedGroup {
+            parent: folder.clone(),
+        },
+    );
+    browser.activate_tab(cx, &first);
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    let state = browser.state();
+    let inner = state
+        .groups
+        .values()
+        .find(|g| g.parent_id.as_ref() == Some(&folder))
+        .expect("a nested folder")
+        .clone();
+    let member = inner.tab_ids[0].clone();
+    let before = browser.tab_count();
+    let row = browser
+        .bounds(cx, selector("tab-row", &member))
+        .expect("the nested folder's row");
+    drop_link_at(&browser, cx, point(row.center().x, row.origin.y + px(3.)));
+    assert_saved_in_background(&browser, &first, before, false);
+    assert_eq!(
+        folder_order(&browser, &inner.id),
+        [dropped_tabs(&browser)[0].clone(), member],
+        "a link dropped above a nested folder's row joins that inner folder in that spot"
+    );
+}
+
+#[gpui::test]
+fn a_link_dropped_on_a_pinned_folder_header_joins_the_folder(cx: &mut TestAppContext) {
+    let (browser, first, _, folder) = pinned_folder_beside_shown(cx);
+    let before = browser.tab_count();
+    let header = browser
+        .bounds(cx, "group-header")
+        .expect("the folder header");
+    drop_link_at(&browser, cx, header.center());
+    assert_saved_in_background(&browser, &first, before, false);
+    assert!(
+        folder_order(&browser, &folder).contains(&dropped_tabs(&browser)[0]),
+        "a link dropped on the folder header joins the folder"
+    );
+}
+
+#[gpui::test]
+fn a_link_released_over_the_divider_or_header_forgets_the_row_it_crossed(cx: &mut TestAppContext) {
+    for (area, minimal) in [
+        ("clear-divider", false),
+        ("sidebar-header", false),
+        ("clear-divider", true),
+        ("sidebar-header", true),
+    ] {
+        let (browser, first, _) = pinned_beside_shown(cx, TabPin::Row);
+        browser.patch(cx, SettingsPatch::new().set("minimalismMode", minimal));
+        browser.redraw(cx);
+        browser.settle_rows(cx);
+        let before = browser.tab_count();
+        let row = browser
+            .bounds(cx, selector("tab-row", &first))
+            .expect("the shown tab's row");
+        let release = browser.bounds(cx, area).expect("the area").center();
+        let _frozen = SteppedClock::start();
+        enter_link_at(&browser, cx, row.center());
+        assert!(
+            row_spot_held(&browser),
+            "the row marks where the link would land"
+        );
+        file_drop(
+            &browser,
+            cx,
+            gpui::FileDropEvent::Pending { position: release },
+        );
+        assert!(
+            !row_spot_held(&browser),
+            "over {area} the rows stop marking a landing spot (minimalism: {minimal})"
+        );
+        release_link_at(&browser, cx, release);
+        assert_saved_in_background(&browser, &first, before, true);
+    }
+}
+
+#[gpui::test]
+fn links_dropped_on_the_genius_strip_without_an_insert_spot_land_in_order_after_the_shown_tab(
+    cx: &mut TestAppContext,
+) {
+    const SECOND: &str = "https://dropped.example/second";
+    for pinned in [false, true] {
+        let (browser, first) = two_tabs_first_shown(cx);
+        if pinned {
+            browser.pin_tabs(cx, vec![first.clone()], Some(TabPin::Row));
+        }
+        browser.patch(cx, SettingsPatch::new().set("tabStripMode", "genius"));
+        browser.keys(cx, "shift-cmd-s");
+        browser.redraw(cx);
+        let strip = browser.bounds(cx, "tab-strip").expect("the tab strip");
+        enter_items_at(
+            &browser,
+            cx,
+            strip.center(),
+            gpui::ExternalItems {
+                urls: vec![DROPPED.into(), SECOND.into()],
+                ..Default::default()
+            },
+        );
+        crate::sidebar::strip_drag::set_insert(&browser.window, None);
+        release_link_at(&browser, cx, strip.center());
+        assert_eq!(browser.active(), first, "the links open in the background");
+        let state = browser.state();
+        let urls: Vec<&str> = state
+            .windows
+            .get(&browser.window)
+            .expect("the window")
+            .tab_ids
+            .iter()
+            .filter_map(|id| state.tabs.get(id))
+            .map(|t| t.url.as_str())
+            .collect();
+        assert_eq!(
+            urls[1..3],
+            [DROPPED, SECOND],
+            "the genius strip puts the links next to the shown tab, in order (pinned: {pinned})"
+        );
     }
 }

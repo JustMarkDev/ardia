@@ -4107,16 +4107,7 @@ fn strip_items(c: &Chrome, frame: &StripFrame) -> AnyElement {
                 crate::sidebar::strip_drag::external_dropped(&window)
             })
         })
-        .on_drop({
-            let emit = c.emit.clone();
-            let window = c.window.id.clone();
-            move |items: &gpui::ExternalItems, w, cx| {
-                let index = crate::sidebar::strip_drag::external_dropped(&window);
-                if let Some(msg) = crate::sidebar::drag::items_drop(&window, index, items) {
-                    emit.send(msg, w, cx);
-                }
-            }
-        })
+        .on_drop(crate::sidebar::drag::strip_link_drop(c))
         .on_drag_move(move |event: &gpui::DragMoveEvent<TabDrag>, w, cx| {
             let local_at = crate::scale::logical_point(event.event.position);
             let (local_changed, hold) = crate::sidebar::strip_drag::local_moved(

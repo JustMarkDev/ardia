@@ -730,7 +730,7 @@ pub fn external_moved(
     }
 }
 
-pub fn external_left_rows(window: &str, win: &mut Window) {
+fn external_left_rows(window: &str, win: &mut Window) {
     let cleared = with_window(window, |s| {
         if matches!(s.phase, DragState::External { .. }) {
             s.phase = DragState::Idle;
@@ -742,6 +742,12 @@ pub fn external_left_rows(window: &str, win: &mut Window) {
         win.refresh();
     }
 }
+
+mod link_drop;
+pub use link_drop::{
+    folder_link_drop, items_drop, link_left_rows, row_items_drop, sidebar_link_drop,
+    strip_link_drop, tile_link_drop,
+};
 
 pub fn external_live(c: &Chrome) -> bool {
     with_window(c.window.id.as_str(), |s| {
@@ -756,6 +762,10 @@ pub fn live_spot(window: &str) -> Option<DropSpot> {
 }
 
 pub fn external_index(window: &str, tab_ids: &[TabId]) -> Option<usize> {
+    external_spot(window, tab_ids).map(|(index, _)| index)
+}
+
+pub fn external_spot(window: &str, tab_ids: &[TabId]) -> Option<(usize, TabId)> {
     let spot = with_window(window, |s| {
         let spot = s.phase.spot().filter(|_| s.phase.live()).cloned();
         if matches!(s.phase, DragState::External { .. }) {
@@ -764,8 +774,8 @@ pub fn external_index(window: &str, tab_ids: &[TabId]) -> Option<usize> {
         spot
     });
     match spot? {
-        DropSpot::BeforeRow(t) => tab_ids.iter().position(|id| *id == t),
-        DropSpot::AfterRow(t) => tab_ids.iter().position(|id| *id == t).map(|i| i + 1),
+        DropSpot::BeforeRow(t) => tab_ids.iter().position(|id| *id == t).map(|i| (i, t)),
+        DropSpot::AfterRow(t) => tab_ids.iter().position(|id| *id == t).map(|i| (i + 1, t)),
         _ => None,
     }
 }
@@ -2132,87 +2142,19 @@ pub fn distinct_urls(urls: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-pub fn items_drop(
-    window: &ardia_state::WindowId,
-    index: Option<usize>,
-    items: &gpui::ExternalItems,
-) -> Option<Msg> {
-    urls_drop(window, index, dropped_item_urls(items), None, true)
-}
-
-pub fn pinned_items_drop(
-    window: &ardia_state::WindowId,
-    index: Option<usize>,
-    items: &gpui::ExternalItems,
-    pin: TabPin,
-) -> Option<Msg> {
-    urls_drop(window, index, dropped_item_urls(items), Some(pin), true)
-}
-
-fn urls_drop(
-    window: &ardia_state::WindowId,
-    index: Option<usize>,
-    urls: Vec<String>,
-    pin: Option<TabPin>,
-    background: bool,
-) -> Option<Msg> {
-    let urls = distinct_urls(urls);
-    if urls.is_empty() {
-        return None;
-    }
-    Some(Msg::Stores(
-        urls.into_iter()
-            .enumerate()
-            .map(|(i, url)| Action::NewTab {
-                window: window.clone(),
-                tab: ardia_state::NewTab {
-                    url: Some(url),
-                    background: background || i > 0,
-                    index: index.map(|at| at + i),
-                    pin: pin.clone(),
-                    ..ardia_state::NewTab::default()
-                },
-            })
-            .collect(),
-    ))
-}
-
-pub fn sidebar_link_drop(
-    c: &Chrome,
-) -> impl Fn(&gpui::ExternalItems, &mut Window, &mut App) + use<> {
-    let emit = c.emit.clone();
-    let window_id = c.window.id.clone();
-    let store = c.host.store().clone();
-    move |items, window, cx| {
-        let index = store
-            .snapshot()
-            .window(window_id.as_str())
-            .map(|w| external_index(window_id.as_str(), &w.tab_ids).unwrap_or(w.tab_ids.len()));
-        if let Some(msg) = items_drop(&window_id, index, items) {
-            emit.send(msg, window, cx);
-        }
-        window.refresh();
-    }
-}
-
-pub fn tile_link_drop(c: &Chrome) -> impl Fn(&gpui::ExternalItems, &mut Window, &mut App) + use<> {
-    let emit = c.emit.clone();
-    let window_id = c.window.id.clone();
-    move |items, window, cx| {
-        external_index(window_id.as_str(), &[]);
-        if let Some(msg) = pinned_items_drop(&window_id, None, items, TabPin::TILE) {
-            emit.send(msg, window, cx);
-        }
-        window.refresh();
-    }
-}
-
 pub fn opened_files_drop(
     window: &ardia_state::WindowId,
     index: Option<usize>,
     urls: Vec<String>,
 ) -> Option<Msg> {
-    urls_drop(window, index, urls, None, false)
+    link_drop::urls_drop(
+        window,
+        urls,
+        ardia_state::NewTab {
+            index,
+            ..ardia_state::NewTab::default()
+        },
+    )
 }
 
 pub fn installs_dropped_extensions(c: &Chrome) -> bool {
@@ -5672,12 +5614,14 @@ pub(super) mod tests {
             "the cap keeps the first MAX_DROPPED_TABS distinct URLs, counted after repeats go"
         );
         let window = ardia_state::WindowId::from("w");
-        let Some(Msg::Stores(actions)) = urls_drop(
+        let Some(Msg::Stores(actions)) = link_drop::urls_drop(
             &window,
-            Some(0),
             vec!["https://x.test/".into(), "https://x.test/".into()],
-            None,
-            true,
+            ardia_state::NewTab {
+                background: true,
+                index: Some(0),
+                ..ardia_state::NewTab::default()
+            },
         ) else {
             panic!("a drop with a URL opens a tab");
         };

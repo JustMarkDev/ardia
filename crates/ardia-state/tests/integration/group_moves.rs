@@ -116,3 +116,73 @@ fn a_nested_group_can_leave_its_only_child_parent() {
     assert_eq!(w.state.groups[&inner].tab_ids, vec![inner_tab]);
     check_invariants(&w.state);
 }
+
+#[test]
+fn a_batched_tab_placed_after_a_tab_dropped_into_a_folder_stays_out_of_the_folder() {
+    let mut w = World::new();
+    let win = w.open();
+    let a = w.open_tab(&win, "a.test");
+    let b = w.open_tab(&win, "b.test");
+    w.act(Action::CreateGroup {
+        tabs: vec![a.clone(), b.clone()],
+        name: "Folder".into(),
+    });
+    let group = w.state.group_of(a.as_str()).expect("a folder").id.clone();
+    let at = w
+        .order(&win)
+        .iter()
+        .position(|t| *t == a)
+        .expect("a is listed");
+    let store = ardia_state::store::BrowserStore::in_memory(
+        w.state.clone(),
+        ardia_state::ids::IdGen::with_launch("batch"),
+    );
+    let mut placed = Vec::new();
+    store
+        .dispatch_batch_with(|tx| {
+            let x = tx
+                .run_batch_action(Action::NewTab {
+                    window: win.clone(),
+                    tab: ardia_state::NewTab {
+                        url: Some("x.test".into()),
+                        background: true,
+                        index: Some(at),
+                        group: Some(group.clone()),
+                        ..ardia_state::NewTab::default()
+                    },
+                })?
+                .tab
+                .clone()
+                .expect("x opened");
+            let y = tx
+                .run_batch_action(Action::NewTab {
+                    window: win.clone(),
+                    tab: ardia_state::NewTab {
+                        url: Some("y.test".into()),
+                        background: true,
+                        after: Some(x.clone()),
+                        ..ardia_state::NewTab::default()
+                    },
+                })?
+                .tab
+                .clone()
+                .expect("y opened");
+            placed = vec![x, y];
+            Ok(())
+        })
+        .expect("the batch applies");
+    let state = store.snapshot();
+    let [x, y] = [placed[0].clone(), placed[1].clone()];
+    let order: Vec<_> = state.windows[&win]
+        .tab_ids
+        .iter()
+        .filter(|t| [&x, &a, &b, &y].contains(t))
+        .cloned()
+        .collect();
+    assert_eq!(order, [x, a, b, y.clone()], "the folder stays in one piece");
+    assert!(
+        state.group_of(y.as_str()).is_none(),
+        "y never joined the folder"
+    );
+    check_invariants(&state);
+}

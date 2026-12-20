@@ -1933,7 +1933,7 @@
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/drag.rs",
       "source": "other-app",
-      "guard": "Drops on the sidebar: files_drop (reached from sidebar_file_drop, tab rows and the tab strip) hands file drops to file_drop::open_dropped_files, which keeps only regular files as hostless file:// URLs and sends extensions to the installer (see rust-external-drop:ardia-ui/src/window/file_drop.rs); items_drop and pinned_items_drop (reached from sidebar_link_drop and tile_link_drop) turn files into file:// URLs with file_url (absolute paths only, percent-encoded) and links into http(s) URLs with is_web_drop, read the drag's plain text only when it carries no link, drop repeats with distinct_urls, at most MAX_DROPPED_TABS, and open them as tabs",
+      "guard": "Drops on the sidebar: files_drop (reached from sidebar_file_drop, tab rows and the tab strip) hands file drops to file_drop::open_dropped_files, which keeps only regular files as hostless file:// URLs and sends extensions to the installer (see rust-external-drop:ardia-ui/src/window/file_drop.rs); dropped_item_urls turns dropped files into file:// URLs with file_url (absolute paths only, percent-encoded), keeps http(s) links that pass is_web_drop, reads the drag's plain text only when it carries no link, and distinct_urls drops repeats and keeps at most MAX_DROPPED_TABS; link drops open them through rust-external-drop:ardia-ui/src/sidebar/drag/link_drop.rs",
       "checks": [
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn files_drop",
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn dropped_file_urls",
@@ -1941,48 +1941,49 @@
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn distinct_urls",
         "crates/ardia-ui/src/window/page_overlays.rs#pub fn file_url"
       ],
-      "count": 12
+      "count": 8
+    },
+    {
+      "id": "rust-external-drop:ardia-ui/src/sidebar/drag/link_drop.rs",
+      "source": "other-app",
+      "guard": "Link drops on the sidebar and the top strip (items_drop, row_items_drop, folder_link_drop, strip_link_drop, sidebar_link_drop and tile_link_drop) take their URLs only from drag::dropped_item_urls (see rust-external-drop:ardia-ui/src/sidebar/drag.rs), and urls_drop opens them as background tabs after distinct_urls",
+      "checks": [
+        "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub(super) fn urls_drop",
+        "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub fn items_drop",
+        "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub fn row_items_drop"
+      ],
+      "count": 10
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/mod.rs",
       "source": "other-app",
-      "guard": "The empty sidebar area only tracks where a link drag would land (drag::external_moved); link drops on the docked and floating sidebar panels go through drag::sidebar_link_drop and drag::items_drop, and file drops through drag::sidebar_file_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
+      "guard": "The empty sidebar area only tracks where a link drag would land (drag::external_moved); link drops on the docked and floating sidebar panels go through drag::sidebar_link_drop (see rust-external-drop:ardia-ui/src/sidebar/drag/link_drop.rs), and file drops through drag::sidebar_file_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
       "checks": [
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn sidebar_link_drop",
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn sidebar_file_drop",
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn items_drop"
+        "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub fn sidebar_link_drop",
+        "crates/ardia-ui/src/sidebar/drag.rs#pub fn sidebar_file_drop"
       ],
       "count": 1
     },
     {
-      "id": "rust-external-drop:ardia-ui/src/sidebar/pinned_grid.rs",
-      "source": "other-app",
-      "guard": "Link drops on Top Apps go through drag::tile_link_drop and drag::pinned_items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs); its drag move only clears the rows' landing spot",
-      "checks": [
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn tile_link_drop",
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn pinned_items_drop"
-      ],
-      "count": 2
-    },
-    {
       "id": "rust-external-drop:ardia-ui/src/sidebar/tab_row.rs",
       "source": "other-app",
-      "guard": "Drops on a tab row go through drag::files_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
+      "guard": "Drops on a tab row go through drag::files_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs) and drag::items_drop and drag::row_items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag/link_drop.rs)",
       "checks": [
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn files_drop",
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn items_drop"
+        "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub fn items_drop",
+        "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub fn row_items_drop"
       ],
       "count": 4
     },
     {
       "id": "rust-external-drop:ardia-ui/src/sidebar/tab_strip.rs",
       "source": "other-app",
-      "guard": "Drops on the top tab strip go through drag::files_drop and drag::items_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs)",
+      "guard": "Drops on the top tab strip go through drag::files_drop (see rust-external-drop:ardia-ui/src/sidebar/drag.rs) and drag::strip_link_drop (see rust-external-drop:ardia-ui/src/sidebar/drag/link_drop.rs)",
       "checks": [
         "crates/ardia-ui/src/sidebar/drag.rs#pub fn files_drop",
-        "crates/ardia-ui/src/sidebar/drag.rs#pub fn items_drop"
+        "crates/ardia-ui/src/sidebar/drag/link_drop.rs#pub fn strip_link_drop"
       ],
-      "count": 3
+      "count": 2
     },
     {
       "id": "rust-external-drop:ardia-ui/src/window/page_overlays.rs",

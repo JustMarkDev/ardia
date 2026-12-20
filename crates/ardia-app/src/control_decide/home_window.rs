@@ -38,8 +38,10 @@ impl AppCoordinator {
         let cancelled = match settled {
             Some(Some(Opening::Cancel)) if new_window => true,
             Some(Some(Opening::Cancel)) => return Gated::Done(Box::default()),
-            Some(Some(Opening::Url(target))) => return Gated::Proceed(open(Some(target))),
-            Some(None) => return Gated::Proceed(open(Some(url))),
+            Some(Some(Opening::Url(target))) => {
+                return Gated::Proceed(Box::new(open(Some(target))));
+            }
+            Some(None) => return Gated::Proceed(Box::new(open(Some(url)))),
             None => false,
         };
         let outcome = match passing_gate(|| self.dispatch_action(open(None))) {

@@ -27,7 +27,9 @@ impl Tx<'_> {
             ));
         }
         let inserted = match &action {
-            Action::NewTab { window, tab } if tab.background && tab.opener.is_none() => {
+            Action::NewTab { window, tab }
+                if tab.background && tab.opener.is_none() && tab.group.is_none() =>
+            {
                 Some(window.clone())
             }
             _ => None,

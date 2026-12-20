@@ -817,6 +817,7 @@ pub fn header(c: &Chrome) -> AnyElement {
     let base = window_drag(div())
         .id("sidebar-header")
         .debug_selector(|| "sidebar-header".into())
+        .on_drag_move(crate::sidebar::drag::link_left_rows(c))
         .flex_none()
         .relative()
         .mx(px(-sidebar::INSET))

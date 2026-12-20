@@ -91,7 +91,7 @@ impl AppCoordinator {
             other => other,
         };
         let action = match self.gate_opening_action(action) {
-            crate::control_decide::Gated::Proceed(action) => action,
+            crate::control_decide::Gated::Proceed(action) => *action,
             crate::control_decide::Gated::Done(outcome) => return Ok(*outcome),
             crate::control_decide::Gated::Fail(err) => return Err(err),
         };

@@ -281,3 +281,146 @@ pub(super) fn film_files_dropped_on_chrome() {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+fn frame_step(shot: &mut Shot) {
+    shot.cx.run_until_parked();
+    ardia_ui::sidebar::motion_clock::advance(FRAME);
+    shot.cx
+        .update_window(shot.handle, |_, window, _| window.refresh())
+        .expect("the window is open");
+    shot.cx.run_until_parked();
+}
+
+fn link_drop_step(shot: &mut Shot, event: gpui::FileDropEvent) {
+    shot.cx
+        .update_window(shot.handle, |_, window, cx| {
+            window.dispatch_event(PlatformInput::FileDrop(event), cx);
+        })
+        .expect("the window is open");
+    frame_step(shot);
+}
+
+fn link_drop_film(
+    shot: &mut Shot,
+    name: &str,
+    from: Point<Pixels>,
+    path: &[Point<Pixels>],
+    release: Point<Pixels>,
+) {
+    let mut frame = 0;
+    let mut save = |shot: &mut Shot, at: Option<Point<Pixels>>| {
+        frame += 1;
+        save_with_drag(shot, &format!("{name}-f{frame:03}"), at);
+    };
+    for _ in 0..6 {
+        save(shot, None);
+    }
+    link_drop_step(
+        shot,
+        gpui::FileDropEvent::ItemsEntered {
+            position: from,
+            items: gpui::ExternalItems {
+                urls: vec!["https://dropped.example/saved-for-later".into()],
+                ..Default::default()
+            },
+        },
+    );
+    let mut at = from;
+    for &to in path {
+        let steps = 12;
+        for step in 1..=steps {
+            let t = step as f32 / steps as f32;
+            let eased = 1.0 - (1.0 - t).powi(3);
+            let next = Point {
+                x: at.x + (to.x - at.x) * eased,
+                y: at.y + (to.y - at.y) * eased,
+            };
+            link_drop_step(shot, gpui::FileDropEvent::Pending { position: next });
+            save(shot, Some(next));
+        }
+        at = to;
+    }
+    link_drop_step(shot, gpui::FileDropEvent::Submit { position: release });
+    for _ in 0..30 {
+        frame_step(shot);
+        save(shot, None);
+    }
+    let state = shot.host.store().snapshot();
+    let order: Vec<String> = state
+        .windows
+        .get(&shot.window)
+        .map(|w| {
+            w.tab_ids
+                .iter()
+                .filter_map(|t| state.tabs.get(t))
+                .map(|t| {
+                    let folder = state.group_of(t.id.as_str()).map_or("", |_| " (in folder)");
+                    format!("{}{folder}", t.url)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    eprintln!("{name}: {order:?}");
+}
+
+pub(super) fn shoot_link_drops_on_folders_and_dividers() {
+    let page_point = |shot: &mut Shot| {
+        let viewport = bounds_of(shot, "page");
+        Point {
+            x: viewport.origin.x + viewport.size.width * 0.55,
+            y: viewport.origin.y + viewport.size.height * 0.45,
+        }
+    };
+    let (mut shot, first) = link_drop_stage("light", TabLayout::Sidebar);
+    let member = shot
+        .host
+        .store()
+        .dispatch(Action::NewTab {
+            window: shot.window.clone(),
+            tab: NewTab {
+                url: Some("https://w8637.example/member".into()),
+                background: true,
+                index: Some(0),
+                ..NewTab::default()
+            },
+        })
+        .expect("a member tab")
+        .tab
+        .expect("a tab id");
+    shot.act(Action::GroupTabs {
+        tabs: vec![member.clone()],
+        name: "Pinned folder".into(),
+        pinned: true,
+    });
+    shot.act(Action::ActivateTab { tab: first });
+    let from = page_point(&mut shot);
+    let row = bounds_of(&mut shot, &format!("tab-row:{}", member.as_str())).center();
+    link_drop_film(&mut shot, "link-drop-pinned-folder", from, &[row], row);
+
+    let (mut shot, first) = link_drop_stage("light", TabLayout::Sidebar);
+    shot.act(Action::PinTabs {
+        tabs: vec![first],
+        pin: Some(ardia_state::model::TabPin::Row),
+    });
+    let second = shot
+        .host
+        .store()
+        .snapshot()
+        .windows
+        .get(&shot.window)
+        .and_then(|w| w.tab_ids.get(1).cloned())
+        .expect("a second tab");
+    shot.act(Action::ActivateTab {
+        tab: second.clone(),
+    });
+    let from = page_point(&mut shot);
+    let row = bounds_of(&mut shot, &format!("tab-row:{}", second.as_str())).center();
+    let divider = bounds_of(&mut shot, "clear-divider").center();
+    link_drop_film(
+        &mut shot,
+        "link-drop-crossing-to-the-divider",
+        from,
+        &[row, divider],
+        divider,
+    );
+}
