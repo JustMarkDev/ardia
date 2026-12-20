@@ -108,6 +108,11 @@ test("every root test lands exactly once with balanced work including shard one'
     assert.equal(penalty, expected);
     const buckets = partitionFiles(files, fullShards.length, penalty);
     assert.equal(buckets.length, 4);
+    for (const size of fullShards) {
+      const shards = partitionFiles(files, size, penalty);
+      assert.ok(shards[0].files.includes("scripts/lib/release-note.test.mjs"));
+      assert.deepEqual(shards.flatMap((bucket) => bucket.files).sort(), files);
+    }
     assert.deepEqual(buckets.flatMap((bucket) => bucket.files).sort(), files);
     assert.deepEqual(partitionFiles(files.toReversed(), 4, penalty), buckets);
     const weights = buckets.map((bucket, index) => bucket.files.reduce((sum, file) => sum + fileWeight(file), index === 0 ? penalty : 0));
@@ -116,6 +121,9 @@ test("every root test lands exactly once with balanced work including shard one'
     if (expected === 12) {
       const slowest = files.toSorted((a, b) => fileWeight(b) - fileWeight(a) || a.localeCompare(b)).slice(0, 4);
       for (const bucket of buckets) assert.ok(slowest.includes(bucket.files[0]));
+      for (const file of ["scripts/linux/smoke-gpui-wayland-input.test.mjs", "scripts/agent/run.test.mjs", "scripts/symbolicate-crash.test.mjs", "scripts/linux/smoke-gpui-wayland.test.mjs"]) {
+        assert.ok(slowest.includes(file), file);
+      }
     }
   }
 });

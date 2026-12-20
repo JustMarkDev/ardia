@@ -1015,6 +1015,107 @@ test("the Mac release gate accepts only a successful matrix or explicit main reu
   }
 });
 
+test("promotions read every check page and fall back to serial pagination on inconsistent snapshots", (t) => {
+  const { preflight } = YAML.parse(workflow("release.yml")).jobs;
+  assert.equal(preflight.steps.find((step) => step.id === "macos-coverage").if, "inputs.from_run == ''");
+  const plan = preflight.steps.find((step) => step.id === "plan").run;
+  const script = plan.slice(plan.indexOf("read_checks()"), plan.indexOf("(rc=0; read_checks"));
+  const dir = mkdtempSync(join(tmpdir(), "release-check-pages-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "gh"), `#!/bin/bash
+case "$*" in
+  *--paginate*) echo serial ;;
+  *page=2) [ "$MODE" != outage ] || exit 1; cat "$pf/$MODE" ;;
+  *) cat "$pf/first" ;;
+esac
+`, { mode: 0o755 });
+  const page = (name, ids, count = 101) => writeFileSync(join(dir, name), JSON.stringify({
+    total_count: count,
+    check_runs: ids.map((id) => ({ id, status: "completed", conclusion: id === 101 ? "failure" : "success", name: "test", details_url: "url" })),
+  }));
+  page("first", Array.from({ length: 100 }, (_, index) => index + 1));
+  page("complete", [101]);
+  page("duplicate", [100]);
+  page("short", []);
+  page("changed", [101], 102);
+  for (const MODE of ["complete", "duplicate", "short", "changed", "outage"]) {
+    const result = spawnSync("bash", ["--norc", "-ec", script + "\nread_checks"], {
+      cwd: REPO, encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}`, pf: dir, RUNNER_TEMP: dir, promoted: "true", MODE },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const rows = result.stdout.trim().split("\n");
+    if (MODE === "complete") {
+      assert.equal(rows.length, 101);
+      assert.ok(rows.includes("101\tcompleted\tfailure\ttest\turl"));
+    } else assert.deepEqual(rows, ["serial"], MODE);
+  }
+});
+
+test("publish and AUR keep their scripts and keys and forward only verified tarball digests", (t) => {
+  const { jobs } = YAML.parse(workflow("release.yml"));
+  const { publish, aur } = jobs;
+  const selected = sparseSelection(t, (id) => jobs[id].steps[0].with);
+  const arch = ["publish-aur.sh", "update-pkgbuild.sh", "PKGBUILD", "aur_known_hosts"].map((name) => `scripts/linux/arch/${name}`);
+  const inputs = [".claude/skills", "version.env", "scripts/lib/releases.sh", "scripts/lib/repo.mjs", "scripts/lib/release-note.mjs",
+    ...["publish.sh", "publish-lock.sh", "appcast.py", "update-tap.sh"].map((name) => `.agents/skills/release/scripts/${name}`),
+    "scripts/linux/release-assets.sh", "scripts/linux/rpm/repodata.py", "scripts/linux/rpm/previous-repodata.sh", "scripts/linux/rpm/ardia.asc",
+    "scripts/release/windows-feeds.sh", "scripts/release/windows-feed-check.mjs", "scripts/release/feed-check.mjs", "scripts/release/preflight.mjs",
+    "scripts/windows/sign-update.mjs", "scripts/windows/windows-update.pem", ...arch];
+  assert.deepEqual(selected("publish", [...inputs, "apps/videos/public/movie.mp4"]), inputs);
+  assert.deepEqual(selected("aur", inputs), arch);
+  const validate = publish.steps.find((step) => step.id === "linux-assets");
+  assert.ok(publish.steps.indexOf(validate) < publish.steps.findIndex((step) => step.name === "Tag"));
+  const step = aur.steps.find((step) => step.name === "ardia-bin");
+  assert.equal(step.env.HAS_ARM64, validate.env.HAS_ARM64);
+  const dir = mkdtempSync(join(tmpdir(), "aur-digests-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (script, extra) => spawnSync("bash", ["--norc", "-ec", script], {
+    cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, RUNNER_TEMP: dir, DRY_RUN: "true", VERSION: "1.2.3", HAS_ARM64: "true", ...extra },
+  });
+  mkdirSync(join(dir, "scripts/linux/arch"), { recursive: true });
+  writeFileSync(join(dir, "scripts/linux/arch/publish-aur.sh"), '#!/bin/bash\necho "$@"\n', { mode: 0o755 });
+  const hashes = { X64_SHA: "a".repeat(64), ARM64_SHA: "b".repeat(64) };
+  const args = `1.2.3 --sha256 ${hashes.X64_SHA}`;
+  const both = `${args} --arm64-sha256 ${hashes.ARM64_SHA} --dry-run\n`;
+  const GITHUB_OUTPUT = join(dir, "outputs");
+  writeFileSync(join(dir, "scripts/linux/release-assets.sh"), '#!/bin/bash\n[ "$4" != "$FAIL_CPU" ]\n', { mode: 0o755 });
+  for (const [cpu, folder, sha] of [["x64", "linux", hashes.X64_SHA], ["arm64", "linux-arm64", hashes.ARM64_SHA]]) {
+    const path = join(dir, "dist/1.2.3", folder);
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, `Ardia-1.2.3-linux-${cpu}.tar.xz.sha256`), `${sha}  Ardia-1.2.3-linux-${cpu}.tar.xz\n`);
+  }
+  for (const FAIL_CPU of ["x64", "arm64", ""]) {
+    writeFileSync(GITHUB_OUTPUT, "");
+    const result = run(validate.run, { HAS_X64: "true", FAIL_CPU, GITHUB_OUTPUT });
+    assert.equal(result.status, FAIL_CPU ? 1 : 0, result.stderr);
+    const lines = readFileSync(GITHUB_OUTPUT, "utf8").trim().split("\n").sort();
+    assert.deepEqual(lines, [`linux_arm64_sha256=${hashes.ARM64_SHA}`, `linux_x64_sha256=${hashes.X64_SHA}`].filter((line) => !FAIL_CPU || !line.includes(FAIL_CPU)));
+  }
+  assert.equal(run(step.run, hashes).stdout, both);
+  assert.equal(run(step.run, { ...hashes, HAS_ARM64: "false" }).stdout, `${args} --dry-run\n`);
+  for (const [cpu, key, artifact, folder] of [["x64", "X64_SHA", "linux", "linux"], ["arm64", "ARM64_SHA", "linux-arm64-signed", "linux-arm64"]]) {
+    const output = `linux_${cpu}_sha256`;
+    assert.equal(publish.outputs[output], `\${{ steps.linux-assets.outputs.${output} }}`);
+    assert.equal(step.env[key], `\${{ needs.publish.outputs.${output} }}`);
+    assert.ok(aur.steps.find((s) => s.with?.name === artifact).if.endsWith(`needs.publish.outputs.${output} == ''`));
+    const missing = { ...hashes, [key]: "" };
+    assert.notEqual(run(step.run, missing).status, 0);
+    mkdirSync(join(dir, folder));
+    const name = `Ardia-1.2.3-linux-${cpu}.tar.xz`;
+    const file = join(dir, folder, name + ".sha256");
+    const line = `${hashes[key]}  ${name}\n`;
+    for (const invalid of [line + line, line + "\n", line.replace(name, "wrong"), line.toUpperCase()]) {
+      writeFileSync(file, invalid);
+      assert.notEqual(run(step.run, missing).status, 0);
+    }
+    writeFileSync(file, line);
+    assert.equal(run(step.run, missing).stdout, both);
+    for (const invalid of ["g".repeat(64), "A".repeat(64), "a".repeat(63), "a".repeat(65)]) {
+      assert.notEqual(run(step.run, { ...hashes, [key]: invalid }).status, 0);
+    }
+  }
+});
+
 test("preflight and both signing jobs expand sparse checkouts for release videos before reading notes", () => {
   const { jobs } = YAML.parse(workflow("release.yml"));
   for (const id of ["preflight", "sign-package", "intel-sign-package"]) {
@@ -2917,6 +3018,22 @@ test("gpui.yml runs a main push only on its pull request paths and every release
   }
   assert.match(workflow("release.yml"), /awk '\/\^    paths: &gpui\$\//, "release preflight reads the same path list to carry a run over");
   assert.match(workflow("release.yml"), /if \(sub\(\/\^!\/, ""\)\) print ":\(exclude,glob\)" \$0; else print ":\(glob\)" \$0;/, "release preflight translates negated gpui paths into git exclude pathspecs");
+});
+
+test("Checks keeps every root test and downloads release movies only on shard one", (t) => {
+  const checkout = YAML.parse(workflow("checks.yml")).jobs.repo.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  const rules = checkout["sparse-checkout"];
+  const conditional = /\$\{\{ matrix.shard == 1 && '([^']+)' \|\| '([^']+)' \}\}/;
+  assert.match(rules, conditional);
+  const selected = sparseSelection(t, (id) => ({ ...checkout, "sparse-checkout": rules.replace(conditional, id === "one" ? "$1" : "$2") }));
+  const files = tracked();
+  const tests = readRootTestGlobs().map(globToRegExp);
+  const required = files.filter((file) => tests.some((pattern) => pattern.test(file)));
+  const videos = files.filter((file) => /^apps\/site\/public\/release-videos\/.*\.mp4$/.test(file));
+  assert.ok(required.length > 100 && videos.length > 0);
+  const probe = [...required, ...videos, "apps/videos/public/launch/daybreak.mp4", "apps/iphone/store/screenshots/phone/example.png"];
+  assert.deepEqual(selected("one", probe), [...required, ...videos]);
+  assert.deepEqual(selected("others", probe), required);
 });
 
 test("the repository job starts on every test test:root runs and every repository file those tests name", () => {

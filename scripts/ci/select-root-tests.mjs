@@ -7,47 +7,61 @@ import { fileURLToPath } from "node:url";
 
 const FULL_RUN_SHARDS = [1, 2, 3, 4];
 const SMALL_SUBSET_FILE_LIMIT = 20;
-const HEAVY_WEIGHT_THRESHOLD = 160;
+const HEAVY_WEIGHT_THRESHOLD = 150;
 const SHARD_ONE_BASE_PENALTY = 12;
 const SHARD_ONE_DOCS_PENALTY = 36;
 const SHARD_ONE_PIN_PENALTY = 28;
 
 const HEAVY_SECONDS = {
-  "scripts/agent/run.test.mjs": 59,
-  "scripts/linux/smoke-gpui-wayland.test.mjs": 45,
-  "scripts/linux/smoke-gpui-wayland-input.test.mjs": 43,
-  "scripts/agent/guard-git.test.mjs": 37,
-  "scripts/symbolicate-crash.test.mjs": 37,
-  "scripts/agent/guard-git-stack.test.mjs": 29,
-  "scripts/linux/smoke-gpui.test.mjs": 29,
-  "scripts/agent/guard-git-stack-rebase.test.mjs": 28,
-  "scripts/agent/guard-git-ci.test.mjs": 27,
-  "scripts/release/appcast.test.mjs": 27,
-  "scripts/agent/guard-git-checks.test.mjs": 27,
-  "scripts/ci/workflow-paths.test.mjs": 25,
-  "scripts/ci/workflow-embeds.test.mjs": 3,
-  "scripts/agent/locked.test.mjs": 16,
-  "packages/ardiacore/tests/ubo-hiding-cleanup.test.mjs": 14,
-  "engine/engine-key.test.mjs": 13,
-  "scripts/gpui-checks.test.mjs": 13,
-  "scripts/agent/deadline.test.mjs": 12,
-  "scripts/ci/linux-fixture-scope.test.mjs": 12,
-  "scripts/linux/smoke-gpui-record.test.mjs": 11,
+  "scripts/linux/smoke-gpui-wayland-input.test.mjs": 57,
+  "scripts/agent/run.test.mjs": 54,
+  "scripts/symbolicate-crash.test.mjs": 48,
+  "scripts/linux/smoke-gpui-wayland.test.mjs": 40,
+  "scripts/ci/workflow-paths.test.mjs": 33,
+  "scripts/release/appcast.test.mjs": 33,
+  "scripts/agent/guard-git.test.mjs": 32,
+  "scripts/linux/smoke-gpui.test.mjs": 30,
+  "scripts/agent/guard-git-ci.test.mjs": 24,
+  "scripts/agent/locked.test.mjs": 21,
+  "scripts/agent/guard-git-stack.test.mjs": 20,
+  "scripts/agent/guard-git-checks.test.mjs": 19,
+  "scripts/agent/guard-git-stack-rebase.test.mjs": 16,
+  "engine/engine-key.test.mjs": 16,
+  "scripts/ci/workflow-embeds.test.mjs": 13,
+  "scripts/ci/linux-fixture-scope.test.mjs": 13,
+  "packages/ardiacore/tests/ubo-dom-watcher.test.mjs": 13,
+  "scripts/linux/smoke-gpui-record.test.mjs": 13,
+  "scripts/linux/drm-check.test.mjs": 12,
+  "scripts/gpui-checks.test.mjs": 12,
+  "scripts/agent/warm-main.test.mjs": 11,
+  "scripts/agent/guard-git-main.test.mjs": 11,
+  "scripts/gpui-invariants.test.mjs": 11,
   "scripts/benchmarks/desktop/processes.test.mjs": 10,
-  "scripts/linux/drm-check.test.mjs": 10,
+  "scripts/agent/deadline.test.mjs": 10,
+  "packages/ardiacore/tests/mac-crash-guards-wiring.test.mjs": 10,
   "scripts/release/smoke-harness.test.mjs": 9,
-  "scripts/agent/guard-git-main.test.mjs": 9,
-  "apps/browser/src/boundaries.test.mjs": 8,
-  "scripts/build-gpui-macos-engine-fallback.test.mjs": 8,
-  "packages/ardiacore/tests/ubo-ad-shield.test.mjs": 8,
-  "packages/ardiacore/tests/mac-crash-guards-wiring.test.mjs": 8,
+  "scripts/build-gpui-macos-engine-fallback.test.mjs": 9,
+  "scripts/release/official-plugins.test.mjs": 9,
+  "scripts/ci/select-root-tests.test.mjs": 8,
+  "scripts/release/publish.test.mjs": 8,
+  "scripts/lib/cargo-path.test.mjs": 7,
   "scripts/verify-packaged-features.test.mjs": 7,
+  "packages/ardiacore/tests/engine-match.test.mjs": 7,
   "scripts/release/artifact-entry-fetch.test.mjs": 7,
-  "scripts/linux/release-assets.test.mjs": 7,
   "scripts/lib/worktree-deps.test.mjs": 6,
-  "scripts/release/publish.test.mjs": 6,
-  "packages/ardiacore/tests/engine-match.test.mjs": 6,
-  "scripts/release/official-plugins.test.mjs": 6,
+  "scripts/release/preflight.test.mjs": 6,
+  "scripts/test-lab/test-lab.test.mjs": 6,
+  "scripts/agent/land.test.mjs": 5,
+  "apps/browser/src/boundaries.test.mjs": 5,
+  "scripts/agent/pick-host.test.mjs": 5,
+  "scripts/linux/ardia-update.test.mjs": 5,
+  "scripts/linux/release-assets.test.mjs": 5,
+  "scripts/release/update-tap.test.mjs": 5,
+  "packages/ardiacore/tests/ubo-my-filters.test.mjs": 4,
+  "packages/ardiacore/tests/fullscreen-own-capture-wiring.test.mjs": 4,
+  "scripts/benchmarks/desktop/bench-sweep.test.mjs": 4,
+  "scripts/agent/ci-status.test.mjs": 4,
+  "scripts/agent/guard-kill.test.mjs": 4,
 };
 
 const FULL_RUN_FILES = new Set([
@@ -343,7 +357,8 @@ export function partitionFiles(files, totalShards, penalty = 0) {
   const ranked = [...files].sort((a, b) => fileWeight(b) - fileWeight(a) || a.localeCompare(b));
   for (const file of ranked) {
     let target = 0;
-    for (let index = 1; index < totalShards; index++) {
+    const eligibleShards = file === "scripts/lib/release-note.test.mjs" ? 1 : totalShards;
+    for (let index = 1; index < eligibleShards; index++) {
       if (buckets[index].weight < buckets[target].weight) target = index;
     }
     buckets[target].weight += fileWeight(file);

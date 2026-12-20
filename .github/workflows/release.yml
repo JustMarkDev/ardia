@@ -100,6 +100,7 @@ jobs:
             apps/browser/assets/offline-game
             apps/browser/assets/offline-game-pipeline
             .github/workflows/gpui.yml
+            .github/release
             .agents/skills/release
             .claude
       - &release-videos
@@ -112,6 +113,7 @@ jobs:
             git sparse-checkout add apps/site/public/release-videos
           fi
       - id: macos-coverage
+        if: inputs.from_run == ''
         name: Check main push coverage for checks-macos
         env:
           GH_TOKEN: ${{ github.token }}
@@ -218,7 +220,15 @@ jobs:
           (rc=0; gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/pr-shepherd.yml/runs?head_sha=$GPUI_REF&per_page=100" \
             --jq '.workflow_runs[].id' >"$pf/shep" 2>&1 || rc=$?; echo "$rc" >"$pf/shep.rc") &
           p_shep=$!
-          (rc=0; gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GPUI_REF/check-runs?per_page=100" -q '.check_runs[] | "\(.id)\t\(.status)\t\(.conclusion)\t\(.name)\t\(.details_url)"' >"$pf/checks" 2>&1 || rc=$?; echo "$rc" >"$pf/checks.rc") &
+          read_checks() {
+            local endpoint="repos/$GITHUB_REPOSITORY/commits/$GPUI_REF/check-runs?per_page=100"
+            if [ "$promoted" = true ] && .github/release/check-runs.sh "$endpoint" >"$pf/parallel-checks" 2>"$pf/parallel-errors"; then
+              cat "$pf/parallel-checks"
+            else
+              gh api --paginate "$endpoint" -q '.check_runs[] | "\(.id)\t\(.status)\t\(.conclusion)\t\(.name)\t\(.details_url)"'
+            fi
+          }
+          (rc=0; read_checks >"$pf/checks" 2>&1 || rc=$?; echo "$rc" >"$pf/checks.rc") &
           p_checks=$!
           (rc=0; node scripts/release/preflight.mjs "$VERSION" --mode "$mode" --allow-no-feed --github --values-out "$values" >"$pf/node.log" 2>&1 || rc=$?; echo "$rc" >"$pf/node.rc") &
           p_node=$!
@@ -302,7 +312,7 @@ jobs:
             (rc=0; gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/pr-shepherd.yml/runs?head_sha=$GPUI_REF&per_page=100" \
               --jq '.workflow_runs[].id' >"$pf/shep" 2>&1 || rc=$?; echo "$rc" >"$pf/shep.rc") &
             p_shep=$!
-            (rc=0; gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GPUI_REF/check-runs?per_page=100" -q '.check_runs[] | "\(.id)\t\(.status)\t\(.conclusion)\t\(.name)\t\(.details_url)"' >"$pf/checks" 2>&1 || rc=$?; echo "$rc" >"$pf/checks.rc") &
+            (rc=0; read_checks >"$pf/checks" 2>&1 || rc=$?; echo "$rc" >"$pf/checks.rc") &
             p_checks=$!
             wait "$p_rel" "$p_sched" "$p_shep" "$p_checks" || true
             release_runs=$(cat "$pf/rel")
@@ -2107,6 +2117,8 @@ jobs:
     timeout-minutes: 50
     outputs:
       primary_outcome: ${{ steps.publish-arm64.outcome }}
+      linux_x64_sha256: ${{ steps.linux-assets.outputs.linux_x64_sha256 }}
+      linux_arm64_sha256: ${{ steps.linux-assets.outputs.linux_arm64_sha256 }}
     permissions:
       contents: write
       actions: read
@@ -2115,6 +2127,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.agents/skills/release/scripts/
+            /.claude/skills
+            /scripts/lib/
+            /scripts/linux/
+            /scripts/release/
+            /scripts/windows/sign-update.mjs
+            /scripts/windows/windows-update.pem
+            /version.env
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -2283,12 +2307,32 @@ jobs:
             echo "flatpak dropped: linux-arm64-flatpak did not finish" >>"$arm_dir/provenance.tmp"
             mv "$arm_dir/provenance.tmp" "$arm_dir/provenance.txt"
           fi
-      - name: Linux arm64 assets complete
-        if: needs.linux-arm64-sign.result == 'success' || needs.preflight.outputs.source_has_linux_arm64 == 'true'
-        run: scripts/linux/release-assets.sh "dist/$VERSION/linux-arm64" "$VERSION" --cpu arm64 >/dev/null
-      - name: Linux assets complete
-        if: needs.linux.result == 'success' || needs.preflight.outputs.source_has_linux == 'true'
-        run: scripts/linux/release-assets.sh "dist/$VERSION/linux" "$VERSION" >/dev/null || { echo "::error::the Linux build can't ship as $VERSION (above), so v$VERSION isn't tagged"; exit 1; }
+      - id: linux-assets
+        name: Validate Linux packages and export tarball checksums
+        env:
+          HAS_X64: ${{ needs.linux.result == 'success' || needs.preflight.outputs.source_has_linux == 'true' }}
+          HAS_ARM64: ${{ needs.linux-arm64-sign.result == 'success' || needs.preflight.outputs.source_has_linux_arm64 == 'true' }}
+        run: |
+          set -euo pipefail
+          validate() {
+            local cpu=$1 dir=$2 sha
+            scripts/linux/release-assets.sh "$dir" "$VERSION" --cpu "$cpu" >/dev/null
+            sha=$(cut -d' ' -f1 "$dir/Ardia-$VERSION-linux-$cpu.tar.xz.sha256")
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+            echo "linux_${cpu}_sha256=$sha" >> "$GITHUB_OUTPUT"
+          }
+          pids=()
+          if [ "$HAS_X64" = true ]; then
+            validate x64 "dist/$VERSION/linux" &
+            pids+=("$!")
+          fi
+          if [ "$HAS_ARM64" = true ]; then
+            validate arm64 "dist/$VERSION/linux-arm64" &
+            pids+=("$!")
+          fi
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          exit "$failed"
       - name: Linux self-update manifest
         if: needs.linux.result == 'success' && needs.linux-sign.result != 'success'
         env:
@@ -2339,7 +2383,7 @@ jobs:
           TAG_SHA: ${{ needs.preflight.outputs.tag_sha || github.sha }}
         run: |
           set -euo pipefail
-          git cat-file -e "$TAG_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth 1 origin "$TAG_SHA"
+          git cat-file -e "$TAG_SHA^{commit}" 2>/dev/null || git fetch --no-tags --filter=blob:none --depth 1 origin "$TAG_SHA"
           git tag "v$VERSION" "$TAG_SHA"
           git push origin "refs/tags/v$VERSION"
       - id: publish-arm64
@@ -2450,13 +2494,17 @@ jobs:
         timeout-minutes: 6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/linux/arch/
+      - if: needs.publish.outputs.linux_x64_sha256 == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: linux
           path: ${{ runner.temp }}/linux
           run-id: ${{ needs.preflight.outputs.source_run_id || github.run_id }}
           github-token: ${{ github.token }}
-      - if: needs.linux-arm64-sign.result == 'success' || needs.preflight.outputs.source_has_linux_arm64 == 'true'
+      - if: (needs.linux-arm64-sign.result == 'success' || needs.preflight.outputs.source_has_linux_arm64 == 'true') && needs.publish.outputs.linux_arm64_sha256 == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: linux-arm64-signed
@@ -2465,15 +2513,28 @@ jobs:
           github-token: ${{ github.token }}
       - name: ardia-bin
         env:
+          X64_SHA: ${{ needs.publish.outputs.linux_x64_sha256 }}
+          ARM64_SHA: ${{ needs.publish.outputs.linux_arm64_sha256 }}
+          HAS_ARM64: ${{ needs.linux-arm64-sign.result == 'success' || needs.preflight.outputs.source_has_linux_arm64 == 'true' }}
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           AUR_GIT_NAME: ${{ vars.AUR_GIT_NAME }}
           AUR_GIT_EMAIL: ${{ vars.AUR_GIT_EMAIL }}
         run: |
           set -euo pipefail
-          sha=$(cut -d' ' -f1 "$RUNNER_TEMP/linux/Ardia-$VERSION-linux-x64.tar.xz.sha256")
+          digest() {
+            local sha=$1 dir=$2 name="Ardia-$VERSION-linux-$3.tar.xz"
+            if [ -z "$sha" ]; then
+              sha=$(awk -v name="$name" 'NR == 1 && substr($0,65,2) ~ /^ [ *]$/ && substr($0,67) == name { print substr($0,1,64) } END { exit NR != 1 }' "$RUNNER_TEMP/$dir/$name.sha256") || return 1
+            fi
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Invalid checksum for $name" >&2; return 1; }
+            echo "$sha"
+          }
+          sha=$(digest "$X64_SHA" linux x64)
           args=("$VERSION" --sha256 "$sha")
-          arm="$RUNNER_TEMP/linux-arm64/Ardia-$VERSION-linux-arm64.tar.xz.sha256"
-          if [ -f "$arm" ]; then args+=(--arm64-sha256 "$(cut -d' ' -f1 "$arm")"); fi
+          if [ "$HAS_ARM64" = true ]; then
+            arm=$(digest "$ARM64_SHA" linux-arm64 arm64)
+            args+=(--arm64-sha256 "$arm")
+          fi
           if [ "$DRY_RUN" = true ]; then
             args+=(--dry-run)
           elif [ -z "$AUR_SSH_PRIVATE_KEY" ]; then

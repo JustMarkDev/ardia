@@ -316,6 +316,15 @@ jobs:
           persist-credentials: false
           filter: blob:none
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/apps/videos/public/**/*.mp4
+            !/apps/videos/public/**/*.wav
+            !/apps/videos/public/**/*.jpg
+            !/apps/videos/public/**/*.png
+            !/apps/iphone/store/screenshots/**/*.png
+            ${{ matrix.shard == 1 && '/apps/site/public/release-videos/*.mp4' || '!/apps/site/public/release-videos/*.mp4' }}
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
