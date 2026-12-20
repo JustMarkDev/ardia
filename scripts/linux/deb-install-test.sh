@@ -70,20 +70,25 @@ dpkg-deb --root-owner-group -Znone --build /tmp/prerename /tmp/prerename.deb >/d
 rm -rf /tmp/prerename
 as_nobody() { setpriv --reuid=65534 --regid=65534 --clear-groups -- "$@"; }
 exe_of() { as_nobody readlink "/proc/$1/exe"; }
-alive() { [ -r "/proc/$1/stat" ] && [ "$(cut -d " " -f 3 "/proc/$1/stat")" != Z ]; }
+alive() {
+  local stat
+  stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  stat=${stat##*") "}
+  [ -n "$stat" ] && [ "${stat%% *}" != Z ]
+}
 stop_browser() {
   kill "$1" 2>/dev/null || true
   for _ in $(seq 1 300); do
-    alive "$1" || break
+    if ! alive "$1"; then
+      wait "$1" 2>/dev/null || true
+      return 0
+    fi
     sleep 0.1
   done
-  if alive "$1"; then
-    kill -9 "$1" 2>/dev/null || true
-    wait "$1" 2>/dev/null || true
-    tail -n 20 "$2"
-    fail "the browser did not stop within 30 s of SIGTERM"
-  fi
+  kill -9 "$1" 2>/dev/null || true
   wait "$1" 2>/dev/null || true
+  tail -n 20 "$2"
+  fail "the browser did not stop within 30 s of SIGTERM"
 }
 browse() {
   mkdir -p /tmp/browser-home && chown 65534:65534 /tmp/browser-home

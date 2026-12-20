@@ -115,6 +115,39 @@ def run_with_stub_engine(script, package, root, repo=False, **env):
     return result, seen.read_text().split('\n')[:-1], mounts.read_text().split('\n')[:-1]
 
 
+def deb_check_function(name):
+    with tempfile.TemporaryDirectory() as scratch:
+        root = pathlib.Path(scratch)
+        result, _, _ = run_with_stub_engine(HERE / 'deb-install-test.sh', 'ardia.deb', root)
+        assert result.returncode == 0, result.stdout + result.stderr
+        lines = (root / 'ubuntu:24.04.check').read_text().splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f'{name}() {{'))
+    if lines[start].endswith('}'):
+        return lines[start]
+    end = next(i for i in range(start + 1, len(lines)) if lines[i] == '}')
+    return '\n'.join(lines[start:end + 1])
+
+
+def deb_alive(stat, vanish_on_read=False):
+    with tempfile.TemporaryDirectory() as scratch:
+        proc = pathlib.Path(scratch) / 'proc'
+        if stat is not None:
+            (proc / '2517').mkdir(parents=True)
+            (proc / '2517/stat').write_text(stat)
+        vanish = 'rm -f "$VANISH"; ' if vanish_on_read else ''
+        script = '\n'.join([
+            'set -euo pipefail',
+            deb_check_function('alive').replace('/proc/', f'{proc}/'),
+            f'cat() {{ {vanish}command cat "$@"; }}',
+            f'cut() {{ {vanish}command cut "$@"; }}',
+            'if alive 2517; then echo alive; else echo dead; fi',
+        ])
+        result = subprocess.run([shutil.which('bash'), '-c', script], env={'PATH': os.environ['PATH'], 'VANISH': str(proc / '2517/stat')},
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return result.stdout.strip()
+
+
 MISSING_TOOLS = [name for name in HOST_TOOLS if shutil.which(name) is None]
 TOOLS_REQUIRED = os.environ.get('ARDIA_REQUIRE_HOST_TOOLS') == '1'
 
@@ -202,6 +235,68 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
                 self.assertIn('Binary::apt::APT::Keep-Downloaded-Packages "true";', setup.splitlines())
                 self.assertLess(install.index('apt-get satisfy'), install.index('snapshot >/tmp/before'))
                 self.assertIn('diff -u /tmp/before /tmp/after', install)
+
+    def test_the_deb_browser_counts_as_alive_only_while_its_stat_reads_a_live_state(self):
+        self.assertEqual(deb_alive('2517 (ardia) S 1 2517 2517 0 -1\n'), 'alive')
+        self.assertEqual(deb_alive('2517 (ardia) Z 1 2517 2517 0 -1\n'), 'dead')
+        self.assertEqual(deb_alive(None), 'dead')
+        self.assertEqual(deb_alive('2517 (Web (Content) x) R 1 2517\n'), 'alive')
+        self.assertEqual(deb_alive('2517 (Web (Content) x) Z 1 2517\n'), 'dead')
+
+    def test_a_deb_browser_reaped_while_its_stat_is_read_counts_as_stopped(self):
+        self.assertEqual(deb_alive('2517 (ardia) S 1 2517 2517 0 -1\n', vanish_on_read=True), 'dead')
+
+    def test_the_deb_suite_trusts_the_first_sigterm_exit_it_sees(self):
+        script = '\n'.join([
+            'set -euo pipefail',
+            'fail() { echo "FAIL $*"; exit 1; }',
+            deb_check_function('stop_browser'),
+            'checks=0',
+            'alive() { checks=$((checks + 1)); [ "$checks" -gt 1 ]; }',
+            'kill() { :; }',
+            'wait() { :; }',
+            'sleep() { :; }',
+            'stop_browser 2517 /dev/null',
+            'echo "stopped after $checks check"',
+        ])
+        result = subprocess.run([shutil.which('bash'), '-c', script], capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'stopped after 1 check'), result.stdout + result.stderr)
+
+    def test_no_shell_script_checks_a_process_proc_file_before_reading_it(self):
+        repo = HERE.parent.parent
+        listed = subprocess.run(['git', '-C', str(repo), 'ls-files', '-z', 'scripts', '.github', 'apps', 'packages', 'engine/patches'],
+                                capture_output=True, check=True).stdout.decode().split('\0')
+        racy = re.compile(r'\[\[? +-[a-z] +"?/proc/\$')
+        found = []
+        for name in filter(None, listed):
+            path = repo / name
+            if path.suffix not in ('.sh', '.bash', '.yml', '.yaml', '') or not path.is_file():
+                continue
+            text = path.read_bytes()
+            if b'\0' in text[:1024]:
+                continue
+            for number, line in enumerate(text.decode(errors='replace').splitlines(), 1):
+                if racy.search(line):
+                    found.append(f'{name}:{number}: {line.strip()}')
+        self.assertEqual(found, [], 'read /proc/<pid>/ files once and treat a failed read as a gone process')
+
+    @unittest.skipUnless(pathlib.Path('/proc/self/stat').exists(), 'needs /proc')
+    def test_the_deb_suite_stops_a_browser_that_exits_on_sigterm(self):
+        script = '\n'.join([
+            'set -euo pipefail',
+            'fail() { echo "FAIL $*"; exit 1; }',
+            deb_check_function('alive'),
+            deb_check_function('stop_browser'),
+            'log=$(mktemp)',
+            'bash -c "trap \'exit 0\' TERM; while :; do sleep 0.05; done" >"$log" 2>&1 &',
+            'child=$!',
+            'sleep 0.2',
+            'stop_browser "$child" "$log"',
+            'alive "$child" && fail "still alive"',
+            'echo stopped',
+        ])
+        result = subprocess.run([shutil.which('bash'), '-c', script], capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'stopped'), result.stdout + result.stderr)
 
     @unittest.skipIf([name for name in ('sha256sum', 'timeout') if shutil.which(name) is None] and not TOOLS_REQUIRED,
                      'needs sha256sum and timeout')
