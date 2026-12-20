@@ -305,6 +305,7 @@ impl WindowsWindowInner {
             context.invalidate_devices.clone(),
             context.draw_coordinator.clone(),
         )?;
+        crate::fast::frame_schedule::watch_idle(&context.directx_devices, &context.executor);
 
         Ok(Rc::new(Self {
             hwnd,

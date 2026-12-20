@@ -41,6 +41,7 @@ pub(crate) struct DirectXDevices {
     pub(crate) dxgi_factory: IDXGIFactory6,
     pub(crate) device: ID3D11Device,
     pub(crate) device_context: ID3D11DeviceContext,
+    pub(crate) fast_idle_flush: crate::fast::atlas_pool::IdleFlush,
 }
 
 impl DirectXDevices {
@@ -68,6 +69,7 @@ impl DirectXDevices {
             dxgi_factory,
             device,
             device_context,
+            fast_idle_flush: Default::default(),
         })
     }
 }

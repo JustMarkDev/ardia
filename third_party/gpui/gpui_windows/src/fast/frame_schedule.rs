@@ -24,6 +24,21 @@ use windows::Win32::{
     UI::WindowsAndMessaging::IsWindow,
 };
 
+pub(crate) fn watch_idle(devices: &crate::DirectXDevices, executor: &gpui::ForegroundExecutor) {
+    let foreground = executor.to_send();
+    crate::fast::atlas_pool::install(
+        &devices.fast_idle_flush,
+        &devices.device_context,
+        move |flush| {
+            foreground
+                .spawn(async move {
+                    flush();
+                })
+                .detach();
+        },
+    );
+}
+
 /// How long a touchpad contact keeps Direct Manipulation updating before its gesture starts.
 const CONTACT_POLL: Duration = Duration::from_secs(1);
 

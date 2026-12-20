@@ -1,3 +1,5 @@
+mod power;
+
 use std::{
     cell::{Cell, RefCell},
     ffi::{OsStr, OsString},
@@ -11,7 +13,10 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow};
-use futures::channel::oneshot::Receiver;
+use futures::{
+    StreamExt as _,
+    channel::{mpsc, oneshot::Receiver},
+};
 use gpui_util::{ResultExt, get_powershell, new_std_command};
 use itertools::Itertools;
 use parking_lot::RwLock;
@@ -144,7 +149,8 @@ pub(crate) struct WindowsPlatformState {
     /// thread; see [`DrawCoordinator`].
     pub(crate) draw_coordinator: Rc<DrawCoordinator>,
     directx_devices: RefCell<Option<DirectXDevices>>,
-    low_power_mode_enabled: Cell<bool>,
+    power_mode: Cell<PowerMode>,
+    effective_power: RefCell<Option<(power::Registration, Task<()>)>>,
 }
 
 #[derive(Default)]
@@ -158,7 +164,7 @@ struct PlatformCallbacks {
     keyboard_layout_change: Cell<Option<Box<dyn FnMut()>>>,
     system_sleep: Cell<Option<Box<dyn FnMut()>>>,
     system_wake: Cell<Option<Box<dyn FnMut()>>>,
-    low_power_mode_change: Cell<Option<Box<dyn FnMut()>>>,
+    power_mode_change: Cell<Option<Box<dyn FnMut()>>>,
     displays_changed: Cell<Option<Box<dyn FnMut()>>>,
 }
 
@@ -175,7 +181,8 @@ impl WindowsPlatformState {
             cursor_visible: Arc::new(AtomicBool::new(true)),
             draw_coordinator: Rc::new(DrawCoordinator::new()),
             directx_devices: RefCell::new(directx_devices),
-            low_power_mode_enabled: Cell::new(false),
+            power_mode: Cell::new(PowerMode::Unknown),
+            effective_power: RefCell::new(None),
             menus: RefCell::new(Vec::new()),
         }
     }
@@ -246,6 +253,7 @@ impl WindowsPlatform {
     }
 
     pub fn new(headless: bool) -> Result<Self> {
+        let power_subscription = power::Registration::subscribe();
         crate::fast::winrt_factory::keep_factories_loaded();
         unsafe {
             OleInitialize(None).context("unable to initialize Windows OLE")?;
@@ -299,14 +307,6 @@ impl WindowsPlatform {
             .inner
             .take()
             .context("CreateWindowExW did not run correctly")??;
-        let mut power_status = SYSTEM_POWER_STATUS::default();
-        match unsafe { GetSystemPowerStatus(&mut power_status) } {
-            Ok(()) => inner
-                .state
-                .low_power_mode_enabled
-                .set(power_status.SystemStatusFlag == 1),
-            Err(error) => log::warn!("Failed to query Windows battery saver status: {error}"),
-        }
         let dispatcher = context
             .dispatcher
             .take()
@@ -317,6 +317,7 @@ impl WindowsPlatform {
             .is_ok_and(|value| value == "true" || value == "1");
         let background_executor = BackgroundExecutor::new(dispatcher.clone());
         let foreground_executor = ForegroundExecutor::new(dispatcher);
+        inner.monitor_power_mode(power_subscription, &foreground_executor);
 
         let drop_target_helper =
             (!headless).then(crate::fast::drop_target_helper::LazyDropTargetHelper::new);
@@ -989,11 +990,7 @@ impl Platform for WindowsPlatform {
     }
 
     fn power_mode(&self) -> PowerMode {
-        if self.inner.state.low_power_mode_enabled.get() {
-            PowerMode::LowPower
-        } else {
-            PowerMode::HighPower
-        }
+        self.inner.state.power_mode.get()
     }
 
     fn trim_memory(&self) {
@@ -1026,11 +1023,10 @@ impl Platform for WindowsPlatform {
     }
 
     fn on_power_mode_change(&self, callback: Box<dyn FnMut()>) {
-        self.inner
-            .state
-            .callbacks
-            .low_power_mode_change
-            .set(Some(callback));
+        self.inner.set_power_mode_callback(callback);
+        if self.inner.state.effective_power.borrow().is_some() {
+            return;
+        }
         let mut notification = self.power_saving_notification.borrow_mut();
         if notification.is_none() {
             *notification = unsafe {
@@ -1668,19 +1664,70 @@ impl WindowsPlatformInner {
             PBT_APMRESUMEAUTOMATIC => {
                 self.with_callback(|callbacks| &callbacks.system_wake, |callback| callback());
             }
-            PBT_POWERSETTINGCHANGE => {
-                if let Some(enabled) = unsafe { power_saving_status(lparam) } {
-                    if self.state.low_power_mode_enabled.replace(enabled) != enabled {
-                        self.with_callback(
-                            |callbacks| &callbacks.low_power_mode_change,
-                            |callback| callback(),
-                        );
-                    }
+            PBT_POWERSETTINGCHANGE if self.state.effective_power.borrow().is_none() => {
+                if let Some(mode) = unsafe { power_saving_status(lparam) }.map(saver_mode)
+                    && self.state.power_mode.replace(mode) != mode
+                {
+                    self.with_callback(
+                        |callbacks| &callbacks.power_mode_change,
+                        |callback| callback(),
+                    );
                 }
             }
             _ => {}
         }
         Some(1)
+    }
+
+    fn monitor_power_mode(
+        self: &Rc<Self>,
+        subscription: Option<(power::Registration, mpsc::UnboundedReceiver<PowerMode>)>,
+        executor: &ForegroundExecutor,
+    ) {
+        let mut status = SYSTEM_POWER_STATUS::default();
+        match unsafe { GetSystemPowerStatus(&mut status) } {
+            Ok(()) => self
+                .state
+                .power_mode
+                .set(saver_mode(status.SystemStatusFlag == 1)),
+            Err(error) => log::warn!("Failed to query Windows battery saver status: {error}"),
+        }
+        let Some((registration, mut changes)) = subscription else {
+            return;
+        };
+        while let Ok(mode) = changes.try_recv() {
+            self.state.power_mode.set(mode);
+        }
+        let this = Rc::downgrade(self);
+        let task = executor.spawn(async move {
+            while let Some(mode) = changes.next().await {
+                let Some(this) = this.upgrade() else { break };
+                this.state.power_mode.set(mode);
+                this.with_callback(
+                    |callbacks| &callbacks.power_mode_change,
+                    |callback| callback(),
+                );
+            }
+        });
+        self.state
+            .effective_power
+            .replace(Some((registration, task)));
+    }
+
+    fn set_power_mode_callback(self: &Rc<Self>, mut callback: Box<dyn FnMut()>) {
+        let mut last_mode = self.state.power_mode.get();
+        let this = Rc::downgrade(self);
+        self.state
+            .callbacks
+            .power_mode_change
+            .set(Some(Box::new(move || {
+                let Some(this) = this.upgrade() else { return };
+                let mode = this.state.power_mode.get();
+                if last_mode != mode {
+                    last_mode = mode;
+                    callback();
+                }
+            })));
     }
 
     fn handle_device_lost(&self, lparam: LPARAM) -> Option<isize> {
@@ -1693,6 +1740,14 @@ impl WindowsPlatformInner {
         }
 
         Some(0)
+    }
+}
+
+fn saver_mode(enabled: bool) -> PowerMode {
+    if enabled {
+        PowerMode::LowPower
+    } else {
+        PowerMode::Unknown
     }
 }
 
@@ -1752,6 +1807,8 @@ impl Drop for WindowsPlatform {
         if let Some(stop) = self.vsync_stop.borrow_mut().take() {
             crate::fast::frame_schedule::stop_vsync(stop, &self.inner.state.draw_coordinator);
         }
+        self.inner.state.callbacks.power_mode_change.take();
+        self.inner.state.effective_power.borrow_mut().take();
         unsafe {
             if let Some(notification) = self.suspend_resume_notification.borrow_mut().take() {
                 // SAFETY: notification was returned by RegisterSuspendResumeNotification.

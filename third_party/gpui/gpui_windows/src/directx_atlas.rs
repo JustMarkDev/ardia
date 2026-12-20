@@ -16,21 +16,23 @@ use gpui::{
 pub(crate) struct DirectXAtlas(pub(crate) Mutex<AtlasState<DirectXAtlasTextures>>);
 
 pub(crate) struct DirectXAtlasTextures {
-    device: ID3D11Device,
-    device_context: ID3D11DeviceContext,
+    pub(crate) device: ID3D11Device,
+    pub(crate) device_context: ID3D11DeviceContext,
     monochrome_textures: AtlasTextureList<DirectXAtlasTexture>,
-    polychrome_textures: AtlasTextureList<DirectXAtlasTexture>,
+    pub(crate) polychrome_textures: AtlasTextureList<DirectXAtlasTexture>,
     subpixel_textures: AtlasTextureList<DirectXAtlasTexture>,
     pub(crate) fast_opaque_tiles: crate::fast::opaque_tiles::OpaqueTiles,
     pub(crate) fast_partial_uploads: crate::fast::partial::Uploads,
+    pub(crate) fast_pool: crate::fast::atlas_pool::AtlasPool,
 }
 
-struct DirectXAtlasTexture {
-    id: AtlasTextureId,
-    bytes_per_pixel: u32,
+pub(crate) struct DirectXAtlasTexture {
+    pub(crate) id: AtlasTextureId,
+    pub(crate) size: Size<DevicePixels>,
+    pub(crate) bytes_per_pixel: u32,
     allocator: Option<BucketedAtlasAllocator>,
-    texture: ID3D11Texture2D,
-    view: [Option<ID3D11ShaderResourceView>; 1],
+    pub(crate) texture: ID3D11Texture2D,
+    pub(crate) view: [Option<ID3D11ShaderResourceView>; 1],
     live_atlas_keys: u32,
 }
 
@@ -44,6 +46,7 @@ impl DirectXAtlas {
             subpixel_textures: Default::default(),
             fast_opaque_tiles: Default::default(),
             fast_partial_uploads: Default::default(),
+            fast_pool: Default::default(),
         })))
     }
 
@@ -80,6 +83,7 @@ impl DirectXAtlas {
             textures.subpixel_textures = AtlasTextureList::default();
             crate::fast::opaque_tiles::OpaqueTiles::clear(&mut textures.fast_opaque_tiles);
             crate::fast::partial::Uploads::clear(&mut textures.fast_partial_uploads);
+            crate::fast::atlas_pool::AtlasPool::clear(&mut textures.fast_pool);
         });
     }
 }
@@ -115,13 +119,14 @@ impl AtlasBackend for DirectXAtlasTextures {
         size: Size<DevicePixels>,
         bytes: &[u8],
     ) -> anyhow::Result<AtlasTile> {
+        crate::fast::atlas_pool::validate_upload(kind, size, bytes)?;
         let tile = self
             .allocate(size, kind)
             .ok_or_else(|| anyhow::anyhow!("failed to allocate"))?;
         let texture = self
             .texture(tile.texture_id)
             .ok_or_else(|| anyhow::anyhow!("allocated tile refers to a missing texture"))?;
-        texture.upload(&self.device_context, tile.bounds, bytes);
+        crate::fast::atlas_pool::upload(self, texture, tile.bounds, bytes);
         crate::fast::opaque_tiles::OpaqueTiles::record(
             &mut self.fast_opaque_tiles,
             kind,
@@ -149,6 +154,7 @@ impl AtlasBackend for DirectXAtlasTextures {
             texture.decrement_ref_count();
             if texture.is_unreferenced() {
                 textures.free_list.push(texture.id.index as usize);
+                crate::fast::atlas_pool::AtlasPool::recycle(&mut self.fast_pool, texture);
             } else {
                 *texture_slot = Some(texture);
             }
@@ -288,21 +294,8 @@ impl DirectXAtlasTextures {
             CPUAccessFlags: 0,
             MiscFlags: 0,
         };
-        let mut texture: Option<ID3D11Texture2D> = None;
-        unsafe {
-            self.device
-                .CreateTexture2D(&texture_desc, None, Some(&mut texture))
-                .ok()?;
-        }
-        let texture = texture.unwrap();
-
-        let view = unsafe {
-            let mut view = None;
-            self.device
-                .CreateShaderResourceView(&texture, None, Some(&mut view))
-                .ok()?;
-            [view]
-        };
+        let (size, texture, view) =
+            crate::fast::atlas_pool::acquire_texture(self, kind, size, &texture_desc, !dedicated)?;
         let texture_list = self.texture_list_mut(kind);
         let index = texture_list.free_list.pop();
         let atlas_texture = DirectXAtlasTexture {
@@ -310,6 +303,7 @@ impl DirectXAtlasTextures {
                 index: index.unwrap_or(texture_list.textures.len()) as u32,
                 kind,
             },
+            size,
             bytes_per_pixel,
             allocator: (!dedicated)
                 .then(|| etagere::BucketedAtlasAllocator::new(device_size_to_etagere(size))),
@@ -326,7 +320,7 @@ impl DirectXAtlasTextures {
         }
     }
 
-    fn texture(&self, id: AtlasTextureId) -> Option<&DirectXAtlasTexture> {
+    pub(crate) fn texture(&self, id: AtlasTextureId) -> Option<&DirectXAtlasTexture> {
         self.texture_list(id.kind)
             .textures
             .get(id.index as usize)?
@@ -353,7 +347,7 @@ impl DirectXAtlasTexture {
         Some(tile)
     }
 
-    fn upload(
+    pub(crate) fn upload(
         &self,
         device_context: &ID3D11DeviceContext,
         bounds: Bounds<DevicePixels>,
@@ -364,9 +358,9 @@ impl DirectXAtlasTexture {
         // over-read past the end of the source buffer (potentially by multiple megabytes), so bail
         // out instead. This is a first-insert path rather than a per-frame one, so the check is
         // effectively free.
-        let row_bytes = bounds.size.width.to_bytes(self.bytes_per_pixel as u8) as usize;
-        let expected = row_bytes * bounds.size.height.0.max(0) as usize;
-        if bytes.len() < expected {
+        if let Err(expected) =
+            crate::fast::atlas_pool::check_length(bounds.size, self.bytes_per_pixel, bytes)
+        {
             log::error!(
                 "DirectXAtlasTexture::upload: source slice is {} bytes but the {}x{} region \
                  requires {} bytes; skipping upload to avoid a driver over-read",

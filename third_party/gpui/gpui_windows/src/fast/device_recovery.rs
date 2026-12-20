@@ -99,6 +99,7 @@ pub(crate) fn recover(window: &WindowsWindowInner, devices: &DirectXDevices) -> 
     let mut renderer = window.state.renderer.borrow_mut();
     let Err(error) = renderer.handle_device_lost(devices) else {
         renderer.fast_recovery.recovered();
+        crate::fast::frame_schedule::watch_idle(devices, &window.executor);
         return true;
     };
     let device_lost = unsafe { devices.device.GetDeviceRemovedReason() }.err();

@@ -8,6 +8,7 @@
 //! topic.
 
 pub(crate) mod app_borrow;
+pub(crate) mod atlas_pool;
 pub(crate) mod backdrop;
 pub(crate) mod class_names;
 pub(crate) mod composition;

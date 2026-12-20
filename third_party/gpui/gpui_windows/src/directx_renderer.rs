@@ -216,6 +216,7 @@ impl DirectXRendererDevices {
             dxgi_factory,
             device,
             device_context,
+            ..
         } = directx_devices;
         let dxgi_device = if disable_direct_composition {
             None
@@ -259,6 +260,7 @@ impl DirectXRenderer {
         let devices = DirectXRendererDevices::new(directx_devices, disable_direct_composition)
             .context("Creating DirectX devices")?;
         let atlas = Arc::new(DirectXAtlas::new(&devices.device, &devices.device_context));
+        crate::fast::atlas_pool::connect(&directx_devices.fast_idle_flush, &atlas);
         crate::fast::dynamic_textures::init(&devices.device, &devices.device_context);
 
         let resources = DirectXResources::new(&devices, 1, 1, hwnd, disable_direct_composition)
@@ -449,6 +451,7 @@ impl DirectXRenderer {
 
         self.atlas
             .handle_device_lost(&devices.device, &devices.device_context);
+        crate::fast::atlas_pool::connect(&directx_devices.fast_idle_flush, &self.atlas);
 
         unsafe {
             devices.device_context.OMSetRenderTargets(
@@ -1167,6 +1170,7 @@ impl DirectXRenderer {
             return;
         }
         crate::fast::layers::release_tiles(self);
+        crate::fast::atlas_pool::release_unused(&self.atlas);
         self.fast_partial.reset();
         self.fast_frame.state.forget();
         self.fast_recovery.clear_pending_resize();
@@ -1186,6 +1190,7 @@ impl DirectXRenderer {
             return;
         }
         crate::fast::layers::release_tiles(self);
+        crate::fast::atlas_pool::release_unused(&self.atlas);
         self.fast_partial.reset();
         self.fast_frame.state.forget();
         if let Some(devices) = self.devices.as_ref() {
