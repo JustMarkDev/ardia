@@ -133,7 +133,7 @@ jobs:
           key: gpui-ubuntu-2404-dev-packages-${{ runner.arch }}-${{ hashFiles('.agent-check-tools/scripts/ci/gpui-linux-dev-packages.sh') }}-main
       - name: Linux dev packages
         if: inputs.runner == 'ubuntu'
-        run: .agent-check-tools/scripts/ci/gpui-linux-dev-packages.sh "$RUNNER_TEMP/gpui-apt"
+        run: .agent-check-tools/scripts/ci/gpui-linux-dev-packages.sh --runtime "$RUNNER_TEMP/gpui-apt"
       - name: Toolchain
         run: |
           RUSTUP_INIT_HOST="$AGENT_RUST_HOST" .agent-check-tools/scripts/ci/rustup.sh

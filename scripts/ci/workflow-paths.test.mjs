@@ -2692,14 +2692,21 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     const save = steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
     assert.equal(steps[save].with.cache_path, "~/.cargo/registry/index\n~/.cargo/git/db\ntarget\n");
     assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
-    if (cpu === "x64") {
-      const dll = steps[save - 1];
-      assert.equal(dll.shell, "pwsh");
-      assert.match(dll.if, /APP_PROFILE == 'ci-package'.*outputs.save == 'true'/);
-      assert.ok(dll.run.includes('$profileDir = "target\\$env:TARGET\\$env:APP_PROFILE"'));
-      assert.match(dll.run, /if \(Test-Path -LiteralPath \$profileDir\) \{\s+Get-ChildItem -LiteralPath \$profileDir -Recurse/);
-      assert.match(dll.run, /-Filter "ardia_app_host\*\.dll" -File -ErrorAction SilentlyContinue \| Remove-Item -Force/);
-    }
+    const dll = steps[save - 1];
+    assert.equal(dll.shell, "pwsh");
+    assert.match(dll.if, /APP_PROFILE == 'ci-package'.*outputs.save == 'true'/);
+    assert.ok(dll.run.includes('$profileDir = "target\\$env:TARGET\\$env:APP_PROFILE"'));
+    assert.match(dll.run, /if \(Test-Path -LiteralPath \$profileDir\) \{\s+Get-ChildItem -LiteralPath \$profileDir -Recurse/);
+    assert.match(dll.run, /-Filter "ardia_app_host\*\.dll" -File -ErrorAction SilentlyContinue \| Remove-Item -Force/);
+    const cratesRestore = steps.find((step) => step.id === "crates-cache");
+    assert.match(cratesRestore.uses, /^actions\/cache\/restore@/);
+    assert.equal(cratesRestore.with.path, "~/.cargo/registry/cache");
+    assert.equal(cratesRestore.with.key, "windows-cargo-crates-v1-${{ hashFiles('Cargo.lock') }}");
+    assert.equal(cratesRestore.with["restore-keys"], "windows-cargo-crates-v1-");
+    const cratesSave = steps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.path === "~/.cargo/registry/cache");
+    assert.equal(cratesSave.with.key, cratesRestore.with.key);
+    assert.match(cratesSave.if, /steps\.crates-cache\.outputs\.cache-hit != 'true'/);
+    assert.match(cratesSave.if, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
     const start = steps.findIndex((step) => step.name === "Start Windows Defender exclusions");
     const checkout = steps.findIndex((step) => step.uses?.startsWith("actions/checkout@"));
     const join = steps.findIndex((step) => step.name === "Wait for Windows Defender exclusions");
@@ -2707,7 +2714,7 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.ok(start >= 0 && start < checkout && checkout < join && join < restore);
     assert.equal(steps[restore].with.skip_defender, "true");
     for (const step of [steps[start], steps[join]]) {
-      assert.equal(step.if, "env.PACKAGE_BUILD == 'true'");
+      assert.equal(step.if, "env.PACKAGE_BUILD == 'true' && runner.environment == 'github-hosted'");
       assert.equal(step.run, jobs["gpui-x64"].steps.find((other) => other.name === step.name).run);
     }
     assert.match(steps[start].run, /Get-Service WinDefend.*Status -ne "Running"/);
@@ -3683,4 +3690,145 @@ test("engine-series.yml uses blobless sparse checkout, main-only cache save, and
   assert.equal(checksRepo.filter, "blob:none");
   const conv = YAML.parse(workflow("conventions.yml")).jobs.conventions.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
   assert.equal(conv.filter, "blob:none");
+});
+
+test("Linux dev packages default to compile-only while agent-check opts into runtime packages", (t) => {
+  const script = repoFile("scripts/ci/gpui-linux-dev-packages.sh");
+  assert.match(script, /--runtime\)/);
+  const agent = YAML.parse(workflow("agent-check.yml")).jobs.run.steps.find((step) => step.name === "Linux dev packages");
+  assert.match(agent.run, /gpui-linux-dev-packages\.sh --runtime /);
+  const dir = mkdtempSync(join(tmpdir(), "gpui-dev-pkgs-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  const cache = join(dir, "apt");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(join(cache, "xvfb_21.deb"), "stale");
+  writeFileSync(join(dir, "installed"), "");
+  writeFileSync(join(bin, "dpkg-query"), `#!/usr/bin/env bash
+pkg="\${@: -1}"
+if grep -Fxq "$pkg" "${dir}/installed" 2>/dev/null; then
+  printf 'installed'
+  exit 0
+fi
+exit 1
+`, { mode: 0o755 });
+  writeFileSync(join(bin, "sudo"), `#!/usr/bin/env bash
+for arg in "$@"; do
+  if [[ "$arg" == apt-get ]]; then
+    printf '%s\\n' "$@" > "${dir}/apt.args"
+    printf '%s\\n' "$@" > "${dir}/pending"
+    touch "${cache}/mold_2.deb"
+    exit 0
+  fi
+  if [[ "$arg" == dpkg ]]; then
+    if [[ -f "${dir}/pending" ]]; then
+      cat "${dir}/pending" >> "${dir}/installed"
+      rm -f "${dir}/pending"
+    fi
+    exit 0
+  fi
+done
+exit 0
+`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  const compileRes = spawnSync("bash", ["--norc", "scripts/ci/gpui-linux-dev-packages.sh", cache], { cwd: REPO, encoding: "utf8", env });
+  assert.equal(compileRes.status, 0, compileRes.stdout + compileRes.stderr);
+  const compileArgs = readFileSync(join(dir, "apt.args"), "utf8");
+  assert.match(compileArgs, /\bmold\b/);
+  assert.match(compileArgs, /\blibasound2t64\b/);
+  assert.doesNotMatch(compileArgs, /\bxvfb\b|\bmesa-vulkan-drivers\b|\bgnome-keyring\b|\bbubblewrap\b/);
+  assert.equal(existsSync(join(cache, "xvfb_21.deb")), false);
+  const runtimeRes = spawnSync("bash", ["--norc", "scripts/ci/gpui-linux-dev-packages.sh", "--runtime", cache], { cwd: REPO, encoding: "utf8", env });
+  assert.equal(runtimeRes.status, 0, runtimeRes.stdout + runtimeRes.stderr);
+  const runtimeArgs = readFileSync(join(dir, "apt.args"), "utf8");
+  for (const pkg of ["xvfb", "mesa-vulkan-drivers", "dbus", "gnome-keyring", "lld", "bubblewrap"]) {
+    assert.match(runtimeArgs, new RegExp(`\\b${pkg}\\b`));
+  }
+});
+
+test("GPUI Linux sticky jobs store rustup and apt caches on their sticky disks", () => {
+  const { jobs } = YAML.parse(workflow("gpui.yml"));
+  for (const id of ["lint", "linux", "windows-lint"]) {
+    const { env, steps } = jobs[id];
+    const sticky = dirname(env.CARGO_TARGET_DIR);
+    assert.equal(env.RUSTUP_HOME, `${sticky}/rustup`);
+    const rust = steps.find((step) => step.id === "env");
+    assert.equal(rust.with.linux_packages, undefined);
+  }
+  for (const id of ["lint", "linux"]) {
+    const prep = jobs[id].steps.find((step) => step.run?.includes("gpui-linux-dev-packages.sh"));
+    assert.ok(prep, `${id} installs dev packages from sticky disk`);
+    assert.match(prep.run, /gpui-linux-dev-packages\.sh "\$sticky\/gpui-apt"/);
+  }
+  const xwin = jobs["windows-lint"].steps.find((step) => step.name === "Start cross-compile tools install for cargo-xwin");
+  assert.equal(xwin.env.ARDIA_APT_CACHE, "/home/runner/.gpui-cache/windows-lint/xwin-apt");
+  assert.equal(xwin.env.ARDIA_APT_OFFLINE, "1");
+  assert.match(xwin.env.ARDIA_APT_CACHE_READ_ONLY, /github\.event_name != 'push' \|\| github\.ref != 'refs\/heads\/main'/);
+});
+
+test("Linux engine cache keys depend on the matched TSV row digest rather than the full table", (t) => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  const expectedJobs = [
+    "release-packages-x64",
+    "release-packages-arm64",
+    "release-flatpak-x64",
+    "release-flatpak-arm64",
+    "gpui-verify",
+    "gpui-verify-arm64",
+    "gpui-install",
+  ];
+  for (const id of expectedJobs) {
+    const { steps } = jobs[id];
+    const keyStep = steps.find((step) => step.id === "engine-key");
+    assert.ok(keyStep, `${id} computes engine-key`);
+    assert.match(keyStep.run, /row_digest=/);
+    const caches = steps.filter((step) => step.with?.key?.startsWith("engine-linux-"));
+    assert.ok(caches.length >= 1, `${id} uses engine-linux cache`);
+    for (const step of caches) {
+      assert.equal(step.with.key, "engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ steps.engine-key.outputs.row_digest }}");
+    }
+  }
+  const dir = mkdtempSync(join(tmpdir(), "linux-engine-key-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let pathEnv = process.env.PATH || "";
+  if (spawnSync("sha256sum", ["--version"]).status !== 0) {
+    const bin = join(dir, ".bin");
+    mkdirSync(bin);
+    const shim = join(bin, "sha256sum");
+    writeFileSync(shim, "#!/bin/sh\nexec shasum -a 256 \"$@\"\n");
+    chmodSync(shim, 0o755);
+    pathEnv = `${bin}:${pathEnv}`;
+  }
+  mkdirSync(join(dir, "engine"), { recursive: true });
+  mkdirSync(join(dir, "packages/ardiacore"), { recursive: true });
+  writeFileSync(join(dir, "engine/engine-key.sh"), "#!/usr/bin/env bash\necho aaaa1111bbbb2222cccc3333dddd4444eeee5555\n", { mode: 0o755 });
+  const keyStep = jobs["gpui-verify"].steps.find((step) => step.id === "engine-key");
+  const evalDigest = (tsv) => {
+    const out = join(dir, "out");
+    const tablePath = join(dir, "packages/ardiacore/prebuilt-engines-linux.tsv");
+    writeFileSync(out, "");
+    if (tsv === null) rmSync(tablePath, { force: true });
+    else writeFileSync(tablePath, tsv);
+    const res = spawnSync("bash", ["--norc", "-c", keyStep.run], {
+      cwd: dir, encoding: "utf8", env: { ...process.env, PATH: pathEnv, GITHUB_OUTPUT: out, SUFFIX: "" },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split("=")));
+  };
+  const row1 = "aaaa1111bbbb2222cccc3333dddd4444eeee5555\tengine-aaaa1111bbbb\t1111\n";
+  const unrelated = "ffff9999eeee8888dddd7777cccc6666bbbb5555\tengine-ffff9999eeee\t9999\n";
+  const ancestor = "1111222233334444555566667777888899990000\tengine-111122223333\t3333\n";
+  const a = evalDigest(row1);
+  const b = evalDigest(row1 + unrelated);
+  const c = evalDigest("aaaa1111bbbb2222cccc3333dddd4444eeee5555\tengine-aaaa1111bbbb\t2222\n");
+  const d = evalDigest(unrelated);
+  const e = evalDigest(unrelated + ancestor);
+  const f = evalDigest(null);
+  assert.equal(a.row_digest, b.row_digest);
+  assert.notEqual(a.row_digest, c.row_digest);
+  assert.match(d.row_digest, /^table-[0-9a-f]{16}$/);
+  assert.match(e.row_digest, /^table-[0-9a-f]{16}$/);
+  assert.notEqual(d.row_digest, e.row_digest);
+  assert.equal(f.row_digest, "none");
 });

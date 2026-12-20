@@ -274,7 +274,7 @@ jobs:
           echo "::notice::Windows GPUI skips the build, smoke test and installer: this change touches no Windows packaging, platform, engine or dependency file."
       - &start-build-defender
         name: Start Windows Defender exclusions
-        if: env.PACKAGE_BUILD == 'true'
+        if: env.PACKAGE_BUILD == 'true' && runner.environment == 'github-hosted'
         shell: bash
         run: &start-defender-script |
           trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
@@ -422,7 +422,7 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
       - &join-build-defender
         name: Wait for Windows Defender exclusions
-        if: env.PACKAGE_BUILD == 'true'
+        if: env.PACKAGE_BUILD == 'true' && runner.environment == 'github-hosted'
         shell: bash
         run: &join-defender-script |
           trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
@@ -462,6 +462,14 @@ jobs:
           target: ${{ env.TARGET }}
           use_lld: "true"
           restore_times: "false"
+      - &restore-windows-crates
+        id: crates-cache
+        if: env.PACKAGE_BUILD == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/registry/cache
+          key: windows-cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-cargo-crates-v1-
       - &windows-python
         if: env.PACKAGE_BUILD == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -548,7 +556,8 @@ jobs:
           set -euo pipefail
           python -I scripts/ci/gpui-tests.py prune-package "$RUNNER_TEMP/win-build/app.jsonl" "$TARGET" "$APP_PROFILE"
           du -sh "target/$APP_PROFILE" "target/$TARGET/$APP_PROFILE" || true
-      - name: Exclude the staged x64 host DLL from the CI cache
+      - &exclude-windows-host-dll
+        name: Exclude the staged ${{ env.SLUG }} host DLL from the CI cache
         if: env.PACKAGE_BUILD == 'true' && env.APP_PROFILE == 'ci-package' && steps.env.outputs.save == 'true'
         shell: pwsh
         run: |
@@ -564,6 +573,12 @@ jobs:
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
           cache_path: *windows-cargo-paths
+      - &save-windows-crates
+        if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.crates-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cargo/registry/cache
+          key: windows-cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
       - &save-verifier
         if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.verifier.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1097,6 +1112,7 @@ jobs:
           target: aarch64-pc-windows-msvc
           use_lld: "true"
           restore_times: "false"
+      - *restore-windows-crates
       - *windows-python
       - *join-windows-sources
       - *restore-verifier
@@ -1138,6 +1154,7 @@ jobs:
             Copy-Item -LiteralPath $src -Destination $dest -Force
           }
       - *prune-windows-cache
+      - *exclude-windows-host-dll
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
         with:
@@ -1146,6 +1163,7 @@ jobs:
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
           cache_path: *windows-cargo-paths
+      - *save-windows-crates
       - *save-verifier
       - *save-verifier-target
       - if: ${{ success() && env.PACKAGE_BUILD == 'true' }}

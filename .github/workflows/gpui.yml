@@ -282,6 +282,7 @@ jobs:
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_TARGET_DIR: /home/runner/.gpui-cache/lint/target
       CARGO_HOME: /home/runner/.gpui-cache/lint/cargo
+      RUSTUP_HOME: /home/runner/.gpui-cache/lint/rustup
       GPUI_CRATES: >-
         ${{ (needs.plan.outputs.full == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
         && needs.plan.outputs.main_lint_crates_csv || needs.plan.outputs.crates_csv }}
@@ -372,8 +373,16 @@ jobs:
           commit: "true"
       - name: Prepare sticky disk writes
         run: scripts/ci/gpui-linux-sticky.sh prepare "${CARGO_TARGET_DIR%/target}" "${{ steps.sticky_reader.outcome }}"
-      - name: Prepare lint cache directories
-        run: mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME"
+      - name: Prepare lint cache directories and dev packages
+        run: |
+          set -euo pipefail
+          sticky="${CARGO_TARGET_DIR%/target}"
+          mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME/bin" "$RUSTUP_HOME" "$sticky/gpui-apt"
+          if [ -d "$HOME/.rustup" ] && [ ! -L "$HOME/.rustup" ] && [ -z "$(ls -A "$RUSTUP_HOME" 2>/dev/null)" ]; then
+            cp -a "$HOME/.rustup/." "$RUSTUP_HOME/"
+          fi
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          scripts/ci/gpui-linux-dev-packages.sh "$sticky/gpui-apt"
       - id: env
         uses: ./.github/actions/rust-env
         with:
@@ -383,7 +392,6 @@ jobs:
           restore_times: "false"
           times_file: /home/runner/.gpui-cache/lint/target/gpui-source-times.json
           components: clippy rustfmt
-          linux_packages: "true"
           use_mold: "true"
       - &finish-linux-sources
         name: Finish Linux checkout and restore source timestamps
@@ -484,6 +492,7 @@ jobs:
       GPUI_TEST_PROFILE: --config profile.test.package.gpui.opt-level=1 --config profile.test.package.ardia-state.opt-level=2 --config profile.test.package.ardia-sync.opt-level=2 --config profile.test.package.ardia-sync-merge.opt-level=2
       CARGO_TARGET_DIR: /home/runner/.gpui-cache/linux/target
       CARGO_HOME: /home/runner/.gpui-cache/linux/cargo
+      RUSTUP_HOME: /home/runner/.gpui-cache/linux/rustup
       GPUI_CRATES: ${{ needs.plan.outputs.linux_crates_csv }}
     steps:
       - name: Parallel checkout
@@ -518,8 +527,16 @@ jobs:
           commit: "true"
       - name: Prepare sticky disk writes
         run: scripts/ci/gpui-linux-sticky.sh prepare "${CARGO_TARGET_DIR%/target}" "${{ steps.sticky_reader.outcome }}"
-      - name: Prepare Linux build cache directories
-        run: mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME"
+      - name: Prepare Linux build cache directories and dev packages
+        run: |
+          set -euo pipefail
+          sticky="${CARGO_TARGET_DIR%/target}"
+          mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME/bin" "$RUSTUP_HOME" "$sticky/gpui-apt"
+          if [ -d "$HOME/.rustup" ] && [ ! -L "$HOME/.rustup" ] && [ -z "$(ls -A "$RUSTUP_HOME" 2>/dev/null)" ]; then
+            cp -a "$HOME/.rustup/." "$RUSTUP_HOME/"
+          fi
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          scripts/ci/gpui-linux-dev-packages.sh "$sticky/gpui-apt"
       - id: env
         uses: ./.github/actions/rust-env
         with:
@@ -533,7 +550,6 @@ jobs:
           restore_cargo_cache: "false"
           restore_times: "false"
           times_file: /home/runner/.gpui-cache/linux/target/gpui-source-times.json
-          linux_packages: "true"
           use_mold: "true"
       - *finish-linux-sources
       - name: Build and archive Linux tests
@@ -1153,6 +1169,7 @@ jobs:
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       CARGO_TARGET_DIR: /home/runner/.gpui-cache/windows-lint/target
       CARGO_HOME: /home/runner/.gpui-cache/windows-lint/cargo
+      RUSTUP_HOME: /home/runner/.gpui-cache/windows-lint/rustup
       XWIN_CACHE_DIR: /home/runner/.gpui-cache/windows-lint/cargo-xwin
       GPUI_CRATES: >-
         ${{ (needs.plan.outputs.full == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
@@ -1193,7 +1210,11 @@ jobs:
         name: Prepare Windows lint cache directories
         run: |
           set -euo pipefail
-          mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME/bin" "$XWIN_CACHE_DIR"
+          sticky="${CARGO_TARGET_DIR%/target}"
+          mkdir -p "$CARGO_TARGET_DIR" "$CARGO_HOME/bin" "$RUSTUP_HOME" "$XWIN_CACHE_DIR" "$sticky/xwin-apt"
+          if [ -d "$HOME/.rustup" ] && [ ! -L "$HOME/.rustup" ] && [ -z "$(ls -A "$RUSTUP_HOME" 2>/dev/null)" ]; then
+            cp -a "$HOME/.rustup/." "$RUSTUP_HOME/"
+          fi
           echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
           if [ -n "$(find "$XWIN_CACHE_DIR" -maxdepth 4 -type d -name crt 2>/dev/null)" ]; then
             echo "xwin_warm=true" >> "$GITHUB_OUTPUT"
@@ -1209,6 +1230,9 @@ jobs:
       - name: Start cross-compile tools install for cargo-xwin
         env:
           ARDIA_APT_EATMYDATA: "1"
+          ARDIA_APT_CACHE: /home/runner/.gpui-cache/windows-lint/xwin-apt
+          ARDIA_APT_OFFLINE: "1"
+          ARDIA_APT_CACHE_READ_ONLY: ${{ (github.event_name != 'push' || github.ref != 'refs/heads/main') && 'true' || 'false' }}
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/xwin-tools.log"
@@ -1263,7 +1287,7 @@ jobs:
           log="$RUNNER_TEMP/xwin-tools.log"
           status="$RUNNER_TEMP/xwin-tools.status"
           deadline=$((SECONDS + 600))
-          until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 1; done
+          until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 0.25; done
           [ -f "$log" ] && cat "$log"
           if [ ! -f "$status" ]; then
             echo "::error::cross-compile tools install did not finish in 10 minutes"
