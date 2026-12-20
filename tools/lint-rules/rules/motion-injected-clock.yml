@@ -1,0 +1,19 @@
+id: motion-injected-clock
+language: rust
+severity: error
+message: "Pass VsyncNs to the motion engine. Keep clocks and timers in the host adapter."
+files:
+  - crates/ardia-motion/**
+rule:
+  any:
+    - all:
+        - kind: identifier
+        - regex: '^(Instant|SystemTime|sleep|clock_gettime|mach_absolute_time)$'
+    - all:
+        - kind: type_identifier
+        - regex: '^(Instant|SystemTime)$'
+    - all:
+        - kind: scoped_identifier
+        - regex: '::now$'
+    - pattern: now()
+    - pattern: $CLOCK.now()

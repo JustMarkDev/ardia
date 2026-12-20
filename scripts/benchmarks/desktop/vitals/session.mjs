@@ -117,6 +117,12 @@ async function checkSet(app, tabs) {
   }
 }
 
+export function browserRssMb(snapshot, pid) {
+  const browser = snapshot.find((entry) => entry.pid === pid);
+  const bytes = browser?.resident ?? browser?.vmRSS;
+  return Number.isFinite(bytes) ? bytes / 1e6 : null;
+}
+
 export async function measureSession(app, fixture, usage, options, result) {
   let seed;
   try {
@@ -154,6 +160,7 @@ export async function measureSession(app, fixture, usage, options, result) {
   await checkSet(app, tabs);
   const before = usage();
   memory.twentyTabs = footprint(before);
+  metrics.browserRssMb = browserRssMb(before, app.pid);
   await sleep(options.idle * 1000);
   const after = usage();
   await checkSet(app, tabs);

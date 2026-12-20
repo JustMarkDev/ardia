@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { forgetApps } from "../../lib/launchservices.mjs";
+import { evaluate } from "../perf-ratchet.mjs";
 import { cloneTree } from "./template-cache.mjs";
 import { isArdia, positiveInteger, rotation, serve, wholeSeconds } from "./speedometer.mjs";
 import { selectBrowsers } from "./vitals/browsers.mjs";
@@ -26,6 +27,7 @@ const help = `Core Browser Vitals · desktop
   --settle S            Seconds after opening 20 pages (default 20)
   --idle S              One quiet sample per round (default 30)
   --power               macOS billed power in mW
+  --ratchet             Gate two browsers on all six paired metrics (requires --suite and 120 Hz)
   --include-web         Run Speedometer 3.1 with --suite <local checkout>
   --out DIR             vitals.json and vitals.md (default target/vitals)
   --dry-run             Check fixture and browser discovery without launching apps
@@ -37,7 +39,7 @@ Exit 2 means an incomplete run or failed integrity check.`;
 const { values } = parseArgs({ options: {
   mode: { type: "string", default: "dev" }, browser: { type: "string", multiple: true, default: [] },
   rounds: { type: "string", default: "3" }, idle: { type: "string", default: "30" }, settle: { type: "string", default: "20" },
-  power: { type: "boolean" }, "include-web": { type: "boolean" }, suite: { type: "string" },
+  ratchet: { type: "boolean" }, power: { type: "boolean" }, "include-web": { type: "boolean" }, suite: { type: "string" },
   out: { type: "string", default: "target/vitals" }, "dry-run": { type: "boolean" }, help: { type: "boolean", short: "h" },
 } });
 
@@ -67,8 +69,17 @@ async function run(fixture, selected, options, scratch, apps, web) {
   const acperf = (...args) => execFileSync(acperfBin, args, { encoding: "utf8", timeout: 10000 });
   const snapshot = processProbe({ acperf });
   const browsers = {}, samples = [];
-  const save = () => {
+  const save = (final = false) => {
     const result = report(browsers, samples, options);
+    if (final && values.ratchet && result.valid) {
+      try {
+        result.ratchet = evaluate(result);
+      } catch (error) {
+        result.valid = false;
+        result.warnings.push(error.message);
+        console.error(error.message);
+      }
+    }
     writeFileSync(join(out, "vitals.json"), JSON.stringify(result, null, 2) + "\n");
     writeFileSync(join(out, "vitals.md"), markdown(result));
     return result;
@@ -127,9 +138,13 @@ async function run(fixture, selected, options, scratch, apps, web) {
     }
     save();
   }
-  const result = report(browsers, samples, options);
+  const result = save(true);
   process.stdout.write(markdown(result));
   if (!result.valid) process.exitCode = 2;
+  else if (result.ratchet && !result.ratchet.pass) {
+    for (const row of result.ratchet.rows) if (row.regression) console.error(`Regression in ${row.metric} · 95% CI [${row.ci95.join(", ")}]`);
+    process.exitCode = 1;
+  }
 }
 
 async function main() {
@@ -141,8 +156,11 @@ async function main() {
   const options = {
     mode: values.mode, rounds: positiveInteger("rounds", values.rounds, 100), idle: positiveInteger("idle", values.idle, 3600),
     settle: wholeSeconds("settle", values.settle, 3600), power: !!values.power,
-    web: !!values["include-web"] || (values.mode === "release" && !!values.suite),
+    web: !!values.ratchet || !!values["include-web"] || (values.mode === "release" && !!values.suite),
   };
+  if (values.ratchet && (Object.keys(selected).length !== 2 || options.rounds < 2)) {
+    throw new Error("--ratchet needs exactly two browsers and at least two rounds");
+  }
   if (options.web && (!values.suite || !existsSync(join(values.suite, "index.html")))) throw new Error("Supply --suite <Speedometer release/3.1 checkout>");
   const fixture = await startFixture();
   let web, scratch;

@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/ardia-theme",
+  "crates/ardia-motion",
   "crates/ardia-state",
   "crates/ardia-engine",
   "crates/ardia-import-readers",

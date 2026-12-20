@@ -1,0 +1,9 @@
+id: motion-injected-clock
+valid:
+  - "fn sample(now: VsyncNs) -> u64 { now.0 }"
+invalid:
+  - "fn tick() { Instant::now(); }"
+  - "fn tick() { std::time::SystemTime::now(); }"
+  - "use std::time::Instant as Timer;"
+  - "fn tick() { std::thread::sleep(duration); }"
+  - "fn tick() { let read = Clock::now; }"

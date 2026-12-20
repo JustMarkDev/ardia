@@ -1,0 +1,12 @@
+{
+  "revision": 1,
+  "ceilings": {
+    "speedometer31": 0,
+    "coldLaunchMs": 0,
+    "tabSwitchMs": 0,
+    "browserRssMb": 0,
+    "idleWakeupsPerSec": 0,
+    "frameDrop120HzPct": 0
+  },
+  "justifications": {}
+}

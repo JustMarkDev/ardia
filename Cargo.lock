@@ -617,6 +617,10 @@ name = "ardia-mobile-ux"
 version = "0.3.0"
 
 [[package]]
+name = "ardia-motion"
+version = "0.3.0"
+
+[[package]]
 name = "ardia-omnibox"
 version = "0.3.0"
 dependencies = [

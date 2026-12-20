@@ -21,6 +21,19 @@ Read `vitals.md` for medians and paired changes relative to the first browser, a
 
 Scroll gaps use animation callbacks at the page's measured cadence. Command bar timing measures focus transfer plus two page frames. Unavailable metrics show a dash. The fixture records which local mock ad and analytics scripts executed with each browser's default blockers. Compare memory and wakeups on the same platform. Linux uses PSS and scheduler switches as a wakeups proxy. If sandboxing blocks PSS, the affected checkpoint uses VmRSS across browsers and rounds. Shared pages can then count more than once. Missing process memory excludes that snapshot from scoring. macOS uses physical footprint and rusage and can report billed power with `--power`.
 
+### Paired performance ratchet
+
+Run two builds on the same quiet 120 Hz host. The first browser is the control. The gate writes its verdict to `vitals.json` under `ratchet`. The second command replays the raw samples against the current policy.
+
+```sh
+node scripts/benchmarks/desktop/vitals.mjs --ratchet --rounds 6 --suite /path/to/Speedometer --browser ardia-control=/path/to/Control.app --browser ardia-next=/path/to/Candidate.app
+node scripts/benchmarks/perf-ratchet.mjs target/vitals/vitals.json
+```
+
+[The ceilings](../perf-ratchet.json) allow zero regression by default. They use Speedometer 3.1 score points lost, milliseconds added from a fresh process launch to its first visible window with a seeded profile, milliseconds added per tab switch, browser PID RSS growth at 20 tabs in decimal MB, extra idle wakeups/s across processes and percentage points of scroll frames dropped. Linux uses the Vitals scheduler-switch proxy. Dropped intervals are divided by delivered plus dropped intervals. The page cadence must measure within 2 Hz of 120 Hz to allow for timestamp rounding.
+
+Exit 1 means a paired 95% interval lies entirely beyond the permitted loss. Exit 0 includes noise and exact ties. Incomplete rounds, changed process sets during idle and missing counters invalidate the run with exit 2. PR tests compare the policy to the merge commit’s first parent. Raising a ceiling requires a fresh explanation under the same metric in `justifications`.
+
 ## Files
 
 Current desktop benchmarks live in `scripts/benchmarks/desktop/`. The table also documents retired React Native tools for reproducing historical results. Their source is in the legacy desktop snapshot.
