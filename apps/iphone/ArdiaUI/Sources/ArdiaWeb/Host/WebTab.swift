@@ -410,7 +410,8 @@ public final class WebTab: NSObject {
   }
 
   public func expandBar() {
-    scrollTracker.reset()
+    let offset = webView.map { scrollMetrics(for: $0.scrollView).offset } ?? 0
+    scrollTracker.reset(offset: offset)
     if state.scrollDirection != .up { state.scrollDirection = .up }
   }
 
@@ -1045,16 +1046,28 @@ extension WebTab: WKUIDelegate {
 }
 
 extension WebTab: UIScrollViewDelegate {
-  public func scrollViewDidScroll(_ scrollView: UIScrollView) {
-    guard scrollView === webView?.scrollView, scrollView.isTracking || scrollView.isDecelerating else { return }
-    let velocity = scrollView.isTracking ? -Double(scrollView.panGestureRecognizer.velocity(in: scrollView).y) : 0
-    let metrics = ScrollMetrics.measure(
+  private func scrollMetrics(for scrollView: UIScrollView) -> ScrollMetrics {
+    ScrollMetrics.measure(
       contentOffsetY: Double(scrollView.contentOffset.y),
       boundsHeight: Double(scrollView.bounds.height),
       adjustedTop: Double(scrollView.adjustedContentInset.top),
       adjustedBottom: Double(scrollView.adjustedContentInset.bottom),
       obscuredTop: Double(insets.top)
     )
+  }
+
+  public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    guard scrollView === webView?.scrollView else { return }
+    guard scrollView.isTracking || scrollView.isDecelerating else {
+      scrollTracker.reanchor(offset: scrollMetrics(for: scrollView).offset)
+      return
+    }
+    let velocity = scrollView.isTracking ? -Double(scrollView.panGestureRecognizer.velocity(in: scrollView).y) : 0
+    updateScrollDirection(in: scrollView, velocity: velocity)
+  }
+
+  func updateScrollDirection(in scrollView: UIScrollView, velocity: Double) {
+    let metrics = scrollMetrics(for: scrollView)
     if let direction = scrollTracker.offer(offset: metrics.offset, contentHeight: Double(scrollView.contentSize.height), viewportHeight: metrics.viewport, velocity: velocity) {
       state.scrollDirection = direction
     }

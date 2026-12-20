@@ -17,6 +17,57 @@ import Testing
     #expect(result5 == .up)
   }
 
+  @Test func `expanding mid-page keeps the bar open until the next downward scroll crosses the threshold`() {
+    var tracker = ScrollDirectionTracker()
+    #expect(tracker.offer(offset: 500, contentHeight: 3000, viewportHeight: 800) == .down)
+    tracker.reset(offset: 500)
+    #expect(tracker.offer(offset: 485, contentHeight: 3000, viewportHeight: 800, velocity: -100) == nil)
+    #expect(tracker.direction == .up)
+    #expect(tracker.offer(offset: 509, contentHeight: 3000, viewportHeight: 800) == nil)
+    #expect(tracker.offer(offset: 510, contentHeight: 3000, viewportHeight: 800) == .down)
+  }
+
+  @Test(arguments: [ScrollDirection.up, .down], [240, 900, 0, -80, .nan, .infinity, -.infinity] as [Double])
+  func `reset and reanchor measure travel from the new offset`(initial: ScrollDirection, offset: Double) {
+    var seed = ScrollDirectionTracker()
+    if initial == .down {
+      _ = seed.offer(offset: 500, contentHeight: 3000, viewportHeight: 800)
+    } else {
+      seed.reset(offset: 500)
+    }
+    for reset in [true, false] {
+      var anchored = seed
+      if reset {
+        anchored.reset(offset: offset)
+      } else {
+        anchored.reanchor(offset: offset)
+        if !offset.isFinite { #expect(anchored == seed) }
+      }
+      let direction: ScrollDirection = reset ? .up : initial
+      let opposite: ScrollDirection = direction == .up ? .down : .up
+      let anchor = offset.isFinite ? max(0, offset) : (reset ? 0.0 : 500.0)
+      #expect(anchored.direction == direction)
+      for travel in [23.0, 24.0, 25.0] {
+        var tracker = anchored
+        let atTop = direction == .down && anchor == 0
+        let sample = direction == .up ? anchor + travel : (atTop ? 36 : anchor) - travel
+        let change = tracker.offer(offset: sample, contentHeight: 3000, viewportHeight: 800, velocity: atTop ? -300 : 0)
+        let expected = travel > 24 ? opposite : nil
+        #expect(change == expected, "reset=\(reset) travel=\(travel)")
+        #expect(tracker.direction == (expected ?? direction))
+      }
+    }
+  }
+
+  @Test func `reversing after a jump measures upward travel from the new high point`() {
+    var tracker = ScrollDirectionTracker()
+    #expect(tracker.offer(offset: 2000, contentHeight: 3000, viewportHeight: 800) == .down)
+    tracker.reanchor(offset: 500)
+    #expect(tracker.offer(offset: 505, contentHeight: 3000, viewportHeight: 800) == nil)
+    #expect(tracker.offer(offset: 481, contentHeight: 3000, viewportHeight: 800) == nil)
+    #expect(tracker.offer(offset: 480, contentHeight: 3000, viewportHeight: 800) == .up)
+  }
+
   @Test func `velocity projects the travel so a flick folds early`() {
     var tracker = ScrollDirectionTracker()
     let result6 = tracker.offer(offset: 5, contentHeight: 3000, viewportHeight: 800, velocity: 400)
