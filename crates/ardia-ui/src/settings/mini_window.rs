@@ -1,3 +1,6 @@
+mod new_tab_command_bar;
+pub use new_tab_command_bar::new_tab_command_bar;
+
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::radius;
 use gpui::{AnyElement, Hsla, IntoElement, ParentElement, Styled, div, prelude::*, relative};

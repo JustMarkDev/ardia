@@ -10,6 +10,7 @@ pub mod organize;
 pub mod provider_queries;
 pub mod pulse;
 mod selection;
+mod start_rows;
 pub mod view;
 
 use std::collections::HashMap;
@@ -33,10 +34,11 @@ use ardia_state::omnibox::site_search::{
 };
 use ardia_state::omnibox::suggest::{
     CommandAction, OpenTabRow, PreparedAction, SuggestOptions, Suggestion, SuggestionIndex,
-    SuggestionResult, SuggestionSession, best_by_key,
+    SuggestionResult, SuggestionSession,
 };
 use ardia_state::omnibox::typed_redirects::TypedRedirects;
 use ardia_state::omnibox::url::{preserve_chrome_scheme, resolve_input};
+use ardia_state::settings::{NewTabCommandBar, Settings};
 use ardia_state::windows::{CommandBarPlacementState, NewTabTarget};
 use ardia_state::{BrowserState, TabId, WindowId};
 use gpui::{AppContext, Entity, Pixels, Point, Window};
@@ -45,10 +47,10 @@ use crate::keybindings;
 use crate::primitives::text_input::{InputStyle, TextInput};
 
 pub use frame::Variant;
+use start_rows::{StartRows, open_tab_start};
 pub use view::command_panel;
 
 pub const SUGGESTION_LIMIT: usize = 8;
-pub const OPEN_TAB_START_LIMIT: usize = 8;
 pub const ADD_CHIP_OTHER_TABS: usize = 12;
 pub const PROVIDER_MAX_QUERY: usize = 512;
 
@@ -583,6 +585,30 @@ impl CommandPanel {
 
     pub fn idle(&self) -> bool {
         self.new_tab.is_some() && self.scope.is_none() && self.typed.trim().is_empty()
+    }
+
+    fn compact_at_start(&self, settings: &Settings) -> bool {
+        self.idle() && self.compact_mode(settings)
+    }
+
+    fn compact_mode(&self, settings: &Settings) -> bool {
+        self.new_tab.is_some() && settings.new_tab_command_bar == NewTabCommandBar::Compact
+    }
+
+    pub(crate) fn start_rows_changed(&self, before: &Settings, after: &Settings) -> bool {
+        !std::ptr::eq(before, after)
+            && self.open
+            && self.idle()
+            && StartRows::of(before) != StartRows::of(after)
+    }
+
+    pub(crate) fn refresh_start_rows(
+        &mut self,
+        state: &BrowserState,
+        window: &WindowId,
+        cx: &mut gpui::App,
+    ) {
+        self.refresh(state, window, false, ardia_state::store::now_ms(), cx);
     }
 
     pub fn go_enabled(&self) -> bool {
@@ -1920,71 +1946,6 @@ pub fn is_bookmarklet(url: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case("javascript:"))
 }
 
-pub fn open_tab_start(state: &BrowserState, window: &WindowId) -> SuggestionResult {
-    let Some(shown) = state.window(window.as_str()) else {
-        return SuggestionResult::default();
-    };
-    let active = shown.active_tab_ids.get(&shown.profile_id).cloned();
-    let start = StartRows::of(&state.settings.command_bar_start);
-    let tabs = ardia_state::tab_share::open_tabs_by_use(state, &shown.profile_id, &shown.id)
-        .into_iter()
-        .filter(|(t, _)| start.keeps(t.pin.as_ref()))
-        .filter(|(t, _)| !t.url.is_empty() && Some(&t.id) != active.as_ref());
-    let tabs = best_by_key(tabs, start.limit, |(_, used)| std::cmp::Reverse(*used));
-    SuggestionResult {
-        items: tabs
-            .into_iter()
-            .map(|(t, _)| Suggestion::Page {
-                url: t.url.clone(),
-                title: t
-                    .custom_title
-                    .clone()
-                    .filter(|c| !c.is_empty())
-                    .unwrap_or_else(|| t.title.clone()),
-                favicon: t.favicon.clone(),
-                tab_id: Some(t.id.clone()),
-                bookmarked: false,
-                visited: false,
-            })
-            .collect(),
-        ..Default::default()
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StartRows {
-    pub hide_pinned: bool,
-    pub hide_top_apps: bool,
-    pub limit: usize,
-}
-
-impl StartRows {
-    pub fn of(setting: &serde_json::Value) -> Self {
-        let tabs = setting.get("openTabs");
-        let flag = |key: &str| {
-            tabs.and_then(|t| t.get(key))
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false)
-        };
-        StartRows {
-            hide_pinned: flag("hidePinned"),
-            hide_top_apps: flag("hideTopApps"),
-            limit: tabs
-                .and_then(|t| t.get("limit"))
-                .and_then(serde_json::Value::as_u64)
-                .map_or(OPEN_TAB_START_LIMIT, |n| n as usize),
-        }
-    }
-
-    pub fn keeps(&self, pin: Option<&ardia_state::model::TabPin>) -> bool {
-        match pin {
-            None => true,
-            Some(ardia_state::model::TabPin::Row) => !self.hide_pinned,
-            Some(_) => !self.hide_top_apps,
-        }
-    }
-}
-
 pub fn other_open_tabs(state: &BrowserState, window: &WindowId) -> Vec<(TabId, String)> {
     let active = state.active_tab(window.as_str()).map(|t| t.id.clone());
     let mut seen = std::collections::HashSet::new();
@@ -2159,6 +2120,26 @@ mod tests {
             !start_urls(&s, &a).contains(&"https://one.com".to_owned()),
             "the shown tab is left out"
         );
+    }
+
+    #[test]
+    fn compact_start_lists_only_pinned_rows_when_enabled() {
+        let (mut state, _, _, window) = start_world();
+        Arc::make_mut(&mut state.settings).new_tab_command_bar = NewTabCommandBar::Compact;
+        assert!(start_urls(&state, &window).is_empty());
+
+        Arc::make_mut(&mut state.settings).command_bar_show_pinned = Some(true);
+        let urls = start_urls(&state, &window);
+        assert!(!urls.is_empty());
+        assert!(urls.iter().all(|url| url == "https://row.com"));
+
+        let settings = Arc::make_mut(&mut state.settings);
+        settings.new_tab_command_bar = NewTabCommandBar::Expanded;
+        settings.command_bar_show_pinned = Some(false);
+        settings.command_bar_start = serde_json::json!({"openTabs": {"hidePinned": false}});
+        let urls = start_urls(&state, &window);
+        assert!(urls.iter().any(|url| url == "https://one.com"));
+        assert!(urls.iter().all(|url| url != "https://row.com"));
     }
 
     #[test]

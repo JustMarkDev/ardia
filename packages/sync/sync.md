@@ -329,6 +329,11 @@ Each scope holds a replica: `key → { h: HLC, v: value | null, o: [device, seq]
   in a rebase (tested in `packages/sync/src/scope.test.ts`, `state/sync/syncDataLoss.test.mjs` and
   `state/sync/settingEditsRebase.test.mjs`: an older session, a backup from the same launch, a rebase cut short, a
   setting changed before a crash).
+- **Desktop settings replay.** The session saves a per-setting choice revision with each explicit edit. A local
+  receipt pairs the revision with the exact sync record when startup queues it or when the store applies it.
+  The store checks the expected revision under the same lock as the replay write. A subsequent local edit keeps
+  its value and can publish even if the clock stood still or moved backward. Older time-only receipts still use
+  the saved choice time. Remote record ordering still uses the sync clock.
 - **Joining.** A scope set to wait for the other devices (`awaitRemote`: the app scope of a Mac
   that connected with a recovery phrase, and each profile scope it paired) joins once it has read
   a file from another device and nothing in it is still downloading or damaged, or a day after

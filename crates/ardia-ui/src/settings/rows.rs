@@ -1,3 +1,5 @@
+mod command_bar;
+
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
 use crate::primitives::icons::Icon;
@@ -155,6 +157,8 @@ pub enum When {
     SidebarAddress,
     ToolbarAddress,
     CentredCommandBar,
+    NewTabCommandBar,
+    CompactNewTabCommandBar,
     Minimalism,
     Framed,
     NewTabPage,
@@ -275,6 +279,8 @@ impl Row {
             | When::StandardLayout
             | When::ToolbarAddress
             | When::CentredCommandBar
+            | When::NewTabCommandBar
+            | When::CompactNewTabCommandBar
             | When::Minimalism
             | When::Framed
             | When::NewTabPage
@@ -301,8 +307,8 @@ impl Row {
     fn turned_on_by(&self, settings: &Settings, system: &System) -> bool {
         use ardia_state::model::TabLayout;
         use ardia_state::settings::{
-            AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabOpens,
-            TabSwitcherOrder,
+            AddressBar, CommandBarPlacement, EngineMode, InterfaceStyle, NewTabCommandBar,
+            NewTabOpens, TabSwitcherOrder,
         };
         let top = system
             .top_tabs
@@ -341,6 +347,11 @@ impl Row {
             When::Framed => !settings.minimalism_mode && !settings.borderless_mode,
             When::NewTabPage => {
                 settings.new_tab_opens == NewTabOpens::Page && !settings.minimalism_mode
+            }
+            When::NewTabCommandBar => settings.new_tab_opens() == NewTabOpens::CommandBar,
+            When::CompactNewTabCommandBar => {
+                settings.new_tab_opens() == NewTabOpens::CommandBar
+                    && settings.new_tab_command_bar == NewTabCommandBar::Compact
             }
             When::RecentTabs => settings.tab_switcher_order == TabSwitcherOrder::Recent,
             When::NeverCleansUp => settings.clean_up_inactive_tabs_after_minutes.is_none(),
@@ -901,13 +912,8 @@ pub const ROWS: &[Row] = &[
     row("tabs.pipCaptionLines", Tabs, "Picture in Picture captions", "Maximum lines", Control::Custom(C::CaptionLines))
         .keys("pip captions subtitles closed captions line limit")
         .when(When::MacOnly, ""),
-    row("tabs.newTabOpens", Tabs, "New tabs", "New tab opens", Control::Custom(C::NewTabOpens))
-        .says("Command Bar opens over the page when you press ⌘T, like Arc.")
-        .keys("new tab page command bar cmd t"),
-    row("tabs.newTabUrl", Tabs, "New tabs", "Custom address", Control::Custom(C::NewTabUrl))
-        .says("A page to open instead of the New Tab page: a web address or an extension's page. Leave empty for the default, or for the page a New Tab extension sets.")
-        .keys("custom new tab new tab url home page homepage start page custom url cmd t new tab page address extension chrome-extension speed dial")
-        .when(When::NewTabPage, "Set New tab opens to New Tab page"),
+    command_bar::TABS_NEW_TAB_OPENS,
+    command_bar::TABS_NEW_TAB_URL,
     row("tabs.newTabPosition", Tabs, "New tabs", "Add new tabs", Control::Custom(C::NewTabPosition))
         .says("Where ⌘T puts the new tab.")
         .keys("new tab position next to current tab after current tab beside right of below adjacent end left top bottom order cmd t new tab button plus position"),
@@ -1034,12 +1040,8 @@ pub const ROWS: &[Row] = &[
         .says("In the toolbar or in the sidebar.")
         .keys("url bar location bar toolbar address bar address field omnibox url field address bar in sidebar arc dia")
         .when(When::SidebarAddress, "Use the sidebar and turn off Minimalism mode"),
-    row("appearance.commandBarPlacement", Appearance, "Toolbar", "⌘L opens the command bar", Control::Custom(C::CommandBarPlacement))
-        .says("Shows the address over the middle of the page, like Arc.")
-        .keys("cmd l command l ctrl l command bar command palette centred centered middle floating arc url bar location bar click click address click url"),
-    row("appearance.commandBarOnClick", Appearance, "Toolbar", "Also center when clicking the address", Control::Custom(C::CommandBarOnClick))
-        .keys("click address click url centred on click command bar on click")
-        .when(When::CentredCommandBar, "Choose In the center for ⌘L and turn off Minimalism mode"),
+    command_bar::COMMAND_BAR_PLACEMENT,
+    command_bar::COMMAND_BAR_ON_CLICK,
     row("appearance.compactToolbar", Appearance, "Toolbar", "Compact toolbar", Toggle("compactToolbar"))
         .says("A shorter toolbar, so pages get more room.")
         .keys("toolbar height smaller toolbar thin toolbar slim dense helium video 16:9 black bars url bar")
@@ -1059,6 +1061,9 @@ pub const ROWS: &[Row] = &[
     row("appearance.bookmarksBar", Appearance, "Toolbar", "Bookmarks bar", Control::Custom(C::BookmarksBar))
         .says("Below the toolbar. ⇧⌘B toggles it.")
         .keys("bookmarks bar favorites bar favourites bar toolbar hide bookmarks show bookmarks show bookmarks bar bookmark button star bookmarks menu copy url arc no bookmarks"),
+    command_bar::APPEARANCE_NEW_TAB_OPENS,
+    command_bar::NEW_TAB_LAYOUT,
+    command_bar::SHOW_PINNED,
     row("appearance.pageFrame", Appearance, "Page frame", "Frame around the page", Control::Custom(C::PageFrame))
         .says("0 is borderless.")
         .keys("border borderless edge to edge margin inset padding rounded corners corner radius frame gap full bleed arc compact no borders frameless borderless mode")

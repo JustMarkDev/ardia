@@ -158,6 +158,8 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "commandBarPlacement",
         "must be field, centred or centredOnClick",
     ),
+    ("newTabCommandBar", "must be expanded or compact"),
+    ("commandBarShowPinned", "must be true, false or null"),
     ("spacesFollowAppearance", "must be true or false"),
     ("adaptTextToColor", "must be true or false"),
     ("showProfileDots", "must be true or false"),

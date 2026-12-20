@@ -186,20 +186,22 @@ stays off until that's decided.
 
 ### The command bar's start
 
-`settings.commandBarStart` sets what a new tab's command bar (⌘T, with New Tab opening the command bar) lists before
-you type. It has no Settings row: plugins (github.com/ardia-browser/plugins) and people write it here.
+`settings.newTabCommandBar` controls how the new tab command bar opens. Appearance offers `expanded` (the default)
+and `compact`. Compact shows the search field and can also show pinned tab rows. Typing opens the full command bar.
+
+`settings.commandBarShowPinned` controls pinned tab rows before typing in either mode. A boolean takes precedence over
+`commandBarStart.openTabs.hidePinned`. When both are unset, Expanded shows pinned tabs and Compact hides them.
+
+`settings.commandBarStart` configures the list before typing. Plugins and users can set it in the config file.
 
 ```json
 "commandBarStart": { "openTabs": { "hidePinned": true, "hideTopApps": true, "limit": 5 } }
 ```
 
-- `openTabs.hidePinned` leaves out pinned tabs (the sidebar's pinned rows), `openTabs.hideTopApps` leaves out Top Apps
-  (the tiles). Typing still finds every open tab.
+- `openTabs.hidePinned` sets the pinned-tab default when `commandBarShowPinned` is unset. `openTabs.hideTopApps` leaves
+  out Top Apps (the tiles) in Expanded. Compact lists only pinned tab rows when enabled. Typing still finds open tabs.
 - `openTabs.limit` (0–20, default 8) is how many open tabs it lists; 0 lists none.
 - Any other key, or a value of the wrong type, makes the whole setting invalid. `{}` is Ardia's default.
-- Code: `state/omnibox/commandBarStart.ts`, used by `useOpenTabsStart` (`components/omnibox/dropdownStart.ts`).
-  Telemetry: `settings_snapshot` carries `setting_commandBarStart_hidePinned`, `_hideTopApps` and `_limit` with their
-  defaults.
 
 ### Press motion and folder style
 

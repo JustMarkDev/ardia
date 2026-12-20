@@ -11,8 +11,8 @@ use ardia_theme::layout::{
     DEFAULT_SIDEBAR_WIDTH, FrameRules, PAGE_FRAME_DEFAULT, PAGE_FRAME_MAX, PAGE_FRAME_MIN,
 };
 use indexmap::IndexMap;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 string_enum!(NewTabPosition { Top = "top", Bottom = "bottom", NextToCurrent = "nextToCurrent" } default Bottom);
@@ -21,6 +21,7 @@ string_enum!(CaptionWeight { Regular = "regular", Medium = "medium", Bold = "bol
 string_enum!(TabStripMode { Classic = "classic", Simple = "simple", Genius = "genius" } default Simple);
 string_enum!(ContainerIndicator { Tint = "tint", Lines = "lines", Glossy = "glossy" } default Tint);
 string_enum!(NewTabOpens { Page = "page", CommandBar = "commandBar" } default Page);
+string_enum!(NewTabCommandBar { Expanded = "expanded", Compact = "compact" } default Expanded);
 string_enum!(AfterClosingTab { PreviouslyActive = "previouslyActive", TabAbove = "tabAbove", TabBelow = "tabBelow" } default PreviouslyActive);
 string_enum!(TabSwitcherOrder { Recent = "recent", InOrder = "inOrder" } default Recent);
 string_enum!(TabSwitcherProfiles { Current = "current", All = "all" } default Current);
@@ -500,6 +501,8 @@ settings! {
     sliding_tab_highlight: "slidingTabHighlight" => bool = true, any, true;
     command_bar_placement: "commandBarPlacement" => CommandBarPlacement = CommandBarPlacement::Field, any, true;
     command_bar_start: "commandBarStart" => Value = empty_object(), command_bar_start, false;
+    new_tab_command_bar: "newTabCommandBar" => NewTabCommandBar = NewTabCommandBar::Expanded, any, true;
+    command_bar_show_pinned: "commandBarShowPinned" => Option<bool> = None, any, true;
     press_motion: "pressMotion" => PressMotion = PressMotion::Still, any, false;
     folder_style: "folderStyle" => FolderStyle = FolderStyle::Profile, any, false;
     live_folder_icon: "liveFolderIcon" => LiveFolderIcon = LiveFolderIcon::Folder, any, false;
@@ -532,75 +535,8 @@ settings! {
     reader_font: "readerFont" => ReaderFont = ReaderFont::Serif, any, true;
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct SettingsMeta {
-    #[serde(default, deserialize_with = "crate::json::lenient")]
-    pub chosen: Vec<String>,
-    #[serde(default, deserialize_with = "crate::json::lenient")]
-    pub inferred: Vec<String>,
-    #[serde(
-        rename = "chosenAt",
-        default,
-        deserialize_with = "chosen_at",
-        serialize_with = "whole_stamps",
-        skip_serializing_if = "IndexMap::is_empty"
-    )]
-    pub chosen_at: IndexMap<String, f64>,
-}
-
-fn chosen_at<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<IndexMap<String, f64>, D::Error> {
-    Ok(stamps(Some(&Value::deserialize(deserializer)?)))
-}
-
-fn whole_stamps<S: serde::Serializer>(
-    stamps: &IndexMap<String, f64>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    stamps
-        .iter()
-        .map(|(key, at)| (key, crate::json::js_number(*at)))
-        .collect::<IndexMap<_, _>>()
-        .serialize(serializer)
-}
-
-fn stamps(value: Option<&Value>) -> IndexMap<String, f64> {
-    value
-        .and_then(Value::as_object)
-        .map(|fields| {
-            fields
-                .iter()
-                .filter_map(|(key, at)| {
-                    at.as_f64()
-                        .filter(|at| at.is_finite())
-                        .map(|at| (key.clone(), at))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-impl SettingsMeta {
-    pub fn from_value(value: Option<&Value>) -> Self {
-        let fields = value.and_then(Value::as_object);
-        SettingsMeta {
-            chosen: crate::json::strings(fields.and_then(|f| f.get("chosen"))),
-            inferred: crate::json::strings(fields.and_then(|f| f.get("inferred"))),
-            chosen_at: stamps(fields.and_then(|f| f.get("chosenAt"))),
-        }
-    }
-
-    pub fn stamp_chosen<'a>(&mut self, keys: impl IntoIterator<Item = &'a String>, now: f64) {
-        for key in keys {
-            self.chosen_at.insert(key.clone(), now);
-        }
-    }
-
-    pub fn chosen_here(&self, key: &str) -> bool {
-        self.chosen.iter().any(|k| k == key) && !self.inferred.iter().any(|k| k == key)
-    }
-}
+mod meta;
+pub use meta::SettingsMeta;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SettingsPatch(pub Vec<(String, Value)>);
@@ -794,6 +730,17 @@ impl Settings {
         }
     }
 
+    pub fn command_bar_shows_pinned(&self) -> bool {
+        self.command_bar_show_pinned
+            .or_else(|| {
+                self.command_bar_start
+                    .pointer("/openTabs/hidePinned")
+                    .and_then(Value::as_bool)
+                    .map(|hidden| !hidden)
+            })
+            .unwrap_or(self.new_tab_command_bar == NewTabCommandBar::Expanded)
+    }
+
     pub fn split_link_modifier(&self) -> SplitLinkModifier {
         if self.split_link_modifier == SplitLinkModifier::Alt
             && self.peek_modifier == PeekModifier::Alt
@@ -900,7 +847,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 160);
+        assert_eq!(SETTINGS.len(), 162);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 
@@ -1414,11 +1361,8 @@ mod tests {
             .as_object()
             .unwrap()
             .clone();
-        let mut meta = SettingsMeta {
-            chosen: vec!["cmdClickCreatesTabGroup".into()],
-            inferred: vec![],
-            chosen_at: IndexMap::new(),
-        };
+        let mut meta = SettingsMeta::default();
+        meta.chosen.push("cmdClickCreatesTabGroup".into());
         assert!(with_retired_defaults(&mut saved, &mut meta, false));
         assert!(!saved.contains_key("hideToolbarWhileScrolling"));
         assert!(saved.contains_key("cmdClickCreatesTabGroup"));
@@ -1442,11 +1386,8 @@ mod tests {
         .as_object()
         .unwrap()
         .clone();
-        let mut memory_meta = SettingsMeta {
-            chosen: vec!["sleepUnusedTabsAfter".into()],
-            inferred: vec![],
-            chosen_at: IndexMap::new(),
-        };
+        let mut memory_meta = SettingsMeta::default();
+        memory_meta.chosen.push("sleepUnusedTabsAfter".into());
         assert!(with_retired_defaults(
             &mut memory_saved,
             &mut memory_meta,

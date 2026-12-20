@@ -116,13 +116,30 @@ pub fn run_cycle(
     scope: &str,
     state: &mut ScopeState,
     device: &str,
+    adapters: Vec<Box<dyn Adapter>>,
+) {
+    run_cycle_with_clock(
+        transport,
+        scope,
+        state,
+        device,
+        adapters,
+        &ardia_state::store::now_ms,
+    );
+}
+
+pub fn run_cycle_with_clock(
+    transport: &MemoryTransport,
+    scope: &str,
+    state: &mut ScopeState,
+    device: &str,
     mut adapters: Vec<Box<dyn Adapter>>,
+    now: &dyn Fn() -> i64,
 ) {
     let mut clock = Clock::new(device, None);
     for record in state.records.values() {
         clock.observe(&record.h);
     }
-    let now = ardia_state::store::now_ms;
     sync_scope(SyncScopeArgs {
         scope,
         state,
@@ -130,7 +147,7 @@ pub fn run_cycle(
         adapters: &mut adapters,
         clock: &mut clock,
         device,
-        now: &now,
+        now,
         options: ScopeOptions::default(),
     })
     .expect("the cycle runs");

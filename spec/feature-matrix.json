@@ -331,6 +331,11 @@
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
+    "commandBarShowPinned": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
     "commandBarStart": {
       "desktop": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
@@ -566,6 +571,11 @@
       "desktop": "implemented",
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
       "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
+    "newTabCommandBar": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
     "newTabLinksOpenIn": {
       "desktop": "implemented",

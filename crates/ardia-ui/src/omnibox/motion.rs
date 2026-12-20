@@ -419,7 +419,7 @@ pub(crate) fn panel_layer_with_owner(
         return open.then(|| view::command_panel(c, panel));
     }
     let now = motion_clock::now();
-    let room = view::list_room(c, variant);
+    let room = view::list_room(c, variant, panel.compact_at_start(&c.state.settings));
     let target_list = view::list_height(c, variant, panel.result.items.len()).min(room);
     let (shown, field_fade_end, look_list, moving, ghost) = PANELS.with(|panels| {
         let mut panels = panels.borrow_mut();

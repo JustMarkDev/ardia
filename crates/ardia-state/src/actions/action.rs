@@ -529,6 +529,10 @@ pub enum Action {
         patch: SettingsPatch,
         from_sync: bool,
     },
+    ApplySyncedSettings {
+        patch: SettingsPatch,
+        choice_revisions: Vec<(String, u64)>,
+    },
     InferSettings {
         patch: SettingsPatch,
     },

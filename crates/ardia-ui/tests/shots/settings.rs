@@ -52,6 +52,40 @@ pub(super) fn shoot_the_look_previews_per_profile_color() {
     }
 }
 
+pub(super) fn shoot_new_tab_command_bar() {
+    for appearance in ["light", "dark"] {
+        let mut shot = Shot::settings(
+            Pane::Appearance,
+            SettingsPatch::new()
+                .set("appearance", appearance)
+                .set("newTabOpens", "commandBar")
+                .set("newTabCommandBar", "compact"),
+            |_| {},
+        );
+        shot.cx
+            .update_window(shot.handle, |root, _, cx| {
+                root.downcast::<ardia_ui::settings::SettingsWindowView>()
+                    .expect("settings")
+                    .update(cx, |view, cx| {
+                        view.reveal("appearance.commandBarShowPinned", cx)
+                    });
+            })
+            .expect("settings open");
+        shot.settle();
+        ardia_ui::sidebar::motion_clock::advance(std::time::Duration::from_secs(1));
+        shot.settle();
+        let popup = bounds_of(&mut shot, "setting:appearance.newTabOpens");
+        let pinned = bounds_of(&mut shot, "setting:appearance.commandBarShowPinned");
+        let top = (f32::from(popup.top()) - 25.0).max(0.0) as u32;
+        let bottom = f32::from(pinned.bottom()).ceil() as u32;
+        shot.save(
+            &format!("new-tab-command-bar-{appearance}"),
+            top,
+            bottom - top,
+        );
+    }
+}
+
 pub(super) fn shoot_the_on_launch_choices_in_settings() {
     for appearance in ["light", "dark"] {
         let mut shot = Shot::settings(

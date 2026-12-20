@@ -27,7 +27,10 @@ pub(super) fn suggestion_list(
         || chrome_slots::inspection::inspecting(SlotId::OmniboxResultRow);
     let rows_in = look.as_ref().and_then(|l| l.rows_in);
     let height = look.as_ref().map_or_else(
-        || list_height(c, variant, shown).min(list_room(c, variant)),
+        || {
+            let room = list_room(c, variant, panel.compact_at_start(&c.state.settings));
+            list_height(c, variant, shown).min(room)
+        },
         |look| look.height,
     );
     if super::snap(c, height) <= 0.0 {

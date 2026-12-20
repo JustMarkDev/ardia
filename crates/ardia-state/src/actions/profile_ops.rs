@@ -312,10 +312,6 @@ impl Tx<'_> {
         Ok(())
     }
 
-    pub(super) fn update_settings(&mut self, patch: &SettingsPatch, from_sync: bool) {
-        self.write_settings(patch, from_sync, false);
-    }
-
     pub(super) fn write_settings(
         &mut self,
         patch: &SettingsPatch,

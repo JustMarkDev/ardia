@@ -37,9 +37,14 @@ pub fn field_height(c: &Chrome, variant: Variant) -> f32 {
     2.0 * panel_inset(c, variant.hero()) + snap(c, fitted_field_row(c, variant))
 }
 
-pub fn list_room(c: &Chrome, variant: Variant) -> f32 {
+pub fn list_room(c: &Chrome, variant: Variant, compact_at_start: bool) -> f32 {
     let top = snap(c, panel_frame(c, variant, true).top);
-    (snap(c, c.layout.height) - top - panel_height(c, variant, 0.0)).max(0.0)
+    let fixed_height = if compact_at_start {
+        field_height(c, variant)
+    } else {
+        panel_height(c, variant, 0.0)
+    };
+    (snap(c, c.layout.height) - top - fixed_height).max(0.0)
 }
 
 pub(super) fn fit_toolbar(c: &Chrome, mut frame: Frame, reach: f32) -> Frame {

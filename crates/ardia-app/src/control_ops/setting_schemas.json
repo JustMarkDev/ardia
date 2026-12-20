@@ -1483,7 +1483,7 @@
   "key": "commandBarStart",
   "schema": {
    "type": "object",
-   "description": "What a new tab's command bar (⌘T) lists before you type. Set by plugins in config.json; there is no Settings row.",
+   "description": "What a new tab's command bar (⌘T) lists before you type.",
    "additionalProperties": false,
    "properties": {
     "openTabs": {
@@ -1492,11 +1492,11 @@
      "properties": {
       "hidePinned": {
        "type": "boolean",
-       "description": "Leave out pinned tabs (the sidebar's pinned rows)."
+       "description": "Leave out pinned tab rows when commandBarShowPinned is unset."
       },
       "hideTopApps": {
        "type": "boolean",
-       "description": "Leave out Top Apps (the pinned tiles)."
+       "description": "Leave out Top Apps (the pinned tiles) in Expanded."
       },
       "limit": {
        "type": "integer",
@@ -1511,6 +1511,33 @@
   "default": {},
   "writable": true,
   "synced": false
+ },
+ {
+  "key": "newTabCommandBar",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "expanded",
+    "compact"
+   ],
+   "description": "How the new tab command bar opens before you type."
+  },
+  "default": "expanded",
+  "writable": true,
+  "synced": true
+ },
+ {
+  "key": "commandBarShowPinned",
+  "schema": {
+   "type": [
+    "boolean",
+    "null"
+   ],
+   "description": "Show pinned tab rows before typing. Null follows commandBarStart or the layout default."
+  },
+  "default": null,
+  "writable": true,
+  "synced": true
  },
  {
   "key": "pressMotion",

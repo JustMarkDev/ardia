@@ -46,6 +46,7 @@ mod profile_ops;
 mod rearrange;
 mod reduce;
 mod reopen;
+mod settings_ops;
 mod shared_ungroup;
 mod split_ops;
 mod split_origins;
@@ -885,6 +886,10 @@ impl<'a> Tx<'a> {
                 self.update_settings(&patch, from_sync);
                 Ok(())
             }
+            Action::ApplySyncedSettings {
+                patch,
+                choice_revisions,
+            } => self.apply_synced_settings(&patch, &choice_revisions),
             Action::InferSettings { patch } => {
                 self.write_settings(&patch, false, true);
                 Ok(())

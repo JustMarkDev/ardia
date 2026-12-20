@@ -723,6 +723,68 @@ fn settings_popups_pick_values_and_use_native_menus_when_available(cx: &mut Test
 }
 
 #[gpui::test]
+fn compact_new_tab_is_configurable_entirely_from_appearance(cx: &mut TestAppContext) {
+    let mut settings = Win::settings_on(cx, "settings-pane:Appearance");
+    settings.reveal("appearance.newTabOpens");
+    assert!(
+        settings
+            .bounds("card:appearance.newTabCommandBar:compact")
+            .is_none()
+    );
+    assert!(settings.bounds("toggle:commandBarShowPinned").is_none());
+    settings.host.set_menu_pick(Some(Some("commandBar".into())));
+    settings.click("popup:appearance.newTabOpens");
+    assert_eq!(
+        settings.cfg().new_tab_opens(),
+        ardia_state::settings::NewTabOpens::CommandBar
+    );
+    assert!(
+        settings
+            .bounds("card:appearance.newTabCommandBar:compact")
+            .is_some()
+    );
+    assert!(settings.bounds("toggle:commandBarShowPinned").is_none());
+    settings.reveal("appearance.newTabCommandBar");
+    let compact_picture = settings
+        .bounds("card:appearance.newTabCommandBar:compact:picture")
+        .expect("Compact picture");
+    let expanded_picture = settings
+        .bounds("card:appearance.newTabCommandBar:expanded:picture")
+        .expect("Expanded picture");
+    let compact_panel = settings
+        .bounds("compact-preview-panel")
+        .expect("Compact illustration");
+    assert_eq!(compact_picture.size.height, expanded_picture.size.height);
+    assert!((compact_panel.center().x - compact_picture.center().x).abs() <= px(0.5));
+    assert!((compact_panel.center().y - compact_picture.center().y).abs() <= px(0.5));
+    settings.click("card:appearance.newTabCommandBar:compact");
+    assert_eq!(
+        settings.cfg().new_tab_command_bar,
+        ardia_state::settings::NewTabCommandBar::Compact,
+    );
+    assert!(settings.bounds("toggle:commandBarShowPinned").is_some());
+    settings.reveal("appearance.commandBarShowPinned");
+    settings.click("toggle:commandBarShowPinned");
+    assert_eq!(settings.cfg().command_bar_show_pinned, Some(true));
+    settings.click("toggle:commandBarShowPinned");
+    assert_eq!(settings.cfg().command_bar_show_pinned, Some(false));
+
+    settings.click("card:appearance.newTabCommandBar:expanded");
+    assert_eq!(settings.cfg().command_bar_show_pinned, None);
+    assert!(settings.cfg().command_bar_shows_pinned());
+    assert!(settings.bounds("toggle:commandBarShowPinned").is_none());
+    settings.click("card:appearance.newTabCommandBar:compact");
+    settings.host.set_menu_pick(Some(Some("page".into())));
+    settings.click("popup:appearance.newTabOpens");
+    assert!(
+        settings
+            .bounds("card:appearance.newTabCommandBar:compact")
+            .is_none()
+    );
+    assert!(settings.bounds("toggle:commandBarShowPinned").is_none());
+}
+
+#[gpui::test]
 fn sidebar_text_size_slider_keys_and_menu_resize_the_sidebar_live(cx: &mut TestAppContext) {
     use ardia_theme::SidebarTextSize;
     use ardia_theme::layout::sidebar;

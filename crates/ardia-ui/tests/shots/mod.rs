@@ -301,6 +301,10 @@ pub fn main() {
             settings::shoot_settings_in_each_language,
         ),
         (
+            "new-tab-command-bar-settings",
+            settings::shoot_new_tab_command_bar,
+        ),
+        (
             "browser-languages",
             settings::shoot_the_browser_window_in_each_language,
         ),
