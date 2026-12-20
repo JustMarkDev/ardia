@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Debug
 import android.util.Log
+import com.ardia.browser.ImageTrim
 import com.facebook.drawee.backends.pipeline.Fresco
 import com.facebook.imagepipeline.core.ImagePipelineFactory
 import java.io.File
@@ -15,8 +16,7 @@ import java.io.File
 object ImageMemory {
     private var watching = false
 
-    fun clearsOn(level: Int): Boolean =
-        level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+    fun clearsOn(level: Int): Boolean = ImageTrim.clearsOn(level)
 
     fun forget(file: File): Int {
         if (!Fresco.hasBeenInitialized()) return 0

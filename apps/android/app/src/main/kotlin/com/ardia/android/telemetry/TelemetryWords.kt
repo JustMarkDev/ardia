@@ -111,7 +111,7 @@ object TelemetryWords {
                 SentItem("How long Ardia took to open, from when Android started it to its first screen", listOf("perf_launch", "launch_ms")),
                 SentItem(
                     "When Ardia stopped unexpectedly while sharing was on: what kind of stop it was (a crash, a hang, running out of memory, using too much of the phone, or Android ending it), its cause from a fixed list of the reasons Android gives, whether Ardia was on screen, and roughly how long ago it was. Sent when Ardia next opens or comes back to the front, at most 10 per launch. Never what you were doing",
-                    listOf("app_crashed", "kind", "reason", "foreground", "ago"),
+                    listOf("app_crashed", "app_background_evicted", "kind", "reason", "foreground", "ago"),
                 ),
             ),
         ),

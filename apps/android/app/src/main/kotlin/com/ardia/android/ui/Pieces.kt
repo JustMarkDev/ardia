@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ardia.browser.BrowserUrl
+import com.ardia.browser.ImageTrim
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -111,6 +112,10 @@ fun BarIconButton(
 
 object FaviconCache {
     private val memory = LruCache<String, ImageBitmap>(128)
+    private val images = ImageTrim(memory::evictAll)
+
+    fun trimImages(level: Int) = images.trim(level)
+
     private val missing = HashSet<String>()
     private val inFlight = ConcurrentHashMap<String, Deferred<ImageBitmap?>>()
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -124,6 +129,7 @@ object FaviconCache {
         val key = keyOf(url, longestSide)
         cached(url, longestSide)?.let { return it }
         if (synchronized(missing) { key in missing }) return null
+        val started = images.generation
         val deferred = inFlight.computeIfAbsent(key) {
             ioScope.async {
                 try {
@@ -140,7 +146,7 @@ object FaviconCache {
                         }
                     }.getOrNull()
                     if (loaded != null) {
-                        memory.put(key, loaded)
+                        images.retain(started) { memory.put(key, loaded) }
                     } else if (permanentlyMissing) {
                         synchronized(missing) { missing.add(key) }
                     }

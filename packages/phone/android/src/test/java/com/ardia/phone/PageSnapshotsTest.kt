@@ -86,11 +86,11 @@ class PageSnapshotsTest {
     }
 
     @Test
-    fun theImageCacheIsClearedWhenAndroidAsksForMemoryNotWhenTheAppMerelyLeavesTheScreen() {
+    fun theImageCacheIsClearedUnderPressureAndWhenTheAppLeavesTheScreen() {
         assertEquals(false, ImageMemory.clearsOn(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
         assertEquals(true, ImageMemory.clearsOn(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
         assertEquals(true, ImageMemory.clearsOn(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL))
-        assertEquals(false, ImageMemory.clearsOn(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
+        assertEquals(true, ImageMemory.clearsOn(android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
         assertEquals(true, ImageMemory.clearsOn(android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND))
         assertEquals(true, ImageMemory.clearsOn(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE))
     }

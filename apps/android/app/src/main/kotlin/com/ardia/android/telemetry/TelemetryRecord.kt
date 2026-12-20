@@ -36,7 +36,11 @@ sealed interface PhoneEvent {
     }
 
     data class AppCrashed(val report: CrashReport) : PhoneEvent {
-        override val name: String = "app_crashed"
+        override val name: String = if (report.reason == CrashReason.LowMemory && report.foreground == Foreground.No) {
+            "app_background_evicted"
+        } else {
+            "app_crashed"
+        }
         override val props: Map<String, FieldValue> get() = mapOf(
             "kind" to FieldValue.Text(report.kind.wire),
             "reason" to FieldValue.Text(report.reason.wire),

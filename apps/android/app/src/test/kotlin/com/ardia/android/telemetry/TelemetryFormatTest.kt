@@ -18,7 +18,36 @@ class TelemetryFormatTest {
         PhoneEvent.PerfLaunch(900),
         PhoneEvent.UsageCounts(mapOf(Counted.TabsOpened to 3L)),
         PhoneEvent.AppCrashed(CrashReport(CrashKind.Crash, CrashReason.JavaCrash, Foreground.Yes, CrashAge.UnderHour)),
+        PhoneEvent.AppCrashed(CrashReport(CrashKind.Memory, CrashReason.LowMemory, Foreground.No, CrashAge.UnderDay)),
     )
+
+    @Test
+    fun backgroundMemoryReclaimsAreReportedSeparatelyAcrossAllAges() {
+        val now = 1_765_584_000_000L
+        val reasons = listOf(
+            ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_CRASH,
+            ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_INITIALIZATION_FAILURE,
+            ApplicationExitInfo.REASON_ANR, ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE, ApplicationExitInfo.REASON_SIGNALED,
+        )
+        val importance = listOf(
+            ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND,
+            ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE,
+            ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED,
+            ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE,
+        )
+        for (reason in reasons) for (level in importance) for (age in listOf(1L, 3_600_000L, 86_400_000L)) {
+            val seen = ExitSeen(reason, level, now - age, mainProcess = true)
+            val report = ExitReports.pick(listOf(seen), 0L, 0L, now).single()
+            val event = PhoneEvent.AppCrashed(report)
+            val reclaimed = reason == ApplicationExitInfo.REASON_LOW_MEMORY && level > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+            assertEquals(if (reclaimed) "app_background_evicted" else "app_crashed", event.name)
+            assertEquals(FieldValue.Text(CrashAge.of(age).wire), event.props["ago"])
+            if (reclaimed) {
+                assertEquals(FieldValue.Text("low_memory"), event.props["reason"])
+                assertEquals(FieldValue.Text("no"), event.props["foreground"])
+            }
+        }
+    }
 
     @Test
     fun theBodyIsTheOtlpShapeThePhoneAppSends() {

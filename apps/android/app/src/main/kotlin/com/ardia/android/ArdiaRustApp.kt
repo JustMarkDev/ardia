@@ -18,6 +18,7 @@ import com.ardia.android.sync.SyncProcessWatch
 import com.ardia.android.system.AppLinkPreferences
 import com.ardia.android.system.SystemEntryPoints
 import com.ardia.android.telemetry.NativeTelemetry
+import com.ardia.android.ui.FaviconCache
 import com.ardia.android.update.AppUpdates
 import com.ardia.browser.DevelopmentWebViewEngine
 import kotlinx.coroutines.CoroutineScope
@@ -135,7 +136,19 @@ class ArdiaRustApp : Application(), SyncOwner {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        trimMemory(level)
+    }
+
+    @Deprecated("Deprecated in Android")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+    }
+
+    private fun trimMemory(level: Int) {
+        FaviconCache.trimImages(level)
         val ready = launchState.value as? Launch.Ready ?: return
+        ready.browser.pictures.trimImages(level)
         scope.launch(Dispatchers.IO) { ready.browser.store.core.trimMemory() }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) ready.browser.engine.discardBackgroundPages()
     }

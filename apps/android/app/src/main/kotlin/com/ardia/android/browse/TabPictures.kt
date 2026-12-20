@@ -7,14 +7,12 @@ import android.util.LruCache
 import android.view.View
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.ardia.browser.ImageTrim
 import com.ardia.browser.Page
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -26,18 +24,27 @@ class TabPictures(context: Context) {
     private val memory = object : LruCache<String, ImageBitmap>(MEMORY_BYTES) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * BYTES_PER_PIXEL
     }
-    private val revisionState = MutableStateFlow(0L)
-    val revision: StateFlow<Long> = revisionState.asStateFlow()
+    private val images = ImageTrim(memory::evictAll)
+    internal val imageGeneration: Long get() = images.generation
+
+    fun trimImages(level: Int) = images.trim(level)
+
+    private val publication = PicturePublication(images)
+    val revision = publication.revision
 
     fun cached(id: String): ImageBitmap? = memory.get(id)
 
     suspend fun load(id: String, file: String?): ImageBitmap? {
+        val observed = revision.value
         memory.get(id)?.let { return it }
         val name = file ?: return null
+        val started = images.generation
         return withContext(Dispatchers.IO) {
             val path = File(folder, File(name).name)
             if (!path.isFile) return@withContext null
-            BitmapFactory.decodeFile(path.path)?.asImageBitmap()?.also { memory.put(id, it) }
+            BitmapFactory.decodeFile(path.path)?.asImageBitmap()?.also { image ->
+                publication.decoded(started, observed) { if (memory.get(id) == null) memory.put(id, image) }
+            }
         }
     }
 
@@ -45,11 +52,20 @@ class TabPictures(context: Context) {
     private val generations = ConcurrentHashMap<String, Long>()
     private val nextGeneration = AtomicLong(0L)
 
-    suspend fun save(id: String, bitmap: Bitmap): String? {
-        generations[id] = nextGeneration.incrementAndGet()
-        memory.put(id, bitmap.asImageBitmap())
-        revisionState.value += 1
-        return withContext(Dispatchers.IO) {
+    suspend fun save(id: String, bitmap: Bitmap, started: Long): String? {
+        val gen = nextGeneration.incrementAndGet()
+        generations[id] = gen
+        return publication.save(
+            started,
+            cache = { memory.put(id, bitmap.asImageBitmap()) },
+            invalidate = { if (generations[id] == gen) memory.remove(id) },
+        ) {
+            write(id, bitmap)
+        }
+    }
+
+    private suspend fun write(id: String, bitmap: Bitmap): String? =
+        withContext(Dispatchers.IO) {
             val name = "$id.webp"
             val target = File(folder, name)
             val staged = File(folder, "$name.partial")
@@ -62,13 +78,11 @@ class TabPictures(context: Context) {
             }
             name
         }
-    }
 
     fun forget(id: String) {
         val gen = nextGeneration.incrementAndGet()
         generations[id] = gen
-        memory.remove(id)
-        revisionState.value += 1
+        publication.publish { memory.remove(id) }
         ioScope.launch {
             if (generations[id] == gen) File(folder, "$id.webp").delete()
         }
