@@ -15,7 +15,7 @@ struct DeckBottomBar: View {
   private var incognito: Bool { deck.side.isIncognito }
 
   var body: some View {
-    GlassEffectContainer(spacing: gap) {
+    GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
       HStack(spacing: gap) {
         if deck.snapshot.syncOn {
           Button {

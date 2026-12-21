@@ -17,14 +17,14 @@ struct DisplayCornerTests {
     Expected(width: 375, height: 667, corner: 0, edge: 16, gap: 16),
     Expected(width: 375, height: 812, corner: 39, edge: 16, gap: 16),
     Expected(width: 414, height: 896, corner: 39, edge: 16, gap: 16),
-    Expected(width: 360, height: 780, corner: 44, edge: 20, gap: 8),
-    Expected(width: 390, height: 844, corner: 47.33, edge: 20, gap: 8),
-    Expected(width: 428, height: 926, corner: 53.33, edge: 20, gap: 8),
-    Expected(width: 393, height: 852, corner: 55, edge: 20, gap: 8),
-    Expected(width: 430, height: 932, corner: 55, edge: 20, gap: 8),
-    Expected(width: 402, height: 874, corner: 62, edge: 20, gap: 8),
-    Expected(width: 420, height: 912, corner: 62, edge: 20, gap: 8),
-    Expected(width: 440, height: 956, corner: 62, edge: 20, gap: 8),
+    Expected(width: 360, height: 780, corner: 44, edge: 20, gap: 12),
+    Expected(width: 390, height: 844, corner: 47.33, edge: 20, gap: 12),
+    Expected(width: 428, height: 926, corner: 53.33, edge: 20, gap: 12),
+    Expected(width: 393, height: 852, corner: 55, edge: 20, gap: 12),
+    Expected(width: 430, height: 932, corner: 55, edge: 20, gap: 12),
+    Expected(width: 402, height: 874, corner: 62, edge: 20, gap: 12),
+    Expected(width: 420, height: 912, corner: 62, edge: 20, gap: 12),
+    Expected(width: 440, height: 956, corner: 62, edge: 20, gap: 12),
   ]
 
   @Test(arguments: rows)
@@ -92,5 +92,10 @@ struct DisplayCornerTests {
   @Test func `hit targets extend small visuals to 44`() {
     #expect(HitTarget.outset(forVisual: 30) == 7)
     #expect(HitTarget.outset(forVisual: 48) == 0)
+  }
+
+  @Test func `bar glass merge spacing stays below every resting bar gap`() {
+    #expect(GlassTokens.barMergeSpacing < BarInsets.concentricGap)
+    #expect(GlassTokens.barMergeSpacing < BarInsets.squareInset)
   }
 }

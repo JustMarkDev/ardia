@@ -10,19 +10,19 @@ import Testing
 
   @Test func `the bar sits at a 15 point bottom margin on a 402 by 874 iPhone`() {
     #expect(geometry.insets.edge == 20)
-    #expect(geometry.gap == 8)
+    #expect(geometry.gap == 12)
     #expect(geometry.row == CGRect(x: 20, y: 874 - 63, width: 402 - 40, height: 48))
     #expect(geometry.navButton(forward: false) == CGRect(x: 20, y: 811, width: 48, height: 48))
     #expect(geometry.plusButton == CGRect(x: 334, y: 811, width: 48, height: 48))
-    #expect(geometry.address == CGRect(x: 76, y: 811, width: 250, height: 48))
+    #expect(geometry.address == CGRect(x: 80, y: 811, width: 242, height: 48))
     #expect(geometry.centerY == 835)
-    #expect(geometry.sideSlide == 56)
+    #expect(geometry.sideSlide == 60)
   }
 
   @Test func `forward history widens the back button into a two slot capsule and narrows the address`() {
     #expect(geometry.navSlot == 44)
     #expect(geometry.navButton(forward: true) == CGRect(x: 20, y: 811, width: 88, height: 48))
-    #expect(geometry.address(forward: true) == CGRect(x: 116, y: 811, width: 210, height: 48))
+    #expect(geometry.address(forward: true) == CGRect(x: 120, y: 811, width: 202, height: 48))
     #expect(geometry.address(forward: false) == geometry.address)
     let largest = BarGeometry(screen: CGSize(width: 402, height: 874), fontScale: 3.1)
     #expect(largest.navSlot == 54)

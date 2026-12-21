@@ -161,7 +161,7 @@ private struct AppearancePhonePreview: View {
       .background(page)
 
       GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
-        HStack(spacing: Spacing.tight) {
+        HStack(spacing: Spacing.small) {
           barSurface(Circle(), barGlass: barGlass) {
             Image(systemName: "chevron.left")
               .textRole(.supporting)

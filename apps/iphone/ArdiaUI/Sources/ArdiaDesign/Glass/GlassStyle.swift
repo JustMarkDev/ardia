@@ -65,7 +65,7 @@ extension EnvironmentValues {
 }
 
 public enum GlassTokens {
-  public static let barMergeSpacing: CGFloat = 12
+  public static let barMergeSpacing: CGFloat = 0
   public static let deckHeaderSpacing: CGFloat = 8
   public static let incognitoClearTint = RGBA(red: 28, green: 29, blue: 34, alpha: 0.719)
   public static let searchFieldTint = SchemeColor(light: RGBA(.black, alpha: 0.06), dark: RGBA(.white, alpha: 0.10))
@@ -196,7 +196,7 @@ extension View {
     SpaceGradient(look: SpaceLook(preset: .blue), incognito: false, dark: false)
     VStack(spacing: Spacing.large) {
       GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
-        HStack(spacing: GlassTokens.barMergeSpacing) {
+        HStack(spacing: BarInsets.concentricGap) {
           Image(systemName: "square.on.square")
             .frame(width: BarInsets.control, height: BarInsets.control)
             .materializedGlass(shown, GlassTokens.glass(interactive: true, tint: nil, incognito: false), in: .circle)

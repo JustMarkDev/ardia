@@ -173,7 +173,7 @@ struct GlassBarSample: View {
     let plain = GlassTokens.glass(clarity: clarity, interactive: true, tint: nil, incognito: false)
     let tinted = GlassTokens.glass(clarity: clarity, interactive: true, tint: SpaceInk.glassTint(for: look, incognito: false), incognito: false)
     GlassEffectContainer(spacing: GlassTokens.barMergeSpacing) {
-      HStack(spacing: GlassTokens.barMergeSpacing) {
+      HStack(spacing: BarInsets.concentricGap) {
         Image(systemName: "square.on.square")
           .frame(width: BarInsets.control, height: BarInsets.control)
           .clarityGlass(plain, clarity: clarity, in: .circle)
