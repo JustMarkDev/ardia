@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: >-
           node prune-caches.mjs ${DRY_RUN:+"$DRY_RUN"}
-          --max-total-gb 7.5
+          --max-total-gb 6.5
           --reserve-largest
           --drop-prefix ardia-test-tsx-
           --drop-prefix xcode-cas-release-
@@ -65,15 +65,27 @@ jobs:
           --newest-only core-rs-exports-workspace-v2-Linux-
           --newest-only core-rs-rustup-v1-Linux-
           --newest-only core-rs-rustup-v1-Windows-
+          --main-only core-rs-rustup-v1-macOS-
+          --newest-only core-rs-rustup-v1-macOS-
+          --main-only update-helper-debs-v1-
+          --newest-only update-helper-debs-v1-
+          --main-only update-verify-Linux-
+          --newest-only update-verify-Linux-
           --newest-only apt-v1-ubuntu-24.04-x86_64-rust-mold-
           --newest-only cargo-xwin-v1-
           --drop-prefix gpui-windows-v3-
+          --drop-prefix gpui-windows-v4-
           --drop-prefix gpui-lint-windows-v1-
           --drop-prefix gpui-win-app-v3-x64-
           --drop-prefix gpui-win-app-v3-arm64-
           --drop-prefix gpui-win-app-v4-
+          --main-only windows-cargo-crates-v1-
+          --newest-only windows-cargo-crates-v1-
+          --newest-only gpui-win-verifier-v2-x64-
+          --newest-only gpui-win-verifier-v2-arm64-
           --newest-only gpui-win-verify-v1-x64-
           --newest-only gpui-win-verify-v1-arm64-
+          --newest-only inno-setup-
           --drop-prefix mobile-core-linux-v1-
           --drop-prefix mobile-core-android-v1-
           --drop-prefix mobile-core-gradle-v1-
@@ -134,22 +146,45 @@ jobs:
           --newest-only nextest-v1-macOS-ARM64-
           --newest-only nextest-v1-Windows-X64-
           --drop-prefix linux-tools-v1-
+          --main-only linux-tools-v2-main-full-
           --newest-only linux-tools-v2-main-full-
+          --main-only linux-tools-v2-arm64-main-full-
           --newest-only linux-tools-v2-arm64-main-full-
+          --main-only linux-appimage-v1-
           --newest-only linux-appimage-v1-x64-
           --newest-only linux-appimage-v1-arm64-
           --drop-prefix gpui-linux-verify-v1-
+          --main-only engine-linux-x64-v3-
           --newest-only engine-linux-x64-v3-
+          --main-only engine-linux-arm64-v3-
           --newest-only engine-linux-arm64-v3-
+          --main-only engine-win-x64-v1-
           --newest-only engine-win-x64-v1-
+          --main-only engine-win-arm64-v1-
           --newest-only engine-win-arm64-v1-
+          --newest-only 'engine-overlay-*-linux-x64-'
+          --newest-only 'engine-overlay-*-linux-arm64-'
+          --newest-only 'engine-overlay-*-win-x64-'
+          --newest-only frame-symbols-
           --newest-only series-base-
           --newest-only gpui-ubuntu-2404-dev-packages-X64-
           --newest-only apt-v1-ubuntu-24.04-x86_64-gpui-runtime-
           --newest-only apt-v1-ubuntu-24.04-x86_64-checks-
           --newest-only linux-fixtures-core-rs-v1-
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-gpui-
-          --newest-only apt-v1-ubuntu-24.04-x86_64-linux-scripts-
+          --newest-only apt-v1-ubuntu-24.04-x86_64-linux-scripts-debs-ostree-
+          --newest-only apt-v1-ubuntu-24.04-x86_64-linux-scripts-debs-flatpak-
+          --main-only apt-v2-ubuntu-24.04-
+          --newest-only apt-v2-ubuntu-24.04-x86_64-linux-release-tar-
+          --newest-only apt-v2-ubuntu-24.04-x86_64-linux-release-deb-
+          --newest-only apt-v2-ubuntu-24.04-x86_64-linux-release-rpm-
+          --newest-only apt-v2-ubuntu-24.04-x86_64-linux-release-appimage-
+          --newest-only apt-v2-ubuntu-24.04-x86_64-linux-release-flatpak-
+          --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-tar-
+          --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-deb-
+          --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-rpm-
+          --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-appimage-
+          --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-flatpak-
           --newest-only apt-v3-ubuntu-24.04-x86_64-linux-verify-
           --newest-only apt-v3-ubuntu-24.04-aarch64-linux-verify-
           --newest-only apt-v1-ubuntu-24.04-x86_64-linux-install-deb-
@@ -175,4 +210,6 @@ jobs:
           --newest-only checks-root-nm-
           --newest-only checks-vault-nm-
           --newest-only deploy-hexclave-nm-
+          --main-only node-cache-
+          --newest-only node-cache-
           --newest-only turbo- | tee -a "$GITHUB_STEP_SUMMARY"

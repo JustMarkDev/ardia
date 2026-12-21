@@ -10,7 +10,7 @@ repository's configured storage limit.
 Deletes the caches of pull requests that are no longer open, for each --drop-prefix key
 prefix every cache on every branch (a key no workflow makes any more), for each --main-only
 key prefix every cache outside main (open pull requests too: a cache only main should save),
-and for each --newest-only key prefix every cache but the newest one of each branch (longest matching prefix wins), since
+and for each --newest-only key prefix (optional * wildcard segments) every cache but the newest one of each branch (longest matching prefix wins), since
 a branch cannot restore another branch's cache. With --max-total-gb, it then deletes caches
 until the rest fit in that many GB: other branches' first, since every branch restores main's,
 then main's ordinary keys, then main's --prefer-main keys, each least recently used first.
@@ -32,6 +32,17 @@ export function pullNumberOf(ref) {
   return found ? Number(found[1]) : null;
 }
 
+export function matchesPrefix(key, pattern) {
+  if (!pattern.includes("*")) return key.startsWith(pattern);
+  const body = pattern
+    .split("*")
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join(".+");
+  return new RegExp(`^${body}`).test(key);
+}
+
+const prefixWeight = (pattern) => pattern.replace(/\*/g, "").length;
+
 export function plan({ caches, openPulls, newestOnly, mainOnly = [], preferMain = [], dropPrefixes = [], maxTotalBytes = Infinity, reserveLargest = false }) {
   const open = new Set(openPulls);
   const doomed = new Map();
@@ -51,13 +62,13 @@ export function plan({ caches, openPulls, newestOnly, mainOnly = [], preferMain 
       }
     }
   }
-  const prefixes = [...newestOnly].sort((a, b) => b.length - a.length);
+  const prefixes = [...newestOnly].sort((a, b) => prefixWeight(b) - prefixWeight(a) || b.length - a.length);
   const newestFirst = caches
     .filter((cache) => !doomed.has(cache.id))
     .sort((one, other) => other.createdAt.localeCompare(one.createdAt) || other.id - one.id);
   const seen = new Set();
   for (const cache of newestFirst) {
-    const prefix = prefixes.find((candidate) => cache.key.startsWith(candidate));
+    const prefix = prefixes.find((candidate) => matchesPrefix(cache.key, candidate));
     if (!prefix) continue;
     const slot = `${cache.ref}:${prefix}`;
     if (seen.has(slot)) doomed.set(cache.id, { ...cache, why: `${cache.ref} has a newer ${prefix} cache` });
