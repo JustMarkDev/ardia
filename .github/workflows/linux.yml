@@ -1728,15 +1728,23 @@ jobs:
             mkdir -p "$distro"
             mount="$distro:/var/cache/$cache"
             prepared="ardia-install-$SUITE"
+            rm -f "$logs/distro.status" "$logs/distro.status.part"
             (
-              for attempt in 1 2 3; do
-                docker pull -q "$image" && break
-                [ "$attempt" != 3 ] || exit 1
-                sleep $((attempt * 10))
-              done
-              trap 'docker rm -f "$prepared" >/dev/null 2>&1 || true' EXIT
-              docker run --name "$prepared" -e ARDIA_DNF_CACHE_HIT -v "$mount" -v "$PWD/scripts/linux/install-test-deps.sh:/deps.sh:ro" "$image" bash /deps.sh "$FAMILY"
-              docker commit --change 'ENV ARDIA_TOOLS_READY=1' "$prepared" "$prepared"
+              rc=0
+              bash -euo pipefail -s -- "$image" "$prepared" "$mount" "$FAMILY" <<'DISTRO' || rc=$?
+                image=$1 prepared=$2 mount=$3 family=$4
+                for attempt in 1 2 3; do
+                  docker pull -q "$image" && break
+                  [ "$attempt" != 3 ] || exit 1
+                  sleep $((attempt * 10))
+                done
+                trap 'docker rm -f "$prepared" >/dev/null 2>&1 || true' EXIT
+                docker run --name "$prepared" -e ARDIA_DNF_CACHE_HIT -v "$mount" -v "$PWD/scripts/linux/install-test-deps.sh:/deps.sh:ro" "$image" bash /deps.sh "$family"
+                docker commit --change 'ENV ARDIA_TOOLS_READY=1' "$prepared" "$prepared"
+          DISTRO
+              echo "$rc" >"$logs/distro.status.part"
+              mv "$logs/distro.status.part" "$logs/distro.status"
+              exit "$rc"
             ) >"$logs/distro.log" 2>&1 &
             distro_pid=$!
           fi
@@ -1818,16 +1826,21 @@ jobs:
           for entry in "${pull_pids[@]}"; do
             if wait "${entry%%:*}"; then prefetched+=("${entry#*:}"); fi
           done
-          if [ "$SUITE" != deb ]; then
+          if [ "$SUITE" != deb ] && [ "$FAMILY" != rpm ]; then
             rc=0
             wait "$distro_pid" || rc=$?
             cat "$logs/distro.log"
-            if [ "$FAMILY" = rpm ] || [ "$has_loader" = true ]; then
+            if [ "$has_loader" = true ]; then
               [ "$rc" = 0 ] || exit "$rc"
               prefetched+=("$prepared")
               export ARDIA_RPM_CACHE_MOUNT="$mount"
               echo "tested=true" >> "$GITHUB_OUTPUT"
             fi
+          elif [ "$FAMILY" = rpm ]; then
+            prefetched+=("$prepared")
+            export ARDIA_RPM_CACHE_MOUNT="$mount"
+            export ARDIA_RPM_PREPARED_WAIT_FILE="$logs/distro.status"
+            export ARDIA_RPM_PREPARED_LOG="$logs/distro.log"
           fi
           export ARDIA_PREFETCHED_IMAGES="${prefetched[*]}"
           case "$SUITE" in
@@ -1838,6 +1851,8 @@ jobs:
               ;;
             rpm-*)
               timeout -k 1m 25m scripts/linux/rpm-install-test.sh "$out/Ardia-$VERSION-linux-$CPU.rpm" "$prepared"
+              wait "$distro_pid" || true
+              echo "tested=true" >> "$GITHUB_OUTPUT"
               ;;
             flatpak-ubuntu)
               flatpak_rc=0

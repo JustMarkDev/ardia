@@ -31,7 +31,6 @@ version_of() {
   echo "${version/\~/-}"
 }
 new=$(version_of "$new_rpm")
-older=$(version_of "$older_rpm")
 wait_for_all() {
   local pid status=0
   for pid in "$@"; do wait "$pid" || status=1; done
@@ -51,12 +50,22 @@ sign() {
   cp "$source" "$folder/Ardia-$version-linux-$cpu.rpm"
   "$here/sign-release.sh" --cpu "$cpu" --dir "$folder" "$@" >/dev/null
 }
-sign "$out/older" "$older" "$older_rpm" --key "$out/keys/ardia.key" --public-key "$out/ardia.asc" &
-older_sign=$!
 sign "$out/good/v$new" "$new" "$new_rpm" --key "$out/keys/ardia.key" --public-key "$out/ardia.asc" &
 new_sign=$!
 sign "$out/foreign/v$new" "$new" "$new_rpm" --key "$out/keys/foreign.key" --public-key "$out/keys/foreign.asc" &
-wait_for_all "$older_sign" "$new_sign" "$!"
+foreign_sign=$!
+if [ -n "${ARDIA_RPM_OLDER_STATUS:-}" ]; then
+  deadline=$((SECONDS + 600))
+  until [ -f "$ARDIA_RPM_OLDER_STATUS" ] || (( SECONDS >= deadline )); do sleep 0.1; done
+  if [ ! -f "$ARDIA_RPM_OLDER_STATUS" ] || [ "$(cat "$ARDIA_RPM_OLDER_STATUS")" != 0 ]; then
+    wait_for_all "$new_sign" "$foreign_sign" || true
+    die "older build failed before signing"
+  fi
+fi
+older=$(version_of "$older_rpm")
+sign "$out/older" "$older" "$older_rpm" --key "$out/keys/ardia.key" --public-key "$out/ardia.asc" &
+older_sign=$!
+wait_for_all "$older_sign" "$new_sign" "$foreign_sign"
 find "$out/older" -name "$prefix*" -delete
 mkdir -p "$out/tampered"
 cp -al "$out/good/v$new" "$out/tampered/v$new"

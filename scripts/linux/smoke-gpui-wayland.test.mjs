@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import { inflateSync } from "node:zlib";
@@ -469,7 +470,7 @@ test("the Wayland smoke runs Ardia on sway with no X display, sees its page draw
   assert.ok(existsSync(join(out, "sway.log")));
 });
 
-describe("isolated wayland smoke scenarios", { concurrency: 2 }, () => {
+describe("isolated wayland smoke scenarios", { concurrency: Math.min(4, availableParallelism()) }, () => {
 test("a Wayland click on an extension in the page menu that opens no popup fails the smoke (#8400)", async (t) => {
   const { dir } = await failingWaylandSmoke(t, (dir) => {
     writeFileSync(join(dir, "extension-behaviour.json"), JSON.stringify({ opensPopup: false }));
@@ -495,8 +496,8 @@ test("fake tools that take longer to start than a stage's whole deadline still p
   const out = join(dir, "out");
   const procRoot = join(dir, "proc");
   writeFileSync(join(waylandApp(dir, procRoot, { loadsAt: { width: 1280, height: 799 } }), "libwayland-client.so.0"), "so");
-  const slow = { slowStartMs: 2100 };
-  const res = await runSmoke(waylandOptions(dir, out, procRoot, { swaymsg: fakeSwaymsg(dir, { ...slow, mapAfter: 2 }), wtype: fakeWtype(dir, slow), grim: fakeGrim(dir, { ...slow, resizesPage: true }) }));
+  const slow = { slowStartMs: 550 };
+  const res = await runSmoke(waylandOptions(dir, out, procRoot, { stageTimeoutMs: 500, frameTimeoutMs: 500, swaymsg: fakeSwaymsg(dir, { ...slow, mapAfter: 2 }), wtype: fakeWtype(dir, slow), grim: fakeGrim(dir, { ...slow, resizesPage: true }) }));
   assert.equal(res.ok, true, res.results.join("\n"));
   assert.equal(readFileSync(join(dir, "swaymsg-tree.log"), "utf8").trim().split("\n").length, 3);
   assert.equal(readFileSync(join(dir, "grim.log"), "utf8").trim().split("\n").filter((line) => line.includes("frame.ppm")).length, 2);
