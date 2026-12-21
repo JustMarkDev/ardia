@@ -178,6 +178,7 @@ LIBTEST_RACE_CHUNK_TESTS = 1
 CONTROL_WRITE_ORDERINGS = "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest"
 WINDOWS_RACE_WEIGHTS = {CONTROL_WRITE_ORDERINGS: 5400}
 LIBTEST_SINGLETON_WEIGHTS = (
+    (CONTROL_WRITE_ORDERINGS, 1420),
     ("race_lab::cold_init::class3_sync_cold_init", 1320),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 1150),
     ("tests::top_apps_boundary::a_row_swept_across_balanced_", 1050),
@@ -185,23 +186,27 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::top_apps_boundary::a_row_swept_across_", 1000),
     ("stateright_adapters::model::pinned_peers", 990),
     ("store::writer_tests::stateright_store::stateright_store", 960),
-    (CONTROL_WRITE_ORDERINGS, 900),
     ("groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks", 870),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar", 740),
+    ("tests::ntp_placement::command_t_in_minimalism_after_an_engine_backed_new_tab_", 650),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_top_strip", 630),
+    ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_below", 580),
     ("tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays", 540),
     ("gpui_chaos_isolation::seeded_shared_top_apps_and_link_isolation", 520),
     ("adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced", 500),
     ("store::a_stale_base_is_refused_so_a_dispatch_in_between_is_never_lost", 500),
     ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_", 480),
+    ("tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale", 450),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_reveal_in_the_sidebar", 440),
     ("stateright_sync", 410),
+    ("tests::peek_split_find::peek_commands_close_promote_zoom_mute_and_find_", 410),
     ("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write", 400),
+    ("shutdown_exit::a_", 350),
+    ("shutdown_exit::stalled_sync_", 350),
+    ("platform::backend::notifications::freedesktop::tests::an_unanswered_", 350),
     ("reduce_scale::a_page_update_and_a_tab_switch_cost_at_scale", 340),
-    ("tests::ntp_placement::command_t_in_minimalism_after_an_engine_backed_new_tab_", 320),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_top_strip", 330),
     ("tests::toast_frames::copying_again_keeps_the_shown_toast_", 320),
-    ("shutdown_exit::a_", 300),
-    ("shutdown_exit::stalled_sync_", 300),
-    ("platform::backend::notifications::freedesktop::tests::an_unanswered_", 300),
     ("store::harness::scenarios::migrating_each_legacy_shape_keeps_the_safety_invariants_at_every_crash_point", 300),
     ("model_check::bookmarks::bookmarks", 280),
     ("stateright_adapters::model::bookmark_peers", 260),
@@ -209,7 +214,6 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::top_apps_scale::top_apps_keep_their_columns_", 240),
     ("model_check::panes::mirrors", 240),
     ("stateright_adapters::model::settings_and_tabs_peers", 240),
-    ("tests::peek_split_find::peek_commands_close_promote_zoom_mute_and_find_", 230),
     ("tests::window_forget::a_closed_browser_window_leaves_no_per_window_state_", 230),
     ("fast::tests::layers_oracle::frames_drawn_through_scroll_layers_", 220),
     ("fast::tests::layers_oracle::list_frames_drawn_through_scroll_layers_", 220),
@@ -367,12 +371,12 @@ def workspace_manifest_names(workspace=None):
     return {Path(item["manifest_path"]).resolve(): name for name, item in workspace.items()}
 
 
-def cargo_profile_flags(*, focused_macos=False):
+def cargo_profile_flags(*, focused_macos=False, focused=False):
     if os.environ.get("CARGO_PROFILE_TEST_OPT_LEVEL") == "0":
         flags = [
             "--config", "profile.test.package.gpui.opt-level=1",
         ]
-        if focused_macos:
+        if focused or focused_macos:
             for package in ("ardia-state", "ardia-storage", "ardia-sync", "ardia-sync-merge"):
                 flags += ["--config", f"profile.test.package.{package}.opt-level=0"]
         else:
@@ -1049,8 +1053,8 @@ def prune_package_profiles(active, trees, *, linux=False):
         prune_compiler_outputs(tree, active, linux=linux)
 
 
-def cargo_test_command(flags, *options, focused_macos=False):
-    return ["cargo", "test", "--locked", *options, *cargo_profile_flags(focused_macos=focused_macos), *flags]
+def cargo_test_command(flags, *options, focused_macos=False, focused=False):
+    return ["cargo", "test", "--locked", *options, *cargo_profile_flags(focused=focused or focused_macos), *flags]
 
 
 def stream_cargo(command, consume, cancelled):
@@ -1152,9 +1156,12 @@ def build_all_tests(
     cancelled=None,
     package_bins=None,
     focused_macos=False,
+    focused=False,
 ):
     command = [
-        *cargo_test_command(flags, "--no-run", "--message-format=json-render-diagnostics", focused_macos=focused_macos),
+        *cargo_test_command(
+            flags, "--no-run", "--message-format=json-render-diagnostics", focused=focused or focused_macos,
+        ),
         *target_flags,
     ]
     print("+", *(str(part) for part in command[:14]), flush=True)
@@ -2101,14 +2108,14 @@ def package_has_doctests(package, root=REPO):
     return False
 
 
-def run_doctests(pkg_flags, packages, *, root=REPO):
+def run_doctests(pkg_flags, packages, *, root=REPO, focused=False):
     selected = {pkg for pkg in packages if package_has_doctests(pkg, root)}
     if not selected:
         return 0, 0
     built = {pkg_flags[i + 1] for i, arg in enumerate(pkg_flags) if arg == "-p"}
     if not selected <= built:
         raise ValueError(f"doctest packages missing from the library build: {sorted(selected - built)}")
-    command = [*cargo_test_command(pkg_flags, "--no-fail-fast"), "--doc"]
+    command = [*cargo_test_command(pkg_flags, "--no-fail-fast", focused=focused), "--doc"]
     if selected == built:
         doc_log = capture(command, show=True)
     else:
@@ -2611,13 +2618,14 @@ def linux_build_harnesses(packages, harnesses, unify_packages):
     return [pair for pair in LINUX_HARNESSES if pair[0] in scope]
 
 
-def pack_with_doctests(pack, files, archive, base, flags, packages, root):
+def pack_with_doctests(pack, files, archive, base, flags, packages, root, *, focused=False):
     if not packages:
         print(pack(files, archive, base), end="", flush=True)
         return 0, 0
+    kwargs = {"focused": True} if focused else {}
     with ThreadPoolExecutor(max_workers=1) as pool:
         packed = pool.submit(pack, files, archive, base)
-        counts = run_doctests(flags, packages, root=root)
+        counts = run_doctests(flags, packages, root=root, **kwargs)
         print(packed.result(), end="", flush=True)
         return counts
 
@@ -3076,7 +3084,8 @@ def build_focused_windows_tests(packages, harnesses, *, unify_packages=(), porta
         if not targets or "--lib" in targets:
             library_packages.update(batch)
         built, entries = build_all_tests(
-            flags, list(cargo_harnesses.values()), target_flags=targets, manifest_names=manifest_names, **options,
+            flags, list(cargo_harnesses.values()), target_flags=targets, manifest_names=manifest_names,
+            focused=not portable_packages, **options,
         )
         for pair, cargo_pair in cargo_harnesses.items():
             exe, folder = built[cargo_pair]
@@ -3160,7 +3169,10 @@ def build_windows_tests(
     files = runtime_files(runtime | {exe for exe, _ in executables.values()} | {entry[3] for entry in standard})
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / WINDOWS_TESTS_ARCHIVE
-    doctests = pack_with_doctests(pack_windows_tests, files, archive, root, pkg_flags, doc_packages, root)
+    doctests = pack_with_doctests(
+        pack_windows_tests, files, archive, root, pkg_flags, doc_packages, root,
+        focused=focused and not portable_packages,
+    )
     if prune_stale:
         active.update(path for path in files if path.suffix == ".exe")
         focused_packages = set(runtime_pkgs) if focused else set()
@@ -3277,7 +3289,11 @@ def run_windows(packages, output, *, run_harnesses=False, shard=(1, 1), archive=
         else:
             pkg_flags = package_flags(packages, harnesses)
             executables, standard = build_all_tests(pkg_flags, harnesses)
-        doctests = lambda: run_doctests(pkg_flags, doc_packages)
+        doctests = (
+            (lambda: run_doctests(pkg_flags, doc_packages, focused=True))
+            if focused and not portable_packages
+            else (lambda: run_doctests(pkg_flags, doc_packages))
+        )
     else:
         executables, standard, counted = load_windows_tests(
             archive, packages, harnesses, require_doctests=bool(doc_packages), portable_packages=portable_packages,

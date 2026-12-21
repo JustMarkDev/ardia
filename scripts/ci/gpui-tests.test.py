@@ -1141,6 +1141,63 @@ class DiscoveryTest(unittest.TestCase):
                 gpui.run_macos(["ardia-ui"], out, all_tests=True)
             self.assertEqual(seen, [True, False])
 
+    def test_focused_windows_build_drops_unfocused_opt_level_and_mixed_keeps_it(self):
+        workspace = {
+            "ardia-app": {
+                "manifest_path": str(gpui.REPO / "crates/ardia-app/Cargo.toml"),
+                "targets": [
+                    {"name": "ardia_app", "kind": ["lib"], "src_path": str(gpui.REPO / "crates/ardia-app/src/lib.rs")},
+                ],
+            },
+            "ardia-state": {
+                "manifest_path": str(gpui.REPO / "crates/ardia-state/Cargo.toml"),
+                "targets": [
+                    {"name": "ardia_state", "kind": ["lib"], "src_path": str(gpui.REPO / "crates/ardia-state/src/lib.rs")},
+                ],
+            },
+        }
+        seen = []
+
+        def record_build(*args, **kwargs):
+            seen.append(kwargs.get("focused", False))
+            return {}, []
+
+        with patch.object(gpui, "workspace_packages", return_value=workspace), \
+                patch.object(gpui, "build_all_tests", side_effect=record_build), \
+                patch.object(gpui, "discover_selectors", return_value={"ardia_app": ({"platform::"}, set())}):
+            gpui.build_focused_windows_tests(["ardia-app"], [])
+            gpui.build_focused_windows_tests(["ardia-app", "ardia-state"], [], portable_packages=("ardia-state",))
+        self.assertEqual(seen, [True, False])
+        with patch.dict(gpui.os.environ, {"CARGO_PROFILE_TEST_OPT_LEVEL": "0", "GPUI_TEST_EXTRA_CONFIG": ""}, clear=False):
+            self.assertEqual(gpui.cargo_profile_flags(focused=True), gpui.cargo_profile_flags(focused_macos=True))
+            self.assertIn("profile.test.package.ardia-state.opt-level=0", gpui.cargo_test_command(["-p", "ardia-app"], focused=True))
+
+    def test_linux_weights_keep_measured_slow_outliers_separated(self):
+        self.assertGreater(
+            gpui.libtest_test_weight(gpui.CONTROL_WRITE_ORDERINGS, "ardia-app"),
+            gpui.libtest_test_weight("race_lab::cold_init::class3_sync_cold_init", "ardia-app"),
+        )
+        self.assertGreaterEqual(
+            gpui.libtest_test_weight("tests::ntp_placement::command_t_in_minimalism_after_an_engine_backed_new_tab_opens_the_command_bar", "ardia-ui"),
+            650,
+        )
+        self.assertGreaterEqual(
+            gpui.libtest_test_weight("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_reveal_in_the_sidebar", "ardia-ui"),
+            440,
+        )
+        self.assertGreaterEqual(
+            gpui.libtest_test_weight("tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale", "ardia-ui"),
+            450,
+        )
+        self.assertGreaterEqual(
+            gpui.libtest_test_weight("tests::peek_split_find::peek_commands_close_promote_zoom_mute_and_find_act_on_the_peek", "ardia-ui"),
+            410,
+        )
+        self.assertGreater(
+            gpui.libtest_test_weight("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_below", "ardia-ui"),
+            gpui.libtest_test_weight("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_above", "ardia-ui"),
+        )
+
     def test_brace_scan_skips_rust_literals_and_comments_without_swallowing_lifetimes(self):
         for fragment in (
             'r##""# }"##', 'br#" " } "#', r'b"\"}"', "'}'", r"'\''", r"['\'', '}']", r"'\\'", "'static", "// }\n", "/* /* } */ } */",
@@ -1490,7 +1547,7 @@ class RunnerTest(unittest.TestCase):
         self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
         weights = [sum(j.weight for j in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 4)
-        leaders = {*sweeps, titlebar, folds, cold_init}
+        leaders = {*sweeps, titlebar, folds, cold_init, gpui.CONTROL_WRITE_ORDERINGS}
         for count in (8, 12):
             partitions = [gpui.shard_libtest_jobs(jobs, i, count) for i in range(1, count + 1)]
             self.assertCountEqual((j.identity(n) for shard in partitions for j in shard for n in j.names), expected)
@@ -1592,7 +1649,7 @@ class RunnerTest(unittest.TestCase):
             self.scratch,
             ["adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced"],
         )
-        self.assertEqual(control_job.weight, 900)
+        self.assertEqual(control_job.weight, 1420)
         self.assertEqual(adopt_job.weight, 500)
         weighted = [
             gpui.shard_libtest_jobs([control_job, adopt_job, *jobs], index, 5, initial_loads=initial)
