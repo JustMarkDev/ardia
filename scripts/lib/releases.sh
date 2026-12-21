@@ -38,7 +38,12 @@ engine_tag_has_key() {
   local root="$1" repo="$2" tag="$3" platform="$4" key="$5" tagged tagged_key
   tagged="$(gh api "repos/$repo/commits/refs/tags/$tag" --jq .sha)" && [[ "$tagged" =~ ^[0-9a-f]{40}$ ]] ||
     { echo "error: couldn't read the commit $tag points at in $repo" >&2; return 1; }
-  git -C "$root" cat-file -e "$tagged^{commit}" 2>/dev/null || git -C "$root" fetch -q origin main || true
+  if ! git -C "$root" cat-file -e "$tagged^{commit}" 2>/dev/null; then
+    git -C "$root" fetch -q origin main || true
+    if ! git -C "$root" cat-file -e "$tagged^{commit}" 2>/dev/null && [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+      git -C "$root" fetch -q --unshallow origin main || true
+    fi
+  fi
   git -C "$root" cat-file -e "$tagged^{commit}" 2>/dev/null ||
     { echo "error: $tag points at ${tagged:0:12}, which isn't a commit on main; check the tag by hand" >&2; return 1; }
   tagged_key="$("$root/engine/engine-key.sh" --platform "$platform" "$tagged")" || tagged_key=""

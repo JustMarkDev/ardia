@@ -21,7 +21,6 @@ import gzip
 import hashlib
 import hmac
 import json
-import multiprocessing
 import os
 import pathlib
 import shutil
@@ -34,6 +33,9 @@ import tree_scan
 SEAL_DIR = ".ardia-ci-seal"
 SKIP = {SEAL_DIR, "lost+found"}
 V2 = b"tripwire-v2\n"
+LARGE_FILE_BYTES = 4 << 20
+BATCH_MAX_FILES = 256
+BATCH_MAX_BYTES = 8 << 20
 
 
 def walk_entries(root):
@@ -48,36 +50,123 @@ def unescape(value):
     return value.replace("%0a", "\n").replace("%09", "\t").replace("%25", "%")
 
 
-def encode_shard(job):
-    rows = []
-    for rel, full, st in tree_scan.entries(job):
-        kind, mode, size, mtime = stat.S_IFMT(st.st_mode), st.st_mode & 0o7777, st.st_size, st.st_mtime_ns
-        if stat.S_ISLNK(st.st_mode):
-            value = "->" + escape(os.readlink(full))
-        elif stat.S_ISREG(st.st_mode):
-            old = reuse_rows.get(rel)
-            value = old[4] if old and old[:4] == (kind, mode, size, mtime) else tree_scan.digest(full)
-        else:
-            value = "special"
-        rows.append(f"{escape(rel)}\t{kind}\t{mode}\t{size}\t{mtime}\t{value}\n")
-    return "".join(rows).encode("utf-8", "surrogateescape")
-
-
 def init_worker(reuse):
     global reuse_rows
     os.environ.pop("TRIPWIRE_KEY", None)
     reuse_rows = reuse
 
 
-def scan(root, reuse=None, legacy=None):
+def collect_shard(job):
+    records = []
+    for rel, full, st in tree_scan.entries(job):
+        kind, mode, size, mtime = stat.S_IFMT(st.st_mode), st.st_mode & 0o7777, st.st_size, st.st_mtime_ns
+        target = os.readlink(full) if stat.S_ISLNK(st.st_mode) else None
+        records.append((rel, full, kind, mode, size, mtime, target))
+    return records
+
+
+def pack_lpt_batches(items):
+    ordered = sorted(items, key=lambda item: item[2], reverse=True)
+    batches = []
+    current = []
+    current_bytes = 0
+    for item in ordered:
+        size = item[2]
+        if size >= LARGE_FILE_BYTES:
+            batches.append([item])
+            continue
+        if current and (len(current) >= BATCH_MAX_FILES or current_bytes + size > BATCH_MAX_BYTES):
+            batches.append(current)
+            current = []
+            current_bytes = 0
+        current.append(item)
+        current_bytes += size
+    if current:
+        batches.append(current)
+    return batches
+
+
+def hash_batch(batch):
+    return [(idx, tree_scan.digest(full, size)) for idx, full, size in batch]
+
+
+def metadata_diff(records, expected):
+    seen = set()
+    diff = []
+    for rel, _full, kind, mode, size, mtime, target in records:
+        seen.add(rel)
+        old = expected.get(rel)
+        if old is None:
+            diff.append(rel)
+            continue
+        if kind == stat.S_IFREG:
+            if old[:4] != (kind, mode, size, mtime):
+                diff.append(rel)
+        elif kind == stat.S_IFLNK:
+            if old != (kind, mode, size, mtime, "->" + target):
+                diff.append(rel)
+        else:
+            if old != (kind, mode, size, mtime, "special"):
+                diff.append(rel)
+    for rel in expected:
+        if rel not in seen:
+            diff.append(rel)
+    diff.sort()
+    return diff
+
+
+def collect_records(root, expected_blob=None):
     jobs = list(tree_scan.shards(tree_scan.root_task(root, True), SKIP, ()))
-    context = multiprocessing.get_context("fork" if sys.platform == "linux" else None)
-    with concurrent.futures.ProcessPoolExecutor(max_workers=tree_scan.workers(jobs), mp_context=context,
-                                                initializer=init_worker, initargs=(reuse or {},)) as pool:
-        chunks = pool.map(encode_shard, jobs)
-        sealed = decode(legacy) if legacy is not None else None
-        blob = b"".join([V2, *chunks])
-    return blob, sealed
+    walk_workers = min(32, max(1, (os.cpu_count() or 1) * 2), max(1, len(jobs) + (1 if expected_blob is not None else 0)))
+    records = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=walk_workers) as pool:
+        sealed_future = pool.submit(decode, expected_blob) if expected_blob is not None else None
+        futures = [pool.submit(collect_shard, job) for job in jobs]
+        for future in futures:
+            records.extend(future.result())
+        sealed = sealed_future.result() if sealed_future is not None else None
+    return records, sealed
+
+
+def hash_records(records, reuse=None):
+    reuse = reuse or {}
+    digests = {}
+    to_hash = []
+    for idx, (rel, full, kind, mode, size, mtime, _target) in enumerate(records):
+        if kind != stat.S_IFREG:
+            continue
+        old = reuse.get(rel)
+        if old and old[:4] == (kind, mode, size, mtime):
+            digests[idx] = old[4]
+        else:
+            to_hash.append((idx, full, size))
+    if to_hash:
+        batches = pack_lpt_batches(to_hash)
+        max_workers = min(os.cpu_count() or 1, len(batches))
+        if max_workers <= 1:
+            for batch in batches:
+                for idx, value in hash_batch(batch):
+                    digests[idx] = value
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                for result in pool.map(hash_batch, batches):
+                    for idx, value in result:
+                        digests[idx] = value
+    rows = []
+    for idx, (rel, _full, kind, mode, size, mtime, target) in enumerate(records):
+        if kind == stat.S_IFLNK:
+            value = "->" + escape(target)
+        elif kind == stat.S_IFREG:
+            value = digests[idx]
+        else:
+            value = "special"
+        rows.append(f"{escape(rel)}\t{kind}\t{mode}\t{size}\t{mtime}\t{value}\n")
+    return V2 + "".join(rows).encode("utf-8", "surrogateescape")
+
+
+def scan(root, reuse=None, legacy=None):
+    records, sealed = collect_records(root, expected_blob=legacy)
+    return hash_records(records, reuse=reuse), sealed
 
 
 def decode(blob):
@@ -130,11 +219,17 @@ def main():
         expected = signature(key, manifest_sha, a.platform, a.generation, seal.get("commit", ""), seal.get("run", ""), version)
         if not hmac.compare_digest(expected, str(seal.get("mac", ""))):
             sys.exit("tripwire: the seal isn't a main job's for this platform and generation: reseed the tree")
-        live, sealed = scan(root, legacy=blob if version == 1 else None)
+        records, sealed = collect_records(root, expected_blob=blob)
+        diff = metadata_diff(records, sealed)
+        if diff:
+            sys.exit(f"tripwire: {len(diff)} entries differ from main's run {seal.get('run')} (first: {diff[:5]}): "
+                     "something other than a successful main job committed this disk. Reseed it and check "
+                     "sticky-disk branch protection")
+        live = hash_records(records)
         now = decode(live) if version == 1 else live
         if now != (sealed if version == 1 else blob):
             if version == 2:
-                now, sealed = decode(live), decode(blob)
+                now = decode(live)
             diff = sorted(set(now) ^ set(sealed) | {r for r in now.keys() & sealed.keys() if now[r] != sealed[r]})
             sys.exit(f"tripwire: {len(diff)} entries differ from main's run {seal.get('run')} (first: {diff[:5]}): "
                      "something other than a successful main job committed this disk. Reseed it and check "

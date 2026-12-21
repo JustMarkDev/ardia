@@ -90,18 +90,28 @@ def fetch_all_run_jobs(run_id):
 def daily_run_counts(days):
     now = datetime.now(timezone.utc)
     dates = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(1, days + 1)]
+    queries = (
+        ("total", ""),
+        ("pull_request", "&event=pull_request"),
+        ("main", "&event=push&branch=main"),
+    )
 
     def count_one(arg):
-        wf, day = arg
-        data = gh_api(f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=1&created={day}")
-        return wf, day, data["total_count"]
+        wf, day, kind, suffix = arg
+        data = gh_api(f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=1&created={day}{suffix}")
+        return wf, day, kind, data["total_count"]
 
+    tasks = [(wf, d, kind, suffix) for wf in PAID_WORKFLOWS for d in dates for kind, suffix in queries]
     with ThreadPoolExecutor(max_workers=20) as pool:
-        rows = list(pool.map(count_one, [(wf, d) for wf in PAID_WORKFLOWS for d in dates]))
+        rows = list(pool.map(count_one, tasks))
 
-    counts = defaultdict(dict)
-    for wf, day, total in rows:
-        counts[wf][day] = total
+    counts = defaultdict(lambda: defaultdict(dict))
+    for wf, day, kind, total in rows:
+        counts[wf][day][kind] = total
+    for wf in PAID_WORKFLOWS:
+        for day in dates:
+            day_counts = counts[wf][day]
+            day_counts["other"] = max(0, day_counts.get("total", 0) - day_counts.get("pull_request", 0) - day_counts.get("main", 0))
     return dates, counts
 
 
@@ -113,34 +123,65 @@ def run_kind(run):
     return "other"
 
 
-def sample_workflow(wf, sample_pr, sample_main, exclude_prefix=""):
+def fetch_kind_runs(wf, query_suffix, kind, limit, exclude_prefix=""):
     all_completed = []
     eligible = []
     for page in range(1, 4):
-        runs = gh_api(f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=100&page={page}").get("workflow_runs") or []
+        runs = gh_api(f"repos/{REPO}/actions/workflows/{wf}/runs?per_page=100&page={page}{query_suffix}").get("workflow_runs") or []
         if not runs:
             break
-        completed = [r for r in runs if r["status"] == "completed"]
+        completed = [r for r in runs if r["status"] == "completed" and run_kind(r) == kind]
         all_completed.extend(completed)
         if exclude_prefix:
             eligible.extend(r for r in completed if not (r.get("head_branch") or "").startswith(exclude_prefix))
         else:
             eligible.extend(completed)
-        if eligible:
+        if len(eligible) >= limit or len(runs) < 100:
             break
-    if not eligible:
-        return {"insufficient_sample": True, "eligible_fraction": 0.0, "shares": {}, "by_kind": {}}
-    eligible_fraction = len(eligible) / max(len(all_completed), 1)
-    pr_runs = [r for r in eligible if run_kind(r) == "pull_request"][:sample_pr]
-    main_runs = [r for r in eligible if run_kind(r) == "main"][:sample_main]
-    other_runs = [r for r in eligible if run_kind(r) == "other"][:15]
-    denom = len(eligible)
-    shares = {
-        "pull_request": sum(1 for r in eligible if run_kind(r) == "pull_request") / denom,
-        "main": sum(1 for r in eligible if run_kind(r) == "main") / denom,
-        "other": sum(1 for r in eligible if run_kind(r) == "other") / denom,
-    }
-    selected = pr_runs + main_runs + other_runs
+    fraction = (len(eligible) / len(all_completed)) if all_completed else 1.0
+    return eligible[:limit], fraction, bool(all_completed)
+
+
+def sample_workflow(wf, sample_pr, sample_main, exclude_prefix="", need_kinds=None):
+    want = set(("pull_request", "main", "other") if need_kinds is None else need_kinds)
+    kind_specs = (
+        ("pull_request", "&event=pull_request", sample_pr),
+        ("main", "&event=push&branch=main", sample_main),
+        ("other", "", 15),
+    )
+    selected_by_kind = {}
+    eligible_fractions = {}
+    had_completed = {}
+    for kind, suffix, limit in kind_specs:
+        if kind not in want or limit <= 0:
+            selected_by_kind[kind] = []
+            eligible_fractions[kind] = 1.0
+            had_completed[kind] = False
+            continue
+        subset, fraction, saw_any = fetch_kind_runs(wf, suffix, kind, limit, exclude_prefix)
+        selected_by_kind[kind] = subset
+        eligible_fractions[kind] = fraction
+        had_completed[kind] = saw_any
+
+    selected = []
+    seen_ids = set()
+    for kind in ("pull_request", "main", "other"):
+        for run in selected_by_kind[kind]:
+            if run["id"] not in seen_ids:
+                seen_ids.add(run["id"])
+                selected.append(run)
+
+    if not selected:
+        return {
+            "insufficient_sample": True,
+            "eligible_fraction": 0.0,
+            "eligible_fractions": eligible_fractions,
+            "shares": {"pull_request": 0.0, "main": 0.0, "other": 0.0},
+            "by_kind": {
+                kind: {"n": 0, "cost_per_run": 0.0, "cancelled_cost_per_run": 0.0, "jobs": {}}
+                for kind in ("pull_request", "main", "other")
+            },
+        }
 
     def fetch(run):
         return run, fetch_all_run_jobs(run["id"])
@@ -149,7 +190,8 @@ def sample_workflow(wf, sample_pr, sample_main, exclude_prefix=""):
         fetched = list(pool.map(fetch, selected))
 
     by_kind = {}
-    for kind, subset in (("pull_request", pr_runs), ("main", main_runs), ("other", other_runs)):
+    for kind in ("pull_request", "main", "other"):
+        subset = selected_by_kind[kind]
         if not subset:
             by_kind[kind] = {"n": 0, "cost_per_run": 0.0, "cancelled_cost_per_run": 0.0, "jobs": {}}
             continue
@@ -201,9 +243,13 @@ def sample_workflow(wf, sample_pr, sample_main, exclude_prefix=""):
             "cancelled_cost_per_run": canc_cost,
             "jobs": job_summary,
         }
+    total_selected = sum(len(selected_by_kind[k]) for k in ("pull_request", "main", "other"))
+    shares = {k: len(selected_by_kind[k]) / max(total_selected, 1) for k in ("pull_request", "main", "other")}
+    avg_eligible = sum(eligible_fractions[k] for k in want) / max(len(want), 1)
     return {
         "insufficient_sample": False,
-        "eligible_fraction": eligible_fraction,
+        "eligible_fraction": avg_eligible,
+        "eligible_fractions": eligible_fractions,
         "shares": shares,
         "by_kind": by_kind,
     }
@@ -289,10 +335,16 @@ def run_caches():
 
 def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
     dates, counts = daily_run_counts(days)
+    need_by_wf = {}
+    for wf in PAID_WORKFLOWS:
+        need_by_wf[wf] = {
+            kind for kind in ("pull_request", "main", "other")
+            if sum(counts[wf][d].get(kind, 0) for d in dates) > 0
+        }
     with ThreadPoolExecutor(max_workers=len(PAID_WORKFLOWS)) as pool:
         sampled = dict(zip(
             PAID_WORKFLOWS,
-            pool.map(lambda wf: sample_workflow(wf, sample_pr, sample_main, exclude_prefix), PAID_WORKFLOWS),
+            pool.map(lambda wf: sample_workflow(wf, sample_pr, sample_main, exclude_prefix, need_by_wf[wf]), PAID_WORKFLOWS),
         ))
     usage, _ = fetch_caches()
 
@@ -305,28 +357,40 @@ def run_audit(days, sample_pr, sample_main, exclude_prefix, as_json):
     insufficient = []
 
     for wf in PAID_WORKFLOWS:
-        raw_avg_day = sum(counts[wf].values()) / max(len(dates), 1)
+        raw_avg_day = sum(counts[wf][d].get("total", 0) for d in dates) / max(len(dates), 1)
         info_wf = sampled[wf]
-        if info_wf["insufficient_sample"]:
-            if raw_avg_day > 0:
-                insufficient.append(wf)
+        by_kind = info_wf["by_kind"]
+        eligible_fractions = info_wf.get("eligible_fractions") or {k: info_wf["eligible_fraction"] for k in ("pull_request", "main", "other")}
+        if info_wf["insufficient_sample"] and raw_avg_day > 0:
+            insufficient.append(wf)
             wf_monthly[wf] = {
                 "avg_runs_day": round(raw_avg_day, 1),
-                "monthly_usd": None if raw_avg_day > 0 else 0.0,
-                "pr_monthly_usd": None if raw_avg_day > 0 else 0.0,
-                "main_monthly_usd": None if raw_avg_day > 0 else 0.0,
-                "cancelled_monthly_usd": None if raw_avg_day > 0 else 0.0,
-                "insufficient_sample": raw_avg_day > 0,
+                "monthly_usd": None,
+                "pr_monthly_usd": None,
+                "main_monthly_usd": None,
+                "cancelled_monthly_usd": None,
+                "insufficient_sample": True,
             }
             continue
-        avg_day = raw_avg_day * info_wf["eligible_fraction"]
-        shares, by_kind = info_wf["shares"], info_wf["by_kind"]
+        if raw_avg_day == 0:
+            wf_monthly[wf] = {
+                "avg_runs_day": 0.0,
+                "monthly_usd": 0.0,
+                "pr_monthly_usd": 0.0,
+                "main_monthly_usd": 0.0,
+                "cancelled_monthly_usd": 0.0,
+                "insufficient_sample": False,
+            }
+            continue
         wf_cost = 0.0
         wf_canc = 0.0
         wf_pr = 0.0
         wf_main = 0.0
+        avg_day = 0.0
         for kind in ("pull_request", "main", "other"):
-            runs_day = avg_day * shares[kind]
+            kind_raw_day = sum(counts[wf][d].get(kind, 0) for d in dates) / max(len(dates), 1)
+            runs_day = kind_raw_day * eligible_fractions[kind]
+            avg_day += runs_day
             info = by_kind[kind]
             k_cost = runs_day * info["cost_per_run"] * 30.0
             k_canc = runs_day * info["cancelled_cost_per_run"] * 30.0

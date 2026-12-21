@@ -40,7 +40,10 @@ repo=$(cd "$(dirname "$0")/../../.." && pwd)
 if [ "$check" = 0 ]; then
   : "${root:?}" "${dest:?}"
   git -C "$repo" fetch -q origin main
-  git -C "$repo" merge-base --is-ancestor HEAD origin/main || { echo "publish: HEAD isn't on origin/main" >&2; exit 1; }
+  if ! git -C "$repo" merge-base --is-ancestor HEAD origin/main; then
+    [ "$(git -C "$repo" rev-parse --is-shallow-repository)" = true ] && git -C "$repo" fetch -q --unshallow origin main
+    git -C "$repo" merge-base --is-ancestor HEAD origin/main || { echo "publish: HEAD isn't on origin/main" >&2; exit 1; }
+  fi
   export AC_CHROMIUM_BUILD=$root CHROMIUM_SRC=$root/chromium_git/chromium/src AC_LOCK_ROOT=$dest/.locks
   mkdir -p "$dest" "$AC_LOCK_ROOT"
 fi

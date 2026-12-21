@@ -2,7 +2,7 @@
 # The engine's edit → build loop in one command: copy our code into the Chromium tree and build it, holding the
 # chromium lock throughout.
 #
-#   scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [--dry-run]
+#   scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [--synced] [--write-args] [--dry-run]
 #                              [--out-dir NAME [--pgo-phase 1|2] [--pgo-data FILE]] [--print-args] [target…]
 #   scripts/agent/engine-build -h | --help
 #
@@ -52,6 +52,9 @@
 #                      checked to exist, be non-empty and carry the indexed-profile magic before gn or autoninja run
 #   Both phases need --out-dir and refuse every Release_GN_* name, so an instrumented or experimental build can
 #   never land in the release out dir.
+#   --synced           the caller just ran sync_tree.py, so skip apply.sh and apply.sh --check while still updating
+#                      the offline game resource, gn gen and autoninja
+#   --write-args       update the release out dir's args.gn from gn_defines.sh before gn gen (only when bytes differ)
 #   --print-args       print the args.gn this call would use and exit: no lock, no tree access, no build
 set -uo pipefail
 
@@ -63,7 +66,7 @@ help() {
   exit 0
 }
 usage() {
-  echo "usage: scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [--dry-run] [--out-dir NAME [--pgo-phase 1|2] [--pgo-data FILE]] [--print-args] [target…]  (--help for more)" >&2
+  echo "usage: scripts/agent/engine-build [--as WHO] [--wait SECS] [--no-series-check] [--synced] [--write-args] [--dry-run] [--out-dir NAME [--pgo-phase 1|2] [--pgo-data FILE]] [--print-args] [target…]  (--help for more)" >&2
   exit 64
 }
 
@@ -72,7 +75,7 @@ fail() {
   exit 64
 }
 
-as="" wait="" series_check=1 dry_run="" out_dir="" pgo_phase="" pgo_data="" print_args="" targets=()
+as="" wait="" series_check=1 synced="" write_release_args="" dry_run="" out_dir="" pgo_phase="" pgo_data="" print_args="" targets=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h | --help) help ;;
@@ -91,6 +94,8 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --no-series-check) series_check=""; shift ;;
+    --synced) synced=1; shift ;;
+    --write-args) write_release_args=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     --print-args) print_args=1; shift ;;
     --) shift; targets+=("$@"); break ;;
@@ -171,7 +176,7 @@ check_target() {
 }
 [[ -n "$separate" && -e "$src/out" ]] && check_target
 
-if [[ -n "$separate" || -n "$print_args" ]]; then
+if [[ -n "$separate" || -n "$print_args" || -n "$write_release_args" ]]; then
   planned_args=$(gn_args) || fail "the args for out/$name don't hold (above)"
 fi
 if [[ -n "$print_args" ]]; then
@@ -197,6 +202,8 @@ if [[ -z "${AC_ENGINE_BUILD_LOCKED:-}" ]]; then
   [[ -n "$wait" ]] && lock+=(--wait "$wait")
   args=()
   [[ -z "$series_check" ]] && args+=(--no-series-check)
+  [[ -n "$synced" ]] && args+=(--synced)
+  [[ -n "$write_release_args" ]] && args+=(--write-args)
   [[ -n "$dry_run" ]] && args+=(--dry-run)
   [[ -n "$separate" ]] && args+=(--out-dir "$name")
   [[ -n "$pgo_phase" ]] && args+=(--pgo-phase "$pgo_phase")
@@ -224,20 +231,24 @@ step() {
 }
 
 [[ -d "$release" ]] || { echo "engine-build: FAILED: no $release (this script only builds incrementally)" >&2; exit 1; }
-if [[ -n "$series_check" ]]; then
-  cpu=${AC_TARGET_CPU:-arm64}
-  build_root=$(dirname "$(dirname "$(dirname "$src")")")
-  [[ $cpu == arm64 ]] && base=${AC_SERIES_BASE:-$build_root/series-base} || base=${AC_SERIES_BASE:-$build_root/series-base-mac-$cpu}
-  step "scripts/engine/ci/sync_tree.py" python3 -I "$repo/scripts/engine/ci/sync_tree.py" --src "$src" --base "$base" \
-    --platform mac --cpu "$cpu" --backup-dir "$build_root/sync-backup"
-else
-  step "engine/chromium/apply.sh" "$repo/engine/chromium/apply.sh"
-  step "engine/ardiacore/apply.sh" "$repo/engine/ardiacore/apply.sh"
+if [[ -z "$synced" ]]; then
+  if [[ -n "$series_check" ]]; then
+    cpu=${AC_TARGET_CPU:-arm64}
+    build_root=$(dirname "$(dirname "$(dirname "$src")")")
+    [[ $cpu == arm64 ]] && base=${AC_SERIES_BASE:-$build_root/series-base} || base=${AC_SERIES_BASE:-$build_root/series-base-mac-$cpu}
+    step "scripts/engine/ci/sync_tree.py" python3 -I "$repo/scripts/engine/ci/sync_tree.py" --src "$src" --base "$base" \
+      --platform mac --cpu "$cpu" --backup-dir "$build_root/sync-backup"
+  else
+    step "engine/chromium/apply.sh" "$repo/engine/chromium/apply.sh"
+    step "engine/ardiacore/apply.sh" "$repo/engine/ardiacore/apply.sh"
+  fi
 fi
 step "offline-game-pipeline/inline.py" python3 "$repo/apps/browser/assets/offline-game-pipeline/inline.py" \
   "$src/components/neterror/resources/game/game.html"
-step "engine/chromium/apply.sh --check" "$repo/engine/chromium/apply.sh" --check
-step "engine/ardiacore/apply.sh --check" "$repo/engine/ardiacore/apply.sh" --check
+if [[ -z "$synced" ]]; then
+  step "engine/chromium/apply.sh --check" "$repo/engine/chromium/apply.sh" --check
+  step "engine/ardiacore/apply.sh --check" "$repo/engine/ardiacore/apply.sh" --check
+fi
 step "source engine/patches/build/env.sh" source "$repo/engine/patches/build/env.sh"
 step "cd $src" cd "$src"
 memory_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
@@ -248,6 +259,10 @@ local_jobs=$(( memory_gb * 10 / 25 ))
 export SISO_LIMITS="step=$(( local_jobs * 2 )),local=$local_jobs,remote=$local_jobs,startlocal=$local_jobs,fastlocal=$local_jobs"
 export PYTHONPATH="$repo/scripts/agent/python-worker-cap${PYTHONPATH:+:$PYTHONPATH}"
 write_args() {
+  if [[ -L "$src/out" || -L "$target" ]]; then
+    echo "engine-build: $src/out or $target is a symlink: refusing to write through it" >&2
+    return 1
+  fi
   if [[ ! -d "$target" ]]; then
     mkdir "$target" && : >"$target/$marker" || return 1
   fi
@@ -266,7 +281,7 @@ write_args() {
     echo "engine-build: wrote $out/args.gn${pgo_phase:+ (chrome_pgo_phase=$pgo_phase)}" >&2
   fi
 }
-[[ -n "$separate" ]] && step "write $out/args.gn" write_args
+[[ -n "$separate" || -n "$write_release_args" ]] && step "write $out/args.gn" write_args
 step "gn gen $out" "$src/buildtools/mac/gn" gen -q "$out"
 if [[ -n "$dry_run" ]]; then
   planned=$(autoninja -C "$out" -n --quiet=false "${targets[@]}" 2>&1 | tr '\r' '\n' | grep -E 'Build Succeeded|FAILED|error' | tail -1)

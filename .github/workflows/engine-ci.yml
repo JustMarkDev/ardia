@@ -433,7 +433,7 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 20
           filter: blob:none
       - id: todo
         env:
@@ -560,7 +560,7 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 20
           filter: blob:none
       - id: todo
         env:

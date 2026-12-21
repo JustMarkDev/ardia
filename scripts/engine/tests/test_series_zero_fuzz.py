@@ -1266,5 +1266,55 @@ class Extend(unittest.TestCase):
             packer.helium_checkout("helium", "helium-chromium", "f" * 40, given=self.helium, cache=cache)
 
 
+class FetchRetry(unittest.TestCase):
+    def test_fetch_retries_transient_errors_and_fails_fast_on_404(self):
+        import email.message
+        import urllib.error
+
+        payload = b"archive-bytes"
+        row = {"tag": "t", "asset": "base.tar.xz", "sha256": hashlib.sha256(payload).hexdigest()}
+        sleeps = []
+
+        class FakeResp(io.BytesIO):
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        msg = email.message.Message()
+        msg["Retry-After"] = "3"
+        outcomes = [
+            urllib.error.HTTPError("https://example/base.tar.xz", 503, "Unavailable", email.message.Message(), io.BytesIO(b"")),
+            urllib.error.HTTPError("https://example/base.tar.xz", 429, "Too Many", msg, io.BytesIO(b"")),
+            ConnectionResetError("reset"),
+            FakeResp(payload),
+        ]
+
+        def fake_open(url, timeout=None):
+            out = outcomes.pop(0)
+            if isinstance(out, Exception):
+                raise out
+            return out
+
+        with tempfile.TemporaryDirectory() as cache:
+            with mock.patch.object(checker.urllib.request, "urlopen", side_effect=fake_open), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO):
+                got = checker.fetch(row, cache, "o/r", sleep=sleeps.append)
+            self.assertEqual(pathlib.Path(got).read_bytes(), payload)
+            self.assertEqual(sleeps, [1.0, 3.0, 4.0])
+
+        sleeps.clear()
+        with tempfile.TemporaryDirectory() as cache:
+            err = urllib.error.HTTPError("https://example/base.tar.xz", 404, "Not Found", email.message.Message(), io.BytesIO(b""))
+            with mock.patch.object(checker.urllib.request, "urlopen", side_effect=err):
+                with self.assertRaises(series_base.Problem):
+                    checker.fetch(row, cache, "o/r", sleep=sleeps.append)
+            self.assertEqual(sleeps, [])
+            self.assertEqual(os.listdir(cache), [])
+
+
 if __name__ == "__main__":
     unittest.main()

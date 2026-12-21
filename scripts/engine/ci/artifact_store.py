@@ -23,8 +23,10 @@ GH_TOKEN (actions: read) and GITHUB_REPOSITORY come from the job. Downloads foll
 """
 
 import argparse
+import atexit
 import concurrent.futures
 import errno
+import hashlib
 import http.client
 import io
 import json
@@ -32,6 +34,7 @@ import os
 import pathlib
 import random
 import shutil
+import ssl
 import sys
 import tempfile
 import threading
@@ -53,8 +56,11 @@ TRUSTED_PATHS = {f".github/workflows/{w}" for w in WORKFLOWS}
 MAX_CANDIDATES = 100
 MAX_INDEX_CANDIDATES = 5
 CHUNK = 64 << 20
-STREAMS_PER_FILE = 6
+STREAMS_PER_FILE = 4
 PARALLEL_PARTS = 8
+MAX_CONCURRENT_STREAMS = min(24, max(8, (os.cpu_count() or 6) * 4))
+MAX_REDIRECTS = 5
+INLINE_DIGESTS_FILE = ".inline-digests.json"
 API_ATTEMPTS = 5
 BLOB_SIZE_ATTEMPTS = 5
 RANGE_ATTEMPTS = 8
@@ -70,6 +76,174 @@ NOW = time.time
 UNIFORM = random.uniform
 _runs = {}
 PART_DIRS = {"overlay": "overlay", "out": "out", "listing": "listing"}
+_DEFAULT_URLOPEN = urllib.request.urlopen
+_SSL_CONTEXT = ssl.create_default_context()
+_stream_ctx = threading.local()
+
+
+class PooledResponse:
+    def __init__(self, pool, key, conn, response):
+        self._pool = pool
+        self._key = key
+        self._conn = conn
+        self._response = response
+        self.status = response.status
+        self.headers = response.headers
+        self._closed = False
+
+    def __enter__(self):
+        return self
+
+    def read(self, amt=None):
+        return self._response.read(amt)
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self._response.will_close or not self._response.isclosed():
+            self._response.close()
+            self._pool.discard(self._key, self._conn)
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is not None:
+            self._closed = True
+            self._response.close()
+            self._pool.discard(self._key, self._conn)
+            return False
+        self.close()
+        return False
+
+
+class ConnectionPool:
+    def __init__(self):
+        self._local = threading.local()
+        self._lock = threading.Lock()
+        self._all = set()
+
+    def _bucket(self):
+        bucket = getattr(self._local, "conns", None)
+        if bucket is None:
+            bucket = {}
+            self._local.conns = bucket
+        return bucket
+
+    def _make(self, scheme, host, port, timeout):
+        if scheme == "https":
+            conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=_SSL_CONTEXT)
+        elif scheme == "http":
+            conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        else:
+            raise urllib.error.URLError(f"unsupported scheme {scheme!r}")
+        with self._lock:
+            self._all.add(conn)
+        return conn
+
+    def discard(self, key, conn):
+        bucket = self._bucket()
+        if bucket.get(key) is conn:
+            bucket.pop(key, None)
+        with self._lock:
+            self._all.discard(conn)
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+    def close_all(self):
+        with self._lock:
+            conns = list(self._all)
+            self._all.clear()
+        for conn in conns:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def open(self, url, headers=None, timeout=120):
+        current = url
+        req_headers = dict(headers or {})
+        for _ in range(MAX_REDIRECTS + 1):
+            parsed = urllib.parse.urlsplit(current)
+            scheme = parsed.scheme.lower()
+            host = parsed.hostname
+            if not host:
+                raise urllib.error.URLError(f"missing host in {current!r}")
+            port = parsed.port or (443 if scheme == "https" else 80)
+            target = parsed.path or "/"
+            if parsed.query:
+                target = f"{target}?{parsed.query}"
+            key = (scheme, host, port)
+            send_headers = {"Connection": "keep-alive"}
+            send_headers.update(req_headers)
+            response, conn = self._request_once(key, target, send_headers, timeout)
+            if response.status in (301, 302, 303, 307, 308):
+                location = response.headers.get("Location")
+                try:
+                    response.read(4096)
+                except Exception:
+                    pass
+                if response.will_close or not response.isclosed():
+                    response.close()
+                    self.discard(key, conn)
+                if not location:
+                    raise urllib.error.HTTPError(current, response.status, response.reason, response.headers, io.BytesIO(b""))
+                current = urllib.parse.urljoin(current, location)
+                req_headers.pop("Authorization", None)
+                continue
+            if response.status >= 400:
+                try:
+                    body = response.read(4096)
+                except Exception:
+                    body = b""
+                if response.will_close or not response.isclosed():
+                    response.close()
+                    self.discard(key, conn)
+                raise urllib.error.HTTPError(current, response.status, response.reason, response.headers, io.BytesIO(body))
+            return PooledResponse(self, key, conn, response)
+        raise urllib.error.HTTPError(current, 302, "Too many redirects", {}, io.BytesIO(b""))
+
+    def _request_once(self, key, target, headers, timeout):
+        scheme, host, port = key
+        bucket = self._bucket()
+        conn = bucket.get(key)
+        reused = conn is not None
+        if conn is None:
+            conn = self._make(scheme, host, port, timeout)
+            bucket[key] = conn
+        else:
+            conn.timeout = timeout
+            if conn.sock is not None:
+                try:
+                    conn.sock.settimeout(timeout)
+                except OSError:
+                    pass
+        try:
+            conn.request("GET", target, headers=headers)
+            return conn.getresponse(), conn
+        except (http.client.HTTPException, OSError):
+            self.discard(key, conn)
+            if not reused:
+                raise
+            fresh = self._make(scheme, host, port, timeout)
+            bucket[key] = fresh
+            try:
+                fresh.request("GET", target, headers=headers)
+                return fresh.getresponse(), fresh
+            except (http.client.HTTPException, OSError):
+                self.discard(key, fresh)
+                raise
+
+
+_BLOB_POOL = ConnectionPool()
+atexit.register(_BLOB_POOL.close_all)
+
+
+def open_blob(location, headers=None, timeout=120):
+    if urllib.request.urlopen is not _DEFAULT_URLOPEN:
+        request = urllib.request.Request(location, headers=headers or {}) if headers else location
+        return urllib.request.urlopen(request, timeout=timeout)
+    return _BLOB_POOL.open(location, headers=headers, timeout=timeout)
 
 
 class LocalFilesystemError(OSError):
@@ -378,10 +552,12 @@ def blob_size(url, sleep=None, uniform=None):
     wait = SLEEP if sleep is None else sleep
     for attempt in range(BLOB_SIZE_ATTEMPTS):
         location, generation = url.get()
-        request = urllib.request.Request(location, headers={"Range": "bytes=0-0"})
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with open_blob(location, headers={"Range": "bytes=0-0"}, timeout=60) as response:
                 total = (response.headers.get("Content-Range") or "").rpartition("/")[2]
+                if response.status == 206:
+                    response.read(1)
+                    response.read(1)
                 return int(total) if response.status == 206 and total.isdigit() else None
         except TRANSIENT_ERRORS as error:
             outcome = classify_signed_url_error(url, generation, error, attempt, BLOB_SIZE_ATTEMPTS)
@@ -400,8 +576,7 @@ def fetch_range(url, fd, start, end, sleep=None, uniform=None):
     for attempt in range(RANGE_ATTEMPTS):
         location, generation = url.get()
         try:
-            request = urllib.request.Request(location, headers={"Range": f"bytes={offset}-{end}"})
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with open_blob(location, headers={"Range": f"bytes={offset}-{end}"}, timeout=120) as response:
                 status = getattr(response, "status", 206)
                 if status != 206:
                     raise IOError(f"unexpected status {status} for range {offset}-{end}")
@@ -453,7 +628,7 @@ def download_unranged(url, tmp, sleep=None, uniform=None):
         except OSError as error:
             raise LocalFilesystemError(error) from error
         try:
-            with urllib.request.urlopen(location, timeout=120) as response:
+            with open_blob(location, timeout=120) as response:
                 expected_header = response.headers.get("Content-Length") if response.headers else None
                 expected = int(expected_header) if expected_header and expected_header.isdigit() else None
                 written = 0
@@ -500,7 +675,7 @@ def ranged_download(url, tmp, sleep=None, uniform=None):
 
 
 class RangeReader(io.RawIOBase):
-    block_size = 16 << 20
+    block_size = 32 << 20
 
     def __init__(self, url, size, pool):
         self.url = url
@@ -541,11 +716,12 @@ class RangeReader(io.RawIOBase):
         return len(chunk)
 
 
-def extract(source, artifact, dest):
+def extract(source, artifact, dest, digests=None):
+    dest_resolved = dest.resolve()
     with zipfile.ZipFile(source) as archive:
         for member in archive.infolist():
             target = (dest / member.filename).resolve()
-            if dest.resolve() not in target.parents and target != dest.resolve():
+            if dest_resolved not in target.parents and target != dest_resolved:
                 sys.exit(f"artifact_store: {artifact['name']} has an entry outside its folder: {member.filename}")
         for member in archive.infolist():
             if member.is_dir():
@@ -553,23 +729,45 @@ def extract(source, artifact, dest):
                 continue
             target = dest / member.filename
             target.parent.mkdir(parents=True, exist_ok=True)
+            hasher = hashlib.sha256() if digests is not None else None
             with archive.open(member) as src, target.open("wb") as output:
-                shutil.copyfileobj(src, output, 4 << 20)
+                while True:
+                    chunk = src.read(4 << 20)
+                    if not chunk:
+                        break
+                    output.write(chunk)
+                    if hasher is not None:
+                        hasher.update(chunk)
+            if hasher is not None:
+                st = os.lstat(target)
+                rel = target.relative_to(dest).as_posix()
+                digests[rel] = {
+                    "sha256": hasher.hexdigest(),
+                    "size": st.st_size,
+                    "mtime_ns": st.st_mtime_ns,
+                    "ino": st.st_ino,
+                    "dev": st.st_dev,
+                }
 
 
 def download(artifact, dest):
     dest = pathlib.Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     url = SignedUrl(artifact)
+    digests = getattr(_stream_ctx, "digests", None)
+    shared_pool = getattr(_stream_ctx, "pool", None)
     size = blob_size(url)
     if size is None:
         with tempfile.TemporaryFile(dir=dest.parent) as tmp:
             download_unranged(url, tmp)
-            extract(tmp, artifact, dest)
+            extract(tmp, artifact, dest, digests=digests)
+    elif shared_pool is not None:
+        with io.BufferedReader(RangeReader(url, size, shared_pool)) as source:
+            extract(source, artifact, dest, digests=digests)
     else:
         with concurrent.futures.ThreadPoolExecutor(max_workers=STREAMS_PER_FILE) as pool:
             with io.BufferedReader(RangeReader(url, size, pool)) as source:
-                extract(source, artifact, dest)
+                extract(source, artifact, dest, digests=digests)
     run_id = (artifact.get("workflow_run") or {}).get("id", "unknown")
     size_gib = artifact.get("size_in_bytes", 0) / 2**30
     print(f"artifact_store: {artifact['name']} ({size_gib:.2f} GiB) from run {run_id}", file=sys.stderr)
@@ -689,7 +887,44 @@ def remove_path(path):
         raise LocalFilesystemError(error) from error
 
 
-def fetch_snapshot_parts(index, parts, branch, reusable=None):
+def write_inline_digests(parts, digests_by_folder):
+    files = {
+        f"{folder}/{rel}": entry
+        for folder, entries in digests_by_folder.items()
+        for rel, entry in entries.items()
+    }
+    target = pathlib.Path(parts) / INLINE_DIGESTS_FILE
+    if not files:
+        remove_path(target)
+        return
+    record = {"format": 1, "files": files}
+    if len(os.environ.get("TRIPWIRE_KEY", "").encode()) >= 32:
+        record["mac"] = snapshot_index.signature(record)
+    tmp = pathlib.Path(parts) / f".{INLINE_DIGESTS_FILE}.tmp"
+    try:
+        tmp.write_text(json.dumps(record, sort_keys=True))
+        os.replace(tmp, target)
+    except OSError as error:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise LocalFilesystemError(error) from error
+
+
+def fetch_part_with_pool(fn, key, dest, branch, stream_pool):
+    digests = {}
+    _stream_ctx.pool = stream_pool
+    _stream_ctx.digests = digests
+    try:
+        fn(key, dest, branch)
+    finally:
+        _stream_ctx.pool = None
+        _stream_ctx.digests = None
+    return digests
+
+
+def fetch_snapshot_parts(index, parts, branch, reusable=None, digests_by_folder=None):
     parts = pathlib.Path(parts)
     parts.mkdir(parents=True, exist_ok=True)
     jobs = part_jobs(index, parts)
@@ -699,35 +934,44 @@ def fetch_snapshot_parts(index, parts, branch, reusable=None):
             if desired.get(folder) != reusable[folder]:
                 remove_path(parts / folder)
                 reusable.pop(folder, None)
+                if digests_by_folder is not None:
+                    digests_by_folder.pop(folder, None)
     for entry in parts.iterdir():
         if entry.name.startswith("base-") and entry.name not in desired and entry.is_dir():
             remove_path(entry)
+            if digests_by_folder is not None:
+                digests_by_folder.pop(entry.name, None)
     to_fetch = []
     for folder, key, dest in jobs:
         if reusable is not None and reusable.get(folder) == key and dest.is_dir():
             print(f"artifact_store: reusing {folder} ({key})", file=sys.stderr)
             continue
         remove_path(dest)
+        if digests_by_folder is not None:
+            digests_by_folder.pop(folder, None)
         to_fetch.append((folder, key, dest))
     if not to_fetch:
         return
     fatal_error = None
     recoverable_errors = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=PARALLEL_PARTS) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_STREAMS) as stream_pool, \
+            concurrent.futures.ThreadPoolExecutor(max_workers=PARALLEL_PARTS) as pool:
         futures = {
-            pool.submit(fetch_artifact, key, dest, branch): (folder, key, dest)
+            pool.submit(fetch_part_with_pool, fetch_artifact, key, dest, branch, stream_pool): (folder, key, dest)
             for folder, key, dest in to_fetch
         }
         for future in concurrent.futures.as_completed(futures):
             folder, key, dest = futures[future]
             try:
-                future.result()
+                part_digests = future.result()
             except concurrent.futures.CancelledError:
                 continue
             except BaseException as error:
                 shutil.rmtree(dest, ignore_errors=True)
                 if reusable is not None:
                     reusable.pop(folder, None)
+                if digests_by_folder is not None:
+                    digests_by_folder.pop(folder, None)
                 for pending in futures:
                     pending.cancel()
                 if is_recoverable_artifact_error(error):
@@ -737,6 +981,8 @@ def fetch_snapshot_parts(index, parts, branch, reusable=None):
             else:
                 if reusable is not None:
                     reusable[folder] = key
+                if digests_by_folder is not None:
+                    digests_by_folder[folder] = part_digests
     if fatal_error is not None:
         raise fatal_error
     if recoverable_errors:
@@ -747,19 +993,26 @@ def fetch_parts(index_file, parts, branch):
     index = json.loads(pathlib.Path(index_file).read_text())
     parts = pathlib.Path(parts)
     parts.mkdir(parents=True, exist_ok=True)
-    jobs = [(key, parts / f"base-{i}") for i, key in enumerate(index["base"]["keys"], 1)]
-    jobs += [(index[part]["key"], parts / PART_DIRS[part]) for part in ("overlay", "out", "listing")]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=PARALLEL_PARTS) as pool:
-        futures = [pool.submit(fetch, key, dest, branch) for key, dest in jobs]
+    remove_path(parts / INLINE_DIGESTS_FILE)
+    jobs = [(f"base-{i}", key, parts / f"base-{i}") for i, key in enumerate(index["base"]["keys"], 1)]
+    jobs += [(PART_DIRS[part], index[part]["key"], parts / PART_DIRS[part]) for part in ("overlay", "out", "listing")]
+    digests_by_folder = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_STREAMS) as stream_pool, \
+            concurrent.futures.ThreadPoolExecutor(max_workers=PARALLEL_PARTS) as pool:
+        futures = [
+            (folder, pool.submit(fetch_part_with_pool, fetch, key, dest, branch, stream_pool))
+            for folder, key, dest in jobs
+        ]
         first_error = None
-        for future in futures:
+        for folder, future in futures:
             try:
-                future.result()
+                digests_by_folder[folder] = future.result()
             except BaseException as error:
                 if first_error is None:
                     first_error = error
         if first_error is not None:
             raise first_error
+    write_inline_digests(parts, digests_by_folder)
 
 
 def publish_index_copies(src, dest_dirs):
@@ -808,11 +1061,13 @@ def fetch_tree(prefix, parts, branch, index_dest=None, max_candidates=MAX_INDEX_
     stale_index = parts / "index.json"
     if stale_index.exists():
         stale_index.unlink()
+    remove_path(parts / INLINE_DIGESTS_FILE)
     if index_dest:
         stale_dest_index = pathlib.Path(index_dest) / "index.json"
         if stale_dest_index.exists():
             stale_dest_index.unlink()
     reusable = {}
+    digests_by_folder = {}
     failed_keys = set()
     tried = 0
     last_error = None
@@ -853,7 +1108,7 @@ def fetch_tree(prefix, parts, branch, index_dest=None, max_candidates=MAX_INDEX_
                 continue
             tried += 1
             try:
-                fetch_snapshot_parts(index, parts, branch, reusable=reusable)
+                fetch_snapshot_parts(index, parts, branch, reusable=reusable, digests_by_folder=digests_by_folder)
             except SnapshotFetchError as error:
                 for key, failure in error.failures:
                     if not isinstance(failure, ArtifactLookupError):
@@ -862,6 +1117,7 @@ def fetch_tree(prefix, parts, branch, index_dest=None, max_candidates=MAX_INDEX_
                 print(f"artifact_store: snapshot {candidate['name']} from run {run_id} failed ({error}); "
                       f"trying earlier snapshot", file=sys.stderr)
                 continue
+            write_inline_digests(parts, digests_by_folder)
             dest_dirs = [parts] + ([index_dest] if index_dest else [])
             publish_index_copies(stage_index, dest_dirs)
             print(f"found=true\nname={candidate['name']}\nrun={run_id}")

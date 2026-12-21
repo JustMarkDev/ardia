@@ -168,6 +168,17 @@ cross_binutils() {
 }
 [ "$platform" != linux-arm64 ] || case "$cmd" in build | instrument | package) cross_binutils ;; esac
 
+prune_win_toolchain() {
+  [ -d "$root/win-toolchain" ] || return 0
+  rm -rf \
+    "$root/win-toolchain/cache" \
+    "$root/win-toolchain/msvc" \
+    "$root/win-toolchain/zips" \
+    "$root/win-toolchain/dbgeng" \
+    "$root/win-toolchain/msvc-wine" \
+    "$root/win-toolchain/package.log"
+}
+
 case "$cmd" in
   seed)
     [ -n "$generation" ] || { echo "tree.sh: --generation is required" >&2; exit 64; }
@@ -187,12 +198,15 @@ case "$cmd" in
         clone_pinned "$win/helium-pins.ini" helium-chromium "$root/helium"
         clone_pinned "$win/helium-pins.ini" helium-windows "$root/helium-windows"
         depot_tools
-        if [ ! -f "$root/.ardia-ci-seed/sync" ] && ! locked "$win/01-sync.sh" --apply </dev/null; then
-          [ -d "$CHROMIUM_SRC/.git" ] || { echo "tree.sh: the first Windows checkout failed before its hooks" >&2; exit 1; }
-          echo "tree.sh: the first checkout's toolchain hooks fail until toolchain.sh has run (01-sync.sh says so); running it next"
+        if [ ! -f "$root/.ardia-ci-seed/sync" ]; then
+          if ! locked "$win/01-sync.sh" --apply </dev/null; then
+            [ -d "$CHROMIUM_SRC/.git" ] || { echo "tree.sh: the first Windows checkout failed before its hooks" >&2; exit 1; }
+            echo "tree.sh: the first checkout's toolchain hooks fail until toolchain.sh has run (01-sync.sh says so); running it next"
+          fi
+          locked "$win/toolchain.sh" --apply </dev/null
+          seed_step sync locked "$win/01-sync.sh" --apply </dev/null
         fi
-        locked "$win/toolchain.sh" --apply </dev/null
-        seed_step sync locked "$win/01-sync.sh" --apply </dev/null
+        prune_win_toolchain
         seed_step helium locked python3 "$win/03-helium.py" --apply </dev/null
         seed_step series locked "$win/04-series.sh" --apply </dev/null
         sync_series
@@ -223,18 +237,20 @@ case "$cmd" in
       export AC_PGO_PHASE=1 GN_OUT_CONFIGS=PGO_Instrument
     fi
     if [ "$os" = mac ] && [ "$cmd" = instrument ]; then
-      bounded "$repo/scripts/agent/engine-build" --as ci --wait 60 --no-series-check --out-dir "$GN_OUT_CONFIGS" --pgo-phase 1 chrome
+      bounded "$repo/scripts/agent/engine-build" --as ci --wait 60 --synced --out-dir "$GN_OUT_CONFIGS" --pgo-phase 1 chrome
+    elif [ "$os" = mac ]; then
+      bounded "$repo/scripts/agent/engine-build" --as ci --wait 60 --synced --write-args chrome_framework
     elif [ "$os" = win ]; then
+      if [ -f "$root/.ardia-ci-tree.json" ]; then
+        prune_win_toolchain
+        rm -rf "$root/package"
+      fi
       locked "$repo/scripts/windows/engine/02-gn-args.sh" --apply </dev/null
       TARGETS=chrome JOBS=$cpus BINDINGS_JOBS=4 bounded "$repo/scripts/agent/locked" chromium --wait 60 -- \
         "$repo/scripts/windows/engine/05-build.sh" --apply </dev/null
     else
       locked "$repo/engine/patches/build/02-gn-args.sh" --apply
-      if [ "$os" = mac ]; then
-        bounded "$repo/scripts/agent/engine-build" --as ci --wait 60 --no-series-check chrome_framework
-      else
-        bounded "$repo/scripts/agent/locked" chromium --wait 60 -- "$repo/engine/patches/build/05-build.sh" --apply
-      fi
+      bounded "$repo/scripts/agent/locked" chromium --wait 60 -- "$repo/engine/patches/build/05-build.sh" --apply
     fi
     ;;
   package)
@@ -248,7 +264,14 @@ case "$cmd" in
       linux) "$repo/scripts/linux/publish-engine.sh" --out "$CHROMIUM_SRC/$out" --source "$repo" --cpu "$cpu" --dest "$dest/publish"
         find "$dest/publish" -maxdepth 1 -type f -exec mv {} "$dest/" \;
         rm -rf "$dest/publish" ;;
-      win) PACKAGE_DIR=$dest/publish locked "$repo/scripts/windows/engine/06-package.sh" --apply </dev/null
+      win)
+        (
+          pkg_work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/package-work.XXXXXX")
+          trap 'rm -rf "$root/package" "$pkg_work"' EXIT
+          rm -rf "$root/package"
+          ln -s "$pkg_work" "$root/package"
+          PACKAGE_DIR=$dest/publish locked "$repo/scripts/windows/engine/06-package.sh" --apply </dev/null
+        )
         find "$dest/publish" -maxdepth 1 -type f \( -name '*.zip' -o -name SHA256SUMS \) -exec mv {} "$dest/" \;
         rm -rf "$dest/publish" ;;
     esac

@@ -63,7 +63,12 @@ commit="$(git -C "$root" rev-parse HEAD)"
 [ -z "$(git -C "$root" status --porcelain -- "${key_paths[@]}")" ] || problem "${key_paths[*]} have uncommitted changes: the engine would be published under a key it wasn't built from"
 "$root/scripts/lib/engine-fresh.sh" "$framework" "$chromium_src" || problem "the framework isn't built from this checkout's engine sources (above)"
 git -C "$root" fetch -q origin main || problem "couldn't fetch origin"
-git -C "$root" merge-base --is-ancestor "$commit" origin/main || problem "HEAD ($commit) isn't on origin/main: push it first, the tag $tag points at it"
+if ! git -C "$root" merge-base --is-ancestor "$commit" origin/main; then
+  if [ "$(git -C "$root" rev-parse --is-shallow-repository)" = true ]; then
+    git -C "$root" fetch -q --unshallow origin main || problem "couldn't unshallow origin"
+  fi
+  git -C "$root" merge-base --is-ancestor "$commit" origin/main || problem "HEAD ($commit) isn't on origin/main: push it first, the tag $tag points at it"
+fi
 existing="$(awk -v t="$tree" '$1 == t { print $2; exit }' "$table")"
 [ -z "$existing" ] || problem "$(basename "$table") already lists this engine key under $existing"
 

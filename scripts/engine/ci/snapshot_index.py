@@ -51,7 +51,7 @@ def listing(root, excludes, directories=None):
         return []
     jobs = list(tree_scan.shards(tree_scan.root_task(root), SKIP, excludes))
     rows = []
-    with concurrent.futures.ProcessPoolExecutor(max_workers=tree_scan.workers(jobs)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=tree_scan.workers(jobs)) as pool:
         futures = [pool.submit(list_shard, job, excludes, directories is not None) for job in jobs]
         for future in futures:
             chunk, dirs = future.result()
@@ -157,14 +157,53 @@ def build_index(prefix, run, commit, complete, base_sha, base_count, base_new, p
     return index
 
 
+def load_inline_digests(parts):
+    path = pathlib.Path(parts) / ".inline-digests.json"
+    if not path.is_file() or path.is_symlink():
+        return {}
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(record, dict) or record.get("format") != 1 or not isinstance(record.get("files"), dict):
+        return {}
+    if os.environ.get("TRIPWIRE_KEY"):
+        if not hmac.compare_digest(signature(record), str(record.get("mac", ""))):
+            return {}
+    return record["files"]
+
+
+def digest_with_inline(path, parts, inline_digests):
+    if inline_digests:
+        try:
+            rel = pathlib.Path(path).relative_to(parts).as_posix()
+        except ValueError:
+            rel = None
+        entry = inline_digests.get(rel) if rel else None
+        if isinstance(entry, dict):
+            try:
+                st = os.lstat(path)
+            except OSError:
+                st = None
+            if (st is not None and stat.S_ISREG(st.st_mode)
+                    and st.st_size == entry.get("size")
+                    and st.st_mtime_ns == entry.get("mtime_ns")
+                    and st.st_ino == entry.get("ino")
+                    and st.st_dev == entry.get("dev")
+                    and isinstance(entry.get("sha256"), str)):
+                return entry["sha256"]
+    return tree_scan.digest(path)
+
+
 def verify_parts(index, parts):
     base_paths = part_files(index, parts, "base")
     other_paths = {part: part_files(index, parts, part)[0] for part in ("overlay", "out", "listing")}
     base = index["base"]
-    with concurrent.futures.ProcessPoolExecutor(max_workers=len(base_paths) + 3) as pool:
-        part_futures = {part: pool.submit(tree_scan.digest, path) for part, path in other_paths.items()}
+    inline_digests = load_inline_digests(parts)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(base_paths) + 3) as pool:
+        part_futures = {part: pool.submit(digest_with_inline, path, parts, inline_digests) for part, path in other_paths.items()}
         if "pieces" in base:
-            pieces = list(pool.map(tree_scan.digest, base_paths))
+            pieces = list(pool.map(lambda p: digest_with_inline(p, parts, inline_digests), base_paths))
             valid = pieces == base["pieces"]
         else:
             combined, pieces = legacy_base(base_paths)
@@ -175,7 +214,7 @@ def verify_parts(index, parts):
             if part_futures[part].result() != index[part]["sha256"]:
                 sys.exit(f"snapshot: {part} doesn't match its SHA-256")
     expected = index["out"].get("mtimes_sha256")
-    if expected and tree_scan.digest(pathlib.Path(parts) / "out/mtimes.gz") != expected:
+    if expected and digest_with_inline(pathlib.Path(parts) / "out/mtimes.gz", parts, inline_digests) != expected:
         sys.exit("snapshot: recorded mtimes don't match their SHA-256")
     return {"sha256": base["sha256"], "pieces": pieces}
 

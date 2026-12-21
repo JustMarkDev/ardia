@@ -21,6 +21,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import threading
 
 FILE, SYMLINK = 1, 3
 
@@ -62,13 +63,34 @@ def judge(entry, writable):
 def mtimes_match(record, state):
     if record["out"] != str(state.parent) or record["state"] != sha256(state):
         return False
-    for name, recorded in record["entries"]:
-        try:
-            if os.lstat(name).st_mtime_ns != recorded:
+    entries = record["entries"]
+    if len(entries) <= 512:
+        for name, recorded in entries:
+            try:
+                if os.lstat(name).st_mtime_ns != recorded:
+                    return False
+            except FileNotFoundError:
+                continue
+        return True
+    workers = min(16, (os.cpu_count() or 6) * 2)
+    chunk_size = max(256, (len(entries) + workers * 4 - 1) // (workers * 4))
+    chunks = [entries[i:i + chunk_size] for i in range(0, len(entries), chunk_size)]
+    mismatch = threading.Event()
+
+    def check_chunk(chunk):
+        for name, recorded in chunk:
+            if mismatch.is_set():
                 return False
-        except FileNotFoundError:
-            continue
-    return True
+            try:
+                if os.lstat(name).st_mtime_ns != recorded:
+                    mismatch.set()
+                    return False
+            except FileNotFoundError:
+                continue
+        return True
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        return all(pool.map(check_chunk, chunks))
 
 
 def main():

@@ -3,8 +3,16 @@ import os
 import sys
 
 
-def digest(path):
+FADVISE_THRESHOLD = 1 << 18
+
+
+def digest(path, size=None):
     with open(path, "rb") as f:
+        if (size is None or size >= FADVISE_THRESHOLD) and hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_SEQUENTIAL"):
+            try:
+                os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_SEQUENTIAL)
+            except OSError:
+                pass
         if hasattr(hashlib, "file_digest"):
             return hashlib.file_digest(f, "sha256").hexdigest()
         h = hashlib.sha256()
@@ -58,7 +66,7 @@ def walk(task, skip=(), excludes=(), directories=None):
 
 def shards(task, skip, excludes, depth=0):
     name = os.path.basename(task[0])
-    fan_out = name in ("chromium", "src", "third_party", "out", "obj", "gen", "blink") or name.startswith("Release_GN_")
+    fan_out = name in ("chromium", "src", "third_party", "out", "obj", "gen", "blink", "renderer", "thinlto-cache") or name.startswith("Release_GN_")
     if depth >= 2 and not fan_out:
         yield task, None
         return

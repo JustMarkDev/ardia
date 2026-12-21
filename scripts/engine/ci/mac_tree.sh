@@ -78,6 +78,7 @@ case "$cmd" in
       sudo chown "$(id -u):$(id -g)" "$root"
     fi
     python3 -I "$here/snapshot_index.py" verify --index "$parts/index.json" --parts "$parts" >"$parts/verified-base.json"
+    rm -f "$parts/.inline-digests.json"
     mkdir -p "$root/$out_rel"
     zstd -d -T0 -q -c "$parts/out/part.tar.zst" | bsdtar -xpf - --no-same-owner -C "$root" &
     pid_out=$!
@@ -110,7 +111,7 @@ case "$cmd" in
       python3 -I "$here/snapshot_index.py" list --root "$root" --exclude "$out_rel" >"$work/base.tsv"
       mv "$work/base.tsv" "$root/.ardia-ci-base-listing.tsv"
       cut -f1 "$root/.ardia-ci-base-listing.tsv" >"$work/base.list"
-      verified=$(pack_list "$work/base.list" |
+      verified=$(pack_list "$work/base.list" 1 |
         python3 -I "$here/snapshot_index.py" split --root "$root" --parts "$parts" --prefix "$prefix")
     fi
     IFS=$'\t' read -r base_sha count <"$root/.ardia-ci-base.tsv"

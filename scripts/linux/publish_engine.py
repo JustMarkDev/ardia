@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import concurrent.futures
 import datetime
 import hashlib
 import json
@@ -291,6 +292,8 @@ def check_tag(repo, tag, key, source_commit):
         return
     if not has_commit(commit):
         git('fetch', '-q', 'origin', 'main', cwd=CHECKOUT, check=False)
+    if not has_commit(commit) and git('rev-parse', '--is-shallow-repository', cwd=CHECKOUT, check=False).stdout.strip() == 'true':
+        git('fetch', '-q', '--unshallow', 'origin', 'main', cwd=CHECKOUT, check=False)
     if not has_commit(commit):
         raise PublishError(f'{tag} points at {commit[:12]}, which is not a commit on main: check the tag by hand')
     tagged = commit_key(CHECKOUT, commit)
@@ -355,26 +358,28 @@ def publish(out, source, dest, repo, do_upload, cpu):
         unstripped = (engine / 'chrome').stat().st_size
         symbols_stage = pathlib.Path(symbols_scratch)
         keep_symbols(engine, symbols_stage / runtime_files.symbols_root(cpu), tools)
-        write_archive(symbols_stage, symbols, runtime_files.symbols_root(cpu))
-        strip(engine, tools)
-        runtime_files.check_shared_wayland(engine)
-        chrome = engine / 'chrome'
-        manifest = {
-            'format': runtime_files.MANIFEST_FORMAT,
-            'engine_key': key,
-            'source_commit': source_commit,
-            'target_os': runtime_files.TARGET_OS,
-            'target_cpu': cpu,
-            'chromium_version': facts['chromium_version'],
-            'args_gn_sha256': facts['args_gn_sha256'],
-            'chrome_sha256': sha256(chrome),
-            'chrome_build_id': build_id(chrome),
-            'built_at': facts['built_at'],
-            'packaged_at': utc(datetime.datetime.now(datetime.timezone.utc).timestamp()),
-        }
-        (engine / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-        say(f'chrome {unstripped} bytes, {chrome.stat().st_size} stripped')
-        write_archive(stage, archive, runtime_files.archive_root(cpu))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            symbols_future = pool.submit(write_archive, symbols_stage, symbols, runtime_files.symbols_root(cpu))
+            strip(engine, tools)
+            runtime_files.check_shared_wayland(engine)
+            chrome = engine / 'chrome'
+            manifest = {
+                'format': runtime_files.MANIFEST_FORMAT,
+                'engine_key': key,
+                'source_commit': source_commit,
+                'target_os': runtime_files.TARGET_OS,
+                'target_cpu': cpu,
+                'chromium_version': facts['chromium_version'],
+                'args_gn_sha256': facts['args_gn_sha256'],
+                'chrome_sha256': sha256(chrome),
+                'chrome_build_id': build_id(chrome),
+                'built_at': facts['built_at'],
+                'packaged_at': utc(datetime.datetime.now(datetime.timezone.utc).timestamp()),
+            }
+            (engine / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+            say(f'chrome {unstripped} bytes, {chrome.stat().st_size} stripped')
+            write_archive(stage, archive, runtime_files.archive_root(cpu))
+            symbols_future.result()
     digest = sha256(archive)
     checksum.write_text(f'{digest}  {archive.name}\n')
     symbols_checksum.write_text(f'{sha256(symbols)}  {symbols.name}\n')
