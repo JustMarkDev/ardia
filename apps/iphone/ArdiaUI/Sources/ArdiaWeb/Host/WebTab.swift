@@ -28,6 +28,8 @@ public final class WebTab: NSObject {
   var desktopSiteHost: String?
   private var pendingURL: URL?
   private var insets = UIEdgeInsets.zero
+  private var steadyOffsetY: CGFloat?
+  private var applyingInsets = false
   private var pendingState: Data?
   private var refusedSite: UntrustedSite?
   private var committedGeneration = 0
@@ -400,7 +402,9 @@ public final class WebTab: NSObject {
   }
 
   private func apply(_ wanted: UIEdgeInsets, to webView: WKWebView, previousTop: CGFloat) {
-    guard webView.fullscreenState == .notInFullscreen else { return }
+    guard webView.fullscreenState == .notInFullscreen, !applyingInsets else { return }
+    applyingInsets = true
+    defer { applyingInsets = false }
     if webView.obscuredContentInsets != wanted { webView.obscuredContentInsets = wanted }
     let viewportInset = UIEdgeInsets(top: 0, left: 0, bottom: wanted.bottom, right: 0)
     if webView.minimumViewportInset != viewportInset { webView.setMinimumViewportInset(viewportInset, maximumViewportInset: viewportInset) }
@@ -408,6 +412,7 @@ public final class WebTab: NSObject {
     let safeArea = (webView.superview === pageContainer ? pageContainer?.safeAreaInsets : nil) ?? webView.safeAreaInsets
     let sides = PageSideInsets(safeArea: safeArea)
     if scroll.contentInsetAdjustmentBehavior != sides.adjustment { scroll.contentInsetAdjustmentBehavior = sides.adjustment }
+    let previousContentInsetTop = scroll.contentInset.top
     let contentInset = sides.contentInset(top: wanted.top)
     let indicatorTop = sides.indicatorTop(wanted: wanted.top)
     let wasAtTop = scroll.contentOffset.y <= -previousTop + 1
@@ -419,6 +424,18 @@ public final class WebTab: NSObject {
     }
     if wanted.top != previousTop, wasAtTop {
       scroll.contentOffset.y = -wanted.top
+    } else if let restored = PageSideInsets.restoredOffsetY(
+      current: scroll.contentOffset.y,
+      previousSteady: steadyOffsetY,
+      wantedTop: wanted.top,
+      previousContentInsetTop: previousContentInsetTop,
+      newContentInsetTop: contentInset.top,
+      interacting: Self.interacting(with: scroll)
+    ) {
+      scroll.contentOffset.y = restored
+    }
+    if abs(scroll.adjustedContentInset.top - wanted.top) <= 0.5 {
+      steadyOffsetY = scroll.contentOffset.y
     }
   }
 
@@ -498,6 +515,7 @@ public final class WebTab: NSObject {
     session?.blocker.forget(view.configuration.userContentController)
     view.removeFromSuperview()
     loadedView = nil
+    steadyOffsetY = nil
     committedGeneration = 0
     state.hasPainted = false
     hasInstalledZap = false
@@ -1091,12 +1109,20 @@ extension WebTab: UIScrollViewDelegate {
 
   public func scrollViewDidScroll(_ scrollView: UIScrollView) {
     guard scrollView === webView?.scrollView else { return }
+    if !applyingInsets, abs(scrollView.adjustedContentInset.top - insets.top) <= 0.5 {
+      steadyOffsetY = scrollView.contentOffset.y
+    }
     guard scrollView.isTracking || scrollView.isDecelerating else {
       scrollTracker.reanchor(offset: scrollMetrics(for: scrollView).offset)
       return
     }
     let velocity = scrollView.isTracking ? -Double(scrollView.panGestureRecognizer.velocity(in: scrollView).y) : 0
     updateScrollDirection(in: scrollView, velocity: velocity)
+  }
+
+  public func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
+    guard scrollView === webView?.scrollView, !applyingInsets else { return }
+    safeAreaChanged()
   }
 
   func updateScrollDirection(in scrollView: UIScrollView, velocity: Double) {

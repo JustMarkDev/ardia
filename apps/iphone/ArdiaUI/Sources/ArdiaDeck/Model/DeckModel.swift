@@ -45,6 +45,7 @@ public final class DeckModel {
   public private(set) var leaving: DeckLeavingPage?
   @ObservationIgnored public var pageWidth: CGFloat = 402
   @ObservationIgnored public var gridContentTop: CGFloat = 0
+  @ObservationIgnored public var gridScrollReady = false
   @ObservationIgnored private var savedScroll: [DeckSide: CGFloat] = [:]
   @ObservationIgnored private var spaceScroll: [String: CGFloat] = [:]
   @ObservationIgnored private var lastFocusedID: String?
@@ -158,6 +159,11 @@ public final class DeckModel {
 
   public func cardFrame(of id: String, geometry: DeckGeometry) -> CGRect? {
     guard let index = tabs.firstIndex(where: { $0.id == id }) else { return nil }
+    if layout == .grid {
+      let grid = DeckGridLayout(geometry: geometry)
+      let contentTop = gridScrollReady ? gridContentTop : grid.restingContentTop(for: index, count: tabs.count, height: geometry.height)
+      return grid.faceFrame(at: index, contentTop: contentTop, width: geometry.width)
+    }
     return geometry.cardFrame(CGFloat(index) - CGFloat(scroll.value) + gapOffset(for: id), lift: lift(of: id))
   }
 
@@ -244,6 +250,7 @@ public final class DeckModel {
     }
     scroll.set(Double(position))
     gridSelectionAnchor = selectedID
+    gridScrollReady = false
   }
 
   public func setQuery(_ text: String) {

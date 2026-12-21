@@ -47,6 +47,30 @@ struct DeckLayoutTests {
     #expect(grid.visibleSlots(count: 0, contentTop: grid.top, height: geometry.height, width: geometry.width).isEmpty)
   }
 
+  @Test func `grid tile face frames match the column layout and resting scroll centres deep rows`() {
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    let grid = DeckGridLayout(geometry: geometry)
+    let twoTabsTop = grid.restingContentTop(for: 0, count: 2, height: geometry.height)
+    #expect(twoTabsTop == grid.top)
+    let first = grid.faceFrame(at: 0, contentTop: twoTabsTop, width: geometry.width)
+    let second = grid.faceFrame(at: 1, contentTop: twoTabsTop, width: geometry.width)
+    #expect(abs(first.minX - DeckGridLayout.edge) < 0.001)
+    #expect(abs(second.minX - (DeckGridLayout.edge + grid.columnWidth + DeckGridLayout.columnSpacing)) < 0.001)
+    #expect(abs(first.minY - (grid.top + DeckGridLayout.topPadding + DeckGridLayout.headerRow + DeckGridLayout.belowHeader)) < 0.001)
+    #expect(first.minY == second.minY)
+    #expect(first.size == CGSize(width: grid.columnWidth, height: grid.faceHeight))
+
+    let middleTop = grid.restingContentTop(for: 10, count: 20, height: geometry.height)
+    let middleFace = grid.faceFrame(at: 10, contentTop: middleTop, width: geometry.width)
+    let viewportCenter = grid.top + (geometry.height - grid.top - grid.bottom) / 2
+    let middleCellCenter = middleFace.minY - DeckGridLayout.headerRow - DeckGridLayout.belowHeader + grid.cellHeight / 2
+    #expect(abs(middleCellCenter - viewportCenter) < 0.001)
+
+    let lastTop = grid.restingContentTop(for: 19, count: 20, height: geometry.height)
+    let lastFace = grid.faceFrame(at: 19, contentTop: lastTop, width: geometry.width)
+    #expect(abs(lastFace.maxY - (geometry.height - grid.bottom)) < 0.001)
+  }
+
   @Test(arguments: [
     (CGFloat(10), CGFloat(600), true),
     (100, -300, false),

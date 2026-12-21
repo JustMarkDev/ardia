@@ -27,6 +27,20 @@ nonisolated struct PageSideInsets: Equatable {
   func indicatorTop(wanted: CGFloat) -> CGFloat {
     max(contentTop(wanted: wanted), 0)
   }
+
+  static func restoredOffsetY(
+    current: CGFloat,
+    previousSteady: CGFloat?,
+    wantedTop: CGFloat,
+    previousContentInsetTop: CGFloat,
+    newContentInsetTop: CGFloat,
+    interacting: Bool
+  ) -> CGFloat? {
+    guard !interacting, newContentInsetTop > previousContentInsetTop, let previousSteady else { return nil }
+    let target = max(previousSteady, -wantedTop)
+    guard target < current - 0.5 else { return nil }
+    return target
+  }
 }
 
 #if canImport(UIKit)

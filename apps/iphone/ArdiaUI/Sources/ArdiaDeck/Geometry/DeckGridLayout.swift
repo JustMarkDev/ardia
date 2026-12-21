@@ -66,6 +66,32 @@ nonisolated public struct DeckGridLayout: Hashable, Sendable {
     public let center: CGPoint
   }
 
+  public func faceFrame(at index: Int, contentTop: CGFloat, width: CGFloat) -> CGRect {
+    let total = CGFloat(columns) * columnWidth + CGFloat(columns - 1) * Self.columnSpacing
+    let left = (width - total) / 2
+    let row = self.row(of: index)
+    let column = max(index, 0) % max(columns, 1)
+    let rowHeight = cellHeight + Self.rowSpacing
+    let cellTop = contentTop + Self.topPadding + CGFloat(row) * rowHeight
+    return CGRect(
+      x: left + CGFloat(column) * (columnWidth + Self.columnSpacing),
+      y: cellTop + Self.headerRow + Self.belowHeader,
+      width: columnWidth,
+      height: faceHeight
+    )
+  }
+
+  public func restingContentTop(for index: Int, count: Int, height: CGFloat) -> CGFloat {
+    let totalRows = rows(count: count)
+    guard totalRows > 0 else { return top }
+    let contentHeight = Self.topPadding + CGFloat(totalRows) * cellHeight + CGFloat(max(totalRows - 1, 0)) * Self.rowSpacing
+    let minTop = min(top, height - bottom - contentHeight)
+    let rowHeight = cellHeight + Self.rowSpacing
+    let cellCenter = Self.topPadding + CGFloat(row(of: index)) * rowHeight + cellHeight / 2
+    let viewportCenter = top + (height - top - bottom) / 2
+    return min(max(viewportCenter - cellCenter, minTop), top)
+  }
+
   public func visibleSlots(count: Int, contentTop: CGFloat, height: CGFloat, width: CGFloat) -> [Slot] {
     guard count > 0, columns > 0 else { return [] }
     let rowHeight = cellHeight + Self.rowSpacing

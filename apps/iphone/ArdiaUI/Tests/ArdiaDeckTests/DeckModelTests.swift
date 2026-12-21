@@ -889,6 +889,33 @@ struct DeckModelTests {
     #expect(transition.phase == .idle)
   }
 
+  @Test func `pulling into grid layout targets the tab's grid tile frame instead of the centered stack card`() throws {
+    let clock = TestClock()
+    let deck = lettered(["a", "b"], clock: clock)
+    deck.layout = .grid
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    let grid = DeckGridLayout(geometry: geometry)
+    let transition = DeckPullTransition { clock.now.withLock { $0 } }
+    transition.screen = CGSize(width: 402, height: 874)
+    transition.slotFor = { deck.cardFrame(of: $0, geometry: geometry) }
+    transition.cardFrameFor = { id in
+      deck.enter(focusing: id)
+      return deck.cardFrame(of: id, geometry: geometry)
+    }
+    transition.coversFor = { deck.covers(over: $0, geometry: geometry) }
+    transition.beginPull(tabID: "a", pageFrame: CGRect(x: 0, y: 0, width: 402, height: 874), pageCorner: 62)
+    let expected = grid.faceFrame(at: 0, contentTop: grid.top, width: geometry.width)
+    let aimed = try #require(transition.pose?.cardFrame)
+    #expect(aimed == expected)
+    #expect(aimed != geometry.cardFrame(0))
+    #expect(transition.covers.isEmpty)
+
+    deck.gridContentTop = grid.top - 40
+    deck.gridScrollReady = true
+    let scrolled = try #require(deck.cardFrame(of: "b", geometry: geometry))
+    #expect(scrolled == grid.faceFrame(at: 1, contentTop: grid.top - 40, width: geometry.width))
+  }
+
   @Test func `the cards on screen keep their identity by tab when a close shifts their places`() {
     let clock = TestClock()
     let deck = lettered(["a", "b", "c", "d"], clock: clock)

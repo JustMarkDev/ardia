@@ -116,6 +116,7 @@ struct DeckSurface: View {
             deck: deck,
             geometry: geometry,
             thumbnails: thumbnails,
+            hiddenID: hiddenID,
             openingID: openingTab?.id,
             morph: morph,
             actions: actions

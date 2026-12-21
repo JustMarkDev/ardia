@@ -50,6 +50,58 @@ struct PageSideInsetsTests {
     #expect(peek.indicatorTop(wanted: 0) == 0)
   }
 
+  @Test func `restoring scroll offset recovers a top inset clamp when safe area drops during a deck pull`() {
+    let atTop = PageSideInsets.restoredOffsetY(
+      current: 0,
+      previousSteady: -62,
+      wantedTop: 62,
+      previousContentInsetTop: 0,
+      newContentInsetTop: 62,
+      interacting: false
+    )
+    #expect(atTop == -62)
+
+    let partial = PageSideInsets.restoredOffsetY(
+      current: 0,
+      previousSteady: -30,
+      wantedTop: 62,
+      previousContentInsetTop: 0,
+      newContentInsetTop: 62,
+      interacting: false
+    )
+    #expect(partial == -30)
+
+    let scrolledDown = PageSideInsets.restoredOffsetY(
+      current: 240,
+      previousSteady: 240,
+      wantedTop: 62,
+      previousContentInsetTop: 0,
+      newContentInsetTop: 62,
+      interacting: false
+    )
+    #expect(scrolledDown == nil)
+
+    let dragging = PageSideInsets.restoredOffsetY(
+      current: 0,
+      previousSteady: -62,
+      wantedTop: 62,
+      previousContentInsetTop: 0,
+      newContentInsetTop: 62,
+      interacting: true
+    )
+    #expect(dragging == nil)
+
+    let unchangedInset = PageSideInsets.restoredOffsetY(
+      current: 0,
+      previousSteady: -62,
+      wantedTop: 62,
+      previousContentInsetTop: 62,
+      newContentInsetTop: 62,
+      interacting: false
+    )
+    #expect(unchangedInset == nil)
+  }
+
   #if canImport(UIKit) && canImport(WebKit)
   @Test func `every screen layout keeps automatic scroll view inset adjustment for keyboard handling`() {
     let layouts = [
