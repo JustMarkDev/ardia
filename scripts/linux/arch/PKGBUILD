@@ -7,9 +7,9 @@ url="https://ardia.dev"
 license=('GPL-3.0-only')
 depends=(
   'alsa-lib' 'at-spi2-core' 'bubblewrap' 'cairo' 'curl' 'dbus' 'expat' 'fontconfig' 'freetype2' 'glib2' 'glibc' 'gtk3'
-  'hicolor-icon-theme' 'libcups' 'libgcc' 'libx11' 'libxcb' 'libxcomposite' 'libxdamage' 'libxext' 'libxfixes'
-  'libxkbcommon' 'libxkbcommon-x11' 'libxrandr' 'mesa' 'nspr' 'nss' 'openssl' 'openssl-3' 'pango' 'polkit' 'systemd-libs'
-  'ttf-liberation' 'vulkan-icd-loader' 'wayland' 'xdg-utils'
+  'hicolor-icon-theme' 'libcrypto.so=3-64' 'libcups' 'libgcc' 'libssl.so=3-64' 'libx11' 'libxcb' 'libxcomposite'
+  'libxdamage' 'libxext' 'libxfixes' 'libxkbcommon' 'libxkbcommon-x11' 'libxrandr' 'mesa' 'nspr' 'nss' 'openssl'
+  'pango' 'polkit' 'systemd-libs' 'ttf-liberation' 'vulkan-icd-loader' 'wayland' 'xdg-utils'
 )
 optdepends=(
   'libsecret: encrypt saved passwords with the Secret Service keyring'

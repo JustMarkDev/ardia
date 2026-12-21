@@ -4,7 +4,9 @@ set -euo pipefail
 [[ -f /.dockerenv || -f /run/.containerenv ]] || { echo "Run in a disposable Arch container" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd -P)
 work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+fresh_db=$(mktemp -d)
+chmod 755 "$fresh_db"
+trap 'rm -rf -- "$work" "$fresh_db"' EXIT
 cd "$work"
 mkdir -m 700 keys
 export GNUPGHOME=$work/keys
@@ -53,6 +55,10 @@ publish 1.0.1
 cp repo/nightly/x86_64/* ./ardia-bin-1.0.1-*.zst* "$dir/"
 check -Syyudd
 [[ $(pacman -Q ardia-bin) == "ardia-bin 1.0.1-1" ]]
+{ cat /etc/pacman.conf; printf '[ardia-nightly]\nSigLevel = Required TrustedOnly\nServer = file://%s\n' "$dir"; } > resolve.conf
+pacman --config resolve.conf --dbpath "$fresh_db" -Sy >/dev/null
+pacman --config resolve.conf --dbpath "$fresh_db" -Sp --noconfirm ardia-nightly/ardia-bin >/dev/null \
+  || { echo "ardia-bin depends on something no Arch repository provides (above)" >&2; exit 1; }
 printf x >> "$dir/ardia-nightly.db"
 if check -Syy; then exit 1; fi
 printf x >> Ardia-1.0.1-linux-x64.tar.xz

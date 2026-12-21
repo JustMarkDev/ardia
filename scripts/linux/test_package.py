@@ -213,11 +213,20 @@ class LinuxGpuiPackageTests(unittest.TestCase):
         self.assertEqual(set(linux_formats.SONAME_ARCH_PACKAGES), set(linux_formats.SONAME_PACKAGES))
         declared = linux_formats.pkgbuild_depends()
         for soname in ('libxkbcommon.so.0', 'libxkbcommon-x11.so.0', 'libX11-xcb.so.1', 'libfontconfig.so.1', 'libfreetype.so.6',
-                       'libvulkan.so.1', 'libssl.so.3', 'libwayland-client.so.0'):
+                       'libvulkan.so.1', 'libssl.so.3', 'libcrypto.so.3', 'libwayland-client.so.0'):
             self.assertIn(linux_formats.SONAME_ARCH_PACKAGES[soname], declared, soname)
         self.assertLessEqual(set(linux_formats.ARCH_ALWAYS), declared)
-        self.assertEqual({linux_formats.SONAME_ARCH_PACKAGES[name] for name in ('libssl.so.3', 'libcrypto.so.3')}, {'openssl-3'})
-        self.assertLessEqual({'openssl', 'openssl-3'}, declared)
+        self.assertLessEqual({'openssl', 'libssl.so=3-64', 'libcrypto.so=3-64'}, declared)
+        self.assertNotIn('openssl-3', declared)
+
+    def test_arch_depends_name_versioned_libraries_by_their_64_bit_soname_provide(self):
+        for soname, depend in linux_formats.SONAME_ARCH_PACKAGES.items():
+            with self.subTest(soname):
+                if '.so=' in depend:
+                    stem, _, major = soname.rpartition('.so.')
+                    self.assertEqual(depend, f'{stem}.so={major}-64')
+                else:
+                    self.assertNotRegex(depend, r'-\d+$', 'a versioned split package such as openssl-3 only exists on some Arch snapshots')
 
     def test_a_pkgbuild_that_misses_a_library_the_build_needs_is_reported(self):
         with tempfile.TemporaryDirectory() as scratch:
