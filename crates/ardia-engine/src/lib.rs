@@ -153,6 +153,7 @@ pub trait BrowserEngine {
     fn detach_app_window(&self, window: EngineWindowId) {
         let _ = window;
     }
+    fn presents_extension_windows(&self) -> bool;
     fn set_tab_slot(
         &self,
         _window: EngineWindowId,

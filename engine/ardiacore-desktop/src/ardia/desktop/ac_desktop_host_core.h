@@ -174,6 +174,7 @@ class DesktopHostCore {
       const TabStripModelChange::Remove& remove,
       base::RepeatingCallback<void(Browser*, const std::string&)> hide_if_shown);
 
+  bool creating_browser() const { return creating_browser_; }
   base::AutoReset<bool> ScopedCreatingTab();
   bool creating_tab() const { return creating_tab_; }
   bool moving_tab() const { return moving_tab_; }

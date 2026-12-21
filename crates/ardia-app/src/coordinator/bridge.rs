@@ -354,6 +354,7 @@ pub struct Bridge {
     pub blocker: crate::content_blocker::BlockerBook,
     pub closing_windows: crate::maps::SharedMap<EngineWindowId, crate::counted::Token>,
     pub(crate) escape_facts: crate::maps::SharedMap<WindowId, EscapeFacts>,
+    pub(crate) extension_windows: crate::extension_windows::ExtensionWindows,
     pub closing_tabs: HashSet<EngineTabId>,
     pub reparenting_tabs: HashSet<EngineTabId>,
     pub leave_states: HashMap<EngineTabId, LeaveState>,

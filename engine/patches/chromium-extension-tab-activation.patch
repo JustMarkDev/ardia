@@ -1,6 +1,6 @@
 --- a/chrome/browser/extensions/api/tabs/tabs_api.cc
 +++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
-@@ -12,6 +12,7 @@
+@@ -19,6 +19,7 @@
  #include "base/strings/string_number_conversions.h"
  #include "base/strings/utf_string_conversions.h"
  #include "base/task/bind_post_task.h"
@@ -8,7 +8,7 @@
  #include "base/task/thread_pool.h"
  #include "base/time/time.h"
  #include "base/types/expected.h"
-@@ -110,6 +111,9 @@
+@@ -117,6 +118,9 @@
  
  static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
  
@@ -18,18 +18,41 @@
  namespace extensions {
  
  namespace tabs = api::tabs;
-@@ -1401,6 +1405,10 @@ ExtensionFunction::ResponseAction TabsHighlightFunction::Run() {
+@@ -1556,6 +1560,33 @@ ExtensionFunction::ResponseAction TabsHighlightFunction::Run() {
  #endif
  
    tab_list->HighlightTabs(active_tab->GetHandle(), tabs);
 +  if (g_ardia_show_tab_for_extension) {
-+    g_ardia_show_tab_for_extension(active_tab->GetContents(),
-+                                   base::OnceClosure());
++    base::RepeatingClosure respond;
++    base::OnceClosure shown;
++#if BUILDFLAG(IS_LINUX)
++    if (ardia_window) {
++      respond = base::BindRepeating(
++          [](scoped_refptr<TabsHighlightFunction> function, int window_id) {
++            if (function->did_respond()) {
++              return;
++            }
++            function->Respond(
++                function->WithArguments(ardia_app_windows::WindowValue(
++                    window_id, function->extension(), true,
++                    function->source_context_type())));
++          },
++          base::WrapRefCounted(this), *ardia_window);
++      shown = base::BindPostTaskToCurrentDefault(base::OnceClosure(respond));
++    }
++#endif
++    if (g_ardia_show_tab_for_extension(active_tab->GetContents(),
++                                       std::move(shown)) &&
++        respond) {
++      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE, std::move(respond), base::Seconds(1));
++      return RespondLater();
++    }
 +  }
  
-   return RespondNow(
-       WithArguments(window_controller->CreateWindowValueForExtension(
-@@ -1558,6 +1566,33 @@ ExtensionFunction::ResponseAction TabsUpdateFunction::Run() {
+ #if BUILDFLAG(IS_LINUX)
+   if (ardia_window) {
+@@ -1719,6 +1750,33 @@ ExtensionFunction::ResponseAction TabsUpdateFunction::Run() {
  #endif
    }
  

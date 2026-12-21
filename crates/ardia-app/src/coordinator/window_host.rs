@@ -4,7 +4,7 @@ use ardia_engine::{
 };
 use ardia_state::actions::Action;
 use ardia_state::{ProfileId, TabId, WindowId};
-use ardia_ui::{HostTabView, UtilityWindowKind};
+use ardia_ui::HostTabView;
 
 use super::{AppCoordinator, HostedWindow, Owner, Presentation, platform};
 use crate::maps::ProfileOwner;
@@ -23,11 +23,8 @@ impl AppCoordinator {
             if let (Some(_), Some(hub)) = (window, crate::live::hub()) {
                 hub.note_focus();
             }
+            self.sync_extension_windows_now();
         }
-    }
-
-    pub fn follow_key_utility(&self, kind: Option<UtilityWindowKind>) {
-        *self.key_utility.lock() = kind;
     }
 
     pub(crate) fn platform_focus_window(&self) -> Option<WindowId> {

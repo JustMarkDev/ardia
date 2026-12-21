@@ -131,6 +131,7 @@ chromium chromium-background-instance-no-default-handlers.patch mac
 chromium chromium-apple-passwords-host-skipped.patch mac
 chromium chromium-extension-renderer-relaunch.patch mac
 chromium chromium-extension-tab-move-closing-window.patch
+chromium chromium-extension-app-windows.patch linux
 chromium chromium-webstore-icon-optional.patch
 chromium chromium-enterprise-context-info.patch
 chromium chromium-password-store-conditional-writes.patch

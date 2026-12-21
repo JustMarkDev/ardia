@@ -215,6 +215,8 @@ source_set("linux") {
     "ac_linux_extension_shortcuts.h",
     "ac_linux_extension_views.cc",
     "ac_linux_extension_views.h",
+    "ac_linux_extension_windows.cc",
+    "ac_linux_extension_windows.h",
     "ac_linux_external_apps.cc",
     "ac_linux_extensions.cc",
     "ac_linux_extensions.h",

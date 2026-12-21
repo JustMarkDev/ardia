@@ -5,6 +5,7 @@ use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
 mod capture_fixtures;
+mod extension_tabs;
 pub mod navigation;
 mod services;
 
@@ -423,6 +424,7 @@ pub struct MockBrowserEngine {
     evaluator: RwLock<Option<Evaluator>>,
     gate: crate::mock_gate::ReplyGate,
     reported_backend: RwLock<EngineBackend>,
+    presents_extension_windows: std::sync::atomic::AtomicBool,
 }
 
 impl Default for MockBrowserEngine {
@@ -457,6 +459,7 @@ impl MockBrowserEngine {
             evaluator: RwLock::new(None),
             gate: crate::mock_gate::ReplyGate::default(),
             reported_backend: RwLock::new(EngineBackend::Mock),
+            presents_extension_windows: std::sync::atomic::AtomicBool::new(false),
         };
         engine.install_builtin_services();
         engine
@@ -889,22 +892,6 @@ impl MockBrowserEngine {
 
     pub fn emit(&self, event: EngineEvent) {
         self.bus.publish(event);
-    }
-
-    pub fn simulate_extension_tab(
-        &self,
-        window: EngineWindowId,
-        profile: EngineProfileId,
-        url: &str,
-    ) -> EngineResult<EngineTabId> {
-        let mut events = Vec::new();
-        let tab = {
-            let mut state = self.state.lock();
-            state.window(window)?;
-            state.add_tab(window, url, profile, false, &mut events)
-        };
-        self.publish_all(events);
-        Ok(tab)
     }
 
     pub fn simulate_link_tab(
@@ -1587,6 +1574,11 @@ impl BrowserEngine for MockBrowserEngine {
         Ok(state.add_window(frame))
     }
 
+    fn presents_extension_windows(&self) -> bool {
+        self.presents_extension_windows
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn window_info(&self, window: EngineWindowId) -> EngineResult<WindowInfo> {
         Ok(self.state.lock().window(window)?.info.clone())
     }
@@ -1650,6 +1642,9 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 WindowCommand::SetInternal { on } => state.window(window)?.info.internal = *on,
                 WindowCommand::SetAutomation { on } => state.window(window)?.info.automation = *on,
+                WindowCommand::ExtensionWindow { .. }
+                | WindowCommand::ExtensionWindowClosing
+                | WindowCommand::ExtensionRequestFailed { .. } => {}
                 WindowCommand::Close if state.held_window_closes.contains(&window) => {}
                 WindowCommand::Close => {
                     let tabs = state.window(window)?.tabs.clone();

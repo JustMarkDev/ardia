@@ -25,7 +25,7 @@
     "crates/ardia-app/src/control_protocol.rs": 670,
     "crates/ardia-app/src/control_tabs.rs": 973,
     "crates/ardia-app/src/coordinator/ui_host.rs": 1598,
-    "crates/ardia-app/src/events_pump.rs": 3585,
+    "crates/ardia-app/src/events_pump.rs": 3486,
     "crates/ardia-app/src/extensions.rs": 2525,
     "crates/ardia-app/src/favicons.rs": 744,
     "crates/ardia-app/src/file_arms/mod.rs": 1383,

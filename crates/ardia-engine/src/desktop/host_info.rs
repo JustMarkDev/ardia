@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use super::{DesktopEngine, DesktopTransport, EngineError, EngineResult, Value, json};
 
+const EXTENSION_WINDOWS_CAPABILITY: &str = "ArdiaShell.extensionWindows";
 const UNKNOWN: u8 = 0;
 const SUPPORTED: u8 = 1;
 const UNSUPPORTED: u8 = 2;
@@ -36,7 +37,19 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         let info = self.sync("host.info", json!({}), 0)?;
         self.tab_containers
             .set(info.get("tabContainers").and_then(Value::as_bool));
+        self.extension_windows
+            .set(Some(lists_capability(&info, EXTENSION_WINDOWS_CAPABILITY)));
         Ok(info)
+    }
+
+    pub(super) fn host_presents_extension_windows(&self) -> bool {
+        if let Some(known) = self.extension_windows.get() {
+            return known;
+        }
+        if !self.transport.has_host_calls() || self.on_owner().is_err() {
+            return false;
+        }
+        self.host_info().is_ok() && self.extension_windows.get() == Some(true)
     }
 
     pub(super) fn require_tab_containers(&self, container: Option<&str>) -> EngineResult<()> {
@@ -59,4 +72,10 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             ))
         }
     }
+}
+
+fn lists_capability(info: &Value, capability: &str) -> bool {
+    info.get("capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|listed| listed.iter().any(|item| item.as_str() == Some(capability)))
 }

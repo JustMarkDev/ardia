@@ -7,6 +7,9 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+mod tab_offer;
+pub use tab_offer::TabOffer;
+
 macro_rules! engine_id {
     ($name:ident, $prefix:literal) => {
         #[derive(
@@ -872,21 +875,6 @@ pub struct PipState {
     pub automatic: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct TabOffer {
-    pub id: String,
-    pub url: String,
-    pub foreground: bool,
-    pub profile: String,
-    pub profile_id: Option<EngineProfileId>,
-    pub opener: Option<EngineTabId>,
-    pub window: Option<EngineWindowId>,
-    pub wants_window: bool,
-    pub popup: Option<Rect>,
-    pub from_click: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

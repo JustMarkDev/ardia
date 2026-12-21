@@ -393,6 +393,7 @@ impl AppCoordinator {
         self.refresh_profile_bindings(&state);
         self.show_extension_install_notices(&state);
         self.adopt_moved_tabs(&state, &engine);
+        self.announce_vanished_extension_windows(&state, &engine);
         self.close_vanished_tabs(&state, &engine);
         self.close_vanished_windows(&state, &engine);
         self.settle_popup_shares_of_closed_tabs(&state);
@@ -443,6 +444,9 @@ impl AppCoordinator {
         }
         let state = self.store().snapshot();
         self.apply_tab_settings(&state, &engine);
+        self.place_adopted_extension_tabs();
+        let state = self.store().snapshot();
+        self.sync_extension_windows(&state, &engine);
         self.apply_auto_pip_for(&state, &engine);
         self.apply_video_upscaling(state.settings.video_upscaling, &engine);
         self.apply_adaptive_dark(&state, &engine);

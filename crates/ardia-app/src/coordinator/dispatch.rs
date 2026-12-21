@@ -425,6 +425,7 @@ impl AppCoordinator {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
             return false;
         };
+        self.announce_extension_window_closing(window, engine_window, engine.as_ref());
         self.bridge
             .lock()
             .closing_windows

@@ -522,11 +522,16 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         window: EngineWindowId,
         command: WindowCommand,
     ) -> EngineResult<()> {
-        self.now(
-            "window.op",
-            self.window_target(window, payload_of(&command)?),
-        )
-        .map(|_| ())
+        self.window_op_payload(window, payload_of(&command)?)
+    }
+
+    pub(super) fn window_op_payload(
+        &self,
+        window: EngineWindowId,
+        payload: Value,
+    ) -> EngineResult<()> {
+        self.now("window.op", self.window_target(window, payload))
+            .map(|_| ())
     }
 
     fn open_by_op(

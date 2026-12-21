@@ -572,6 +572,18 @@
       "issue": 12586,
       "reason": "The shared desktop discard answers unsupported for unload: it does not yet close a discarded tab while keeping its history the way macOS unloadKeepingHistory does, so the app keeps the tab instead of unbinding a live WebContents"
     },
+    "window.extensionRequestFailed": {
+      "status": "linux-only",
+      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
+    },
+    "window.extensionWindow": {
+      "status": "linux-only",
+      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
+    },
+    "window.extensionWindowClosing": {
+      "status": "linux-only",
+      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
+    },
     "window.setActedFullScreen": {
       "status": "macOS-only",
       "reason": "macOS AppKit full-screen presentation state for ArdiaCoreWindow"

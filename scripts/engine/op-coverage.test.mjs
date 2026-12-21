@@ -478,6 +478,15 @@ function extractLinuxHandledOps(routing, shared) {
   const engineOps = parseIfOps(engineOpBody, "op");
   const windowOpBody = braceBlock(host, /void DispatchWindowOp\([^)]*\)\s*\{/, "Linux DispatchWindowOp");
   const windowOps = parseIfOps(windowOpBody, "op");
+  if (windowOpBody.includes("extension_windows_.HandleWindowOp(")) {
+    const extensionWindows = stripComments(read("engine/ardiacore-linux/src/ardia/linux/ac_linux_extension_windows.cc"));
+    const handler = braceBlock(
+      extensionWindows,
+      /ExtensionWindows::HandleWindowOp\([^)]*\)\s*\{/,
+      "Linux ExtensionWindows::HandleWindowOp",
+    );
+    for (const [op, meta] of parseIfOps(handler, "op")) windowOps.set(op, meta);
+  }
   const profileBody = braceBlock(host, /void DispatchProfileOp\([^)]*\)\s*\{/, "Linux DispatchProfileOp");
   const tabOpBody = braceBlock(host, /void DispatchTabOp\([^)]*\)\s*\{/, "Linux DispatchTabOp");
   const tabCallBody = braceBlock(host, /void DispatchTabCall\([^)]*\)\s*\{/, "Linux DispatchTabCall");

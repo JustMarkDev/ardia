@@ -1,0 +1,2647 @@
+diff --git a/chrome/browser/extensions/BUILD.gn b/chrome/browser/extensions/BUILD.gn
+index a2b1ee5..4346112 100644
+--- a/chrome/browser/extensions/BUILD.gn
++++ b/chrome/browser/extensions/BUILD.gn
+@@ -679,6 +679,12 @@ source_set("extensions") {
+   if (is_mac) {
+     deps += [ "//chrome/browser/mac" ]
+   }
++  if (is_linux) {
++    sources += [
++      "ardia_app_windows.cc",
++      "ardia_app_windows.h",
++    ]
++  }
+   if (enable_spellcheck) {
+     deps += [ "//chrome/browser/spellchecker" ]
+   }
+diff --git a/chrome/browser/extensions/api/tabs/tabs_api.cc b/chrome/browser/extensions/api/tabs/tabs_api.cc
+index a62d1e8..7839556 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_api.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_api.cc
+@@ -3,6 +3,13 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/extensions/api/tabs/tabs_api.h"
++#include "build/build_config.h"
++#if BUILDFLAG(IS_LINUX)
++#include <algorithm>
++#include <utility>
++
++#include "chrome/browser/extensions/ardia_app_windows.h"
++#endif
+ 
+ #include "base/memory/weak_ptr.h"
+ #include "base/metrics/histogram_functions.h"
+@@ -514,6 +521,23 @@ ExtensionFunction::ResponseAction TabsGetSelectedFunction::Run() {
+   if (params->window_id) {
+     window_id = *params->window_id;
+   }
++#if BUILDFLAG(IS_LINUX)
++  if (std::optional<int> ardia_window =
++          window_id == extension_misc::kCurrentWindowId
++              ? ardia_app_windows::CurrentWindowId(this)
++              : (ardia_app_windows::CanSee(this, window_id)
++                     ? std::optional<int>(window_id)
++                     : std::nullopt)) {
++    content::WebContents* active =
++        ardia_app_windows::ActiveTabOf(*ardia_window);
++    if (!active) {
++      return RespondNow(Error(tabs_constants::kNoSelectedTabError));
++    }
++    return RespondNow(
++        ArgumentList(tabs::Get::Results::Create(CreateTabObjectHelper(
++            active, extension(), source_context_type(), nullptr, -1))));
++  }
++#endif
+ 
+   std::string error;
+   WindowController* window_controller =
+@@ -553,6 +577,21 @@ ExtensionFunction::ResponseAction TabsGetAllInWindowFunction::Run() {
+     window_id = *params->window_id;
+   }
+ 
++#if BUILDFLAG(IS_LINUX)
++  if (std::optional<int> ardia_window =
++          window_id == extension_misc::kCurrentWindowId
++              ? ardia_app_windows::CurrentWindowId(this)
++              : (ardia_app_windows::CanSee(this, window_id)
++                     ? std::optional<int>(window_id)
++                     : std::nullopt)) {
++    base::DictValue window = ardia_app_windows::WindowValue(
++        *ardia_window, extension(), true, source_context_type());
++    base::ListValue* tab_list = window.FindList(ExtensionTabUtil::kTabsKey);
++    return RespondNow(WithArguments(tab_list ? std::move(*tab_list)
++                                             : base::ListValue()));
++  }
++#endif
++
+   std::string error;
+   WindowController* window_controller =
+       ExtensionTabUtil::GetControllerFromWindowID(
+@@ -623,9 +662,75 @@ ExtensionFunction::ResponseAction TabsQueryFunction::Run() {
+       BuildTabList(current_browser, last_active_browser, url_patterns,
+                    window_type, window_id, index);
+ 
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::Active()) {
++    base::ListValue ardia_tabs;
++    AppendArdiaTabs(ardia_tabs, url_patterns, window_type, window_id, index);
++    for (base::Value& tab : result) {
++      ardia_tabs.Append(std::move(tab));
++    }
++    result = std::move(ardia_tabs);
++  }
++#endif
++
+   return RespondNow(WithArguments(std::move(result)));
+ }
+ 
++#if BUILDFLAG(IS_LINUX)
++void TabsQueryFunction::AppendArdiaTabs(base::ListValue& result,
++                                        const URLPatternSet& url_patterns,
++                                        const std::string& window_type,
++                                        int window_id,
++                                        int tab_index) {
++  if (!window_type.empty() &&
++      window_type != tabs::ToString(tabs::WindowType::kNormal)) {
++    return;
++  }
++  const std::optional<int> current = ardia_app_windows::CurrentWindowId(this);
++  const std::optional<int> last_focused =
++      ardia_app_windows::LastFocusedWindowId(this);
++  for (int id : ardia_app_windows::WindowIdsFor(this)) {
++    if ((window_id >= 0 && window_id != id) ||
++        (window_id == extension_misc::kCurrentWindowId && current != id) ||
++        !MatchesBool(query_info_.current_window, current == id) ||
++        !MatchesBool(query_info_.last_focused_window, last_focused == id)) {
++      continue;
++    }
++    const std::vector<content::WebContents*> window_tabs =
++        ardia_app_windows::TabsOf(id);
++    for (size_t i = 0; i < window_tabs.size(); ++i) {
++      if (tab_index > -1 && static_cast<int>(i) != tab_index) {
++        continue;
++      }
++      ::tabs::TabInterface* tab =
++          ::tabs::TabInterface::MaybeGetFromContents(window_tabs[i]);
++      if (!tab) {
++        continue;
++      }
++      const bool active =
++          ardia_app_windows::IsActiveTab(window_tabs[i]).value_or(false);
++      if (!MatchesBool(query_info_.active, active) ||
++          !MatchesBool(query_info_.highlighted, active)) {
++        continue;
++      }
++      std::optional<bool> wanted_active =
++          std::exchange(query_info_.active, std::nullopt);
++      std::optional<bool> wanted_highlighted =
++          std::exchange(query_info_.highlighted, std::nullopt);
++      const bool matches = MatchesTab(tab, url_patterns);
++      query_info_.active = wanted_active;
++      query_info_.highlighted = wanted_highlighted;
++      if (!matches) {
++        continue;
++      }
++      result.Append(CreateTabObjectHelper(window_tabs[i], extension(),
++                                          source_context_type(), nullptr, -1)
++                        .ToValue());
++    }
++  }
++}
++#endif
++
+ base::ListValue TabsQueryFunction::BuildTabList(
+     BrowserWindowInterface* current_browser,
+     BrowserWindowInterface* last_active_browser,
+@@ -639,6 +744,11 @@ base::ListValue TabsQueryFunction::BuildTabList(
+   std::vector<BrowserWindowInterface*> all_browsers =
+       GetAllBrowserWindowInterfaces();
+   for (auto* browser : all_browsers) {
++#if BUILDFLAG(IS_LINUX)
++    if (ardia_app_windows::Hides(browser)) {
++      continue;
++    }
++#endif
+     if (!MatchesWindow(browser, current_browser, last_active_browser,
+                        window_type, window_id)) {
+       continue;
+@@ -941,6 +1051,13 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
+     browser = controller->GetBrowserWindowInterface();
+   }
+ 
++#if BUILDFLAG(IS_LINUX)
++  ardia_app_windows::PlaceNextTab(
++      this,
++      create_properties.window_id.value_or(extension_misc::kCurrentWindowId),
++      create_properties.index, active_.value_or(true));
++#endif
++
+   // We didn't find a browser. Bail.
+   // TODO(https://crbug.com/468223125): This isn't consistent, since sometimes
+   // we *will* create a new browser below.
+@@ -1052,6 +1169,16 @@ ExtensionFunction::ResponseAction TabsCreateFunction::Run() {
+   }
+ #endif
+ 
++#if BUILDFLAG(IS_LINUX)
++  if (opener && ardia_app_windows::OpenerHostsNewTab(
++                    this,
++                    create_properties.window_id.value_or(
++                        extension_misc::kCurrentWindowId),
++                    *opener)) {
++    browser = browser_window_util::GetBrowserForTabContents(*opener);
++  }
++#endif
++
+   // This check (for the opener) comes last. It will fail (by design) if
+   // we're intending to create a new browser; that's good, because the new
+   // browser would never match the one with the opener.
+@@ -1350,6 +1477,34 @@ ExtensionFunction::ResponseAction TabsHighlightFunction::Run() {
+     active_tab_index = tab_index;
+   }
+ 
++#if BUILDFLAG(IS_LINUX)
++  const std::optional<int> ardia_window =
++      ardia_app_windows::SeenWindowId(this, window_id);
++  if (ardia_window) {
++    const std::vector<content::WebContents*> window_tabs =
++        ardia_app_windows::TabsOf(*ardia_window);
++    for (int index : tab_indices) {
++      if (index < 0 || index >= static_cast<int>(window_tabs.size())) {
++        return RespondNow(Error(ErrorUtils::FormatErrorMessage(
++            kTabIndexNotFoundError, base::NumberToString(index))));
++      }
++    }
++    ::tabs::TabInterface* ardia_tab =
++        ::tabs::TabInterface::MaybeGetFromContents(
++            window_tabs[active_tab_index]);
++    BrowserWindowInterface* ardia_browser =
++        ardia_tab ? ardia_tab->GetBrowserWindowInterface() : nullptr;
++    tab_list = ardia_browser
++                   ? ExtensionTabUtil::GetEditableTabList(*ardia_browser)
++                   : nullptr;
++    if (!tab_list) {
++      return RespondNow(Error(ExtensionTabUtil::kTabStripNotEditableError));
++    }
++    active_tab_index = tab_list->GetIndexOfTab(ardia_tab->GetHandle());
++    tab_indices = {active_tab_index};
++  }
++#endif
++
+   std::set<::tabs::TabHandle> tabs;
+   for (int index : tab_indices) {
+     // Make sure the index is in range.
+@@ -1393,6 +1548,12 @@ ExtensionFunction::ResponseAction TabsHighlightFunction::Run() {
+ 
+   tab_list->HighlightTabs(active_tab->GetHandle(), tabs);
+ 
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_window) {
++    return RespondNow(WithArguments(ardia_app_windows::WindowValue(
++        *ardia_window, extension(), true, source_context_type())));
++  }
++#endif
+   return RespondNow(
+       WithArguments(window_controller->CreateWindowValueForExtension(
+           extension(), WindowController::kPopulateTabs,
+@@ -1792,6 +1953,15 @@ ExtensionFunction::ResponseAction TabsMoveFunction::Run() {
+   int new_index = params->move_properties.index;
+   const auto& window_id = params->move_properties.window_id;
+   base::ListValue tab_values;
++#if BUILDFLAG(IS_LINUX)
++  if (std::optional<ResponseAction> ardia_move = MoveArdiaTabs(
++          params->tab_ids.as_integers
++              ? *params->tab_ids.as_integers
++              : std::vector<int>(1, params->tab_ids.as_integer.value_or(-1)),
++          !params->tab_ids.as_integers, window_id, new_index)) {
++    return std::move(*ardia_move);
++  }
++#endif
+ 
+   size_t num_tabs = 0;
+   std::string error;
+@@ -1831,6 +2001,105 @@ ExtensionFunction::ResponseAction TabsMoveFunction::Run() {
+   return RespondNow(WithArguments(std::move(tab_values)));
+ }
+ 
++#if BUILDFLAG(IS_LINUX)
++std::optional<ExtensionFunction::ResponseAction> TabsMoveFunction::MoveArdiaTabs(
++    const std::vector<int>& tab_ids,
++    bool single,
++    const std::optional<int>& window_id,
++    int index) {
++  if (!ardia_app_windows::Active() || tab_ids.empty()) {
++    return std::nullopt;
++  }
++  const bool to_ardia_window =
++      window_id && ardia_app_windows::IsAppWindowId(*window_id);
++  std::vector<std::pair<int, std::vector<int>>> groups;
++  bool any_ardia = false;
++  bool all_ardia = true;
++  for (int tab_id : tab_ids) {
++    std::optional<int> window = ardia_app_windows::WindowOfTab(tab_id);
++    any_ardia = any_ardia || window.has_value();
++    all_ardia = all_ardia && window.has_value();
++    if (!window) {
++      continue;
++    }
++    const int target = window_id ? *window_id : *window;
++    auto group = std::ranges::find(
++        groups, target, &std::pair<int, std::vector<int>>::first);
++    if (group == groups.end()) {
++      groups.emplace_back(target, std::vector<int>(1, tab_id));
++    } else {
++      group->second.push_back(tab_id);
++    }
++  }
++  if (!to_ardia_window && !any_ardia) {
++    return std::nullopt;
++  }
++  if (!all_ardia || (window_id && !to_ardia_window)) {
++    return RespondNow(
++        Error(ExtensionTabUtil::kCanOnlyMoveTabsWithinNormalWindowsError));
++  }
++  ardia_moves_pending_ = groups.size();
++  for (const auto& [target, group_tabs] : groups) {
++    std::string error;
++    if (!ardia_app_windows::MoveTabs(
++            this, group_tabs, target, index,
++            base::BindOnce(&TabsMoveFunction::RespondToArdiaMove,
++                           scoped_refptr<TabsMoveFunction>(this), tab_ids,
++                           single),
++            &error)) {
++      if (!ardia_move_error_) {
++        ardia_move_error_ = std::move(error);
++      }
++      --ardia_moves_pending_;
++    }
++  }
++  if (ardia_moves_pending_ == 0) {
++    return RespondNow(Error(std::move(*ardia_move_error_)));
++  }
++  return RespondLater();
++}
++
++void TabsMoveFunction::RespondToArdiaMove(std::vector<int> tab_ids,
++                                          bool single,
++                                          std::optional<std::string> error,
++                                          int window_id) {
++  if (error && !ardia_move_error_) {
++    ardia_move_error_ = std::move(error);
++  }
++  if (--ardia_moves_pending_ > 0) {
++    return;
++  }
++  if (ardia_move_error_) {
++    Respond(Error(std::move(*ardia_move_error_)));
++    return;
++  }
++  if (!has_callback()) {
++    Respond(NoArguments());
++    return;
++  }
++  base::ListValue tab_values;
++  for (int tab_id : tab_ids) {
++    content::WebContents* contents = nullptr;
++    if (!ExtensionTabUtil::GetTabById(tab_id, browser_context(),
++                                      include_incognito_information(),
++                                      &contents) ||
++        !contents) {
++      Respond(Error(ErrorUtils::FormatErrorMessage(
++          kTabNotFoundError, base::NumberToString(tab_id))));
++      return;
++    }
++    tab_values.Append(CreateTabObjectHelper(contents, extension(),
++                                            source_context_type(), nullptr, -1)
++                          .ToValue());
++  }
++  if (single) {
++    Respond(WithArguments(std::move(tab_values[0])));
++    return;
++  }
++  Respond(WithArguments(std::move(tab_values)));
++}
++#endif
++
+ bool TabsMoveFunction::MoveTab(int tab_id,
+                                int* new_index,
+                                base::ListValue& tab_values,
+diff --git a/chrome/browser/extensions/api/tabs/tabs_api.h b/chrome/browser/extensions/api/tabs/tabs_api.h
+index b2c4973..38e84f4 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_api.h
++++ b/chrome/browser/extensions/api/tabs/tabs_api.h
+@@ -14,6 +14,7 @@
+ #include "base/time/time.h"
+ #include "base/types/expected.h"
+ #include "base/values.h"
++#include "build/build_config.h"
+ #include "chrome/browser/extensions/chrome_extension_function_details.h"
+ #include "chrome/common/extensions/api/tabs.h"
+ #include "components/translate/core/browser/translate_driver.h"
+@@ -102,6 +103,14 @@ class TabsQueryFunction : public ExtensionFunction {
+   bool MatchesTab(tabs::TabInterface* candidate_tab,
+                   const URLPatternSet& target_url_patterns);
+ 
++#if BUILDFLAG(IS_LINUX)
++  void AppendArdiaTabs(base::ListValue& result,
++                       const URLPatternSet& url_patterns,
++                       const std::string& window_type,
++                       int window_id,
++                       int tab_index);
++#endif
++
+   // The query parameters passed by the extension.
+   api::tabs::Query::Params::QueryInfo query_info_;
+ };
+@@ -194,6 +203,19 @@ class TabsMoveFunction : public ExtensionFunction {
+                base::ListValue& tab_values,
+                const std::optional<int>& window_id,
+                std::string* error);
++#if BUILDFLAG(IS_LINUX)
++  std::optional<ResponseAction> MoveArdiaTabs(const std::vector<int>& tab_ids,
++                                              bool single,
++                                              const std::optional<int>& window_id,
++                                              int index);
++  void RespondToArdiaMove(std::vector<int> tab_ids,
++                          bool single,
++                          std::optional<std::string> error,
++                          int window_id);
++
++  size_t ardia_moves_pending_ = 0;
++  std::optional<std::string> ardia_move_error_;
++#endif
+   DECLARE_EXTENSION_FUNCTION("tabs.move", TABS_MOVE)
+ };
+ class TabsReloadFunction : public ExtensionFunction {
+diff --git a/chrome/browser/extensions/api/tabs/tabs_event_router.cc b/chrome/browser/extensions/api/tabs/tabs_event_router.cc
+index 7f03306..44e3b43 100644
+--- a/chrome/browser/extensions/api/tabs/tabs_event_router.cc
++++ b/chrome/browser/extensions/api/tabs/tabs_event_router.cc
+@@ -4,6 +4,10 @@
+ 
+ #include "chrome/browser/extensions/api/tabs/tabs_event_router.h"
+ #include "ardia/core/ac_hooks.h"  // nogncheck
++#include "build/build_config.h"
++#if BUILDFLAG(IS_LINUX)
++#include "chrome/browser/extensions/ardia_app_windows.h"
++#endif
+ 
+ #include <algorithm>
+ #include <memory>
+@@ -438,6 +442,17 @@ void TabsEventRouter::OnTabAdded(TabListInterface& tab_list,
+ 
+   // Check if we've ever seen this tab.
+   TabEntry* tab_entry = GetTabEntry(*contents);
++#if BUILDFLAG(IS_LINUX)
++  const bool ardia_hosted = ardia_app_windows::HidesTabList(tab_list);
++  if (tab_entry && ardia_hosted) {
++    tab_entry->set_last_known_index(index);
++    ardia_app_windows::TabListChanged(contents);
++    return;
++  }
++  if (tab_entry && ardia_app_windows::Active()) {
++    ardia_app_windows::WillLeave(contents);
++  }
++#endif
+   if (tab_entry) {
+     // This is a known tab. Update the tab index and dispatch `onAttached`.
+     tab_entry->set_last_known_index(index);
+@@ -478,6 +493,14 @@ void TabsEventRouter::OnTabAdded(TabListInterface& tab_list,
+   }
+ 
+   // Otherwise, dispatch the `onCreated` event.
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_hosted) {
++    ardia_app_windows::WillAnnounceTab(contents);
++    DispatchTabCreatedEvent(
++        contents, ardia_app_windows::IsActiveTab(contents).value_or(false));
++    return;
++  }
++#endif
+   DispatchTabCreatedEvent(contents, tab->IsActivated());
+ }
+ 
+@@ -485,6 +508,11 @@ void TabsEventRouter::OnActiveTabChanged(TabListInterface& tab_list,
+                                          tabs::TabInterface* tab) {
+   content::WebContents* tab_contents = tab->GetContents();
+   CHECK(tab_contents);
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::HidesTabList(tab_list)) {
++    return;
++  }
++#endif
+ 
+   auto args = base::MakeRefCounted<EventArgs>();
+   int tab_id = ExtensionTabUtil::GetTabId(tab_contents);
+@@ -529,6 +557,17 @@ void TabsEventRouter::OnTabRemoved(TabListInterface& tab_list,
+   UpdateTabIndices(tab_list,
+                    removed_entry ? removed_entry->last_known_index() : 0);
+ 
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::HidesTabList(tab_list)) {
++    if (TabRemoveReasonUtils::WillDeleteTab(removed_reason)) {
++      DispatchTabRemovedEvent(
++          *web_contents, tab_list.IsClosingAllTabs() ||
++                             ardia_app_windows::IsWindowClosing(web_contents));
++    }
++    ardia_app_windows::TabListChanged(nullptr);
++    return;
++  }
++#endif
+   if (TabRemoveReasonUtils::WillDeleteTab(removed_reason)) {
+     DispatchTabRemovedEvent(*web_contents, tab_list.IsClosingAllTabs());
+   } else {
+@@ -554,6 +593,12 @@ void TabsEventRouter::OnTabMoved(TabListInterface& tab_list,
+   // Moving a tab shifts every tab between its old and new positions; the
+   // tabs before both keep their indices.
+   UpdateTabIndices(tab_list, std::min(from_index, to_index));
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::HidesTabList(tab_list)) {
++    ardia_app_windows::TabListChanged(nullptr);
++    return;
++  }
++#endif
+ 
+   auto args = base::MakeRefCounted<EventArgs>();
+   args->data.Append(ExtensionTabUtil::GetTabId(web_contents));
+@@ -584,6 +629,11 @@ void TabsEventRouter::OnHighlightedTabsChanged(
+     // the whole tab list is empty. Bail in this case.
+     return;
+   }
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::HidesTabList(tab_list)) {
++    return;
++  }
++#endif
+ 
+   for (tabs::TabInterface* tab : highlighted_tabs) {
+     content::WebContents* web_contents = tab->GetContents();
+diff --git a/chrome/browser/extensions/api/tabs/windows_api.cc b/chrome/browser/extensions/api/tabs/windows_api.cc
+index 06739fb..c17108e 100644
+--- a/chrome/browser/extensions/api/tabs/windows_api.cc
++++ b/chrome/browser/extensions/api/tabs/windows_api.cc
+@@ -3,6 +3,12 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/extensions/api/tabs/windows_api.h"
++#include "build/build_config.h"
++#if BUILDFLAG(IS_LINUX)
++#include "base/strings/string_number_conversions.h"
++#include "chrome/browser/extensions/ardia_app_windows.h"
++#include "extensions/common/error_utils.h"
++#endif
+ 
+ #include <stdint.h>
+ 
+@@ -107,6 +113,14 @@ class ApiParameterExtractor {
+   raw_ref<T> params_;
+ };
+ 
++#if BUILDFLAG(IS_LINUX)
++bool ArdiaWindowsMatch(WindowController::TypeFilter filter) {
++  return filter == WindowController::kNoWindowFilter ||
++         (filter & WindowController::GetFilterFromWindowTypes(
++                       {windows::WindowType::kNormal})) != 0;
++}
++#endif
++
+ // Returns true if the given `extension` has API access to the locked
+ // fullscreen permission.
+ bool ExtensionHasLockedFullscreenPermission(const Extension* extension) {
+@@ -409,6 +423,15 @@ ExtensionFunction::ResponseAction WindowsGetFunction::Run() {
+   EXTENSION_FUNCTION_VALIDATE(params);
+ 
+   ApiParameterExtractor<windows::Get::Params> extractor(params);
++#if BUILDFLAG(IS_LINUX)
++  if (std::optional<int> seen =
++          ardia_app_windows::SeenWindowId(this, params->window_id);
++      seen && ArdiaWindowsMatch(extractor.type_filters())) {
++    return RespondNow(WithArguments(ardia_app_windows::WindowValue(
++        *seen, extension(), extractor.populate_tabs(),
++        source_context_type())));
++  }
++#endif
+   WindowController* window_controller = nullptr;
+   std::string error;
+   if (!windows_util::GetControllerFromWindowID(this, params->window_id,
+@@ -416,6 +439,13 @@ ExtensionFunction::ResponseAction WindowsGetFunction::Run() {
+                                                &window_controller, &error)) {
+     return RespondNow(Error(std::move(error)));
+   }
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::HidesController(window_controller)) {
++    return RespondNow(Error(ErrorUtils::FormatErrorMessage(
++        ExtensionTabUtil::kWindowNotFoundError,
++        base::NumberToString(params->window_id))));
++  }
++#endif
+ 
+   WindowController::PopulateTabBehavior populate_tab_behavior =
+       extractor.populate_tabs() ? WindowController::kPopulateTabs
+@@ -431,6 +461,14 @@ ExtensionFunction::ResponseAction WindowsGetCurrentFunction::Run() {
+   EXTENSION_FUNCTION_VALIDATE(params);
+ 
+   ApiParameterExtractor<windows::GetCurrent::Params> extractor(params);
++#if BUILDFLAG(IS_LINUX)
++  if (std::optional<int> current = ardia_app_windows::CurrentWindowId(this);
++      current && ArdiaWindowsMatch(extractor.type_filters())) {
++    return RespondNow(WithArguments(ardia_app_windows::WindowValue(
++        *current, extension(), extractor.populate_tabs(),
++        source_context_type())));
++  }
++#endif
+   WindowController* window_controller = nullptr;
+   std::string error;
+   if (!windows_util::GetControllerFromWindowID(
+@@ -438,6 +476,11 @@ ExtensionFunction::ResponseAction WindowsGetCurrentFunction::Run() {
+           &window_controller, &error)) {
+     return RespondNow(Error(std::move(error)));
+   }
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::HidesController(window_controller)) {
++    return RespondNow(Error(ExtensionTabUtil::kNoCurrentWindowError));
++  }
++#endif
+ 
+   WindowController::PopulateTabBehavior populate_tab_behavior =
+       extractor.populate_tabs() ? WindowController::kPopulateTabs
+@@ -453,10 +496,24 @@ ExtensionFunction::ResponseAction WindowsGetLastFocusedFunction::Run() {
+   EXTENSION_FUNCTION_VALIDATE(params);
+ 
+   ApiParameterExtractor<windows::GetLastFocused::Params> extractor(params);
++#if BUILDFLAG(IS_LINUX)
++  if (std::optional<int> last_focused =
++          ardia_app_windows::LastFocusedWindowId(this);
++      last_focused && ArdiaWindowsMatch(extractor.type_filters())) {
++    return RespondNow(WithArguments(ardia_app_windows::WindowValue(
++        *last_focused, extension(), extractor.populate_tabs(),
++        source_context_type())));
++  }
++#endif
+ 
+   BrowserWindowInterface* last_focused_browser = nullptr;
+   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+       [&](BrowserWindowInterface* browser) {
++#if BUILDFLAG(IS_LINUX)
++        if (ardia_app_windows::Hides(browser)) {
++          return true;
++        }
++#endif
+         if (windows_util::CanOperateOnWindow(
+                 this, BrowserExtensionWindowController::From(browser),
+                 extractor.type_filters())) {
+@@ -488,7 +545,20 @@ ExtensionFunction::ResponseAction WindowsGetAllFunction::Run() {
+   WindowController::PopulateTabBehavior populate_tab_behavior =
+       extractor.populate_tabs() ? WindowController::kPopulateTabs
+                                 : WindowController::kDontPopulateTabs;
++#if BUILDFLAG(IS_LINUX)
++  if (ArdiaWindowsMatch(extractor.type_filters())) {
++    for (int id : ardia_app_windows::WindowIdsFor(this)) {
++      window_list.Append(ardia_app_windows::WindowValue(
++          id, extension(), extractor.populate_tabs(), source_context_type()));
++    }
++  }
++#endif
+   for (WindowController* controller : *WindowControllerList::GetInstance()) {
++#if BUILDFLAG(IS_LINUX)
++    if (ardia_app_windows::HidesController(controller)) {
++      continue;
++    }
++#endif
+     if (!controller->GetBrowserWindowInterface() ||
+         !windows_util::CanOperateOnWindow(this, controller,
+                                           extractor.type_filters())) {
+@@ -592,6 +662,13 @@ ExtensionFunction::ResponseAction WindowsCreateFunction::Run() {
+     }
+   }
+ 
++#if BUILDFLAG(IS_LINUX)
++  if (std::optional<ResponseAction> ardia_window =
++          CreateArdiaWindow(window_profile, is_locked_fullscreen)) {
++    return std::move(*ardia_window);
++  }
++#endif
++
+   if (is_locked_fullscreen) {
+     if (!ExtensionHasLockedFullscreenPermission(extension())) {
+       return RespondNow(Error(kMissingLockWindowFullscreenPrivatePermission));
+@@ -1044,10 +1121,117 @@ void WindowsCreateFunction::OnBocaWindowCreatedAsynchronously(
+ }
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
++#if BUILDFLAG(IS_LINUX)
++std::optional<ExtensionFunction::ResponseAction>
++WindowsCreateFunction::CreateArdiaWindow(Profile* window_profile,
++                                         bool is_locked_fullscreen) {
++  if (!ardia_app_windows::Active() || is_locked_fullscreen) {
++    return std::nullopt;
++  }
++  if (create_data_ && create_data_->type != windows::CreateType::kNone &&
++      create_data_->type != windows::CreateType::kNormal) {
++    return std::nullopt;
++  }
++  std::vector<int> tabs;
++  if (create_data_ && create_data_->tab_id) {
++    if (!ardia_app_windows::WindowOfTab(*create_data_->tab_id)) {
++      return std::nullopt;
++    }
++    tabs.push_back(*create_data_->tab_id);
++  }
++  std::vector<std::string> urls;
++  for (const GURL& url : urls_) {
++    urls.push_back(url.spec());
++  }
++  const bool focused =
++      !create_data_ || create_data_->focused.value_or(true);
++  const std::string state =
++      create_data_ && create_data_->state != windows::WindowState::kNone
++          ? windows::ToString(create_data_->state)
++          : "normal";
++  std::string error;
++  if (!ardia_app_windows::CreateWindow(
++          tabs, urls, focused, state, window_profile,
++          base::BindOnce(&WindowsCreateFunction::RespondWithArdiaWindow,
++                         scoped_refptr<WindowsCreateFunction>(this)),
++          &error)) {
++    return RespondNow(Error(std::move(error)));
++  }
++  return RespondLater();
++}
++
++void WindowsCreateFunction::RespondWithArdiaWindow(
++    std::optional<std::string> error,
++    int window_id) {
++  if (error) {
++    Respond(Error(std::move(*error)));
++    return;
++  }
++  Respond(WithArguments(ardia_app_windows::WindowValue(
++      window_id, extension(), true, source_context_type())));
++}
++
++std::optional<ExtensionFunction::ResponseAction>
++WindowsUpdateFunction::UpdateArdiaWindow(
++    const windows::Update::Params& params) {
++  std::optional<int> seen =
++      ardia_app_windows::SeenWindowId(this, params.window_id);
++  if (!seen) {
++    return std::nullopt;
++  }
++  if (params.update_info.left || params.update_info.top ||
++      params.update_info.width || params.update_info.height) {
++    return RespondNow(Error(ardia_app_windows::kCannotMoveOrResize));
++  }
++  if (params.update_info.state == windows::WindowState::kLockedFullscreen) {
++    return RespondNow(Error(tabs_constants::kInvalidWindowStateError));
++  }
++  std::optional<std::string> state;
++  if (params.update_info.state != windows::WindowState::kNone) {
++    state = windows::ToString(params.update_info.state);
++  }
++  if (!params.update_info.focused && !state) {
++    return RespondNow(WithArguments(ardia_app_windows::WindowValue(
++        *seen, extension(), false, source_context_type())));
++  }
++  std::string error;
++  if (!ardia_app_windows::UpdateWindow(
++          *seen, params.update_info.focused, std::move(state),
++          base::BindOnce(&WindowsUpdateFunction::RespondWithArdiaWindow,
++                         scoped_refptr<WindowsUpdateFunction>(this)),
++          &error)) {
++    return RespondNow(Error(std::move(error)));
++  }
++  return RespondLater();
++}
++
++void WindowsUpdateFunction::RespondWithArdiaWindow(
++    std::optional<std::string> error,
++    int window_id) {
++  if (error) {
++    Respond(Error(std::move(*error)));
++    return;
++  }
++  Respond(WithArguments(ardia_app_windows::WindowValue(
++      window_id, extension(), false, source_context_type())));
++}
++
++void WindowsRemoveFunction::RespondToArdiaRemove(
++    std::optional<std::string> error,
++    int window_id) {
++  Respond(error ? Error(std::move(*error)) : NoArguments());
++}
++#endif
++
+ ExtensionFunction::ResponseAction WindowsUpdateFunction::Run() {
+   std::optional<windows::Update::Params> params =
+       windows::Update::Params::Create(args());
+   EXTENSION_FUNCTION_VALIDATE(params);
++#if BUILDFLAG(IS_LINUX)
++  if (std::optional<ResponseAction> ardia_update = UpdateArdiaWindow(*params)) {
++    return std::move(*ardia_update);
++  }
++#endif
+ 
+   WindowController* window_controller = nullptr;
+   std::string error;
+@@ -1236,6 +1420,20 @@ ExtensionFunction::ResponseAction WindowsRemoveFunction::Run() {
+   std::optional<windows::Remove::Params> params =
+       windows::Remove::Params::Create(args());
+   EXTENSION_FUNCTION_VALIDATE(params);
++#if BUILDFLAG(IS_LINUX)
++  if (std::optional<int> seen =
++          ardia_app_windows::SeenWindowId(this, params->window_id)) {
++    std::string ardia_error;
++    if (!ardia_app_windows::RemoveWindow(
++            *seen,
++            base::BindOnce(&WindowsRemoveFunction::RespondToArdiaRemove,
++                           scoped_refptr<WindowsRemoveFunction>(this)),
++            &ardia_error)) {
++      return RespondNow(Error(std::move(ardia_error)));
++    }
++    return RespondLater();
++  }
++#endif
+ 
+   WindowController* window_controller = nullptr;
+   std::string error;
+diff --git a/chrome/browser/extensions/api/tabs/windows_api.h b/chrome/browser/extensions/api/tabs/windows_api.h
+index 01b97ee..c928ff0 100644
+--- a/chrome/browser/extensions/api/tabs/windows_api.h
++++ b/chrome/browser/extensions/api/tabs/windows_api.h
+@@ -23,6 +23,7 @@
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ class BrowserWindowInterface;
++class Profile;
+ class SessionID;
+ 
+ namespace gfx {
+@@ -77,6 +78,12 @@ class WindowsCreateFunction : public ExtensionFunction {
+   // Returns the response to pass back to the extension.
+   ResponseValue OnBrowserWindowCreated(BrowserWindowInterface* new_window);
+ 
++#if BUILDFLAG(IS_LINUX)
++  std::optional<ResponseAction> CreateArdiaWindow(Profile* window_profile,
++                                                  bool is_locked_fullscreen);
++  void RespondWithArdiaWindow(std::optional<std::string> error, int window_id);
++#endif
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   void OnBocaWindowCreatedAsynchronously(const SessionID& session_id);
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+@@ -112,11 +119,21 @@ class WindowsUpdateFunction : public ExtensionFunction {
+       ui::mojom::WindowShowState show_state,
+       bool set_window_bounds,
+       const gfx::Rect& window_bounds);
++
++#if BUILDFLAG(IS_LINUX)
++  std::optional<ResponseAction> UpdateArdiaWindow(
++      const api::windows::Update::Params& params);
++  void RespondWithArdiaWindow(std::optional<std::string> error, int window_id);
++#endif
+ };
+ class WindowsRemoveFunction : public ExtensionFunction {
+   ~WindowsRemoveFunction() override = default;
+   ResponseAction Run() override;
+   DECLARE_EXTENSION_FUNCTION("windows.remove", WINDOWS_REMOVE)
++
++#if BUILDFLAG(IS_LINUX)
++  void RespondToArdiaRemove(std::optional<std::string> error, int window_id);
++#endif
+ };
+ 
+ }  // namespace extensions
+diff --git a/chrome/browser/extensions/api/tabs/windows_event_router.cc b/chrome/browser/extensions/api/tabs/windows_event_router.cc
+index 719c121..7a613fa 100644
+--- a/chrome/browser/extensions/api/tabs/windows_event_router.cc
++++ b/chrome/browser/extensions/api/tabs/windows_event_router.cc
+@@ -3,6 +3,10 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/extensions/api/tabs/windows_event_router.h"
++#include "build/build_config.h"
++#if BUILDFLAG(IS_LINUX)
++#include "chrome/browser/extensions/ardia_app_windows.h"
++#endif
+ 
+ #include <optional>
+ #include <utility>
+@@ -196,6 +200,11 @@ WindowsEventRouter::~WindowsEventRouter() {
+ 
+ void WindowsEventRouter::OnWindowControllerAdded(
+     WindowController* window_controller) {
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::QuietWindow(window_controller, false)) {
++    return;
++  }
++#endif
+   if (!HasEventListener(windows::OnCreated::kEventName)) {
+     return;
+   }
+@@ -220,6 +229,11 @@ void WindowsEventRouter::OnWindowControllerAdded(
+ 
+ void WindowsEventRouter::OnWindowControllerRemoved(
+     WindowController* window_controller) {
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::QuietWindow(window_controller, true)) {
++    return;
++  }
++#endif
+   if (!HasEventListener(windows::OnRemoved::kEventName)) {
+     return;
+   }
+@@ -240,6 +254,11 @@ void WindowsEventRouter::OnWindowControllerRemoved(
+ 
+ void WindowsEventRouter::OnWindowBoundsChanged(
+     WindowController* window_controller) {
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::QuietWindow(window_controller, false)) {
++    return;
++  }
++#endif
+   if (!HasEventListener(windows::OnBoundsChanged::kEventName)) {
+     return;
+   }
+@@ -286,6 +305,13 @@ void WindowsEventRouter::OnNoKeyWindow() {
+ 
+ void WindowsEventRouter::OnActiveWindowChanged(
+     WindowController* window_controller) {
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::Active() &&
++      (!window_controller ||
++       ardia_app_windows::QuietWindow(window_controller, false))) {
++    return;
++  }
++#endif
+   int window_id = extension_misc::kUnknownWindowId;
+   if (window_controller &&
+       profile_->IsSameOrParent(window_controller->profile())) {
+diff --git a/chrome/browser/extensions/ardia_app_windows.cc b/chrome/browser/extensions/ardia_app_windows.cc
+new file mode 100644
+index 0000000..64fdc13
+--- /dev/null
++++ b/chrome/browser/extensions/ardia_app_windows.cc
+@@ -0,0 +1,1474 @@
++#include "chrome/browser/extensions/ardia_app_windows.h"
++
++#include <algorithm>
++#include <map>
++#include <memory>
++#include <set>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "ardia/core/ac_hooks.h"  // nogncheck
++#include "ardia/desktop/ac_desktop_extension_windows_policy.h"  // nogncheck
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/time/time.h"
++#include "chrome/browser/browser_process.h"
++#include "chrome/browser/extensions/browser_extension_window_controller.h"
++#include "chrome/browser/extensions/extension_tab_util.h"
++#include "chrome/browser/extensions/window_controller.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/tab_list/tab_list_interface.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
++#include "chrome/common/extensions/api/tabs.h"
++#include "chrome/common/extensions/api/windows.h"
++#include "components/sessions/core/session_id.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "extensions/browser/event_router.h"
++#include "extensions/browser/extension_event_histogram_value.h"
++#include "extensions/browser/extension_function.h"
++#include "extensions/browser/extension_function_dispatcher.h"
++#include "extensions/browser/extension_util.h"
++#include "extensions/common/constants.h"
++#include "extensions/common/event_args.h"
++#include "extensions/common/mojom/event_dispatcher.mojom.h"
++
++namespace extensions::ardia_app_windows {
++
++namespace {
++
++namespace policy = ::ardia::desktop_extension_windows;
++
++constexpr char kWindowTypesKey[] = "windowTypes";
++constexpr char kNormalType[] = "normal";
++constexpr base::TimeDelta kHideSettle = base::Milliseconds(100);
++constexpr base::TimeDelta kRequestDeadline = base::Seconds(3);
++constexpr base::TimeDelta kBlurSettle = base::Milliseconds(100);
++constexpr char kNotApplied[] = "Ardia did not apply the request";
++constexpr char kNotReached[] = "Ardia could not send the request to its window";
++constexpr char kAppRefused[] = "Ardia could not apply the request";
++
++struct AppWindow {
++  bool focused = false;
++  std::string state = kNormalType;
++  bool closing = false;
++  std::vector<int> shown;
++  int selected = policy::kNoTab;
++};
++
++struct WindowRecord {
++  int id = policy::kNoWindow;
++  uint64_t app_window = 0;
++  base::WeakPtr<Profile> profile;
++  std::vector<int> tabs;
++  int active = policy::kNoTab;
++};
++
++struct Model {
++  std::vector<WindowRecord> windows;
++  std::map<int, base::WeakPtr<content::WebContents>> contents;
++  std::map<int, std::pair<size_t, int>> where;
++  int focused = policy::kNoWindow;
++
++  const WindowRecord* Find(int id) const {
++    for (const WindowRecord& window : windows) {
++      if (window.id == id) {
++        return &window;
++      }
++    }
++    return nullptr;
++  }
++};
++
++struct Place {
++  int window = policy::kNoWindow;
++  uint64_t app_window = 0;
++  base::WeakPtr<Profile> profile;
++};
++
++uint64_t ProfileKey(const Profile* profile) {
++  return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(profile));
++}
++
++bool ListensToNormalWindows(const base::DictValue* listener_filter) {
++  const base::ListValue* types =
++      listener_filter ? listener_filter->FindList(kWindowTypesKey) : nullptr;
++  if (!types) {
++    return true;
++  }
++  for (const base::Value& type : *types) {
++    if (type.is_string() && type.GetString() == kNormalType) {
++      return true;
++    }
++  }
++  return false;
++}
++
++void FillWindowFiltering(const base::DictValue* listener_filter,
++                         mojom::EventFilteringInfoPtr& filtering,
++                         bool* dispatch_separate_event_out) {
++  if (dispatch_separate_event_out) {
++    *dispatch_separate_event_out = false;
++  }
++  filtering = mojom::EventFilteringInfo::New();
++  if (listener_filter && listener_filter->contains(kWindowTypesKey)) {
++    filtering->window_type = kNormalType;
++  } else {
++    filtering->window_exposed_by_default = true;
++  }
++}
++
++bool WillDispatchWindowEvent(content::BrowserContext*,
++                             mojom::ContextType,
++                             const Extension*,
++                             const base::DictValue* listener_filter,
++                             std::optional<base::ListValue>&,
++                             mojom::EventFilteringInfoPtr& filtering,
++                             bool* dispatch_separate_event_out) {
++  FillWindowFiltering(listener_filter, filtering, dispatch_separate_event_out);
++  return true;
++}
++
++bool WillDispatchFocusEvent(int window_id,
++                            base::WeakPtr<Profile> window_profile,
++                            content::BrowserContext* browser_context,
++                            mojom::ContextType,
++                            const Extension* extension,
++                            const base::DictValue* listener_filter,
++                            std::optional<base::ListValue>& event_args_out,
++                            mojom::EventFilteringInfoPtr& filtering,
++                            bool* dispatch_separate_event_out) {
++  FillWindowFiltering(listener_filter, filtering, dispatch_separate_event_out);
++  Profile* focused_profile = window_profile.get();
++  const bool cant_cross_incognito =
++      focused_profile && focused_profile != browser_context &&
++      !util::CanCrossIncognito(extension, browser_context);
++  event_args_out.emplace();
++  event_args_out->Append(cant_cross_incognito ||
++                                 !ListensToNormalWindows(listener_filter)
++                             ? extension_misc::kUnknownWindowId
++                             : window_id);
++  return true;
++}
++
++void Broadcast(Profile* profile,
++               events::HistogramValue histogram,
++               const std::string& name,
++               base::ListValue args) {
++  EventRouter* router = profile ? EventRouter::Get(profile) : nullptr;
++  if (!router) {
++    return;
++  }
++  auto event = std::make_unique<Event>(
++      histogram, name, base::MakeRefCounted<EventArgs>(std::move(args)),
++      profile);
++  event->user_gesture = EventRouter::UserGestureState::kUnknown;
++  router->BroadcastEvent(std::move(event));
++}
++
++bool VisibleTo(ExtensionFunction* function, const Profile* window_profile) {
++  if (!window_profile || !function->browser_context()) {
++    return false;
++  }
++  if (function->browser_context() == window_profile) {
++    return true;
++  }
++  if (!function->include_incognito_information()) {
++    return false;
++  }
++  Profile* profile = Profile::FromBrowserContext(function->browser_context());
++  return profile->HasPrimaryOTRProfile() &&
++         profile->GetPrimaryOTRProfile(false) == window_profile;
++}
++
++class Registry {
++ public:
++  static Registry& Get() {
++    static base::NoDestructor<Registry> registry;
++    return *registry;
++  }
++
++  Host* host() const { return host_; }
++  void set_host(Host* host) { host_ = host; }
++
++  bool Hosts(const BrowserWindowInterface* browser) const {
++    return host_ && browser && host_->Hosts(browser);
++  }
++
++  bool Quiet(WindowController* controller, bool removing) {
++    if (!controller) {
++      return false;
++    }
++    const int id = controller->GetWindowId();
++    const bool hosted = Hosts(controller->GetBrowserWindowInterface());
++    if (hosted && !removing) {
++      quiet_windows_.insert(id);
++    }
++    const bool quiet = hosted || quiet_windows_.contains(id);
++    if (removing && quiet) {
++      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(&Registry::Unquiet,
++                                    weak_factory_.GetWeakPtr(), id));
++    }
++    return quiet;
++  }
++
++  bool WasHosted(WindowController* controller) const {
++    return controller && quiet_windows_.contains(controller->GetWindowId());
++  }
++
++  void Invalidate() { model_.reset(); }
++
++  const Model& Current() {
++    if (!model_) {
++      model_ = Build();
++      if (!expiry_posted_) {
++        expiry_posted_ = true;
++        base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++            FROM_HERE, base::BindOnce(&Registry::Expire,
++                                      weak_factory_.GetWeakPtr()));
++      }
++    }
++    return *model_;
++  }
++
++  std::optional<Place> PlaceOf(int tab) {
++    const Model& model = Current();
++    if (auto where = model.where.find(tab); where != model.where.end()) {
++      const WindowRecord& window = model.windows[where->second.first];
++      return Place{window.id, window.app_window, window.profile};
++    }
++    if (auto last = last_place_.find(tab); last != last_place_.end()) {
++      return last->second;
++    }
++    return std::nullopt;
++  }
++
++  void SetAppWindow(uint64_t app_window,
++                    std::vector<int> tabs,
++                    bool focused,
++                    std::string state,
++                    int active,
++                    std::vector<std::string> done) {
++    membership_.SetList(app_window, tabs);
++    AppWindow& window = app_windows_[app_window];
++    window.focused = focused;
++    window.selected = active;
++    window.state = state.empty() ? kNormalType : std::move(state);
++    if (focused) {
++      for (auto& [other, record] : app_windows_) {
++        if (other != app_window) {
++          record.focused = false;
++        }
++      }
++      std::erase(focus_order_, app_window);
++      focus_order_.insert(focus_order_.begin(), app_window);
++    }
++    for (const std::string& id : done) {
++      auto request = requests_.find(id);
++      if (request != requests_.end() && request->second.profile &&
++          request->second.window_id == policy::kNoWindow) {
++        const uint64_t profile = ProfileKey(request->second.profile.get());
++        membership_.Reserve(app_window, profile);
++        reserved_profiles_[profile] = request->second.profile;
++      }
++    }
++    Refresh();
++    for (const std::string& request : done) {
++      Finish(request, std::nullopt, app_window);
++    }
++  }
++
++  std::string Track(RequestDone done,
++                    uint64_t app_window,
++                    int window_id,
++                    bool removal,
++                    Profile* profile) {
++    const std::string id = "ext-" + base::NumberToString(++last_request_);
++    Request& request = requests_[id];
++    request.done = std::move(done);
++    request.app_window = app_window;
++    request.window_id = window_id;
++    request.removal = removal;
++    request.profile = profile ? profile->GetWeakPtr() : base::WeakPtr<Profile>();
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE,
++        base::BindOnce(&Registry::ExpireRequest, weak_factory_.GetWeakPtr(),
++                       id),
++        kRequestDeadline);
++    return id;
++  }
++
++  void Drop(const std::string& request) { requests_.erase(request); }
++
++  void Finish(const std::string& id,
++              std::optional<std::string> error,
++              uint64_t app_window) {
++    auto found = requests_.find(id);
++    if (found == requests_.end()) {
++      return;
++    }
++    Request request = std::move(found->second);
++    requests_.erase(found);
++    int window_id = request.window_id;
++    if (!error && window_id == policy::kNoWindow) {
++      window_id = WindowIn(app_window, request.profile.get());
++      if (window_id == policy::kNoWindow) {
++        error = kNotApplied;
++      }
++    }
++    std::move(request.done).Run(std::move(error), window_id);
++  }
++
++  void ExpireRequest(const std::string& id) { Finish(id, kNotApplied, 0); }
++
++  int WindowIn(uint64_t app_window, const Profile* profile) {
++    for (const WindowRecord& window : Current().windows) {
++      if (window.app_window == app_window && window.profile.get() == profile) {
++        return window.id;
++      }
++    }
++    return policy::kNoWindow;
++  }
++
++  void FinishRemovals() {
++    std::vector<std::string> gone;
++    for (const auto& [id, request] : requests_) {
++      if (!request.removal) {
++        continue;
++      }
++      bool open = false;
++      for (const WindowRecord& window : Current().windows) {
++        open = open || window.app_window == request.app_window;
++      }
++      if (!open) {
++        gone.push_back(id);
++      }
++    }
++    for (const std::string& id : gone) {
++      Finish(id, std::nullopt, 0);
++    }
++  }
++
++  void SetPlacement(Placement placement) {
++    placement_ = placement;
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        base::BindOnce(&Registry::ClearPlacement, weak_factory_.GetWeakPtr()));
++  }
++
++  std::optional<Placement> BindPlacement(int tab) {
++    if (auto bound = bound_placements_.find(tab);
++        bound != bound_placements_.end()) {
++      return bound->second;
++    }
++    if (!placement_) {
++      return std::nullopt;
++    }
++    const Placement placement = *std::exchange(placement_, std::nullopt);
++    bound_placements_[tab] = placement;
++    placed_in_[tab] = placement.app_window;
++    Invalidate();
++    return placement;
++  }
++
++  int CreatedActiveIn(uint64_t app_window) const {
++    for (const auto& [tab, placement] : bound_placements_) {
++      if (placement.active && placement.app_window == app_window) {
++        return tab;
++      }
++    }
++    return policy::kNoTab;
++  }
++
++  void ClearPlacement() {
++    placement_.reset();
++    bound_placements_.clear();
++  }
++
++  void SetClosing(uint64_t app_window) {
++    app_windows_[app_window].closing = true;
++    closing_.insert(app_window);
++  }
++
++  void Forget(uint64_t app_window) {
++    membership_.Forget(app_window);
++    app_windows_.erase(app_window);
++    std::erase(focus_order_, app_window);
++    ScheduleRefresh(base::TimeDelta());
++  }
++
++  void Shown(uint64_t app_window, int tab) {
++    for (auto& [other, window] : app_windows_) {
++      std::erase(window.shown, tab);
++    }
++    app_windows_[app_window].shown.push_back(tab);
++    Refresh();
++  }
++
++  void Hidden(int tab) {
++    for (auto& [app_window, window] : app_windows_) {
++      std::erase(window.shown, tab);
++    }
++    ScheduleRefresh(kHideSettle);
++  }
++
++  void Changed(std::optional<int> arrived) {
++    if (arrived) {
++      arrived_.insert(*arrived);
++    }
++    Invalidate();
++    ScheduleRefresh(base::TimeDelta());
++  }
++
++  void WillAnnounce(int tab) {
++    BindPlacement(tab);
++    Invalidate();
++    const Model& model = Current();
++    auto where = model.where.find(tab);
++    if (where != model.where.end()) {
++      const WindowRecord window = model.windows[where->second.first];
++      const size_t index = static_cast<size_t>(where->second.second);
++      last_place_[tab] = {window.id, window.app_window, window.profile};
++      if (!announced_.Find(window.id)) {
++        announced_.windows.push_back({.id = window.id});
++        announced_profiles_[window.id] = window.profile;
++        DispatchWindowCreated(window.id, window.profile.get());
++      }
++      if (announced_.Locate(tab).first == policy::kNoWindow) {
++        for (policy::WindowState& known : announced_.windows) {
++          if (known.id == window.id) {
++            known.tabs.insert(
++                known.tabs.begin() + std::min(index, known.tabs.size()), tab);
++          }
++        }
++      }
++    }
++    ScheduleRefresh(base::TimeDelta());
++  }
++
++  void WillLeave(int tab) {
++    const auto [window_id, index] = announced_.Locate(tab);
++    if (window_id == policy::kNoWindow) {
++      return;
++    }
++    for (policy::WindowState& window : announced_.windows) {
++      std::erase(window.tabs, tab);
++    }
++    base::ListValue args;
++    args.Append(tab);
++    base::DictValue info;
++    info.Set("oldWindowId", window_id);
++    info.Set("oldPosition", index);
++    args.Append(std::move(info));
++    Broadcast(ProfileOfAnnounced(window_id), events::TABS_ON_DETACHED,
++              api::tabs::OnDetached::kEventName, std::move(args));
++    Changed(std::nullopt);
++  }
++
++  bool Closing(uint64_t app_window) const {
++    return closing_.contains(app_window);
++  }
++
++  std::optional<int> PreferredWindowIn(
++      uint64_t app_window,
++      ExtensionFunction* function) {
++    const Model& model = Current();
++    std::vector<int> preferred;
++    if (auto found = app_windows_.find(app_window); found != app_windows_.end()) {
++      preferred =
++          policy::PreferredTabs(found->second.shown, found->second.selected);
++    }
++    for (int tab : preferred) {
++      auto where = model.where.find(tab);
++      if (where == model.where.end()) {
++        continue;
++      }
++      const WindowRecord& window = model.windows[where->second.first];
++      if (window.app_window == app_window &&
++          (!function || VisibleTo(function, window.profile.get()))) {
++        return window.id;
++      }
++    }
++    for (const WindowRecord& window : model.windows) {
++      if (window.app_window == app_window &&
++          (!function || VisibleTo(function, window.profile.get()))) {
++        return window.id;
++      }
++    }
++    return std::nullopt;
++  }
++
++  bool AnyAppWindowFocused() const {
++    for (const auto& [app_window, window] : app_windows_) {
++      if (window.focused) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  std::optional<int> LastFocused(ExtensionFunction* function) {
++    for (uint64_t app_window : focus_order_) {
++      if (std::optional<int> id = PreferredWindowIn(app_window, function)) {
++        return id;
++      }
++    }
++    std::optional<int> found;
++    GlobalBrowserCollection::GetInstance()->ForEach(
++        [&](BrowserWindowInterface* browser) {
++          if (!Hosts(browser)) {
++            return true;
++          }
++          const uint64_t parent = host_->ParentOf(browser);
++          if (parent == 0) {
++            return true;
++          }
++          found = PreferredWindowIn(parent, function);
++          return !found.has_value();
++        },
++        BrowserCollection::Order::kActivation);
++    if (found) {
++      return found;
++    }
++    const Model& model = Current();
++    for (auto window = model.windows.rbegin(); window != model.windows.rend();
++         ++window) {
++      if (!function || VisibleTo(function, window->profile.get())) {
++        return window->id;
++      }
++    }
++    return std::nullopt;
++  }
++
++  std::string StateOf(uint64_t app_window) const {
++    auto found = app_windows_.find(app_window);
++    return found == app_windows_.end() ? kNormalType : found->second.state;
++  }
++
++  void Refresh() {
++    refresh_timer_.Stop();
++    Invalidate();
++    const Model model = Current();
++    policy::Snapshot after;
++    std::map<int, base::WeakPtr<Profile>> profiles = announced_profiles_;
++    for (const WindowRecord& window : model.windows) {
++      after.windows.push_back(
++          {.id = window.id, .tabs = window.tabs, .active = window.active});
++      profiles[window.id] = window.profile;
++    }
++    after.focused = model.focused;
++    if (after.focused == policy::kNoWindow &&
++        announced_.focused != policy::kNoWindow) {
++      if (!blur_since_) {
++        blur_since_ = base::TimeTicks::Now();
++      }
++      if (base::TimeTicks::Now() - *blur_since_ < kBlurSettle) {
++        after.focused = announced_.focused;
++        ScheduleRefresh(kBlurSettle);
++      } else {
++        blur_since_.reset();
++      }
++    } else {
++      blur_since_.reset();
++    }
++    const std::vector<policy::Event> events =
++        policy::Diff(announced_, after, arrived_);
++    arrived_.clear();
++    std::map<int, base::WeakPtr<Profile>> window_profiles;
++    for (const WindowRecord& window : model.windows) {
++      window_profiles[window.id] = window.profile;
++    }
++    announced_ = std::move(after);
++    announced_profiles_ = window_profiles;
++    for (const policy::Event& event : events) {
++      auto profile = profiles.find(event.window);
++      Dispatch(event, profile == profiles.end() ? nullptr : profile->second.get());
++      if (event.change == policy::Change::kWindowRemoved) {
++        std::erase_if(window_ids_, [&event](const auto& entry) {
++          return entry.second == event.window;
++        });
++      }
++    }
++    std::map<int, Place> places;
++    for (const WindowRecord& window : model.windows) {
++      for (int tab : window.tabs) {
++        places[tab] = {window.id, window.app_window, window.profile};
++      }
++    }
++    last_place_ = std::move(places);
++    std::erase_if(placed_in_, [&model](const auto& entry) {
++      return !model.contents.contains(entry.first);
++    });
++    std::erase_if(closing_, [&model](uint64_t app_window) {
++      for (const WindowRecord& window : model.windows) {
++        if (window.app_window == app_window) {
++          return false;
++        }
++      }
++      return true;
++    });
++    FinishRemovals();
++  }
++
++  void ScheduleRefresh(base::TimeDelta delay) {
++    if (refresh_timer_.IsRunning() &&
++        refresh_timer_.GetCurrentDelay() <= delay) {
++      return;
++    }
++    refresh_timer_.Start(FROM_HERE, delay,
++                         base::BindOnce(&Registry::Refresh,
++                                        weak_factory_.GetWeakPtr()));
++  }
++
++  void DispatchWindowCreated(int window_id, Profile* profile) {
++    if (!profile) {
++      return;
++    }
++    base::DictValue value =
++        WindowValueFor(window_id, nullptr, false, mojom::ContextType::kUnspecified);
++    if (value.empty()) {
++      return;
++    }
++    base::ListValue args;
++    args.Append(std::move(value));
++    auto event = std::make_unique<Event>(
++        events::WINDOWS_ON_CREATED, api::windows::OnCreated::kEventName,
++        base::MakeRefCounted<EventArgs>(std::move(args)), profile);
++    event->will_dispatch_callback = base::BindRepeating(&WillDispatchWindowEvent);
++    EventRouter::Get(profile)->BroadcastEvent(std::move(event));
++  }
++
++  base::DictValue WindowValueFor(int window_id,
++                                 const Extension* extension,
++                                 bool populate,
++                                 mojom::ContextType context) {
++    const Model& model = Current();
++    const WindowRecord* found = model.Find(window_id);
++    if (!found || !found->profile) {
++      return {};
++    }
++    const WindowRecord window = *found;
++    base::DictValue value;
++    value.Set("id", window.id);
++    value.Set("type", kNormalType);
++    value.Set("focused", model.focused == window.id);
++    value.Set("incognito", window.profile->IsOffTheRecord());
++    value.Set("alwaysOnTop", false);
++    value.Set("state", StateOf(window.app_window));
++    const gfx::Rect bounds = host_ ? host_->BoundsOf(window.app_window) : gfx::Rect();
++    value.Set("left", bounds.x());
++    value.Set("top", bounds.y());
++    value.Set("width", bounds.width());
++    value.Set("height", bounds.height());
++    if (populate) {
++      base::ListValue tabs;
++      for (int tab : window.tabs) {
++        auto contents = model.contents.find(tab);
++        if (contents == model.contents.end() || !contents->second) {
++          continue;
++        }
++        content::WebContents* web_contents = contents->second.get();
++        tabs.Append(ExtensionTabUtil::CreateTabObject(
++                        web_contents,
++                        ExtensionTabUtil::GetScrubTabBehavior(extension, context,
++                                                              web_contents),
++                        extension)
++                        .ToValue());
++      }
++      value.Set("tabs", std::move(tabs));
++    }
++    return value;
++  }
++
++  std::vector<int> WindowIds() {
++    std::vector<int> ids;
++    for (const WindowRecord& window : Current().windows) {
++      ids.push_back(window.id);
++    }
++    return ids;
++  }
++
++ private:
++  friend class base::NoDestructor<Registry>;
++  Registry() = default;
++
++  void Unquiet(int window_id) { quiet_windows_.erase(window_id); }
++
++  void Expire() {
++    expiry_posted_ = false;
++    model_.reset();
++  }
++
++  Profile* ProfileOfAnnounced(int window_id) {
++    auto found = announced_profiles_.find(window_id);
++    return found == announced_profiles_.end() ? nullptr : found->second.get();
++  }
++
++  Model Build() {
++    Model model;
++    if (!host_) {
++      return model;
++    }
++    std::vector<policy::HostedTab> hosted;
++    std::map<uint64_t, base::WeakPtr<Profile>> profiles;
++    GlobalBrowserCollection::GetInstance()->ForEach(
++        [&](BrowserWindowInterface* browser) {
++          if (!Hosts(browser) || browser->IsDeleteScheduled()) {
++            return true;
++          }
++          TabListInterface* list = TabListInterface::From(browser);
++          if (!list) {
++            return true;
++          }
++          const uint64_t parent = host_->ParentOf(browser);
++          for (::tabs::TabInterface* tab : list->GetAllTabs()) {
++            content::WebContents* contents = tab ? tab->GetContents() : nullptr;
++            if (!contents) {
++              continue;
++            }
++            const int id = ExtensionTabUtil::GetTabId(contents);
++            if (!SessionID::IsValidValue(id)) {
++              continue;
++            }
++            Profile* profile =
++                Profile::FromBrowserContext(contents->GetBrowserContext());
++            profiles[ProfileKey(profile)] = profile->GetWeakPtr();
++            auto placed = placed_in_.find(id);
++            auto bound = bound_placements_.find(id);
++            hosted.push_back(
++                {.tab = id,
++                 .parent = placed == placed_in_.end() ? parent : placed->second,
++                 .profile = ProfileKey(profile),
++                 .before = bound == bound_placements_.end()
++                               ? policy::kNoTab
++                               : bound->second.before_tab});
++            model.contents[id] = contents->GetWeakPtr();
++          }
++          return true;
++        });
++    for (const auto& [key, profile] : reserved_profiles_) {
++      profiles.try_emplace(key, profile);
++    }
++    for (auto& [key, tabs] : membership_.Place(std::move(hosted))) {
++      if (!profiles[key.profile]) {
++        continue;
++      }
++      int& id = window_ids_[{key.app_window, key.profile}];
++      if (id == 0) {
++        id = SessionID::NewUnique().id();
++      }
++      WindowRecord window;
++      window.id = id;
++      window.app_window = key.app_window;
++      window.profile = profiles[key.profile];
++      window.tabs = tabs;
++      auto app = app_windows_.find(key.app_window);
++      const int created = CreatedActiveIn(key.app_window);
++      window.active =
++          app == app_windows_.end()
++              ? policy::ChooseActive(tabs, {}, created)
++              : policy::ChooseActive(tabs, app->second.shown,
++                                     created != policy::kNoTab
++                                         ? created
++                                         : app->second.selected);
++      model.windows.push_back(std::move(window));
++    }
++    std::sort(model.windows.begin(), model.windows.end(),
++              [](const WindowRecord& a, const WindowRecord& b) {
++                return a.id < b.id;
++              });
++    for (size_t position = 0; position < model.windows.size(); ++position) {
++      const std::vector<int>& tabs = model.windows[position].tabs;
++      for (size_t index = 0; index < tabs.size(); ++index) {
++        model.where[tabs[index]] = {position, static_cast<int>(index)};
++      }
++    }
++    for (const auto& [app_window, window] : app_windows_) {
++      if (!window.focused) {
++        continue;
++      }
++      for (int tab : policy::PreferredTabs(window.shown, window.selected)) {
++        auto where = model.where.find(tab);
++        if (where != model.where.end() &&
++            model.windows[where->second.first].app_window == app_window) {
++          model.focused = model.windows[where->second.first].id;
++          break;
++        }
++      }
++      if (model.focused == policy::kNoWindow) {
++        for (const WindowRecord& record : model.windows) {
++          if (record.app_window == app_window) {
++            model.focused = record.id;
++            break;
++          }
++        }
++      }
++    }
++    return model;
++  }
++
++  void Dispatch(const policy::Event& event, Profile* profile) {
++    using policy::Change;
++    switch (event.change) {
++      case Change::kWindowCreated:
++        DispatchWindowCreated(event.window, profile);
++        return;
++      case Change::kWindowRemoved: {
++        if (!profile) {
++          return;
++        }
++        base::ListValue args;
++        args.Append(event.window);
++        auto removed = std::make_unique<Event>(
++            events::WINDOWS_ON_REMOVED, api::windows::OnRemoved::kEventName,
++            base::MakeRefCounted<EventArgs>(std::move(args)), profile);
++        removed->will_dispatch_callback =
++            base::BindRepeating(&WillDispatchWindowEvent);
++        EventRouter::Get(profile)->BroadcastEvent(std::move(removed));
++        return;
++      }
++      case Change::kDetached: {
++        base::ListValue args;
++        args.Append(event.tab);
++        base::DictValue info;
++        info.Set("oldWindowId", event.window);
++        info.Set("oldPosition", event.index);
++        args.Append(std::move(info));
++        Broadcast(profile, events::TABS_ON_DETACHED,
++                  api::tabs::OnDetached::kEventName, std::move(args));
++        return;
++      }
++      case Change::kAttached: {
++        base::ListValue args;
++        args.Append(event.tab);
++        base::DictValue info;
++        info.Set("newWindowId", event.window);
++        info.Set("newPosition", event.index);
++        args.Append(std::move(info));
++        Broadcast(profile, events::TABS_ON_ATTACHED,
++                  api::tabs::OnAttached::kEventName, std::move(args));
++        return;
++      }
++      case Change::kMoved: {
++        base::ListValue args;
++        args.Append(event.tab);
++        base::DictValue info;
++        info.Set("windowId", event.window);
++        info.Set("fromIndex", event.index);
++        info.Set("toIndex", event.to_index);
++        args.Append(std::move(info));
++        Broadcast(profile, events::TABS_ON_MOVED,
++                  api::tabs::OnMoved::kEventName, std::move(args));
++        return;
++      }
++      case Change::kActivated: {
++        base::DictValue window_info;
++        window_info.Set("windowId", event.window);
++        base::ListValue legacy;
++        legacy.Append(event.tab);
++        legacy.Append(window_info.Clone());
++        Broadcast(profile, events::TABS_ON_SELECTION_CHANGED,
++                  api::tabs::OnSelectionChanged::kEventName, legacy.Clone());
++        Broadcast(profile, events::TABS_ON_ACTIVE_CHANGED,
++                  api::tabs::OnActiveChanged::kEventName, std::move(legacy));
++        base::DictValue info = std::move(window_info);
++        info.Set("tabId", event.tab);
++        if (event.previous_tab != policy::kNoTab) {
++          info.Set("previousTabId", event.previous_tab);
++        }
++        base::ListValue args;
++        args.Append(std::move(info));
++        Broadcast(profile, events::TABS_ON_ACTIVATED,
++                  api::tabs::OnActivated::kEventName, std::move(args));
++        return;
++      }
++      case Change::kHighlighted: {
++        base::DictValue info;
++        info.Set("windowId", event.window);
++        info.Set("tabIds", base::ListValue().Append(event.tab));
++        base::ListValue args;
++        args.Append(std::move(info));
++        Broadcast(profile, events::TABS_ON_HIGHLIGHT_CHANGED,
++                  api::tabs::OnHighlightChanged::kEventName, args.Clone());
++        Broadcast(profile, events::TABS_ON_HIGHLIGHTED,
++                  api::tabs::OnHighlighted::kEventName, std::move(args));
++        return;
++      }
++      case Change::kFocusChanged:
++        DispatchFocus(event.window, profile);
++        return;
++    }
++  }
++
++  void DispatchFocus(int window_id, Profile* window_profile) {
++    ProfileManager* manager =
++        g_browser_process ? g_browser_process->profile_manager() : nullptr;
++    if (!manager) {
++      return;
++    }
++    for (Profile* profile : manager->GetLoadedProfiles()) {
++      if (!profile || profile->IsOffTheRecord()) {
++        continue;
++      }
++      EventRouter* router = EventRouter::Get(profile);
++      if (!router ||
++          !router->HasEventListener(api::windows::OnFocusChanged::kEventName)) {
++        continue;
++      }
++      const bool owns_window =
++          window_profile && profile->IsSameOrParent(window_profile);
++      auto event = std::make_unique<Event>(
++          events::WINDOWS_ON_FOCUS_CHANGED,
++          api::windows::OnFocusChanged::kEventName, nullptr);
++      event->will_dispatch_callback = base::BindRepeating(
++          &WillDispatchFocusEvent,
++          owns_window ? window_id : extension_misc::kUnknownWindowId,
++          owns_window ? window_profile->GetWeakPtr() : base::WeakPtr<Profile>());
++      router->BroadcastEvent(std::move(event));
++    }
++  }
++
++  struct Request {
++    RequestDone done;
++    uint64_t app_window = 0;
++    int window_id = policy::kNoWindow;
++    bool removal = false;
++    base::WeakPtr<Profile> profile;
++  };
++
++  raw_ptr<Host> host_ = nullptr;
++  std::map<std::string, Request> requests_;
++  uint64_t last_request_ = 0;
++  std::optional<Placement> placement_;
++  std::map<int, Placement> bound_placements_;
++  std::map<int, uint64_t> placed_in_;
++  std::set<uint64_t> closing_;
++  std::optional<base::TimeTicks> blur_since_;
++  std::set<int> quiet_windows_;
++  policy::Membership membership_;
++  std::map<uint64_t, AppWindow> app_windows_;
++  std::map<uint64_t, base::WeakPtr<Profile>> reserved_profiles_;
++  std::vector<uint64_t> focus_order_;
++  std::map<std::pair<uint64_t, uint64_t>, int> window_ids_;
++  std::optional<Model> model_;
++  bool expiry_posted_ = false;
++  policy::Snapshot announced_;
++  std::map<int, base::WeakPtr<Profile>> announced_profiles_;
++  std::map<int, Place> last_place_;
++  std::set<int> arrived_;
++  base::OneShotTimer refresh_timer_;
++  base::WeakPtrFactory<Registry> weak_factory_{this};
++};
++
++Registry& TheRegistry() {
++  return Registry::Get();
++}
++
++}
++
++void Enable(Host* host) {
++  TheRegistry().set_host(host);
++}
++
++bool Active() {
++  return TheRegistry().host() != nullptr;
++}
++
++bool Hides(const BrowserWindowInterface* browser) {
++  return TheRegistry().Hosts(browser);
++}
++
++bool HidesController(WindowController* controller) {
++  return controller && Hides(controller->GetBrowserWindowInterface());
++}
++
++bool HidesTabList(TabListInterface& tab_list) {
++  if (!Active()) {
++    return false;
++  }
++  bool hosted = false;
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      [&](BrowserWindowInterface* browser) {
++        if (TabListInterface::From(browser) != &tab_list) {
++          return true;
++        }
++        hosted = Hides(browser) ||
++                 TheRegistry().WasHosted(
++                     BrowserExtensionWindowController::From(browser));
++        return false;
++      });
++  return hosted;
++}
++
++bool QuietWindow(WindowController* controller, bool removing) {
++  return Active() && TheRegistry().Quiet(controller, removing);
++}
++
++void SetAppWindow(uint64_t app_window,
++                  std::vector<int> tabs,
++                  bool focused,
++                  std::string state,
++                  int active,
++                  std::vector<std::string> done) {
++  if (Active()) {
++    TheRegistry().SetAppWindow(app_window, std::move(tabs), focused,
++                               std::move(state), active, std::move(done));
++  }
++}
++
++void RequestFailed(const std::string& request, const std::string& error) {
++  if (Active()) {
++    TheRegistry().Finish(request, error.empty() ? kAppRefused : error, 0);
++  }
++}
++
++void SetAppWindowClosing(uint64_t app_window) {
++  if (Active()) {
++    TheRegistry().SetClosing(app_window);
++  }
++}
++
++void ForgetAppWindow(uint64_t app_window) {
++  if (Active()) {
++    TheRegistry().Forget(app_window);
++  }
++}
++
++void TabShown(uint64_t app_window, int tab) {
++  if (Active() && SessionID::IsValidValue(tab)) {
++    TheRegistry().Shown(app_window, tab);
++  }
++}
++
++void TabHidden(int tab) {
++  if (Active() && SessionID::IsValidValue(tab)) {
++    TheRegistry().Hidden(tab);
++  }
++}
++
++void MembershipChanged() {
++  if (Active()) {
++    TheRegistry().Changed(std::nullopt);
++  }
++}
++
++void DescribeTab(content::WebContents* contents, api::tabs::Tab& tab) {
++  if (!Active() || !contents) {
++    return;
++  }
++  const Model& model = TheRegistry().Current();
++  auto where = model.where.find(ExtensionTabUtil::GetTabId(contents));
++  if (where == model.where.end()) {
++    return;
++  }
++  const WindowRecord& window = model.windows[where->second.first];
++  const bool active = window.active == where->first;
++  tab.window_id = window.id;
++  tab.index = where->second.second;
++  tab.active = active;
++  tab.selected = active;
++  tab.highlighted = active;
++}
++
++std::optional<int> WindowIdOfTab(const content::WebContents* contents) {
++  if (!Active() || !contents) {
++    return std::nullopt;
++  }
++  std::optional<Place> place =
++      TheRegistry().PlaceOf(ExtensionTabUtil::GetTabId(contents));
++  return place ? std::optional<int>(place->window) : std::nullopt;
++}
++
++std::optional<bool> IsActiveTab(content::WebContents* contents) {
++  if (!Active() || !contents) {
++    return std::nullopt;
++  }
++  const Model& model = TheRegistry().Current();
++  const int id = ExtensionTabUtil::GetTabId(contents);
++  auto where = model.where.find(id);
++  if (where == model.where.end()) {
++    return std::nullopt;
++  }
++  return model.windows[where->second.first].active == id;
++}
++
++bool IsWindowClosing(content::WebContents* contents) {
++  if (!Active() || !contents) {
++    return false;
++  }
++  std::optional<Place> place =
++      TheRegistry().PlaceOf(ExtensionTabUtil::GetTabId(contents));
++  return place && TheRegistry().Closing(place->app_window);
++}
++
++void WillAnnounceTab(content::WebContents* contents) {
++  if (Active() && contents) {
++    TheRegistry().WillAnnounce(ExtensionTabUtil::GetTabId(contents));
++  }
++}
++
++void TabListChanged(content::WebContents* arrived) {
++  if (!Active()) {
++    return;
++  }
++  TheRegistry().Changed(arrived ? std::optional<int>(
++                                      ExtensionTabUtil::GetTabId(arrived))
++                                : std::nullopt);
++}
++
++void WillLeave(content::WebContents* contents) {
++  if (Active() && contents) {
++    TheRegistry().WillLeave(ExtensionTabUtil::GetTabId(contents));
++  }
++}
++
++bool IsAppWindowId(int window_id) {
++  return Active() && window_id >= 0 &&
++         TheRegistry().Current().Find(window_id) != nullptr;
++}
++
++WindowController* AnchorOf(int window_id) {
++  if (!Active()) {
++    return nullptr;
++  }
++  const Model& model = TheRegistry().Current();
++  const WindowRecord* window = model.Find(window_id);
++  if (window && window->tabs.empty()) {
++    for (const WindowRecord& other : model.windows) {
++      if (!other.tabs.empty() && other.profile.get() == window->profile.get()) {
++        window = &other;
++        break;
++      }
++    }
++  }
++  if (!window || window->tabs.empty()) {
++    return nullptr;
++  }
++  const int anchor_tab =
++      window->active != policy::kNoTab ? window->active : window->tabs.front();
++  auto contents = model.contents.find(anchor_tab);
++  if (contents == model.contents.end() || !contents->second) {
++    return nullptr;
++  }
++  ::tabs::TabInterface* tab =
++      ::tabs::TabInterface::MaybeGetFromContents(contents->second.get());
++  BrowserWindowInterface* browser =
++      tab ? tab->GetBrowserWindowInterface() : nullptr;
++  return browser ? BrowserExtensionWindowController::From(browser) : nullptr;
++}
++
++bool UnhostedWindowFocused(ExtensionFunction* function) {
++  if (TheRegistry().AnyAppWindowFocused()) {
++    return false;
++  }
++  bool focused = false;
++  GlobalBrowserCollection::GetInstance()->ForEach(
++      [&](BrowserWindowInterface* browser) {
++        const bool hidden = g_ardia_hidden_from_extensions &&
++                            g_ardia_hidden_from_extensions(browser);
++        if (Hides(browser) || hidden || browser->IsDeleteScheduled()) {
++          return true;
++        }
++        focused =
++            browser->IsActive() && VisibleTo(function, browser->GetProfile());
++        return false;
++      },
++      BrowserCollection::Order::kActivation);
++  return focused;
++}
++
++std::optional<int> CurrentWindowId(ExtensionFunction* function) {
++  if (!Active() || !function) {
++    return std::nullopt;
++  }
++  if (content::WebContents* sender = function->GetSenderWebContents()) {
++    const Model& model = TheRegistry().Current();
++    auto where = model.where.find(ExtensionTabUtil::GetTabId(sender));
++    if (where != model.where.end()) {
++      const WindowRecord& window = model.windows[where->second.first];
++      if (VisibleTo(function, window.profile.get())) {
++        return window.id;
++      }
++    }
++  }
++  if (function->dispatcher()) {
++    if (WindowController* controller =
++            function->dispatcher()->GetExtensionWindowController()) {
++      BrowserWindowInterface* browser = controller->GetBrowserWindowInterface();
++      const bool hidden = browser && g_ardia_hidden_from_extensions &&
++                          g_ardia_hidden_from_extensions(browser);
++      if (!browser ||
++          (!Hides(browser) && !hidden && !browser->IsDeleteScheduled())) {
++        return std::nullopt;
++      }
++    }
++  }
++  if (UnhostedWindowFocused(function)) {
++    return std::nullopt;
++  }
++  return TheRegistry().LastFocused(function);
++}
++
++WindowController* CurrentAnchor(ExtensionFunction* function) {
++  std::optional<int> id = CurrentWindowId(function);
++  return id ? AnchorOf(*id) : nullptr;
++}
++
++std::optional<int> LastFocusedWindowId(ExtensionFunction* function) {
++  if (!Active() || !function || UnhostedWindowFocused(function)) {
++    return std::nullopt;
++  }
++  return TheRegistry().LastFocused(function);
++}
++
++bool CanSee(ExtensionFunction* function, int window_id) {
++  if (!Active() || !function) {
++    return false;
++  }
++  const WindowRecord* window = TheRegistry().Current().Find(window_id);
++  return window && VisibleTo(function, window->profile.get());
++}
++
++std::optional<int> SeenWindowId(ExtensionFunction* function, int window_id) {
++  if (window_id == extension_misc::kCurrentWindowId) {
++    return CurrentWindowId(function);
++  }
++  return CanSee(function, window_id) ? std::optional<int>(window_id)
++                                     : std::nullopt;
++}
++
++std::vector<int> WindowIdsFor(ExtensionFunction* function) {
++  std::vector<int> visible;
++  if (!Active() || !function) {
++    return visible;
++  }
++  for (int id : TheRegistry().WindowIds()) {
++    if (CanSee(function, id)) {
++      visible.push_back(id);
++    }
++  }
++  return visible;
++}
++
++std::vector<content::WebContents*> TabsOf(int window_id) {
++  std::vector<content::WebContents*> tabs;
++  if (!Active()) {
++    return tabs;
++  }
++  const Model& model = TheRegistry().Current();
++  const WindowRecord* window = model.Find(window_id);
++  if (!window) {
++    return tabs;
++  }
++  for (int tab : window->tabs) {
++    auto contents = model.contents.find(tab);
++    if (contents != model.contents.end() && contents->second) {
++      tabs.push_back(contents->second.get());
++    }
++  }
++  return tabs;
++}
++
++std::optional<int> WindowOfTab(int tab_id) {
++  if (!Active()) {
++    return std::nullopt;
++  }
++  const Model& model = TheRegistry().Current();
++  auto where = model.where.find(tab_id);
++  if (where == model.where.end()) {
++    return std::nullopt;
++  }
++  return model.windows[where->second.first].id;
++}
++
++content::WebContents* ActiveTabOf(int window_id) {
++  if (!Active()) {
++    return nullptr;
++  }
++  const Model& model = TheRegistry().Current();
++  const WindowRecord* window = model.Find(window_id);
++  if (!window || window->active == policy::kNoTab) {
++    return nullptr;
++  }
++  auto contents = model.contents.find(window->active);
++  return contents == model.contents.end() ? nullptr : contents->second.get();
++}
++
++bool MoveTabs(ExtensionFunction* function,
++              const std::vector<int>& tabs,
++              int window_id,
++              int index,
++              RequestDone done,
++              std::string* error) {
++  Registry& registry = TheRegistry();
++  const Model& model = registry.Current();
++  const WindowRecord* target = model.Find(window_id);
++  if (!Active() || !target || !CanSee(function, window_id)) {
++    *error = kNotReached;
++    return false;
++  }
++  for (int tab : tabs) {
++    auto where = model.where.find(tab);
++    if (where == model.where.end() ||
++        model.windows[where->second.first].profile.get() !=
++            target->profile.get()) {
++      *error = ExtensionTabUtil::kCanOnlyMoveTabsWithinSameProfileError;
++      return false;
++    }
++  }
++  const int before = policy::BeforeTab(target->tabs, tabs, index);
++  const uint64_t app_window = target->app_window;
++  const std::string request =
++      registry.Track(std::move(done), app_window, window_id, false, nullptr);
++  if (!registry.host()->SendMoveTabs(request, tabs, app_window, before)) {
++    registry.Drop(request);
++    *error = kNotReached;
++    return false;
++  }
++  return true;
++}
++
++bool CreateWindow(const std::vector<int>& tabs,
++                  const std::vector<std::string>& urls,
++                  bool focused,
++                  const std::string& state,
++                  Profile* profile,
++                  RequestDone done,
++                  std::string* error) {
++  if (!Active() || !profile) {
++    *error = kNotReached;
++    return false;
++  }
++  Registry& registry = TheRegistry();
++  const Model& model = registry.Current();
++  for (int tab : tabs) {
++    auto where = model.where.find(tab);
++    if (where == model.where.end() ||
++        model.windows[where->second.first].profile.get() != profile) {
++      *error = ExtensionTabUtil::kCanOnlyMoveTabsWithinSameProfileError;
++      return false;
++    }
++  }
++  const std::string request = registry.Track(
++      std::move(done), 0, policy::kNoWindow, false, profile);
++  if (!registry.host()->SendCreateWindow(request, tabs, urls, focused, state,
++                                         profile)) {
++    registry.Drop(request);
++    *error = kNotReached;
++    return false;
++  }
++  return true;
++}
++
++bool UpdateWindow(int window_id,
++                  std::optional<bool> focused,
++                  std::optional<std::string> state,
++                  RequestDone done,
++                  std::string* error) {
++  Registry& registry = TheRegistry();
++  const WindowRecord* window =
++      Active() ? registry.Current().Find(window_id) : nullptr;
++  if (!window) {
++    *error = kNotReached;
++    return false;
++  }
++  const uint64_t app_window = window->app_window;
++  const std::string request =
++      registry.Track(std::move(done), app_window, window_id, false, nullptr);
++  if (!registry.host()->SendUpdateWindow(request, app_window, focused,
++                                         std::move(state))) {
++    registry.Drop(request);
++    *error = kNotReached;
++    return false;
++  }
++  return true;
++}
++
++bool RemoveWindow(int window_id, RequestDone done, std::string* error) {
++  Registry& registry = TheRegistry();
++  const WindowRecord* window =
++      Active() ? registry.Current().Find(window_id) : nullptr;
++  if (!window) {
++    *error = kNotReached;
++    return false;
++  }
++  const uint64_t app_window = window->app_window;
++  Profile* profile = window->profile.get();
++  const std::string request =
++      registry.Track(std::move(done), app_window, window_id, true, nullptr);
++  if (!registry.host()->SendRemoveWindow(request, app_window, profile)) {
++    registry.Drop(request);
++    *error = kNotReached;
++    return false;
++  }
++  return true;
++}
++
++void PlaceNextTab(ExtensionFunction* function,
++                  int window_id,
++                  std::optional<int> index,
++                  bool active) {
++  if (!Active()) {
++    return;
++  }
++  std::optional<int> target =
++      window_id == extension_misc::kCurrentWindowId
++          ? CurrentWindowId(function)
++          : (CanSee(function, window_id) ? std::optional<int>(window_id)
++                                         : std::nullopt);
++  if (!target) {
++    return;
++  }
++  const WindowRecord* window = TheRegistry().Current().Find(*target);
++  if (!window) {
++    return;
++  }
++  Placement placement;
++  placement.app_window = window->app_window;
++  placement.active = active;
++  if (index && *index >= 0 && *index < static_cast<int>(window->tabs.size())) {
++    placement.before_tab = window->tabs[*index];
++  }
++  TheRegistry().SetPlacement(placement);
++}
++
++bool OpenerHostsNewTab(ExtensionFunction* function,
++                       int window_id,
++                       content::WebContents& opener) {
++  if (!Active()) {
++    return false;
++  }
++  std::optional<int> wanted = window_id == extension_misc::kCurrentWindowId
++                                  ? CurrentWindowId(function)
++                                  : std::optional<int>(window_id);
++  return policy::OpenerHostsTheNewTab(
++      WindowIdOfTab(&opener).value_or(policy::kNoWindow),
++      wanted.value_or(policy::kNoWindow));
++}
++
++std::optional<Placement> TakePlacement(content::WebContents* contents) {
++  return Active() && contents ? TheRegistry().BindPlacement(
++                                    ExtensionTabUtil::GetTabId(contents))
++                              : std::nullopt;
++}
++
++base::DictValue WindowValue(int window_id,
++                            const Extension* extension,
++                            bool populate,
++                            mojom::ContextType context) {
++  if (!Active()) {
++    return {};
++  }
++  return TheRegistry().WindowValueFor(window_id, extension, populate, context);
++}
++
++}
+diff --git a/chrome/browser/extensions/ardia_app_windows.h b/chrome/browser/extensions/ardia_app_windows.h
+new file mode 100644
+index 0000000..bbc1dcc
+--- /dev/null
++++ b/chrome/browser/extensions/ardia_app_windows.h
+@@ -0,0 +1,147 @@
++#ifndef CHROME_BROWSER_EXTENSIONS_ARDIA_APP_WINDOWS_H_
++#define CHROME_BROWSER_EXTENSIONS_ARDIA_APP_WINDOWS_H_
++
++#include <cstdint>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "base/functional/callback.h"
++#include "base/values.h"
++#include "extensions/common/mojom/context_type.mojom-forward.h"
++#include "ui/gfx/geometry/rect.h"
++
++class BrowserWindowInterface;
++class ExtensionFunction;
++class Profile;
++class TabListInterface;
++
++namespace content {
++class WebContents;
++}
++
++namespace extensions {
++
++class Extension;
++class WindowController;
++
++namespace api::tabs {
++struct Tab;
++}
++
++namespace ardia_app_windows {
++
++inline constexpr char kCannotMoveOrResize[] =
++    "Ardia doesn't move or resize windows for extensions";
++
++class Host {
++ public:
++  virtual ~Host() = default;
++  virtual bool Hosts(const BrowserWindowInterface* browser) const = 0;
++  virtual uint64_t ParentOf(const BrowserWindowInterface* browser) const = 0;
++  virtual gfx::Rect BoundsOf(uint64_t app_window) const = 0;
++  virtual bool SendMoveTabs(const std::string& request,
++                            const std::vector<int>& tabs,
++                            uint64_t app_window,
++                            int before_tab) = 0;
++  virtual bool SendCreateWindow(const std::string& request,
++                                const std::vector<int>& tabs,
++                                const std::vector<std::string>& urls,
++                                bool focused,
++                                const std::string& state,
++                                Profile* profile) = 0;
++  virtual bool SendUpdateWindow(const std::string& request,
++                                uint64_t app_window,
++                                std::optional<bool> focused,
++                                std::optional<std::string> state) = 0;
++  virtual bool SendRemoveWindow(const std::string& request,
++                                uint64_t app_window,
++                                Profile* profile) = 0;
++};
++
++struct Placement {
++  uint64_t app_window = 0;
++  int before_tab = -1;
++  bool active = false;
++};
++
++using RequestDone =
++    base::OnceCallback<void(std::optional<std::string> error, int window_id)>;
++
++void Enable(Host* host);
++bool Active();
++
++bool Hides(const BrowserWindowInterface* browser);
++bool HidesController(WindowController* controller);
++bool HidesTabList(TabListInterface& tab_list);
++bool QuietWindow(WindowController* controller, bool removing);
++
++void SetAppWindow(uint64_t app_window,
++                  std::vector<int> tabs,
++                  bool focused,
++                  std::string state,
++                  int active,
++                  std::vector<std::string> done = {});
++void RequestFailed(const std::string& request, const std::string& error);
++void SetAppWindowClosing(uint64_t app_window);
++void ForgetAppWindow(uint64_t app_window);
++void TabShown(uint64_t app_window, int tab);
++void TabHidden(int tab);
++void MembershipChanged();
++
++void DescribeTab(content::WebContents* contents, api::tabs::Tab& tab);
++std::optional<int> WindowIdOfTab(const content::WebContents* contents);
++std::optional<bool> IsActiveTab(content::WebContents* contents);
++bool IsWindowClosing(content::WebContents* contents);
++void WillAnnounceTab(content::WebContents* contents);
++void TabListChanged(content::WebContents* arrived);
++void WillLeave(content::WebContents* contents);
++
++bool IsAppWindowId(int window_id);
++WindowController* AnchorOf(int window_id);
++std::optional<int> CurrentWindowId(ExtensionFunction* function);
++WindowController* CurrentAnchor(ExtensionFunction* function);
++std::optional<int> LastFocusedWindowId(ExtensionFunction* function);
++std::vector<int> WindowIdsFor(ExtensionFunction* function);
++bool CanSee(ExtensionFunction* function, int window_id);
++std::optional<int> SeenWindowId(ExtensionFunction* function, int window_id);
++std::vector<content::WebContents*> TabsOf(int window_id);
++std::optional<int> WindowOfTab(int tab_id);
++content::WebContents* ActiveTabOf(int window_id);
++bool MoveTabs(ExtensionFunction* function,
++              const std::vector<int>& tabs,
++              int window_id,
++              int index,
++              RequestDone done,
++              std::string* error);
++bool CreateWindow(const std::vector<int>& tabs,
++                  const std::vector<std::string>& urls,
++                  bool focused,
++                  const std::string& state,
++                  Profile* profile,
++                  RequestDone done,
++                  std::string* error);
++bool UpdateWindow(int window_id,
++                  std::optional<bool> focused,
++                  std::optional<std::string> state,
++                  RequestDone done,
++                  std::string* error);
++bool RemoveWindow(int window_id, RequestDone done, std::string* error);
++void PlaceNextTab(ExtensionFunction* function,
++                  int window_id,
++                  std::optional<int> index,
++                  bool active);
++bool OpenerHostsNewTab(ExtensionFunction* function,
++                       int window_id,
++                       content::WebContents& opener);
++std::optional<Placement> TakePlacement(content::WebContents* contents);
++base::DictValue WindowValue(int window_id,
++                            const Extension* extension,
++                            bool populate,
++                            mojom::ContextType context);
++
++}
++
++}
++
++#endif
+diff --git a/chrome/browser/extensions/chrome_extension_function_details.cc b/chrome/browser/extensions/chrome_extension_function_details.cc
+index b2ca26f..0e496b4 100644
+--- a/chrome/browser/extensions/chrome_extension_function_details.cc
++++ b/chrome/browser/extensions/chrome_extension_function_details.cc
+@@ -4,6 +4,10 @@
+ 
+ #include "chrome/browser/extensions/chrome_extension_function_details.h"
+ #include "ardia/core/ac_hooks.h"  // nogncheck
++#include "build/build_config.h"
++#if BUILDFLAG(IS_LINUX)
++#include "chrome/browser/extensions/ardia_app_windows.h"
++#endif
+ 
+ #include "chrome/browser/extensions/browser_extension_window_controller.h"
+ #include "chrome/browser/extensions/window_controller.h"
+@@ -38,6 +42,12 @@ ChromeExtensionFunctionDetails::~ChromeExtensionFunctionDetails() = default;
+ 
+ WindowController* ChromeExtensionFunctionDetails::GetCurrentWindowController()
+     const {
++#if BUILDFLAG(IS_LINUX)
++  if (WindowController* anchor =
++          ardia_app_windows::CurrentAnchor(function_)) {
++    return anchor;
++  }
++#endif
+   // If the delegate has an associated window controller, return it.
+   if (function_->dispatcher()) {
+     if (WindowController* window_controller =
+@@ -73,6 +83,11 @@ WindowController* ChromeExtensionFunctionDetails::GetCurrentWindowController()
+             g_ardia_hidden_from_extensions(browser)) {
+           return true;  // Continue iterating.
+         }
++#if BUILDFLAG(IS_LINUX)
++        if (ardia_app_windows::Hides(browser)) {
++          return true;
++        }
++#endif
+         if (browser->GetProfile() == profile ||
+             (function_->include_incognito_information() &&
+              browser->GetProfile()->GetOriginalProfile() == profile)) {
+diff --git a/chrome/browser/extensions/extension_tab_util.cc b/chrome/browser/extensions/extension_tab_util.cc
+index b54b9f7..e260c5f 100644
+--- a/chrome/browser/extensions/extension_tab_util.cc
++++ b/chrome/browser/extensions/extension_tab_util.cc
+@@ -4,6 +4,10 @@
+ 
+ #include "chrome/browser/extensions/extension_tab_util.h"
+ #include "ardia/core/ac_hooks.h"  // nogncheck
++#include "build/build_config.h"
++#if BUILDFLAG(IS_LINUX)
++#include "chrome/browser/extensions/ardia_app_windows.h"
++#endif
+ 
+ #include <stddef.h>
+ 
+@@ -327,6 +331,15 @@ WindowController* ExtensionTabUtil::GetControllerInProfileWithId(
+       also_match_incognito_profile
+           ? profile->GetPrimaryOTRProfile(/*create_if_needed=*/false)
+           : nullptr;
++#if BUILDFLAG(IS_LINUX)
++  if (ardia_app_windows::IsAppWindowId(window_id)) {
++    WindowController* anchor = ardia_app_windows::AnchorOf(window_id);
++    if (anchor && (anchor->profile() == profile ||
++                   anchor->profile() == incognito_profile)) {
++      return anchor;
++    }
++  }
++#endif
+   for (WindowController* window_controller :
+        *WindowControllerList::GetInstance()) {
+     const Profile* controller_profile = window_controller->profile();
+@@ -355,6 +368,12 @@ int ExtensionTabUtil::GetTabId(const WebContents* web_contents) {
+ }
+ 
+ int ExtensionTabUtil::GetWindowIdOfTab(const WebContents* web_contents) {
++#if BUILDFLAG(IS_LINUX)
++  if (std::optional<int> window_id =
++          ardia_app_windows::WindowIdOfTab(web_contents)) {
++    return *window_id;
++  }
++#endif
+   return sessions::SessionTabHelper::IdForWindowContainingTab(web_contents)
+       .id();
+ }
+@@ -472,6 +491,9 @@ api::tabs::Tab ExtensionTabUtil::CreateTabObject(
+     }
+   }
+ 
++#if BUILDFLAG(IS_LINUX)
++  ardia_app_windows::DescribeTab(contents, tab_object);
++#endif
+   ScrubTabForExtension(extension, contents, &tab_object, scrub_tab_behavior);
+   return tab_object;
+ }
