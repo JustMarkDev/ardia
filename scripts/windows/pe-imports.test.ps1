@@ -5,13 +5,14 @@ $failures = @()
 $machines = @{ x86 = 0x014c; x64 = 0x8664; arm64 = 0xaa64 }
 
 function New-PeBytes {
-  param([string]$Cpu = "x64", [string[]]$Imports = @(), [string[]]$Delayed = @(), [string[]]$Forwards = @(), [int]$Exports = 0, [switch]$Pe32, [switch]$OldDelay)
-  $bytes = New-Object byte[] 0x3000
+  param([string]$Cpu = "x64", [string[]]$Imports = @(), [string[]]$Delayed = @(), [string[]]$Forwards = @(), [int]$Exports = 0, [switch]$Pe32, [switch]$OldDelay, [int]$RawOffset = 0x200, [int]$TotalSize = 0x3000)
+  $bytes = New-Object byte[] $TotalSize
   $u16 = { param([int]$at, [int]$value) [BitConverter]::GetBytes([uint16]$value).CopyTo($bytes, $at) }
   $u32 = { param([int]$at, [uint32]$value) [BitConverter]::GetBytes([uint32]$value).CopyTo($bytes, $at) }
   $u64 = { param([int]$at, [uint64]$value) [BitConverter]::GetBytes([uint64]$value).CopyTo($bytes, $at) }
-  $raw = 0x200
+  $raw = $RawOffset
   $base = 0x1000
+  $sectionSize = [Math]::Max(0x2000, $TotalSize - $raw)
   $imageBase = if ($Pe32) { [uint64]0x400000 } else { [uint64]0x180000000 }
   $bytes[0] = 0x4d; $bytes[1] = 0x5a
   & $u32 0x3c 0x40
@@ -72,9 +73,9 @@ function New-PeBytes {
     & $u32 ($directories + 4) ($script:cursorBox.Value - $exportDirectory)
   }
   $section = $optional + $optionalSize
-  & $u32 ($section + 8) 0x2000
+  & $u32 ($section + 8) $sectionSize
   & $u32 ($section + 12) $base
-  & $u32 ($section + 16) 0x2000
+  & $u32 ($section + 16) $sectionSize
   & $u32 ($section + 20) $raw
   return $bytes
 }
@@ -168,6 +169,33 @@ try {
   Write-Pe (Join-Path $app "vcruntime140.dll") (New-PeBytes -Imports "KERNEL32.dll")
   Add-VcRuntime $app "x64" (Join-Path $scratch "no-redist-needed")
   Check "a runtime DLL already in the app for its CPU needs no redist" 0 @(Find-UnmetDependencies $app @("kernel32.dll") | Where-Object { $_.VcRuntime }).Count
+
+  $pagedPath = Join-Path $scratch "paged-cross-boundary.dll"
+  $pagedBytes = New-PeBytes -Imports "KERNEL32.dll", "vcruntime140_app.dll" -Delayed "USER32.dll" -Forwards "VCRUNTIME140.memcpy", "MSVCP140.#12" -Exports 2 -RawOffset 0xffd0 -TotalSize 0x40000
+  Write-Pe $pagedPath $pagedBytes
+  $pagedFile = Read-PeFile $pagedPath
+  $pagedMem = Read-PeImage $pagedBytes
+  Check "paged Read-PeFile matches Read-PeImage CPU across 64KB boundary" $pagedMem.Cpu $pagedFile.Cpu
+  Check "paged Read-PeFile matches Read-PeImage imports across 64KB boundary" $pagedMem.Imports $pagedFile.Imports
+  Check "paged Read-PeFile matches Read-PeImage delayed across 64KB boundary" $pagedMem.Delayed $pagedFile.Delayed
+  Check "paged Read-PeFile matches Read-PeImage forwarded across 64KB boundary" $pagedMem.Forwarded $pagedFile.Forwarded
+
+  $oldPath = Join-Path $scratch "old-pe32.dll"
+  Write-Pe $oldPath (New-PeBytes -Cpu x86 -Pe32 -OldDelay -Delayed "WINMM.dll" -RawOffset 0xffe0 -TotalSize 0x30000)
+  $oldFile = Read-PeFile $oldPath
+  Check "paged Read-PeFile reads PE32 CPU across 64KB boundary" "x86" $oldFile.Cpu
+  Check "paged Read-PeFile reads old delay-load across 64KB boundary" @("WINMM.dll") $oldFile.Delayed
+
+  $notPePath = Join-Path $scratch "not-a-pe.dll"
+  [System.IO.File]::WriteAllText($notPePath, "MZ is not enough to be a program, it needs a PE header too")
+  Check "paged Read-PeFile returns null for a non-PE file" $true ($null -eq (Read-PeFile $notPePath))
+
+  $truncatedPath = Join-Path $scratch "truncated-pe.dll"
+  $validBytes = New-PeBytes -Imports "KERNEL32.dll"
+  $truncatedBytes = New-Object byte[] 0x60
+  [Array]::Copy($validBytes, $truncatedBytes, 0x60)
+  Write-Pe $truncatedPath $truncatedBytes
+  Check-Throws "paged Read-PeFile throws on truncated optional header or section table" "past end of file" { Read-PeFile $truncatedPath }
 } finally {
   Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -23,17 +23,20 @@ function Find-VcRedist([string]$cpu, [string]$folder) {
 }
 
 function Add-VcRuntime([string]$root, [string]$cpu, [string]$folder) {
+  $root = (Resolve-Path -LiteralPath $root).Path
+  $prefix = $root.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
   $redist = $null
   $added = @()
   $dropped = @()
+  $files = [System.Collections.Generic.List[object]]::new()
   foreach ($file in @(Get-PeFiles $root)) {
     if ((Test-VcRuntimeName ([System.IO.Path]::GetFileName($file.Path))) -and $file.Image.Cpu -ne $cpu) {
       throw "$($file.Relative) is a $($file.Image.Cpu) DLL in a $cpu app, which can't load it"
     }
+    $files.Add($file)
   }
   for ($round = 0; $round -lt 8; $round++) {
-    $files = @(Get-PeFiles $root)
-    $unmet = @(Find-UnmetDependencies $root @() $files | Where-Object { $_.VcRuntime })
+    $unmet = @(Find-UnmetDependencies $root @() $files.ToArray() | Where-Object { $_.VcRuntime })
     if (-not $unmet.Count) { break }
     if (-not $redist) { $redist = Find-VcRedist $cpu $folder }
     $loaded = @{}
@@ -43,10 +46,18 @@ function Add-VcRuntime([string]$root, [string]$cpu, [string]$folder) {
     foreach ($group in ($unmet | Group-Object Name)) {
       $source = $redist.Files[$group.Name]
       if ($source) {
-        $image = Read-PeImage ([System.IO.File]::ReadAllBytes($source))
+        $image = Read-PeFile $source
         if (-not $image -or $image.Cpu -ne $cpu) { throw "$source is not a $cpu DLL" }
-        Copy-Item -LiteralPath $source -Destination (Join-Path $root ([System.IO.Path]::GetFileName($source)))
-        $added += [System.IO.Path]::GetFileName($source)
+        $destName = [System.IO.Path]::GetFileName($source)
+        $destPath = Join-Path $root $destName
+        Copy-Item -LiteralPath $source -Destination $destPath
+        $added += $destName
+        $files.Add([pscustomobject]@{
+          Path = $destPath
+          Relative = $destPath.Substring($prefix.Length)
+          Folder = $root
+          Image = $image
+        })
         continue
       }
       $users = @($group.Group.By | Sort-Object -Unique)
@@ -56,6 +67,9 @@ function Add-VcRuntime([string]$root, [string]$cpu, [string]$folder) {
         $path = Join-Path $root $user
         if (Test-Path -LiteralPath $path) {
           Remove-Item -LiteralPath $path
+          for ($i = $files.Count - 1; $i -ge 0; $i--) {
+            if ($files[$i].Path -ieq $path) { $files.RemoveAt($i) }
+          }
           $dropped += "$user (forwards to $($group.Name), which the redist lacks, and nothing loads it)"
         }
       }
