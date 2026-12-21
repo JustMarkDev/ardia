@@ -293,13 +293,54 @@ class MacosLintTest(unittest.TestCase):
         for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle", "run_windows_tests"):
             self.assertFalse(clippy[flag], flag)
 
-        for path in ("rustfmt.toml", "clippy.toml", "tools/lint-rules/sample.yml", "sgconfig.yml",
+        for path in ("rustfmt.toml", "tools/lint-rules/sample.yml", "sgconfig.yml",
                      "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs"):
-            pushed = planner.plan(packages, [path], land=True, allow_lint_only=False)
-            self.assertTrue(pushed["full"], path)
-            for flag in ("run_lint", "run_linux_clippy", "run_linux_portable", "run_linux_os",
-                         "run_macos", "run_macos_lint", "run_windows_lint", "run_windows_tests"):
-                self.assertTrue(pushed[flag], (path, flag))
+            pushed = planner.plan(packages, [path], land=True)
+            self.assertFalse(pushed["full"], path)
+            self.assertTrue(pushed["run_lint"], path)
+            self.assertFalse(pushed["run_linux_clippy"], path)
+            for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_lint",
+                         "run_macos_bundle", "run_windows_lint", "run_windows_tests"):
+                self.assertFalse(pushed[flag], (path, flag))
+
+        pushed_clippy = planner.plan(packages, ["clippy.toml"], land=True)
+        self.assertFalse(pushed_clippy["full"])
+        self.assertTrue(pushed_clippy["run_lint"] and pushed_clippy["run_linux_clippy"])
+        self.assertTrue(pushed_clippy["run_macos_lint"] and pushed_clippy["run_windows_lint"])
+        for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle", "run_windows_tests"):
+            self.assertFalse(pushed_clippy[flag], flag)
+
+        non_mac_with_rule = planner.plan(
+            packages,
+            ["crates/ardia-app/src/hosted_desktop/mod.rs", "tools/lint-rules/rules/drain-without-watchdog.yml"],
+            changes={"crates/ardia-app/src/hosted_desktop/mod.rs": {"linux", "windows"}},
+            land=True,
+        )
+        self.assertFalse(non_mac_with_rule["full"])
+        self.assertTrue(non_mac_with_rule["run_lint"] and non_mac_with_rule["run_linux_portable"] and non_mac_with_rule["run_linux_os"])
+        self.assertTrue(non_mac_with_rule["run_windows_lint"] and non_mac_with_rule["run_windows_tests"])
+        for flag in ("run_macos", "run_macos_lint", "run_macos_bundle", "macos_attached", "macos_visual"):
+            self.assertFalse(non_mac_with_rule[flag], flag)
+
+        import io
+        import json
+        import os
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        buf = io.StringIO()
+        with patch.object(planner, "base_commit_exists", return_value=True), \
+                patch.object(planner, "cargo_packages", return_value=packages), \
+                patch.object(planner.subprocess, "check_output", return_value=b"tools/lint-rules/rules/sample.yml\0"), \
+                patch.object(planner, "code_analysis", return_value=({}, {})), \
+                patch.dict(os.environ, {"GITHUB_EVENT_NAME": "push"}, clear=False), \
+                patch.object(sys, "argv", ["gpui-plan.py", "--base", "deadbeef", "--land", "--push"]), \
+                redirect_stdout(buf):
+            planner.main()
+        pushed_cli = json.loads(buf.getvalue())
+        self.assertFalse(pushed_cli["full"])
+        self.assertTrue(pushed_cli["run_lint"])
+        self.assertFalse(pushed_cli["run_macos"] or pushed_cli["run_windows_tests"] or pushed_cli["run_linux_portable"])
 
         for path in (".github/actions/rust-env/windows/zstd", ".github/actions/rust-env/windows-cache.sh",
                      ".github/actions/rust-cache-save/windows/zstd"):

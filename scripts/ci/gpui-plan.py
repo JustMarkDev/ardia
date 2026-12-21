@@ -922,7 +922,7 @@ def is_gpui_input(packages, path):
     return matches(path, GPUI_INPUTS) or any(path.startswith(pkg + "/") for pkg in packages)
 
 
-def plan(packages, paths, full=False, changes=None, land=False, allow_lint_only=True, file_only=None):
+def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
     packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY | {"ardia-test-features"}}
     workspace_names = {pkg["name"] for pkg in packages.values()}
     ignored_paths = MOBILE_ONLY_PATHS + PLANNER_ONLY
@@ -932,12 +932,11 @@ def plan(packages, paths, full=False, changes=None, land=False, allow_lint_only=
     file_only = {path: os_name for path, os_name in (file_only or {}).items() if path in active_paths and os_name in ALL_OS}
     lint_only = any(matches(path, LINT_ONLY) for path in paths)
     clippy_only = any(matches(path, CLIPPY_ONLY) for path in paths)
-    lint_paths_full = not allow_lint_only and (lint_only or clippy_only)
-    build_paths = paths if not allow_lint_only else [path for path in paths if not matches(path, LINT_ONLY + CLIPPY_ONLY)]
+    build_paths = [path for path in paths if not matches(path, LINT_ONLY + CLIPPY_ONLY)]
     only = {path: platform_path(path) or file_only.get(path) for path in build_paths}
     roots = {path: input_roots(packages, path, only[path]) for path in build_paths}
     shared = [path for path in build_paths if not only[path]]
-    workspace = full or lint_paths_full or any(matches(path, WORKSPACE) for path in shared)
+    workspace = full or any(matches(path, WORKSPACE) for path in shared)
     rustdoc = "scripts/ci/gpui-rustdoc.rs" in shared
     native = set(only.values()) | set().union(*(changes[path] for path in build_paths if path in changes))
     gpui = any(path.startswith(("third_party/gpui/gpui/", "third_party/gpui/gpui_platform/")) for path in shared)
@@ -1166,7 +1165,6 @@ def main():
         cargo_packages(), paths, use_full,
         changes,
         land=args.land,
-        allow_lint_only=not args.push and os.environ.get("GITHUB_EVENT_NAME") != "push",
         file_only=file_only,
     )
     print(json.dumps(data, indent=2))
