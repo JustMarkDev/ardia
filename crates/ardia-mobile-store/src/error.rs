@@ -53,6 +53,12 @@ impl From<rusqlite::Error> for StoreError {
     }
 }
 
+impl From<ardia_browsing_core::settings::SettingError> for StoreError {
+    fn from(error: ardia_browsing_core::settings::SettingError) -> Self {
+        Self::Invalid(error.label())
+    }
+}
+
 impl From<io::Error> for StoreError {
     fn from(error: io::Error) -> Self {
         match error.kind() {

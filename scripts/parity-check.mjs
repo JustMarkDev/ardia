@@ -536,7 +536,7 @@ export function validateParity({
     if (hasMobileKey) {
       if (typeof entry.mobileKey !== "string" || !mobileSettingSet.has(entry.mobileKey)) {
         errors.push(
-          `Setting "${key}" references unknown mobileKey "${entry.mobileKey}" (not in crates/ardia-mobile-store/src/settings.rs)`,
+          `Setting "${key}" references unknown mobileKey "${entry.mobileKey}" (not in crates/ardia-browsing-core/src/settings/mod.rs)`,
         );
       }
     }
@@ -699,7 +699,7 @@ export function checkRepositoryParity(repoRoot = REPO_ROOT) {
   const matrixPath = resolve(repoRoot, "spec/feature-matrix.json");
   const desktopSettingsPath = resolve(repoRoot, "crates/ardia-state/src/settings.rs");
   const desktopCommandsPath = resolve(repoRoot, "crates/ardia-state/src/commands.rs");
-  const mobileSettingsPath = resolve(repoRoot, "crates/ardia-mobile-store/src/settings.rs");
+  const mobileSettingsPath = resolve(repoRoot, "crates/ardia-browsing-core/src/settings/mod.rs");
   const mobileStoreLibPath = resolve(repoRoot, "crates/ardia-mobile-store/src/lib.rs");
 
   const matrix = JSON.parse(readFileSync(matrixPath, "utf8"));

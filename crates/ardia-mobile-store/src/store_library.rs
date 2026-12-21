@@ -397,7 +397,7 @@ impl Store {
                     rows::open_tabs(conn)?,
                     rows::archived_count(conn)?,
                     rows::received_receipts(conn)?,
-                    settings::Settings::load(conn)?,
+                    settings::load(conn)?,
                 ))
             })?;
             let revision = {
