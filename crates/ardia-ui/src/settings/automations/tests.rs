@@ -5,14 +5,15 @@ use ardia_state::link_routing::ConditionKind;
 use ardia_state::live::{GithubSessionStatus, LiveState};
 use ardia_state::windows::WindowKind;
 use ardia_state::{ProfileId, RuleId};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point, px};
 
 use super::calendar::{
     CONNECT_REASON, COUNTDOWN_OFF, access_line, countdown_patch, countdown_value,
 };
 use super::connect::ready;
 use super::links::fallback_after_pick;
-use super::rules::{RuleSheet, moved, saved_config};
+use super::rule_order::moved;
+use super::rules::{RuleSheet, saved_config};
 use super::{Field, LinkHookRow, block_index};
 use crate::live::{CalendarAccess, CalendarView};
 use crate::mock::MockUiHost;
@@ -169,6 +170,121 @@ fn add_rule_checks_the_site_and_saves_it(cx: &mut TestAppContext) {
     assert!(shows(cx, handle, "rule-remove"));
     click(cx, handle, "rule-remove");
     assert!(air(&host).rules.is_empty());
+}
+
+fn selector_of(prefix: &str, id: &str) -> &'static str {
+    Box::leak(format!("{prefix}:{id}").into_boxed_str())
+}
+
+#[gpui::test]
+fn a_rule_drop_target_is_mounted_only_while_a_rule_is_dragged(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    for site in ["github.com", "gitlab.com"] {
+        click(cx, handle, "add-rule");
+        run(cx, handle, "automations:ruleKind:site");
+        type_into(cx, handle, Field::RuleText, site);
+        click(cx, handle, "rule-save");
+    }
+    let ids: Vec<String> = air(&host)
+        .rules
+        .iter()
+        .map(|rule| rule.id.as_str().to_owned())
+        .collect();
+    handle
+        .update(cx, |view, _, cx| view.reveal("automations.linkRules", cx))
+        .expect("open");
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    for id in &ids {
+        assert!(visual.debug_bounds(selector_of("rule-drop", id)).is_none());
+    }
+    let first = visual
+        .debug_bounds(selector_of("rule", &ids[0]))
+        .expect("the first rule")
+        .center();
+    let second = visual
+        .debug_bounds(selector_of("rule", &ids[1]))
+        .expect("the second rule")
+        .center();
+    visual.simulate_mouse_down(second, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(
+        second - point(px(0.), px(12.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    visual.simulate_mouse_move(first, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    for id in &ids {
+        assert!(visual.debug_bounds(selector_of("rule-drop", id)).is_some());
+    }
+    visual.simulate_mouse_up(first, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    let order: Vec<String> = air(&host)
+        .rules
+        .iter()
+        .map(|rule| rule.id.as_str().to_owned())
+        .collect();
+    assert_eq!(order, vec![ids[1].clone(), ids[0].clone()]);
+    for id in &ids {
+        assert!(visual.debug_bounds(selector_of("rule-drop", id)).is_none());
+    }
+}
+
+#[gpui::test]
+fn escape_cancels_a_rule_drag_so_the_release_keeps_the_order(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    for site in ["github.com", "gitlab.com"] {
+        click(cx, handle, "add-rule");
+        run(cx, handle, "automations:ruleKind:site");
+        type_into(cx, handle, Field::RuleText, site);
+        click(cx, handle, "rule-save");
+    }
+    let ids: Vec<String> = air(&host)
+        .rules
+        .iter()
+        .map(|rule| rule.id.as_str().to_owned())
+        .collect();
+    handle
+        .update(cx, |view, _, cx| view.reveal("automations.linkRules", cx))
+        .expect("open");
+    let mut visual = VisualTestContext::from_window(handle.into(), cx);
+    visual.run_until_parked();
+    let first = visual
+        .debug_bounds(selector_of("rule", &ids[0]))
+        .expect("the first rule")
+        .center();
+    let second = visual
+        .debug_bounds(selector_of("rule", &ids[1]))
+        .expect("the second rule")
+        .center();
+    visual.simulate_mouse_down(second, MouseButton::Left, Modifiers::none());
+    visual.simulate_mouse_move(
+        second - point(px(0.), px(12.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    visual.simulate_mouse_move(first, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector_of("rule-drop", &ids[0]))
+            .is_some()
+    );
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector_of("rule-drop", &ids[0]))
+            .is_none()
+    );
+    visual.simulate_mouse_up(first, MouseButton::Left, Modifiers::none());
+    visual.run_until_parked();
+    let order: Vec<String> = air(&host)
+        .rules
+        .iter()
+        .map(|rule| rule.id.as_str().to_owned())
+        .collect();
+    assert_eq!(order, ids);
 }
 
 #[gpui::test]

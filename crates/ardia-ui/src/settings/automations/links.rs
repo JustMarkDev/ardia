@@ -164,6 +164,9 @@ fn rules_group(view: &SettingsWindowView, hooks: &[LinkHookRow]) -> AnyElement {
         .description(match rules.len() + hooks.len() {
             0 => Some("Add one to send links from an app, or links to a site, to a profile."),
             1 => None,
+            _ if rules.len() > 1 => {
+                Some("The first rule that matches a link decides where it opens. Drag to reorder.")
+            }
             _ => Some("The first rule that matches a link decides where it opens."),
         });
     if !hooks.is_empty() {

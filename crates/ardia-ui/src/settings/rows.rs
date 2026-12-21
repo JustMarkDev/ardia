@@ -1120,8 +1120,8 @@ pub const ROWS: &[Row] = &[
         .says("Recently changed documents.")
         .keys("documents docs connect"),
     row("automations.linkRules", Automations, "Link routing", "Rules", Note)
-        .explains("The first rule that matches a link decides where it opens.")
-        .keys("arc air traffic control atc links from other apps route links open links in profile default browser work profile rule add rule tab group group link rules hooks hooks.json link.opening automation link hooks from hooks.json"),
+        .explains("The first rule that matches a link decides where it opens. Drag to reorder.")
+        .keys("arc air traffic control atc links from other apps route links open links in profile default browser work profile rule add rule tab group group link rules reorder drag move rule order hooks hooks.json link.opening automation link hooks from hooks.json"),
     row("automations.linkFallback", Automations, "Link routing", "Links no rule catches", Note)
         .says("Where links open when no rule decides.")
         .keys("everything else fallback otherwise air traffic control links from other apps"),
