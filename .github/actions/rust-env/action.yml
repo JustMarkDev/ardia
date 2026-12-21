@@ -5,6 +5,8 @@ inputs:
     required: true
   cache_window_hours:
     default: ""
+  main_scope_suffix:
+    default: ""
   fallback_cache_prefix:
     default: ""
   lock_hash:
@@ -83,6 +85,7 @@ runs:
         WINDOWS_CACHE_ZSTD: ${{ inputs.windows_cache_zstd }}
         COMPONENTS: ${{ inputs.components }}
         CACHE_WINDOW_HOURS: ${{ inputs.cache_window_hours }}
+        MAIN_SCOPE_SUFFIX: ${{ inputs.main_scope_suffix }}
         FALLBACK_PREFIX: ${{ inputs.fallback_cache_prefix }}
         XCODE: ${{ steps.xcode.outputs.build }}
         LOCK: ${{ inputs.lock_hash }}
@@ -125,6 +128,13 @@ runs:
           elif [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] && [ -z "${CACHE_WINDOW_HOURS:-}" ]; then
             main_scope="main-$LOCK-$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 6))"
           fi
+        fi
+        if [ -n "${MAIN_SCOPE_SUFFIX:-}" ]; then
+          if [[ ! "$MAIN_SCOPE_SUFFIX" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::main_scope_suffix must contain only letters, digits, dots, underscores, or hyphens" >&2
+            exit 1
+          fi
+          main_scope+="-$MAIN_SCOPE_SUFFIX"
         fi
         {
           if [ -n "${FALLBACK_PREFIX:-}" ]; then

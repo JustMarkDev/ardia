@@ -372,7 +372,7 @@ def cargo_profile_flags(*, focused_macos=False):
             "--config", "profile.test.package.gpui.opt-level=1",
         ]
         if focused_macos:
-            for package in ("ardia-state", "ardia-sync", "ardia-sync-merge"):
+            for package in ("ardia-state", "ardia-storage", "ardia-sync", "ardia-sync-merge"):
                 flags += ["--config", f"profile.test.package.{package}.opt-level=0"]
         else:
             flags += [

@@ -898,6 +898,7 @@ jobs:
         with:
           cache_prefix: gpui-macos-v3
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          main_scope_suffix: ${{ needs.plan.outputs.full == 'true' && 'full' || '' }}
           metal: "if-needed"
           restore_times: "false"
       - &finish-macos-sources
@@ -1605,6 +1606,7 @@ jobs:
           toolchain_started: "true"
           skip_defender: "true"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          main_scope_suffix: ${{ needs.plan.outputs.full == 'true' && 'full' || '' }}
           use_lld: "true"
           restore_times: "false"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0

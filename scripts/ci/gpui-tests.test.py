@@ -1111,6 +1111,7 @@ class DiscoveryTest(unittest.TestCase):
         focused_defaults = [
             "--config", "profile.test.package.gpui.opt-level=1",
             "--config", "profile.test.package.ardia-state.opt-level=0",
+            "--config", "profile.test.package.ardia-storage.opt-level=0",
             "--config", "profile.test.package.ardia-sync.opt-level=0",
             "--config", "profile.test.package.ardia-sync-merge.opt-level=0",
         ]
