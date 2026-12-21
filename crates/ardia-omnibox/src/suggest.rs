@@ -2933,6 +2933,38 @@ mod tests {
     }
 
     #[test]
+    fn a_go_link_leads_with_its_http_address_and_other_one_word_paths_with_a_search() {
+        for website_first in [true, false] {
+            let result = email_rows("go/server", history(), &[], false, website_first);
+            assert_eq!(
+                result.items[0],
+                Suggestion::Page {
+                    url: "http://go/server".into(),
+                    title: String::new(),
+                    favicon: None,
+                    tab_id: None,
+                    bookmarked: false,
+                    visited: false,
+                },
+                "website_first {website_first}"
+            );
+            assert!(
+                searches_for(&result.items[1], "go/server"),
+                "{:?}",
+                result.items
+            );
+            for typed in ["foo/bar", "wiki/Setup", "tcp/ip", "24/7"] {
+                let result = email_rows(typed, history(), &[], false, website_first);
+                assert!(
+                    searches_for(&result.items[0], typed),
+                    "{typed}: {:?}",
+                    result.items
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_custom_domain_email_reuses_a_visited_site_and_an_open_tab() {
         let visited = vec![PageRow {
             url: "https://jamil.no/",

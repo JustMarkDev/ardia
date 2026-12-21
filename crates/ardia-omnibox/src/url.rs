@@ -1,6 +1,8 @@
 mod app_route;
 
 pub use app_route::{AppRoute, app_url_route};
+
+use crate::go_link::is_go_link;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -450,7 +452,7 @@ fn fixup(raw: &str) -> Option<String> {
         + usize::from(!path.is_empty())
         + usize::from(query.len() > 1)
         + usize::from(fragment.len() > 1);
-    (!host.port.is_empty() || path.ends_with('/') || parts > 1)
+    (!host.port.is_empty() || path.ends_with('/') || parts > 1 || is_go_link(&name, path))
         .then(|| format!("{proto}://{input}"))
 }
 
@@ -1199,6 +1201,39 @@ mod tests {
             classify("c++ & rust"),
             InputKind::Search("c++ & rust".into())
         );
+    }
+
+    #[test]
+    fn go_links_open_over_http_while_other_one_word_paths_search() {
+        for (typed, url) in [
+            ("go/server", "http://go/server"),
+            ("GO/Server", "http://GO/Server"),
+            ("go/a/b", "http://go/a/b"),
+            ("go/team-2026_roadmap", "http://go/team-2026_roadmap"),
+            ("  go/server  ", "http://go/server"),
+            ("go/", "http://go/"),
+            ("go/server?x=1", "http://go/server?x=1"),
+        ] {
+            assert_eq!(fixup_url(typed).as_deref(), Some(url), "{typed}");
+            assert_eq!(classify(typed), InputKind::Url(url.into()), "{typed}");
+            assert_eq!(resolve_input(typed, GOOGLE), url, "{typed}");
+        }
+        for typed in [
+            "foo/bar",
+            "wiki/Setup",
+            "tcp/ip",
+            "24/7",
+            "gopher/x",
+            "go",
+            "go//x",
+            "go/my link",
+        ] {
+            assert_eq!(fixup_url(typed), None, "{typed}");
+            assert!(
+                matches!(classify(typed), InputKind::Search(_)),
+                "{typed} stays a search"
+            );
+        }
     }
 
     #[test]
