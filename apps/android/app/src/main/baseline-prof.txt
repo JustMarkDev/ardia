@@ -14,8 +14,8 @@ HSPLcom/ardia/android/ui/SettingsKitKt;->**(**)**
 HSPLcom/ardia/android/ui/MaterialSymbols;->**(**)**
 HSPLcom/ardia/android/sync/SyncSettingsKt;->**(**)**
 HSPLcom/ardia/mobile/**;->**(**)**
-PLcom/ardia/android/ArdiaRustApp;
-PLcom/ardia/android/MainActivity;
-PLcom/ardia/android/core/CoreStore;
-PLcom/ardia/android/browse/Browser;
-PLcom/ardia/android/ui/MaterialSymbols;
+Lcom/ardia/android/ArdiaRustApp;
+Lcom/ardia/android/MainActivity;
+Lcom/ardia/android/core/CoreStore;
+Lcom/ardia/android/browse/Browser;
+Lcom/ardia/android/ui/MaterialSymbols;
