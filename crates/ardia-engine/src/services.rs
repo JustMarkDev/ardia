@@ -467,6 +467,7 @@ pub enum DownloadCommand {
     Pause,
     Resume,
     Keep,
+    Remove,
 }
 
 impl DownloadCommand {
@@ -476,6 +477,7 @@ impl DownloadCommand {
             Self::Pause => "pause",
             Self::Resume => "resume",
             Self::Keep => "keep",
+            Self::Remove => "remove",
         }
     }
 }

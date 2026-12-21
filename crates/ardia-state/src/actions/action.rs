@@ -26,17 +26,8 @@ pub struct PageUpdate {
 mod group_patch;
 pub use group_patch::GroupPatch;
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct ProfilePatch {
-    pub name: Option<String>,
-    pub color: Option<ProfileColor>,
-    pub icon: Option<Option<String>>,
-    pub theme: Option<Option<Arc<ProfileTheme>>>,
-    pub pinned_collapsed: Option<bool>,
-    pub share_top_apps: Option<bool>,
-    pub sync_tabs: Option<bool>,
-    pub password_manager: Option<Option<String>>,
-}
+mod profile_patch;
+pub use profile_patch::ProfilePatch;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NewTab {
@@ -589,6 +580,13 @@ pub enum Action {
     },
     RemoveDownload {
         id: String,
+    },
+    NoteEngineDownloadsListed {
+        profile: String,
+        through: f64,
+    },
+    ForgetEngineRemovals {
+        ids: Vec<String>,
     },
     ClearDownloads {
         window: Option<WindowId>,

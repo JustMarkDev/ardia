@@ -180,6 +180,38 @@ impl AppCoordinator {
         }
     }
 
+    pub(super) fn remove_engine_downloads(&self, outcome: &Outcome) {
+        let engine_rows = outcome.removed_downloads.iter().filter(|d| {
+            ardia_state::downloads::is_engine_download_id(d.id.as_str())
+                && !crate::webkit::downloads::handles(d.id.as_str())
+        });
+        for removed in engine_rows {
+            let profile = removed.profile.as_deref().unwrap_or_default();
+            self.remove_from_engine(profile, removed.id.as_str());
+        }
+    }
+
+    pub(crate) fn remove_from_engine(&self, profile: &str, id: &str) {
+        let Some(engine) = self.engine() else { return };
+        let reply = Services::new(engine.as_ref(), profile)
+            .downloads()
+            .command(id, DownloadCommand::Remove);
+        let (me, id) = (self.weak(), id.to_owned());
+        self.spawn(async move {
+            match reply.await {
+                Ok(_) => {
+                    ardia_telemetry::counts::count("downloads_removed_from_engine_history");
+                    if let Some(me) = me.upgrade() {
+                        me.dispatch_quietly(Action::ForgetEngineRemovals { ids: vec![id] });
+                    }
+                }
+                Err(problem) => {
+                    log::debug!("the engine kept a download the list let go of: {problem}")
+                }
+            }
+        });
+    }
+
     fn command_download(&self, download_id: String, profile_dir: String, command: DownloadCommand) {
         if crate::webkit::downloads::handles(&download_id) {
             crate::webkit::downloads::command(command.as_str(), &download_id);

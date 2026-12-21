@@ -48,6 +48,7 @@ mod reduce;
 mod reopen;
 mod settings_ops;
 mod shared_ungroup;
+mod shown_counts;
 mod split_ops;
 mod split_origins;
 mod sync_mark;
@@ -69,6 +70,7 @@ pub use pin_homes::{
     away_from_home, keeps_last_page, left_home, left_pinned_page, reopens_at_pinned_url,
     same_address,
 };
+use shown_counts::shown_change_counts;
 use top_app_mirror::WindowRestore;
 pub(crate) use window_ops::{HistoryPageLookup, parked_tab_snapshot_with};
 
@@ -106,6 +108,7 @@ pub struct Outcome {
     pub replacement_tabs: Vec<TabId>,
     pub bookmark: Option<BookmarkId>,
     pub ended_downloads: Vec<Download>,
+    pub removed_downloads: Vec<Download>,
     pub counts: Vec<(&'static str, u64)>,
     pub reopened: Option<Reopened>,
     pub reopened_tabs: Vec<(TabId, TabId)>,
@@ -930,6 +933,10 @@ impl<'a> Tx<'a> {
             Action::DismissToast { window, id } => self.dismiss_toast(window, id),
             Action::UpsertDownload { download } => self.upsert_download(download),
             Action::RemoveDownload { id } => self.remove_download(id),
+            Action::NoteEngineDownloadsListed { profile, through } => {
+                self.note_engine_downloads_listed(&profile, through)
+            }
+            Action::ForgetEngineRemovals { ids } => self.forget_engine_removals(ids),
             Action::ClearDownloads { window } => self.clear_downloads(window),
             Action::RecordVisit {
                 profile,
@@ -1168,41 +1175,6 @@ impl BrowserState {
         debug_assert_eq!(next.frozen_count, next.actual_frozen_count());
         out
     }
-}
-
-fn peeks_shown_again(next: &BrowserState, prev: &BrowserState) -> u64 {
-    if Arc::ptr_eq(&next.windows, &prev.windows) {
-        return 0;
-    }
-    next.windows
-        .keys()
-        .filter(|id| {
-            let Some(peek) = next.shown_peek(id.as_str()) else {
-                return false;
-            };
-            let held = prev
-                .windows
-                .get(*id)
-                .and_then(|w| w.chrome.peek.as_ref())
-                .is_some_and(|was| was.tab_id == peek.tab_id);
-            held && prev.shown_peek(id.as_str()).map(|p| &p.tab_id) != Some(&peek.tab_id)
-        })
-        .count() as u64
-}
-
-fn shown_change_counts(next: &BrowserState, prev: &BrowserState) -> Vec<(&'static str, u64)> {
-    let kept = if Arc::ptr_eq(&next.groups, &prev.groups) {
-        0
-    } else {
-        crate::shown_tabs::kept_tabs_added(&next.groups, &prev.groups)
-    };
-    [
-        ("group_tabs_kept", kept),
-        ("peeks_shown_again", peeks_shown_again(next, prev)),
-    ]
-    .into_iter()
-    .filter(|(_, by)| *by > 0)
-    .collect()
 }
 
 fn push_unique_tracked<T: Eq + std::hash::Hash + Clone>(

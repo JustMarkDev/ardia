@@ -549,7 +549,7 @@ fn a_row_whose_extra_repeats_a_field_writes_that_field_once() {
     assert!(!written.contains("raw error"));
     assert!(written.contains("https://extra.example/kept"), "{written}");
     let old_writer = serde_json::to_string(&ardia_state::persistence::versioned(
-        json!({ "downloads": list.saved() }),
+        json!({ "downloads": list.saved(), "engineListed": list.engine_listed() }),
         "version",
         documents::DOWNLOADS_VERSION,
     ))
@@ -1128,7 +1128,7 @@ mod differential {
                 list.upsert(row);
             }
             let expected = serde_json::to_vec(&ardia_state::persistence::versioned(
-                json!({ "downloads": list.saved() }),
+                json!({ "downloads": list.saved(), "engineListed": list.engine_listed() }),
                 "version",
                 documents::DOWNLOADS_VERSION,
             ))

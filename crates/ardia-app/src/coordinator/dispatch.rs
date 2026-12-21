@@ -45,6 +45,7 @@ impl AppCoordinator {
             Ok(outcome) => {
                 self.prune_reloads();
                 self.cancel_ended_downloads(&outcome);
+                self.remove_engine_downloads(&outcome);
                 self.retire_unloaded(&closing.unloaded);
                 self.follow_through(intent, &outcome);
                 Some(outcome)
@@ -54,6 +55,25 @@ impl AppCoordinator {
                 None
             }
         }
+    }
+
+    pub(crate) fn conditional_dispatcher(&self) -> ardia_ui::host::ConditionalDispatch {
+        let me = self.weak();
+        Box::new(move |action, commits| {
+            me.upgrade()
+                .is_some_and(|me| me.dispatch_quietly_if(action, commits).is_some())
+        })
+    }
+
+    pub(crate) fn dispatch_quietly_if(
+        &self,
+        action: Action,
+        commits: impl FnOnce(&ardia_state::BrowserState) -> bool,
+    ) -> Option<Outcome> {
+        let outcome = self.store.dispatch_if(action, commits).ok().flatten()?;
+        self.cancel_ended_downloads(&outcome);
+        self.remove_engine_downloads(&outcome);
+        Some(outcome)
     }
 
     pub fn dispatch_action(&self, action: Action) -> Result<Outcome, ActionError> {
@@ -190,6 +210,7 @@ impl AppCoordinator {
             self.clear_profile_failures(&profile);
         }
         self.cancel_ended_downloads(&outcome);
+        self.remove_engine_downloads(&outcome);
         for (field, by) in counted.into_iter().chain(outcome.counts.iter().copied()) {
             ardia_telemetry::counts::add(field, by);
         }

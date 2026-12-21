@@ -33,7 +33,50 @@ impl Tx<'_> {
     }
 
     pub(super) fn remove_download(&mut self, id: String) -> Result<(), ActionError> {
-        if Arc::make_mut(&mut self.s.downloads).remove(&id) {
+        let Some(row) = self.s.downloads.get(&id).cloned() else {
+            return Ok(());
+        };
+        Arc::make_mut(&mut self.s.downloads).remove(&id);
+        self.note_removed_downloads(vec![row]);
+        Ok(())
+    }
+
+    pub(super) fn note_engine_downloads_listed(
+        &mut self,
+        profile: &str,
+        through: f64,
+    ) -> Result<(), ActionError> {
+        if self.s.downloads.moves_engine_mark(profile, through) {
+            Arc::make_mut(&mut self.s.downloads).note_engine_listed(profile, through);
+            self.out.changes.note(Topics::DOWNLOADS, false);
+        }
+        Ok(())
+    }
+
+    fn note_removed_downloads(&mut self, removed: Vec<Download>) {
+        if removed.is_empty() {
+            return;
+        }
+        self.out.changes.note(Topics::DOWNLOADS, false);
+        let kept: Vec<Download> = removed.into_iter().filter(|d| !d.is_private()).collect();
+        let pending = kept
+            .iter()
+            .filter(|d| crate::downloads::is_engine_download_id(d.id.as_str()))
+            .map(|d| (d.id.to_string(), d.profile.clone().unwrap_or_default()));
+        Arc::make_mut(&mut self.s.downloads)
+            .engine_removals
+            .extend(pending);
+        self.out.removed_downloads.extend(kept);
+    }
+
+    pub(super) fn forget_engine_removals(&mut self, ids: Vec<String>) -> Result<(), ActionError> {
+        if ids
+            .iter()
+            .any(|id| self.s.downloads.engine_removals().contains_key(id))
+        {
+            let list = Arc::make_mut(&mut self.s.downloads);
+            ids.iter()
+                .for_each(|id| drop(list.engine_removals.remove(id)));
             self.out.changes.note(Topics::DOWNLOADS, false);
         }
         Ok(())
@@ -52,11 +95,18 @@ impl Tx<'_> {
             })
             .map(|d| d.id.clone())
             .collect();
-        let cleared =
+        let cleared: Vec<Download> = self
+            .s
+            .downloads
+            .items()
+            .iter()
+            .filter(|d| !d.is_active() && shown.contains(&d.id))
+            .cloned()
+            .collect();
+        if !cleared.is_empty() {
             Arc::make_mut(&mut self.s.downloads).clear_inactive_where(|d| shown.contains(&d.id));
-        if cleared > 0 {
-            self.out.changes.note(Topics::DOWNLOADS, false);
         }
+        self.note_removed_downloads(cleared);
         Ok(())
     }
 

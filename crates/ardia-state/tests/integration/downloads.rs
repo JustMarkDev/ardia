@@ -489,3 +489,102 @@ fn prefixed_profile_data_id_still_shows_its_downloads() {
         "closing Profile 's private session must clear only its own downloads and preserve Profile Profile 's private downloads"
     );
 }
+
+#[test]
+fn removing_or_clearing_hands_back_the_rows_for_the_engine_to_forget() {
+    let (mut w, work, _a, _b) = two_profiles();
+    let engine_work = w.state.engine_profile(&work);
+    open(&mut w, WindowKind::Incognito, &work);
+    for (id, private, state) in [
+        ("kept", None, "downloading"),
+        ("one", None, "finished"),
+        ("two", None, "failed"),
+        ("hidden", Some(true), "finished"),
+    ] {
+        upsert(&mut w, download(id, Some(&engine_work), private, state));
+    }
+    let gone = |outcome: ardia_state::actions::Outcome| -> Vec<String> {
+        outcome
+            .removed_downloads
+            .iter()
+            .map(|d| d.id.to_string())
+            .collect()
+    };
+    let untouched = w.state.downloads.clone();
+    assert!(
+        gone(w.act(Action::RemoveDownload {
+            id: "missing".into()
+        }))
+        .is_empty()
+    );
+    assert!(std::sync::Arc::ptr_eq(&untouched, &w.state.downloads));
+    assert_eq!(
+        gone(w.act(Action::RemoveDownload { id: "one".into() })),
+        ["one"]
+    );
+    assert_eq!(
+        gone(w.act(Action::ClearDownloads { window: None })),
+        ["two"],
+        "never a private or running row"
+    );
+    assert!(gone(w.act(Action::ClearDownloads { window: None })).is_empty());
+    let mark = |w: &mut World, through| {
+        w.act(Action::NoteEngineDownloadsListed {
+            profile: "/d/Default".into(),
+            through,
+        })
+    };
+    assert!(!mark(&mut w, 20.0).changes.is_empty());
+    assert!(mark(&mut w, 20.0).changes.is_empty() && mark(&mut w, 10.0).changes.is_empty());
+    assert_eq!(
+        w.state.downloads.engine_listed().get("Default"),
+        Some(&20.0)
+    );
+}
+
+#[test]
+fn a_removed_engine_download_waits_for_the_engine_to_let_it_go() {
+    let mut w = World::new();
+    let engine_id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+    upsert(
+        &mut w,
+        download(engine_id, Some("/d/Work"), None, "finished"),
+    );
+    upsert(
+        &mut w,
+        download("not-an-engine-id", Some("/d/Work"), None, "finished"),
+    );
+    w.act(Action::RemoveDownload {
+        id: engine_id.into(),
+    });
+    w.act(Action::RemoveDownload {
+        id: "not-an-engine-id".into(),
+    });
+    let pending = w.state.downloads.engine_removals().clone();
+    assert_eq!(
+        pending.into_iter().collect::<Vec<_>>(),
+        [(engine_id.to_owned(), "/d/Work".to_owned())]
+    );
+    let relisted = download(engine_id, Some("/d/Work"), None, "finished");
+    let restarted = ardia_state::downloads::DownloadList::from_saved(Vec::new());
+    assert!(
+        restarted.adopts_from_engine(&relisted),
+        "a list that never removed it takes it"
+    );
+    assert!(!w.state.downloads.adopts_from_engine(&relisted));
+    assert!(
+        w.act(Action::ForgetEngineRemovals {
+            ids: vec!["other".into()]
+        })
+        .changes
+        .is_empty()
+    );
+    assert!(
+        !w.act(Action::ForgetEngineRemovals {
+            ids: vec![engine_id.into()]
+        })
+        .changes
+        .is_empty()
+    );
+    assert!(w.state.downloads.engine_removals().is_empty());
+}
