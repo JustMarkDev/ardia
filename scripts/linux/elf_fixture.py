@@ -1,14 +1,20 @@
 import struct
 
 SHT_STRTAB = 3
+SHT_NOTE = 7
 SHT_GNU_VERNEED = 0x6ffffffe
+BUILD_ID = bytes(range(0xa0, 0xb4))
+
+
+def gnu_note(desc, name=b'GNU\x00', kind=3, order='<'):
+    return struct.pack(order + 'III', len(name), len(desc), kind) + name + bytes(-len(name) % 4) + desc + bytes(-len(desc) % 4)
 
 
 def _section(kind, offset, size, link=0, info=0, align=1):
     return struct.pack('<IIQQQQIIQQ', 0, kind, 0, 0, offset, size, link, info, align, 0)
 
 
-def elf_needing(*versions, library='libc.so.6', verneed_size=None, strings_size=None, link=1, first_aux=16, last_aux_next=0, verneed_next=0, need_count=1):
+def elf_needing(*versions, library='libc.so.6', verneed_size=None, strings_size=None, link=1, first_aux=16, last_aux_next=0, verneed_next=0, need_count=1, notes=gnu_note(BUILD_ID)):
     strings = b'\x00' + library.encode() + b'\x00'
     names = []
     for version in versions:
@@ -21,18 +27,23 @@ def elf_needing(*versions, library='libc.so.6', verneed_size=None, strings_size=
     strings_at = 64
     verneed_at = strings_at + len(strings)
     verneed_at += -verneed_at % 4
-    sections_at = verneed_at + len(verneed)
+    notes_at = verneed_at + len(verneed)
+    sections_at = notes_at + len(notes)
     sections_at += -sections_at % 8
+    count = 4 if notes else 3
     header = (b'\x7fELF' + bytes([2, 1, 1]) + bytes(9)
-              + struct.pack('<HHIQQQIHHHHHH', 3, 62, 1, 0, 0, sections_at, 0, 64, 0, 0, 64, 3, 0))
+              + struct.pack('<HHIQQQIHHHHHH', 3, 62, 1, 0, 0, sections_at, 0, 64, 0, 0, 64, count, 0))
     body = bytearray(header)
     body += strings
     body += bytes(verneed_at - len(body))
     body += verneed
+    body += notes
     body += bytes(sections_at - len(body))
     body += bytes(64)
     body += _section(SHT_STRTAB, strings_at, len(strings) if strings_size is None else strings_size)
     body += _section(SHT_GNU_VERNEED, verneed_at, len(verneed) if verneed_size is None else verneed_size, link=link, info=need_count, align=4)
+    if notes:
+        body += _section(SHT_NOTE, notes_at, len(notes), align=4)
     return bytes(body)
 
 
@@ -111,14 +122,24 @@ ELF_LAYOUT = {
 }
 
 
-def elf_loading(align=0x10000, machine=EM_AARCH64, segments=None, bits=64, order='<', extra=(), phentsize=None, phnum=None):
+ELF_SECTION_FORMAT = {64: 'IIQQQQIIQQ', 32: 'IIIIIIIIII'}
+
+
+def elf_loading(align=0x10000, machine=EM_AARCH64, segments=None, bits=64, order='<', extra=(), phentsize=None, phnum=None, notes=None):
     header_format, segment_format, fields = ELF_LAYOUT[bits]
     header_size = 16 + struct.calcsize(order + header_format)
     segment_size = struct.calcsize(order + segment_format)
     segments = [(0, 0), (align, align)] if segments is None else segments
     headers = [(PT_LOAD, offset, vaddr) for offset, vaddr in segments] + [(kind, offset, vaddr) for kind, offset, vaddr in extra]
     table = b''.join(struct.pack(order + segment_format, *fields(kind, offset, vaddr, 0x10, align)) for kind, offset, vaddr in headers)
+    notes = gnu_note(BUILD_ID, order=order) if notes is None else notes
+    notes_at = header_size + len(table)
+    sections_at = notes_at + len(notes) + (-(notes_at + len(notes)) % 8)
+    section_format = order + ELF_SECTION_FORMAT[bits]
+    sections = bytes(struct.calcsize(section_format)) + struct.pack(section_format, 0, SHT_NOTE, 0, 0, notes_at, len(notes), 0, 0, 4, 0) if notes else b''
     ident = b'\x7fELF' + bytes([1 if bits == 32 else 2, 1 if order == '<' else 2, 1]) + bytes(9)
-    header = struct.pack(order + header_format, 3, machine, 1, 0, header_size, 0, 0, header_size,
-                         segment_size if phentsize is None else phentsize, len(headers) if phnum is None else phnum, 0, 0, 0)
-    return ident + header + table
+    header = struct.pack(order + header_format, 3, machine, 1, 0, header_size, sections_at if notes else 0, 0, header_size,
+                         segment_size if phentsize is None else phentsize, len(headers) if phnum is None else phnum,
+                         struct.calcsize(section_format) if notes else 0, 2 if notes else 0, 0)
+    padding = bytes(sections_at - notes_at - len(notes)) if notes else b''
+    return ident + header + table + notes + padding + sections

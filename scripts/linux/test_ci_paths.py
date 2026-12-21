@@ -251,18 +251,18 @@ case " $* " in *" $MISSING "*) exit 42 ;; esac
         fixture = """
             out=. version=1.0.0 channel=stable cpu=x64 dirty= exact=1 head_key=k engine=/engine app_lib=app
             package_name=tar.xz deb_name=deb rpm_name=rpm appimage_name=AppImage srcpkg_name=arch cli_name=cli
-            flatpak_built=1 defer_flatpak_repo=external rpm_dropped= cli_args=(--cli cli)
+            flatpak_built=1 defer_flatpak_repo=external rpm_dropped= cli_args=(--cli cli) symbols_name=symbols symbols_dropped=
             git() { echo commit; }
             sha256sum() { echo abc; }
             python3() { echo 'plugin cli pinned'; }
-            for file in tar.xz deb rpm AppImage arch cli; do echo abc > "$file.sha256"; done
+            for file in tar.xz deb rpm AppImage arch cli symbols; do echo abc > "$file.sha256"; done
         """
         for lane, flags, rows in (
-            ('tar', ['--destination', './tar.xz'], ['package', 'flatpak', 'arch']),
+            ('tar', ['--destination', './tar.xz'], ['package', 'flatpak', 'arch', 'symbols']),
             ('deb', ['--deb', './deb'], ['deb']),
             ('rpm-appimage', ['--appimage', './AppImage'], ['rpm', 'appimage']),
             ('all', ['--destination', './tar.xz', '--deb', './deb', '--appimage', './AppImage'],
-             ['package', 'deb', 'rpm', 'appimage', 'flatpak', 'arch']),
+             ['package', 'deb', 'rpm', 'appimage', 'flatpak', 'arch', 'symbols']),
         ):
             with self.subTest(lane=lane), tempfile.TemporaryDirectory() as scratch:
                 command = fixture + select + 'echo "${formats[@]}"\n' + provenance

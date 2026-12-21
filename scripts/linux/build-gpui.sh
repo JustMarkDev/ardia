@@ -10,8 +10,11 @@ it skips cargo-zigbuild and builds natively with cargo and mold (defaulting to
 --profile ci-package) for fast CI runs. Otherwise it fetches the pinned
 zig and cargo-zigbuild into ~/.cache/ardia-zigbuild when they are missing and
 runs that cargo-zigbuild with that zig, never a zig or cargo-zigbuild from PATH,
-checks the binary needs no newer glibc (scripts/linux/glibc_baseline.py), and
-prints its path. ARDIA_RELEASE_VERSION passes through to the build.'
+checks the binary needs no newer glibc (scripts/linux/glibc_baseline.py). Both
+link with a GNU build ID and keep the symbol table, which
+scripts/linux/app_symbols.py splits into shipped/libardia_app_host.so.debug
+beside the stripped shipped/libardia_app_host.so whose path it prints.
+ARDIA_RELEASE_VERSION passes through to the build.'
 die() { echo "build-gpui.sh: $*" >&2; exit 1; }
 cpu=x64
 what=""
@@ -66,6 +69,15 @@ target_dir=${target_dir:-${CARGO_TARGET_DIR:-$root/target}}
 ardia_cargo_on_path cargo rustup
 command -v rustup >/dev/null || die "rustup is required to add $target and build with the toolchain rust-toolchain.toml pins (https://rustup.rs)"
 ardia_use_rustup_toolchain "$root" || die "rustup couldn't name the cargo of the toolchain rust-toolchain.toml pins"
+current_flags=${!rustflags_var:-}
+if [[ "$current_flags" != *"--build-id"* ]]; then
+  export "$rustflags_var=${current_flags:+$current_flags }-C link-arg=-Wl,--build-id=sha1"
+fi
+profile_env=$(printf '%s' "$profile" | tr 'a-z-' 'A-Z_')
+export "CARGO_PROFILE_${profile_env}_STRIP=none"
+split_symbols() {
+  python3 -I "$root/scripts/linux/app_symbols.py" split "$1" "$(dirname "$1")/shipped" || die "couldn't split the symbols out of $1"
+}
 if [ "$native" = 1 ]; then
   rustup target add "$target" >/dev/null 2>&1 || true
   current_flags=${!rustflags_var:-}
@@ -84,7 +96,7 @@ if [ "$native" = 1 ]; then
   fi
   built="$target_dir/$target/$profile_dir/libardia_app_host.so"
   [ -f "$built" ] || die "cargo built no $built"
-  echo "$built"
+  split_symbols "$built"
   exit 0
 fi
 glibc=2.28
@@ -136,4 +148,4 @@ fi
 built="$target_dir/$target/$profile_dir/libardia_app_host.so"
 [ -f "$built" ] || die "cargo-zigbuild built no $built"
 python3 -I "$root/scripts/linux/glibc_baseline.py" "$built"
-echo "$built"
+split_symbols "$built"

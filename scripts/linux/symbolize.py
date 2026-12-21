@@ -2,8 +2,10 @@
 """usage: scripts/linux/symbolize.py --symbols PATH --build-id ID OFFSET...
 
 Names the frames of a Linux crash report. PATH is an engine's symbols archive
-(ArdiaCore-<key12>-linux-x64-symbols.tar.xz from the engine-<key12> release)
-or a folder holding its .build-id tree. ID is the image's build ID from the
+(ArdiaCore-<key12>-linux-x64-symbols.tar.xz from the engine-<key12> release),
+the app library's (Ardia-<version>-linux-<cpu>-symbols.tar.xz from the
+v<version> release, for libardia_app.so frames), or a folder holding a
+.build-id tree. ID is the image's build ID from the
 report's crash_images, and each OFFSET (hex, as the report's image_offset) is a
 frame in that image, crashing frame first. Every frame after the first is a
 return address, so it is looked up one byte earlier, inside the call.

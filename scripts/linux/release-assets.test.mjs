@@ -478,3 +478,28 @@ test("arm64 uploads only native packages and requires the CLI unless its pin is 
   unlinkSync(join(dir, assets[1]));
   assert.match(run().stderr, /has no Ardia-.*-linux-arm64.tar.xz/);
 });
+
+test("a build whose provenance names the app library's symbols ships them, and refuses to go without them", (t) => {
+  const dir = build(t);
+  const symbols = `Ardia-${version}-linux-x64-symbols.tar.xz`;
+  writeFileSync(join(dir, symbols), symbols);
+  writeFileSync(join(dir, `${symbols}.sha256`), `${sha256(symbols)}  ${symbols}\n`);
+  writeFileSync(join(dir, "provenance.txt"), `${readFileSync(join(dir, "provenance.txt"), "utf8")}symbols ${sha256(symbols)}  ${symbols}\n`);
+  const run = check(dir);
+  assert.equal(run.status, 0, run.stderr);
+  assert.ok(listed(run).includes(join(dir, symbols)));
+  assert.ok(listed(run).includes(join(dir, `${symbols}.sha256`)));
+  unlinkSync(join(dir, symbols));
+  const missing = check(dir);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /has no Ardia-0\.2\.50-linux-x64-symbols\.tar\.xz/);
+});
+
+test("a build that dropped the app library's symbols says so and ships the rest", (t) => {
+  const dir = build(t);
+  writeFileSync(join(dir, "provenance.txt"), `${readFileSync(join(dir, "provenance.txt"), "utf8")}symbols dropped: no app.debug beside the app library\n`);
+  const run = check(dir);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stderr, /ships without the app library's symbols/);
+  assert.ok(!listed(run).some((path) => path.includes("-symbols.tar.xz")));
+});

@@ -413,6 +413,59 @@ def read_load_segments(handle):
     return [segment for segment in segments if segment.kind == PT_LOAD]
 
 
+SHT_NOTE = 7
+NT_GNU_BUILD_ID = 3
+ELF_SECTION_LAYOUTS = {1: (0x20, 0x2e, 'IIIIIIIIII'), 2: (0x28, 0x3a, 'IIQQQQIIQQ')}
+
+
+def build_id(path):
+    with pathlib.Path(path).open('rb') as handle:
+        ident = handle.read(16)
+        if len(ident) < 16 or ident[:4] != b'\x7fELF' or ident[4] not in ELF_SECTION_LAYOUTS or ident[5] not in ELF_BYTE_ORDERS:
+            return None
+        table_at, sizes_at, section_format = ELF_SECTION_LAYOUTS[ident[4]]
+        order = ELF_BYTE_ORDERS[ident[5]]
+        offset_format = order + ('Q' if ident[4] == 2 else 'I')
+        handle.seek(table_at)
+        header = handle.read(struct.calcsize(offset_format))
+        handle.seek(sizes_at)
+        sizes = handle.read(4)
+        if len(sizes) < 4 or len(header) < struct.calcsize(offset_format):
+            return None
+        shoff, = struct.unpack(offset_format, header)
+        shentsize, shnum = struct.unpack(order + 'HH', sizes)
+        if shentsize != struct.calcsize(order + section_format):
+            return None
+        handle.seek(shoff)
+        table = handle.read(shentsize * shnum)
+        if len(table) < shentsize * shnum:
+            return None
+        for index in range(shnum):
+            fields = struct.unpack_from(order + section_format, table, index * shentsize)
+            if fields[1] != SHT_NOTE:
+                continue
+            handle.seek(fields[4])
+            found = _gnu_build_id(handle.read(fields[5]), order)
+            if found:
+                return found
+    return None
+
+
+def _gnu_build_id(notes, order):
+    at = 0
+    while at + 12 <= len(notes):
+        name_size, desc_size, kind = struct.unpack_from(order + 'III', notes, at)
+        name_at = at + 12
+        desc_at = name_at + (name_size + 3 & ~3)
+        end = desc_at + (desc_size + 3 & ~3)
+        if desc_at + desc_size > len(notes):
+            return None
+        if kind == NT_GNU_BUILD_ID and notes[name_at:name_at + name_size] == b'GNU\0' and desc_size:
+            return notes[desc_at:desc_at + desc_size].hex()
+        at = end
+    return None
+
+
 def segments_problem(segments, cpu=TARGET_CPU):
     page = LARGEST_PAGE_SIZES[check_cpu(cpu)]
     if segments is None:

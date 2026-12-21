@@ -410,10 +410,8 @@ class PackagedVerifierTests(unittest.TestCase):
         binary = self.dir / 'header-only-verify'
         binary.write_bytes(elf())
         binary.chmod(0o755)
-        if self.packaging.runs_here():
-            with self.assertRaisesRegex(ValueError, 'does not run here'):
-                self.packaging.check_update_verify(binary)
-        else:
+        refusal = 'does not run here' if self.packaging.runs_here() else 'has no GNU build ID'
+        with self.assertRaisesRegex(ValueError, refusal):
             self.packaging.check_update_verify(binary)
 
     def fake_build(self, name):

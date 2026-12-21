@@ -5,7 +5,8 @@ usage='usage: scripts/linux/release-assets.sh <linux dir> <version> [--cpu x64|a
 Checks that a Linux release build in <linux dir> can ship as <version>: its
 provenance.txt names this commit'"'"'s exact engine and no uncommitted changes,
 every package the release carries is there with its .sha256 (a format
-provenance.txt records as dropped is left out), each .sha256 is one line naming
+provenance.txt records as dropped is left out, and the app library'"'"'s
+-symbols.tar.xz when provenance.txt names one), each .sha256 is one line naming
 its own file, and every file matches its .sha256. A shipped .rpm must be the one
 scripts/linux/rpm/sign-release.sh signed (the sha256 on provenance.txt'"'"'s
 "rpm signed <fingerprint> <sha256>" line), and a stable (no -<channel>.<n>)
@@ -35,6 +36,11 @@ grep -q '^engine key [0-9a-f]\{40\} (exact[,)]' "$provenance" && ! grep -q 'unco
 files=("Ardia-$version-linux-${cpu}.tar.xz" "Ardia-$version-linux-${cpu}.AppImage" "ardia-bin-$version$suffix.src.tar.gz")
 if [ "$cpu" = x64 ] || ! grep -q '^cli dropped:' "$provenance"; then
   files+=("ardia-cli-$version-linux-${cpu}.tar.gz")
+fi
+if grep -q '^symbols [0-9a-f]\{64\}  ' "$provenance"; then
+  files+=("Ardia-$version-linux-${cpu}-symbols.tar.xz")
+elif grep -q '^symbols dropped' "$provenance"; then
+  echo "note: $(grep -m1 '^symbols dropped' "$provenance"): the release ships without the app library's symbols" >&2
 fi
 rpm_name="Ardia-$version-linux-${cpu}.rpm"
 rpm_shipped=0
