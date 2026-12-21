@@ -86,7 +86,7 @@
     "crates/ardia-shell/src/style.rs": 1221,
     "crates/ardia-shell/src/ui_runtime.rs": 779,
     "crates/ardia-state/src/actions/action.rs": 683,
-    "crates/ardia-state/src/actions/closing.rs": 1257,
+    "crates/ardia-state/src/actions/closing.rs": 1253,
     "crates/ardia-state/src/actions/group_ops.rs": 865,
     "crates/ardia-state/src/actions/layout_restore.rs": 684,
     "crates/ardia-state/src/actions/mod.rs": 1159,

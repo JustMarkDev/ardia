@@ -385,8 +385,7 @@ impl AppCoordinator {
             }
         }
         if card || pip || capture {
-            self.publish_tab_uses();
-            self.signal.emit(HostTopics::PAGE);
+            self.show_tab_uses();
         }
     }
 
@@ -445,8 +444,7 @@ impl AppCoordinator {
             self.send_media_command(tab, command);
         }
         if changed {
-            self.publish_tab_uses();
-            self.signal.emit(HostTopics::PAGE);
+            self.show_tab_uses();
             self.wake_lifecycle();
         }
     }
@@ -697,8 +695,7 @@ impl AppCoordinator {
             bridge.media.book.set_pip(&tab, false)
         };
         if changed {
-            self.publish_tab_uses();
-            self.signal.emit(HostTopics::PAGE);
+            self.show_tab_uses();
             self.wake_lifecycle();
         }
     }

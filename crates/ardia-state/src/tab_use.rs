@@ -87,22 +87,21 @@ impl<'a> KeptOpen<'a> {
     pub fn keeps(&self, tab: &TabId) -> bool {
         self.shown.contains(tab) || self.in_use(tab)
     }
+
+    pub(crate) fn not_kept(&self, tabs: &[TabId]) -> Vec<TabId> {
+        tabs.iter()
+            .filter(|tab| self.state.tab(tab.as_str()).is_some() && !self.keeps(tab))
+            .cloned()
+            .collect()
+    }
 }
 
 impl BrowserStore {
     pub fn close_unless_in_use(&self, tabs: &[TabId]) -> Result<Vec<TabId>, ActionError> {
         let mut closing = Vec::new();
         self.dispatch_batch_with(|tx| {
-            let open = KeptOpen::of(tx.s);
-            closing = tabs
-                .iter()
-                .filter(|tab| {
-                    tx.s.tab(tab.as_str()).is_some()
-                        && !tx.s.in_pinned_container(tab.as_str())
-                        && !open.keeps(tab)
-                })
-                .cloned()
-                .collect();
+            closing = KeptOpen::of(tx.s).not_kept(tabs);
+            closing.retain(|tab| !tx.s.in_pinned_container(tab.as_str()));
             if closing.is_empty() {
                 return Ok(());
             }

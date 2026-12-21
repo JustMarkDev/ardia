@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use ardia_state::tab_use::{TabUse, page_in_use};
 use ardia_state::tabs::Tab;
 use ardia_state::{Action, PageUpdate, TabId};
+use ardia_ui::host_data::HostTopics;
 
 use crate::coordinator::{AppCoordinator, Bridge};
 
@@ -65,6 +66,11 @@ impl AppCoordinator {
                 }
             }
         }
+    }
+
+    pub(crate) fn show_tab_uses(&self) {
+        self.publish_tab_uses();
+        self.signal.emit(HostTopics::PAGE);
     }
 
     pub(crate) fn tab_in_use(&self, tab: &Tab) -> bool {
