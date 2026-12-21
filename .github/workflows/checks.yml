@@ -32,6 +32,7 @@ on:
       - "spec/engine/build.md"
       - "spec/engine/build-windows.md"
       - "spec/engine/desktop-tab-ops.json"
+      - "spec/feature-matrix.json"
       - "scripts/benchmarks/perf/vs-browsers.md"
       - "apps/site/src/content/release-notes/**"
       - "infra/site/**"
@@ -172,6 +173,7 @@ jobs:
                 "spec/engine/build.md",
                 "spec/engine/build-windows.md",
                 "spec/engine/desktop-tab-ops.json",
+                "spec/feature-matrix.json",
                 "scripts/benchmarks/perf/vs-browsers.md",
                 "apps/browser/src/**",
                 "apps/browser/scripts/**",

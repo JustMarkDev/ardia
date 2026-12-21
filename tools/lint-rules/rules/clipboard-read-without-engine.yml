@@ -1,0 +1,28 @@
+id: clipboard-read-without-engine
+language: rust
+severity: error
+message: "a direct clipboard read waits for whichever app owns the clipboard, which froze Ardia on Linux when that was its own page (#8485)"
+note: "Read text through primitives::text_input::with_clipboard_text, which asks the engine first and answers later."
+files:
+  - crates/ardia-ui/src/**/*.rs
+  - crates/ardia-app/src/**/*.rs
+ignores:
+  - crates/ardia-ui/src/tests/**
+rule:
+  all:
+    - any:
+        - pattern: $CX.read_from_clipboard()
+        - pattern: $CX.read_from_primary()
+        - pattern: clipboard_text($$$)
+        - pattern: copied_text($$$)
+    - not:
+        matches: in-test-code
+    - not:
+        inside:
+          kind: function_item
+          stopBy: end
+          any:
+            - regex: '\bEngineClipboard\b'
+            - has:
+                field: name
+                regex: '^(?:clipboard_text|copied_text)$'

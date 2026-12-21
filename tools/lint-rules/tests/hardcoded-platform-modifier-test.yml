@@ -1,0 +1,12 @@
+id: hardcoded-platform-modifier
+valid:
+  - "fn click(event: &ClickEvent) { let new_tab = primary_held(&event.modifiers()); }"
+  - "fn click(event: &MouseDownEvent) { let toggle = event.modifiers.platform || event.modifiers.control; }"
+  - "fn key(m: Modifiers) { let stroke = Stroke { command: m.platform, control: m.control }; }"
+  - "fn names(modifiers: Modifiers) { for on in [(modifiers.control, 1), (modifiers.platform, 2)] {} }"
+  - "fn host() { let target = self.platform; }"
+invalid:
+  - "fn click(event: &ClickEvent) { let background = event.modifiers().platform; }"
+  - "fn click(event: &MouseDownEvent) { if event.modifiers.platform { select(); } }"
+  - "fn click(m: Modifiers) { open_mode_for(m.platform, m.shift, m.alt, false); }"
+  - "fn click(modifiers: Modifiers) { if press && !modifiers.platform && !modifiers.shift { press(); } }"

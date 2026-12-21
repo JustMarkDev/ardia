@@ -1,0 +1,21 @@
+id: video-toolbox-in-browser
+language: rust
+severity: error
+message: "VideoToolbox in the browser process races Chromium's own decoder setup and crashed Ardia with SIGBUS (#10751)"
+note: "Ask the engine: decoding runs in Chromium's GPU process, which owns VideoToolbox. Nothing in crates/ may link or call it."
+files:
+  - crates/**/*.rs
+ignores:
+  - third_party/**
+rule:
+  any:
+    - kind: attribute_item
+      regex: 'link\s*\([^)]*name\s*=\s*"VideoToolbox"'
+    - kind: function_signature_item
+      regex: '^(?:pub\s+)?(?:unsafe\s+)?fn VT[A-Z]'
+    - kind: call_expression
+      has:
+        field: function
+        regex: '(?:^|::)VT[A-Z]\w+$'
+    - kind: use_declaration
+      regex: '\b(?:objc2_video_toolbox|video_toolbox)\b'

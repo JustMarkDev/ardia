@@ -1,0 +1,17 @@
+id: set-modified-read-only
+language: rust
+severity: error
+message: "Windows refuses to change the time of a file opened read-only (#9261)"
+note: "Open it with File::options().write(true).open(path)."
+files:
+  - crates/**/*.rs
+ignores:
+  - third_party/**
+rule:
+  kind: call_expression
+  regex: '^(?:std::)?(?:fs::)?File::open\s*\((?:[^()]|\([^()]*\))*\)[\s\S]{0,120}\.set_modified\('
+  not:
+    inside:
+      kind: call_expression
+      stopBy: end
+      regex: '^(?:std::)?(?:fs::)?File::open\s*\((?:[^()]|\([^()]*\))*\)[\s\S]{0,120}\.set_modified\('

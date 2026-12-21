@@ -1,0 +1,12 @@
+id: video-toolbox-in-browser
+valid:
+  - '#[link(name = "CoreMedia", kind = "framework")] unsafe extern "C" { fn CMTimeMake(value: i64, scale: i32) -> CMTime; }'
+  - "fn vt_codes() -> usize { 0 }"
+  - 'let framework = "VideoToolbox.framework";'
+  - "let parser = VTParser::new();"
+invalid:
+  - '#[link(name = "VideoToolbox", kind = "framework")] unsafe extern "C" {}'
+  - 'unsafe extern "C" { fn VTIsHardwareDecodeSupported(codec: u32) -> u8; }'
+  - "fn probe() { unsafe { VTRegisterSupplementalVideoDecoderIfAvailable(vp9) }; }"
+  - "fn probe() { unsafe { ffi::VTIsHardwareDecodeSupported(code) }; }"
+  - "use objc2_video_toolbox::VTIsHardwareDecodeSupported;"

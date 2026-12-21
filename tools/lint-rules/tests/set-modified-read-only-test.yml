@@ -1,0 +1,7 @@
+id: set-modified-read-only
+valid:
+  - "fn age() { File::options().write(true).open(&path).unwrap().set_modified(at).unwrap(); }"
+  - "fn age() { File::open(&path).unwrap().metadata(); }"
+invalid:
+  - "fn age() { std::fs::File::open(&report).unwrap().set_modified(at).unwrap(); }"
+  - "fn age() { fs::File::open(dir).and_then(|handle| handle.set_modified(stamp)).unwrap(); }"

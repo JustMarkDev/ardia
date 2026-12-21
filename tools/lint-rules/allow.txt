@@ -126,3 +126,5 @@ raw-state-file-write crates/ardia-app/src/shared_folders/unix.rs::staged stages 
 window-display-without-fit crates/ardia-ui/src/lib.rs::open_setup the welcome window opens over the live browser window's frame on the display that window is on now
 metal-layer-presentation-outside-renderer third_party/gpui/gpui_macos/src/window/native_views/warp_sheet.rs::place the Peek chrome sheet is a plain CALayer this file owns, given a CGImage inside the native-view layout pass that commits with the frame; it never holds an IOSurface or touches a Metal layer's transaction mode
 single-tab-close-ignores-window-policy crates/ardia-ui/src/onboarding/pins.rs::pin_sites_into onboarding closes the duplicate tab it opened itself, never one a person pointed at
+set-modified-read-only crates/ardia-app/src/installed_apps.rs::a_rescan_follows_a_different_shims_folder a Unix-only test ages a folder, which can't be opened for writing
+set-modified-read-only crates/ardia-hotpatch/src/cgu_graph.rs::the_newest_finished_session_is_picked a macOS-only crate ages a folder, which can't be opened for writing

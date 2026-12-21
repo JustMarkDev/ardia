@@ -1,0 +1,11 @@
+id: clipboard-read-without-engine
+valid:
+  - "fn paste(cx: &mut App) { cx.write_to_clipboard(item); }"
+  - "fn paste(window: &mut Window, cx: &mut App) { with_clipboard_text(window, cx, done); }"
+  - "fn paste(cx: &mut App) { let Some(engine) = cx.try_global::<EngineClipboard>() else { return clipboard_text(cx); }; }"
+  - "fn copied_text(cx: &App) -> Option<String> { cx.read_from_clipboard().and_then(|item| item.text()) }"
+  - "#[cfg(test)] mod tests { fn copied(cx: &App) { cx.read_from_clipboard(); } }"
+invalid:
+  - "fn paste(&mut self, cx: &mut Context<Self>) { if let Some(text) = clipboard_text(cx) { self.insert_pasted(&text, cx); } }"
+  - "fn paste(cx: &mut App) { let text = cx.read_from_clipboard().and_then(|item| item.text()); }"
+  - "fn paste(cx: &mut App) { cx.read_from_primary(); }"

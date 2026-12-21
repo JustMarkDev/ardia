@@ -397,3 +397,7 @@ test("the archive check wants the lists that stand for ads, trackers and cookie 
 test("the native release script refuses an archive without the built-in filter lists", () => {
   assert.match(readFileSync(join(IPHONE, "scripts", "release-ios"), "utf8"), /^"\$contentRules" "\$app" \|\| die /m);
 });
+
+test("the iPhone app keeps the switch that lets it draw at 120 Hz", () => {
+  assert.equal(parsePlist(readFileSync(join(IPHONE, "Config", "Ardia-Info.plist"), "utf8")).CADisableMinimumFrameDurationOnPhone, true);
+});

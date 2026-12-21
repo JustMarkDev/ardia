@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -870,4 +870,25 @@ test("stub parser sees through turbofish types and return around a no-op", () =>
   ].join("\n");
   const { stubs } = parseItems(maskRust(source), source);
   assert.deepEqual(stubs.map((s) => s.symbol), ["link", "rows", "done", "callbacks", "allowed", "missing", "early"]);
+});
+
+test("the shared feature catalog names the same settings, phone keys and desktop-only features as the feature matrix", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const catalog = readFileSync(join(root, "crates/ardia-browsing-core/src/features.rs"), "utf8");
+  const { settings } = JSON.parse(readFileSync(join(root, "spec/feature-matrix.json"), "utf8"));
+  const specs = [...catalog.matchAll(/\bFeatureSpec \{\n([\s\S]*?)\n {4}\}/g)]
+    .map(([, body]) => ({
+      support: body.match(/mobile_support: MobileSupport::(\w+)/)?.[1],
+      desktop: body.match(/desktop_setting_key:\s*Some\("([^"]+)"\)/)?.[1],
+      mobile: body.match(/mobile_setting_key:\s*Some\("([^"]+)"\)/)?.[1],
+    }))
+    .filter(({ desktop }) => desktop);
+  assert.ok(specs.length >= 5, "the catalog still names desktop settings");
+  for (const { support, desktop, mobile } of specs) {
+    const row = settings[desktop];
+    assert.ok(row, `${desktop} is a setting in spec/feature-matrix.json`);
+    assert.equal(mobile, row.mobileKey, `${desktop} has one phone key`);
+    const desktopOnly = [row.iphone, row.android].every((status) => status.startsWith("desktop-only:"));
+    assert.equal(support === "DesktopOnly", desktopOnly, `${desktop} is desktop-only in both or neither`);
+  }
 });
