@@ -266,6 +266,28 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/apps/
+            !/assets/
+            !/crates/
+            !/engine/
+            !/extras/
+            !/infra/
+            !/spec/
+            !/third_party/
+            !/tools/
+            !/packages/core-rs/
+            !/packages/import/
+            !/packages/ardiacore/
+            !/packages/shaders/**
+            /packages/shaders/package.json
+            !/packages/phone/android/src/
+            !/packages/phone/android/res-launcher/
+            !/packages/phone/android/res-system/
+            !/packages/phone/android/ardia-design/
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -283,14 +305,37 @@ jobs:
             checks-turbo-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'packages/*/package.json') }}-
             checks-turbo-${{ runner.os }}-
       - run: pnpm install --frozen-lockfile
-      - name: Typecheck
-        run: pnpm typecheck
-      - name: Portable workspace tests
+      - name: Typecheck and portable workspace tests
         if: ${{ !cancelled() }}
-        run: pnpm run test:portable:packages
-      - name: The packages' portable tests
-        if: ${{ !cancelled() }}
-        run: pnpm run test:portable:mac
+        run: |
+          set -euo pipefail
+          logs="$RUNNER_TEMP/check-logs"
+          mkdir -p "$logs"
+          pids=()
+          names=()
+          run_task() {
+            local name="$1"
+            shift
+            "$@" >"$logs/$name.log" 2>&1 &
+            pids+=("$!")
+            names+=("$name")
+          }
+          run_task typecheck pnpm typecheck
+          run_task portable-packages pnpm run test:portable:packages
+          run_task portable-mac pnpm run test:portable:mac
+          failed=0
+          for i in "${!pids[@]}"; do
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            echo "::group::${names[$i]} (exit $rc)"
+            cat "$logs/${names[$i]}.log"
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::${names[$i]} failed with exit code $rc"
+              failed=1
+            fi
+          done
+          exit "$failed"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: ${{ !cancelled() && github.event_name == 'push' && steps.turbo-cache.outputs.cache-hit != 'true' }}
         with:
@@ -348,7 +393,7 @@ jobs:
         with:
           path: node_modules
           key: checks-root-nm-${{ runner.os }}-node24-${{ hashFiles('pnpm-lock.yaml', 'package.json') }}
-      - name: Repository tests
+      - name: Repository, C++, vouch and stale tests
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
@@ -356,7 +401,54 @@ jobs:
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           RUN_DOCS: ${{ needs.changes.result != 'success' || needs.changes.outputs.docs == 'true' }}
           RUN_PIN: ${{ needs.changes.result != 'success' || needs.changes.outputs.pin == 'true' }}
-        run: node scripts/ci/select-root-tests.mjs --run
+        run: |
+          set -euo pipefail
+          if [ "$SHARD" != 1 ]; then
+            exec node scripts/ci/select-root-tests.mjs --run
+          fi
+          logs="$RUNNER_TEMP/repo-shard1"
+          mkdir -p "$logs"
+          (
+            set -euo pipefail
+            c++ -std=c++20 -Wall -Werror packages/ardiacore/tests/prerender-posts.test.cc -o "$RUNNER_TEMP/ardiacore-prerender-posts-test"
+            "$RUNNER_TEMP/ardiacore-prerender-posts-test"
+          ) >"$logs/prerender-posts.log" 2>&1 &
+          cpp_pid=$!
+          node --test --test-concurrency="$(nproc)" \
+            .github/vouch/vouch.test.cjs \
+            .github/vouch/engine.test.cjs \
+            .github/stale/stale.test.cjs \
+            .github/cla/cla.test.cjs \
+            .github/land/gate.test.cjs \
+            .github/land/ui-surface.test.cjs \
+            .github/land/json-merge.test.cjs \
+            .github/land/merge-main.test.cjs \
+            .github/land/shepherd.test.cjs \
+            .github/land/nudge.test.cjs >"$logs/vouch-stale.log" 2>&1 &
+          vouch_pid=$!
+          root_rc=0
+          node scripts/ci/select-root-tests.mjs --run || root_rc=$?
+          cpp_rc=0
+          wait "$cpp_pid" || cpp_rc=$?
+          vouch_rc=0
+          wait "$vouch_pid" || vouch_rc=$?
+          echo "::group::ArdiaCore prerender posts C++ test (exit $cpp_rc)"
+          cat "$logs/prerender-posts.log"
+          echo "::endgroup::"
+          echo "::group::Vouch and stale tests (exit $vouch_rc)"
+          cat "$logs/vouch-stale.log"
+          echo "::endgroup::"
+          failed=0
+          if [ "$root_rc" -ne 0 ]; then failed=1; fi
+          if [ "$cpp_rc" -ne 0 ]; then
+            echo "::error::ArdiaCore prerender posts C++ test failed with exit code $cpp_rc"
+            failed=1
+          fi
+          if [ "$vouch_rc" -ne 0 ]; then
+            echo "::error::Vouch and stale tests failed with exit code $vouch_rc"
+            failed=1
+          fi
+          exit "$failed"
       - name: Verify the Hexclave docs upload
         if: ${{ !cancelled() && matrix.shard == 1 && (needs.changes.result != 'success' || needs.changes.outputs.docs == 'true') }}
         run: |
@@ -370,14 +462,6 @@ jobs:
           python3 -c 'import json; [print(p["name"], k) for p in json.load(open("apps/browser/official-plugins.json"))["plugins"] for k, a in p["artifacts"].items() if a.get("sha256")]' | while read -r name key; do
             python3 scripts/release/official-plugins.py fetch "$name" "$key" "$RUNNER_TEMP/official-$name-$key"
           done
-      - name: ArdiaCore prerender posts C++ test
-        if: ${{ !cancelled() && matrix.shard == 1 }}
-        run: |
-          c++ -std=c++20 -Wall -Werror packages/ardiacore/tests/prerender-posts.test.cc -o "$RUNNER_TEMP/ardiacore-prerender-posts-test"
-          "$RUNNER_TEMP/ardiacore-prerender-posts-test"
-      - name: Vouch and stale tests
-        if: ${{ !cancelled() && matrix.shard == 1 }}
-        run: node --test --test-concurrency="$(nproc)" .github/vouch/vouch.test.cjs .github/vouch/engine.test.cjs .github/stale/stale.test.cjs .github/cla/cla.test.cjs .github/land/gate.test.cjs .github/land/ui-surface.test.cjs .github/land/json-merge.test.cjs .github/land/merge-main.test.cjs .github/land/shepherd.test.cjs .github/land/nudge.test.cjs
 
   vault:
     name: Cloud Vault plugin and service

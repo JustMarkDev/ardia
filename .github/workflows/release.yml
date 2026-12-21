@@ -76,6 +76,7 @@ jobs:
       source_has_symbols: ${{ steps.plan.outputs.source_has_symbols }}
       source_has_intel: ${{ steps.plan.outputs.source_has_intel }}
       source_has_intel_zip: ${{ steps.plan.outputs.source_has_intel_zip }}
+      source_has_intel_dmg: ${{ steps.plan.outputs.source_has_intel_dmg }}
       source_has_intel_symbols: ${{ steps.plan.outputs.source_has_intel_symbols }}
       source_has_linux: ${{ steps.plan.outputs.source_has_linux }}
       source_has_linux_rpm: ${{ steps.plan.outputs.source_has_linux_rpm }}
@@ -112,74 +113,6 @@ jobs:
           if [ -f "$notes" ] && grep -q '^video:' "$notes"; then
             git sparse-checkout add apps/site/public/release-videos
           fi
-      - id: macos-coverage
-        if: inputs.from_run == ''
-        name: Check main push coverage for checks-macos
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          run_macos=true
-          tmp=$(mktemp -d "$RUNNER_TEMP/macos-cov.XXXXXX")
-          trap 'rm -rf "$tmp"' EXIT
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.workflow_runs[0].id // empty' >"$tmp/checks_run" 2>/dev/null &
-          p1=$!
-          gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&path=packages/sync&per_page=1" --jq '.[0].sha // empty' >"$tmp/sync_sha" 2>/dev/null &
-          p2=$!
-          gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&path=packages/core-rs&per_page=1" --jq '.[0].sha // empty' >"$tmp/core_sha" 2>/dev/null &
-          p3=$!
-          wait "$p1" || true
-          wait "$p2" || true
-          wait "$p3" || true
-          checks_run=$(cat "$tmp/checks_run" 2>/dev/null || true)
-          sync_sha=$(cat "$tmp/sync_sha" 2>/dev/null || true)
-          core_sha=$(cat "$tmp/core_sha" 2>/dev/null || true)
-          if [ -n "$checks_run" ] && [ "$sync_sha" != "$GITHUB_SHA" ] && [ "$core_sha" != "$GITHUB_SHA" ]; then
-            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$checks_run/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' >"$tmp/jobs" 2>/dev/null &
-            pj=$!
-            if [ -n "$sync_sha" ]; then
-              (
-                while IFS=$'\t' read -r rel_id rel_sha; do
-                  [ -n "$rel_id" ] && [ -n "$rel_sha" ] || continue
-                  cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sync_sha...$rel_sha" --jq '.status // empty' 2>/dev/null || true)
-                  if [ "$cmp" != ahead ] && [ "$cmp" != identical ]; then
-                    continue
-                  fi
-                  sync_ran=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$rel_id/jobs?per_page=100" --jq '
-                    .jobs[] | select(.conclusion == "success") |
-                    if .name == "macos-tests (sync)" then .steps[] | select(.name == "Native sync tests")
-                    elif .name == "checks-macos" then .steps[] | select(.name == "Sync and root tests in parallel")
-                    else empty end | select(.conclusion == "success") | .name' 2>/dev/null || true)
-                  if [ -n "$sync_ran" ]; then
-                    echo ok
-                    break
-                  fi
-                done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&status=success&per_page=10" --jq '.workflow_runs[] | "\(.id)\t\(.head_sha)"' 2>/dev/null || true)
-              ) >"$tmp/sync_ok" &
-              ps=$!
-            else
-              echo ok >"$tmp/sync_ok"
-              ps=""
-            fi
-            if [ -n "$core_sha" ]; then
-              gh api "repos/$GITHUB_REPOSITORY/actions/workflows/rust.yml/runs?head_sha=$core_sha&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty' >"$tmp/core_ok" 2>/dev/null &
-              pc=$!
-            else
-              echo ok >"$tmp/core_ok"
-              pc=""
-            fi
-            wait "$pj" || true
-            [ -z "$ps" ] || wait "$ps" || true
-            [ -z "$pc" ] || wait "$pc" || true
-            all_shards=true
-            for name in "repository, vouch and stale tests ("{1..4}"/4)"; do
-              grep -Fxq "$name" "$tmp/jobs" 2>/dev/null || { all_shards=false; break; }
-            done
-            if [ "$all_shards" = true ] && [ -s "$tmp/sync_ok" ] && [ -s "$tmp/core_ok" ]; then
-              run_macos=false
-            fi
-          fi
-          echo "run=$run_macos" >> "$GITHUB_OUTPUT"
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -369,7 +302,7 @@ jobs:
             if [ -s "$promotion" ]; then
               grep -v '^tag_sha=' "$promotion"
             else
-              printf '%s\n' promoted=false source_run_id= source_has_symbols=false source_has_intel=false source_has_intel_zip=false source_has_intel_symbols=false source_has_linux=false source_has_linux_rpm=false source_has_linux_arm64=false source_has_windows=false
+              printf '%s\n' promoted=false source_run_id= source_has_symbols=false source_has_intel=false source_has_intel_zip=false source_has_intel_dmg=false source_has_intel_symbols=false source_has_linux=false source_has_linux_rpm=false source_has_linux_arm64=false source_has_windows=false
             fi
           } >> "$GITHUB_OUTPUT"
           {
@@ -379,6 +312,74 @@ jobs:
             echo "- Mac app: GPUI${GPUI_REF:+ at \`$GPUI_REF\`}"
             if [ "$IPHONE" = true ]; then echo "- iPhone: TestFlight's pinned version, $([ "$DRY_RUN" = true ] && echo "built and signed, not uploaded" || echo "sent to TestFlight's Internal group after the Mac release")"; fi
           } >> "$GITHUB_STEP_SUMMARY"
+      - id: macos-coverage
+        if: steps.plan.outputs.promoted != 'true'
+        name: Check main push coverage for checks-macos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run_macos=true
+          tmp=$(mktemp -d "$RUNNER_TEMP/macos-cov.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.workflow_runs[0].id // empty' >"$tmp/checks_run" 2>/dev/null &
+          p1=$!
+          gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&path=packages/sync&per_page=1" --jq '.[0].sha // empty' >"$tmp/sync_sha" 2>/dev/null &
+          p2=$!
+          gh api "repos/$GITHUB_REPOSITORY/commits?sha=$GITHUB_SHA&path=packages/core-rs&per_page=1" --jq '.[0].sha // empty' >"$tmp/core_sha" 2>/dev/null &
+          p3=$!
+          wait "$p1" || true
+          wait "$p2" || true
+          wait "$p3" || true
+          checks_run=$(cat "$tmp/checks_run" 2>/dev/null || true)
+          sync_sha=$(cat "$tmp/sync_sha" 2>/dev/null || true)
+          core_sha=$(cat "$tmp/core_sha" 2>/dev/null || true)
+          if [ -n "$checks_run" ] && [ "$sync_sha" != "$GITHUB_SHA" ] && [ "$core_sha" != "$GITHUB_SHA" ]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$checks_run/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success") | .name' >"$tmp/jobs" 2>/dev/null &
+            pj=$!
+            if [ -n "$sync_sha" ]; then
+              (
+                while IFS=$'\t' read -r rel_id rel_sha; do
+                  [ -n "$rel_id" ] && [ -n "$rel_sha" ] || continue
+                  cmp=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sync_sha...$rel_sha" --jq '.status // empty' 2>/dev/null || true)
+                  if [ "$cmp" != ahead ] && [ "$cmp" != identical ]; then
+                    continue
+                  fi
+                  sync_ran=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$rel_id/jobs?per_page=100" --jq '
+                    .jobs[] | select(.conclusion == "success") |
+                    if .name == "macos-tests (sync)" then .steps[] | select(.name == "Native sync tests")
+                    elif .name == "checks-macos" then .steps[] | select(.name == "Sync and root tests in parallel")
+                    else empty end | select(.conclusion == "success") | .name' 2>/dev/null || true)
+                  if [ -n "$sync_ran" ]; then
+                    echo ok
+                    break
+                  fi
+                done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?branch=main&status=success&per_page=10" --jq '.workflow_runs[] | "\(.id)\t\(.head_sha)"' 2>/dev/null || true)
+              ) >"$tmp/sync_ok" &
+              ps=$!
+            else
+              echo ok >"$tmp/sync_ok"
+              ps=""
+            fi
+            if [ -n "$core_sha" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/actions/workflows/rust.yml/runs?head_sha=$core_sha&event=push&status=success&per_page=1" --jq '.workflow_runs[0].id // empty' >"$tmp/core_ok" 2>/dev/null &
+              pc=$!
+            else
+              echo ok >"$tmp/core_ok"
+              pc=""
+            fi
+            wait "$pj" || true
+            [ -z "$ps" ] || wait "$ps" || true
+            [ -z "$pc" ] || wait "$pc" || true
+            all_shards=true
+            for name in "repository, vouch and stale tests ("{1..4}"/4)"; do
+              grep -Fxq "$name" "$tmp/jobs" 2>/dev/null || { all_shards=false; break; }
+            done
+            if [ "$all_shards" = true ] && [ -s "$tmp/sync_ok" ] && [ -s "$tmp/core_ok" ]; then
+              run_macos=false
+            fi
+          fi
+          echo "run=$run_macos" >> "$GITHUB_OUTPUT"
 
   checks:
     needs: preflight
@@ -1178,7 +1179,6 @@ jobs:
           mkdir -p "$DIST/export"
           . scripts/lib/releases.sh
           stem="$(mac_asset_stem "$VERSION")"
-          if [ "$ARDIA_ARCH" = x86_64 ]; then test -s "$DIST/$stem.dmg"; fi
           ditto -x -k "$DIST/$stem.zip" "$DIST/export" &
           unpack_pid=$!
           sdk="$(scripts/release/sparkle.sh)"
@@ -1636,6 +1636,13 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
+          name: intel-release-dmg
+          path: ${{ steps.paths.outputs.dist }}/Ardia-${{ inputs.version }}-x86_64.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
           name: intel-release-symbols
           path: |
             ${{ steps.paths.outputs.dist }}/Ardia-${{ inputs.version }}-x86_64-symbols.tar.xz
@@ -1647,7 +1654,6 @@ jobs:
         with:
           name: intel-release-meta
           path: |
-            ${{ steps.paths.outputs.dist }}/Ardia-${{ inputs.version }}-x86_64.dmg
             ${{ steps.paths.outputs.dist }}/base-feed.xml
             ${{ steps.paths.outputs.dist }}/headline.txt
             ${{ steps.paths.outputs.dist }}/notes-body.md
@@ -1698,7 +1704,6 @@ jobs:
         with:
           name: intel-release
           path: |
-            ${{ steps.paths.outputs.dist }}/Ardia-${{ inputs.version }}-x86_64.dmg
             ${{ steps.paths.outputs.dist }}/*.delta
             ${{ steps.paths.outputs.dist }}/appcast-x86_64.xml
             ${{ steps.paths.outputs.dist }}/release-notes.md
@@ -2184,6 +2189,7 @@ jobs:
           HAS_SYMBOLS: ${{ needs.preflight.outputs.promoted != 'true' || needs.preflight.outputs.source_has_symbols == 'true' }}
           HAS_INTEL: &publish-intel ${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true') }}
           HAS_INTEL_ZIP: ${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel_zip == 'true') }}
+          HAS_INTEL_DMG: ${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel_dmg == 'true') }}
           HAS_INTEL_SYMBOLS: ${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel_symbols == 'true') }}
           HAS_LINUX: ${{ needs.linux.result == 'success' || needs.preflight.outputs.source_has_linux == 'true' }}
           HAS_LINUX_UPDATE: ${{ (needs.linux.result == 'success' && needs.linux-sign.result == 'success') || needs.preflight.outputs.source_has_linux == 'true' }}
@@ -2211,6 +2217,7 @@ jobs:
           if [ "$HAS_INTEL" = true ]; then
             fetch intel-release "dist/$VERSION-x86_64" 1
             [ "$HAS_INTEL_ZIP" != true ] || fetch intel-release-zip "dist/$VERSION-x86_64" 1
+            [ "$HAS_INTEL_DMG" != true ] || fetch intel-release-dmg "dist/$VERSION-x86_64" 1
             [ "$HAS_INTEL_SYMBOLS" != true ] || fetch intel-release-symbols "dist/$VERSION-x86_64" 1
           fi
           [ "$HAS_LINUX" != true ] || fetch linux "dist/$VERSION/linux" 1
@@ -2367,6 +2374,7 @@ jobs:
               grep -Fxq "gpui port $PORT_SHA" "$dist/provenance.txt" || { echo "::error::promoted Intel provenance.txt does not match gpui port $PORT_SHA"; exit 1; }
               grep -Fq "Signed with Developer ID and notarized by Apple:" "$dist/release-notes.md" || { echo "::error::promoted Intel dry run was not notarized"; exit 1; }
             fi
+            [ -f "$dist/Ardia-$VERSION-x86_64.dmg" ] && [ -s "$dist/Ardia-$VERSION-x86_64.dmg" ] || { echo "::error::the assembled Intel release has no Ardia-$VERSION-x86_64.dmg"; exit 1; }
             for file in "dist/$VERSION-x86_64/Ardia-$VERSION-x86_64-symbols.tar.xz" "dist/$VERSION-x86_64/Ardia-$VERSION-x86_64-uuids.txt"; do
               [ -f "$file" ] && [ -s "$file" ] || { echo "::error::the intel-release artifact has no $(basename "$file"), so the Intel app would ship without its symbols"; exit 1; }
             done

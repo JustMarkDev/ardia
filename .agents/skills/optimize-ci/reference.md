@@ -10,17 +10,18 @@ Blacksmith bills per started minute (`ceil(seconds / 60)`), with a 3,000 base-un
 | `ubuntu-24.04-arm` | GitHub free (4 vCPU, 16 GB) | `$0.000` | 0 | Lightweight native ARM64 checks |
 | `windows-latest` | GitHub free (4 vCPU, 16 GB) | `$0.000` | 0 | GPUI Windows test shards, `core-rs`, Defender active |
 | `windows-11-arm` | GitHub free (4 vCPU, 16 GB) | `$0.000` | 0 | Native Windows ARM64 installer verification |
-| `macos-26` | GitHub free (M1, 3 vCPU, 7 GB) | `$0.000` | 0 | `core-rs`, `agent-check` (5 concurrent org macOS limit) |
-| `blacksmith-8vcpu-ubuntu-2404` | Paid Linux x64 (8 vCPU) | `$0.016` | 4 | Lint, `cargo-xwin` lint, mobile Rust/Android |
-| `blacksmith-16vcpu-ubuntu-2404` | Paid Linux x64 (16 vCPU) | `$0.032` | 8 | `GPUI Linux (x64)`, `Linux GPUI (x64)`, Android release |
-| `blacksmith-32vcpu-ubuntu-2404` | Paid Linux x64 (32 vCPU) | `$0.064` | 16 | Chromium `engine-ci.yml` / `engine-seed-tree.yml` |
+| `macos-26` | GitHub free (M1, 3 vCPU, 7 GB) | `$0.000` | 0 | `core-rs`, `gpui.yml` `macos-lint`, `release.yml` signing/appcast/smoke, `ios-release.yml` upload, `agent-check` (5 concurrent org macOS limit) |
+| `blacksmith-2vcpu-ubuntu-2404` | Paid Linux x64 (2 vCPU) | `$0.004` | 1 | `engine-ci.yml` `keepalive` sticky-disk mount |
+| `blacksmith-4vcpu-ubuntu-2404` | Paid Linux x64 (4 vCPU) | `$0.008` | 2 | `GPUI lint (Linux)` and `GPUI lint (Windows)` (`cargo-xwin`) with sticky disks |
+| `blacksmith-8vcpu-ubuntu-2404` | Paid Linux x64 (8 vCPU) | `$0.016` | 4 | `GPUI Linux (x64) build`, unversioned `Linux GPUI (x64)` `ci-package` |
+| `blacksmith-16vcpu-ubuntu-2404` | Paid Linux x64 (16 vCPU) | `$0.032` | 8 | Versioned `Linux GPUI (x64)` releases, Android release |
+| `blacksmith-32vcpu-ubuntu-2404` | Paid Linux x64 (32 vCPU) | `$0.064` | 16 | Chromium `engine-ci.yml` / `engine-seed-tree.yml` / `engine-pgo.yml` / `engine-series-base.yml` |
 | `blacksmith-16vcpu-ubuntu-2404-arm` | Paid Linux arm64 (16 vCPU) | `$0.020` | 5 | `Linux GPUI (arm64)` |
 | `blacksmith-32vcpu-ubuntu-2404-arm` | Paid Linux arm64 (32 vCPU) | `$0.040` | 10 | Available if ARM64 compile becomes CPU-bound |
 | `blacksmith-8vcpu-windows-2025` | Paid Windows x64 (8 vCPU) | `$0.032` | 8 | `GPUI Windows (x64) build`, `Windows GPUI (x64)` & `arm64-build` |
 | `blacksmith-16vcpu-windows-2025` | Paid Windows x64 (16 vCPU) | `$0.064` | 16 | Use only when Rust compile dominates >70% of job wall time |
-| `blacksmith-6vcpu-macos-27` | Paid macOS 27 (6 vCPU) | `$0.080` | 20 | `GPUI macOS (native)`, packaging, signing, iOS, mobile XCFramework |
-| `blacksmith-6vcpu-macos-26` | Paid macOS 26 (6 vCPU) | `$0.080` | 20 | Unlocked desktop session for release smoke tests |
-| `blacksmith-12vcpu-macos-27` | Paid macOS 27 (12 vCPU) | `$0.160` | 40 | Release builds, Engine CI macOS |
+| `blacksmith-6vcpu-macos-27` | Paid macOS 27 (6 vCPU) | `$0.080` | 20 | `GPUI macOS (native)` & `bundle`, `engine-ci.yml` `main-mac`, iOS release, mobile XCFramework, `release.yml` `intel-launch` |
+| `blacksmith-12vcpu-macos-27` | Paid macOS 27 (12 vCPU) | `$0.160` | 40 | Release builds, Engine CI macOS (`pr-mac`, `engine-pgo.yml`, `engine-seed-mac.yml`, `engine-series-base.yml`) |
 
 Blacksmith also supports `;scheduling=flex` (40% discount, up to 24h queue) for non-urgent background jobs only.
 

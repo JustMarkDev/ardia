@@ -86,6 +86,7 @@ fi
   echo "source_has_symbols=$(flag release-symbols)"
   echo "source_has_intel=$source_has_intel"
   echo "source_has_intel_zip=$(flag intel-release-zip)"
+  echo "source_has_intel_dmg=$(flag intel-release-dmg)"
   echo "source_has_intel_symbols=$(flag intel-release-symbols)"
   echo "source_has_linux=$source_has_linux"
   echo "source_has_linux_rpm=$source_has_linux_rpm"

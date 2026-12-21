@@ -214,3 +214,13 @@ test("no workflow routes jobs to Boat or reads its settings", () => {
     assert.ok(!/boat/i.test(readFileSync(join(WORKFLOWS, name), "utf8")), `${name} still mentions Boat`);
   }
 });
+
+test("every allowlisted Blacksmith runner label is documented in ci-runners.md and optimize-ci reference.md", () => {
+  const labels = [...new Set(Object.values(BLACKSMITH_ALLOWED).flatMap((jobs) => Object.values(jobs).flat()))].sort();
+  for (const docPath of [".agents/guides/ci-runners.md", ".agents/skills/optimize-ci/reference.md"]) {
+    const text = readFileSync(join(REPO, docPath), "utf8");
+    for (const label of labels) {
+      assert.ok(text.includes(`\`${label}\``), `${docPath} must document allowlisted runner ${label}`);
+    }
+  }
+});

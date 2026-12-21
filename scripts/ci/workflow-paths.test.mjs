@@ -851,7 +851,7 @@ test("GPUI macOS and Windows prune every Cargo cache save, including focused tes
   }
   const prefix = jobs["windows-build"].steps.find((step) => step.id === "env").with.cache_prefix;
   assert.equal(prefix, "gpui-windows-v4");
-  assert.ok(workflow("agent-check.yml").includes(`prefix=${prefix}-rust-`));
+  assert.ok(!workflow("agent-check.yml").includes(`prefix=${prefix}-rust-`));
 });
 
 test("GPUI desktop test builds leave ardia-ui at opt-level zero", () => {
@@ -1117,7 +1117,10 @@ test("the Mac release gate accepts only a successful matrix or explicit main reu
 
 test("promotions read every check page and fall back to serial pagination on inconsistent snapshots", (t) => {
   const { preflight } = YAML.parse(workflow("release.yml")).jobs;
-  assert.equal(preflight.steps.find((step) => step.id === "macos-coverage").if, "inputs.from_run == ''");
+  const planIndex = preflight.steps.findIndex((step) => step.id === "plan");
+  const covIndex = preflight.steps.findIndex((step) => step.id === "macos-coverage");
+  assert.ok(planIndex >= 0 && covIndex > planIndex, "macos-coverage runs after plan waits for in-progress checks");
+  assert.equal(preflight.steps[covIndex].if, "steps.plan.outputs.promoted != 'true'");
   const plan = preflight.steps.find((step) => step.id === "plan").run;
   const script = plan.slice(plan.indexOf("read_checks()"), plan.indexOf("(rc=0; read_checks"));
   const dir = mkdtempSync(join(tmpdir(), "release-check-pages-"));
@@ -1396,12 +1399,12 @@ test("Mac release builds hand each unsigned archive to its matching signing job"
     for (const job of [build, sign]) assert.ok(job.steps.some((s) => s.run?.includes("command -v zstd")));
     assert.equal(download.with.name, upload.with.name);
     const assets = sign.steps.filter((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");
-    assert.deepEqual(assets.map((s) => s.with.name), prefix ? ["intel-release-zip", "intel-release-symbols", "intel-release-meta"] : ["release-zip", "release-dmg", "release-symbols", "release-meta"]);
+    assert.deepEqual(assets.map((s) => s.with.name), [prefix + "release-zip", prefix + "release-dmg", prefix + "release-symbols", prefix + "release-meta"]);
     for (const asset of assets) {
       if (asset.with.name === prefix + "release-meta") {
         assert.equal(asset.with["retention-days"], 3);
         assert.deepEqual(asset.with.path.trim().split("\n").map((file) => posix.basename(file)), [
-          ...(prefix ? ["Ardia-${{ inputs.version }}-x86_64.dmg"] : []), "base-feed.xml", "headline.txt", "notes-body.md", "release-notes.md", "provenance.txt",
+          "base-feed.xml", "headline.txt", "notes-body.md", "release-notes.md", "provenance.txt",
         ]);
       } else {
         assert.equal(asset.with["retention-days"], 14);
@@ -1414,7 +1417,8 @@ test("Mac release builds hand each unsigned archive to its matching signing job"
     const deltaUploads = deltas.steps.filter((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");
     assert.deepEqual(deltaUploads.map((s) => s.with.name), [prefix + "release"]);
     assert.equal(deltaUploads[0].with["retention-days"], 14);
-    if (prefix) assert.match(deltaUploads[0].with.path, /-x86_64\.dmg[\s\S]*\*\.delta[\s\S]*appcast-x86_64\.xml/);
+    assert.doesNotMatch(deltaUploads[0].with.path, /\.dmg/);
+    if (prefix) assert.match(deltaUploads[0].with.path, /\*\.delta[\s\S]*appcast-x86_64\.xml/);
     assert.ok(jobs.publish.steps.find((s) => s.id === "download").run.includes("fetch " + prefix + "release "));
   }
 });
@@ -3545,6 +3549,47 @@ test("Checks keeps every root test and downloads release movies only on shard on
   const probe = [...required, ...videos, "apps/videos/public/launch/daybreak.mp4", "apps/iphone/store/screenshots/phone/example.png"];
   assert.deepEqual(selected("one", probe), [...required, ...videos]);
   assert.deepEqual(selected("others", probe), required);
+
+  const checkCheckout = YAML.parse(workflow("checks.yml")).jobs.check.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  assert.equal(checkCheckout.filter, "blob:none");
+  const checkSelected = sparseSelection(t, () => checkCheckout);
+  const checkRequired = [
+    ".github/actions/tune-runner/action.yml",
+    "scripts/ci/tune-runner.sh",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "turbo.json",
+    "tsconfig.base.json",
+    "packages/core/package.json",
+    "packages/core/src/url.ts",
+    "packages/sync/package.json",
+    "packages/sync/src/scope.ts",
+    "packages/shaders/package.json",
+    "packages/phone/package.json",
+    "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-sync.js",
+    "packages/phone/android/scripts/sync-bundle-register.mjs",
+    "scripts/security/hostile-inputs.mjs",
+  ];
+  assert.deepEqual(
+    checkSelected("check", [...checkRequired, "apps/videos/public/launch/daybreak.mp4", "crates/ardia-app/src/main.rs", "engine/patches/series", "packages/shaders/src/meadow.wgsl"]),
+    checkRequired,
+  );
+
+  const convCheckout = YAML.parse(workflow("conventions.yml")).jobs.conventions.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+  assert.equal(convCheckout.filter, "blob:none");
+  const convSelected = sparseSelection(t, () => convCheckout);
+  const convRequired = [
+    "apps/browser/src/conventions.test.mjs",
+    "apps/videos/scripts/check-design.mjs",
+    "apps/videos/src/design/system.json",
+    "apps/iphone/store/screenshots/iphone-medium/01-shot.png",
+    "scripts/ci/linux-node24.sh",
+  ];
+  assert.deepEqual(
+    convSelected("conv", [...convRequired, "apps/videos/public/launch/daybreak.mp4", "apps/site/public/release-videos/release-0246.mp4"]),
+    convRequired,
+  );
 });
 
 test("the repository job starts on every test test:root runs and every repository file those tests name", () => {
@@ -3731,13 +3776,16 @@ test("Rust weekly archive restores stay within their package set and BoringSSL p
   const build = join(cwd, "target/boringssl-build-clang");
   mkdirSync(join(cwd, "target/boringssl-src"), { recursive: true });
   writeFileSync(join(cwd, "target/boringssl-src/CMakeLists.txt"), "fixture");
-  for (const scenario of ["cold", "invalid", "libclang", "warm"]) {
+  for (const scenario of ["cold", "missing-ninja", "invalid", "libclang", "warm"]) {
     if (scenario !== "cold") {
       mkdirSync(build, { recursive: true });
       writeFileSync(join(build, "CMakeCache.txt"), "CMAKE_CACHEFILE_DIR:INTERNAL=" + build + "\n");
     }
+    const ninjaSetup = scenario === "missing-ninja"
+      ? 'command() { if [[ "$1" == -v && "$2" == ninja ]]; then return 1; fi; builtin command "$@"; }'
+      : 'ninja() { [[ "$CASE" != invalid ]]; }';
     const result = spawnSync("bash", ["-ec", `
-      ninja() { [[ "$CASE" != invalid ]]; }
+      ${ninjaSetup}
       cmake() { echo "cmake version 3.31.6"; }
       clang() { :; }
       clang++() { :; }
@@ -3752,7 +3800,7 @@ test("Rust weekly archive restores stay within their package set and BoringSSL p
       GITHUB_OUTPUT: join(dir, scenario), GITHUB_ENV: join(dir, "env") } });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), scenario === "warm" ? "" : "cmake ninja-build clang libclang-dev", scenario);
-    assert.equal(existsSync(build), ["libclang", "warm"].includes(scenario));
+    assert.equal(existsSync(build), ["missing-ninja", "libclang", "warm"].includes(scenario), scenario);
   }
 });
 
@@ -3789,7 +3837,7 @@ test("Rust on Linux shares a complete toolchain and offline mold archives from s
   }
 });
 
-for (const [file, id] of [["rust.yml", "core-linux"], ["gpui.yml", "lint"]]) test(`${id} uses Node 24 from PATH or the Ubuntu tool cache before setup-node`, (t) => {
+for (const [file, id] of [["rust.yml", "core-linux"], ["gpui.yml", "lint"], ["conventions.yml", "conventions"]]) test(`${id} uses Node 24 from PATH or the Ubuntu tool cache before setup-node`, (t) => {
   const { steps, defaults } = YAML.parse(workflow(file)).jobs[id];
   const probe = steps.find((step) => step.id === "node");
   const fallback = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
@@ -3855,9 +3903,14 @@ test("Rust isolates the export builds and restores the same BoringSSL inputs mai
   assert.equal(exports.strategy["fail-fast"], false);
   const checks = exports.steps.filter((step) => step.run?.includes("tests/check_exports.py"));
   assert.deepEqual(checks.map((step) => step.if), ["matrix.suite == 'ffi'", "matrix.suite == 'ffi'", "matrix.suite == 'workspace'"]);
-  assert.match(checks[1].run, /--all-targets -p ardia-ffi/);
-  assert.match(checks[2].run, /--workspace --all-targets --all-features/);
+  assert.match(checks[0].run, /cargo build --locked --release -p ardia-ffi/);
+  assert.match(checks[1].run, /--profile release-fast --all-targets -p ardia-ffi/);
+  assert.match(checks[1].run, /tests\/check_exports\.py --profile release-fast/);
+  assert.match(checks[2].run, /--profile release-fast --workspace --all-targets --all-features/);
+  assert.match(checks[2].run, /tests\/check_exports\.py --profile release-fast/);
   assert.match(exports.steps.find((step) => step.id === "cache").with.key, /matrix.suite/);
+  const checkExportsUnit = spawnSync("python3", ["-I", "packages/core-rs/tests/test_check_exports.py"], { cwd: REPO, encoding: "utf8" });
+  assert.equal(checkExportsUnit.status, 0, checkExportsUnit.stdout + checkExportsUnit.stderr);
   const { steps } = jobs["core-linux-boringssl"];
   const setup = steps.find((step) => step.run?.includes("apt-install.sh"));
   assert.equal(setup.env.ARDIA_APT_OFFLINE, "1");

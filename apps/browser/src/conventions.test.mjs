@@ -580,14 +580,35 @@ function docRepoPaths(src) {
   return found;
 }
 
+function gitTrackedIndex(repoRoot) {
+  const listed = spawnSync("git", ["-C", repoRoot, "ls-files", "-z"], { maxBuffer: 1 << 30 });
+  if (listed.status !== 0) return { files: new Set(), dirs: new Set() };
+  const deletedResult = spawnSync("git", ["-C", repoRoot, "ls-files", "-d", "-z"], { maxBuffer: 1 << 30 });
+  const deleted = new Set(deletedResult.status === 0 ? deletedResult.stdout.toString().split("\0").filter(Boolean) : []);
+  const files = new Set();
+  const dirs = new Set();
+  for (const file of listed.stdout.toString().split("\0")) {
+    if (!file || deleted.has(file)) continue;
+    files.add(file);
+    let parent = posix.dirname(file);
+    while (parent !== "." && !dirs.has(parent)) {
+      dirs.add(parent);
+      parent = posix.dirname(parent);
+    }
+  }
+  return { files, dirs };
+}
+
 function deadAgentDocPaths(repoRoot, docs) {
+  const { files, dirs } = gitTrackedIndex(repoRoot);
+  const existsInRepo = (candidate) => files.has(candidate) || dirs.has(candidate) || existsSync(repoRoot + candidate);
   const dead = [];
   for (const [docPath, src] of docs) {
     const dir = posix.dirname(docPath);
     for (const { line, path } of docRepoPaths(src)) {
       if (UNTRACKED_DOC_PATHS.has(path)) continue;
-      const existsAtRoot = existsSync(repoRoot + path);
-      const existsRelative = dir !== "." && !docPath.startsWith(".agents/") && existsSync(repoRoot + posix.join(dir, path));
+      const existsAtRoot = existsInRepo(path);
+      const existsRelative = dir !== "." && !docPath.startsWith(".agents/") && existsInRepo(posix.join(dir, path));
       if (!existsAtRoot && !existsRelative) dead.push(`${docPath}:${line} -> ${path}`);
     }
   }
@@ -1343,6 +1364,25 @@ if (ARGS.includes("--expired")) {
     assert.deepEqual(deadAgentDocPaths(REPO, [["apps/iphone/AGENTS.md", "Run `scripts/asc.mjs` or `scripts/missing.mjs`."]]), [
       "apps/iphone/AGENTS.md:1 -> scripts/missing.mjs",
     ]);
+    const sparse = mkdtempSync(posix.join(tmpdir(), "conventions-sparse-"));
+    try {
+      const gitIn = (...args) => spawnSync("git", ["-C", sparse, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", ...args], { encoding: "utf8" });
+      assert.equal(gitIn("init", "-q").status, 0);
+      mkdirSync(posix.join(sparse, "apps/site/public/release-videos"), { recursive: true });
+      writeFileSync(posix.join(sparse, "apps/site/public/release-videos/kept.mp4"), "x");
+      writeFileSync(posix.join(sparse, "apps/site/public/release-videos/deleted.mp4"), "y");
+      assert.equal(gitIn("add", "-A").status, 0);
+      assert.equal(gitIn("commit", "-q", "-m", "init").status, 0);
+      assert.equal(gitIn("update-index", "--skip-worktree", "apps/site/public/release-videos/kept.mp4").status, 0);
+      rmSync(posix.join(sparse, "apps/site/public/release-videos/kept.mp4"));
+      rmSync(posix.join(sparse, "apps/site/public/release-videos/deleted.mp4"));
+      assert.deepEqual(
+        deadAgentDocPaths(`${sparse}/`, [[".agents/guides/media.md", "Kept: `apps/site/public/release-videos/kept.mp4`, dir `apps/site/public/release-videos`. Deleted: `apps/site/public/release-videos/deleted.mp4`."]]),
+        [".agents/guides/media.md:1 -> apps/site/public/release-videos/deleted.mp4"],
+      );
+    } finally {
+      rmSync(sparse, { recursive: true, force: true });
+    }
   });
   test("agent docs reference existing repository paths", () => {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());

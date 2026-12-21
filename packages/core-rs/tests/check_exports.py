@@ -1,3 +1,5 @@
+import argparse
+import os
 import pathlib
 import platform
 import re
@@ -47,6 +49,8 @@ def c_exports(library):
 
 
 def check(library, want, prefix):
+    if not library.exists():
+        return [f'{library} is missing']
     problems = []
     got = c_exports(library)
     if any(not name.startswith(prefix) for name in want):
@@ -60,6 +64,11 @@ def check(library, want, prefix):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--profile', default='release')
+    args = parser.parse_args()
+    target_dir = pathlib.Path(os.environ.get('CARGO_TARGET_DIR') or (CORE / 'target'))
+    profile_dir = target_dir / args.profile
     problems = []
     summary = []
     for name, headers, prefix, count in LIBRARIES:
@@ -68,8 +77,8 @@ def main():
         if len(want) != count:
             print(f'{listed} declare {len(want)} functions, not {count}: {want}', file=sys.stderr)
             return 1
-        shared = CORE / (f'target/release/lib{name}.dylib' if DARWIN else f'target/release/lib{name}.so')
-        static = CORE / f'target/release/lib{name}.a'
+        shared = profile_dir / (f'lib{name}.dylib' if DARWIN else f'lib{name}.so')
+        static = profile_dir / f'lib{name}.a'
         problems += check(shared, want, prefix) + check(static, want, prefix)
         summary.append(f'{shared.name} and {static.name} export exactly the {len(want)} functions of {listed}')
     for problem in problems:

@@ -118,6 +118,7 @@ test("a passing dry run on an earlier commit of the same version is promoted and
     source_has_symbols: "true",
     source_has_intel: "false",
     source_has_intel_zip: "false",
+    source_has_intel_dmg: "false",
     source_has_intel_symbols: "false",
     source_has_linux: "false",
     source_has_linux_rpm: "false",
@@ -171,10 +172,11 @@ test("the macOS candidate and a passed dry-run publish job are required", () => 
 });
 
 test("Intel ships only when its artifacts are there and its launch check passed", () => {
-  const intel = promote({ artifacts: [...macArtifacts, "intel-release", "intel-release-zip", "intel-release-symbols"], jobsPassed: [...passedJobs, "intel-launch"] });
+  const intel = promote({ artifacts: [...macArtifacts, "intel-release", "intel-release-zip", "intel-release-dmg", "intel-release-symbols"], jobsPassed: [...passedJobs, "intel-launch"] });
   assert.equal(intel.status, 0, intel.stdout);
   assert.equal(intel.values.source_has_intel, "true");
   assert.equal(intel.values.source_has_intel_zip, "true");
+  assert.equal(intel.values.source_has_intel_dmg, "true");
   assert.equal(intel.values.source_has_intel_symbols, "true");
   refused({ artifacts: [...macArtifacts, "intel-release"], jobsFailed: ["intel-launch"] }, /intel-launch job didn't pass/);
 });

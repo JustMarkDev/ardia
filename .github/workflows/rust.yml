@@ -428,7 +428,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             packages/core-rs/target
-          key: core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock') }}
+          key: core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v2-${{ runner.os }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/Cargo.lock', 'packages/core-rs/Cargo.toml') }}
           restore-keys: |
             core-rs-exports${{ matrix.suite == 'workspace' && '-workspace' || '' }}-v2-${{ runner.os }}-
             core-rs-v2-${{ runner.os }}-
@@ -488,14 +488,14 @@ jobs:
         if: matrix.suite == 'ffi'
         run: |
           set -euo pipefail
-          CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64 cargo build --locked --release --all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
-          python3 -I tests/check_exports.py
+          cargo build --locked --profile release-fast --all-targets -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
+          python3 -I tests/check_exports.py --profile release-fast
       - name: Exports match headers (workspace-all-features)
         if: matrix.suite == 'workspace'
         run: |
           set -euo pipefail
-          CARGO_PROFILE_RELEASE_OPT_LEVEL=1 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=64 cargo build --locked --release --workspace --all-targets --all-features
-          python3 -I tests/check_exports.py
+          cargo build --locked --profile release-fast --workspace --all-targets --all-features
+          python3 -I tests/check_exports.py --profile release-fast
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         working-directory: .
@@ -566,8 +566,12 @@ jobs:
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
           build=target/boringssl-build-clang
           if [[ ! -s target/boringssl-src/CMakeLists.txt ]] ||
-             ! grep -Fqx "CMAKE_CACHEFILE_DIR:INTERNAL=$PWD/$build" "$build/CMakeCache.txt" 2>/dev/null ||
-             ! ninja -C "$build" -t query crypto ssl rust_wrapper bssl_sys >/dev/null 2>&1; then
+             ! grep -Fqx "CMAKE_CACHEFILE_DIR:INTERNAL=$PWD/$build" "$build/CMakeCache.txt" 2>/dev/null; then
+            rm -rf "$build"
+            exit 0
+          fi
+          command -v ninja >/dev/null || exit 0
+          if ! ninja -C "$build" -t query crypto ssl rust_wrapper bssl_sys >/dev/null 2>&1; then
             rm -rf "$build"
             exit 0
           fi

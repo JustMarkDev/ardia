@@ -84,10 +84,16 @@ for binary in "$built/Contents/MacOS/ardia" "$built/Contents/Frameworks/Chromium
   [[ " $slices " == *" $arch "* ]] || die "${binary#"$built/"} is ${slices:-not Mach-O}, with no $arch slice for the $arch app"
 done
 
+clone_tree() {
+  local src="$1" dst="$2"
+  rm -rf "$dst"
+  cp -cpR "$src" "$dst" 2>/dev/null || { rm -rf "$dst"; ditto "$src" "$dst"; }
+}
+
 echo "==> Lay it out as the release archive"
 rm -rf "$archive"
 mkdir -p "$(dirname "$app")" "$archive/dSYMs"
-ditto "$built" "$app"
+clone_tree "$built" "$app"
 mv "$app/Contents/MacOS/ardia" "$app/Contents/MacOS/Ardia"
 rm -rf "$app/Contents/_CodeSignature"
 
@@ -132,7 +138,7 @@ if [ ! -d "$dsym_src" ]; then
   dsym_src="$work/ardia.dSYM"
 fi
 dsym="$archive/dSYMs/Ardia.app.dSYM"
-ditto "$dsym_src" "$dsym"
+clone_tree "$dsym_src" "$dsym"
 mv "$dsym/Contents/Resources/DWARF/ardia" "$dsym/Contents/Resources/DWARF/Ardia"
 plutil -replace CFBundleIdentifier -string com.apple.xcode.dsym.com.ardia.browser "$dsym/Contents/Info.plist" 2>/dev/null || true
 {

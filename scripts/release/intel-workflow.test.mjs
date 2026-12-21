@@ -291,7 +291,7 @@ test("publish requires every primary gate or promotion, folds Intel in without b
   assert.equal(runStep("publish", "Publish").env.HAS_INTEL, intelStep.if);
   assert.equal(intelStep.env.INTEL_OUTCOME, "${{ steps.publish-arm64.outputs.intel_outcome }}");
   assert.equal(download.env.HAS_INTEL, intelStep.if);
-  for (const key of ["HAS_INTEL_ZIP", "HAS_INTEL_SYMBOLS"]) assert.match(download.env[key], /needs.intel-appcast-deltas.result == 'success'/);
+  for (const key of ["HAS_INTEL_ZIP", "HAS_INTEL_DMG", "HAS_INTEL_SYMBOLS"]) assert.match(download.env[key], /needs.intel-appcast-deltas.result == 'success'/);
   assert.equal(jobs["intel-appcast-deltas"].if, jobs["intel-launch"].if);
   assert.equal(intelStep.env.ARDIA_ARCH, "x86_64");
   assert.match(intelStep.run, /--dry-run/);
@@ -499,8 +499,19 @@ test("pre-tag validation joins failures from each platform and Intel outcomes ga
     HAS_X64: "true", HAS_ARM64: "false", LINUX_STATUS: "0", WINDOWS_REQUESTED: "true", WINDOWS_RESULT: "success",
     WINDOWS_BUILT_HERE: "true", HAS_INTEL: "true", PROMOTED: "true", TAG_SHA: "source", PORT_SHA: "port", ...extra,
   });
+  const missingDmg = validate();
+  assert.equal(missingDmg.status, 1);
+  assert.match(missingDmg.stdout, /the assembled Intel release has no Ardia-1\.2\.3-x86_64\.dmg/);
+  const dmgPath = join(intel, "Ardia-1.2.3-x86_64.dmg");
+  writeFileSync(dmgPath, "");
+  const emptyDmg = validate();
+  assert.equal(emptyDmg.status, 1);
+  assert.match(emptyDmg.stdout, /the assembled Intel release has no Ardia-1\.2\.3-x86_64\.dmg/);
+  writeFileSync(dmgPath, "x");
   const good = validate();
   assert.equal(good.status, 0, good.stdout + good.stderr);
+  const freshGood = validate({ PROMOTED: "false" });
+  assert.equal(freshGood.status, 0, freshGood.stdout + freshGood.stderr);
   assert.equal(validate({ LINUX_STATUS: "1" }).status, 1);
   writeFileSync(join(windows, "Ardia-1.2.3-windows-source.tar.xz"), "changed");
   const failed = validate({ TAG_SHA: "other" });

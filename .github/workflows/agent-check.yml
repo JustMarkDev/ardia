@@ -108,23 +108,6 @@ jobs:
           } catch {
             Write-Host "Defender exclusions unavailable: $($_.Exception.Message)"
           }
-      - id: windows-cache
-        if: inputs.runner == 'windows'
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          echo "prefix=gpui-windows-v4-rust-${channel:-default}-main" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: inputs.runner == 'windows'
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ steps.windows-cache.outputs.prefix }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: |
-            ${{ steps.windows-cache.outputs.prefix }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
-            ${{ steps.windows-cache.outputs.prefix }}-
       - id: packages
         if: inputs.runner == 'ubuntu'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -186,7 +169,7 @@ jobs:
       - name: Run
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            exec dbus-run-session -- bash -c 'printf ardia-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null && exec bash -c "$AGENT_COMMAND"'
+            exec dbus-run-session -- bash -c "printf ardia-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null && exec bash -c \"\$AGENT_COMMAND\""
           fi
           exec bash -c "$AGENT_COMMAND"
       - name: Pack the artifact

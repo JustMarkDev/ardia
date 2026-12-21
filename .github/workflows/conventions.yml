@@ -50,19 +50,40 @@ jobs:
         with:
           persist-credentials: false
           filter: blob:none
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/apps/videos/public/**/*.mp4
+            !/apps/videos/public/**/*.wav
+            !/apps/videos/public/**/*.jpg
+            !/apps/videos/public/**/*.png
+            !/apps/site/public/release-videos/*.mp4
+      - id: node
+        run: bash scripts/ci/linux-node24.sh
+      - if: steps.node.outputs.ready != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
-      - name: Shared video design system
-        run: node apps/videos/scripts/check-design.mjs
-      - name: Repository conventions, dated skips and plugin tests
-        run: >-
-          node --no-warnings --test --test-concurrency=4
-          apps/browser/src/conventions.test.mjs
-          apps/iphone/scripts/release-parity.test.mjs
-          scripts/design-tokens-check.test.mjs
-          scripts/parity-check.test.mjs
-          scripts/telemetry-schema-check.test.mjs
-          apps/iphone/scripts/asc.test.mjs
-          extras/plugins/opencode-sidechat/test/session.test.ts
-          extras/plugins/zen-tiling-shell/test/tiling.test.ts
+      - name: Repository conventions, video design system, dated skips and plugin tests
+        run: |
+          set -euo pipefail
+          design_log="$RUNNER_TEMP/check-design.log"
+          node apps/videos/scripts/check-design.mjs >"$design_log" 2>&1 &
+          design_pid=$!
+          test_rc=0
+          node --no-warnings --test --test-concurrency=4 \
+            apps/browser/src/conventions.test.mjs \
+            apps/iphone/scripts/release-parity.test.mjs \
+            scripts/design-tokens-check.test.mjs \
+            scripts/parity-check.test.mjs \
+            scripts/telemetry-schema-check.test.mjs \
+            apps/iphone/scripts/asc.test.mjs \
+            extras/plugins/opencode-sidechat/test/session.test.ts \
+            extras/plugins/zen-tiling-shell/test/tiling.test.ts || test_rc=$?
+          design_rc=0
+          wait "$design_pid" || design_rc=$?
+          if [ -s "$design_log" ]; then
+            cat "$design_log"
+          fi
+          [ "$design_rc" -eq 0 ] || exit "$design_rc"
+          exit "$test_rc"

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import YAML from "yaml";
 import { channelOf, feedFacts, parsedItems, preflight, versionSettings } from "./preflight.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -356,10 +357,10 @@ test("already_released says nightly-newest only when a dry run let a released ni
 });
 
 function preflightStep() {
-  const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
-  const start = workflow.indexOf("      - id: plan\n");
-  const body = workflow.slice(workflow.indexOf("        run: |\n", start) + "        run: |\n".length, workflow.indexOf("\n\n  checks:", start));
-  return body.split("\n").map((line) => line.slice(10)).join("\n");
+  const workflow = YAML.parse(readFileSync(join(root, ".github/workflows/release.yml"), "utf8"));
+  const step = workflow.jobs.preflight.steps.find((candidate) => candidate.id === "plan");
+  assert.ok(step?.run, "release.yml preflight has a plan step");
+  return step.run;
 }
 
 function runPreflightStep({ ghStub, sleepStub, waitBudget = 0, waitInterval, dryRun, published, alreadyReleased, version = "1.2.3-nightly.2", latest = "v1.2.2", outage = "", fullGpui = true, releaseRuns = "", scheduledRuns = "", shepherdRuns = "", runId = "", checkRuns = "1\tcompleted\tsuccess\tGPUI crates", history = () => ({ head: "0".repeat(40), tested: "" }), mainPages = (tested) => [tested] }) {
