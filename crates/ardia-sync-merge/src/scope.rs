@@ -138,6 +138,7 @@ impl std::fmt::Debug for ScopeRuntime {
     }
 }
 
+// TRUSTED: a clone starts from empty per-session caches; no verified code reads ScopeRuntime and the scope tests cover the reset.
 impl Clone for ScopeRuntime {
     fn clone(&self) -> Self {
         ScopeRuntime::default()
@@ -203,6 +204,7 @@ pub struct ScopeState {
     pub runtime: ScopeRuntime,
 }
 
+// TRUSTED: compares only the persisted merge fields; no verified code compares scope states and the scope tests pin which fields count.
 impl PartialEq for ScopeState {
     fn eq(&self, other: &Self) -> bool {
         self.records == other.records
@@ -1994,6 +1996,7 @@ pub struct SyncScopeArgs<'a, 'b> {
 
 pub fn sync_scope(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
     struct Indexed<'a>(&'a mut ScopeState);
+    // TRUSTED: dropping the guard only clears the cycle's base index cache, which no verified code reads.
     impl Drop for Indexed<'_> {
         fn drop(&mut self) {
             self.0.runtime.base_index = None;

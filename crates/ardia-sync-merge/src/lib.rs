@@ -1,3 +1,6 @@
+#[cfg(verus_only)]
+mod verus_specs;
+
 pub mod apply_batches;
 pub mod canon;
 pub mod hlc;

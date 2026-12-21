@@ -2,7 +2,12 @@ id: no-comments
 valid:
   - "#[allow(clippy::too_many_arguments, reason = \"mirrors the C ABI\")]\nfn f() {}"
   - "fn f() { unsafe {\n// SAFETY: the pointer outlives the call\nread(p) } }"
+  - "// TRUSTED: the guard only clears a cache\nimpl Drop for Guard { fn drop(&mut self) {} }"
+  - "// TRUSTED(From<u8>): widening never loses a bit\nimpl From<u8> for A { fn from(v: u8) -> A { A } }"
+  - "/// pdd_spot: one plus one is two.\nfn spot() {}"
 invalid:
   - "// increments the counter\nfn f() {}"
   - "/// Builds the row.\nfn row() {}"
   - "fn f() { /* later */ }"
+  - "// trusted: lower case is prose\nfn f() {}"
+  - "/// pdd_spotted\nfn f() {}"

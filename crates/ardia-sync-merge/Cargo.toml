@@ -9,6 +9,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+vstd = "=0.0.0-2026-11-29-0413"
 ardia-sync-core = { workspace = true, features = ["rustcrypto"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
@@ -22,3 +23,6 @@ tempfile = "3"
 
 [lints]
 workspace = true
+
+[package.metadata.verus]
+verify = true

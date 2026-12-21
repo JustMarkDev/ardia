@@ -18,6 +18,7 @@ on:
       - Mobile core
       - Perf gate tests
       - Rust
+      - Verus
       - Vouch
       - Windows
       - Windows engine inputs

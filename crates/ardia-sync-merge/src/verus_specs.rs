@@ -1,0 +1,3 @@
+use vstd::prelude::*;
+
+verus! {}

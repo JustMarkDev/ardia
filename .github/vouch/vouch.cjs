@@ -72,6 +72,7 @@ const GATED_WORKFLOWS = [
   "conventions.yml",
   "windows-engine-inputs.yml",
   "engine-ci.yml",
+  "verus.yml",
 ];
 const GATE_JOB = "gate";
 const GATE_JOB_BY_WORKFLOW = { "engine-ci.yml": "vouch" };
