@@ -372,7 +372,18 @@ test("all five Linux fixture shards partition the full task list and preserve un
   assert.ok(shards.every((rows) => rows.length));
   const imports = shards.filter((rows) => rows.some((row) => row.includes(" test_import.")));
   assert.equal(imports.length, 2);
-  assert.ok(!imports.flat().some((row) => / test_(document_close\.|media_policy$)/.test(row)));
+  assert.ok(!imports.flat().some((row) => / test_document_close\./.test(row)));
+  const heaviest = [
+    " test_page_state.",
+    "test_page_reads_hit_probes_clicks_and_settles_take_their_fast_paths",
+    " test_page_host_join.",
+    "test_screenshot_fast_paths_compile_and_pass_under_sanitizers",
+  ];
+  const heaviestShards = new Set(
+    heaviest.map((marker) => shards.findIndex((rows) => rows.some((row) => row.includes(marker)))),
+  );
+  assert.equal(heaviestShards.size, heaviest.length, "top four heaviest fixtures stay on distinct shards");
+  assert.ok(shards.at(-1).some((row) => row.includes(" test_document_close.")));
   assert.ok(shards.at(-1).some((row) => row.includes(" test_sync.")));
   assert.ok(shards.at(-1).some((row) => row.endsWith(" test_live")));
   assert.ok(!shards.slice(0, -1).flat().some((row) => / test_(sync|live)(\.|$)/.test(row)));
