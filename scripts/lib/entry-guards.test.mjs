@@ -25,7 +25,7 @@ const GUARDED = [
   "scripts/gpui-ux-invariants.mjs",
   "scripts/linux/smoke.mjs",
   "scripts/linux/smoke-gpui.mjs",
-  "scripts/linux/ubo-seed.mjs",
+  "scripts/ubo/seed.mjs",
   "scripts/linux/sign-update.mjs",
   "scripts/windows/sign-update.mjs",
   "scripts/ci/parity-tests.mjs",

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 
 import { failed as failedFeatures, freePort, markdown as featuresMarkdown, runFeatureChecks } from "../verify-packaged-features.mjs";
+import { blockerSeedProblems } from "../ubo/seed.mjs";
 
 const USAGE = `usage: node scripts/linux/smoke-gpui.mjs (--app DIR | --package FILE) --out DIR [options]
 
@@ -2403,6 +2404,11 @@ export async function runSmoke(options) {
     }
     const info = checkLayout(layout, { requireUbo: options.requireUbo });
     results.push(`PASS  layout verified (${layout.format}, libardia_app.so present, ubo=${info.hasUbo})`);
+    if (options.requireUbo) {
+      const unseeded = await blockerSeedProblems(join(layout.runtime, "Resources/Extensions/ublock"));
+      if (unseeded.length) throw new Error(`the packaged uBlock Origin is not precompiled, so a new profile's first page waits for it to compile every list: ${unseeded.join("; ")}`);
+      results.push("PASS  uBlock Origin ships its precompiled default filters (ardia-seed/storage.json)");
+    }
 
     if (options.layoutOnly) {
       if (options.record) results.push("SKIP  recording -> --layout-only launches nothing to film");

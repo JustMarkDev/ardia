@@ -61,6 +61,63 @@ class LinuxGpuiPackageTests(unittest.TestCase):
                 self.assertFalse(any('_metadata' in name for name in names))
                 self.assertFalse(any('extensions/ublock' in name for name in names))
 
+    def test_seeds_the_staged_blocker_before_fingerprinting_it(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            engine = make_fake_engine(root / 'engine')
+            app_lib = root / 'libardia_app_host.so'
+            app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
+            ubo = root / 'ubo'
+            (ubo / 'js').mkdir(parents=True)
+            (ubo / 'manifest.json').write_text('{"manifest_version": 2, "key": "testkey", "version": "1.77.4.47"}')
+            calls = []
+
+            def fake_seed(runtime, blocker, cpu):
+                calls.append((runtime, blocker, cpu))
+                (blocker / 'ardia-seed').mkdir()
+                (blocker / 'ardia-seed/storage.json').write_text('{"env": [], "storage": {}}')
+
+            staged = package.stage_runtime(engine, app_lib, root / 'staged', content_blocker=ubo, ubo_seed=True, seed=fake_seed)
+            runtime = staged / 'lib/ardia'
+            blocker = runtime / 'Resources/Extensions/ublock'
+            self.assertEqual(calls, [(runtime, blocker, package.runtime_files.TARGET_CPU)])
+            self.assertFalse((ubo / 'ardia-seed').exists())
+            fingerprint = (runtime / 'Resources/Extensions/ublock.fingerprint').read_text().strip()
+            self.assertEqual(fingerprint, package.write_ublock_fingerprint(blocker, root / 'again.fingerprint'))
+            (blocker / 'ardia-seed/storage.json').unlink()
+            self.assertNotEqual(fingerprint, package.write_ublock_fingerprint(blocker, root / 'unseeded.fingerprint'))
+
+            unseeded = package.stage_runtime(engine, app_lib, root / 'unseeded', content_blocker=ubo, seed=fake_seed)
+            self.assertEqual(len(calls), 1)
+            self.assertFalse((unseeded / 'lib/ardia/Resources/Extensions/ublock/ardia-seed').exists())
+
+    def test_seeding_runs_the_staged_engine_through_seed_mjs_and_fails_loudly(self):
+        runtime = pathlib.Path('/stage/lib/ardia')
+        blocker = runtime / 'Resources/Extensions/ublock'
+        seen = []
+
+        def ok(command, **kwargs):
+            seen.append(command)
+            return subprocess.CompletedProcess(command, 0, '', 'ubo-seed: 27189017 bytes')
+
+        with mock.patch.object(package.shutil, 'which', return_value='/usr/bin/node'):
+            package.seed_content_blocker(runtime, blocker, 'x64', run=ok, machine=lambda: 'x86_64')
+            self.assertEqual(seen, [['/usr/bin/node', str(package.UBO_SEED), '--if-unseeded', '--chrome', str(runtime / package.BROWSER_NAME), '--blocker', str(blocker)]])
+            package.seed_content_blocker(runtime, blocker, 'arm64', run=ok, machine=lambda: 'aarch64')
+            seen.clear()
+            package.seed_content_blocker(runtime, blocker, 'arm64', run=ok, machine=lambda: 'x86_64')
+            self.assertEqual(seen, [['/usr/bin/node', str(package.UBO_SEED), '--check', '--blocker', str(blocker)]])
+            unseeded = lambda command, **kwargs: subprocess.CompletedProcess(command, 1, '', 'ubo-seed: no readable ardia-seed/storage.json')
+            with self.assertRaisesRegex(ValueError, "can't run the arm64 engine on this x86_64 host.*no readable ardia-seed.*--no-ubo-seed"):
+                package.seed_content_blocker(runtime, blocker, 'arm64', run=unseeded, machine=lambda: 'x86_64')
+            failing = lambda command, **kwargs: subprocess.CompletedProcess(command, 1, '', 'ubo-seed: the environment lacks chromium')
+            with self.assertRaisesRegex(ValueError, 'precompiling uBlock Origin failed \\(1\\): ubo-seed: the environment lacks chromium'):
+                package.seed_content_blocker(runtime, blocker, 'x64', run=failing, machine=lambda: 'x86_64')
+        with mock.patch.object(package.shutil, 'which', return_value=None):
+            with self.assertRaisesRegex(ValueError, 'needs node on PATH'):
+                package.seed_content_blocker(runtime, blocker, 'x64', run=ok, machine=lambda: 'x86_64')
+        self.assertTrue(package.UBO_SEED.is_file())
+
     def test_ships_the_browser_as_ardia_and_a_pre_rename_chrome_path_still_starts_it(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)

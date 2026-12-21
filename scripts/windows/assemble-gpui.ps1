@@ -4,6 +4,7 @@ param(
   [Parameter(Mandatory = $true)][string]$Out,
   [string]$UpdateVerify = "",
   [string]$UboDir = "",
+  [switch]$NoUboSeed,
   [switch]$TestBuild,
   [switch]$Shippable,
   [string]$LauncherName = "",
@@ -111,6 +112,12 @@ if ($uboSource) {
   $ublockDest = Join-Path $extensionsDir "ublock"
   New-Item -ItemType Directory -Path $extensionsDir -Force | Out-Null
   Copy-Item -LiteralPath $uboSource -Destination $ublockDest -Recurse
+  if (-not $NoUboSeed) {
+    $node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $node) { throw "precompiling uBlock Origin needs node on PATH (or pass -NoUboSeed)" }
+    & $node.Source (Join-Path $repository "scripts\ubo\seed.mjs") --if-unseeded --chrome (Join-Path $outRoot $engineLauncher) --blocker $ublockDest
+    if ($LASTEXITCODE -ne 0) { throw "precompiling uBlock Origin failed ($LASTEXITCODE); see scripts/ubo/seed.mjs above" }
+  }
   Write-UboFingerprint $ublockDest (Join-Path $extensionsDir "ublock.fingerprint")
   $uboSettings = Join-Path $repository "crates\ardia-app\resources\extensions\ublock-lite-settings"
   if (Test-Path -LiteralPath $uboSettings -PathType Container) {
@@ -158,6 +165,6 @@ if ($Shippable) {
 
 $notes = @("bundled $appLibrary ($($launcherImage.Cpu))")
 if ($verifierSource) { $notes += "bundled $verifierName and $keyName" }
-if ($uboSource) { $notes += "bundled uBlock Origin" }
+if ($uboSource) { $notes += $(if ($NoUboSeed) { "bundled uBlock Origin" } else { "bundled, precompiled uBlock Origin" }) }
 $kind = if ($Shippable) { "shippable " } else { "" }
 Write-Output "GPUI app assembled ${kind}in $outRoot ($($notes -join ', '))"

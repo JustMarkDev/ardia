@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { SHELL_PREFIX, closeAllApps, killAllAppsNow, launchArdia, launchArguments, launchEnvironment } from "./lib/ardia.mjs";
 import { connectCdp, evaluate } from "./lib/cdp.mjs";
 import { errorText, js, nonce, until, withDeadline } from "./lib/util.mjs";
-import { selfieKeys } from "./ubo-seed.mjs";
+import { selfieKeys } from "../ubo/seed.mjs";
 
 export const USAGE = `Usage: node scripts/linux/smoke.mjs --package <Ardia-*linux-<cpu>*.tar.xz|.deb|.rpm|.AppImage> --results <dir> [--cpu x64|arm64] [--timeout-ms N] [--keep] [--allow-old-engine]
 

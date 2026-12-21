@@ -2038,8 +2038,19 @@ longer reached from the GPUI app.
 - **Navigation hold.** Until an isolated profile's blocker is ready on its first load in a run,
   `chromium-linux-navigation-hold-hook.patch` holds its page navigations for at most 2 s. Internal schemes aren't held.
   The app profile is never held, as on macOS. A new profile loads the packaged seed (see Seeded blocker), so its
-  first pages wait only for the saved engine to load; without a seed uBlock Origin restarts itself once and compiles
-  its lists, about 12 s on a loaded Xvfb box, and the first pages of a new install load unfiltered meanwhile.
+  first pages wait only for the saved engine to load; without a seed uBlock Origin compiles its lists, about 12 s on
+  a loaded Xvfb box, and the first page waits for it.
+- **Seeded blocker.** `ubo.sh` patches `js/start.js` to copy `ardia-seed/storage.json` into an empty profile before
+  uBlock Origin starts, when the seed is from the same build, was compiled in the same uBlock Origin environment
+  (`vAPI.webextFlavor.env`, so no filter the runtime would compile is missing) and the profile's languages select no
+  list the seed lacks; any other profile compiles its own lists. `scripts/ubo/seed.mjs` makes the seed: it runs the
+  packaged engine headless and offline with a copy of the blocker and a non-headless user agent (a `HeadlessChrome`
+  agent drops `chromium` from the environment), waits until all three engine parts are saved and listed in the asset
+  cache registry (uBlock Origin ignores a cached entry the registry doesn't list), and keeps only what a new profile
+  can't rebuild. CI's Linux X11 package job seeds the prepared blocker (`.github/actions/ubo-seed`) and caches it
+  under the `ubo.sh` and `seed.mjs` hash for every Linux and Windows packaging job; `package.py` and
+  `assemble-gpui.ps1` seed the staged copy themselves on a cache miss (`--if-unseeded` skips a valid seed), and
+  `smoke-gpui.mjs --require-ubo` fails a package without one. `--no-ubo-seed` / `-NoUboSeed` opt out.
 - **Saved engine.** `ubo.sh` makes uBlock Origin save its compiled engine (its selfie) 3 s after its lists change
   instead of 53 s. Without it, a launch that ended within about a minute of the first one left no selfie, and the next
   launch rebuilt the engine from the compiled lists (about 3.2 s here) while its page requests waited on uBlock's

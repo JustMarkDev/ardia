@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { EXTENSION_SETTINGS, LOAD_EXTENSION_SWITCH, PROBE_NAME, siteControlsPoint, verifyExtensionPopup, FIELD_COLOR, PAGE_COLOR, X11_COMMAND_BAR_SHOTS, X11_MENU_SHOTS, verifyX11CommandBar, backtraceCommand, displayLaunch, isTransientStartupTimeout, menuBoxOverPage, pagePressAway, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, unpackPackage, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke-gpui.mjs";
 import { test } from "node:test";
 import { EXTENSION_UI, extensionDraw, extensionPress, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT } from "./smoke-gpui-fixtures.mjs";
+import { writeSeededBlocker } from "../ubo/fixture.mjs";
 
 test("release smokes reuse one complete extraction in independent trees", { skip: process.platform !== "linux" }, (t) => {
   const dir = makeTempDir(t);
@@ -75,7 +76,7 @@ test("runSmoke exercises hello, status, new_tab, list_tabs and quit over ArdiaCo
   const out = join(dir, "out");
   mkdirSync(join(runtime, "Resources/Extensions/ublock"), { recursive: true });
   writeFileSync(join(runtime, "libardia_app.so"), "so");
-  writeFileSync(join(runtime, "Resources/Extensions/ublock/manifest.json"), '{"manifest_version":2,"key":"k"}');
+  writeSeededBlocker(join(runtime, "Resources/Extensions/ublock"));
 
   const fakeLauncher = fakeApp();
   writeFileSync(join(runtime, "chrome"), fakeLauncher, "utf8");
@@ -100,7 +101,22 @@ test("runSmoke exercises hello, status, new_tab, list_tabs and quit over ArdiaCo
   assert.match(summary, /title='Ardia GPUI Smoke'/);
   assert.match(summary, /page painted -> 40001 px of rgb\(255,0,255\) on the 1280x1024 screen/);
   assert.match(summary, /quit -> exited cleanly with code 0/);
+  assert.match(summary, /uBlock Origin ships its precompiled default filters/);
   assert.doesNotMatch(summary, /second launch/);
+});
+
+test("runSmoke --require-ubo fails a package whose uBlock Origin would compile every list on a new profile's first page", async (t) => {
+  const dir = makeTempDir(t);
+  const runtime = join(dir, "app/lib/ardia");
+  mkdirSync(runtime, { recursive: true });
+  writeFileSync(join(runtime, "libardia_app.so"), "so");
+  writeSeededBlocker(join(runtime, "Resources/Extensions/ublock"), { seed: null });
+  writeFileSync(join(runtime, "chrome"), fakeApp(), "utf8");
+  chmodSync(join(runtime, "chrome"), 0o755);
+  await assert.rejects(
+    runSmoke({ app: join(dir, "app"), pkg: null, out: join(dir, "out"), expectedVersion: null, timeoutSeconds: 15, requireUbo: true, layoutOnly: true, xvfb: false, noSandbox: false, sampleScreen: paintedScreen }),
+    /not precompiled, so a new profile's first page waits for it to compile every list: no readable ardia-seed\/storage\.json/,
+  );
 });
 
 function handingOffApp(dir, secondExit, name = "ardia", headlessExit = 21, headlessLine = undefined) {

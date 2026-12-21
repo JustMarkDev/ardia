@@ -45,6 +45,8 @@ on:
       - ".github/actions/rust-cache-save/**"
       - ".github/actions/tune-runner/**"
       - ".github/actions/ubo/**"
+      - ".github/actions/ubo-seed/**"
+      - "scripts/ubo/**"
       - "scripts/ci/free-disk.sh"
       - "scripts/ci/tune-runner.sh"
   push:
@@ -1114,6 +1116,7 @@ jobs:
             /crates/ardia-app/src/linux_update_kind.rs
             /crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs
             /crates/ardia-app/tests/refusal_dialog_attached.rs
+            /crates/ardia-app/resources/ubo.sh
             /crates/ardia-ui/preview.rs
             /engine/ardiacore-linux/content-blocker/
             /engine/ardiacore-linux/src/ardia/linux/ac_linux_import_readers.cc
@@ -1264,6 +1267,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/tune-runner/
             /.github/actions/ubo/
+            /.github/actions/ubo-seed/
             /apps/browser/assets/offline-game/
             /apps/browser/assets/offline-game-pipeline/
             /apps/cli/install.sh
@@ -1278,6 +1282,7 @@ jobs:
             /scripts/ci/free-disk.sh
             /scripts/ci/tune-runner.sh
             /scripts/linux/
+            /scripts/ubo/
             /scripts/lib/instance.mjs
             /scripts/lib/launchEnv.mjs
             /scripts/lib/pid.mjs
@@ -1393,6 +1398,12 @@ jobs:
           if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+      - name: Precompile uBlock Origin
+        uses: ./.github/actions/ubo-seed
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+          chrome: ${{ steps.prep.outputs.engine_dir }}/chrome
+          save: ${{ steps.ubo.outputs.cache_hit != 'true' && matrix.display == 'X11' }}
       - name: Package Linux GPUI (CI)
         id: ci-package
         run: |

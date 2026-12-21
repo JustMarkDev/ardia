@@ -1,0 +1,25 @@
+name: Precompile uBlock Origin
+description: Seeds the prepared uBlock Origin with its compiled default filters (scripts/ubo/seed.mjs) and caches the seeded directory, so every packaging job ships a blocker that filters a new profile's first page without compiling every list first.
+inputs:
+  out_dir:
+    required: true
+  chrome:
+    description: the engine's browser executable, run headless and offline
+    required: true
+  save:
+    description: cache the seeded directory (one job per run, on a cache miss)
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Precompile uBlock Origin
+      shell: bash
+      env:
+        CHROME: ${{ inputs.chrome }}
+        BLOCKER: ${{ inputs.out_dir }}/ubo/ext
+      run: node scripts/ubo/seed.mjs --if-unseeded --chrome "$CHROME" --blocker "$BLOCKER"
+    - if: ${{ inputs.save == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ inputs.out_dir }}
+        key: gpui-ubo-v2-${{ hashFiles('crates/ardia-app/resources/ubo.sh', 'scripts/ubo/seed.mjs') }}

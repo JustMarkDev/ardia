@@ -25,6 +25,8 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 CLI_INSTALLER = REPO / 'apps/cli/install.sh'
 UPDATE_HELPER = REPO / 'scripts/linux/ardia-update'
 UPDATE_KEY = REPO / 'scripts/linux/linux-update.pem'
+UBO_SEED = REPO / 'scripts/ubo/seed.mjs'
+UBO_SEED_TIMEOUT = 600
 APP_LIBRARY_NAME = linux_formats.APP_LIBRARY_NAME
 BROWSER_NAME = linux_formats.BROWSER_NAME
 ENGINE_BROWSER_NAME = 'chrome'
@@ -54,6 +56,29 @@ def check_content_blocker(source):
     key = manifest.get('key')
     if not isinstance(key, str) or not key or manifest.get('manifest_version') != 2:
         raise ValueError('the content blocker is not the keyed uBlock Origin build from crates/ardia-app/resources/ubo.sh')
+
+
+def seed_content_blocker(runtime, blocker, cpu=runtime_files.TARGET_CPU, run=subprocess.run, machine=platform.machine):
+    node = shutil.which('node')
+    if node is None:
+        raise ValueError('precompiling uBlock Origin needs node on PATH (or pass --no-ubo-seed)')
+    host = machine().lower()
+    if host not in HOST_MACHINES[cpu]:
+        checked = run([node, str(UBO_SEED), '--check', '--blocker', str(blocker)], capture_output=True, text=True, timeout=UBO_SEED_TIMEOUT)
+        if checked.returncode == 0:
+            return
+        raise ValueError(f"can't run the {cpu} engine on this {host} host to precompile uBlock Origin's filters, and the "
+                         f'content blocker carries no seed for this build ({(checked.stderr or checked.stdout).strip()[-500:]}); '
+                         'pass a seeded --content-blocker, package on a matching host or pass --no-ubo-seed')
+    command = [node, str(UBO_SEED), '--if-unseeded', '--chrome', str(runtime / BROWSER_NAME), '--blocker', str(blocker)]
+    try:
+        result = run(command, capture_output=True, text=True, timeout=UBO_SEED_TIMEOUT)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(f'precompiling uBlock Origin took over {UBO_SEED_TIMEOUT} s') from error
+    if result.returncode != 0:
+        raise ValueError(f'precompiling uBlock Origin failed ({result.returncode}): {(result.stderr or result.stdout).strip()[-2000:]}')
+    if result.stderr.strip():
+        print(result.stderr.strip(), file=sys.stderr)
 
 
 def write_ublock_fingerprint(extension_root, destination):
@@ -213,7 +238,7 @@ def carries_hand_off(engine):
     return False
 
 
-def stage_runtime(output, app_lib, root, content_blocker=None, version=None, cli=None, update_verify=None, cpu=runtime_files.TARGET_CPU, allow_host_glibc=False):
+def stage_runtime(output, app_lib, root, content_blocker=None, version=None, cli=None, update_verify=None, cpu=runtime_files.TARGET_CPU, allow_host_glibc=False, ubo_seed=False, seed=seed_content_blocker):
     cpu = runtime_files.check_cpu(cpu)
     if version is not None:
         check_version(version)
@@ -275,6 +300,8 @@ def stage_runtime(output, app_lib, root, content_blocker=None, version=None, cli
         extensions = runtime / 'Resources/Extensions'
         blocker = extensions / 'ublock'
         shutil.copytree(content_blocker, blocker, ignore=shutil.ignore_patterns('_metadata'))
+        if ubo_seed:
+            seed(runtime, blocker, cpu)
         write_ublock_fingerprint(blocker, extensions / 'ublock.fingerprint')
     launcher = root / 'bin/ardia'
     launcher.parent.mkdir()
@@ -365,9 +392,9 @@ def pack_staged(root, destination=None, version=None, deb=None, appimage=None, r
     return destination or outputs[0]
 
 
-def package(output, app_lib, destination=None, content_blocker=None, version=None, cli=None, deb=None, appimage=None, update_verify=None, rpm=None, flatpak=None, xz_level=None, fast=False, flatpak_repo=None, cpu=runtime_files.TARGET_CPU, allow_host_glibc=False):
+def package(output, app_lib, destination=None, content_blocker=None, version=None, cli=None, deb=None, appimage=None, update_verify=None, rpm=None, flatpak=None, xz_level=None, fast=False, flatpak_repo=None, cpu=runtime_files.TARGET_CPU, allow_host_glibc=False, ubo_seed=False):
     with tempfile.TemporaryDirectory(prefix='ardia-package-') as scratch:
-        root = stage_runtime(output, app_lib, pathlib.Path(scratch) / 'ardia', content_blocker, version, cli, update_verify, cpu=cpu, allow_host_glibc=allow_host_glibc)
+        root = stage_runtime(output, app_lib, pathlib.Path(scratch) / 'ardia', content_blocker, version, cli, update_verify, cpu=cpu, allow_host_glibc=allow_host_glibc, ubo_seed=ubo_seed)
         return pack_staged(root, destination, version, deb, appimage, rpm, flatpak, xz_level, fast, flatpak_repo, cpu=cpu)
 
 
@@ -415,6 +442,8 @@ def main():
     parser.add_argument('--fast', action='store_true', help='compress every format quickly (xz -0, dpkg-deb zstd -1, AppImage zstd -1, rpm zstd -1, uncompressed local Flatpak repo), for CI '
                                                             'packages that are tested and thrown away; release.sh never passes it')
     parser.add_argument('--content-blocker', type=pathlib.Path, help='prepared uBlock Origin directory from crates/ardia-app/resources/ubo.sh, bundled in lib/ardia/Resources/Extensions/ublock')
+    parser.add_argument('--no-ubo-seed', action='store_true', help="don't precompile the content blocker; by default a --content-blocker without a seed for its exact build is seeded by "
+                                                              'running the staged engine headless once (scripts/ubo/seed.mjs), so a new profile filters its first page without compiling every list first')
     parser.add_argument('--version', help='the Ardia version, written to lib/ardia/VERSION')
     parser.add_argument('--cli', type=pathlib.Path, help='the ardia-cli-<version>-linux-<cpu>.tar.gz to bundle in lib/ardia/cli (needs --version)')
     parser.add_argument('--deb', type=pathlib.Path, help='also build a .deb at this path (dpkg-deb and readelf; needs --version)')
@@ -457,13 +486,13 @@ def main():
         flatpak_repo = args.flatpak_repo.resolve() if args.flatpak_repo else None
         if args.stage_only:
             print(stage_runtime(args.out.resolve(), args.app_lib.resolve(), args.stage_only.resolve(), blocker, args.version, cli, update_verify, cpu=args.cpu,
-                                allow_host_glibc=args.allow_host_glibc))
+                                allow_host_glibc=args.allow_host_glibc, ubo_seed=not args.no_ubo_seed))
         elif args.from_stage:
             print(pack_staged(args.from_stage.resolve(), destination, args.version, deb, appimage, rpm, flatpak, args.xz_level, args.fast, flatpak_repo, cpu=args.cpu, ready_dir=args.ready_dir))
         else:
             print(package(args.out.resolve(), args.app_lib.resolve(), destination, blocker, args.version, cli, deb, appimage,
                           update_verify=update_verify, rpm=rpm, flatpak=flatpak, xz_level=args.xz_level, fast=args.fast,
-                          flatpak_repo=flatpak_repo, cpu=args.cpu, allow_host_glibc=args.allow_host_glibc))
+                          flatpak_repo=flatpak_repo, cpu=args.cpu, allow_host_glibc=args.allow_host_glibc, ubo_seed=not args.no_ubo_seed))
     except (ValueError, OSError, json.JSONDecodeError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 

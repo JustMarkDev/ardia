@@ -42,6 +42,7 @@ on:
       - ".github/actions/rust-cache-save/**"
       - ".github/actions/tune-runner/**"
       - ".github/actions/ubo/**"
+      - "scripts/ubo/**"
   push:
     branches: [main]
     paths: *windows
@@ -818,6 +819,7 @@ jobs:
             /scripts/windows/windows-update.pem
             /crates/ardia-app/resources/ubo.sh
             /crates/ardia-app/resources/extensions/ublock-lite-settings/
+            /scripts/ubo/
       - uses: ./.github/actions/tune-runner
         if: env.PACKAGE_BUILD == 'true'
       - if: env.PACKAGE_BUILD == 'true'
@@ -1387,6 +1389,11 @@ jobs:
         with:
           path: ~/.cache/ardia-inno-6.7.4
           key: inno-setup-6.7.4-v1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: env.PACKAGE_BUILD == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
       - *join-defender
       - name: Fetch Windows engine and prepare Inno Setup
         id: prep
