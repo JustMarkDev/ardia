@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, chmodSync, realpathSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, chmodSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -137,7 +137,10 @@ test("release archives strip Ardia after capturing dSYM and preserve UUID and co
     ["-arch", "arm64"],
   );
   compileMachO(releaseDir, "engine-stub", "int main(void) { return 0; }\n", ["-arch", "arm64"]);
-  runTool("dsymutil", [ardiaBin, "-o", join(releaseDir, "ardia.dSYM")]);
+  mkdirSync(join(releaseDir, "deps"), { recursive: true });
+  runTool("dsymutil", [ardiaBin, "-o", join(releaseDir, "deps/ardia-0123456789abcdef.dSYM")]);
+  rmSync(join(releaseDir, "ardia.dSYM"), { recursive: true, force: true });
+  symlinkSync("deps/ardia-0123456789abcdef.dSYM", join(releaseDir, "ardia.dSYM"));
   const unstrippedArdiaSize = statSync(ardiaBin).size;
   assert.match(runTool("nm", ["-a", ardiaBin]), /helper_symbol_for_strip_test/);
 

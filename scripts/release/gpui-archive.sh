@@ -87,7 +87,7 @@ done
 clone_tree() {
   local src="$1" dst="$2"
   rm -rf "$dst"
-  cp -cpR "$src" "$dst" 2>/dev/null || { rm -rf "$dst"; ditto "$src" "$dst"; }
+  cp -cpRH "$src" "$dst" 2>/dev/null || { rm -rf "$dst"; ditto "$src" "$dst"; }
 }
 
 echo "==> Lay it out as the release archive"
