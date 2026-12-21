@@ -30,6 +30,9 @@ update and keeps their data:
 - ML Kit's component registrar named in the manifest, and every component registrar the manifest names still
   defined with the no-argument constructor ML Kit and Firebase build it from by reflection, or Gemini Nano never
   starts (R8 dropped it from every Expo release through 1.0.3-nightly.1);
+- WorkManager's initializer registered with App Startup's provider, and Room's generated WorkManager database and both of WorkManager's
+  input mergers still defined with the no-argument constructor they are built from by reflection. Without the
+  database's, the app crashes on every launch;
 - REQUEST_INSTALL_PACKAGES, which an in-app updater needs, or phones stay on this version. --updater optional
   reports it without failing, for a dry run.
 Uses ANDROID_HOME's newest build-tools (apksigner, aapt2, zipalign, dexdump), android-version.ts and phonon-check.py."""
@@ -42,6 +45,10 @@ CORE_LIBRARY = "libardia_mobile.so"
 REGISTRAR_INTERFACE = "com.google.firebase.components.ComponentRegistrar"
 REGISTRAR_PREFIX = "com.google.firebase.components:"
 ML_KIT_REGISTRAR = "com.google.mlkit.common.internal.CommonComponentRegistrar"
+STARTUP_PROVIDER = "androidx.startup.InitializationProvider"
+STARTUP_VALUE = "androidx.startup"
+WORK_MANAGER_INITIALIZER = "androidx.work.WorkManagerInitializer"
+WORK_MANAGER_REFLECTED = ("androidx.work.ArrayCreatingInputMerger", "androidx.work.OverwritingInputMerger", "androidx.work.impl.WorkDatabase_Impl")
 ATTRIBUTE = re.compile(r"^(?:\S*?:)?([A-Za-z_]+)(?:\(0x[0-9a-fA-F]+\))?=(.*)$")
 QUOTED = re.compile(r'^"((?:[^"\\]|\\.)*)"')
 
@@ -180,6 +187,16 @@ def registrar_checks(manifest, kept):
     return [
         ("ML Kit's component registrar named in the manifest", "yes" if ML_KIT_REGISTRAR in registrars else "no", "yes", ML_KIT_REGISTRAR in registrars),
         ("component registrars without a no-argument constructor", ", ".join(lost) or "none", "none", not lost),
+    ]
+
+
+def work_manager_checks(manifest, kept):
+    providers = [provider for application in manifest.find("application") for provider in application.find("provider") if provider.get("name") == STARTUP_PROVIDER and is_enabled(provider)]
+    starts = any(data.get("name") == WORK_MANAGER_INITIALIZER and data.get("value") == STARTUP_VALUE for provider in providers for data in provider.find("meta-data"))
+    lost = [name for name in WORK_MANAGER_REFLECTED if name not in kept]
+    return [
+        ("WorkManager's initializer registered with App Startup", "yes" if starts else "no", "yes", starts),
+        ("Room and WorkManager classes without a no-argument constructor", ", ".join(lost) or "none", "none", not lost),
     ]
 
 
@@ -427,7 +444,8 @@ def main():
             proto_strings = parse_proto_string_resources(archive.read("base/resources.pb")) if "base/resources.pb" in entries else {}
         checks, has_updater = manifest_checks(manifest, expected)
         results += checks
-        results += registrar_checks(manifest, dex_constructors(options.apk, tools / "dexdump", is_aab=True))
+        kept = dex_constructors(options.apk, tools / "dexdump", is_aab=True)
+        results += registrar_checks(manifest, kept) + work_manager_checks(manifest, kept)
         results += native_checks(options.apk, abis, is_aab=True)
         missing_phonon = [abi for abi in abis if f"base/lib/{abi}/libptts_ffi.so" not in entries]
         has_notices = "base/assets/phonon/THIRD_PARTY_NOTICES.txt" in entries
@@ -452,7 +470,8 @@ def main():
         manifest = parse_xmltree(dumped.stdout)
         checks, has_updater = manifest_checks(manifest, expected)
         results += checks
-        results += registrar_checks(manifest, dex_constructors(options.apk, tools / "dexdump"))
+        kept = dex_constructors(options.apk, tools / "dexdump")
+        results += registrar_checks(manifest, kept) + work_manager_checks(manifest, kept)
         results += native_checks(options.apk, abis)
 
         engine = run([sys.executable, "-I", str(root / "scripts/phonon/phonon-check.py"), "apk", options.apk, "--abis", options.abis])
