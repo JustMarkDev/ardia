@@ -204,7 +204,11 @@ class CoverageTest(unittest.TestCase):
         ]])
         self.assertCountEqual(lists, [(exe, ignored) for exe in ("ui", "hotpatch") for ignored in (False, True)])
         self.assertCountEqual(runs, selected)
-        prune.assert_called_once_with(active, focused_packages=set(), test_cache=True)
+        prune.assert_called_once_with(
+            active,
+            focused_packages={"ardia-shell", "ardia-hotpatch", "ardia-theme", "ardia-browsing-core"},
+            test_cache=True,
+        )
         compiler.assert_called_once_with(gpui.target_root() / "debug", test_artifacts=active, macos=True)
         self.assertEqual(len(active), 1)
         harness_run.assert_called_once()
@@ -212,6 +216,29 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(json.loads(macos.read_text()), gpui.report(
             selected | {portable}, {"ardia-ui/ardia_ui/ignored"}, selected,
         ))
+
+    def test_macos_prune_packages_prunes_focused_crates_while_preserving_skipped_harnesses(self):
+        pkgs = ["ardia-app", "ardia-ui", "gpui_platform", "ardia-theme"]
+        self.assertEqual(
+            gpui.macos_prune_packages(pkgs, []),
+            {"ardia-app", "ardia-theme"},
+        )
+        self.assertEqual(
+            gpui.macos_prune_packages(pkgs, [("ardia-ui", "shots")]),
+            {"ardia-app", "ardia-theme"},
+        )
+        self.assertEqual(
+            gpui.macos_prune_packages(pkgs, [("ardia-ui", "scale"), ("ardia-ui", "shots")]),
+            {"ardia-app", "ardia-ui", "ardia-theme"},
+        )
+        self.assertEqual(
+            gpui.macos_prune_packages(pkgs, [("gpui_platform", "attached_macos")]),
+            {"ardia-app", "gpui_platform", "ardia-theme"},
+        )
+        self.assertEqual(
+            gpui.macos_prune_packages(pkgs, [], all_tests=True),
+            set(pkgs),
+        )
 
     def test_focused_stream_preserves_portable_inventory_and_ignores_incidental_targets(self):
         entries = [("ardia-ui", name, (kind,), self.reports / name, self.reports)

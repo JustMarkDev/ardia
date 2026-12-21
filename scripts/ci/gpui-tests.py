@@ -3637,6 +3637,18 @@ class MacosTests:
         return jobs
 
 
+def macos_prune_packages(packages, targets, *, all_tests=False):
+    if all_tests:
+        return set(packages)
+    target_set = set(targets)
+    prunable = set(packages)
+    if "ardia-ui" in prunable and not all(("ardia-ui", name) in target_set for name in MACOS_HARNESSES["ardia-ui"]):
+        prunable.discard("ardia-ui")
+    if "gpui_platform" in prunable and not MACOS_ATTACHED_HARNESSES.issubset(target_set):
+        prunable.discard("gpui_platform")
+    return prunable
+
+
 def run_macos(packages, output, *, run_visual=False, run_attached=False, all_tests=False, focused_only=False, **options):
     if all_tests and focused_only:
         raise ValueError("macos: --all-tests and --focused-only cannot both be set")
@@ -3748,7 +3760,9 @@ def run_macos_tests(
                         raise
 
     if prune_stale:
-        prune_stale_artifacts(active, focused_packages=set(packages) if all_tests else set(), test_cache=True)
+        prune_stale_artifacts(
+            active, focused_packages=macos_prune_packages(packages, targets, all_tests=all_tests), test_cache=True,
+        )
         try:
             prune_compiler_outputs(target_root() / "debug", test_artifacts=active, macos=True)
         except OSError as error:

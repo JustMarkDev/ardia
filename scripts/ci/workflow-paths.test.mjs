@@ -600,7 +600,7 @@ test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requir
   const bundle = text.match(/^  bundle:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.ok(bundle, "gpui.yml has a bundle job");
   assert.match(bundle, /mv "\$RUNNER_TEMP\/gpui-app\/Ardia\.app" "\$stage\/"\n +readme="\$stage\/README.txt"/);
-  assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$stage\/Ardia\.app" -srcfolder "\$readme" -ov -format UDZO -imagekey zlib-level=1 "\$DMG" && break/);
+  assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$stage\/Ardia\.app" -srcfolder "\$readme" -ov -format ULFO "\$DMG" && break/);
   assert.match(bundle, /hdiutil attach -quiet -readonly -nobrowse -mountpoint "\$mount" "\$DMG"/);
   assert.match(bundle, /trap 'hdiutil detach -quiet "\$mount"' EXIT/);
   assert.match(bundle, /cmp "\$readme" "\$mount\/README.txt"/);
@@ -2985,7 +2985,7 @@ test("rust-cache-save skips Windows-only target prune walk on macOS and overlaps
   assert.ok(existsSync(join(macDir, "target/debug/deps/libkeep.rlib")));
   assert.ok(existsSync(join(macDir, "target/debug/.fingerprint/pkg/invoked.timestamp")));
   assert.ok(existsSync(join(macDir, "target/debug/keep.pdb")));
-  assert.match(prune.run, /-name deps -o -name \.fingerprint/);
+  assert.match(prune.run, /-name deps -o -name \.fingerprint -o -name build/);
   assert.match(prune.run, /find target\/debug\/build -maxdepth 4 /);
   assert.equal(readFileSync(join(macDir, "target/gpui-metal-inputs.sha256"), "utf8"), "metal-ok");
   assert.equal(readFileSync(join(macDir, "target/gpui-source-times.json"), "utf8"), "times-ok");

@@ -44,7 +44,7 @@ runs:
         pids=()
         (
           if [ -d target ]; then
-            find target -maxdepth 4 -type d \( -name deps -o -name .fingerprint \) -prune -o -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
+            find target -maxdepth 4 -type d \( -name deps -o -name .fingerprint -o -name build \) -prune -o -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
           fi
           if [ "${RUNNER_OS:-}" = macOS ]; then
             if [ -d target/debug/build ]; then
