@@ -913,7 +913,7 @@ const isPrivileged = (doc) => triggersOf(doc).some((trigger) => PRIVILEGED_TRIGG
 const ACTION_PINS = {
   "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
   "actions/github-script": "3a2844b7e9c422d3c10d287c895573f7108da1b3",
-  "actions/create-github-app-token": "f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+  "actions/create-github-app-token": "acaece7d8da19e4b5d04e168913c70a76932682e",
   "mitchellh/vouch/action/manage-by-issue": "d66fa29a64600490892131ad87597c30c91fcac4",
 };
 const DEFAULT_BRANCH_REF = "${{ github.event.repository.default_branch }}";
