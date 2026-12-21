@@ -32,6 +32,7 @@ const UNVOUCHED = "vouch:unvouched";
 const DENOUNCED = "vouch:denounced";
 const PR_EVENTS = new Set(["pull_request", "pull_request_target"]);
 const CACHES_WORKFLOW = "caches.yml";
+const CACHE_USAGE_ROUTE = "GET /repos/{owner}/{repo}/actions/cache/usage";
 const CACHE_DISPATCH_BYTES = 7.5e9;
 const FLAKY_PATH = path.join(__dirname, "flaky.json");
 const TEAM_PATH = path.join(__dirname, "..", "TEAM.td");
@@ -450,10 +451,23 @@ async function ensureLabel(github, repo, spec) {
   }
 }
 
+async function fetchCacheUsage(github, repo) {
+  const params = { owner: repo.owner, repo: repo.repo };
+  if (typeof github.request === "function") return github.request(CACHE_USAGE_ROUTE, params);
+  if (github.rest && github.rest.actions && typeof github.rest.actions.getActionsCacheUsage === "function") {
+    return github.rest.actions.getActionsCacheUsage(params);
+  }
+  return null;
+}
+
 async function guardCacheUsage(github, repo, defaultBranch, core, dryRun) {
-  if (!github.rest.actions || typeof github.rest.actions.getActionsCacheUsageForRepo !== "function") return null;
   try {
-    const { data } = await github.rest.actions.getActionsCacheUsageForRepo({ owner: repo.owner, repo: repo.repo });
+    const response = await fetchCacheUsage(github, repo);
+    if (!response) {
+      core.warning("cache usage guard: github.request is unavailable");
+      return null;
+    }
+    const { data } = response;
     const bytes = Number(data && data.active_caches_size_in_bytes);
     if (!Number.isFinite(bytes) || bytes <= CACHE_DISPATCH_BYTES) return null;
     if (!dryRun) {
@@ -650,6 +664,7 @@ module.exports = {
   MAX_FLAKY_DAYS,
   MAX_NEW_FLAGS,
   CACHES_WORKFLOW,
+  CACHE_USAGE_ROUTE,
   CACHE_DISPATCH_BYTES,
   guardCacheUsage,
   describe,

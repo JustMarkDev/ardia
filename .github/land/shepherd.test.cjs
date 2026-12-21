@@ -212,6 +212,7 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
   const refShas = { "pr-board": boardBranch ? "board1" : null, ...Object.fromEntries(Object.keys(landed).map((name) => [name, "tip"])), ...refs };
   const calls = [];
   const labelCalls = [];
+  const requests = [];
   const queue = [...pages];
   const knownNodes = new Map();
   for (const page of pages || []) {
@@ -252,10 +253,6 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
       listJobsForWorkflowRun: async ({ run_id }) => ({ data: jobs[run_id] || [] }),
       downloadJobLogsForWorkflowRun: async ({ job_id }) => ({ data: logs[job_id] || "" }),
       reRunWorkflowFailedJobs: async (params) => (calls.push({ kind: "rerun", params }), { data: {} }),
-      getActionsCacheUsageForRepo: async () => {
-        if (cacheUsageError) throw cacheUsageError;
-        return { data: { active_caches_size_in_bytes: cacheUsage, active_caches_count: cacheUsage ? 1 : 0 } };
-      },
       createWorkflowDispatch: async (params) => {
         if (dispatchError) throw dispatchError;
         calls.push({ kind: "dispatch", params });
@@ -285,7 +282,16 @@ function fakeGithub({ pages, landed = {}, state = null, boardBranch = Boolean(st
     calls,
     labelCalls,
     queries,
+    requests,
     rest,
+    request: async (route, params) => {
+      requests.push({ route, params });
+      if (route === "GET /repos/{owner}/{repo}/actions/cache/usage") {
+        if (cacheUsageError) throw cacheUsageError;
+        return { data: { active_caches_size_in_bytes: cacheUsage, active_caches_count: cacheUsage ? 1 : 0 } };
+      }
+      throw new Error(`unexpected request: ${route}`);
+    },
     paginate: async (method, params) => (await method(params)).data,
     graphql: async (query, variables) => {
       queries.push({ query, variables });
@@ -879,13 +885,17 @@ test("ensureLabel runs lazily only when at least one PR needs the stalled label 
 });
 
 test("the cache-usage guard dispatches caches.yml above 7.5 GB, respects dryRun, and never breaks the shepherd on error", async () => {
+  const expectedRequest = [{ route: "GET /repos/{owner}/{repo}/actions/cache/usage", params: { owner: "o", repo: "r" } }];
+
   const under = fakeGithub({ pages: [[node({ number: 1 })]], cacheUsage: 7.5e9 });
   const underBoard = await shepherd.run({ github: under, context, core, now: NOW, appToken: "" });
+  assert.deepEqual(under.requests, expectedRequest);
   assert.deepEqual(under.calls.filter((call) => call.kind === "dispatch"), []);
   assert.deepEqual(underBoard.actions, []);
 
   const over = fakeGithub({ pages: [[node({ number: 1 })]], cacheUsage: 10.83e9 });
   const overBoard = await shepherd.run({ github: over, context, core, now: NOW, appToken: "" });
+  assert.deepEqual(over.requests, expectedRequest);
   assert.deepEqual(
     over.calls.filter((call) => call.kind === "dispatch").map((call) => call.params),
     [{ owner: "o", repo: "r", workflow_id: "caches.yml", ref: "main" }],
@@ -894,6 +904,7 @@ test("the cache-usage guard dispatches caches.yml above 7.5 GB, respects dryRun,
 
   const dry = fakeGithub({ pages: [[node({ number: 1 })]], cacheUsage: 9.2e9 });
   const dryBoard = await shepherd.run({ github: dry, context, core, now: NOW, appToken: "", dryRun: true });
+  assert.deepEqual(dry.requests, expectedRequest);
   assert.deepEqual(dry.calls, []);
   assert.deepEqual(dryBoard.actions, [{ action: "would-prune-caches", bytes: 9.2e9 }]);
 
@@ -907,4 +918,38 @@ test("the cache-usage guard dispatches caches.yml above 7.5 GB, respects dryRun,
   const dispatchFailed = fakeGithub({ pages: [[node({ number: 1 })]], cacheUsage: 8.1e9, dispatchError: new Error("dispatch 502") });
   await shepherd.run({ github: dispatchFailed, context, core: recorder, now: NOW, appToken: "" });
   assert.match(warnings.join("\n"), /cache usage guard: dispatch 502/);
+});
+
+test("the cache-usage guard uses the real REST route, falls back to getActionsCacheUsage, and warns when unavailable", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "shepherd.cjs"), "utf8");
+  assert.ok(source.includes("GET /repos/{owner}/{repo}/actions/cache/usage"));
+  assert.doesNotMatch(source, /getActionsCacheUsageForRepo/);
+
+  const fallbackCalls = [];
+  const fallbackGithub = {
+    rest: {
+      actions: {
+        getActionsCacheUsage: async (params) => {
+          fallbackCalls.push({ kind: "usage", params });
+          return { data: { active_caches_size_in_bytes: 8.4e9, active_caches_count: 5 } };
+        },
+        createWorkflowDispatch: async (params) => {
+          fallbackCalls.push({ kind: "dispatch", params });
+          return { status: 204 };
+        },
+      },
+    },
+  };
+  const fallbackResult = await shepherd.guardCacheUsage(fallbackGithub, context.repo, "main", core, false);
+  assert.deepEqual(fallbackResult, { action: "prune-caches", bytes: 8.4e9 });
+  assert.deepEqual(fallbackCalls, [
+    { kind: "usage", params: { owner: "o", repo: "r" } },
+    { kind: "dispatch", params: { owner: "o", repo: "r", workflow_id: "caches.yml", ref: "main" } },
+  ]);
+
+  const warnings = [];
+  const recorder = { info() {}, warning(message) { warnings.push(message); } };
+  const missingResult = await shepherd.guardCacheUsage({ rest: { actions: {} } }, context.repo, "main", recorder, false);
+  assert.equal(missingResult, null);
+  assert.match(warnings.join("\n"), /cache usage guard: github\.request is unavailable/);
 });
