@@ -220,6 +220,7 @@ pub(super) fn trailing_row(
         .flex()
         .items_center()
         .gap(px(row.item_gap))
+        .when(items.bookmarks, |this| this.child(bookmarks_button(bar)))
         .when(items.cast, |this| {
             this.child(
                 div()
@@ -280,6 +281,31 @@ pub(super) fn trailing_row(
                 append(target)
             }
         })
+}
+
+fn bookmarks_button(bar: &Bar) -> AnyElement {
+    let c = bar.c;
+    let row = bar.row;
+    let ink = bar.ink;
+    let emit = c.emit.clone();
+    IconButton::new("toolbar-bookmarks", Icon::Bookmark, c.p)
+        .selector("toolbar-bookmarks")
+        .square(row.extension_button, row.button_radius)
+        .glyph(EXTENSION_GLYPH)
+        .color(ink.icon)
+        .fills(ink.hover, ink.pressed)
+        .tooltip(
+            crate::content::find_bar::with_shortcut(
+                "Bookmarks",
+                crate::keybindings::hint(c.state, "manageBookmarks"),
+            ),
+            c.p,
+        )
+        .on_click(move |_, window, cx| {
+            ardia_telemetry::counts::count("empty_tab_toolbar_bookmarks_opens");
+            emit.send(Msg::command("manageBookmarks"), window, cx);
+        })
+        .into_any_element()
 }
 
 fn extension_actions(
@@ -366,7 +392,15 @@ fn narrow_toolbar_uses_outer_padding_before_clipping_a_plugin_button() {
         required,
         required + 30.,
     ] {
-        let mut plan = super::plan(row, width, 10., true, false, 0);
+        let mut plan = super::plan(
+            row,
+            width,
+            10.,
+            true,
+            false,
+            0,
+            super::NewTabTrail::default(),
+        );
         plan.reserve_trailing(row, 10., minimum, leading, 28);
         plan.reserve_leading(leading, minimum);
         assert_eq!(plan.leading_extra, leading);

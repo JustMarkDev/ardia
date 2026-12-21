@@ -959,6 +959,8 @@
    "elements_hidden_private",
    "empty_tab_sidebar_bookmarks_opens",
    "empty_tab_sidebar_extension_presses",
+   "empty_tab_toolbar_bookmarks_opens",
+   "empty_tab_toolbar_extension_presses",
    "engine_mode_changes",
    "engine_mode_changes_cancelled",
    "engine_mode_tabs_moved",

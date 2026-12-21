@@ -2101,6 +2101,14 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
 
 ### Extensions
 
+- **Extensions and bookmarks from a New Tab.** Linux has no menu bar with Extensions and Bookmarks menus, and the
+  app-drawn New Tab draws no address field of its own, so its chrome carries them instead
+  (`sidebar::empty_field_buttons`). With the address bar in the sidebar, the empty field reveals Bookmarks and the
+  Extensions menu button on hover (`sidebar/empty_field.rs`). With it in the toolbar, the New Tab toolbar shows both
+  at its trailing end beside the pinned extensions (`content/toolbar/new_tab.rs`): the first pinned extension keeps
+  its slot, then the menu, then the other pinned ones, then Bookmarks, and in a private window the Incognito cue
+  keeps `FIELD_MIN_WIDTH` before toolbar plugins or a pending update take room. The Mac keeps Dia's rule and shows
+  neither.
 - **Search providers.** Chromium allows `chrome_settings_overrides` only on Windows and macOS.
   `chromium-linux-settings-overrides.patch` adds Linux, so an extension's `search_provider` reaches `search.engines`
   and can become the default, as on macOS. The key's `homepage` and `startup_pages` stay off on Linux.
