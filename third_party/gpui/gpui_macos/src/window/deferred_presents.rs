@@ -198,6 +198,10 @@ impl DeferredPresentDelivery {
         }
     }
 
+    pub(super) fn is_observing_commit(&self) -> bool {
+        self.observing_commit
+    }
+
     pub(super) fn ready(&self) -> DeferredPresentReady {
         let source = self.source.clone();
         Arc::new(move || source.merge_data(1))

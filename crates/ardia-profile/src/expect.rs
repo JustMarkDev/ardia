@@ -18,7 +18,7 @@ use serde_json::{Map, Value};
 
 pub use frustration::{FRUSTRATION_EVENT, Signal};
 pub use gates::{GATE_EVENT, Gate};
-pub use health::{AppFocus, Health, PlatformFocus, Presenting};
+pub use health::{AppFocus, Handoff, Health, PlatformFocus, PresentPath, Presenting, Renderer};
 pub use kinds::{Category, HELD_BUCKETS_MS, Kind, Stage, held_bucket_ms};
 pub use registry::{Surface, Token};
 

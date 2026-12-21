@@ -661,3 +661,47 @@ fn a_quit_right_after_sharing_turns_on_never_carries_a_miss_seen_before_it() {
     );
     assert_eq!(sharing.exit_marker(T0 + 3_000 * MS, 50_000, None), None);
 }
+
+#[test]
+fn renderer_detail_reaches_debug_windows_but_never_the_app_stuck_event() {
+    let mut watchdog = sharing();
+    watchdog.window_opened(4, Category::Private, T0);
+    assert!(watchdog.health.all(T0)[0]["renderer"].is_null());
+    watchdog.health.update(4, |health| {
+        health.presenting.renderer = Some(Renderer {
+            presentation: "animated_display_link",
+            handoff: Handoff {
+                chrome_surfaces_bound: true,
+                uses_chrome_surfaces: true,
+                observing_commit: true,
+            },
+            deferred_presents_pending: 2,
+            link_frames_deferred: 9,
+            ..Renderer::default()
+        });
+    });
+    let row = &watchdog.health.all(T0)[0];
+    assert_eq!(row["category"], "private");
+    let renderer = &row["renderer"];
+    assert_eq!(renderer["presentation"], "animated_display_link");
+    assert_eq!(renderer["chrome_surfaces_bound"], true);
+    assert_eq!(renderer["uses_chrome_surfaces"], true);
+    assert_eq!(renderer["observing_commit"], true);
+    assert_eq!(renderer["deferred_presents_pending"], 2);
+    assert_eq!(renderer["link_frames_deferred"], 9);
+    assert_eq!(renderer["gesture_mode"], false);
+    assert_eq!(renderer.as_object().map(Map::len), Some(16));
+    assert!(
+        renderer
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|value| value.is_boolean() || value.is_u64() || value == "animated_display_link"),
+        "renderer detail carries only flags, counts and the fixed presentation name"
+    );
+    let stuck = watchdog.health.snapshot(4, T0).unwrap();
+    assert!(
+        !stuck.contains_key("renderer"),
+        "app_stuck keeps its existing fields"
+    );
+}

@@ -813,7 +813,17 @@ four calls in `engine/ardiacore-linux` (an engine change, so a new engine), and 
 `debug.windows` (read-only, no params) answers `{windows: [...]}` with one row per open window, private ones included:
 `category` (`main`, `little`, `private`, `settings`, `onboarding`, `import`, `intro`, `inspector`), `platform_key`, `platform_main`, `gpui_active`, `ardia_focused`,
 `visible`, `display_link_attached`, `drawables_parked`, `pending_presents`, `first_frame_drawn`, `frame_count`,
-`last_frame_age_ms` and `queued_keys`. A row never carries a window id, tab, URL, title or profile, so a private window is
+`last_frame_age_ms`, `queued_keys` and `renderer`. On the Mac `renderer` says which presentation path the window's
+Metal renderer is on and what it holds back: `presentation` (`idle_detached`, `animated_display_link`, or
+`cv_display_link` while a `CVDisplayLink` drives it instead of `CAMetalDisplayLink`: before macOS 15, while the frame tap
+films a hidden window, or with `ARDIA_GPUI_METAL_DISPLAY_LINK=0`), `gesture_mode`, `pending_material_motion`,
+`presents_with_transaction` (whether the layer presents with the Core Animation transaction, which a chrome transaction or
+bound chrome surfaces also turn on), `uses_chrome_surfaces`, `chrome_surfaces_bound`,
+`observing_commit` (a deferred present waits for the next Core Animation commit), `unpresented_frames`,
+`unavailable_drawables`, `deferred_presents_pending`, `deferred_presents_presented`, `deferred_presents_superseded`,
+`link_frames_deferred` (display link frames dropped because glass layers moved), `composited_frames`, `composited_live`
+and `composited_placed`; elsewhere it is `null`. Only flags, counts and that fixed name, and it stays off `app_stuck`.
+A row never carries a window id, tab, URL, title or profile, so a private window is
 only the category `private`. Plugins can't call it, whatever their grants: a row of a private window would reach a plugin without the Private Windows grant. Rows come from `ardia_profile::expect`'s health table, which the shell refreshes at most
 every 250 ms while it pumps, on every activation change and just before an expectation's deadline; the platform fields
 come from GPUI's `Window::presentation_health` (key, main, on screen, display link, parked drawables, pending presents on

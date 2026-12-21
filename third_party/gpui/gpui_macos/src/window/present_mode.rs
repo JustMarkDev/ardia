@@ -157,10 +157,7 @@ impl PresentMode {
     pub(super) fn debug_state(&self) -> serde_json::Value {
         serde_json::json!({
             "direct_present": self.direct,
-            "presentation": match self.presentation() {
-                Presentation::IdleDetached => "idle_detached",
-                Presentation::AnimatedDisplayLink => "animated_display_link",
-            },
+            "presentation": super::renderer_health::presentation_name(self.presentation()),
             "direct_frames": self.direct_frames,
             "escalations": self.escalations,
         })

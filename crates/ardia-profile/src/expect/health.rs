@@ -14,6 +14,60 @@ pub struct Presenting {
     pub display_link_attached: bool,
     pub drawables_parked: bool,
     pub pending_presents: u32,
+    pub renderer: Option<Renderer>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PresentPath {
+    pub gesture_mode: bool,
+    pub pending_material_motion: bool,
+    pub presents_with_transaction: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Handoff {
+    pub uses_chrome_surfaces: bool,
+    pub chrome_surfaces_bound: bool,
+    pub observing_commit: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Renderer {
+    pub presentation: &'static str,
+    pub path: PresentPath,
+    pub handoff: Handoff,
+    pub unpresented_frames: u32,
+    pub unavailable_drawables: u64,
+    pub deferred_presents_pending: u32,
+    pub deferred_presents_presented: u64,
+    pub deferred_presents_superseded: u64,
+    pub link_frames_deferred: u64,
+    pub composited_frames: u64,
+    pub composited_live: u32,
+    pub composited_placed: u32,
+}
+
+impl Renderer {
+    fn json(&self) -> Value {
+        serde_json::json!({
+            "presentation": self.presentation,
+            "gesture_mode": self.path.gesture_mode,
+            "pending_material_motion": self.path.pending_material_motion,
+            "presents_with_transaction": self.path.presents_with_transaction,
+            "uses_chrome_surfaces": self.handoff.uses_chrome_surfaces,
+            "chrome_surfaces_bound": self.handoff.chrome_surfaces_bound,
+            "observing_commit": self.handoff.observing_commit,
+            "unpresented_frames": self.unpresented_frames,
+            "unavailable_drawables": self.unavailable_drawables,
+            "deferred_presents_pending": self.deferred_presents_pending,
+            "deferred_presents_presented": self.deferred_presents_presented,
+            "deferred_presents_superseded": self.deferred_presents_superseded,
+            "link_frames_deferred": self.link_frames_deferred,
+            "composited_frames": self.composited_frames,
+            "composited_live": self.composited_live,
+            "composited_placed": self.composited_placed,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -139,7 +193,20 @@ impl Table {
                 .iter()
                 .position(|category| Some(*category) == row.category)
         });
-        rows.into_iter().map(|row| describe(row, now_ns)).collect()
+        rows.into_iter()
+            .map(|row| {
+                let mut described = describe(row, now_ns);
+                described.insert(
+                    "renderer".into(),
+                    row.health
+                        .presenting
+                        .renderer
+                        .as_ref()
+                        .map_or(Value::Null, Renderer::json),
+                );
+                described
+            })
+            .collect()
     }
 
     fn find(&self, window: u64) -> Option<&Row> {

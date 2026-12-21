@@ -131,6 +131,28 @@ pub struct PresentationHealth {
     pub display_link_attached: bool,
     pub drawables_parked: bool,
     pub pending_presents: u32,
+    pub renderer: Option<RendererHealth>,
+}
+
+#[allow(missing_docs)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RendererHealth {
+    pub presentation: &'static str,
+    pub gesture_mode: bool,
+    pub pending_material_motion: bool,
+    pub presents_with_transaction: bool,
+    pub uses_chrome_surfaces: bool,
+    pub chrome_surfaces_bound: bool,
+    pub observing_commit: bool,
+    pub unpresented_frames: u32,
+    pub unavailable_drawables: u64,
+    pub deferred_presents_pending: u32,
+    pub deferred_presents_presented: u64,
+    pub deferred_presents_superseded: u64,
+    pub link_frames_deferred: u64,
+    pub composited_frames: u64,
+    pub composited_live: u32,
+    pub composited_placed: u32,
 }
 
 /// A change to the connected displays, reported through
