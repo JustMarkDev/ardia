@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { NEW_TAB_KEYS, PAGE_TYPING_KEYS, TYPED_TEXT, focusedSwayView, parseArgs, runSmoke, tryConnectUnix, typingProblem, verifyWaylandChromeInput } from "./smoke-gpui.mjs";
-import { test } from "node:test";
+import { describe, test } from "node:test";
 import { WTYPE_MODIFIER_KEYS, wtypeKeycodes, makeTempDir, alive, fakeSway, fakeSwaymsg, fakeWtype, swayTree, waylandApp, waylandOptions, failingWaylandSmoke, deafChromeOptions, toolClock, script } from "./smoke-gpui-fixtures.mjs";
 
+describe("isolated wayland input smoke scenarios", { concurrency: Math.min(4, availableParallelism()) }, () => {
 test("a nearest engine's input gap with no web page open is a warning, and the smoke goes on to the page", async (t) => {
   const dir = makeTempDir(t);
   const out = join(dir, "out");
@@ -320,4 +322,5 @@ test("typingProblem accepts any strictly growing run of prefixes that ends on th
   assert.equal(typingProblem(["a", "a", "abc"], "abc"), "wtype typed 'abc', but input event 2 of 3 held 'a' after 'a', with no new character");
   assert.equal(typingProblem(["ab", "a", "abc"], "abc"), "wtype typed 'abc', but input event 2 of 3 held 'a' after 'ab', with no new character");
   assert.equal(typingProblem(["a", "aa", "abc"], "abc"), "wtype typed 'abc', but input event 2 of 3 held 'aa'");
+});
 });
