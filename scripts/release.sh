@@ -203,10 +203,12 @@ notes_body="$work/notes-body.md"
 notes="$root/apps/site/src/content/release-notes/$version.md"
 notes_video=""
 if [ -f "$notes" ]; then
-  note() { node "$root/scripts/lib/release-note.mjs" "$notes" "$1"; }
-  headline="$(note headline)" || die "$notes: its frontmatter doesn't read (above)"
-  notes_video="$(note video)"
-  note body > "$notes_body"
+  if [ "$phase" != build ]; then
+    note() { node "$root/scripts/lib/release-note.mjs" "$notes" "$1"; }
+    headline="$(note headline)" || die "$notes: its frontmatter doesn't read (above)"
+    notes_video="$(note video)"
+    note body > "$notes_body"
+  fi
 elif [ "$rc" = 1 ]; then
   headline="Release candidate $version"
   echo "A release candidate of Ardia $version. Not published." > "$notes_body"
@@ -292,7 +294,7 @@ if [ "$phase" != sign ]; then
     python3 -I "$stages/official-plugins.py" describe
     echo "framework $(plutil -extract SCMRevision raw "$framework_src/Versions/Current/Resources/Info.plist" 2>/dev/null)"
     echo "framework built $(stat -f '%Sm' "$framework_src/Versions/Current/Chromium Framework")"
-    echo "engine key $(macos_engine_key)"
+    echo "engine key ${head_engine:-$(macos_engine_key)}"
   } > "$dist/provenance.txt"
   GPUI_TREE="$gpui_tree" "$stages/gpui-archive.sh" "$dist" "$framework_src" "${GPUI_TARGET_DIR:-$gpui_tree/target/release-gpui}" \
     "$version" "$release_build" "$channel" "$min_macos"

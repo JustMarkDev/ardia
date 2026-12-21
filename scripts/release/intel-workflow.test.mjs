@@ -26,12 +26,14 @@ test("the Intel engine is fetched with the release checkout's bundler from the t
   const build = job("intel-build");
   const check = step(build, "Intel engine");
   assert.match(check, /echo "ARDIACORE_ENGINE_TABLE=\$table" >> "\$GITHUB_ENV"/);
+  assert.match(check, /echo "key=\$key" >> "\$GITHUB_OUTPUT"/);
   assert.match(check, /\$GITHUB_WORKSPACE\/packages\/ardiacore\/prebuilt-engines-mac-x64\.tsv/);
   assert.match(check, /git -C "\$tree" rev-parse HEAD\)" = "\$PORT_SHA"/);
   const fetch = step(build, "Start Intel engine download");
+  assert.match(fetch, /ENGINE_KEY: \$\{\{ steps\.engine\.outputs\.key \}\}/);
   assert.ok(fetch.indexOf('git fetch') < fetch.indexOf('release_key='));
   assert.ok(fetch.indexOf('[ "$release_key" = "$key" ]') < fetch.indexOf("start_bg engine"));
-  assert.match(fetch, /key=\$\("\$GPUI_TREE\/engine\/engine-key.sh" --platform macos\)/);
+  assert.match(fetch, /key="\$\{ENGINE_KEY:-\$\("\$GPUI_TREE\/engine\/engine-key\.sh" --platform macos\)\}"/);
   assert.match(step(build, "Start Rust toolchain setup"), /start_rustup x86_64-apple-darwin/);
   const finish = step(build, "Fetch the Intel engine");
   assert.match(finish, /wait_bg engine\s+framework=\$\(cat "\$prep\/engine.out"\)/);

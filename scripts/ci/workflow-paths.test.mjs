@@ -1416,6 +1416,8 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.equal(steps[verify].env.MATCHED, steps[fetch].env.MATCHED);
     assert.ok(build < index("prepare-cache") && index("prepare-cache") < index("save-gpui-cache"));
     const prepare = steps[index("prepare-cache")];
+    assert.match(prepare.run, /gpui-cache-times\.py" record "\$PORT_SHA" "\$GPUI_TARGET_DIR\/gpui-source-times\.json"\) &\s+times_pid=\$!/);
+    assert.match(prepare.run, /wait "\$times_pid"/);
     assert.match(prepare.run, /gpui-tests\.py prune-release "\$RUNNER_TEMP\/release-cargo\.jsonl" "\$GPUI_TARGET_DIR" "\$METAL_PROFILE"/);
     assert.equal(prepare.if, steps[index("save-gpui-cache")].if);
     assert.match(prepare.if, /success\(\).*steps.gpui-cache.outputs.cache-hit != 'true'/);
@@ -1446,7 +1448,7 @@ test("Mac release builds hand each unsigned archive to its matching signing job"
     const save = build.steps.findIndex((s) => s.id === "save-gpui-cache");
     const join = build.steps.findIndex((s) => s.run?.includes("wait_bg archive"));
     assert.ok(pack > 0 && pack < save && save < join && join < build.steps.indexOf(upload));
-    assert.match(repoFile(".github/release/pack-build.sh"), /COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - .* Ardia.xcarchive provenance.txt \|\s+zstd -T0 -3 -o "\$RUNNER_TEMP\/build.tar.zst"/);
+    assert.match(repoFile(".github/release/pack-build.sh"), /COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - .* Ardia.xcarchive provenance.txt \|\s+zstd -T0 -1 -o "\$RUNNER_TEMP\/build.tar.zst"/);
     for (const job of [build, sign]) assert.ok(job.steps.some((s) => s.run?.includes("command -v zstd")));
     assert.equal(download.with.name, upload.with.name);
     const assets = sign.steps.filter((s) => s.uses?.includes("upload-artifact") && s.if !== "failure()");

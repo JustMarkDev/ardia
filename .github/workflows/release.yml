@@ -856,14 +856,16 @@ jobs:
           XCODE: ${{ steps.xcode.outputs.build }}
         run: &prepare-release-cache |
           set -euo pipefail
-          (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" record "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json")
-          if [ -s "$RUNNER_TEMP/release-cargo.jsonl" ]; then
+          (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" record "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json") &
+          times_pid=$!
+          if [ -n "${RUNNER_TEMP:-}" ] && [ -s "$RUNNER_TEMP/release-cargo.jsonl" ]; then
             python3 -I scripts/ci/gpui-tests.py prune-release "$RUNNER_TEMP/release-cargo.jsonl" "$GPUI_TARGET_DIR" "$METAL_PROFILE"
           fi
           python3 -I scripts/ci/metal-inputs.py record "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"
           rm -f "$GPUI_TARGET_DIR/$METAL_PROFILE/ardia" "$GPUI_TARGET_DIR/$METAL_PROFILE/libardia_app.rlib"
           find "$GPUI_TARGET_DIR" -type d \( -name incremental -o -name doc -o \( -name '*.dSYM' ! -name ardia.dSYM ! -name 'ardia-*.dSYM' \) \) -prune -exec rm -rf {} +
           find "$GPUI_TARGET_DIR" -type f \( -name '*.d' -o -name '*.rcgu.o' \) -delete
+          wait "$times_pid"
       - id: save-gpui-cache
         if: ${{ success() && steps.gpui-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1494,6 +1496,7 @@ jobs:
             exit 0
           fi
           echo "ARDIACORE_ENGINE_TABLE=$table" >> "$GITHUB_ENV"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "available=true" >> "$GITHUB_OUTPUT"
       - id: paths
         if: steps.engine.outputs.available == 'true'
@@ -1511,14 +1514,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
+          ENGINE_KEY: ${{ steps.engine.outputs.key }}
         run: |
           set -euo pipefail
           . .github/release/mac-setup.sh
           [ -f "$GPUI_TREE/crates/ardia-app/Cargo.toml" ] || { echo "::error::no crates/ardia-app at the port commit"; exit 1; }
-          key=$("$GPUI_TREE/engine/engine-key.sh" --platform macos)
-          git cat-file -e "$PORT_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth 1 origin "$PORT_SHA"
-          release_key=$(engine/engine-key.sh --platform macos "$PORT_SHA")
-          [ "$release_key" = "$key" ] || { echo "::error::the release checkout keys the port commit $PORT_SHA as ${release_key:0:12}, the port keys itself ${key:0:12}"; exit 1; }
+          key="${ENGINE_KEY:-$("$GPUI_TREE/engine/engine-key.sh" --platform macos)}"
+          if [ "$PORT_SHA" != "$GITHUB_SHA" ]; then
+            git cat-file -e "$PORT_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth 1 origin "$PORT_SHA"
+            release_key=$(engine/engine-key.sh --platform macos "$PORT_SHA")
+            [ "$release_key" = "$key" ] || { echo "::error::the release checkout keys the port commit $PORT_SHA as ${release_key:0:12}, the port keys itself ${key:0:12}"; exit 1; }
+          fi
           echo "ARDIACORE_FRAMEWORK_ENGINE=$key" >> "$GITHUB_ENV"
           export ARDIA_ENGINE_CACHE="$RUNNER_TEMP/engines"
           start_bg engine "$GITHUB_WORKSPACE/scripts/build-gpui-macos.sh" --release --arch x86_64 --engine-commit "$PORT_SHA" --print-framework
