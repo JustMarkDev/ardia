@@ -242,10 +242,6 @@ impl AirTrafficConfig {
         Value::Object(out)
     }
 
-    pub fn holds_links(&self) -> bool {
-        self.fallback.is_some() || self.rules.iter().any(|r| r.enabled)
-    }
-
     pub fn route(
         &self,
         href: &str,
@@ -359,7 +355,7 @@ mod tests {
             vec!["r1", "r2", "r3", "r4", "r5"]
         );
         assert_eq!(config.rules[4].target.group_key, None);
-        assert!(config.fallback_chosen && config.holds_links());
+        assert!(config.fallback_chosen);
         assert_eq!(AirTrafficConfig::from_value(&config.to_value()), config);
         assert_eq!(
             AirTrafficConfig::from_value(&json!(null)),
