@@ -6181,17 +6181,56 @@ unused = { path = "unused", optional = true }
         for path in promoted:
             self.assertTrue(path.is_file(), path)
 
-    def test_package_pruning_preserves_host_dependencies_of_untouched_target_units(self):
+    def test_package_pruning_drops_previous_profile_units_and_keeps_next_build_fresh(self):
+        self.put("Cargo.toml", (
+            '[package]\nname="app-host"\nversion="0.1.0"\nedition="2021"\n'
+            '[lib]\ncrate-type=["cdylib","rlib"]\n[profile.ci-package]\ninherits="release"\n'
+            '[dependencies]\ncommon={path="common"}\n'
+        ).encode())
+        self.put("common/Cargo.toml", b'[package]\nname="common"\nversion="0.1.0"\nedition="2021"\n')
+        self.put("common/src/lib.rs", b"pub fn test() {}")
+        self.put("src/lib.rs", b"pub fn test() { common::test() }")
+        cargo = self.scratch_cargo([])
+        target = cargo(["rustc", "-vV"]).split("host: ")[1].splitlines()[0]
+        command = ["cargo", "build", "--locked", "--target", target, "--profile", "ci-package", "--message-format=json-render-diagnostics"]
+        with patch.dict(os.environ, {"CARGO_PROFILE_CI_PACKAGE_OPT_LEVEL": "1"}):
+            old = cargo(command)
+        with patch.dict(os.environ, {"CARGO_PROFILE_CI_PACKAGE_OPT_LEVEL": "0"}):
+            current = cargo(command)
+        with patch.object(gpui, "target_root", return_value=self.target.parent):
+            gpui.prune_package(self.put("app.jsonl", current.encode()), target, "ci-package")
+
+        def outputs(log):
+            return {Path(name) for line in log.splitlines() for name in json.loads(line).get("filenames", ())}
+
+        obsolete = outputs(old) - outputs(current)
+        self.assertTrue(obsolete)
+        for path in obsolete:
+            self.assertFalse(path.exists(), path)
+        with patch.dict(os.environ, {"CARGO_PROFILE_CI_PACKAGE_OPT_LEVEL": "0"}):
+            for message in map(json.loads, cargo(command).splitlines()):
+                if message["reason"] == "compiler-artifact":
+                    self.assertTrue(message["fresh"], message)
+
+    def test_package_pruning_removes_unselected_units_and_windows_msvc_sidecars(self):
         root = self.target.parent
         for target, profile in (("aarch64-pc-windows-msvc", "ci-package"), ("x86_64-pc-windows-msvc", "release")):
             self.target = root / profile
-            shared = self.cargo_unit("macro", 1)
+            orphaned_host = self.cargo_unit("macro", 1)
             obsolete = self.cargo_unit("macro", 2)
             host = self.cargo_unit("macro", 3)
+            active_host_dep = self.cargo_unit("shared_macro", 9)
             self.target = root / target / profile
             untouched = self.cargo_unit("untouched", 4, dependencies=[1])
             stale = self.cargo_unit("core", 5, legacy=True)
-            current = self.cargo_unit("core", 6, legacy=True)
+            stale_hash = f"{5:016x}"
+            stale_sidecars = [
+                self.put(self.target / f"deps/core-{stale_hash}{ext}")
+                for ext in (".pdb", ".exp", ".ilk", ".01.rcgu.obj")
+            ]
+            current = self.cargo_unit("core", 6, dependencies=[9], legacy=True)
+            current_hash = f"{6:016x}"
+            current_pdb = self.put(self.target / f"deps/core-{current_hash}.pdb")
             script = self.cargo_unit("core", 7, "run-build-script-build")
             old_script = self.cargo_unit("core", 8, "run-build-script-build")
             disposable = [self.put(tree / name) for tree in (root / profile, self.target) for name in (
@@ -6202,6 +6241,7 @@ unused = { path = "unused", optional = true }
             promoted = self.target / dll.name
             os.link(dll, promoted)
             library = self.put(self.target / "ardia_app_host.dll.lib")
+            app_pdb = self.put(self.target / "ardia_app_host.pdb")
             log = self.put("app.jsonl", ("\n".join([
                 self.message("compiler-artifact", "host", filenames=[str(promoted), str(library)]),
                 self.message("compiler-artifact", "macro", filenames=[str(host)], fresh=True),
@@ -6215,9 +6255,9 @@ unused = { path = "unused", optional = true }
                 with log.open("a") as stream:
                     print(json.dumps({"reason": "build-finished", "success": True}), file=stream)
                 gpui.prune_package(log, target, profile)
-            for path in (host, shared, untouched, current, script, generated, library, dll):
+            for path in (host, active_host_dep, current, current_pdb, script, generated, library, dll, app_pdb):
                 self.assertTrue(path.is_file(), path)
-            for path in (obsolete, stale, old_script, promoted, *disposable):
+            for path in (orphaned_host, obsolete, untouched, stale, *stale_sidecars, old_script, promoted, *disposable):
                 self.assertFalse(path.exists(), path)
 
     def test_windows_saves_prune_only_replaced_units_across_both_cargo_layouts(self):

@@ -429,7 +429,9 @@ def prune_stale_executables(active_executables):
     return pruned, reclaimed
 
 
-LEGACY_ARTIFACT = re.compile(r"-([0-9a-f]{16})(?:\.(?:rlib|rmeta|d|dylib|so|a|exe|dll|(?:dll\.)?lib|(?:.+\.)?rcgu\.o))?$")
+LEGACY_ARTIFACT = re.compile(
+    r"-([0-9a-f]{16})(?:\.(?:rlib|rmeta|d|dylib|so|a|exe|dll|pdb|exp|ilk|(?:dll\.)?lib|(?:.+\.)?rcgu\.o(?:bj)?))?$"
+)
 
 
 TEST_TARGETS = ("test-lib-", "test-bin-", "test-integration-test-")
@@ -1042,7 +1044,7 @@ def prune_package(messages, target, profile):
 
 
 def prune_package_profiles(active, trees, *, linux=False):
-    prune_stale_artifacts(active, trees, complete_graph=linux)
+    prune_stale_artifacts(active, trees, complete_graph=True)
     for tree in trees:
         prune_compiler_outputs(tree, active, linux=linux)
 
