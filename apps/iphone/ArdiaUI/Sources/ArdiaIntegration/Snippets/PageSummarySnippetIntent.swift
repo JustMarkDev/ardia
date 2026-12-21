@@ -6,6 +6,7 @@ import SwiftUI
 public struct PageSummarySnippetIntent: SnippetIntent {
   public static let title: LocalizedStringResource = "Page Summary"
   public static let isDiscoverable = false
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(title: "Tab")
   public var tab: TabEntity

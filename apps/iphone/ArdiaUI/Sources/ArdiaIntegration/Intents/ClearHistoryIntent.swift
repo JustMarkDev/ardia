@@ -7,6 +7,7 @@ import Foundation
 public struct ClearHistoryIntent: AppIntent {
   public static let title: LocalizedStringResource = "Clear History"
   public static let description = IntentDescription("Clears your browsing history and cached files.")
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(title: "Time Frame", default: .today)
   public var timeFrame: HistoryTimeFrame

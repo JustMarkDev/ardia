@@ -5,6 +5,7 @@ import Foundation
 public struct OpenTabIntent: OpenIntent {
   public static let title: LocalizedStringResource = "Open Tab"
   public static let description = IntentDescription("Switches to one of your open tabs.")
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
   public static let supportedModes: IntentModes = .foreground
 
   @Parameter(title: "Tab")

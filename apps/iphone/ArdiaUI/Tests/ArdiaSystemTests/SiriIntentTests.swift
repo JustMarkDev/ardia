@@ -110,6 +110,20 @@ struct IntentActionTests {
     #expect(try await query.entities(for: ["hidden", "second"]).map(\.id) == ["second"])
   }
 
+  @Test func aLockedPhoneListsNoTabsToSiri() async throws {
+    let model = AppModel(core: PreviewCoreServices(tabs: [publicTab], selectedId: "pub"))
+    let locked = SystemLinkCenter()
+    locked.install(handler: { _ in }, tabs: SystemIntegration.tabFeed(model), unlocked: { false })
+    let lockedQuery = TabEntityQuery(center: locked)
+    #expect(try await lockedQuery.suggestedEntities().isEmpty)
+    #expect(try await lockedQuery.entities(matching: "story").isEmpty)
+    let unlocked = SystemLinkCenter()
+    unlocked.install(handler: { _ in }, tabs: SystemIntegration.tabFeed(model), unlocked: { true })
+    let unlockedQuery = TabEntityQuery(center: unlocked)
+    #expect(try await unlockedQuery.suggestedEntities().map(\.id) == ["pub"])
+    #expect(try await unlockedQuery.entities(matching: "story").map(\.id) == ["pub"])
+  }
+
   @Test func theVisibleTabIsOnlyAnnotatedForANormalPageOnScreen() throws {
     let (_, browsing) = try integration(selected: "pub")
     #expect(SystemIntegration.visibleTab(in: browsing) == EntityIdentifier(for: TabEntity.self, identifier: "pub"))
@@ -165,6 +179,27 @@ struct IntentActionTests {
     #expect(model.selectedTab?.url == "https://docs.example/")
     await #expect(throws: IntentFailure.bookmarkGone) { try await integration.open(bookmarkID: "evil", inTab: nil) }
     await #expect(throws: IntentFailure.bookmarkGone) { try await integration.open(bookmarkID: "bad id\n", inTab: nil) }
+  }
+}
+
+struct IntentAuthenticationTests {
+  @Test func intentsThatReadOrChangeBrowsingDataNeedAnUnlockedPhone() throws {
+    var guarded: [any AppIntent.Type] = [
+      SummarizePageIntent.self, PageSummarySnippetIntent.self, CloseTabsIntent.self, OpenTabIntent.self, OpenBookmarkIntent.self,
+    ]
+    if #available(iOS 27.0, macOS 27.0, *) {
+      guarded += [
+        ClearHistoryIntent.self, BookmarkTabIntent.self, BookmarkURLIntent.self, FindOnPageIntent.self, OpenURLInTabIntent.self,
+        OpenSpaceIntent.self,
+      ]
+    }
+    let open = guarded.filter { $0.authenticationPolicy == .alwaysAllowed }.map { String(describing: $0) }
+    #expect(open.isEmpty)
+  }
+
+  @Test func aFocusCanStillSwitchSpacesWhileThePhoneIsLocked() throws {
+    guard #available(iOS 27.0, macOS 27.0, *) else { return }
+    #expect(SpaceFocusFilter.authenticationPolicy == .alwaysAllowed)
   }
 }
 

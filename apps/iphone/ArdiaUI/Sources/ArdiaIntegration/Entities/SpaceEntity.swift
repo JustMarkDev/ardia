@@ -36,11 +36,13 @@ public nonisolated struct SpaceEntityQuery: EntityStringQuery {
 
   @MainActor
   public func suggestedEntities() async throws -> [SpaceEntity] {
-    (SystemIntegration.current?.spaces() ?? []).map(SpaceEntity.init)
+    guard let integration = SystemIntegration.current, integration.revealsBrowsingData else { return [] }
+    return integration.spaces().map(SpaceEntity.init)
   }
 
   @MainActor
   public func entities(matching string: String) async throws -> [SpaceEntity] {
-    IntentSpace.matching(string, in: SystemIntegration.current?.spaces() ?? []).map(SpaceEntity.init)
+    guard let integration = SystemIntegration.current, integration.revealsBrowsingData else { return [] }
+    return IntentSpace.matching(string, in: integration.spaces()).map(SpaceEntity.init)
   }
 }

@@ -6,6 +6,7 @@ import Foundation
 public struct OpenSpaceIntent: OpenIntent {
   public static let title: LocalizedStringResource = "Open Space"
   public static let description = IntentDescription("Shows the tabs in one of your Spaces.")
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
   public static let supportedModes: IntentModes = .foreground
 
   @Parameter(title: "Space")

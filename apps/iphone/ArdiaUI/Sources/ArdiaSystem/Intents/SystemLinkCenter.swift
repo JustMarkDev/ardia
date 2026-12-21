@@ -10,14 +10,20 @@ public final class SystemLinkCenter {
   private var canceler: ((UUID) -> Void)?
   private var tabSource: () -> [IntentTab] = { [] }
   private var iconSource: (String) -> Data? = { _ in nil }
+  private var unlocked: @MainActor () -> Bool = { true }
 
   public init() {}
 
+  public var revealsBrowsingData: Bool { unlocked() }
+
   public var isInstalled: Bool { handler != nil }
 
-  public func install(handler: @escaping (SystemRequest) -> Void, tabs: @escaping () -> [IntentTab]) {
+  public func install(
+    handler: @escaping (SystemRequest) -> Void, tabs: @escaping () -> [IntentTab], unlocked: @escaping @MainActor () -> Bool = { true }
+  ) {
     self.handler = handler
     tabSource = tabs
+    self.unlocked = unlocked
     let waiting = pending
     pending = []
     waiting.forEach(handler)

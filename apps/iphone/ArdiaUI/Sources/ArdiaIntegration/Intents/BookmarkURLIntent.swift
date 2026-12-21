@@ -7,6 +7,7 @@ import Foundation
 public struct BookmarkURLIntent: AppIntent {
   public static let title: LocalizedStringResource = "Add Bookmark"
   public static let description = IntentDescription("Adds a web page to your bookmarks.")
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(title: "URL")
   public var url: URL

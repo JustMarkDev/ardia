@@ -6,6 +6,7 @@ import Foundation
 public struct CloseTabsIntent: AppIntent {
   public static let title: LocalizedStringResource = "Close Tabs"
   public static let description = IntentDescription("Closes the tabs you choose.")
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(title: "Tabs")
   public var target: [TabEntity]

@@ -5,6 +5,7 @@ import Foundation
 public struct SummarizePageIntent: AppIntent {
   public static let title: LocalizedStringResource = "Summarize Page"
   public static let description = IntentDescription("Summarizes the page you’re reading, or one of your open tabs.")
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
   public static let supportedModes: IntentModes = .background
 
   @Parameter(title: "Tab")

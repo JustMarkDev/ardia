@@ -6,6 +6,7 @@ import Foundation
 public struct OpenBookmarkIntent: OpenIntent {
   public static let title: LocalizedStringResource = "Open Bookmark"
   public static let description = IntentDescription("Opens one of your bookmarks.")
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
   public static let supportedModes: IntentModes = .foreground
 
   @Parameter(title: "Tab")

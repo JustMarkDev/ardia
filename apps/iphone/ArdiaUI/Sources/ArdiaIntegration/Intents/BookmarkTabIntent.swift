@@ -7,6 +7,7 @@ import Foundation
 public struct BookmarkTabIntent: AppIntent {
   public static let title: LocalizedStringResource = "Bookmark Tab"
   public static let description = IntentDescription("Adds a tab to your bookmarks.")
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
   @Parameter(title: "Tab")
   public var tab: TabEntity

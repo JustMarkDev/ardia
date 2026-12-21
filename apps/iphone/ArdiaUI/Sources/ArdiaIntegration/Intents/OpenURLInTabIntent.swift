@@ -7,6 +7,7 @@ import Foundation
 public struct OpenURLInTabIntent: AppIntent {
   public static let title: LocalizedStringResource = "Open URL in Tab"
   public static let description = IntentDescription("Opens a web page in one of your tabs.")
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
   public static let supportedModes: IntentModes = .foreground
 
   @Parameter(title: "URL")

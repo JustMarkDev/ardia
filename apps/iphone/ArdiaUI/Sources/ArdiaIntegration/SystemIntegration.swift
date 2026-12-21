@@ -50,10 +50,20 @@ public final class SystemIntegration {
     current = integration
     let router = integration.router
     let icons = integration.icons
-    SystemLinkCenter.shared.install(handler: router.route, tabs: tabFeed(model))
+    SystemLinkCenter.shared.install(handler: router.route, tabs: tabFeed(model), unlocked: SystemIntegration.isDeviceUnlocked)
     SystemLinkCenter.shared.installIcons { icons.icon(for: $0) }
     integration.donateTabSwitches()
     return integration
+  }
+
+  public var revealsBrowsingData: Bool { Self.isDeviceUnlocked() }
+
+  public static func isDeviceUnlocked() -> Bool {
+    #if os(iOS)
+      UIApplication.shared.isProtectedDataAvailable
+    #else
+      true
+    #endif
   }
 
   static func tabFeed(_ model: AppModel) -> () -> [IntentTab] {

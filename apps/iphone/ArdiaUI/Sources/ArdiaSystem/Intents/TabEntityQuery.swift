@@ -25,12 +25,14 @@ public nonisolated struct TabEntityQuery: EntityStringQuery {
   @MainActor
   public func suggestedEntities() async throws -> [TabEntity] {
     let center = center ?? .shared
+    guard center.revealsBrowsingData else { return [] }
     return TabRanking.recent(center.openTabs(), limit: Self.suggestionLimit).map(center.entity)
   }
 
   @MainActor
   public func entities(matching string: String) async throws -> [TabEntity] {
     let center = center ?? .shared
+    guard center.revealsBrowsingData else { return [] }
     return TabRanking.matching(string, in: center.openTabs(), limit: Self.matchLimit).map(center.entity)
   }
 }

@@ -7,6 +7,7 @@ import Foundation
 public struct FindOnPageIntent: AppIntent {
   public static let title: LocalizedStringResource = "Find on Page"
   public static let description = IntentDescription("Finds text on a page.")
+  public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
   public static let supportedModes: IntentModes = .foreground
 
   @Parameter(title: "Text")
