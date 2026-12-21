@@ -683,16 +683,29 @@ jobs:
       - id: apt-meta
         env:
           LINUX_OS: ${{ needs.plan.outputs.run_linux_os }}
+          CACHE_WRITER: ${{ matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
-          packages="libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 libvulkan1 libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd"
+          base_packages="libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 libvulkan1 libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd"
+          full_packages="xvfb xauth $base_packages mesa-vulkan-drivers"
+          packages="$base_packages"
           if [[ "$LINUX_OS" == true || ",$GPUI_CRATES," == *,gpui_linux,* ]]; then
-            packages="xvfb xauth $packages mesa-vulkan-drivers"
+            packages="$full_packages"
           fi
           hash=$(tr ' ' '\n' <<<"$packages" | sort -u | sha256sum | cut -c1-16)
+          full_hash=$(tr ' ' '\n' <<<"$full_packages" | sort -u | sha256sum | cut -c1-16)
           {
             echo "packages=$packages"
             echo "hash=$hash"
+            echo "full_hash=$full_hash"
             echo "period=$(( $(date +%s) / (6 * 86400) ))"
+            if [ "${CACHE_WRITER:-false}" = true ]; then
+              echo "restore_keys="
+            else
+              echo "restore_keys<<EOF"
+              echo "apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${hash}-"
+              echo "apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${full_hash}-"
+              echo "EOF"
+            fi
           } >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - id: packages
@@ -700,6 +713,7 @@ jobs:
         with:
           path: ~/.cache/ardia-apt
           key: apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-${{ steps.apt-meta.outputs.hash }}-${{ steps.apt-meta.outputs.period }}
+          restore-keys: ${{ steps.apt-meta.outputs.restore_keys }}
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -709,6 +723,7 @@ jobs:
           PACKAGES: ${{ steps.apt-meta.outputs.packages }}
           ARDIA_APT_OFFLINE: "1"
           ARDIA_APT_CACHE_READ_ONLY: ${{ matrix.shard != 1 || github.event_name != 'push' || github.ref != 'refs/heads/main' || steps.packages.outputs.cache-hit == 'true' }}
+          ARDIA_APT_CACHE_EXTRA: ${{ (matrix.shard != 1 || github.event_name != 'push' || github.ref != 'refs/heads/main') && steps.apt-meta.outputs.hash != steps.apt-meta.outputs.full_hash && startsWith(steps.packages.outputs.cache-matched-key, format('apt-v1-ubuntu-24.04-x86_64-gpui-runtime-debs-{0}-', steps.apt-meta.outputs.full_hash)) && 'xvfb xauth mesa-vulkan-drivers' || '' }}
         run: |
           set -euo pipefail
           echo "LD_PRELOAD=" >> "$GITHUB_ENV"

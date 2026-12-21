@@ -142,13 +142,18 @@ esac
         self.assertLess(calls.index("dpkg --configure -a"), calls.index(" update "))
 
     def test_portable_subset_reuses_full_cache_without_requesting_mesa(self):
-        self.install("tool", "mesa-vulkan-drivers")
-        calls = self.install("tool", ARDIA_APT_CACHE_EXTRA="mesa-vulkan-drivers", ARDIA_APT_CACHE_READ_ONLY="true")
+        self.install("tool", "xvfb", "xauth", "mesa-vulkan-drivers")
+        calls = self.install(
+            "tool",
+            ARDIA_APT_CACHE_EXTRA="xvfb xauth mesa-vulkan-drivers",
+            ARDIA_APT_CACHE_READ_ONLY="true",
+        )
         self.assertIn("--with-source", calls)
         self.assertNotIn(" dpkg ", calls)
-        self.assertNotIn("mesa-vulkan-drivers", calls)
+        for skipped in ("xvfb", "xauth", "mesa-vulkan-drivers"):
+            self.assertNotIn(skipped, calls)
         self.assertIn(" update ", self.install("tool", ARDIA_APT_CACHE_READ_ONLY="true"))
-        self.assertIn("--with-source", self.install("tool", "mesa-vulkan-drivers"))
+        self.assertIn("--with-source", self.install("tool", "xvfb", "xauth", "mesa-vulkan-drivers"))
 
     def test_timeout_wrapper_sets_https_timeout_and_retries_stalled_mirror_once(self):
         timeout_log = self.root / "timeouts"
