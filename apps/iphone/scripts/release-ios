@@ -26,8 +26,9 @@
 # target's version and build, the release version, the display names, three extensions and their extension
 # points, the URL scheme, the background task ids, the alternate icons, the privacy manifests, the stamp, the lab
 # off, stripped executables, a dSYM matching each executable, the default browser flag, every privacy API having
-# its purpose string (apps/iphone/scripts/check-privacy-keys) and, when signed, the app group in every signature
-# and the web-browser entitlement unless --no-default-browser.
+# its purpose string (apps/iphone/scripts/check-privacy-keys), the built-in filter lists in the app's ContentRules
+# folder (apps/iphone/scripts/check-content-rules) and, when signed, the app group in every signature and the
+# web-browser entitlement unless --no-default-browser.
 #
 # --unsigned archives without signing and stops after the checks: proof without the Apple account.
 # --no-upload signs the archive and stops: nothing reaches App Store Connect.
@@ -47,6 +48,7 @@ iphone="$root/apps/iphone"
 contractFile="$iphone/Config/release-contract.json"
 asc="$here/asc.mjs"
 privacyKeys="$here/check-privacy-keys"
+contentRules="$here/check-content-rules"
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -249,6 +251,7 @@ if [ "$default_browser" = YES ]; then
   done < <(contract refusedInDefaultBrowser)
 fi
 "$privacyKeys" "$app" $([ "$default_browser" = YES ] && echo --default-browser) || die "the app calls an API whose purpose string is missing or refused (above)"
+"$contentRules" "$app" || die "the app ships without its built-in filter lists (above)"
 [ "$(plist_value "$app" ArdiaTestBuild)" = "$lab" ] || die "ArdiaTestBuild is $(plist_value "$app" ArdiaTestBuild), not $lab"
 [ "$(plist_value "$app" ArdiaBuildCommit)" = "$commit" ] || die "the app's stamp says ${commit:-none}: $(plist_value "$app" ArdiaBuildCommit)"
 [ "$(plist_value "$app" ArdiaBuildDirty)" = no ] || die "the app's stamp says dirty"

@@ -162,6 +162,7 @@
 				4EB25914FB53FCB0D9C536F3,
 				D3DF48737CD4A7B9646404E5,
 				86676DD8EDBA100C97446C2C,
+				CC0F898CD0DB57811FCE734C,
 				8E70465FD97C1DD0339488BD,
 			);
 			buildRules = (
@@ -257,6 +258,7 @@
 /* Begin PBXShellScriptBuildPhase section */
 		6125F95F0B25CC7FF317A6BD = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Check Mobile Core"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "if [ \"${ARDIA_BUILD_CORE:-0}\" = 1 ]; then exec \"$SRCROOT/../../scripts/mobile/build-core.sh\"; fi\nexec \"$SRCROOT/../../scripts/mobile/build-core.sh\" --check\n"; showEnvVarsInLog = 0; };
 		8CF47FB40359714D8D2783EE = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Check App Identity"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "case \"$ARDIA_IDENTITY\" in\n  isolated) expected=\"com.shivamhwp.ardiarust group.com.shivamhwp.ardiarust ardiarust\" ;;\n  replacement) expected=\"com.ardia.browser.ios group.com.ardia.browser.ios ardia\" ;;\n  fixture) expected=\"com.shivamhwp.ardiaupgrade group.com.shivamhwp.ardiaupgrade ardiaupgrade\" ;;\n  *) echo \"error: ARDIA_IDENTITY must be one of isolated, replacement, fixture, not '$ARDIA_IDENTITY'\"; exit 1 ;;\nesac\nif [ \"$PRODUCT_BUNDLE_IDENTIFIER $ARDIA_APP_GROUP $ARDIA_URL_SCHEME\" != \"$expected\" ]; then\n  echo \"error: $ARDIA_IDENTITY builds must use $expected, got $PRODUCT_BUNDLE_IDENTIFIER $ARDIA_APP_GROUP $ARDIA_URL_SCHEME\"\n  exit 1\nfi\nif [ \"$ARDIA_IDENTITY\" = replacement ]; then\n  echo \"warning: in-place replacement build for $PRODUCT_BUNDLE_IDENTIFIER; installing it replaces the Expo app and imports its data\"\nfi\n"; showEnvVarsInLog = 0; };
+		CC0F898CD0DB57811FCE734C = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Stage Content Rules"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "dest=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ContentRules\"\nif [ \"$CONFIGURATION\" = Release ]; then\n  exec \"$SRCROOT/scripts/stage-content-rules\" \"$dest\"\nfi\nexec \"$SRCROOT/scripts/stage-content-rules\" --optional \"$dest\"\n"; showEnvVarsInLog = 0; };
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */

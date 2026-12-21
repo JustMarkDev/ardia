@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Put the built-in ad, tracker and cookie banner lists into the app bundle's ContentRules folder.
+#
+#   apps/iphone/scripts/stage-content-rules [--optional] <ContentRules folder>
+#   apps/iphone/scripts/stage-content-rules -h | --help
+#
+# The Ardia target's Stage Content Rules build phase runs this with $TARGET_BUILD_DIR/
+# $UNLOCALIZED_RESOURCES_FOLDER_PATH/ContentRules. It builds the pinned uBlock Origin Lite rules with
+# crates/ardia-app/resources/ubol-webkit.sh, the converter the Mac app bundles, into UBOL_VENDOR_DIR (default
+# $CARGO_TARGET_DIR/gpui-ubol-webkit, so a Mac build and a phone build share one download), then copies the
+# <id>.rules file of each list uBlock Origin Lite turns on by default plus annoyances-cookies, which the cookie
+# banner switch needs. The phone loads only the .rules files (crates/ardia-content-rules/src/phone.rs), and every
+# list in the folder is selected until the person turns it off, so the regional and annoyance lists stay out.
+# Needs python3, curl, unzip and shasum, which macOS has, and network access the first time.
+#
+# It fails, and leaves the folder alone, when the rules can't be built or a list is missing or empty, because a
+# phone build without them blocks only the fallback hosts in BuiltInBlockRules.swift. --optional is for Debug
+# builds: it turns that failure into a warning so a build without network still runs.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+root="$(cd "$here/../../.." && pwd -P)"
+
+die() { echo "error: $*" >&2; exit 1; }
+
+optional=0
+case "${1:-}" in
+  -h | --help | "") sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+  --optional) optional=1; shift ;;
+esac
+dest="${1:-}"
+[ -n "$dest" ] || die "stage-content-rules needs the ContentRules folder to write"
+
+if [ "$optional" = 1 ]; then
+  if "${BASH_SOURCE[0]}" "$dest" 2>&1 | sed 's/^error: /warning: /'; then
+    exit 0
+  fi
+  echo "warning: this build carries no built-in filter lists, so Block Ads blocks only the fallback hosts"
+  exit 0
+fi
+
+vendor="${UBOL_VENDOR_DIR:-${CARGO_TARGET_DIR:-$root/target}/gpui-ubol-webkit}"
+UBOL_VENDOR_DIR="$vendor" bash "$root/crates/ardia-app/resources/ubol-webkit.sh" >&2 \
+  || die "the uBlock Origin Lite rules could not be built (crates/ardia-app/resources/ubol-webkit.sh, above)"
+rules="$vendor/rules"
+[ -s "$rules/rulesets.json" ] || die "$rules/rulesets.json is missing, so the uBlock Origin Lite rules are not built"
+
+select_lists='
+import json
+import re
+import sys
+
+manifest = json.load(open(sys.argv[1]))
+ids = sorted({entry["id"] for entry in manifest["rulesets"] if entry.get("enabled")} | {"annoyances-cookies"})
+refused = [name for name in ids if not re.fullmatch(r"[a-z0-9_-][a-z0-9_.-]{0,63}", name) or ".." in name]
+if refused:
+    sys.exit("the phone refuses the list ids " + ", ".join(refused))
+print(" ".join(ids))
+'
+ids="$(python3 -I -c "$select_lists" "$rules/rulesets.json")" || die "rulesets.json lists no usable built-in lists (above)"
+
+for id in $ids; do
+  [ -s "$rules/$id.rules" ] || die "$rules/$id.rules is missing or empty"
+done
+mkdir -p "$dest"
+for id in $ids; do
+  cmp -s "$rules/$id.rules" "$dest/$id.rules" && continue
+  part="$dest/$id.rules.part"
+  if ! cp "$rules/$id.rules" "$part" || ! mv -f "$part" "$dest/$id.rules"; then
+    rm -f "$part"
+    die "$id.rules could not be copied into $dest"
+  fi
+done
+for file in "$dest"/*; do
+  [ -e "$file" ] || continue
+  name="${file##*/}"
+  case "$name" in
+    *.rules) case " $ids " in *" ${name%.rules} "*) continue ;; esac ;;
+  esac
+  rm -rf "$file"
+done
+"$here/check-content-rules" "$dest"
+echo "Staged the built-in filter lists into $dest: $ids"

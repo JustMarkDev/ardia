@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -260,4 +262,138 @@ test("native App Intents and Siri phrases avoid Apple platform names refused by 
       if (inPhrases && line.includes("]")) inPhrases = false;
     }
   }
+});
+
+const STAGE = join(IPHONE, "scripts", "stage-content-rules");
+const CHECK = join(IPHONE, "scripts", "check-content-rules");
+const UBOL = join(ROOT, "crates", "ardia-app", "resources");
+const SHIPPED_LISTS = ["annoyances-cookies", "easylist", "easyprivacy", "pgl", "ublock-filters"];
+
+function ardiaPhases() {
+  const text = readFileSync(join(IPHONE, "Ardia.xcodeproj", "project.pbxproj"), "utf8");
+  const targets = [...text.matchAll(/^\t\t[0-9A-F]{24} = \{\n\t\t\tisa = PBXNativeTarget;\n([\s\S]*?)^\t\t\};$/gm)].map(([, body]) => body);
+  const target = targets.find((body) => /^\t\t\tname = Ardia;$/m.test(body));
+  const ids = [...target.match(/buildPhases = \(([\s\S]*?)\);/)[1].matchAll(/([0-9A-F]{24})/g)].map(([value]) => value);
+  return ids.map((phaseId) => {
+    const line = text.match(new RegExp(`^\\t\\t${phaseId} = \\{(isa = .*)\\};$`, "m"))[1];
+    const script = line.match(/shellScript = "((?:[^"\\]|\\.)*)";/)?.[1];
+    return {
+      isa: line.match(/isa = (\w+);/)[1],
+      name: line.match(/name = "([^"]+)";/)?.[1],
+      script: script?.replace(/\\(.)/g, (_, char) => (char === "n" ? "\n" : char)),
+    };
+  });
+}
+
+function seededVendor(t, { without = [], empty = [] } = {}) {
+  const vendor = mkdtempSync(join(tmpdir(), "ardia-ubol-"));
+  t.after(() => rmSync(vendor, { recursive: true, force: true }));
+  const version = readFileSync(join(UBOL, "ubol-webkit.sh"), "utf8").match(/^UBOL_VERSION="([^"]+)"/m)[1];
+  const digest = createHash("sha256").update(readFileSync(join(UBOL, "ubol-webkit.py"))).digest("hex").slice(0, 16);
+  const rulesets = [
+    ...SHIPPED_LISTS.map((id) => ({ id, enabled: id !== "annoyances-cookies", group: id === "annoyances-cookies" ? "annoyances" : "default" })),
+    { id: "rus-0", enabled: false, group: "regions" },
+    { id: "adguard-mobile", enabled: false, group: "ads" },
+  ];
+  mkdirSync(join(vendor, "rules"));
+  writeFileSync(join(vendor, ".version"), `${version}-${digest}\n`);
+  writeFileSync(join(vendor, "rules", "rulesets.json"), JSON.stringify({ version, rulesets }));
+  for (const { id } of rulesets) {
+    if (without.includes(id)) continue;
+    writeFileSync(join(vendor, "rules", `${id}.rules`), empty.includes(id) ? "" : `deflated ${id}`);
+    writeFileSync(join(vendor, "rules", `${id}.cosmetic`), "cosmetic");
+  }
+  return vendor;
+}
+
+function stage(vendor, dest, ...args) {
+  return spawnSync(STAGE, [...args, dest], { encoding: "utf8", env: { ...process.env, UBOL_VENDOR_DIR: vendor } });
+}
+
+function fakeApp(t, files) {
+  const dir = mkdtempSync(join(tmpdir(), "ardia-app-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  if (files) mkdirSync(join(dir, "ContentRules"));
+  for (const [name, text] of Object.entries(files ?? {})) writeFileSync(join(dir, "ContentRules", name), text);
+  return dir;
+}
+
+test("the native app stages its built-in filter lists into the bundle after the resources", () => {
+  const phases = ardiaPhases();
+  const at = phases.findIndex((phase) => phase.name === "Stage Content Rules");
+  assert.ok(at > phases.findIndex((phase) => phase.isa === "PBXResourcesBuildPhase"), "the Ardia target has no Stage Content Rules phase after its resources");
+  assert.equal(phases[at].isa, "PBXShellScriptBuildPhase");
+  assert.match(phases[at].script, /"\$SRCROOT\/scripts\/stage-content-rules"/);
+  assert.match(phases[at].script, /"\$TARGET_BUILD_DIR\/\$UNLOCALIZED_RESOURCES_FOLDER_PATH\/ContentRules"/);
+  assert.match(phases[at].script, /"\$CONFIGURATION" = Release/);
+  assert.equal(native().Ardia.read("ENABLE_USER_SCRIPT_SANDBOXING"), "NO");
+  assert.ok(statSync(STAGE).mode & 0o100, "stage-content-rules is not executable");
+});
+
+test("staging ships the lists uBlock Origin Lite enables by default plus the cookie banner list", (t) => {
+  const dest = join(mkdtempSync(join(tmpdir(), "ardia-stage-")), "ContentRules");
+  t.after(() => rmSync(dirname(dest), { recursive: true, force: true }));
+  const result = stage(seededVendor(t), dest);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(dest).sort(), SHIPPED_LISTS.map((id) => `${id}.rules`));
+  assert.equal(readFileSync(join(dest, "easylist.rules"), "utf8"), "deflated easylist");
+  assert.equal(spawnSync(CHECK, [dest]).status, 0);
+});
+
+test("staging fails on a missing or empty list and a Debug build only warns", (t) => {
+  for (const broken of [{ without: ["easylist"] }, { empty: ["easyprivacy"] }]) {
+    const dest = join(mkdtempSync(join(tmpdir(), "ardia-stage-")), "ContentRules");
+    t.after(() => rmSync(dirname(dest), { recursive: true, force: true }));
+    const vendor = seededVendor(t, broken);
+    const failed = stage(vendor, dest);
+    assert.notEqual(failed.status, 0, JSON.stringify(broken));
+    assert.match(failed.stderr, /^error: /m);
+    assert.equal(existsSync(dest), false, "a failed staging left a partial ContentRules folder");
+    const warned = stage(vendor, dest, "--optional");
+    assert.equal(warned.status, 0, warned.stderr);
+    assert.match(warned.stdout + warned.stderr, /^warning: .*built-in filter lists/m);
+    assert.doesNotMatch(warned.stdout + warned.stderr, /^error: /m);
+  }
+});
+
+test("a copy that fails midway leaves no half-written list in the bundle", (t) => {
+  const bin = mkdtempSync(join(tmpdir(), "ardia-bin-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(join(bin, "cp"), '#!/bin/sh\nfor last; do :; done\nprintf half > "$last"\nexit 1\n', { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+  for (const args of [[], ["--optional"]]) {
+    const dest = join(mkdtempSync(join(tmpdir(), "ardia-stage-")), "ContentRules");
+    t.after(() => rmSync(dirname(dest), { recursive: true, force: true }));
+    const result = spawnSync(STAGE, [...args, dest], { encoding: "utf8", env: { ...env, UBOL_VENDOR_DIR: seededVendor(t) } });
+    assert.deepEqual(existsSync(dest) ? readdirSync(dest) : [], [], `${args.join(" ") || "a Release build"} left a half-written file in the bundle`);
+    assert.equal(result.status === 0, args.length > 0, result.stderr);
+    assert.match(result.stdout + result.stderr, args.length ? /^warning: /m : /^error: .*could not be copied/m);
+  }
+});
+
+test("staging replaces a list the bundle already holds with the new one", (t) => {
+  const dest = join(mkdtempSync(join(tmpdir(), "ardia-stage-")), "ContentRules");
+  t.after(() => rmSync(dirname(dest), { recursive: true, force: true }));
+  mkdirSync(dest);
+  writeFileSync(join(dest, "easylist.rules"), "an older easylist");
+  writeFileSync(join(dest, "easylist.rules.part"), "half");
+  const result = stage(seededVendor(t), dest);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(dest).sort(), SHIPPED_LISTS.map((id) => `${id}.rules`));
+  assert.equal(readFileSync(join(dest, "easylist.rules"), "utf8"), "deflated easylist");
+});
+
+test("the archive check wants the lists that stand for ads, trackers and cookie banners", (t) => {
+  const lists = Object.fromEntries(["ublock-filters", "easylist", "easyprivacy", "annoyances-cookies"].map((id) => [`${id}.rules`, "deflated"]));
+  assert.equal(spawnSync(CHECK, [fakeApp(t, lists)], { encoding: "utf8" }).status, 0);
+  assert.notEqual(spawnSync(CHECK, [fakeApp(t)], { encoding: "utf8" }).status, 0, "an app with no ContentRules folder passed");
+  for (const id of Object.keys(lists)) {
+    const rest = Object.fromEntries(Object.entries(lists).filter(([name]) => name !== id));
+    assert.notEqual(spawnSync(CHECK, [fakeApp(t, rest)], { encoding: "utf8" }).status, 0, `an app without ${id} passed`);
+    assert.notEqual(spawnSync(CHECK, [fakeApp(t, { ...lists, [id]: "" })], { encoding: "utf8" }).status, 0, `an app with an empty ${id} passed`);
+  }
+});
+
+test("the native release script refuses an archive without the built-in filter lists", () => {
+  assert.match(readFileSync(join(IPHONE, "scripts", "release-ios"), "utf8"), /^"\$contentRules" "\$app" \|\| die /m);
 });

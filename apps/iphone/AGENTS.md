@@ -269,9 +269,16 @@ always the replacement identity.
   update its status in `spec/feature-matrix.json` and run `node scripts/parity-check.mjs`.
 - `scripts/release-ios <build> [--version] [--unsigned | --no-upload | --development [--lab]] [--no-default-browser]`
   takes the Expo script's arguments and runs its checks, plus the identity in every bundle, extension points,
-  background tasks, alternate icons, privacy manifests, per-extension dSYMs and the app group in every signature. It
+  background tasks, alternate icons, privacy manifests, per-extension dSYMs, the built-in filter lists
+  (`scripts/check-content-rules`) and the app group in every signature. It
   rebuilds the Rust core, requires a clean tree and the generator's project, and stamps `ArdiaBuildCommit`,
   `ArdiaBuildDirty` and `ArdiaBuildSource`. `--unsigned` needs no Apple account and sends nothing.
+- The built-in ad, tracker and cookie banner lists come from a `ContentRules` folder in the app bundle
+  (`LiveServices.bundledListIds`). The Ardia target's `Stage Content Rules` build phase runs
+  `scripts/stage-content-rules`, which builds the pinned uBlock Origin Lite rules with
+  `crates/ardia-app/resources/ubol-webkit.sh` (the Mac app's converter) and copies the `.rules` files of the lists it
+  enables by default plus `annoyances-cookies`. A Release build fails without them, a Debug build warns, and without
+  the folder Block Ads falls back to the few dozen hosts in `BuiltInBlockRules.swift`.
 - `ios-release.yml` takes `app: native | expo` (default `native`) for `dry-run`, `upload`, `device`, `listing` and
   `app-store`. `release.yml` passes only `mode`, so the nightly and stable pipeline archives the native app by default
   (pass `app: expo` explicitly as a fallback).

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Fail when an app ships without its built-in ad, tracker and cookie banner lists.
+#
+#   apps/iphone/scripts/check-content-rules <Ardia.app | ContentRules folder>
+#   apps/iphone/scripts/check-content-rules -h | --help
+#
+# The app reads its built-in lists from a ContentRules folder in the bundle (LiveServices.bundledListIds). Without
+# it the Filter lists page is empty and Block Ads falls back to a few dozen hosts. The folder must hold a non-empty
+# <id>.rules file for the list that stands for each kind: ublock-filters and easylist for ads, easyprivacy for
+# trackers and annoyances-cookies for cookie banners (BlockingCategoryKind in BuiltInBlockRules.swift sorts the
+# ids that way). apps/iphone/scripts/stage-content-rules writes the folder, the Ardia target's Stage Content Rules
+# build phase runs it and release-ios checks the archive with this script.
+set -euo pipefail
+
+die() { echo "error: $*" >&2; exit 1; }
+
+case "${1:-}" in
+  -h | --help | "") sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+esac
+dir="$1"
+[ ! -d "$dir/ContentRules" ] || dir="$dir/ContentRules"
+[ -d "$dir" ] || die "$1 is not a folder"
+
+for id in ublock-filters easylist easyprivacy annoyances-cookies; do
+  [ -s "$dir/$id.rules" ] || die "$dir holds no $id.rules, or it is empty: the app ships without its built-in filter lists (apps/iphone/scripts/stage-content-rules)"
+done
+for file in "$dir"/*.rules; do
+  [ -s "$file" ] || die "$file is empty"
+done

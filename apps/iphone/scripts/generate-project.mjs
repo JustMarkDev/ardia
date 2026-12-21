@@ -39,6 +39,7 @@ const targets = [
     runtimePackages: ["ArdiaRuntime"],
     checksCore: true,
     checksIdentity: true,
+    stagesContentRules: true,
     settings: {
       ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-midnight AppIcon-daylight AppIcon-plum AppIcon-ocean AppIcon-mono AppIcon-noir AppIcon-default-flat AppIcon-midnight-flat AppIcon-daylight-flat AppIcon-plum-flat AppIcon-ocean-flat AppIcon-mono-flat AppIcon-noir-flat AppIcon-tinted-plum AppIcon-tinted-plum-dark AppIcon-tinted-blue AppIcon-tinted-blue-dark AppIcon-tinted-purple AppIcon-tinted-purple-dark AppIcon-tinted-pink AppIcon-tinted-pink-dark AppIcon-tinted-red AppIcon-tinted-red-dark AppIcon-tinted-orange AppIcon-tinted-orange-dark AppIcon-tinted-yellow AppIcon-tinted-yellow-dark AppIcon-tinted-green AppIcon-tinted-green-dark",
       ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon",
@@ -205,6 +206,15 @@ const identityCheck = [
 
 const list = (ids) => `(\n${ids.map((value) => `\t\t\t\t${value},`).join("\n")}\n\t\t\t)`;
 
+const contentRulesStage = [
+  'dest="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ContentRules"',
+  'if [ "$CONFIGURATION" = Release ]; then',
+  '  exec "$SRCROOT/scripts/stage-content-rules" "$dest"',
+  "fi",
+  'exec "$SRCROOT/scripts/stage-content-rules" --optional "$dest"',
+  "",
+].join("\n");
+
 const PROJECT_ID = id("project");
 const MAIN_GROUP = id("group", "main");
 const PRODUCTS_GROUP = id("group", "products");
@@ -271,6 +281,11 @@ for (const target of targets) {
     const check = id("phase", target.name, "check-identity");
     add("PBXShellScriptBuildPhase", check, `alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Check App Identity"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "${pbxText(identityCheck)}"; showEnvVarsInLog = 0; `);
     phases.unshift(check);
+  }
+  if (target.stagesContentRules) {
+    const stage = id("phase", target.name, "stage-content-rules");
+    add("PBXShellScriptBuildPhase", stage, `alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); inputFileListPaths = (); inputPaths = (); name = "Stage Content Rules"; outputFileListPaths = (); outputPaths = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = "${pbxText(contentRulesStage)}"; showEnvVarsInLog = 0; `);
+    phases.push(stage);
   }
   const dependencies = [];
   if (target.name === "Ardia") {
