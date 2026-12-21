@@ -57,6 +57,10 @@ if missing:
     sys.exit("error: the release isn't signed with these (crates/ardia-app/resources/release/Ardia.entitlements), so the GPUI app can't ask for them: " + ", ".join(missing))
 PY
 
+if [ "${ARDIA_WAIT_FOR_METAL:-}" = 1 ]; then
+  . "$root/.github/release/mac-setup.sh"
+  wait_bg metal
+fi
 echo "==> Build the GPUI app (release)"
 build_args=(--release --brand release --framework "$framework" --out "$work/out")
 [ "$arch" = arm64 ] || build_args+=(--arch "$arch")

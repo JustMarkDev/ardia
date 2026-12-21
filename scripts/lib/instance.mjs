@@ -369,7 +369,7 @@ export function uboIdOf(app) {
   return UBO_ID;
 }
 
-export async function uboReady(port, { seconds = 90, until = Date.now() + seconds * 1000 } = {}) {
+export async function uboReady(port, { seconds = 90, until = Date.now() + seconds * 1000, onStarted, onTiming } = {}) {
   const left = () => Math.max(1, until - Date.now());
   while (Date.now() < until) {
     const list = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(Math.min(5000, left())) })
@@ -378,11 +378,22 @@ export async function uboReady(port, { seconds = 90, until = Date.now() + second
     if (background) {
       const session = await devtools(background, { connectTimeout: left() }).catch(() => null);
       try {
-        const ready = session && (await session.eval(
-          `self.µBlock?.isReadyPromise ? µBlock.isReadyPromise.then(() => µBlock.supportStats.allReadyAfter ?? "ready") : null`,
-          { timeout: Math.min(10000, left()) },
-        ).catch(() => null));
-        if (ready) return ready;
+        const started = session && (!onStarted || await session.eval("Boolean(self.µBlock?.isReadyPromise)", {
+          timeout: Math.min(10_000, left()),
+        }).catch(() => false));
+        if (started) {
+          onStarted?.();
+          const answer = await session.eval(
+            `self.µBlock?.isReadyPromise ? µBlock.isReadyPromise.then(() => ({
+              ready: µBlock.supportStats.allReadyAfter ?? "ready", origin: self.vAPI?.T0, resolved: Date.now()
+            })) : null`,
+            { timeout: Math.min(onStarted ? 75_000 : 10_000, left()) },
+          ).catch(() => null);
+          if (answer?.ready) {
+            onTiming?.({ origin: answer.origin, resolved: answer.resolved });
+            return answer.ready;
+          }
+        }
       } finally {
         session?.close();
       }

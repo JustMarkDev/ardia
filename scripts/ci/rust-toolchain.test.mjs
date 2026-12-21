@@ -532,8 +532,6 @@ test("GitHub-hosted main keys rotate at UTC window boundaries and default to dai
     assert.equal(action.runs.steps.find((step) => step.id === "key").env.CACHE_WINDOW_HOURS, "${{ inputs.cache_window_hours }}");
     const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8"));
     const lint = jobs["macos-lint"].steps.find((step) => step.id === "env").with;
-    const macos = jobs.macos.steps.find((step) => step.id === "env").with;
-    assert.equal(macos.cache_window_hours, "2");
     writeFileSync(join(dir, "date"), `#!/bin/bash
 [ "$*" = "-u +%Y%m%d%H" ] || exit 2
 echo "$STAMP"
@@ -545,7 +543,7 @@ echo "$STAMP"
       const daily = "main-deadbeef-" + stamp.slice(0, 8);
       assert.equal(scope(stamp), daily);
       assert.equal(scope(stamp, lint.cache_window_hours, "github-hosted", lint.components), daily + "-" + bucket);
-      assert.equal(scope(stamp, macos.cache_window_hours, "self-hosted"), daily + "-" + bucket);
+      assert.equal(scope(stamp, "2", "self-hosted"), daily + "-" + bucket);
     }
     for (const environment of ["github-hosted", "self-hosted"]) {
       for (const invalid of ["0", "-1", "5", "25", "02", "1+1"]) {
@@ -588,7 +586,13 @@ test("rust-env rotates Blacksmith and GitHub-hosted Clippy main keys with the Ru
     }).main_scope);
     const windowedSelfHosted = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted", CACHE_WINDOW_HOURS: "2" });
     assert.match(windowedSelfHosted.main_scope, /^main-deadbeef-\d{8}-\d{2}$/, "explicit cache_window_hours throttles Blacksmith inside a git repo");
-    const first = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/gpui.yml"), "utf8"));
+    const native = jobs.macos.steps.find((step) => step.id === "env").with;
+    const nativeScope = () => mainScopeOutputs(dir, {
+      RUNNER_ENVIRONMENT: "self-hosted", PREFIX: native.cache_prefix,
+      CACHE_WINDOW_HOURS: native.cache_window_hours ?? YAML.parse(ACTION).inputs.cache_window_hours.default,
+    });
+    const first = nativeScope();
     assert.deepEqual(clippyScopes(), [first.main_scope, first.main_scope]);
     assert.match(first.main_scope, /^main-deadbeef-[0-9a-f]{12}$/, "Blacksmith hashes git tree/blob OIDs into a 12-char hex suffix");
     const ghInRepo = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "github-hosted" });
@@ -597,19 +601,19 @@ test("rust-env rotates Blacksmith and GitHub-hosted Clippy main keys with the Ru
     writeFileSync(join(dir, "apps/site/index.html"), "v2\n");
     git("add", "apps/site/index.html");
     git("commit", "-qm", "site only");
-    const afterSite = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    const afterSite = nativeScope();
     assert.equal(afterSite.main_scope, first.main_scope, "unrelated changes outside Rust workspace inputs keep the same scope");
 
     git("sparse-checkout", "init", "--cone");
     git("sparse-checkout", "set", "crates");
-    const sparse = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    const sparse = nativeScope();
     assert.deepEqual(clippyScopes(), [first.main_scope, first.main_scope]);
     assert.equal(sparse.main_scope, first.main_scope, "sparse checkouts resolve the same HEAD:<path> OIDs");
 
     writeFileSync(join(dir, "crates/demo/lib.rs"), "pub fn b() {}\n");
     git("add", "crates/demo/lib.rs");
     git("commit", "-qm", "crate change");
-    const afterCrate = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
+    const afterCrate = nativeScope();
     assert.match(afterCrate.main_scope, /^main-deadbeef-[0-9a-f]{12}$/);
     assert.deepEqual(clippyScopes(), [afterCrate.main_scope, afterCrate.main_scope]);
     assert.equal(YAML.parse(ACTION).runs.steps.find((step) => step.id === "key").env.COMPONENTS, "${{ inputs.components }}");

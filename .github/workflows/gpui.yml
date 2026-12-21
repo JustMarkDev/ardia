@@ -892,7 +892,6 @@ jobs:
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: gpui-macos-v3
-          cache_window_hours: "2"
           lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           metal: "if-needed"
           restore_times: "false"

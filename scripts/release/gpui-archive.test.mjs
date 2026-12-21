@@ -55,6 +55,20 @@ test("the port is built from its own checkout, where rustup reads its toolchain 
   assert.match(result.stderr, /the GPUI app didn't build/);
 });
 
+test("a failed Metal install stops the release before the port bundler runs", (t) => {
+  const tree = fakePort();
+  t.after(() => rmSync(tree, { recursive: true, force: true }));
+  mkdirSync(join(tree, "prep"));
+  writeFileSync(join(tree, "prep/metal.rc"), "1");
+  const result = spawnSync("bash", [archive, tree, "/unused", join(tree, "target"), "0.2.50", "143", "stable", "14.0"], {
+    cwd: root, encoding: "utf8", timeout: 5000,
+    env: { ...process.env, GPUI_TREE: tree, RUNNER_TEMP: tree, ARDIA_WAIT_FOR_METAL: "1" },
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /metal failed/);
+  assert.throws(() => statSync(join(tree, "built-from")), { code: "ENOENT" });
+});
+
 test("release archives build the port with release branding, never the dev build's name and icon", () => {
   const tree = fakePort();
   const dist = mkdtempSync(join(tmpdir(), "gpui-archive-dist-"));

@@ -777,7 +777,7 @@ async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about
       const { messages, rest } = readFrames(Buffer.concat([pending, chunk]));
       pending = rest;
       for (const text of messages) {
-        const { id, method } = JSON.parse(text);
+        const { id, method, params } = JSON.parse(text);
         seen.push(method);
         if (method === crashOn) {
           crashOn = null;
@@ -785,7 +785,7 @@ async function silentDevtools({ targets = [{ id: "t1", type: "page", url: "about
           continue;
         }
         const results = { "Target.createTarget": { targetId: "t1" }, "Target.closeTarget": { success: true }, "Page.enable": {}, "Inspector.enable": {}, "Page.navigate": { frameId: "f1" }, ...answers };
-        if (method in results) socket.write(frame(JSON.stringify({ id, result: typeof results[method] === "function" ? results[method](seen) : results[method] })));
+        if (method in results) socket.write(frame(JSON.stringify({ id, result: typeof results[method] === "function" ? results[method](seen, params) : results[method] })));
       }
     });
   });
@@ -1016,10 +1016,79 @@ test("the blank target opens during uBlock startup, sends no request before read
   }
 });
 
+test("a fixture load during the first title check wakes the next check without a polling delay", async (t) => {
+  let notify, failed, reads = 0;
+  const waits = [];
+  t.mock.method(globalThis, "setTimeout", (done, ms) => { waits.push(ms); done(); });
+  const page = {
+    session: {
+      on(method, handler) {
+        if (method === "Page.loadEventFired") notify = handler;
+        if (method === "Network.loadingFailed") failed = handler;
+      },
+      async send() {},
+      async eval() {
+        failed({ errorText: "net::ERR_BLOCKED_BY_CLIENT" });
+        return ["loaded", "failed"];
+      },
+    },
+    async navigate() {},
+    async evaluate() {
+      if (++reads === 1) {
+        notify?.();
+        return false;
+      }
+      return FIXTURE_TITLE;
+    },
+    async close() {},
+  };
+  const verdict = await checkBlocking({
+    cdpPort: 1, fixture: { url: "fixture" }, deadline: Date.now() + 5000,
+    open: async () => page, load: async () => ({ uboReady: async () => "100 ms" }),
+  });
+  assert.equal(verdict.ok, true, verdict.detail);
+  assert.equal(reads, 2);
+  assert.deepEqual(waits, []);
+  assert.match(verdict.detail, /ms to fixture, .* ms for requests/);
+});
+
+test("uBlock startup releases the WebUI probes before the long readiness wait and preserves the extension clock", async (t) => {
+  const events = [];
+  const timers = [];
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+    timers.push(ms);
+    return schedule(fn, ms, ...args);
+  });
+  const devtools = await silentDevtools({
+    targets: [{ id: "ubo", ...UBO_TARGET }],
+    answers: {
+      "Runtime.evaluate": (_, { expression }) => {
+        const value = vm.runInNewContext(expression, {
+          self: { µBlock: { isReadyPromise: true }, vAPI: { T0: 100 } },
+          µBlock: { isReadyPromise: { then: (fn) => { events.push("resolved"); return fn(); } }, supportStats: { allReadyAfter: "55000 ms" } },
+          Date: { now: () => 55101 },
+        });
+        return { result: { value } };
+      },
+    },
+  });
+  try {
+    const ready = await uboReady(devtools.port, {
+      seconds: 90, onStarted: () => events.push("started"), onTiming: (timing) => events.push(timing),
+    });
+    assert.equal(ready, "55000 ms");
+    assert.deepEqual(events, ["started", "resolved", { origin: 100, resolved: 55101 }]);
+    assert.ok(timers.filter((ms) => ms > 55_000 && ms <= 90_000).length >= 2, "both connection and evaluation allow a cold launch");
+  } finally {
+    await devtools.close();
+  }
+});
+
 test("uboReady and DevTools sends leave no timer holding Node open until their deadline once they answer", async () => {
   const devtools = await silentDevtools({
     targets: [{ id: "ubo", ...UBO_TARGET }],
-    answers: { "Runtime.evaluate": { result: { type: "string", value: "2730 ms" } } },
+    answers: { "Runtime.evaluate": { result: { type: "object", value: { ready: "2730 ms" } } } },
   });
   const before = liveTimers();
   try {

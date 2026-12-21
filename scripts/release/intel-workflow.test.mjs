@@ -168,20 +168,21 @@ test("arm64 smoke jobs run in parallel after signing without waiting on deltas o
   assert.ok(jobs["intel-launch"].steps.some((s) => s.with?.name === "intel-release-zip"));
 });
 
-test("a failed symbol check or cold fetch blocks both unsigned archives", (t) => {
+test("a failed Swift build, symbol check or cold fetch blocks both unsigned archives", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "release-gate-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "prep"));
   writeFileSync(join(dir, "prep/symbols.out"), "verified");
   for (const job of ["build", "intel-build"]) {
-    const gate = runStep(job, "Verify engine symbols and Cargo fetch");
-    for (const symbols of [0, 1]) for (const dependencies of [0, 1]) for (const MATCHED of ["", "hit"]) {
+    const gate = runStep(job, "Verify Swift shims, engine symbols and Cargo fetch");
+    for (const swift of [0, 1]) for (const symbols of [0, 1]) for (const dependencies of [0, 1]) for (const MATCHED of ["", "hit"]) {
+      writeFileSync(join(dir, "prep/swift.rc"), String(swift));
       writeFileSync(join(dir, "prep/symbols.rc"), String(symbols));
       writeFileSync(join(dir, "prep/dependencies.rc"), String(dependencies));
       const result = spawnSync("bash", ["-ec", gate.run], {
-        cwd: fileURLToPath(new URL("../../", import.meta.url)), env: { ...process.env, RUNNER_TEMP: dir, MATCHED }, timeout: 5000,
+        cwd: fileURLToPath(new URL("../../", import.meta.url)), env: { ...process.env, RUNNER_TEMP: dir, MATCHED, ARDIA_SWIFT_SHIMS: join(dir, "prep/swift") }, timeout: 5000,
       });
-      assert.equal(result.status, symbols || (MATCHED ? 0 : dependencies));
+      assert.equal(result.status, swift || symbols || (MATCHED ? 0 : dependencies));
     }
   }
 });
@@ -195,6 +196,7 @@ test("Intel launch verifies the complete artifact against the signing job before
   assert.equal(sign.outputs.zip_id, "${{ steps.intel-zip.outputs.artifact-id }}");
   assert.equal(fast.env.ZIP_ID, "${{ needs.intel-sign-package.outputs.zip_id }}");
   assert.match(fast.run, /--prepare-client .* &[\s\S]*id: process.env.ZIP_ID[\s\S]*await fetchVerifiedArtifact[\s\S]*wait "\$client"/);
+  assert.match(fast.run, /unset GH_TOKEN[\s\S]*arch -x86_64 .*softwareupdate --install-rosetta[\s\S]*rosetta=\$![\s\S]*await fetchVerifiedArtifact[\s\S]*wait "\$rosetta"/);
   assert.equal(fast.env.DIGEST, "${{ needs.intel-sign-package.outputs.zip_digest }}");
   assert.match(fast.run, /await fetchVerifiedArtifact.*DIGEST[\s\S]*verified=true[\s\S]*if \(!\(error instanceof FallbackError\)\) throw error/);
   const fallback = steps.find((step) => step.with?.name === "intel-release-zip");
@@ -420,7 +422,11 @@ test("both Mac builds reuse only matching Swift invocations and pass Metal throu
     const start = steps.findIndex((s) => s.run?.includes("start_bg swift"));
     assert.ok(start > 0 && start < steps.findIndex((s) => s.id === "gpui-cache"));
     assert.match(steps[start].run, /ARDIA_SWIFT_SHIMS=.*GITHUB_ENV/);
-    assert.match(steps.find((s) => s.name === "Build").run, /wait_bg swift[\s\S]*scripts\/release.sh/);
+    const build = steps.findIndex((s) => s.name === "Build");
+    const verify = steps.findIndex((s) => s.run?.includes("wait_bg swift"));
+    assert.match(steps[build].run, /scripts\/release.sh/);
+    assert.ok(build < verify && verify < steps.findIndex((s) => s.run?.includes("start_bg archive")));
+    assert.match(steps[verify].run, /if \[ -n "\$\{ARDIA_SWIFT_SHIMS:-\}" \]; then wait_bg swift; fi/);
     const tree = join(dir, name);
     const swift = join(tree, "crates/ardia-app/swift");
     const folder = join(tree, "prepared");
@@ -438,7 +444,7 @@ echo compiled > "$2"
     assert.equal(prepared.status, 0, prepared.stderr.toString());
     env.PATH = folder + ":" + env.PATH;
     const xcrun = (...args) => {
-      const result = spawnSync("xcrun", args, { env, encoding: "utf8" });
+      const result = spawnSync("xcrun", args, { env, encoding: "utf8", timeout: 5000 });
       assert.equal(result.status, 0, result.stderr);
       return result.stdout + result.stderr;
     };
@@ -448,6 +454,12 @@ echo compiled > "$2"
       "-Xlinker", "@rpath/libardia_popovers.dylib", "-module-name", "ArdiaPopovers", "-target", ARDIA_ARCH + "-apple-macos12.0",
       flag, "-swift-version", "5", "-o", join(tree, "libardia_popovers.dylib"), source);
     assert.match(compile("-O"), /Reused libardia_popovers/);
+    mkdirSync(join(tree, "prep"));
+    env.RUNNER_TEMP = tree;
+    env.ARDIA_SWIFT_SHIMS = folder;
+    writeFileSync(join(tree, "prep/swift.rc"), "0");
+    writeFileSync(join(tree, "prep/swift.log"), "joined Swift preparation");
+    assert.match(compile("-Onone"), /joined Swift preparation/);
     assert.doesNotMatch(compile("-Onone"), /Reused/);
     writeFileSync(source, "changed");
     assert.doesNotMatch(compile("-O"), /Reused/);

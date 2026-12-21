@@ -319,7 +319,7 @@ test("macOS Clippy runs only in the scoped lint job with Metal and a separate pr
   for (const [id, job] of Object.entries(jobs)) {
     for (const step of job.steps ?? []) {
       if (step.uses === "./.github/actions/rust-env") {
-        assert.equal(step.with.cache_window_hours, id === "macos" || id === "macos-lint" ? "2" : undefined, id);
+        assert.equal(step.with.cache_window_hours, id === "macos-lint" ? "2" : undefined, id);
       }
     }
   }
@@ -1296,7 +1296,9 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.ok(index("metal") < fetch && fetch < setup);
     assert.match(steps[fetch].run, /wait_bg rustup[\s\S]*if \[ -z "\$MATCHED" \][\s\S]*cd "\$GPUI_TREE"[\s\S]*cargo fetch --locked --target "\$target"/);
     assert.match(steps[finish].run, /start_bg symbols scripts\/lib\/engine-symbols-published/);
-    assert.match(steps[finish].run, /wait_bg metal/);
+    assert.doesNotMatch(steps[finish].run, /wait_bg metal/);
+    assert.equal(steps[build].env.ARDIA_WAIT_FOR_METAL, "1");
+    assert.match(repoFile("scripts/release/gpui-archive.sh"), /ARDIA_WAIT_FOR_METAL[\s\S]*wait_bg metal[\s\S]*"\$gpui\/scripts\/build-gpui-macos.sh" "\$\{build_args/);
     const archive = steps.findIndex((step) => step.run?.includes("start_bg archive"));
     const verify = steps.findIndex((step) => step.run?.includes("wait_bg symbols"));
     assert.ok(build < verify && verify < archive && archive < index("prepare-cache"));

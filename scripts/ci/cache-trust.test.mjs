@@ -87,13 +87,13 @@ test("a matching main lock skips the immutable PR key and only a miss enables th
   assert.equal(rust.outputs.save.value, "${{ steps.policy.outputs.save }}");
 });
 
-test("GPUI macOS native and lint jobs throttle main cache saves under the Rust save policy", () => {
+test("GPUI macOS native and lint jobs share source-keyed main caches under the Rust save policy", () => {
   const { jobs } = parse(readFileSync(new URL("../../.github/workflows/gpui.yml", import.meta.url), "utf8"));
   for (const [id, prefix] of [["macos", "gpui-macos-v3"], ["macos-lint", "gpui-macos-clippy-v2"]]) {
     const { steps } = jobs[id];
     const rust = steps.find((step) => step.uses === "./.github/actions/rust-env");
     assert.equal(rust.with.cache_prefix, prefix, id);
-    assert.equal(rust.with.cache_window_hours, "2", id);
+    assert.equal(rust.with.cache_window_hours, id === "macos-lint" ? "2" : undefined, id);
     assert.equal(rust.with.fallback_cache_prefix, undefined, id);
     const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
     for (const key of ["key_prefix", "lock", "save", "main_scope"]) {
