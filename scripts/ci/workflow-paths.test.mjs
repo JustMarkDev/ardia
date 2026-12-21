@@ -1410,10 +1410,18 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.match(repoFile("scripts/release/gpui-archive.sh"), /ARDIA_WAIT_FOR_METAL[\s\S]*wait_bg metal[\s\S]*"\$gpui\/scripts\/build-gpui-macos.sh" "\$\{build_args/);
     const archive = steps.findIndex((step) => step.run?.includes("start_bg archive"));
     const verify = steps.findIndex((step) => step.run?.includes("wait_bg symbols"));
-    assert.ok(build < verify && verify < archive && archive < index("prepare-cache"));
+    assert.ok(build < archive && archive < verify && verify < index("prepare-cache"));
     assert.match(steps[verify].run, /ARDIA_METAL_STATUS_FILE[\s\S]*wait_bg metal[\s\S]*wait_bg symbols[\s\S]*wait_bg dependencies/);
     assert.equal(steps[verify].env.MATCHED, steps[fetch].env.MATCHED);
     assert.ok(build < index("prepare-cache") && index("prepare-cache") < index("enable-fast-zstd") && index("enable-fast-zstd") < index("save-gpui-cache") && index("save-gpui-cache") < index("restore-default-zstd"));
+    if (id === "build") {
+      assert.match(steps[finish].run, /wait_bg sources[\s\S]*engine\/engine-key\.sh" --platform macos > "\$prep\/engine\.key" &[\s\S]*p_times=\$![\s\S]*wait "\$p_times"/);
+      assert.equal(steps[index("enable-fast-zstd")].if, steps[index("save-gpui-cache")].if);
+    } else {
+      assert.ok(index("save-gpui-cache") < index("save-rustup-cache") && index("save-rustup-cache") < index("restore-default-zstd"));
+      assert.match(steps[index("enable-fast-zstd")].if, /steps\.gpui-cache\.outputs\.cache-hit != 'true'/);
+      assert.match(steps[index("enable-fast-zstd")].if, /steps\.rustup-cache\.outputs\.cache-hit != 'true'/);
+    }
     const prepare = steps[index("prepare-cache")];
     assert.match(prepare.run, /gpui-cache-times\.py" record "\$PORT_SHA" "\$GPUI_TARGET_DIR\/gpui-source-times\.json"\) &\s+times_pid=\$!/);
     assert.match(prepare.run, /wait "\$metal_pid"/);
@@ -1423,7 +1431,6 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.match(prepare.run, /find "\$GPUI_TARGET_DIR" -maxdepth 6 -type d \\\( -name deps -o -name \.fingerprint -o -name 'gpui-\*' \\\) -prune/);
     assert.match(prepare.run, /find "\$GPUI_TARGET_DIR" -type d \\\( -name \.fingerprint -o -name 'gpui-\*' \\\) -prune -o -type f \\\( -name '\*\.d' -o -name '\*\.rcgu\.o' \\\) -exec rm -f \{\} \+/);
     assert.equal(prepare.if, steps[index("save-gpui-cache")].if);
-    assert.equal(steps[index("enable-fast-zstd")].if, steps[index("save-gpui-cache")].if);
     assert.match(steps[index("enable-fast-zstd")].run, /exec zstd -T0 -1 "\$@"/);
     assert.equal(steps[index("restore-default-zstd")].if, "always()");
     assert.match(steps[index("restore-default-zstd")].run, /rm -f "\$RUNNER_TEMP\/gpui-release-zstd\/zstdmt"/);
@@ -1433,6 +1440,13 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
       assert.ok(step.run.includes('metal-inputs.py ' + command + ' "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"'));
     }
   }
+  const uboUpload = jobs["ubo-seed"].steps.find((s) => s.uses?.startsWith("actions/upload-artifact@") && s.with?.name === "ubo-seeded");
+  assert.equal(uboUpload?.with["compression-level"], 1);
+  const gpuiJobs = YAML.parse(workflow("gpui.yml")).jobs;
+  const dmgUpload = gpuiJobs.bundle.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@") && s.with?.name?.endsWith("-macos-dmg"));
+  assert.equal(dmgUpload?.with["compression-level"], 0);
+  const macReportUpload = gpuiJobs.macos.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@") && s.with?.name === "gpui-report-macos");
+  assert.equal(macReportUpload?.with["compression-level"], 1);
 });
 
 test("Mac release builds hand each unsigned archive to its matching signing job", () => {

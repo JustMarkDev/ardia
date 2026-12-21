@@ -262,8 +262,8 @@ test("release Cargo caches scope on main, fall back to main read-only, and hash 
       assert.equal(rust.with["restore-keys"], toolchainKey("host"));
       assert.equal(rustSave.with.key, "${{ steps.rustup-cache.outputs.cache-primary-key }}");
       assert.equal(rustSave.with.path, rust.with.path);
-      assert.ok(steps.findIndex((step) => step.run?.includes("wait_bg rustup")) < steps.indexOf(rustSave));
-      assert.ok(steps.indexOf(rustSave) < steps.findIndex((step) => step.name === "Fetch the Intel engine"));
+      assert.ok(steps.findIndex((step) => step.id === "enable-fast-zstd") < steps.indexOf(rustSave));
+      assert.ok(steps.indexOf(rustSave) < steps.findIndex((step) => step.id === "restore-default-zstd"));
     } else {
       assert.equal(rustSave, undefined);
     }
@@ -438,7 +438,8 @@ test("both Mac builds reuse only matching Swift invocations and pass Metal throu
     const build = steps.findIndex((s) => s.name === "Build");
     const verify = steps.findIndex((s) => s.run?.includes("wait_bg swift"));
     assert.match(steps[build].run, /scripts\/release.sh/);
-    assert.ok(build < verify && verify < steps.findIndex((s) => s.run?.includes("start_bg archive")));
+    const archive = steps.findIndex((s) => s.run?.includes("start_bg archive"));
+    assert.ok(build < archive && archive < verify && verify < steps.findIndex((s) => s.id === "prepare-cache"));
     assert.match(steps[verify].run, /if \[ -n "\$\{ARDIA_SWIFT_SHIMS:-\}" \]; then wait_bg swift; fi/);
     const tree = join(dir, name);
     const swift = join(tree, "crates/ardia-app/swift");

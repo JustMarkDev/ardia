@@ -789,19 +789,20 @@ jobs:
           (
             wait_bg sources
             cd "$GPUI_TREE"
-            python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" restore "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json"
+            python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" restore "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json" &
+            p_restore=$!
+            "$GPUI_TREE/engine/engine-key.sh" --platform macos > "$prep/engine.key" &
+            p_key=$!
+            status=0
+            wait "$p_restore" || status=1
+            wait "$p_key" || status=1
+            exit "$status"
           ) &
           p_times=$!
           wait_bg engine
           framework=$(cat "$prep/engine.out")
           [ -n "$framework" ] || { echo "::error::no published engine for the GPUI app's engine key: publish it with scripts/publish-engine.sh"; exit 1; }
-          key=$("$GPUI_TREE/engine/engine-key.sh" --platform macos)
           engine_tag=$(awk '{ print $2; exit }' "$(dirname "$framework")/.complete")
-          {
-            echo "ARDIACORE_FRAMEWORK=$framework"
-            echo "ARDIACORE_FRAMEWORK_ENGINE=$key"
-            echo "ENGINE_TAG=$engine_tag"
-          } >> "$GITHUB_ENV"
           scripts/engine/ci/release-eligible.sh --dir "$(dirname "$framework")" &
           p_elig=$!
           tag="${engine_tag:-$(sed -n '1s/^.* version=\([^ ]*\).*$/\1/p' "$(dirname "$framework")/engine-match")}"
@@ -809,6 +810,13 @@ jobs:
           start_bg symbols scripts/lib/engine-symbols-published.sh "$tag" "$framework"
           wait "$p_times"
           wait "$p_elig"
+          key=$(cat "$prep/engine.key")
+          [ -n "$key" ] || { echo "::error::failed to compute macOS engine key"; exit 1; }
+          {
+            echo "ARDIACORE_FRAMEWORK=$framework"
+            echo "ARDIACORE_FRAMEWORK_ENGINE=$key"
+            echo "ENGINE_TAG=$engine_tag"
+          } >> "$GITHUB_ENV"
           echo "- GPUI port: \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
       - *release-videos
       - name: Clear the uBlock Origin the target cache holds
@@ -842,6 +850,15 @@ jobs:
             export APPCAST_BASE=none
           fi
           scripts/release.sh "${args[@]}"
+      - &mac-archive
+        name: Pack unsigned archive
+        if: steps.paths.outcome == 'success'
+        env:
+          DIST: ${{ steps.paths.outputs.dist }}
+        run: |
+          set -euo pipefail
+          . .github/release/mac-setup.sh
+          start_bg archive bash .github/release/pack-build.sh
       - &mac-verify
         name: Verify Swift shims, engine symbols and Cargo fetch
         if: steps.paths.outcome == 'success'
@@ -854,15 +871,6 @@ jobs:
           wait_bg symbols
           cat "$prep/symbols.out"
           if [ -z "$MATCHED" ]; then wait_bg dependencies; fi
-      - &mac-archive
-        name: Pack unsigned archive
-        if: steps.paths.outcome == 'success'
-        env:
-          DIST: ${{ steps.paths.outputs.dist }}
-        run: |
-          set -euo pipefail
-          . .github/release/mac-setup.sh
-          start_bg archive bash .github/release/pack-build.sh
       - id: prepare-cache
         if: ${{ success() && steps.gpui-cache.outputs.cache-hit != 'true' }}
         env: &release-cache-env
@@ -1544,6 +1552,7 @@ jobs:
             ${{ runner.temp }}/gpui-ubo/ubo/ext/
             ${{ runner.temp }}/gpui-ubo/ubo/.version
           include-hidden-files: true
+          compression-level: 1
           retention-days: 1
           if-no-files-found: error
 
@@ -1690,12 +1699,6 @@ jobs:
         env: *release-metal-env
         run: *release-metal
       - *mac-fetch
-      - id: save-rustup-cache
-        if: needs.preflight.outputs.cache_scope == 'true' && steps.rustup-cache.outcome == 'success' && steps.rustup-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ steps.cargo-inputs.outputs.path }}
-          key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
       - *mac-node-check
       - *mac-node-fallback
       - name: Fetch the Intel engine
@@ -1757,15 +1760,18 @@ jobs:
             export APPCAST_FLOOR_BASE="file://$prep/arm64-feed.xml"
           fi
           scripts/release.sh "${args[@]}"
-      - *mac-verify
       - *mac-archive
+      - *mac-verify
       - id: prepare-cache
         if: ${{ success() && steps.engine.outputs.available == 'true' && steps.gpui-cache.outputs.cache-hit != 'true' }}
         env: *release-cache-env
         run: *prepare-release-cache
       - id: enable-fast-zstd
         name: Compress macOS release Cargo cache with fast zstd
-        if: ${{ success() && steps.engine.outputs.available == 'true' && steps.gpui-cache.outputs.cache-hit != 'true' }}
+        if: >-
+          ${{ success() && steps.engine.outputs.available == 'true' &&
+          (steps.gpui-cache.outputs.cache-hit != 'true' ||
+          (needs.preflight.outputs.cache_scope == 'true' && steps.rustup-cache.outcome == 'success' && steps.rustup-cache.outputs.cache-hit != 'true')) }}
         run: *release-fast-zstd
       - id: save-gpui-cache
         if: ${{ success() && steps.engine.outputs.available == 'true' && steps.gpui-cache.outputs.cache-hit != 'true' }}
@@ -1777,6 +1783,12 @@ jobs:
             ~/.cargo/git/db
             .gpui-target
           key: *cargo-x86-64
+      - id: save-rustup-cache
+        if: needs.preflight.outputs.cache_scope == 'true' && steps.rustup-cache.outcome == 'success' && steps.rustup-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.cargo-inputs.outputs.path }}
+          key: ${{ steps.rustup-cache.outputs.cache-primary-key }}
       - *release-default-zstd
       - *clean-checkout
       - *mac-wait-archive

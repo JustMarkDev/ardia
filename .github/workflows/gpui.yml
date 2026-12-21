@@ -1011,6 +1011,7 @@ jobs:
           name: gpui-report-macos
           path: ${{ runner.temp }}/macos.json
           if-no-files-found: error
+          compression-level: 1
           overwrite: true
           retention-days: 7
       - id: film-bundle
