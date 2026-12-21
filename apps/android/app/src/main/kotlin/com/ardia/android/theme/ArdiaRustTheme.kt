@@ -56,7 +56,7 @@ fun appearanceOf(values: Map<SettingKey, SettingValue>): ThemeChoice {
     return ThemeChoice(
         color = text(SettingKey.COLOR),
         wallpaperColors = flag(SettingKey.DYNAMIC_COLORS),
-        scheme = text(SettingKey.SCHEME_CHOICE) ?: "matchMac",
+        scheme = text(SettingKey.SCHEME_CHOICE) ?: "system",
         material = materialYouOn(values),
         customTheme = text(SettingKey.CUSTOM_THEME),
         presetThemes = text(SettingKey.PRESET_THEMES),

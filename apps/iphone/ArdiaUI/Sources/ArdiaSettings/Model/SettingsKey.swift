@@ -57,7 +57,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .barTint: .text(BarTint.none.rawValue)
     case .tintNewTabMenu: .bool(false)
     case .interfaceStyle: .text(InterfaceStyle.glass.rawValue)
-    case .schemeChoice: .text(SchemeChoice.matchMac.rawValue)
+    case .schemeChoice: .text(SchemeChoice.system.rawValue)
     case .glassClarity: .number(0.5)
     case .keepsPlaying, .autoPictureInPicture: .bool(true)
     case .miniPlayer: .bool(true)

@@ -138,5 +138,8 @@ class DeckGeometryTest {
         assertTrue(ThemeChoice(null, null, "dark").appliedDark(synced = null, systemDark = false))
         assertFalse(ThemeChoice(null, null, "light").appliedDark(synced = null, systemDark = true))
         assertTrue(ThemeChoice(null, null, "matchMac").appliedDark(synced = null, systemDark = true))
+        assertEquals("system", com.ardia.android.theme.appearanceOf(emptyMap()).scheme)
+        assertEquals("system", offeredScheme("matchMac", offersSync = false))
+        assertEquals("matchMac", offeredScheme("matchMac", offersSync = true))
     }
 }

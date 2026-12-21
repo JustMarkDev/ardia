@@ -53,22 +53,23 @@ internal class MenuItems {
 
     @Composable
     fun Content(containerColor: Color) {
+        val visible = groups.filter { it.isNotEmpty() }
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing),
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing + 2.dp),
         ) {
-            groups.forEachIndexed { index, items ->
+            visible.forEachIndexed { index, items ->
                 DropdownMenuGroup(
-                    shapes = MenuDefaults.groupShape(index, groups.size),
+                    shapes = MenuDefaults.groupShape(index, visible.size),
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = containerColor,
                     contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
                     items.forEachIndexed { position, item ->
                         val first = index == 0 && position == 0
-                        val last = index == groups.lastIndex && position == items.lastIndex
+                        val last = index == visible.lastIndex && position == items.lastIndex
                         val shape = when {
                             first && last -> MenuDefaults.selectedItemShape
                             first -> MenuDefaults.leadingItemShape

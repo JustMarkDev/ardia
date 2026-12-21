@@ -203,7 +203,7 @@ settings! {
     BarTint = "settings.barTint", Kind::Choice(BAR_TINTS), SettingValue::Text("none".into());
     TintNewTabMenu = "settings.tintNewTabMenu", Kind::Flag, SettingValue::Bool(false);
     InterfaceStyle = "settings.interfaceStyle", Kind::Choice(INTERFACE), SettingValue::Text("glass".into());
-    SchemeChoice = "settings.schemeChoice", Kind::Choice(SCHEMES), SettingValue::Text("matchMac".into());
+    SchemeChoice = "settings.schemeChoice", Kind::Choice(SCHEMES), SettingValue::Text("system".into());
     ReaderSizeStep = "reader.sizeStep", Kind::Number { min: 0.0, max: 6.0, step: 1.0 }, SettingValue::Number(2.0);
     KeyboardHeights = "search.keyboardHeights", Kind::Pattern(keyboard_heights), SettingValue::Text(String::new());
     ReaderSerif = "reader.serif", Kind::Flag, SettingValue::Bool(true);
