@@ -39,7 +39,7 @@ extension SystemIntegration {
 
   func openTabEntity(id: String) -> TabEntity? {
     guard let clean = IntentInput.tabID(id), let tab = openTabs().first(where: { $0.id.lowercased() == clean }) else { return nil }
-    return TabEntity(tab, icon: icons.icon(for: tab.url))
+    return TabEntity(tab, icon: icons.cachedIcon(for: tab.url))
   }
 
   func openTabIDs(for entities: [TabEntity]) -> [String] {

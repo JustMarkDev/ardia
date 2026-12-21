@@ -58,18 +58,18 @@ public nonisolated struct BookmarkEntityQuery: EntityStringQuery {
   public func entities(for identifiers: [BookmarkEntity.ID]) async throws -> [BookmarkEntity] {
     let wanted = Set(identifiers.compactMap(IntentInput.bookmarkID))
     guard let integration = SystemIntegration.current else { return [] }
-    return await integration.bookmarks().filter { wanted.contains($0.id) }.compactMap(integration.entity)
+    return await integration.entities(integration.bookmarks().filter { wanted.contains($0.id) })
   }
 
   @MainActor
   public func suggestedEntities() async throws -> [BookmarkEntity] {
     guard let integration = SystemIntegration.current, integration.revealsBrowsingData else { return [] }
-    return await integration.bookmarks().prefix(Self.suggestionLimit).compactMap(integration.entity)
+    return await integration.entities(Array(integration.bookmarks().prefix(Self.suggestionLimit)))
   }
 
   @MainActor
   public func entities(matching string: String) async throws -> [BookmarkEntity] {
     guard let integration = SystemIntegration.current, integration.revealsBrowsingData else { return [] }
-    return BookmarkCatalog.matching(string, in: await integration.bookmarks(), limit: Self.matchLimit).compactMap(integration.entity)
+    return await integration.entities(BookmarkCatalog.matching(string, in: integration.bookmarks(), limit: Self.matchLimit))
   }
 }

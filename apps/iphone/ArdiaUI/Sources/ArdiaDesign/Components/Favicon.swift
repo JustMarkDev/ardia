@@ -15,7 +15,7 @@ public enum FaviconPlate: Sendable {
   }
 }
 
-public enum FaviconSize {
+public nonisolated enum FaviconSize {
   public static let bar: CGFloat = 16
   public static let pill: CGFloat = 13
   public static let row: CGFloat = 20

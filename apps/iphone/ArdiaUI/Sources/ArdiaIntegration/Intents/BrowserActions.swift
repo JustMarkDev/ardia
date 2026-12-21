@@ -61,7 +61,8 @@ extension SystemIntegration {
     case .saved: break
     }
     bookmarksChanged()
-    return await bookmarks().first(where: { $0.url == page.url }).flatMap(entity)
+    guard let saved = await bookmarks().first(where: { $0.url == page.url }) else { return nil }
+    return await entities([saved]).first
   }
 
   func bookmark(tab: TabEntity, name: String?) async throws(IntentFailure) -> BookmarkEntity? {
