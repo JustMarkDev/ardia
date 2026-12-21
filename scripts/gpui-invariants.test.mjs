@@ -5467,3 +5467,15 @@ test("a desktop engine serves page views exactly when its host answers the nativ
       `${path}: a find bar must take the keyboard from a page that holds it before focusing its field, or typing goes to the page`);
   }
 });
+
+test("every DirectWrite glyph run is placed by its bidi level, so right-to-left text runs from its end (#12818)", () => {
+  const renderers = execFileSync("git", ["ls-files", "*.rs"], { cwd: root, encoding: "utf8" })
+    .split("\n")
+    .filter((path) => path && /fn DrawGlyphRun\(/.test(read(path)));
+  assert.ok(renderers.length, "a DirectWrite text renderer implements DrawGlyphRun");
+  for (const path of renderers) {
+    const draw = block(withoutComments(read(path)), /fn DrawGlyphRun\(([\s\S]*?)\n    fn Draw(?!GlyphRun)/, `${path} DrawGlyphRun`);
+    assert.match(draw, /glyphrun\.bidiLevel % 2 == 1/, `${path}: an odd bidi level runs right to left`);
+    assert.match(draw, /if pen\.right_to_left \{\s*glyphs\.reverse\(\);/, `${path}: right-to-left glyphs come out in visual order`);
+  }
+});

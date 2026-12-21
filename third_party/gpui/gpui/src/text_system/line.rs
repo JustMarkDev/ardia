@@ -2071,6 +2071,36 @@ mod tests {
     }
 
     #[test]
+    fn a_right_to_left_run_splits_by_byte_index() {
+        let line = make_shaped_line(
+            "אבגד",
+            &[(6, 0.0), (4, 10.0), (2, 20.0), (0, 30.0)],
+            40.0,
+            &[],
+        );
+        let mut cursor = line.cursor();
+        for (boundary, expected) in [(2, "א"), (4, "ב"), (6, "ג"), (8, "ד")] {
+            let piece = cursor.take_until(boundary);
+            assert_eq!(piece.text.as_ref(), expected);
+            let indices: Vec<usize> = piece
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
+                .collect();
+            assert_eq!(indices, vec![0], "{expected}");
+        }
+        let (left, right) = line.split_at(4);
+        let indices = |line: &ShapedLine| -> Vec<usize> {
+            line.runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
+                .collect()
+        };
+        assert_eq!(indices(&left), vec![2, 0]);
+        assert_eq!(indices(&right), vec![2, 0]);
+    }
+
+    #[test]
     fn test_cursor_preserves_existing_visual_order_splitting() {
         let line = make_shaped_line("abc", &[(0, 0.0), (2, 10.0), (1, 20.0)], 30.0, &[]);
         let mut cursor = line.cursor();
