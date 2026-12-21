@@ -184,6 +184,14 @@ fn icloud_metadata_touches_never_wake_a_changed_paths_watcher() {
     );
     watcher.watch(vec![folder.to_str().unwrap().to_owned()]);
     assert!(watcher.watching());
+    watcher.detach_stream();
+    assert_eq!(
+        watcher
+            .live_streams()
+            .load(std::sync::atomic::Ordering::Acquire),
+        0
+    );
+    while rx.try_recv().is_ok() {}
     let file = real.join("chain/scope/one.nns");
     let (batch_done, batches) = mpsc::channel();
     let done = batch_done.clone();

@@ -538,4 +538,8 @@ impl FolderWatcher {
         let inner = unsafe { &*self.inner };
         Arc::clone(&inner.state.lock().streams)
     }
+
+    pub(super) fn detach_stream(&self) {
+        self.post(true, |info| stop_stream(&mut info.inner().state.lock()));
+    }
 }
