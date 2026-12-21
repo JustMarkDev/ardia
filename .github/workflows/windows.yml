@@ -310,7 +310,7 @@ jobs:
         run: &start-defender-script |
           trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
           cd "$RUNNER_TEMP"
-          rm -f defender.pid defender.status defender.log
+          rm -f defender.pid defender.status defender.log defender.started
           cat > defender-exclusions.ps1 <<'PS1'
           $ErrorActionPreference = "Stop"
           try {
@@ -346,6 +346,7 @@ jobs:
           mv defender.pid.part defender.pid
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File defender-exclusions.ps1
           BASH
+          date +%s > defender.started
           nohup bash defender-worker.sh >/dev/null 2>&1 </dev/null &
       - &windows-git
         name: Line endings as committed
@@ -469,8 +470,14 @@ jobs:
         run: &join-defender-script |
           trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
           cd "$RUNNER_TEMP"
+          budget=15
+          if [[ -f defender.started ]] && read -r started < defender.started && [[ $started =~ ^[0-9]+$ ]]; then
+            now=$(date +%s)
+            elapsed=$(( now > started ? now - started : 0 ))
+            budget=$(( elapsed < 15 ? 15 - elapsed : 0 ))
+          fi
           SECONDS=0
-          while [[ ! -f defender.status && $SECONDS -lt 15 ]]; do
+          while [[ ! -f defender.status && $SECONDS -lt $budget ]]; do
             sleep 0.25
           done
           if [[ -f defender.log ]]; then
@@ -482,7 +489,7 @@ jobs:
               echo "::warning::Defender setup exited with status $result"
             fi
           else
-            echo "::warning::Defender setup timed out after waiting 15 seconds"
+            echo "::warning::Defender setup timed out after 15 seconds (waited ${budget} seconds after setup)"
             if [[ -f defender.pid ]] && read -r pid winpid < defender.pid &&
                [[ $pid =~ ^[1-9][0-9]*$ && $winpid =~ ^[1-9][0-9]*$ ]] &&
                [[ $(cat "/proc/$pid/winpid" 2>/dev/null) == "$winpid" ]]; then

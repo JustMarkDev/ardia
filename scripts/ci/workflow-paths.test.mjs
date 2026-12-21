@@ -3157,6 +3157,50 @@ test("Windows Defender timeout only terminates the matching native worker tree",
   }
 });
 
+test("Windows Defender join deducts elapsed setup time from the 15-second wait budget", () => {
+  const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-arm64"];
+  const wait = steps.find((step) => step.name === "Wait for Windows Defender exclusions").run;
+  const expired = mkdtempSync(join(tmpdir(), "defender-expired-"));
+  try {
+    writeFileSync(join(expired, "defender.started"), `${Math.floor(Date.now() / 1000) - 20}\n`);
+    writeFileSync(join(expired, "defender.pid"), "1234 5678\n");
+    const mock = `
+      sleep() { echo slept > slept; return 1; }
+      cat() { [[ $1 == /proc/1234/winpid ]] && echo 5678; }
+      taskkill.exe() { echo "$*" > killed; }
+    `;
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", mock + wait], {
+      encoding: "utf8", timeout: 5000, env: { ...process.env, RUNNER_TEMP: expired },
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.ok(!existsSync(join(expired, "slept")));
+    assert.equal(readFileSync(join(expired, "killed"), "utf8"), "//PID 5678 //T //F\n");
+    assert.match(result.stdout, /::warning::Defender setup timed out after 15 seconds \(waited 0 seconds after setup\)/);
+  } finally {
+    rmSync(expired, { recursive: true, force: true });
+  }
+  const partial = mkdtempSync(join(tmpdir(), "defender-partial-"));
+  try {
+    writeFileSync(join(partial, "defender.started"), "1000\n");
+    writeFileSync(join(partial, "defender.pid"), "1234 5678\n");
+    const mock = `
+      date() { echo 1010; }
+      sleep() { echo tick >> ticks; SECONDS=$((SECONDS + 5)); }
+      cat() { [[ $1 == /proc/1234/winpid ]] && echo 5678; }
+      taskkill.exe() { echo "$*" > killed; }
+    `;
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", mock + wait], {
+      encoding: "utf8", timeout: 5000, env: { ...process.env, RUNNER_TEMP: partial },
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(readFileSync(join(partial, "ticks"), "utf8"), "tick\n");
+    assert.equal(readFileSync(join(partial, "killed"), "utf8"), "//PID 5678 //T //F\n");
+    assert.match(result.stdout, /::warning::Defender setup timed out after 15 seconds \(waited 5 seconds after setup\)/);
+  } finally {
+    rmSync(partial, { recursive: true, force: true });
+  }
+});
+
 test("Windows package cache restores host and target fingerprints without rebuilding or hiding edits", (t) => {
   const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-x64-build"];
   const cache = windowsCacheScripts(steps);
