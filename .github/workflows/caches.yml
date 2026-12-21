@@ -178,12 +178,12 @@ jobs:
           --newest-only apt-v2-ubuntu-24.04-x86_64-linux-release-tar-
           --newest-only apt-v2-ubuntu-24.04-x86_64-linux-release-deb-
           --newest-only apt-v2-ubuntu-24.04-x86_64-linux-release-rpm-
-          --newest-only apt-v2-ubuntu-24.04-x86_64-linux-release-appimage-
+          --drop-prefix apt-v2-ubuntu-24.04-x86_64-linux-release-appimage-
           --newest-only apt-v2-ubuntu-24.04-x86_64-linux-release-flatpak-
           --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-tar-
           --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-deb-
           --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-rpm-
-          --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-appimage-
+          --drop-prefix apt-v2-ubuntu-24.04-aarch64-linux-release-appimage-
           --newest-only apt-v2-ubuntu-24.04-aarch64-linux-release-flatpak-
           --newest-only apt-v3-ubuntu-24.04-x86_64-linux-verify-
           --newest-only apt-v3-ubuntu-24.04-aarch64-linux-verify-

@@ -584,7 +584,7 @@ jobs:
         run: *prepare_binary_tools
       - id: apt-meta
         run: |
-          echo "key=apt-v2-ubuntu-24.04-${{ env.MACHINE }}-linux-release-${{ matrix.lane }}-$(( $(date +%s) / (6 * 86400) ))" >> "$GITHUB_OUTPUT"
+          echo "key=apt-v2-ubuntu-24.04-${{ env.MACHINE }}-linux-release-${{ matrix.lane == 'appimage' && 'deb' || matrix.lane }}-$(( $(date +%s) / (6 * 86400) ))" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - id: apt-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

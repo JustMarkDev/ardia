@@ -380,6 +380,8 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     "root-node-modules-",
     "gpui-release-target-arm64-v3-",
     "gpui-release-target-x86_64-v2-",
+    "apt-v2-ubuntu-24.04-x86_64-linux-release-appimage-",
+    "apt-v2-ubuntu-24.04-aarch64-linux-release-appimage-",
   ];
   const newestOnlyPrefixes = [
     "gpui-release-target-arm64-v4-",
@@ -394,10 +396,10 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     "gpui-smoke-zips-v1-", "sparkle-sdk-v1-", "ios-release-macos-v1-", "mobile-core-macos-v2-",
     "mobile-core-gradle-v3-", "mobile-core-spm-checkouts-v1-", "mobile-core-ardia-ui-v1-",
     "apt-v2-ubuntu-24.04-x86_64-linux-release-tar-", "apt-v2-ubuntu-24.04-x86_64-linux-release-deb-",
-    "apt-v2-ubuntu-24.04-x86_64-linux-release-rpm-", "apt-v2-ubuntu-24.04-x86_64-linux-release-appimage-",
+    "apt-v2-ubuntu-24.04-x86_64-linux-release-rpm-",
     "apt-v2-ubuntu-24.04-x86_64-linux-release-flatpak-",
     "apt-v2-ubuntu-24.04-aarch64-linux-release-tar-", "apt-v2-ubuntu-24.04-aarch64-linux-release-deb-",
-    "apt-v2-ubuntu-24.04-aarch64-linux-release-rpm-", "apt-v2-ubuntu-24.04-aarch64-linux-release-appimage-",
+    "apt-v2-ubuntu-24.04-aarch64-linux-release-rpm-",
     "apt-v2-ubuntu-24.04-aarch64-linux-release-flatpak-",
     "apt-v1-ubuntu-24.04-x86_64-linux-scripts-debs-ostree-", "apt-v1-ubuntu-24.04-x86_64-linux-scripts-debs-flatpak-",
     "windows-cargo-crates-v1-", "update-helper-debs-v1-", "update-verify-Linux-",
