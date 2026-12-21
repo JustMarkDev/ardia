@@ -601,8 +601,8 @@ test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requir
   assert.ok(bundle, "gpui.yml has a bundle job");
   assert.match(bundle, /mv "\$RUNNER_TEMP\/gpui-app\/Ardia\.app" "\$stage\/"\n +readme="\$stage\/README.txt"/);
   assert.match(bundle, /hdiutil create -quiet -volname "\$volume" -srcfolder "\$stage\/Ardia\.app" -srcfolder "\$readme" -ov -format ULFO "\$DMG" && break/);
-  assert.match(bundle, /hdiutil attach -quiet -readonly -nobrowse -mountpoint "\$mount" "\$DMG"/);
-  assert.match(bundle, /trap 'hdiutil detach -quiet "\$mount"' EXIT/);
+  assert.match(bundle, /hdiutil attach -quiet -readonly -nobrowse -noverify -mountpoint "\$mount" "\$DMG"/);
+  assert.match(bundle, /trap 'rc=\$\?; if \[ -n "\$mount" \]; then hdiutil detach -quiet "\$mount" 2>\/dev\/null \|\| true; fi; printf "%s\\n" "\$rc" > "\$status\.part" && mv "\$status\.part" "\$status"' EXIT/);
   assert.match(bundle, /cmp "\$readme" "\$mount\/README.txt"/);
   assert.match(bundle, /codesign --verify --deep --strict "\$mount\/Ardia\.app"/);
   assert.match(bundle, /^          volume="Ardia-PR-\$PR"$/m);
@@ -614,7 +614,14 @@ test("gpui.yml uploads a dmg of the selected macOS bundle and GPUI crates requir
   assert.match(bundle, /^          hdiutil verify -quiet "\$DMG"$/m, "a corrupt dmg fails the job instead of being uploaded");
   assert.match(bundle, /^          name: Ardia-\$\{\{ github\.event\.pull_request\.head\.sha \}\}-macos-dmg$/m);
   assert.match(bundle, /^          if-no-files-found: error\n          overwrite: true\n          compression-level: 0\n          retention-days: 14$/m, "a re-run replaces the first attempt's dmg instead of failing on its name");
-  assert.equal(bundle.match(/^      - (?:name: Package the app as a dmg\n {8})?if: github\.event_name == 'pull_request'$/gm)?.length, 2, "only a pull request packages and uploads the dmg");
+  assert.equal(bundle.match(/^      - (?:name: (?:Start|Finish) packaging the app as a dmg\n {8})?if: github\.event_name == 'pull_request'$/gm)?.length, 3, "only a pull request packages, joins and uploads the dmg");
+  const steps = YAML.parse(text).jobs.bundle.steps;
+  const startDmg = steps.findIndex((s) => s.name === "Start packaging the app as a dmg");
+  const prune = steps.findIndex((s) => s.name === "Prune the bundle cache");
+  const save = steps.findIndex((s) => s.uses === "./.github/actions/rust-cache-save");
+  const finishDmg = steps.findIndex((s) => s.name === "Finish packaging the app as a dmg");
+  const upload = steps.findIndex((s) => s.uses?.startsWith("actions/upload-artifact@"));
+  assert.ok(startDmg >= 0 && startDmg < prune && prune < save && save < finishDmg && finishDmg < upload, "DMG packaging overlaps with cache pruning and saving and joins before upload");
 });
 
 test("gpui.yml builds GPUI Linux once on an 8-vCPU Blacksmith runner with mold and a sticky disk, runs free shards and gates GPUI crates", () => {

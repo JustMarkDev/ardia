@@ -1188,7 +1188,7 @@ jobs:
         env:
           GPUI_BUNDLE_MESSAGES: ${{ steps.env.outputs.save == 'true' && format('{0}/bundle.jsonl', runner.temp) || '' }}
         run: GPUI_CHECKS_OUT="$RUNNER_TEMP/gpui-app" scripts/gpui-checks.sh bundle
-      - name: Package the app as a dmg
+      - name: Start packaging the app as a dmg
         if: github.event_name == 'pull_request'
         env:
           DMG: ${{ runner.temp }}/Ardia-${{ github.event.pull_request.head.sha }}.dmg
@@ -1197,6 +1197,13 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          rm -f "$RUNNER_TEMP/dmg.log" "$RUNNER_TEMP/dmg.status" "$RUNNER_TEMP/dmg.status.part" "$RUNNER_TEMP/dmg-summary.md"
+          cat > "$RUNNER_TEMP/package-dmg.sh" <<'SCRIPT'
+          set -euo pipefail
+          mount=""
+          status="$RUNNER_TEMP/dmg.status"
+          summary="$RUNNER_TEMP/dmg-summary.md"
+          trap 'rc=$?; if [ -n "$mount" ]; then hdiutil detach -quiet "$mount" 2>/dev/null || true; fi; printf "%s\n" "$rc" > "$status.part" && mv "$status.part" "$status"' EXIT
           volume="Ardia-PR-$PR"
           built=$(git rev-parse HEAD)
           stage=$(mktemp -d "$RUNNER_TEMP/dmg.XXXXXX")
@@ -1232,8 +1239,7 @@ jobs:
           done
           hdiutil verify -quiet "$DMG"
           mount=$(mktemp -d "$RUNNER_TEMP/mount.XXXXXX")
-          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$DMG"
-          trap 'hdiutil detach -quiet "$mount"' EXIT
+          hdiutil attach -quiet -readonly -nobrowse -noverify -mountpoint "$mount" "$DMG"
           cmp "$readme" "$mount/README.txt"
           codesign --verify --deep --strict "$mount/Ardia.app"
           {
@@ -1242,16 +1248,9 @@ jobs:
             echo '```text'
             cat "$readme"
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: Ardia-${{ github.event.pull_request.head.sha }}-macos-dmg
-          path: ${{ runner.temp }}/Ardia-${{ github.event.pull_request.head.sha }}.dmg
-          if-no-files-found: error
-          overwrite: true
-          compression-level: 0
-          retention-days: 14
+          } > "$summary"
+          SCRIPT
+          nohup bash "$RUNNER_TEMP/package-dmg.sh" > "$RUNNER_TEMP/dmg.log" 2>&1 </dev/null &
       - name: Prune the bundle cache
         if: steps.env.outputs.save == 'true'
         run: python3 -I scripts/ci/gpui-tests.py prune-bundle "$RUNNER_TEMP/bundle.jsonl"
@@ -1263,6 +1262,25 @@ jobs:
           main_scope: ${{ steps.env.outputs.main_scope }}
           metal_stamp: ${{ steps.env.outputs.metal_stamp }}
           xcode_build: ${{ steps.env.outputs.xcode_build }}
+      - name: Finish packaging the app as a dmg
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/dmg.status"
+          until [[ -f "$status" || $SECONDS -ge 900 ]]; do sleep 0.25; done
+          [ -f "$RUNNER_TEMP/dmg.log" ] && cat "$RUNNER_TEMP/dmg.log"
+          [[ -f "$status" ]] || { echo "::error::macOS DMG packaging timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::macOS DMG packaging failed"; exit 1; }
+          cat "$RUNNER_TEMP/dmg-summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Ardia-${{ github.event.pull_request.head.sha }}-macos-dmg
+          path: ${{ runner.temp }}/Ardia-${{ github.event.pull_request.head.sha }}.dmg
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 14
 
   windows-lint:
     name: GPUI lint (Windows)
