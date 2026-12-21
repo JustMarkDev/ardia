@@ -635,12 +635,21 @@ jobs:
           done
           [ "$failed" = 0 ] || exit 1
           [[ -f "$verifier" && -s "$verifier" ]] || { echo "::error::Missing or empty update verifier"; exit 1; }
-          stage_bin() { ln -f "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
+          stage_bin() { cp -f "$1" "$2"; }
           stage_bin "$verifier" "$bins/ardia-update-verify.exe"
           stage_bin "$RUNNER_TEMP/win-verify/ardia_update_verify.pdb" "$bins/ardia_update_verify.pdb"
           stage_bin "target/$TARGET/$APP_PROFILE/ardia_app_host.dll" "$bins/ardia_app_host.dll"
           stage_bin "target/$TARGET/$APP_PROFILE/ardia_app_host.pdb" "$bins/ardia_app_host.pdb"
           node scripts/windows/app-symbols.mjs check "$bins/ardia-update-verify.exe" "$bins/ardia_update_verify.pdb" "$bins/ardia_app_host.dll" "$bins/ardia_app_host.pdb"
+          rm -f "$work/zstd.started" "$work/zstd.status" "$work/zstd.status.part" "$work/zstd.log"
+          if command -v zstd >/dev/null; then
+            touch "$work/zstd.started"
+            nohup bash -s -- "$bins" "$work/zstd.status" >"$work/zstd.log" 2>&1 </dev/null <<'BASH' &
+            cd "$1" && zstd -T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb
+            rc=$?
+            echo "$rc" > "$2.part" && mv "$2.part" "$2"
+          BASH
+          fi
       - &prune-windows-cache
         name: Prune superseded Cargo units
         if: env.PACKAGE_BUILD == 'true' && steps.env.outputs.save == 'true'
@@ -685,12 +694,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! command -v zstd >/dev/null; then
-            choco install -y zstandard --no-progress
-            export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+          work="$RUNNER_TEMP/win-build"
+          if [[ -f "$work/zstd.started" ]]; then
+            status="$work/zstd.status"
+            until [[ -f "$status" || $SECONDS -ge 300 ]]; do sleep 0.2; done
+            if [[ -f "$work/zstd.log" ]]; then cat "$work/zstd.log"; fi
+            [[ -f "$status" ]] || { echo "::error::Windows binary compression timed out"; exit 1; }
+            [[ $(<"$status") == 0 ]] || { echo "::error::Windows binary compression failed"; exit 1; }
+          else
+            if ! command -v zstd >/dev/null; then
+              choco install -y zstandard --no-progress
+              export PATH="/c/ProgramData/chocolatey/bin:$PATH"
+            fi
+            cd "$RUNNER_TEMP/win-bins"
+            zstd -T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb
           fi
-          cd "$RUNNER_TEMP/win-bins"
-          zstd -T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb
       - if: ${{ success() && env.PACKAGE_BUILD == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -943,7 +961,7 @@ jobs:
         shell: pwsh
         run: scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
       - name: Verify every DLL dependency
-        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.FULL != 'true' }}
         shell: pwsh
         run: scripts/windows/dependency-check.ps1 -App "${{ runner.temp }}/ArdiaGPUI"
       - name: Smoke test and Peek clicks
@@ -991,17 +1009,50 @@ jobs:
         run: |
           $installerParams = @{ Source = "${{ runner.temp }}/ArdiaGPUI"; Out = "${{ runner.temp }}/installer-gpui"; Cpu = $env:SLUG; Version = $env:VERSION }
           if (-not $env:RELEASE_VERSION) { $installerParams.FastCompression = $true }
-          scripts/windows/make-installer.ps1 @installerParams
+          $depOut = Join-Path $env:RUNNER_TEMP "dependency-check.out.log"
+          $depErr = Join-Path $env:RUNNER_TEMP "dependency-check.err.log"
+          $depProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", "scripts/windows/dependency-check.ps1", "-App", "${{ runner.temp }}/ArdiaGPUI") -NoNewWindow -PassThru -RedirectStandardOutput $depOut -RedirectStandardError $depErr
+          $installerErr = $null
+          try {
+            scripts/windows/make-installer.ps1 @installerParams
+          } catch {
+            $installerErr = $_
+          } finally {
+            $depProc.WaitForExit()
+            Write-Host "::group::Verify every DLL dependency"
+            if (Test-Path $depOut) { Get-Content $depOut }
+            if (Test-Path $depErr) { Get-Content $depErr }
+            Write-Host "::endgroup::"
+          }
+          if ($installerErr) { throw $installerErr }
+          if ($depProc.ExitCode -ne 0) { exit $depProc.ExitCode }
       - name: Install and uninstall the GPUI build
         id: installer-check
         if: ${{ !cancelled() && steps.installer.outcome == 'success' && env.FULL == 'true' }}
         shell: pwsh
-        run: scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe"
-      - name: Name release files
-        id: release-files
-        if: ${{ success() && steps.installer-check.outcome == 'success' }}
-        shell: pwsh
-        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu $env:SLUG -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -VerifierExe "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VerifierPdb "${{ runner.temp }}/win-bins/ardia_update_verify.pdb" -Out "${{ runner.temp }}/release"
+        run: |
+          $relOut = Join-Path $env:RUNNER_TEMP "release-files.out.log"
+          $relErr = Join-Path $env:RUNNER_TEMP "release-files.err.log"
+          $relScript = Join-Path $env:RUNNER_TEMP "run-release-files.ps1"
+          Set-Content -LiteralPath $relScript -Value @'
+          $ErrorActionPreference = "Stop"
+          scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu $env:SLUG -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -VerifierExe "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VerifierPdb "${{ runner.temp }}/win-bins/ardia_update_verify.pdb" -Out "${{ runner.temp }}/release"
+          '@
+          $relProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $relScript) -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
+          $checkErr = $null
+          try {
+            scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe"
+          } catch {
+            $checkErr = $_
+          } finally {
+            $relProc.WaitForExit()
+            Write-Host "::group::Name release files"
+            if (Test-Path $relOut) { Get-Content $relOut }
+            if (Test-Path $relErr) { Get-Content $relErr }
+            Write-Host "::endgroup::"
+          }
+          if ($checkErr) { throw $checkErr }
+          if ($relProc.ExitCode -ne 0) { exit $relProc.ExitCode }
       - if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.prep.outputs.engine_ok == 'true' && steps.engine-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -1020,7 +1071,7 @@ jobs:
           if-no-files-found: ignore
           compression-level: 0
           retention-days: 14
-      - if: ${{ inputs.version && steps.release-files.outcome == 'success' }}
+      - if: ${{ success() && inputs.version && steps.installer-check.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: windows-release-${{ env.SLUG }}
@@ -1397,7 +1448,7 @@ jobs:
         shell: pwsh
         run: scripts/windows/assemble-gpui.ps1 -Engine "${{ runner.temp }}/engine" -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VcRedist "${{ runner.temp }}/win-bins/vc-redist" -Out "${{ runner.temp }}/ArdiaGPUI" -Shippable -Version $env:VERSION -Build $env:BUILD
       - name: Verify every DLL dependency
-        if: ${{ !cancelled() && steps.assemble.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.assemble.outcome == 'success' && env.FULL != 'true' }}
         shell: pwsh
         run: scripts/windows/dependency-check.ps1 -App "${{ runner.temp }}/ArdiaGPUI"
       - name: Make the GPUI installer
@@ -1409,17 +1460,50 @@ jobs:
         run: |
           $installerParams = @{ Source = "${{ runner.temp }}/ArdiaGPUI"; Out = "${{ runner.temp }}/installer-gpui"; Cpu = $env:SLUG; Version = $env:VERSION }
           if (-not $env:RELEASE_VERSION) { $installerParams.FastCompression = $true }
-          scripts/windows/make-installer.ps1 @installerParams
+          $depOut = Join-Path $env:RUNNER_TEMP "dependency-check.out.log"
+          $depErr = Join-Path $env:RUNNER_TEMP "dependency-check.err.log"
+          $depProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", "scripts/windows/dependency-check.ps1", "-App", "${{ runner.temp }}/ArdiaGPUI") -NoNewWindow -PassThru -RedirectStandardOutput $depOut -RedirectStandardError $depErr
+          $installerErr = $null
+          try {
+            scripts/windows/make-installer.ps1 @installerParams
+          } catch {
+            $installerErr = $_
+          } finally {
+            $depProc.WaitForExit()
+            Write-Host "::group::Verify every DLL dependency"
+            if (Test-Path $depOut) { Get-Content $depOut }
+            if (Test-Path $depErr) { Get-Content $depErr }
+            Write-Host "::endgroup::"
+          }
+          if ($installerErr) { throw $installerErr }
+          if ($depProc.ExitCode -ne 0) { exit $depProc.ExitCode }
       - name: Install and uninstall the GPUI build
         id: installer-check
         if: ${{ !cancelled() && steps.installer.outcome == 'success' && env.FULL == 'true' }}
         shell: pwsh
-        run: scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe"
-      - name: Name release files
-        id: release-files
-        if: ${{ success() && steps.installer-check.outcome == 'success' }}
-        shell: pwsh
-        run: scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu arm64 -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -VerifierExe "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VerifierPdb "${{ runner.temp }}/win-bins/ardia_update_verify.pdb" -Out "${{ runner.temp }}/release"
+        run: |
+          $relOut = Join-Path $env:RUNNER_TEMP "release-files.out.log"
+          $relErr = Join-Path $env:RUNNER_TEMP "release-files.err.log"
+          $relScript = Join-Path $env:RUNNER_TEMP "run-release-files.ps1"
+          Set-Content -LiteralPath $relScript -Value @'
+          $ErrorActionPreference = "Stop"
+          scripts/windows/release-files.ps1 -Installer "${{ runner.temp }}/installer-gpui" -Identity "${{ runner.temp }}/ArdiaGPUI/Ardia.build.json" -Cpu arm64 -AppDll "${{ runner.temp }}/win-bins/ardia_app_host.dll" -AppPdb "${{ runner.temp }}/win-bins/ardia_app_host.pdb" -VerifierExe "${{ runner.temp }}/win-bins/ardia-update-verify.exe" -VerifierPdb "${{ runner.temp }}/win-bins/ardia_update_verify.pdb" -Out "${{ runner.temp }}/release"
+          '@
+          $relProc = Start-Process -FilePath "pwsh" -ArgumentList @("-NoProfile", "-File", $relScript) -NoNewWindow -PassThru -RedirectStandardOutput $relOut -RedirectStandardError $relErr
+          $checkErr = $null
+          try {
+            scripts/windows/installer-check.ps1 -Setup "${{ runner.temp }}/installer-gpui/Ardia-Setup-$env:SLUG.exe"
+          } catch {
+            $checkErr = $_
+          } finally {
+            $relProc.WaitForExit()
+            Write-Host "::group::Name release files"
+            if (Test-Path $relOut) { Get-Content $relOut }
+            if (Test-Path $relErr) { Get-Content $relErr }
+            Write-Host "::endgroup::"
+          }
+          if ($checkErr) { throw $checkErr }
+          if ($relProc.ExitCode -ne 0) { exit $relProc.ExitCode }
       - if: ${{ success() && env.PACKAGE_BUILD == 'true' && steps.prep.outputs.engine_ok == 'true' && steps.engine-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -1438,7 +1522,7 @@ jobs:
           if-no-files-found: ignore
           compression-level: 0
           retention-days: 14
-      - if: ${{ inputs.version && steps.release-files.outcome == 'success' }}
+      - if: ${{ success() && inputs.version && steps.installer-check.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: windows-release-arm64
