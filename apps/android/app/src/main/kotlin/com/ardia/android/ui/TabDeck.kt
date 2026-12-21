@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import com.ardia.design.Radius
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -893,7 +894,7 @@ private fun DeckHeader(tab: Tab, title: String, visible: () -> Float, width: Dp,
     val closeFrom = with(density) { (Bar.touchTarget + 24.dp).toPx() }
     val titleReach = with(density) { 60.dp.toPx() }
     val closeShown by remember(closeFrom) { derivedStateOf { visible() >= closeFrom } }
-    Box(Modifier.width(width).height(height)) {
+    Box(Modifier.width(width).height(height).zIndex(1f)) {
         Row(
             modifier = Modifier.layoutWidth { visible() }.height(height).padding(start = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -919,8 +920,9 @@ private fun DeckHeader(tab: Tab, title: String, visible: () -> Float, width: Dp,
         if (closeShown) {
             Box(
                 Modifier
-                    .offset { IntOffset((visible() - touch).roundToInt(), ((height - Bar.touchTarget) / 2).roundToPx()) }
-                    .size(Bar.touchTarget)
+                    .align(Alignment.CenterStart)
+                    .offset { IntOffset((visible() - touch).roundToInt(), 0) }
+                    .requiredSize(Bar.touchTarget)
                     .clip(CircleShape)
                     .pointerInput(tab.id) { detectTapGestures(onTap = { onClose() }) }
                     .semantics { contentDescription = "Close Tab" },
