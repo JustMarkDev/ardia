@@ -225,6 +225,12 @@ struct HostsCache {
     hosts: Arc<std::collections::HashSet<String>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandTOrigin {
+    pub opened: TabId,
+    pub from: TabId,
+}
+
 pub struct CommandPanel {
     pub input: Entity<TextInput>,
     pub result: SuggestionResult,
@@ -237,6 +243,7 @@ pub struct CommandPanel {
     pub offered: Option<SearchScope>,
     pub add_menu: Option<Point<Pixels>>,
     pub hero_tab: Option<TabId>,
+    pub came_from: Option<CommandTOrigin>,
     pub incognito: bool,
     pub extensions: Vec<ExtensionCandidate>,
     pub providers: Vec<ActiveProvider>,
@@ -497,6 +504,7 @@ impl CommandPanel {
             offered: None,
             add_menu: None,
             hero_tab: None,
+            came_from: None,
             incognito: false,
             extensions: Vec::new(),
             providers: Vec::new(),
@@ -1057,7 +1065,7 @@ impl CommandPanel {
         options.prepared_actions = &self.actions;
         let groups = organize::groups::actions(state, window.as_str(), &self.typed);
         groups.apply_to(&mut options);
-        options.current_tab = Self::shown_tab(state, window);
+        options.current_tab = Self::switch_exempt(&self.came_from, state, window);
         options.current_url = current_page.map(|t| t.url.as_str());
         options.prevent_inline = prevent_inline;
         options.bangs = bangs.as_ref();

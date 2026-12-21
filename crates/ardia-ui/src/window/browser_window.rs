@@ -1071,6 +1071,8 @@ impl BrowserWindowView {
                 .fresh_tab
                 .take()
                 .filter(|fresh| fresh.untouched(&self.state, &self.window_id));
+            self.panel
+                .forget_origin_unless_shown(&self.state, &self.window_id);
         }
         if let Some(before) = shown_before {
             let shown_now = self.shown_page_ids();

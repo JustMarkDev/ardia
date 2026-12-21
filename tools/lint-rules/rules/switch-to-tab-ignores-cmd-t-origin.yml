@@ -1,0 +1,25 @@
+id: switch-to-tab-ignores-cmd-t-origin
+language: rust
+severity: error
+message: "excludes only the shown tab from Switch to Tab, not the tab Cmd+T was pressed on"
+note: "Cmd+T opens a blank tab first, so the page the person was on is no longer the shown tab. Ask CommandPanel::switch_exempt(&self.came_from, state, window), which swaps in the tab Cmd+T was pressed on while its new tab is shown, so typing that page's address opens it in the new tab instead of switching back to it (#13077)."
+files:
+  - crates/ardia-ui/src/omnibox/**
+ignores:
+  - crates/**/*_tests.rs
+  - crates/**/tests.rs
+rule:
+  all:
+    - kind: call_expression
+    - has:
+        field: function
+        regex: ^Self::shown_tab$
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            field: name
+            regex: ^switch_exempt$
+    - not:
+        matches: in-test-code
