@@ -192,24 +192,16 @@ impl CalendarHub {
                 }
                 continue;
             }
-            let active = state
-                .active_tab(group.window_id.as_str())
-                .map(|t| t.id.clone());
-            let busy = group.tab_ids.iter().any(|id| {
-                Some(id) == active.as_ref()
-                    || state.tab(id.as_str()).is_some_and(|t| t.live.audible)
-            });
             let last_use = group
                 .tab_ids
                 .iter()
                 .filter_map(|id| state.tab(id.as_str()).map(|t| t.last_active_at))
                 .fold(m.ended_at.unwrap_or(0), i64::max);
-            if !busy && now - last_use >= CLEANUP_IDLE_MS {
+            if now - last_use >= CLEANUP_IDLE_MS
+                && store.close_group_unless_in_use(&group.id) == Ok(true)
+            {
                 self.live
                     .update(true, |s| s.set_meeting_group(None, Some(&m.group_id)));
-                let _ = store.dispatch(Action::CloseGroup {
-                    group: group.id.clone(),
-                });
             }
         }
     }

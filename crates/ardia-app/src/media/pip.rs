@@ -21,6 +21,7 @@ impl AppCoordinator {
         if !changed {
             return;
         }
+        self.publish_tab_uses();
         if state.active {
             self.refocus_after_hidden_pip_entry(&tab);
         }

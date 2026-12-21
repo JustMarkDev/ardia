@@ -1409,6 +1409,50 @@ mod tests {
     }
 
     #[test]
+    fn an_ended_meetings_group_stays_until_its_call_tab_is_no_longer_in_use() {
+        use ardia_state::tab_use::TabUse;
+        for in_use in [
+            TabUse::PICTURE_IN_PICTURE,
+            TabUse::PLAYING,
+            TabUse::CAPTURING,
+            TabUse::SHARING,
+        ] {
+            let dir = tempfile::tempdir().expect("dir");
+            let (hub, store, window) = setup_meeting_tabs(dir.path());
+            let now = now_ms();
+            let call_url = "https://meet.google.com/abc-defg-hij";
+            let call = open_meeting_tab(&store, &window, call_url, None);
+            open_meeting_tab(&store, &window, call_url, None);
+            hub.tick_meetings(now);
+            open_meeting_tab(&store, &window, "https://front.example/", None);
+            hub.live.update(false, |s| {
+                for meeting in s.meeting_groups.values_mut() {
+                    meeting.ended_at = Some(now);
+                }
+            });
+            let publish = |in_use| {
+                store
+                    .dispatch(Action::UpdatePage {
+                        tab: call.clone(),
+                        update: ardia_state::actions::PageUpdate {
+                            in_use: Some(in_use),
+                            ..Default::default()
+                        },
+                    })
+                    .expect("the call tab updates")
+            };
+            publish(in_use);
+            hub.tick_meetings(now + 10 * CLEANUP_IDLE_MS);
+            assert!(store.snapshot().group_of(call.as_str()).is_some());
+            assert_eq!(hub.live.snapshot().meeting_groups.len(), 1);
+            publish(TabUse::NONE);
+            hub.tick_meetings(now + 10 * CLEANUP_IDLE_MS);
+            assert!(store.snapshot().tab(call.as_str()).is_none());
+            assert!(hub.live.snapshot().meeting_groups.is_empty());
+        }
+    }
+
+    #[test]
     fn a_saved_one_tab_meeting_group_is_ungrouped_on_the_next_tick() {
         let dir = tempfile::tempdir().expect("dir");
         let (hub, store, window) = setup_meeting_tabs(dir.path());

@@ -102,6 +102,8 @@ impl AppCoordinator {
                 _ => {}
             },
         }
+        drop(bridge);
+        self.publish_tab_uses();
     }
 
     pub(super) fn capture_changed(&self, tab: &TabId, screen: bool) {
@@ -125,6 +127,7 @@ impl AppCoordinator {
             let tab = tab.clone();
             self.share_after(SHARE_END_GRACE, move |me| me.end_idle_share(&tab, &ids));
         }
+        self.publish_tab_uses();
         self.signal.emit(HostTopics::PAGE);
     }
 
@@ -291,6 +294,7 @@ impl AppCoordinator {
                 share.captured = tab.clone();
                 share.dismissed.clear();
             });
+            self.publish_tab_uses();
             self.signal.emit(HostTopics::PAGE);
         }
     }
@@ -348,6 +352,46 @@ impl AppCoordinator {
 }
 
 impl ShareState {
+    fn popup_opener(
+        &self,
+        popup: EngineTabId,
+        listed: &impl Fn(EngineTabId) -> Option<TabId>,
+    ) -> Option<TabId> {
+        let mut page = popup;
+        for _ in 0..MAX_POPUP_NESTING {
+            page = self.popups.get(&page)?.opener?;
+            if let Some(tab) = listed(page) {
+                return Some(tab);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn sharing_tabs(
+        &self,
+        listed: impl Fn(EngineTabId) -> Option<TabId>,
+    ) -> HashSet<TabId> {
+        let captured = |live: &Vec<TabShare>| {
+            live.iter()
+                .map(|held| held.captured.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut sharing = self.capturing.clone();
+        for capturer in &self.capturing {
+            sharing.extend(self.shares.get(capturer).map(captured).unwrap_or_default());
+        }
+        for popup in &self.popup_capturing {
+            sharing.extend(self.popup_opener(*popup, &listed));
+            sharing.extend(
+                self.popup_shares
+                    .get(popup)
+                    .map(captured)
+                    .unwrap_or_default(),
+            );
+        }
+        sharing
+    }
+
     fn shared_tab(&self, tab: &TabId) -> bool {
         let share = self;
         let captures = |live: &Vec<TabShare>| live.iter().any(|held| &held.captured == tab);

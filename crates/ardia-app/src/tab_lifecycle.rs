@@ -1973,19 +1973,6 @@ impl AppCoordinator {
         slept
     }
 
-    pub(crate) fn tab_in_use(&self, tab: &Tab) -> bool {
-        let bridge = self.bridge.lock();
-        tab.live.audible
-            || bridge
-                .media
-                .book
-                .sessions
-                .get(&tab.id)
-                .is_some_and(|session| session.now.is_playing())
-            || bridge.media.book.pip_open.contains(&tab.id)
-            || bridge.runtime(&tab.id).capturing()
-    }
-
     pub(crate) fn sleep_when_asked(
         &self,
         listed: &Tab,

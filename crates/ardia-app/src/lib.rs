@@ -238,6 +238,7 @@ pub mod system_state;
 pub mod tab_lifecycle;
 mod tab_offers;
 pub mod tab_pictures;
+mod tab_use;
 pub mod telemetry;
 pub mod telemetry_events;
 pub mod telemetry_snapshot;

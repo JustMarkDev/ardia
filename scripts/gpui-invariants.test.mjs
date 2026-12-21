@@ -202,6 +202,49 @@ test("Copy Link shows its toast before asking the page anything and never waits 
   assert.doesNotMatch(copy, /tab_info\(|evaluate_page\(/, "Copy Link must not wait on the engine or the page before its toast");
 });
 
+test("every close Ardia dispatches says who picked the tab, and an automatic one asks the shared answer first (#13211)", () => {
+  const picked = {
+    "app_link_tabs.rs": 1,
+    "ardia-sync/src/adapters/pinned/open_tabs.rs": 1,
+    "auto_clean_up.rs": 1,
+    "control_apply.rs": 4,
+    "control_decide/new_tab.rs": 1,
+    "control_decide/pending_opening.rs": 1,
+    "control_ops/offscreen.rs": 1,
+    "control_ops/tab_fork.rs": 2,
+    "control_ops/windows/private.rs": 1,
+    "coordinator/closing.rs": 3,
+    "download_watch.rs": 1,
+    "events_pump.rs": 2,
+    "extension_window_requests.rs": 1,
+    "import_run/session_tabs.rs": 1,
+    "ipc.rs": 1,
+    "live/mod.rs": 1,
+    "live/oauth.rs": 1,
+    "menu_bridge/commands.rs": 4,
+    "plugins/v3/host/browser.rs": 1,
+    "scripting.rs": 1,
+    "shared_folders/bindings/rounds.rs": 1,
+    "undo_reopen/mod.rs": 2,
+    "webkit/tabs.rs": 1,
+  };
+  const close = /\bAction::(?:CloseTabs|CloseGroup|CloseSyncedTabs|CloseTabsClosedElsewhere|ForgetTabs|CleanUpTabs)\s*\{(?!\s*\.\.)/g;
+  const arm = /\{[^{}]*\}\s*(?:=>|\||if\b|=[^=])/y;
+  const found = {};
+  for (const path of [...rust(app), ...rust(sync)]) {
+    if (/(?:^|[/_])(?:tests?|cases|regressions)(?:\.rs|\/)/.test(path)) continue;
+    const code = production(read(path));
+    for (const match of code.matchAll(close)) {
+      arm.lastIndex = match.index + match[0].length - 1;
+      if (arm.test(code)) continue;
+      const key = path.replace(/^crates\/(?:ardia-app\/src\/)?/, "");
+      found[key] = (found[key] ?? 0) + 1;
+    }
+  }
+  assert.deepEqual(found, picked,
+    "a close nobody picked goes through BrowserStore::close_unless_in_use or close_group_unless_in_use; add a site here only when a person, page, extension or other device asked for that tab to close");
+});
+
 test("every sidebar and bookmarks bar overlay that takes the keyboard gives it back when it closes (#12607)", () => {
   const view = production(read(`${ui}/window/browser_window.rs`));
   const restore = block(

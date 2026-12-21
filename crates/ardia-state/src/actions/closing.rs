@@ -866,9 +866,10 @@ impl Tx<'_> {
     }
 
     pub(super) fn clean_up_tabs(&mut self, ids: &[TabId]) {
+        let open = crate::tab_use::KeptOpen::of(self.s);
         let ids: Vec<TabId> = ids
             .iter()
-            .filter(|id| self.s.tabs.contains_key(*id))
+            .filter(|id| self.s.tabs.contains_key(*id) && !open.keeps(id))
             .cloned()
             .collect();
         if ids.is_empty() {

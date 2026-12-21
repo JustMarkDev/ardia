@@ -42,6 +42,7 @@ impl AppCoordinator {
         if idle {
             crate::screen_capture::clear_thumbs();
         }
+        self.publish_tab_uses();
         self.signal.emit(HostTopics::PAGE);
     }
 
@@ -201,6 +202,7 @@ impl AppCoordinator {
                 me.end_idle_popup_share(popup, &ids)
             });
         }
+        self.publish_tab_uses();
         self.signal.emit(HostTopics::PAGE);
     }
 

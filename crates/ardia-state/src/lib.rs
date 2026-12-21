@@ -66,6 +66,7 @@ pub use ardia_sync_merge as sync_engine;
 pub mod sync_writes;
 pub mod tab_map;
 pub mod tab_share;
+pub mod tab_use;
 pub mod tabs;
 pub mod telemetry_hooks;
 pub mod text_fragment;

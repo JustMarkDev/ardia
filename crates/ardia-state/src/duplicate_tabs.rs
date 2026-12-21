@@ -132,6 +132,7 @@ impl Tab {
 
 pub fn duplicate_tab_ids(state: &BrowserState, window: &str) -> Vec<TabId> {
     let tabs = state.view_tabs(window, None);
+    let open = crate::tab_use::KeptOpen::of(state);
     let candidates: Vec<DuplicateCandidate<'_>> = tabs
         .iter()
         .filter(|tab| !tab.live.peek)
@@ -144,7 +145,7 @@ pub fn duplicate_tab_ids(state: &BrowserState, window: &str) -> Vec<TabId> {
                 id: tab.id.as_str(),
                 url: &tab.url,
                 last_active: tab.last_active_at,
-                held: pinned || state.split_of(tab.id.as_str()).is_some() || tab.live.audible,
+                held: pinned || state.split_of(tab.id.as_str()).is_some() || open.in_use(&tab.id),
             })
         })
         .collect();

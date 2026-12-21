@@ -132,6 +132,7 @@ impl AppCoordinator {
                 }
                 let changed = self.bridge.lock().media.book.set_pip(tab, active);
                 if changed {
+                    self.publish_tab_uses();
                     self.signal.emit(HostTopics::PAGE);
                     self.wake_lifecycle();
                 }
@@ -345,7 +346,9 @@ impl AppCoordinator {
             }
             services::run(tab, None, &code, None);
         }
-        if self.bridge.lock().media.book.set_pip(tab, false) {
+        let changed = self.bridge.lock().media.book.set_pip(tab, false);
+        if changed {
+            self.publish_tab_uses();
             self.signal.emit(HostTopics::PAGE);
             self.wake_lifecycle();
         }

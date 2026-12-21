@@ -80,6 +80,7 @@ pub struct TabLive {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub audible: bool,
+    pub in_use: crate::tab_use::TabUse,
     pub theme_color: Option<RgbaColor>,
     pub icon_theme: Option<IconTheme>,
     pub favicon_navigation: Option<u64>,

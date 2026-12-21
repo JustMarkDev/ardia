@@ -1554,6 +1554,9 @@ mod tests {
         );
         assert!(app.media_access(&tab).screen);
         assert!(app.shared_tab(&other));
+        use ardia_state::tab_use::TabUse;
+        let sharing = |tab: &TabId| app.store.snapshot().tabs[tab].live.in_use == TabUse::SHARING;
+        assert!(sharing(&tab) && sharing(&other));
         assert_eq!(
             app.tab_capture(&other),
             Some(ardia_ui::host_data::CaptureBadge::Screen)
@@ -1573,6 +1576,7 @@ mod tests {
         pump_share(&app);
         assert!(app.tab_capture(&tab).is_none());
         assert!(!app.shared_tab(&other));
+        assert!(!sharing(&tab) && !sharing(&other));
         assert!(
             !app.capture_possible
                 .load(std::sync::atomic::Ordering::Acquire)

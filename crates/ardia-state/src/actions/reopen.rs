@@ -33,20 +33,10 @@ impl Tx<'_> {
             }
             out
         };
-        let playing = |id: &TabId| {
-            self.s
-                .tabs
-                .get(id)
-                .map(|t| {
-                    crate::pin_share::holder_of_page(Some(t))
-                        .and_then(|h| self.s.tabs.get(h))
-                        .unwrap_or(t)
-                })
-                .is_some_and(|t| t.live.audible)
-        };
+        let open = crate::tab_use::KeptOpen::of(self.s);
         let kept = with_panes(
             view.iter()
-                .filter(|t| Some(*t) == active.as_ref() || playing(t))
+                .filter(|t| Some(*t) == active.as_ref() || open.keeps(t))
                 .cloned()
                 .collect(),
         );
@@ -56,10 +46,11 @@ impl Tx<'_> {
             .cloned()
             .collect();
         if cleared.is_empty() && active.as_ref().is_some_and(|a| unpinned.contains(a)) {
-            let still_playing = with_panes(view.iter().filter(|t| playing(t)).cloned().collect());
+            let in_use = with_panes(view.iter().filter(|t| open.in_use(t)).cloned().collect());
+            let on_screen = with_panes(active.iter().cloned().collect());
             let selected: Vec<TabId> = unpinned
                 .iter()
-                .filter(|t| !still_playing.contains(*t))
+                .filter(|t| on_screen.contains(*t) && !in_use.contains(*t))
                 .cloned()
                 .collect();
             if !selected

@@ -801,9 +801,8 @@ impl Tx<'_> {
             if let Some(v) = update.can_go_forward {
                 live.can_go_forward = v;
             }
-            if let Some(v) = update.audible {
-                live.audible = v;
-            }
+            live.audible = update.audible.unwrap_or(live.audible);
+            live.in_use = update.in_use.unwrap_or(live.in_use);
             if let Some(v) = update.discarded {
                 live.discarded = v;
             }

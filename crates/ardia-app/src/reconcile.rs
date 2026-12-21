@@ -305,29 +305,7 @@ pub(crate) fn primary_browser_window(state: &BrowserState) -> Option<WindowId> {
         .cloned()
 }
 
-pub fn shown_tabs(state: &BrowserState, window: &BrowserWindow) -> Vec<TabId> {
-    let Some(active) = window.active_tab().filter(|tab| {
-        state
-            .tab(tab.as_str())
-            .is_some_and(|t| t.window_id == window.id && !t.live.peek)
-    }) else {
-        return Vec::new();
-    };
-    let mut shown = vec![active.clone()];
-    if let Some(split) = state.split_of(active.as_str()) {
-        for pane in split.tab_ids() {
-            if !shown.contains(&pane) && state.tab(pane.as_str()).is_some() {
-                shown.push(pane);
-            }
-        }
-    }
-    if let Some(peek) = state.shown_peek(window.id.as_str())
-        && !shown.contains(&peek.tab_id)
-    {
-        shown.push(peek.tab_id.clone());
-    }
-    shown
-}
+pub use ardia_state::tab_use::shown_in as shown_tabs;
 
 pub fn hidden_pages(state: &BrowserState, window: &BrowserWindow, shown: &[TabId]) -> Vec<TabId> {
     window
@@ -2874,6 +2852,9 @@ impl AppCoordinator {
         };
         if share_idle {
             crate::screen_capture::clear_thumbs();
+        }
+        if closed {
+            self.publish_tab_uses();
         }
         self.clear_recorded_visit(tab);
         if engine_tab.is_some() {
