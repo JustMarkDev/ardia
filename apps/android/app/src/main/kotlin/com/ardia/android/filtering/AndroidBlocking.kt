@@ -16,6 +16,7 @@ import com.ardia.browser.PageFilter
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,7 +70,7 @@ class AndroidBlocking(context: Context, private val store: CoreStore, private va
     fun startBackgroundWork() {
         if (backgroundStarted) return
         backgroundStarted = true
-        scope.launch(Dispatchers.Default) { blocker.prepare() }
+        scope.launch(Dispatchers.Default) { runSafe { blocker.prepare() } }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = refreshIfDue()
         })
@@ -78,11 +79,20 @@ class AndroidBlocking(context: Context, private val store: CoreStore, private va
     fun pageFilter(isPrivate: Boolean): PageFilter = SwitchedPageFilter(blocker.pageFilter(isPrivate)) { enabledState.value }
 
     fun refreshIfDue() {
-        scope.launch(Dispatchers.Default) { runCatching { blocker.refreshIfDue() } }
+        scope.launch(Dispatchers.Default) { runSafe { blocker.refreshIfDue() } }
     }
 
     suspend fun updateNow() {
-        runCatching { blocker.refreshIfDue(force = true) }
+        runSafe { blocker.refreshIfDue(force = true) }
+    }
+
+    private inline fun runSafe(block: () -> Unit) {
+        try {
+            block()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+        }
     }
 
     fun applyMyFilters(text: String, finished: (Boolean) -> Unit) {
