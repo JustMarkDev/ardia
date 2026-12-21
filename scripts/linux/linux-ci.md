@@ -341,6 +341,12 @@ password must log `Granted` and draw the code. CI gives its throwaway runner use
 (`chpasswd`); never set it for a real account, since it is typed for real. Without it the case reports `SKIP`. That case runs in a second launch with its own profile: after a wrong password, a
 later reauth in the same launch can lose its answer (#12259).
 
+Engines without the fix for #13236 can drop an open question when their last page closes, and the app then refuses. CI passes
+`--allow-lost-answer` for them: when the package's engine isn't this commit's own, or this commit's engine sources lack
+`ac_linux_password_turn.h`, which the fix adds. The check then reports `GAP`, with a warning and a line in the job summary, only
+if the log shows `ac_sync_owner_confirm: no reply` right before `Denied`, no code is drawn and the dialog did ask again. Anything
+else still fails, and with a fixed engine so does a dropped question.
+
 A Show Code that opens no window fails, saying whether the owner check answered without asking (the app asking
 polkit alone, or an engine that can't show the dialog: #10233) or never ran (the click missed because the Settings
 layout moved). It writes a capture per step beside `reauth-check.md`, `results.json` and `ardia.log`. Not covered: a

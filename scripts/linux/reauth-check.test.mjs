@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CODE_BOX, ENGINE_ANSWER, KEYRING_SESSION, LOGIN_PASSWORD_ENV, OWNER_CHECK, askedAgain, codeDrawn, fieldChanges, launchPlan, noWindow, parseArgs, runCheck, settingsOrigin, viewableWindow } from "./reauth-check.mjs";
+import { CODE_BOX, ENGINE_ANSWER, KEYRING_SESSION, LOGIN_PASSWORD_ENV, OWNER_CHECK, askedAgain, codeDrawn, droppedError, fieldChanges, gapLine, launchPlan, noWindow, parseArgs, questionDropped, report, runCheck, settingsOrigin, viewableWindow } from "./reauth-check.mjs";
 import { RUN_MARKER, XVFB_ARGS } from "./smoke-gpui.mjs";
 
 test("parseArgs takes one of --app and --package and an --out", () => {
@@ -102,6 +102,65 @@ test("the owner check lines the check reads are the ones linux_reauth.rs writes"
   const lines = log.match(OWNER_CHECK);
   assert.equal(lines.length, 2);
   assert.deepEqual(lines.map((line) => ENGINE_ANSWER.exec(line)?.[1]), [undefined, "Denied"]);
+});
+
+test("only a refused question the log proves the engine dropped is a gap (#13236)", () => {
+  const reauth = readFileSync(new URL("../../crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs", import.meta.url), "utf8");
+  assert.ok(reauth.includes('"[sync] device owner check refused by the engine on Linux: {problem}"'));
+  const answer = (name) => `[sync] device owner check on Linux: the engine answered ${name}`;
+  const lost = "[sync] device owner check refused by the engine on Linux: ac_sync_owner_confirm: no reply";
+  const read = (...lines) => {
+    const checks = lines.join("\n").match(OWNER_CHECK) ?? [];
+    return { checks, answers: checks.map((line) => ENGINE_ANSWER.exec(line)?.[1]).filter(Boolean) };
+  };
+  const cancelled = answer("Denied");
+  assert.equal(questionDropped({ ...read(lost, answer("Denied")), answered: 0 }), true);
+  assert.equal(questionDropped({ ...read(cancelled, lost, answer("Denied")), answered: 1 }), true);
+  for (const [why, lines, answered] of [
+    ["denied with no lost reply", [cancelled, answer("Denied")], 1],
+    ["a wrong password accepted", [cancelled, answer("Granted")], 1],
+    ["granted after a lost reply", [cancelled, lost, answer("Granted")], 1],
+    ["not answered", [cancelled, lost, answer("Unanswered")], 1],
+    ["another engine error", [cancelled, lost.replace("no reply", "profile not loaded"), answer("Denied")], 1],
+    ["an earlier question's lost reply", [lost, cancelled, answer("Denied")], 1],
+    ["an earlier question granted", [answer("Granted"), lost, answer("Denied")], 1],
+    ["no answer yet", [cancelled, lost], 1],
+    ["more answers than questions", [cancelled, lost, answer("Denied")], 0],
+    ["no owner check at all", [], 0],
+  ]) {
+    assert.equal(questionDropped({ ...read(...lines), answered }), false, why);
+  }
+});
+
+test("a drawn code, a missing dialog and every other error stay failures even where the gap is allowed", () => {
+  const dropped = droppedError("wrong-password", { asked: true, codeShown: false });
+  assert.match(gapLine(dropped, true), /^GAP {3}wrong-password: .*issues\/13236$/);
+  assert.equal(gapLine(dropped, false), null);
+  for (const error of [
+    droppedError("wrong-password", { asked: true, codeShown: true }),
+    droppedError("cancel", { asked: true, codeShown: true }),
+    droppedError("wrong-password", { asked: false, codeShown: false }),
+    droppedError("wrong-password", { asked: false, codeShown: true }),
+    new Error(noWindow([])),
+    new Error("wrong-password: the engine answered Granted and the code was drawn"),
+    new Error("Ardia exited (code=139, signal=null)"),
+  ]) {
+    assert.equal(gapLine(error, true), null, error.message);
+  }
+  assert.equal(parseArgs(["--app", "d", "--out", "o"]).allowLostAnswer, false);
+  assert.equal(parseArgs(["--app", "d", "--out", "o", "--allow-lost-answer"]).allowLostAnswer, true);
+});
+
+test("a gap shows in the job summary and as a warning, and never hides a failure", () => {
+  const gap = gapLine(droppedError("wrong-password", { asked: true, codeShown: false }), true);
+  const hit = report(["PASS  cancel", gap]);
+  assert.match(hit.summary, /Known bug hit, not a pass:\*\* \[#13236\]\(https:\/\/github\.com\/ardia-browser\/ardia\/issues\/13236\)/);
+  assert.match(hit.annotations[0], /^::warning title=.*GAP/);
+  assert.deepEqual([hit.json.ok, hit.json.gaps, hit.annotations.length], [true, 1, 1]);
+  assert.equal(report([gap, "FAIL  login-password"]).json.ok, false);
+  const clean = report(["PASS  cancel"]);
+  assert.equal(clean.summary, "### Linux reauth check (no polkit)\n```\nPASS  cancel\n```\n");
+  assert.deepEqual([clean.json.gaps, clean.annotations.length], [0, 0]);
 });
 
 test("askedAgain reads the dialog once per probe, so a window that unmaps between reads is a miss, not a crash (#12876)", () => {
