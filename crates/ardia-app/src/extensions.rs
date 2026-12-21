@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use ardia_engine::{EngineTabId, ExtensionActionStates, ExtensionViewKind, Services, TabCommand};
 use ardia_state::extension_rules::ExtensionInstallSource;
@@ -172,6 +172,8 @@ impl Drop for CrxInstallSlot {
     }
 }
 
+static SIDE_PANEL_OPENS: AtomicU64 = AtomicU64::new(0);
+
 pub const POPUP_SIZE: (f32, f32) = (25.0, 25.0);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -192,6 +194,7 @@ pub struct SidePanelEntry {
     pub cards: Vec<SidePanelCard>,
     pub synced_for: Option<TabId>,
     pub sync_queued: bool,
+    pub opened: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1327,10 +1330,11 @@ impl AppCoordinator {
                 },
             );
         }
-        if let Some(tab) = &page
-            && let Some(entry) = self.bridge.lock().side_panels.get_mut(window)
-        {
-            entry.closed_tabs.remove(tab);
+        if let Some(entry) = self.bridge.lock().side_panels.get_mut(window) {
+            if let Some(tab) = &page {
+                entry.closed_tabs.remove(tab);
+            }
+            entry.opened = SIDE_PANEL_OPENS.fetch_add(1, Ordering::Relaxed) + 1;
         }
         self.sync_side_panel_on(window, page);
     }
@@ -1619,6 +1623,7 @@ impl AppCoordinator {
             title,
             icon: item.and_then(|item| item.icon.clone()),
             view,
+            opened: entry.opened,
         })
     }
 

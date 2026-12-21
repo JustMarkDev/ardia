@@ -391,6 +391,7 @@ fn an_extension_side_panel_clips_its_page_to_the_card_bottom_corners(cx: &mut Te
             title: "Alpha".into(),
             icon: None,
             view: Some(handle_of(0x6000)),
+            opened: 0,
         }),
     );
     settle(&browser, cx);
@@ -481,6 +482,7 @@ fn open_side_panel(browser: &Browser, raw: usize) {
             title: "Alpha".into(),
             icon: None,
             view: Some(handle_of(raw)),
+            opened: 0,
         }),
     );
 }

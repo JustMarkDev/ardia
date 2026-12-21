@@ -236,11 +236,10 @@ test("every extension view the browser window hosts takes the keyboard when it o
     for (const slot of matches(text, /const \w*SLOT: &str = "(extension-[a-z-]+)"/g)) slots.add(slot);
     for (const slot of matches(text, /TabId::new\("(extension-[a-z-]+)"\)/g)) slots.add(slot);
   }
-  const handoffs = { "extension-popup": "hand_keys_to_extension_popup" };
-  const awaitingHandoff = { "extension-side-panel": "#9826" };
+  const handoffs = { "extension-popup": "hand_keys_to_extension_popup", "extension-side-panel": "hand_keys_to_side_panel" };
   assert.deepEqual(
     [...slots].sort(),
-    [...Object.keys(handoffs), ...Object.keys(awaitingHandoff)].sort(),
+    Object.keys(handoffs).sort(),
     "a new extension native slot must hand it the keyboard when it opens, or its autofocus field never gets keys on any OS",
   );
   const view = production(read(`${ui}/window/browser_window.rs`));
@@ -250,12 +249,16 @@ test("every extension view the browser window hosts takes the keyboard when it o
     const body = block(modules, new RegExp(`(fn ${handoff}\\([\\s\\S]*?)\\n    \\}\\n\\n    (?:pub|fn)`), handoff);
     assert.match(body, /popup_natives\.focus_handle\(/, `${handoff} focuses the ${slot} native view, so each OS moves native focus into it`);
     assert.match(body, /window\.focus\(&keys, cx\)/, `${handoff} gives the ${slot} view GPUI focus`);
+    assert.match(body, /focus_engine_extension_view\(/, `${handoff} asks the engine to focus the ${slot} WebContents`);
     assert.match(body, /refocus_page\(/, `${handoff} hands the keyboard back to the page when a focused ${slot} closes`);
   }
-  const focusEngine = block(modules, /(fn focus_engine_popup[\s\S]*?\n    \})/, "focus_engine_popup");
-  assert.match(focusEngine, /ExtensionCommand::FocusPopup\(/, "the popup's WebContents is asked to focus once its native view holds the keyboard");
+  const focusEngine = block(modules, /(fn focus_engine_extension_view[\s\S]*?\n    \})/, "focus_engine_extension_view");
+  assert.match(focusEngine, /ExtensionCommand::FocusExtensionView\(/, "an extension view's WebContents is asked to focus once its native view holds the keyboard");
   const app = production(read("crates/ardia-app/src/extensions/popup_focus.rs"));
-  assert.match(app, /TabCommand::Focus\b/, "FocusPopup reaches the engine as a tab focus on the popup's WebContents");
+  assert.match(app, /TabCommand::Focus\b/, "FocusExtensionView reaches the engine as a tab focus on the extension view's WebContents");
+  for (const entries of ["popups", "side_panels"]) {
+    assert.match(app, new RegExp(`\\.${entries}\\b`), `FocusExtensionView can focus the WebContents behind ${entries}`);
+  }
 });
 
 test("the collapsed toolbar rides the hidden strip's peek like the card it replaces (#12742)", () => {

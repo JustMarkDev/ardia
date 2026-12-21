@@ -15,8 +15,8 @@ impl AppCoordinator {
                 pinned,
             } => self.pin_extension(&window, &extension_id, pinned),
             ExtensionCommand::ClosePopup(window) => self.close_popup(&window),
-            ExtensionCommand::FocusPopup(window, view) => {
-                self.focus_popup(&window, view);
+            ExtensionCommand::FocusExtensionView(window, view) => {
+                self.focus_extension_view(&window, view);
             }
             ExtensionCommand::Remove {
                 window,

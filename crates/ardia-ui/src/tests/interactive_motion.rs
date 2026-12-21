@@ -904,6 +904,7 @@ pub(crate) fn set_side_panel_open(b: &Browser, open: bool) {
         title: "Reading Notes".into(),
         icon: None,
         view: Some(handle_of(0x4500_0200)),
+        opened: 0,
     });
     b.host.set_side_panel(b.window.clone(), view);
 }

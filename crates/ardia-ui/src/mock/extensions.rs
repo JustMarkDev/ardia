@@ -57,6 +57,7 @@ impl MockUiHost {
                         panel.title,
                         panel.icon,
                         panel.view.map_or(0, |view| view.as_ptr() as usize),
+                        panel.opened,
                     ),
                 ),
                 None => recorded.side_panels.remove(&window),

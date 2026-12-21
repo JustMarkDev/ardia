@@ -520,13 +520,7 @@ impl ExtensionInstallView {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct SidePanelView {
-    pub extension_id: String,
-    pub title: String,
-    pub icon: Option<Arc<Image>>,
-    pub view: Option<NativeViewHandle>,
-}
+pub use crate::popovers::side_panel::SidePanelView;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CastPanel {

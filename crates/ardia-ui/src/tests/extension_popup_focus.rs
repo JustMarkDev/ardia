@@ -69,7 +69,7 @@ fn engine_focus_asks(browser: &Browser) -> usize {
         .host
         .calls()
         .iter()
-        .filter(|call| matches!(call, HostCall::FocusPopup(window, _) if *window == browser.window))
+        .filter(|call| matches!(call, HostCall::FocusExtensionView(window, _) if *window == browser.window))
         .count()
 }
 
@@ -81,7 +81,7 @@ fn engine_focus_asks_for(browser: &Browser, view: usize) -> usize {
         .filter(|call| {
             matches!(
                 call,
-                HostCall::FocusPopup(window, asked)
+                HostCall::FocusExtensionView(window, asked)
                     if *window == browser.window && *asked == handle_of(view).token()
             )
         })

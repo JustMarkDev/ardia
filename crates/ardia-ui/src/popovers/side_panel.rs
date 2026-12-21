@@ -1,17 +1,17 @@
 use ardia_state::settings::SettingsPatch;
 use ardia_theme::tokens::{icon_button, space};
 use gpui::{
-    AnyElement, Corners, IntoElement, ObjectFit, ParentElement, Pixels, SharedString, Styled, div,
-    img, prelude::*,
+    AnyElement, Corners, Image, IntoElement, ObjectFit, ParentElement, Pixels, SharedString,
+    Styled, div, img, prelude::*,
 };
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
 
 use ardia_state::TabId;
 use ardia_theme::motion::{duration, ease};
 
-use crate::host_data::SidePanelView;
 use crate::msg::{MenuTarget, Msg};
 use crate::primitives::controls::{CloseButton, EmptyDrag, IconButton};
 use crate::primitives::icons::Icon;
@@ -19,6 +19,17 @@ use crate::primitives::tokens::typography::TextRole;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
+
+pub const PANEL_SLOT: &str = "extension-side-panel";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SidePanelView {
+    pub extension_id: String,
+    pub title: String,
+    pub icon: Option<Arc<Image>>,
+    pub view: Option<ardia_engine::NativeViewHandle>,
+    pub opened: u64,
+}
 
 pub const MIN_WIDTH: f32 = 320.0;
 pub const MAX_WIDTH: f32 = 600.0;
@@ -297,6 +308,7 @@ mod tests {
             title: "Panel".into(),
             icon: None,
             view: None,
+            opened: 0,
         }
     }
 

@@ -2154,6 +2154,7 @@ fn linux_window_buttons_never_sit_on_a_side_panel_or_dock_rail(cx: &mut TestAppC
                     title: "Alpha".into(),
                     icon: None,
                     view: None,
+                    opened: 0,
                 }),
             );
         }
@@ -2262,6 +2263,7 @@ fn linux_window_buttons_leave_the_page_with_an_auto_hiding_toolbar(cx: &mut Test
                             title: "Alpha".into(),
                             icon: None,
                             view: None,
+                            opened: 0,
                         }),
                     );
                     browser.redraw(cx);

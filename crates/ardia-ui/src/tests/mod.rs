@@ -40,6 +40,7 @@ mod email_site;
 mod escape_fresh_tab;
 mod extension_corners;
 mod extension_popup_focus;
+mod extension_side_panel_focus;
 mod favicon_contrast;
 mod file_drop;
 mod folder_member_fade;

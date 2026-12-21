@@ -77,6 +77,7 @@ mod popup_focus;
 mod probes;
 #[cfg(test)]
 mod quiet_bar_tests;
+mod side_panel_focus;
 mod store_draw;
 mod swipes;
 mod switch_redraw;
@@ -5660,7 +5661,7 @@ impl BrowserWindowView {
         );
         self.hand_keys_to_extension_popup(popup.as_ref(), window, cx);
         let side_panel_body = {
-            let slot = TabId::new("extension-side-panel");
+            let slot = TabId::new(crate::popovers::side_panel::PANEL_SLOT);
             let handle = side_panel
                 .as_ref()
                 .filter(|_| panel_motion.current && !panel_motion.moving)
@@ -5681,6 +5682,7 @@ impl BrowserWindowView {
                 })
         };
         let active = state.active_tab(self.window_id.as_str()).cloned();
+        self.hand_keys_to_side_panel(side_panel.as_ref(), &panel_motion, window, cx);
         let host = Arc::clone(&self.host);
         let native_menu = if self.host.native_menus()
             && !self.ui.menu.as_ref().is_some_and(|(target, _)| {
