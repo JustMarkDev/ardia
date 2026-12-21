@@ -1,0 +1,8 @@
+id: mio-writable-at-rest
+valid:
+  - 'fn watch(poll: &mio::Poll, stream: &mut TcpStream) { poll.registry().register(stream, STREAM, mio::Interest::READABLE)?; }'
+  - 'fn flush(poll: &mio::Poll, stream: &mut TcpStream) { poll.registry().reregister(stream, STREAM, mio::Interest::WRITABLE)?; }'
+  - 'fn watch(poll: &Poll, fd: RawFd) { poll.register(fd, token, FdInterest::WRITABLE); }'
+invalid:
+  - 'fn watch(poll: &mio::Poll, stream: &mut TcpStream) { poll.registry().register(stream, mio::Token(0), mio::Interest::READABLE | mio::Interest::WRITABLE)?; }'
+  - 'fn watch(registry: &Registry, stream: &mut TcpStream) { registry.register(stream, STREAM, Interest::WRITABLE.add(Interest::READABLE))?; }'

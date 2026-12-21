@@ -27,6 +27,10 @@ pub(super) fn serve(stream: TcpStream, id: u64, shared: &Arc<Shared>, slot: Hand
     let Ok((mut readiness, wake)) = handshake_io::Readiness::register(&mut stream) else {
         return;
     };
+    let wake = Arc::new(wake);
+    if !slot.wake_on_shut(&wake) {
+        return;
+    }
     let deadline = Instant::now() + AUTH_WINDOW;
     let open = || Instant::now() < deadline && !shared.closed.load(Ordering::Acquire);
     let port = shared.port;

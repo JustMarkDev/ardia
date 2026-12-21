@@ -1,0 +1,19 @@
+id: mio-writable-at-rest
+language: Rust
+severity: error
+message: "Register a mio socket for READABLE alone and watch WRITABLE only while a write is blocked."
+note: "On Windows mio re-arms every registered interest after each WouldBlock, so a socket registered WRITABLE reports writable on every poll and its thread spins a core while it waits for input. A crowd of idle plugin bridge sockets starved the real client's handshake past AUTH_WINDOW (#12972). Reregister WRITABLE when a flush returns WouldBlock and READABLE once it drains."
+ignores:
+  - crates/**/tests/**
+  - third_party/gpui/*/tests/**
+rule:
+  all:
+    - pattern: $REGISTRY.register($SOURCE, $TOKEN, $INTEREST)
+    - has:
+        field: arguments
+        has:
+          stopBy: end
+          kind: scoped_identifier
+          regex: ^(mio::)?Interest::WRITABLE$
+    - not:
+        matches: in-test-code

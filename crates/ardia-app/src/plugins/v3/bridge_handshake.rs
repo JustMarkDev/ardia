@@ -80,6 +80,8 @@ where
     }
 }
 
+const STREAM: mio::Token = mio::Token(0);
+
 pub(super) struct Readiness {
     poll: mio::Poll,
     events: mio::Events,
@@ -88,11 +90,8 @@ pub(super) struct Readiness {
 impl Readiness {
     pub(super) fn register(stream: &mut TcpStream) -> std::io::Result<(Self, mio::Waker)> {
         let poll = mio::Poll::new()?;
-        poll.registry().register(
-            stream,
-            mio::Token(0),
-            mio::Interest::READABLE | mio::Interest::WRITABLE,
-        )?;
+        poll.registry()
+            .register(stream, STREAM, mio::Interest::READABLE)?;
         let wake = mio::Waker::new(poll.registry(), mio::Token(1))?;
         Ok((
             Self {
@@ -123,14 +122,30 @@ impl Readiness {
         socket: &mut tungstenite::WebSocket<TcpStream>,
         deadline: Instant,
     ) -> bool {
-        loop {
+        let mut writing = false;
+        let flushed = loop {
             match socket.flush() {
-                Ok(()) => return true,
-                Err(tungstenite::Error::Io(error))
-                    if error.kind() == ErrorKind::WouldBlock && self.wait(Some(deadline)) => {}
-                Err(_) => return false,
+                Ok(()) => break true,
+                Err(tungstenite::Error::Io(error)) if error.kind() == ErrorKind::WouldBlock => {
+                    if !writing {
+                        writing = self.watch(socket.get_mut(), mio::Interest::WRITABLE);
+                    }
+                    if !writing || !self.wait(Some(deadline)) {
+                        break false;
+                    }
+                }
+                Err(_) => break false,
             }
-        }
+        };
+        let rested = !writing || self.watch(socket.get_mut(), mio::Interest::READABLE);
+        flushed && rested
+    }
+
+    fn watch(&self, stream: &mut TcpStream, interest: mio::Interest) -> bool {
+        self.poll
+            .registry()
+            .reregister(stream, STREAM, interest)
+            .is_ok()
     }
 
     pub(super) fn send(

@@ -80,7 +80,7 @@ pub type LocalSink = Arc<dyn Fn(Value) + Send + Sync>;
 enum Outlet {
     Socket {
         outgoing: Sender<String>,
-        wake: mio::Waker,
+        wake: Arc<mio::Waker>,
         queued: Arc<AtomicUsize>,
         stream: TcpStream,
     },
@@ -140,15 +140,30 @@ impl Shared {
     }
 }
 
+#[derive(Default)]
+struct ShutWake {
+    shut: bool,
+    wake: Option<Arc<mio::Waker>>,
+}
+
+type WakeCell = Arc<Mutex<ShutWake>>;
+
 struct Waiting {
     deadline: Instant,
     stream: TcpStream,
     slot: Arc<AtomicBool>,
+    wake: WakeCell,
 }
 
 impl Waiting {
     fn shut(self, shared: &Shared) {
         let _ = self.stream.shutdown(Shutdown::Both);
+        let mut cell = self.wake.lock();
+        cell.shut = true;
+        if let Some(wake) = &cell.wake {
+            let _ = wake.wake();
+        }
+        drop(cell);
         shared.release_handshake(&self.slot);
     }
 }
@@ -156,6 +171,7 @@ impl Waiting {
 struct HandshakeSlot {
     shared: Arc<Shared>,
     held: Arc<AtomicBool>,
+    wake: WakeCell,
 }
 
 impl HandshakeSlot {
@@ -163,7 +179,14 @@ impl HandshakeSlot {
         Self {
             shared: Arc::clone(shared),
             held: Arc::new(AtomicBool::new(true)),
+            wake: Arc::default(),
         }
+    }
+
+    fn wake_on_shut(&self, wake: &Arc<mio::Waker>) -> bool {
+        let mut cell = self.wake.lock();
+        cell.wake = Some(Arc::clone(wake));
+        !cell.shut
     }
 
     fn acquire(shared: &Arc<Shared>) -> Option<Self> {
@@ -495,6 +518,7 @@ fn accept_all(
                     deadline: Instant::now() + AUTH_WINDOW,
                     stream: control,
                     slot: Arc::clone(&slot.held),
+                    wake: Arc::clone(&slot.wake),
                 },
             );
         }
