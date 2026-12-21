@@ -67,6 +67,7 @@ mod little_ardia_corner;
 mod little_ardia_counts;
 mod little_ardia_page_focus;
 mod little_ardia_prompts;
+mod little_ardia_viewless_focus;
 mod load_and_drag_counts;
 mod media;
 mod media_sessions;
