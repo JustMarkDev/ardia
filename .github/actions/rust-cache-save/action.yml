@@ -80,13 +80,19 @@ runs:
         CACHE_PATHS: ${{ inputs.cache_path }}
         WINDOWS_CACHE_ZSTD: ${{ inputs.windows_cache_zstd }}
       run: bash "$GITHUB_ACTION_PATH/../rust-env/windows-cache.sh" pack
-    - name: Compress native macOS artifacts with long-distance matching
-      if: runner.os == 'macOS' && inputs.save == 'true' && startsWith(inputs.key_prefix, 'gpui-macos-v3-')
+    - name: Compress macOS Cargo cache with fast zstd
+      if: runner.os == 'macOS' && inputs.save == 'true'
       shell: bash
+      env:
+        KEY_PREFIX: ${{ inputs.key_prefix }}
       run: |
         bin="$RUNNER_TEMP/gpui-macos-zstd"
         mkdir -p "$bin"
-        printf '%s\n' '#!/bin/bash' 'exec zstd -T0 -1 --long=27 "$@"' > "$bin/zstdmt"
+        if [[ "$KEY_PREFIX" == gpui-macos-v3-* ]]; then
+          printf '%s\n' '#!/bin/bash' 'exec zstd -T0 -1 --long=27 "$@"' > "$bin/zstdmt"
+        else
+          printf '%s\n' '#!/bin/bash' 'exec zstd -T0 -1 "$@"' > "$bin/zstdmt"
+        fi
         chmod +x "$bin/zstdmt"
         echo "$bin" >> "$GITHUB_PATH"
     - if: inputs.save == 'true'
@@ -95,6 +101,6 @@ runs:
         path: ${{ inputs.cache_path }}
         key: ${{ inputs.key_prefix }}-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, inputs.lock) || inputs.main_scope }}
     - name: Restore default compression for subsequent caches
-      if: always() && runner.os == 'macOS' && inputs.save == 'true' && startsWith(inputs.key_prefix, 'gpui-macos-v3-')
+      if: always() && runner.os == 'macOS' && inputs.save == 'true'
       shell: bash
       run: rm -f "$RUNNER_TEMP/gpui-macos-zstd/zstdmt"

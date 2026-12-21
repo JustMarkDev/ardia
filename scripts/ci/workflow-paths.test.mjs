@@ -2842,19 +2842,21 @@ test("Windows starts Peek after smoke navigation, joins both processes and repor
   }
 });
 
-test("native macOS saves long-distance zstd frames readable by plain unzstd and warm Cargo", (t) => {
+test("macOS Cargo saves use fast zstd and keep long-distance frames for gpui-macos-v3", (t) => {
   const { steps } = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs;
   const save = steps.findIndex((step) => step.uses?.startsWith("actions/cache/save@"));
   const setup = steps[save - 1];
-  assert.equal(setup.if, "runner.os == 'macOS' && inputs.save == 'true' && startsWith(inputs.key_prefix, 'gpui-macos-v3-')");
+  assert.equal(setup.if, "runner.os == 'macOS' && inputs.save == 'true'");
+  assert.equal(steps[save + 1].if, "always() && runner.os == 'macOS' && inputs.save == 'true'");
   const temp = mkdtempSync(join(tmpdir(), "gpui-macos-save-"));
   t.after(() => rmSync(temp, { recursive: true, force: true }));
   const dir = join(temp, "workspace");
   mkdirSync(dir);
   const env = { ...process.env, GITHUB_PATH: join(temp, "path"), RUNNER_TEMP: temp, RUNNER_OS: "macOS",
+    KEY_PREFIX: "gpui-macos-v3-rust-1.100.0",
     CARGO_TARGET_DIR: join(dir, "target"), CARGO_INCREMENTAL: "1", CARGO_NET_OFFLINE: "true" };
-  const run = (command, args) => {
-    const result = spawnSync(command, args, { cwd: dir, encoding: "utf8", env });
+  const run = (command, args, extraEnv = {}) => {
+    const result = spawnSync(command, args, { cwd: dir, encoding: "utf8", env: { ...env, ...extraEnv } });
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     return result.stdout;
   };
@@ -2876,6 +2878,10 @@ test("native macOS saves long-distance zstd frames readable by plain unzstd and 
     run(tar, ["-I", "unzstd", "-xf", "../cache.tzst"]);
     assert.deepEqual(build(), [true, true, true]);
   }
+  run("bash", ["-ec", setup.run], { KEY_PREFIX: "gpui-bundle-macos-v2-rust-1.100.0" });
+  const fastWrapper = readFileSync(join(bin, "zstdmt"), "utf8");
+  assert.match(fastWrapper, /exec zstd -T0 -1 "\$@"/);
+  assert.doesNotMatch(fastWrapper, /--long=27/);
   run("bash", ["-ec", steps[save + 1].run]);
   assert.ok(!existsSync(join(bin, "zstdmt")));
 });
