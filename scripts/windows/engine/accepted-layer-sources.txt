@@ -91,6 +91,7 @@ ac_cookies.cc
 ac_devtools_call_shared.cc
 ac_devtools_call_shared.h
 ac_downloads.cc
+ac_downloads_list_gate.h
 ac_engine.cc
 ac_engine.h
 ac_extension_actions.cc

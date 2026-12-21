@@ -24,6 +24,9 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "chrome/browser/ardia/ac_downloads_list_gate.h"
+#include "chrome/browser/download/download_core_service.h"
+#include "chrome/browser/download/download_core_service_factory.h"
 #include "chrome/browser/download/download_crx_util.h"
 #include "chrome/browser/download/download_prefs.h"
 #include "chrome/browser/profiles/profile.h"
@@ -142,8 +145,11 @@ class Watch : public download::AllDownloadItemNotifier::Observer,
 
   Profile* profile() const { return profile_; }
   content::DownloadManager* manager() const { return notifier_.GetManager(); }
+  bool loaded() const { return loaded_; }
 
  private:
+  void OnManagerInitialized(content::DownloadManager*) override;
+  void OnManagerGoingDown(content::DownloadManager*) override;
   void OnDownloadCreated(content::DownloadManager*, DownloadItem* item) override;
   void OnDownloadUpdated(content::DownloadManager*, DownloadItem* item) override;
   void OnDownloadRemoved(content::DownloadManager*, DownloadItem* item) override;
@@ -152,6 +158,7 @@ class Watch : public download::AllDownloadItemNotifier::Observer,
 
   raw_ptr<DownloadsState> owner_;
   raw_ptr<Profile> profile_;
+  bool loaded_ = false;
   download::AllDownloadItemNotifier notifier_;
   base::ScopedObservation<Profile, ProfileObserver> observation_{this};
 };
@@ -159,7 +166,12 @@ class Watch : public download::AllDownloadItemNotifier::Observer,
 class DownloadsState : public ProfileState {
  public:
   explicit DownloadsState(Profile* profile) : ProfileState(profile) {
-    watches_.push_back(std::make_unique<Watch>(this, profile));
+    LoadHistory(profile);
+    auto watch = std::make_unique<Watch>(this, profile);
+    if (!watch->loaded()) {
+      gate_.Await(watch.get());
+    }
+    watches_.push_back(std::move(watch));
     for (Profile* off_the_record : profile->GetAllOffTheRecordProfiles()) {
       OnOffTheRecordProfileCreated(off_the_record);
     }
@@ -183,6 +195,12 @@ class DownloadsState : public ProfileState {
     });
     return items;
   }
+
+  void List(Reply reply) {
+    Answer(gate_.Ask(std::move(reply)));
+  }
+
+  void WatchLoaded(Watch* watch) { Answer(gate_.Loaded(watch)); }
 
   DownloadItem* Find(const std::string& id) const {
     if (id.empty()) {
@@ -267,6 +285,33 @@ class DownloadsState : public ProfileState {
     base::TimeTicks last_emit;
   };
 
+  static void LoadHistory(Profile* profile) {
+    if (profile->IsOffTheRecord()) {
+      return;
+    }
+    if (DownloadCoreService* core =
+            DownloadCoreServiceFactory::GetForBrowserContext(profile)) {
+      core->InitializeHistory(
+          DownloadCoreService::DownloadHistoryLoadTrigger::kDownloadBubble);
+    }
+  }
+
+  void Answer(std::vector<Reply> replies) {
+    for (Reply& reply : replies) {
+      base::ListValue downloads;
+      for (DownloadItem* item : All()) {
+        downloads.Append(Describe(item));
+      }
+      content::DownloadManager* history =
+          profile()->GetOriginalProfile()->GetDownloadManager();
+      reply.SendLarge(
+          base::DictValue()
+              .Set("downloads", std::move(downloads))
+              .Set("historyLoaded",
+                   history && history->IsManagerInitialized()));
+    }
+  }
+
   void OnOffTheRecordProfileCreated(Profile* off_the_record) override {
     for (const auto& watch : watches_) {
       if (watch->profile() == off_the_record) {
@@ -278,6 +323,9 @@ class DownloadsState : public ProfileState {
 
   void Release() override {
     weak_factory_.InvalidateWeakPtrs();
+    for (Reply& reply : gate_.Close()) {
+      reply.Error("the profile is closing");
+    }
     watches_.clear();
     entries_.clear();
   }
@@ -297,6 +345,7 @@ class DownloadsState : public ProfileState {
 
   std::vector<std::unique_ptr<Watch>> watches_;
   std::map<std::string, Entry> entries_;
+  DownloadsListGate<Watch*, Reply> gate_;
   base::WeakPtrFactory<DownloadsState> weak_factory_{this};
 };
 
@@ -308,6 +357,16 @@ Watch::Watch(DownloadsState* owner, Profile* profile)
   if (profile->IsOffTheRecord()) {
     observation_.Observe(profile);
   }
+}
+
+void Watch::OnManagerInitialized(content::DownloadManager*) {
+  loaded_ = true;
+  owner_->WatchLoaded(this);
+}
+
+void Watch::OnManagerGoingDown(content::DownloadManager*) {
+  loaded_ = true;
+  owner_->WatchLoaded(this);
 }
 
 void Watch::OnDownloadCreated(content::DownloadManager*, DownloadItem* item) {
@@ -412,17 +471,8 @@ AC_PROFILE_CALL(ac_downloads_set_settings) {
 }
 
 AC_PROFILE_CALL(ac_downloads_list) {
-  base::ListValue downloads;
-  for (download::DownloadItem* item :
-       ardia::StateFor<ardia::DownloadsState>(call.profile()).All()) {
-    downloads.Append(ardia::Describe(item));
-  }
-  content::DownloadManager* history =
-      call.profile()->GetOriginalProfile()->GetDownloadManager();
-  call.TakeReply().SendLarge(
-      base::DictValue()
-          .Set("downloads", std::move(downloads))
-          .Set("historyLoaded", history && history->IsManagerInitialized()));
+  ardia::StateFor<ardia::DownloadsState>(call.profile())
+      .List(call.TakeReply());
 }
 
 AC_PROFILE_CALL(ac_downloads_command) {
