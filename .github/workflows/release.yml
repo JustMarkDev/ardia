@@ -662,6 +662,18 @@ jobs:
           . .github/release/mac-setup.sh
           export ARDIA_ENGINE_CACHE="$RUNNER_TEMP/engines"
           start_bg engine "$GPUI_TREE/scripts/build-gpui-macos.sh" --release --print-framework
+          # shellcheck disable=SC2016
+          start_bg feed bash -c '
+            status=$(curl -sSL --retry 2 --connect-timeout 10 --max-time 25 -w "%{http_code}" -o "$1.part" "$2" 2>/dev/null || echo 000)
+            if [ "$status" = 200 ] && [ -s "$1.part" ]; then
+              mv "$1.part" "$1"
+            elif [ "$status" = 404 ]; then
+              rm -f "$1.part"
+              : > "$1.none"
+            else
+              rm -f "$1.part"
+            fi
+          ' _ "$prep/base-feed.xml" "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml"
       - &mac-start-sources
         name: Check out release sources during engine and Rust setup
         if: steps.paths.outcome == 'success'
@@ -710,6 +722,8 @@ jobs:
             gpui-release-target-arm64-v4-true-${{ steps.xcode.outputs.build }}-${{ steps.cargo-inputs.outputs.hash }}-
             gpui-release-target-arm64-v4-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-
             gpui-release-target-arm64-v4-true-${{ steps.xcode.outputs.build }}-
+            gpui-release-target-arm64-v4-${{ needs.preflight.outputs.cache_scope }}-
+            gpui-release-target-arm64-v4-true-
       - id: metal
         env: &release-metal-env
           XCODE: ${{ steps.xcode.outputs.build }}
@@ -797,10 +811,19 @@ jobs:
           echo "- GPUI port: \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
       - *release-videos
       - name: Build
+        env:
+          GPUI_BUNDLE_MESSAGES: ${{ runner.temp }}/release-cargo.jsonl
         run: |
+          . .github/release/mac-setup.sh
+          wait_bg feed
           args=("$VERSION" --phase build)
           if [ "$DRY_RUN" = true ]; then args+=(--rc); fi
-          if ! curl -fsIL -o /dev/null "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml"; then
+          if [ -s "$prep/base-feed.xml" ]; then
+            export APPCAST_BASE="$prep/base-feed.xml"
+          elif [ -f "$prep/base-feed.xml.none" ]; then
+            echo "::notice::the latest release has no appcast.xml: this release starts it"
+            export APPCAST_BASE=none
+          elif ! curl -fsIL -o /dev/null "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml"; then
             echo "::notice::the latest release has no appcast.xml: this release starts it"
             export APPCAST_BASE=none
           fi
@@ -834,6 +857,9 @@ jobs:
         run: &prepare-release-cache |
           set -euo pipefail
           (cd "$GPUI_TREE" && python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" record "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json")
+          if [ -s "$RUNNER_TEMP/release-cargo.jsonl" ]; then
+            python3 -I scripts/ci/gpui-tests.py prune-release "$RUNNER_TEMP/release-cargo.jsonl" "$GPUI_TARGET_DIR" "$METAL_PROFILE"
+          fi
           python3 -I scripts/ci/metal-inputs.py record "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"
           rm -f "$GPUI_TARGET_DIR/$METAL_PROFILE/ardia" "$GPUI_TARGET_DIR/$METAL_PROFILE/libardia_app.rlib"
           find "$GPUI_TARGET_DIR" -type d \( -name incremental -o -name doc -o \( -name '*.dSYM' ! -name ardia.dSYM ! -name 'ardia-*.dSYM' \) \) -prune -exec rm -rf {} +
@@ -1496,6 +1522,25 @@ jobs:
           echo "ARDIACORE_FRAMEWORK_ENGINE=$key" >> "$GITHUB_ENV"
           export ARDIA_ENGINE_CACHE="$RUNNER_TEMP/engines"
           start_bg engine "$GITHUB_WORKSPACE/scripts/build-gpui-macos.sh" --release --arch x86_64 --engine-commit "$PORT_SHA" --print-framework
+          # shellcheck disable=SC2016
+          start_bg feed bash -c '
+            fetch() {
+              status=$(curl -sSL --retry 2 --connect-timeout 10 --max-time 25 -w "%{http_code}" -o "$1.part" "$2" 2>/dev/null || echo 000)
+              if [ "$status" = 200 ] && [ -s "$1.part" ]; then
+                mv "$1.part" "$1"
+              elif [ "$status" = 404 ]; then
+                rm -f "$1.part"
+                : > "$1.none"
+              else
+                rm -f "$1.part"
+              fi
+            }
+            fetch "$1" "$2" &
+            p1=$!
+            fetch "$3" "$4" &
+            p2=$!
+            wait "$p1" "$p2"
+          ' _ "$prep/base-feed.xml" "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast-x86_64.xml" "$prep/arm64-feed.xml" "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml"
       - *mac-start-sources
       - id: rustup-cache
         if: steps.engine.outputs.available == 'true' && steps.cargo-inputs.outputs.channel != ''
@@ -1525,6 +1570,8 @@ jobs:
             gpui-release-target-x86_64-v3-true-${{ steps.xcode.outputs.build }}-${{ steps.cargo-inputs.outputs.hash }}-
             gpui-release-target-x86_64-v3-${{ needs.preflight.outputs.cache_scope }}-${{ steps.xcode.outputs.build }}-
             gpui-release-target-x86_64-v3-true-${{ steps.xcode.outputs.build }}-
+            gpui-release-target-x86_64-v3-${{ needs.preflight.outputs.cache_scope }}-
+            gpui-release-target-x86_64-v3-true-
       - id: metal
         if: steps.engine.outputs.available == 'true'
         env: *release-metal-env
@@ -1568,9 +1615,21 @@ jobs:
       - *release-videos
       - name: Build
         if: steps.engine.outputs.available == 'true'
+        env:
+          GPUI_BUNDLE_MESSAGES: ${{ runner.temp }}/release-cargo.jsonl
         run: |
+          . .github/release/mac-setup.sh
+          wait_bg feed
           args=("$VERSION" --phase build)
           if [ "$DRY_RUN" = true ]; then args+=(--rc); fi
+          if [ -s "$prep/base-feed.xml" ]; then
+            export APPCAST_BASE="$prep/base-feed.xml"
+          elif [ -f "$prep/base-feed.xml.none" ]; then
+            export APPCAST_BASE=none
+          fi
+          if [ -s "$prep/arm64-feed.xml" ]; then
+            export APPCAST_FLOOR_BASE="file://$prep/arm64-feed.xml"
+          fi
           scripts/release.sh "${args[@]}"
       - *mac-verify
       - *mac-archive

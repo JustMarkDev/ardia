@@ -270,7 +270,14 @@ test("release Cargo caches scope on main, fall back to main read-only, and hash 
     const locked = "${{ steps.cargo-inputs.outputs.hash }}-";
     assert.equal(restore.with.key, scoped + locked + "${{ needs.preflight.outputs.port_sha }}");
     assert.equal(save.with.key, restore.with.key);
-    assert.deepEqual(restore.with["restore-keys"].trim().split("\n"), [scoped + locked, main + locked, scoped, main]);
+    assert.deepEqual(restore.with["restore-keys"].trim().split("\n"), [
+      scoped + locked,
+      main + locked,
+      scoped,
+      main,
+      prefix + "-${{ needs.preflight.outputs.cache_scope }}-",
+      prefix + "-true-",
+    ]);
   }
 });
 

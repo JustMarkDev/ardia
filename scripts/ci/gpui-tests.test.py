@@ -5969,6 +5969,53 @@ class WindowsArchiveTest(unittest.TestCase):
             app, = [row["executable"] for row in records if row["target"]["name"] == "ardia"]
             self.assertEqual(subprocess.check_output([app]), b"42\n")
 
+    def test_prune_release_drops_stale_units_and_keeps_dsym_and_fresh_rebuild(self):
+        self.put("Cargo.toml", b"""
+[package]
+name = "ardia-app"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+helper = { path = "helper" }
+[dev-dependencies]
+fixture = { path = "fixture" }
+[[bin]]
+name = "ardia"
+path = "src/main.rs"
+""")
+        for name in ("helper", "fixture"):
+            self.put(f"{name}/Cargo.toml", f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n'.encode())
+            self.put(f"{name}/src/lib.rs", b'pub fn answer() -> u32 { 42 }')
+        self.put("build.rs", b'fn main() { println!("cargo:rerun-if-changed=build.rs"); }')
+        self.put("src/lib.rs", b'pub fn answer() -> u32 { helper::answer() }')
+        self.put("src/main.rs", b'fn main() { println!("{}", ardia_app::answer()); }')
+        self.put("tests/native.rs", b'#[test] fn check() { assert_eq!(ardia_app::answer(), fixture::answer()); }')
+        cargo = self.scratch_cargo([])
+        flags = ["--locked", "--release", "-p", "ardia-app", "--message-format=json-render-diagnostics"]
+        with patch.dict(os.environ, CARGO_INCREMENTAL="0"):
+            stale_out = cargo(["cargo", "test", "--no-run", *flags])
+            stale = {Path(path) for row in map(json.loads, stale_out.splitlines())
+                     if row.get("profile", {}).get("test") or row.get("target", {}).get("name") == "fixture"
+                     for path in row["filenames"]}
+            self.assertTrue(stale and all(path.exists() for path in stale))
+            build = ["cargo", "build", *flags]
+            messages = cargo(build)
+            target_dir = self.root / "target"
+            dsym = target_dir / "release" / "ardia.dSYM" / "Contents" / "Info.plist"
+            dsym.parent.mkdir(parents=True, exist_ok=True)
+            dsym.write_bytes(b"plist")
+            for incomplete in ("\n".join(messages.splitlines()[:-1]), '{"reason":"build-finished","success":true}'):
+                with self.assertRaises(ValueError):
+                    gpui.prune_release(self.put("release.jsonl", incomplete.encode()), target_dir, "release")
+                self.assertTrue(all(path.exists() for path in stale))
+            gpui.prune_release(self.put("release.jsonl", messages.encode()), target_dir, "release")
+            self.assertFalse([path for path in stale if path.exists()])
+            self.assertTrue(dsym.is_file())
+            records = [row for row in map(json.loads, cargo(build).splitlines()) if row["reason"] == "compiler-artifact"]
+            self.assertEqual([row["target"]["name"] for row in records if not row["fresh"]], [])
+            app, = [row["executable"] for row in records if row["target"]["name"] == "ardia"]
+            self.assertEqual(subprocess.check_output([app]), b"42\n")
+
     def test_legacy_fingerprint_layout_preserves_promoted_library_units(self):
         profile = self.root / "target" / "x86_64-unknown-linux-gnu" / "release"
         lib_digest = "1111111111111111"

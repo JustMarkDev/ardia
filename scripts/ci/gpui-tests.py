@@ -1021,6 +1021,20 @@ def prune_bundle(messages):
     prune_compiler_outputs(debug, active, test_artifacts=active, macos=True)
 
 
+def prune_release(messages, target_dir, profile):
+    active = build_artifacts(messages)
+    root = Path(target_dir).resolve()
+    profile_dir = (root / profile).resolve()
+    if not (profile_dir / "ardia" in active and (profile_dir / "ardia").is_file()):
+        raise ValueError("missing built Ardia release executable")
+    directories = []
+    for candidate in (root / "release", profile_dir):
+        resolved = candidate.resolve()
+        if resolved.is_dir() and resolved not in directories:
+            directories.append(resolved)
+    prune_stale_artifacts(active, directories, complete_graph=True)
+
+
 def prune_package(messages, target, profile):
     root = target_root()
     prune_package_profiles(build_artifacts(messages), (root / profile, root / target / profile))
@@ -3775,6 +3789,10 @@ def main():
     sticky_cmd.add_argument("--package-messages", type=Path, nargs=2, default=(), metavar=("APP", "VERIFY"))
 
     subparsers.add_parser("prune-bundle").add_argument("messages", type=Path)
+    release_cmd = subparsers.add_parser("prune-release")
+    release_cmd.add_argument("messages", type=Path)
+    release_cmd.add_argument("target_dir", type=Path)
+    release_cmd.add_argument("profile")
     package_cmd = subparsers.add_parser("prune-package")
     package_cmd.add_argument("messages", type=Path)
     package_cmd.add_argument("target", choices=("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"))
@@ -3854,6 +3872,8 @@ def dispatch(args):
         prune_sticky(args.root, package_messages=args.package_messages)
     elif args.command == "prune-bundle":
         prune_bundle(args.messages)
+    elif args.command == "prune-release":
+        prune_release(args.messages, args.target_dir, args.profile)
     elif args.command == "prune-package":
         prune_package(args.messages, args.target, args.profile)
     elif args.command == "linux":

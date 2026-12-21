@@ -1393,6 +1393,14 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.match(metal.run, /ARDIA_METAL_STATUS_FILE=\$prep\/metal\.rc/);
     assert.match(metal.run, /ARDIA_METAL_LOG_FILE=\$prep\/metal\.log/);
     assert.equal(steps[build].env?.ARDIA_WAIT_FOR_METAL, undefined);
+    assert.equal(steps[build].env?.GPUI_BUNDLE_MESSAGES, "${{ runner.temp }}/release-cargo.jsonl");
+    assert.match(steps[start].run, /start_bg feed /);
+    assert.match(steps[build].run, /wait_bg feed/);
+    assert.match(steps[build].run, /export APPCAST_BASE="\$prep\/base-feed\.xml"/);
+    const cacheRestore = steps[index("gpui-cache")].with["restore-keys"].trim().split("\n");
+    const targetPrefix = id === "build" ? "gpui-release-target-arm64-v4" : "gpui-release-target-x86_64-v3";
+    assert.equal(cacheRestore.at(-2), `${targetPrefix}-\${{ needs.preflight.outputs.cache_scope }}-`);
+    assert.equal(cacheRestore.at(-1), `${targetPrefix}-true-`);
     assert.match(repoFile("scripts/ci/metal-fallback/xcrun"), /ARDIA_METAL_STATUS_FILE/);
     assert.match(repoFile("scripts/release/gpui-archive.sh"), /ARDIA_WAIT_FOR_METAL[\s\S]*wait_bg metal[\s\S]*"\$gpui\/scripts\/build-gpui-macos.sh" "\$\{build_args/);
     const archive = steps.findIndex((step) => step.run?.includes("start_bg archive"));
@@ -1402,6 +1410,7 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.equal(steps[verify].env.MATCHED, steps[fetch].env.MATCHED);
     assert.ok(build < index("prepare-cache") && index("prepare-cache") < index("save-gpui-cache"));
     const prepare = steps[index("prepare-cache")];
+    assert.match(prepare.run, /gpui-tests\.py prune-release "\$RUNNER_TEMP\/release-cargo\.jsonl" "\$GPUI_TARGET_DIR" "\$METAL_PROFILE"/);
     assert.equal(prepare.if, steps[index("save-gpui-cache")].if);
     assert.match(prepare.if, /success\(\).*steps.gpui-cache.outputs.cache-hit != 'true'/);
     assert.equal(prepare.env.XCODE, metal.env.XCODE);
