@@ -117,6 +117,7 @@ CFG_TOKEN = re.compile(r'\w+|"(?:[^"\\]|\\.)*"|[(),=]')
 MODULE = re.compile(r"\bmod\s+(\w+)\s*([;{])")
 INCLUDED_SOURCE = re.compile(r'\binclude!\s*\(\s*"([^"]+\.rs)"\s*\)')
 INNER_CFG = re.compile(r"#!\[cfg\(([^\]]+)\)\]")
+LEADING_INNER_ATTRS = re.compile(r"\A(?:\s*#!\[[^\]]+\])*")
 OUTER_CFG = re.compile(r"#\[cfg\(([^\]]+)\)\]")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
@@ -518,7 +519,8 @@ def module_paths(attributes, *, test_only=False):
 
 def file_inner_builds(text):
     allowed = ALL_BUILDS
-    for condition in INNER_CFG.findall(text):
+    prefix = LEADING_INNER_ATTRS.match(text).group(0)
+    for condition in INNER_CFG.findall(prefix):
         allowed = allowed & cfg_builds(condition)
     return allowed
 
@@ -618,7 +620,7 @@ def crate_sources(crate_dir, tree_files):
     return [path for path in tree_files if path == manifest or (path.startswith(prefix) and path.endswith(".rs"))]
 
 
-def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_production=False, contents=None):
+def module_reached_builds(revision, crate_dir, tree_files, brace_end, *, contents=None):
     prefix = f"{crate_dir}/" if crate_dir else ""
     if contents is None:
         contents = git_read_files(revision, crate_sources(crate_dir, tree_files))
@@ -694,6 +696,11 @@ def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_prod
 
     for start in sorted(roots):
         walk(start, ALL_BUILDS, os.path.dirname(start))
+    return reached
+
+
+def module_allowed_os(revision, crate_dir, tree_files, brace_end, *, prefer_production=False, contents=None):
+    reached = module_reached_builds(revision, crate_dir, tree_files, brace_end, contents=contents)
     return {path: build_platforms(builds, prefer_production=prefer_production) for path, builds in reached.items()}
 
 
@@ -771,11 +778,12 @@ def brace_end(text, open_pos):
     return length
 
 
-def code_changes(base, paths):
+def code_analysis(base, paths):
     paths = [path for path in paths if not platform_path(path) and matches(path, ("*.rs", "*Cargo.toml"))]
     if not paths:
-        return {}
+        return {}, {}
     changes = {}
+    file_only = {}
     trees = {rev: git_tree(rev) for rev in (base, "HEAD")}
     sources = {}
     needed = set()
@@ -788,9 +796,10 @@ def code_changes(base, paths):
             sources[revision, crate_dir] = files
             needed.update(tree[path] for path in files)
     blob_cache = read_blobs(needed)
-    gates = {}
+    reached_cache = {}
+    complete_cache = {}
 
-    def file_gate(revision, path):
+    def file_gate(revision, path, *, prefer_production=True):
         if not path.endswith(".rs"):
             return set()
         tree_files = trees[revision]
@@ -798,12 +807,18 @@ def code_changes(base, paths):
             return set()
         crate_dir = crate_dir_for(path, tree_files)
         key = (revision, crate_dir)
-        if key not in gates:
+        if key not in reached_cache:
             contents = {name: blob_cache[tree_files[name]] for name in sources[key] if tree_files[name] in blob_cache}
-            gates[key] = module_allowed_os(
-                revision, crate_dir, tree_files, brace_end, prefer_production=True, contents=contents,
+            complete_cache[key] = len(contents) == len(sources[key])
+            reached_cache[key] = module_reached_builds(
+                revision, crate_dir, tree_files, brace_end, contents=contents,
             )
-        allowed = gates[key].get(path)
+        if not prefer_production and not complete_cache[key]:
+            return set()
+        builds = reached_cache[key].get(path)
+        if not builds:
+            return set()
+        allowed = build_platforms(builds, prefer_production=prefer_production)
         return set(allowed) if allowed and allowed != ALL_OS else set()
 
     for path in paths:
@@ -819,7 +834,7 @@ def code_changes(base, paths):
                 if text is None:
                     text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT).decode("utf-8", "replace")
                 platforms |= changed_platforms(text, ranges, brace_end)
-                platforms |= file_gate(revision, path)
+                platforms |= file_gate(revision, path, prefer_production=True)
                 if (path == "build.rs" or path.endswith("/build.rs")) and re.search(r"\bCARGO_CFG_TARGET_(?:OS|FAMILY)\b", text):
                     named = {os_name for os_name in BACKENDS if re.search(rf"\b{os_name}\b", text)}
                     if re.search(r"\bunix\b", text):
@@ -827,7 +842,26 @@ def code_changes(base, paths):
                     platforms |= named or set(ALL_OS)
         if platforms:
             changes[path] = platforms
-    return changes
+        if path.endswith(".rs"):
+            strict_allowed = set()
+            strict_known = True
+            seen_any = False
+            for revision in (base, "HEAD"):
+                if path not in trees[revision]:
+                    continue
+                seen_any = True
+                gate = file_gate(revision, path, prefer_production=False)
+                if not gate:
+                    strict_known = False
+                    break
+                strict_allowed |= gate
+            if seen_any and strict_known and len(strict_allowed) == 1:
+                file_only[path] = next(iter(strict_allowed))
+    return changes, file_only
+
+
+def code_changes(base, paths):
+    return code_analysis(base, paths)[0]
 
 
 def input_roots(packages, path, platform):
@@ -888,18 +922,19 @@ def is_gpui_input(packages, path):
     return matches(path, GPUI_INPUTS) or any(path.startswith(pkg + "/") for pkg in packages)
 
 
-def plan(packages, paths, full=False, changes=None, land=False, allow_lint_only=True):
+def plan(packages, paths, full=False, changes=None, land=False, allow_lint_only=True, file_only=None):
     packages = {path: pkg for path, pkg in packages.items() if pkg["name"] not in MOBILE_ONLY | {"ardia-test-features"}}
     workspace_names = {pkg["name"] for pkg in packages.values()}
     ignored_paths = MOBILE_ONLY_PATHS + PLANNER_ONLY
     paths = [path for path in paths if not matches(path, ignored_paths) and is_gpui_input(packages, path)]
     active_paths = set(paths)
     changes = {path: platforms for path, platforms in (changes or {}).items() if path in active_paths}
+    file_only = {path: os_name for path, os_name in (file_only or {}).items() if path in active_paths and os_name in ALL_OS}
     lint_only = any(matches(path, LINT_ONLY) for path in paths)
     clippy_only = any(matches(path, CLIPPY_ONLY) for path in paths)
     lint_paths_full = not allow_lint_only and (lint_only or clippy_only)
     build_paths = paths if not allow_lint_only else [path for path in paths if not matches(path, LINT_ONLY + CLIPPY_ONLY)]
-    only = {path: platform_path(path) for path in build_paths}
+    only = {path: platform_path(path) or file_only.get(path) for path in build_paths}
     roots = {path: input_roots(packages, path, only[path]) for path in build_paths}
     shared = [path for path in build_paths if not only[path]]
     workspace = full or lint_paths_full or any(matches(path, WORKSPACE) for path in shared)
@@ -1140,11 +1175,13 @@ def main():
             depth.update(full=True, build=True)
         print(json.dumps(depth))
         return
+    changes, file_only = code_analysis(args.base, paths) if (args.base and not use_full) else ({}, {})
     data = plan(
         cargo_packages(), paths, use_full,
-        code_changes(args.base, paths) if (args.base and not use_full) else {},
+        changes,
         land=args.land,
         allow_lint_only=not args.push and os.environ.get("GITHUB_EVENT_NAME") != "push",
+        file_only=file_only,
     )
     print(json.dumps(data, indent=2))
     if output := os.environ.get("GITHUB_OUTPUT"):

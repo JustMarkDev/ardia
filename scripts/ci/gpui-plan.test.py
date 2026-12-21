@@ -323,5 +323,103 @@ class MacosLintTest(unittest.TestCase):
             self.assertTrue(planner.package_depth("linux", [path])["build"], path)
 
 
+    def test_single_os_module_files_stay_isolated_from_other_platforms(self):
+        packages = planner.cargo_packages()
+        mac_file = "crates/ardia-app/src/folder_watch/macos.rs"
+        win_file = "crates/ardia-app/src/folder_watch/windows.rs"
+        win_ui = "crates/ardia-ui/src/platform/windows.rs"
+        mac_scope = planner.plan(
+            packages, [mac_file], changes={mac_file: {"macos"}}, file_only={mac_file: "macos"},
+        )
+        self.assertTrue(mac_scope["run_macos"])
+        self.assertFalse(mac_scope["run_linux_portable"] or mac_scope["run_linux_clippy"] or mac_scope["run_linux_os"])
+        self.assertFalse(mac_scope["run_windows_tests"] or mac_scope["run_windows_lint"])
+        self.assertFalse(mac_scope["macos_all_tests"])
+
+        win_scope = planner.plan(
+            packages, [win_file], changes={win_file: {"windows"}}, file_only={win_file: "windows"},
+        )
+        self.assertTrue(win_scope["run_windows_tests"] and win_scope["run_windows_lint"])
+        self.assertFalse(win_scope["run_linux_portable"] or win_scope["run_linux_clippy"] or win_scope["run_macos"])
+
+        mixed = planner.plan(
+            packages,
+            [win_ui, "crates/ardia-app/src/view_mac.rs"],
+            changes={win_ui: {"windows"}},
+            file_only={win_ui: "windows"},
+        )
+        self.assertTrue(mixed["run_macos"] and mixed["run_windows_tests"])
+        self.assertFalse(mixed["run_linux_portable"])
+        self.assertFalse(mixed["macos_visual"])
+        self.assertEqual(mixed["macos_crates_csv"], "ardia-app")
+
+    def test_code_analysis_promotes_only_strict_single_os_modules(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            git = lambda *args: subprocess.check_output(["git", "-c", "commit.gpgsign=false", *args], cwd=repo, text=True).strip()
+            git("init", "-q")
+            git("config", "user.email", "ci@example.com")
+            git("config", "user.name", "CI")
+            (repo / "crates/demo/src").mkdir(parents=True)
+            (repo / "crates/demo/Cargo.toml").write_text('[package]\nname = "demo"\nversion = "0.1.0"\n')
+            (repo / "crates/demo/src/lib.rs").write_text(
+                '#[cfg(target_os = "macos")]\nmod macos;\n'
+                '#[cfg(any(target_os = "macos", test))]\nmod shared_test;\n'
+                '#[cfg(unix)]\nmod unix_only;\n'
+                'mod moved;\n'
+                'mod nested_inner;\n'
+                'mod leading_inner;\n'
+            )
+            for name in ("macos.rs", "shared_test.rs", "unix_only.rs", "moved.rs"):
+                (repo / "crates/demo/src" / name).write_text("pub fn v() -> u8 { 1 }\n")
+            (repo / "crates/demo/src/nested_inner.rs").write_text(
+                'pub fn portable() -> u8 { 1 }\nmod native {\n    #![cfg(target_os = "macos")]\n}\n'
+            )
+            (repo / "crates/demo/src/leading_inner.rs").write_text(
+                '#![allow(dead_code)]\n#![cfg(target_os = "macos")]\npub fn v() -> u8 { 1 }\n'
+            )
+            git("add", ".")
+            git("commit", "-q", "-m", "base")
+            base = git("rev-parse", "HEAD")
+
+            (repo / "crates/demo/src/lib.rs").write_text(
+                '#[cfg(target_os = "macos")]\nmod macos;\n'
+                '#[cfg(any(target_os = "macos", test))]\nmod shared_test;\n'
+                '#[cfg(unix)]\nmod unix_only;\n'
+                '#[cfg(target_os = "macos")]\nmod moved;\n'
+                'mod nested_inner;\n'
+                'mod leading_inner;\n'
+            )
+            for name in ("macos.rs", "shared_test.rs", "unix_only.rs", "moved.rs"):
+                (repo / "crates/demo/src" / name).write_text("pub fn v() -> u8 { 2 }\n")
+            (repo / "crates/demo/src/nested_inner.rs").write_text(
+                'pub fn portable() -> u8 { 2 }\nmod native {\n    #![cfg(target_os = "macos")]\n}\n'
+            )
+            (repo / "crates/demo/src/leading_inner.rs").write_text(
+                '#![allow(dead_code)]\n#![cfg(target_os = "macos")]\npub fn v() -> u8 { 2 }\n'
+            )
+            git("add", ".")
+            git("commit", "-q", "-m", "head")
+
+            paths = [
+                f"crates/demo/src/{name}"
+                for name in ("macos.rs", "shared_test.rs", "unix_only.rs", "moved.rs", "nested_inner.rs", "leading_inner.rs")
+            ]
+            with patch.object(planner, "ROOT", repo):
+                changes, file_only = planner.code_analysis(base, paths)
+            self.assertEqual(
+                file_only,
+                {"crates/demo/src/macos.rs": "macos", "crates/demo/src/leading_inner.rs": "macos"},
+            )
+            self.assertEqual(changes["crates/demo/src/macos.rs"], {"macos"})
+            self.assertEqual(changes["crates/demo/src/unix_only.rs"], {"linux", "macos"})
+            self.assertNotIn("crates/demo/src/nested_inner.rs", changes)
+
+
 if __name__ == "__main__":
     unittest.main()
