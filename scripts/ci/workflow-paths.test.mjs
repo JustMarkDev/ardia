@@ -830,7 +830,13 @@ test("native macOS discovers focused tests after source checkout during cache re
   assert.ok(start < scan && scan < restore);
   assert.equal(steps[scan].if, "needs.plan.outputs.macos_all_tests != 'true'");
   assert.match(steps[scan].run, /sources\.status[\s\S]*== 0[\s\S]*gpui-tests\.py macos-selectors .*--crates "\$GPUI_CRATES"[\s\S]*nohup .*&\s*$/);
-  assert.equal(steps.find((step) => step.name === "Native tests").env.GPUI_MACOS_SELECTORS, "${{ steps.selectors.outputs.path }}");
+  const native = steps.find((step) => step.name === "Native tests");
+  assert.equal(native.env.GPUI_MACOS_SELECTORS, "${{ steps.selectors.outputs.path }}");
+  assert.equal(
+    native.env.FOCUSED_ONLY,
+    "${{ needs.plan.outputs.macos_all_tests != 'true' && needs.plan.outputs.run_linux_portable != 'true' && '--focused-only' || '' }}",
+  );
+  assert.match(native.run, /\[ -n "\$FOCUSED_ONLY" \] && args\+=\("\$FOCUSED_ONLY"\)/);
 });
 
 test("GPUI macOS and Windows prune every Cargo cache save, including focused test scopes", () => {

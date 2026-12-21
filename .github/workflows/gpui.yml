@@ -968,6 +968,7 @@ jobs:
           GPUI_MACOS_SELECTORS: ${{ steps.selectors.outputs.path }}
           GPUI_TESTS_DEADLINE: 2400
           ALL_TESTS: ${{ needs.plan.outputs.macos_all_tests == 'true' && '--all-tests' || '' }}
+          FOCUSED_ONLY: ${{ needs.plan.outputs.macos_all_tests != 'true' && needs.plan.outputs.run_linux_portable != 'true' && '--focused-only' || '' }}
           VISUAL: ${{ needs.plan.outputs.macos_visual == 'true' && '--visual' || '' }}
           ATTACHED: ${{ needs.plan.outputs.macos_attached == 'true' && '--attached' || '' }}
           GPUI_FFMPEG_STATUS: ${{ needs.plan.outputs.macos_attached == 'true' && format('{0}/ffmpeg-install.status', runner.temp) || '' }}
@@ -983,6 +984,7 @@ jobs:
           export MACOSX_DEPLOYMENT_TARGET
           args=(macos "$RUNNER_TEMP/macos.json" --crates "$GPUI_CRATES")
           [ -n "$ALL_TESTS" ] && args+=("$ALL_TESTS")
+          [ -n "$FOCUSED_ONLY" ] && args+=("$FOCUSED_ONLY")
           [ -n "$VISUAL" ] && args+=("$VISUAL")
           [ -n "$ATTACHED" ] && args+=("$ATTACHED")
           [ -n "$UNIFY_CRATES" ] && args+=(--unify-crates "$UNIFY_CRATES")

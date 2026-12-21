@@ -429,6 +429,59 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual([job.exe for job in run.call_args.args[0]], [exe])
         self.assertEqual(json.loads(macos.read_text()), gpui.report([name], [], [name]))
 
+    def test_macos_focused_only_filters_inventory_for_standalone_verify(self):
+        self.assertIn("ardia-platform", gpui.MACOS_ONLY_TEST_CRATES)
+        app_direct = gpui.discover_selectors("ardia-app", platform="macos")["ardia_app"][1]
+        self.assertIn(("popup_host::conformance", "native_host_matches_the_current_desktop"), app_direct)
+        self.assertIn(("host_window::conformance", "native_bridge_conforms_for_absent_windows_and_current_capabilities"), app_direct)
+        packages = ["ardia-platform", "ardia-sync"]
+        platform_exe = self.reports / "platform"
+        sync_exe = self.reports / "sync"
+        standard = [
+            ("ardia-platform", "ardia_platform", ("lib",), platform_exe, self.reports),
+            ("ardia-sync", "ardia_sync", ("lib",), sync_exe, self.reports),
+        ]
+        listings = {
+            (platform_exe, True): ["conformance::ignored"],
+            (platform_exe, False): ["conformance::native", "conformance::ignored"],
+            (sync_exe, True): ["platform::ignored", "portable::ignored"],
+            (sync_exe, False): ["platform::native", "portable::unit", "platform::ignored", "portable::ignored"],
+        }
+        expected_run = [
+            "ardia-platform/ardia_platform/conformance::native",
+            "ardia-sync/ardia_sync/platform::native",
+        ]
+        expected_ignored = [
+            "ardia-platform/ardia_platform/conformance::ignored",
+            "ardia-sync/ardia_sync/platform::ignored",
+        ]
+        for streamed in (False, True):
+            with self.subTest(streamed=streamed):
+                def build_side_effect(*args, **kwargs):
+                    if streamed and kwargs.get("on_executable"):
+                        for pkg, target, kinds, exe, folder in standard:
+                            kwargs["on_executable"]((pkg, target), (exe, folder), kinds)
+                    return {}, standard
+
+                ran = []
+
+                def run_one(job, **kwargs):
+                    identities = {job.identity(name) for name in job.names}
+                    ran.extend(sorted(identities))
+                    return identities
+
+                with patch.object(gpui, "build_all_tests", side_effect=build_side_effect), \
+                        patch.object(gpui, "list_libtests", side_effect=lambda exe, _dir, ignored=False, **kw: listings[(exe, ignored)]), \
+                        patch.object(gpui, "run_libtest_job", side_effect=run_one), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    macos = self.reports / f"macos-focused-{streamed}.json"
+                    gpui.run_macos(packages, macos, focused_only=True)
+                    gpui.verify(macos)
+                self.assertCountEqual(ran, expected_run)
+                self.assertEqual(json.loads(macos.read_text()), gpui.report(expected_run, expected_ignored, expected_run))
+        with self.assertRaisesRegex(ValueError, "--all-tests and --focused-only"):
+            gpui.run_macos(packages, self.reports / "conflict.json", all_tests=True, focused_only=True)
+
     def test_macos_rejects_missing_and_unexpected_passes_before_writing_report(self):
         standard = [("ardia-theme", "ardia_theme", ("lib",), Path("theme"), self.reports)]
         output = self.reports / "missing.json"
@@ -3767,7 +3820,7 @@ class ScopeTest(unittest.TestCase):
                         else [1]
                     )
                     self.assertEqual(scope["windows_shards"], expected_win_shards)
-                    self.assertEqual(scope["macos_all_tests"] and scope["run_macos"], "macos" in expected)
+                    self.assertFalse(scope["macos_all_tests"])
                     land_scope = self.planner.plan(self.packages, [path], land=True)
                     self.assertEqual({flag for flag in flags if land_scope[f"run_{flag}"]}, expected)
                     for platform in ("linux", "windows"):

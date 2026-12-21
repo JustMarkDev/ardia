@@ -1034,7 +1034,7 @@ def plan(packages, paths, full=False, changes=None, land=False, allow_lint_only=
         "run_macos_bundle": bundle,
         "run_windows_lint": windows_lint,
         "run_windows_tests": windows_tests_run,
-        "macos_all_tests": macos and not linux,
+        "macos_all_tests": False,
         "macos_visual": full or any(
             path.startswith("crates/ardia-ui/") and only[path] in (None, "macos") and not matches(path, MACOS_IGNORED)
             for path in build_paths

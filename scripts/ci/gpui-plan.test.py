@@ -155,10 +155,23 @@ class MacosLintTest(unittest.TestCase):
                 self.assertIn("ardia-app", scope["macos_unify_crates_csv"].split(","))
         for paths, full in (([native], False), ([native, engine], True), (["Cargo.toml"], False)):
             scope = planner.plan(self.packages, paths, full=full)
-            self.assertEqual(scope["macos_all_tests"], paths == [native])
+            self.assertFalse(scope["macos_all_tests"])
             self.assertIn("ardia-app", scope["macos_crates_csv"].split(","))
             if scope["full"]:
                 self.assertEqual(scope["macos_crates_csv"].split(","), sorted(p["name"] for p in self.packages.values()))
+
+    def test_macos_only_native_edits_stay_focused_without_running_portable_tests(self):
+        packages = planner.cargo_packages()
+        for path in (
+            "crates/ardia-engine/src/macos/ArdiaPiPController+Placement.mm",
+            "crates/ardia-app/src/view_mac.rs",
+            "crates/ardia-platform/src/macos/mod.rs",
+        ):
+            with self.subTest(path=path):
+                scope = planner.plan(packages, [path])
+                self.assertTrue(scope["run_macos"])
+                self.assertFalse(scope["run_linux_portable"])
+                self.assertFalse(scope["macos_all_tests"])
 
     def test_macos_only_builds_the_host_for_direct_stub_edits(self):
         packages = planner.cargo_packages()
