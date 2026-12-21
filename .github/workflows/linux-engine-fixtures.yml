@@ -53,6 +53,7 @@ on:
       - "engine/ardiacore-linux/**"
       - "engine/ardiacore-desktop/**"
       - "engine/ardiacore/src/**"
+      - "engine/ardiacore/apply.sh"
       - "engine/chromium/**"
       - "engine/patches/**"
       - "engine/engine-key.*"

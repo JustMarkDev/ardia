@@ -119,6 +119,7 @@ chromium-ardia-container-partitions.patch
 chromium-adaptive-dark-web-content.patch
 chromium-hidden-document-pip-focus.patch
 chromium-extension-tab-opener.patch
+chromium-user-script-listener-per-profile.patch
 chromium-hidden-window-navigate.patch
 chromium-isolated-world-trusted-events.patch
 chromium-lazy-subframe-input-hook.patch
