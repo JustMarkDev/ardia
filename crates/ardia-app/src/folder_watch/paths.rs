@@ -131,6 +131,18 @@ const MOUNT: u32 = 0x40;
 const UNMOUNT: u32 = 0x80;
 pub(super) const REANCHOR_FLAGS: u32 = ROOT_CHANGED | MOUNT | UNMOUNT;
 const PASS_THROUGH_FLAGS: u32 = MUST_SCAN_SUB_DIRS | REANCHOR_FLAGS;
+pub(super) const ITEM_INODE_META_MOD: u32 = 0x0000_0400;
+const ITEM_FINDER_INFO_MOD: u32 = 0x0000_2000;
+const ITEM_CHANGE_OWNER: u32 = 0x0000_4000;
+pub(super) const ITEM_XATTR_MOD: u32 = 0x0000_8000;
+const METADATA_CHANGES: u32 =
+    ITEM_INODE_META_MOD | ITEM_FINDER_INFO_MOD | ITEM_CHANGE_OWNER | ITEM_XATTR_MOD;
+const ITEM_KINDS: u32 = 0x0001_0000 | 0x0002_0000 | 0x0004_0000 | 0x0010_0000 | 0x0020_0000;
+const OWN_EVENT: u32 = 0x0008_0000;
+
+pub(super) fn metadata_only(flags: u32) -> bool {
+    flags & METADATA_CHANGES != 0 && flags & !(METADATA_CHANGES | ITEM_KINDS | OWN_EVENT) == 0
+}
 
 fn root_matches(root: &Root, path: &Path, flags: u32) -> bool {
     if !paths_touch(path, &root.real) {
@@ -157,7 +169,10 @@ pub(super) fn hits(roots: &[Root], changed: &[(PathBuf, u32)]) -> Vec<PathBuf> {
 pub(super) fn hit_paths(roots: &[Root], changed: &[(PathBuf, u32)]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for (path, flags) in changed {
-        if roots.iter().any(|root| root_matches(root, path, *flags)) && !out.contains(path) {
+        if !metadata_only(*flags)
+            && roots.iter().any(|root| root_matches(root, path, *flags))
+            && !out.contains(path)
+        {
             out.push(path.clone());
         }
     }

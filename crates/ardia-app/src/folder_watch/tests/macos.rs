@@ -164,3 +164,60 @@ fn an_ancestor_rename_seen_before_root_changed_still_reports_the_watched_folder(
         "a rename batch that reanchors the stream before ROOT_CHANGED arrives must still report the folder"
     );
 }
+
+#[test]
+fn icloud_metadata_touches_never_wake_a_changed_paths_watcher() {
+    const ITEM_XATTR_MOD: u32 = 0x0000_8000;
+    const ITEM_INODE_META_MOD: u32 = 0x0000_0400;
+    const ITEM_MODIFIED: u32 = 0x0000_1000;
+    const ITEM_IS_FILE: u32 = 0x0001_0000;
+    const ITEM_IS_DIR: u32 = 0x0002_0000;
+    let (_dir, folder) = tmp_sub("Ardia Sync");
+    let real = fs::canonicalize(&folder).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx = parking_lot::Mutex::new(tx);
+    let watcher = FolderWatcher::with_changed_paths(
+        Duration::from_millis(25),
+        Box::new(move |paths| {
+            let _ = tx.lock().send(paths);
+        }),
+    );
+    watcher.watch(vec![folder.to_str().unwrap().to_owned()]);
+    assert!(watcher.watching());
+    let file = real.join("chain/scope/one.nns");
+    let (batch_done, batches) = mpsc::channel();
+    let done = batch_done.clone();
+    watcher.deliver_on_its_queue(
+        vec![
+            (file.clone(), ITEM_XATTR_MOD | ITEM_IS_FILE),
+            (real.join("chain/scope"), ITEM_INODE_META_MOD | ITEM_IS_DIR),
+            (real.clone(), ITEM_XATTR_MOD | ITEM_IS_DIR),
+        ],
+        move || {
+            let _ = done.send(());
+        },
+    );
+    batches
+        .recv_timeout(EVENT_CEILING)
+        .expect("metadata batch never ran");
+    watcher.on_its_queue(move || {
+        let _ = batch_done.send(());
+    });
+    batches
+        .recv_timeout(EVENT_CEILING)
+        .expect("queue never drained");
+    let woke: Vec<String> = rx
+        .try_iter()
+        .flatten()
+        .filter(|path| Path::new(path).starts_with(&real))
+        .collect();
+    assert!(woke.is_empty(), "metadata-only touches woke sync: {woke:?}");
+    watcher.deliver_on_its_queue(
+        vec![(file.clone(), ITEM_MODIFIED | ITEM_XATTR_MOD | ITEM_IS_FILE)],
+        || {},
+    );
+    let reported = rx
+        .recv_timeout(EVENT_CEILING)
+        .expect("a content change must wake sync");
+    assert_eq!(reported, vec![file.to_str().unwrap().to_owned()]);
+}

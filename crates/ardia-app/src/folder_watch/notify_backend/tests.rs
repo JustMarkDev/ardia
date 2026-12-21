@@ -27,7 +27,6 @@ fn watch_channel(paths: &[PathBuf]) -> (FolderWatcher, mpsc::Receiver<Vec<String
     (watcher, rx, roots)
 }
 
-#[cfg(not(windows))]
 fn changed_paths_channel(paths: &[PathBuf]) -> (FolderWatcher, mpsc::Receiver<Vec<String>>) {
     let (tx, rx) = mpsc::channel();
     let watcher = FolderWatcher::with_changed_paths(
@@ -766,4 +765,42 @@ fn linux_non_utf8_rescan_failed_root_and_reanchoring() {
     resume.send(()).unwrap();
     expect_hit(&rx, &roots, "folder removal");
     verify_live_write(&watcher, &rx, &roots, &folder, "replacement folder write");
+}
+
+#[test]
+fn metadata_only_changes_never_wake_a_changed_paths_watcher() {
+    let (_dir, folder) = tmp_sub("Ardia Sync");
+    let folder = fs::canonicalize(folder).unwrap();
+    let (watcher, rx) = changed_paths_channel(std::slice::from_ref(&folder));
+    let file = folder.join("one.nns");
+    for metadata in [
+        notify::event::MetadataKind::Extended,
+        notify::event::MetadataKind::WriteTime,
+        notify::event::MetadataKind::Permissions,
+        notify::event::MetadataKind::Any,
+    ] {
+        noticed(
+            &watcher.shared,
+            Ok(
+                notify::Event::new(EventKind::Modify(ModifyKind::Metadata(metadata)))
+                    .add_path(file.clone()),
+            ),
+        );
+    }
+    watcher.flush();
+    let woke: Vec<String> = rx
+        .try_iter()
+        .flatten()
+        .filter(|hit| *hit == to_s(&file))
+        .collect();
+    assert!(woke.is_empty(), "metadata-only changes woke sync: {woke:?}");
+    noticed(
+        &watcher.shared,
+        Ok(notify::Event::new(EventKind::Modify(ModifyKind::Data(
+            notify::event::DataChange::Any,
+        )))
+        .add_path(file.clone())),
+    );
+    watcher.flush();
+    assert!(rx.try_iter().flatten().any(|hit| hit == to_s(&file)));
 }

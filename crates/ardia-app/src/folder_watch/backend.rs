@@ -1,5 +1,7 @@
 use super::OnChange;
-use super::paths::{ROOT_CHANGED, Root, hit_paths, hits, path_is_below, reported_paths};
+use super::paths::{
+    ITEM_XATTR_MOD, ROOT_CHANGED, Root, hit_paths, hits, path_is_below, reported_paths,
+};
 use super::streams::WatchMode;
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -115,7 +117,11 @@ fn noticed(shared: &Shared, event: notify::Result<notify::Event>) {
         event.kind,
         EventKind::Modify(ModifyKind::Name(_)) | EventKind::Remove(_)
     );
-    let flags = if moved { ROOT_CHANGED } else { 0 };
+    let flags = match event.kind {
+        _ if moved => ROOT_CHANGED,
+        EventKind::Modify(ModifyKind::Metadata(_)) => ITEM_XATTR_MOD,
+        _ => 0,
+    };
     let changed: Vec<_> = event.paths.into_iter().map(|path| (path, flags)).collect();
     let roots = shared.roots.lock();
     let hit = if rescan {

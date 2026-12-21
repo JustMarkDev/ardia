@@ -1,5 +1,5 @@
 use super::FolderWatcher;
-use super::paths::{Root, hits};
+use super::paths::{ITEM_INODE_META_MOD, ITEM_XATTR_MOD, Root, hit_paths, hits, metadata_only};
 use super::streams::{self, StreamWatch, WatchMode};
 use super::test_backend as platform;
 use super::touches;
@@ -91,6 +91,69 @@ fn trailing_separators_preserve_windows_drive_roots() {
     assert!(touches(r"C:\plugins\idea.json", trimmed(r"C:\")));
     assert!(touches(trimmed(r"\\?\C:\"), r"\\?\C:\plugins"));
     assert!(!touches(r"D:\plugins", trimmed(r"C:\")));
+}
+
+#[test]
+fn metadata_only_events_never_report_a_changed_path() {
+    const ITEM_CREATED: u32 = 0x0000_0100;
+    const ITEM_REMOVED: u32 = 0x0000_0200;
+    const ITEM_RENAMED: u32 = 0x0000_0800;
+    const ITEM_MODIFIED: u32 = 0x0000_1000;
+    const ITEM_FINDER_INFO_MOD: u32 = 0x0000_2000;
+    const ITEM_CHANGE_OWNER: u32 = 0x0000_4000;
+    const ITEM_IS_FILE: u32 = 0x0001_0000;
+    const ITEM_IS_DIR: u32 = 0x0002_0000;
+    const OWN_EVENT: u32 = 0x0008_0000;
+    for flags in [
+        ITEM_XATTR_MOD | ITEM_IS_FILE,
+        ITEM_INODE_META_MOD | ITEM_IS_DIR,
+        ITEM_FINDER_INFO_MOD | ITEM_CHANGE_OWNER | ITEM_IS_FILE | OWN_EVENT,
+        ITEM_XATTR_MOD | ITEM_INODE_META_MOD,
+    ] {
+        assert!(metadata_only(flags), "{flags:#x} is metadata only");
+    }
+    for flags in [
+        0,
+        ITEM_IS_FILE,
+        ITEM_CREATED | ITEM_XATTR_MOD | ITEM_IS_FILE,
+        ITEM_REMOVED | ITEM_INODE_META_MOD | ITEM_IS_FILE,
+        ITEM_RENAMED | ITEM_XATTR_MOD | ITEM_IS_FILE,
+        ITEM_MODIFIED | ITEM_XATTR_MOD | ITEM_IS_FILE,
+        super::paths::MUST_SCAN_SUB_DIRS | ITEM_XATTR_MOD,
+        super::paths::ROOT_CHANGED | ITEM_INODE_META_MOD,
+    ] {
+        assert!(!metadata_only(flags), "{flags:#x} changes content");
+    }
+    let roots = vec![Root {
+        watched: "/w/sync".into(),
+        real: "/r/sync".into(),
+        stream: "/r/sync".into(),
+    }];
+    let file = PathBuf::from("/r/sync/chain/scope/one.nns");
+    let scope = PathBuf::from("/r/sync/chain/scope");
+    assert!(
+        hit_paths(
+            &roots,
+            &[
+                (file.clone(), ITEM_XATTR_MOD | ITEM_IS_FILE),
+                (
+                    scope.clone(),
+                    ITEM_INODE_META_MOD | ITEM_XATTR_MOD | ITEM_IS_DIR
+                ),
+            ]
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        hit_paths(
+            &roots,
+            &[
+                (scope, ITEM_XATTR_MOD | ITEM_IS_DIR),
+                (file.clone(), ITEM_MODIFIED | ITEM_XATTR_MOD | ITEM_IS_FILE),
+            ]
+        ),
+        vec![file]
+    );
 }
 
 #[test]
