@@ -11,6 +11,8 @@ use std::sync::{Arc, Weak, mpsc};
 
 #[path = "backoff.rs"]
 mod backoff;
+#[path = "content.rs"]
+mod content;
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(not(windows), path = "linux.rs")]
 mod platform;
@@ -67,6 +69,7 @@ struct Shared {
     deliveries: Mutex<Option<Deliveries>>,
     delivery_alive: Arc<std::sync::atomic::AtomicBool>,
     report_changed_paths: bool,
+    seen_content: Mutex<content::SeenContent>,
     clock: crate::clock::Clock,
 }
 
@@ -122,7 +125,14 @@ fn noticed(shared: &Shared, event: notify::Result<notify::Event>) {
         EventKind::Modify(ModifyKind::Metadata(_)) => ITEM_XATTR_MOD,
         _ => 0,
     };
-    let changed: Vec<_> = event.paths.into_iter().map(|path| (path, flags)).collect();
+    let changed: Vec<_> = event
+        .paths
+        .into_iter()
+        .map(|path| {
+            let flags = content_flags(shared, &path, event.kind, flags);
+            (path, flags)
+        })
+        .collect();
     let roots = shared.roots.lock();
     let hit = if rescan {
         roots.iter().map(|root| root.watched.clone()).collect()
@@ -155,6 +165,22 @@ fn noticed(shared: &Shared, event: notify::Result<notify::Event>) {
             rescan,
         }),
     );
+}
+
+fn content_flags(shared: &Shared, path: &std::path::Path, kind: EventKind, flags: u32) -> u32 {
+    if !shared.report_changed_paths {
+        return flags;
+    }
+    let mut seen = shared.seen_content.lock();
+    if flags & ROOT_CHANGED != 0 {
+        seen.forget(path);
+        return flags;
+    }
+    let unchanged = seen.unchanged(path, content::ContentIdentity::of(path));
+    match kind {
+        EventKind::Modify(ModifyKind::Any) if unchanged => ITEM_XATTR_MOD,
+        _ => flags,
+    }
 }
 
 fn deliver_each(
@@ -234,6 +260,7 @@ impl FolderWatcher {
             deliveries: Mutex::new(None),
             delivery_alive: Arc::clone(&alive),
             report_changed_paths,
+            seen_content: Mutex::new(content::SeenContent::default()),
             clock: crate::clock::Clock::default(),
             state: Mutex::new(State {
                 watcher: None,
