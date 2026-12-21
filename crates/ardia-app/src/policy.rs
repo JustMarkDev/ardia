@@ -252,6 +252,34 @@ fn is_unmodified_escape(
     )
 }
 
+fn little_ardia_full_screen(
+    state: &ardia_state::BrowserState,
+    window: &ardia_state::WindowId,
+) -> Option<bool> {
+    let browser = state.window(window.as_str())?;
+    (browser.kind == WindowKind::LittleArdia)
+        .then(|| browser.is_full_screen() || state.fullscreen_tab(window.as_str()).is_some())
+}
+
+fn little_ardia_ask_waits(
+    bridge: &crate::coordinator::Bridge,
+    state: &ardia_state::BrowserState,
+    window: &ardia_state::WindowId,
+) -> Option<bool> {
+    if little_ardia_full_screen(state, window) != Some(false) {
+        return None;
+    }
+    let Some(tab) = state.active_tab(window.as_str()) else {
+        return Some(false);
+    };
+    let page = crate::site::SitePageSources::read(bridge, &tab.id).page(|_| None);
+    Some(ardia_ui::site::prompts::page_ask_waits_on_screen(
+        &page,
+        tab,
+        || bridge.runtime(&tab.id).new_tab_shown.is_some(),
+    ))
+}
+
 pub fn mac_safe_mode_chord() -> KeyChord {
     use ardia_engine::Modifiers;
     KeyChord::new(
@@ -527,42 +555,26 @@ impl AppCoordinator {
 
     fn escape_closes_little_ardia(&self, window: ardia_state::WindowId) -> bool {
         let state = self.store().snapshot();
-        if state.fullscreen_tab(window.as_str()).is_some()
-            || state
-                .window(window.as_str())
-                .is_none_or(|browser| browser.is_full_screen())
-        {
+        if little_ardia_full_screen(&state, &window) != Some(false) {
             return false;
         }
-        if self.bridge.try_lock().is_none() {
+        let Some(bridge) = self.bridge.try_lock() else {
             self.post(move |coordinator| {
-                if coordinator.little_ardia_ask_waits(&window) == Some(false) {
+                let state = coordinator.store().snapshot();
+                let waits = little_ardia_ask_waits(&coordinator.bridge.lock(), &state, &window);
+                if waits == Some(false) {
                     coordinator.close_little_ardia_on_escape(window);
                 }
             });
             return true;
-        }
-        if self.little_ardia_ask_waits(&window) != Some(false) {
+        };
+        let waits = little_ardia_ask_waits(&bridge, &state, &window);
+        drop(bridge);
+        if waits != Some(false) {
             return false;
         }
         self.post(move |coordinator| coordinator.close_little_ardia_on_escape(window));
         true
-    }
-
-    fn little_ardia_ask_waits(&self, window: &ardia_state::WindowId) -> Option<bool> {
-        let state = self.store().snapshot();
-        let browser = state.window(window.as_str())?;
-        if browser.kind != WindowKind::LittleArdia
-            || browser.is_full_screen()
-            || state.fullscreen_tab(window.as_str()).is_some()
-        {
-            return None;
-        }
-        Some(
-            state
-                .active_tab(window.as_str())
-                .is_some_and(|tab| ardia_ui::site::prompts::prompt_waits_on_screen(self, tab)),
-        )
     }
 
     fn close_little_ardia_on_escape(&self, window: ardia_state::WindowId) {

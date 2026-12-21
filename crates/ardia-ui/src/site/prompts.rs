@@ -1100,9 +1100,16 @@ pub fn prompt_waits_on_screen(host: &dyn crate::host::UiHost, tab: &Tab) -> bool
     let page = host
         .site_page(&tab.id)
         .unwrap_or_else(|| SitePage::from_prompts(tab));
+    page_ask_waits_on_screen(&page, tab, || host.new_tab_shown(&tab.id))
+}
+
+pub fn page_ask_waits_on_screen(
+    page: &SitePage,
+    tab: &Tab,
+    new_tab_shown: impl FnOnce() -> bool,
+) -> bool {
     let new_tab_page = crate::content::toolbar::is_new_tab_page(Some(tab));
-    let new_tab_over_page =
-        new_tab_page && page.external_app.is_some() && host.new_tab_shown(&tab.id);
+    let new_tab_over_page = new_tab_page && page.external_app.is_some() && new_tab_shown();
     page.on_screen(new_tab_page, new_tab_over_page)
         .waits_for_answer()
 }
