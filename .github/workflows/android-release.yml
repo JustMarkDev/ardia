@@ -167,18 +167,18 @@ jobs:
             mv "$rc_file.tmp" "$rc_file"
           ' _ "$sdk" "$ndk" "$RUNNER_TEMP/sdk-install.log" "$RUNNER_TEMP/sdk-install.rc" </dev/null >/dev/null 2>&1 &
           echo "$!" > "$RUNNER_TEMP/sdk-install.pid"
-      - id: prebuilt
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: packages/mobile-core/android/core
-          key: mobile-core-android-prebuilt-arm64-mobile-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-android-core.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: mobile-lock
-        if: inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true'
+        name: Compute mobile Cargo lock hash
         run: |
           set -euo pipefail
           if [ -f scripts/ci/mobile-lock-hash.py ]; then
             echo "hash=$(python3 -I scripts/ci/mobile-lock-hash.py --lock Cargo.lock --manifest Cargo.toml --toolchain rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
           fi
+      - id: prebuilt
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: packages/mobile-core/android/core
+          key: mobile-core-android-prebuilt-arm64-mobile-v1-${{ steps.mobile-lock.outputs.hash || hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ hashFiles('rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-android-core.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-flight-recorder/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: rust-env
         if: inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env

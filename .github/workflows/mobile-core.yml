@@ -22,9 +22,11 @@ on:
       - "packages/core/src/androidRelease.ts"
       - "scripts/phonon/**"
       - "crates/ardia-mobile/**"
+      - "crates/ardia-flight-recorder/**"
       - "crates/ardia-browsing-core/**"
       - "crates/ardia-mobile-store/**"
       - "crates/ardia-mobile-sync/**"
+      - "crates/ardia-mobile-ux/**"
       - "crates/ardia-omnibox/**"
       - "crates/ardia-theme/**"
       - "crates/ardia-content-rules/**"
@@ -97,9 +99,11 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      rust: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.rust == 'true' || steps.lock.outputs.manifest_changed == 'true' }}
+      rust: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.rust_checks_only == 'true' || steps.lock.outputs.manifest_changed == 'true' }}
       xcframework: ${{ steps.draft.outputs.heavy == 'true' && (steps.filter.outcome != 'success' || steps.filter.outputs.ios_native == 'true' || (steps.draft.outputs.force_native == 'true' && (steps.filter.outputs.rust == 'true' || steps.lock.outputs.manifest_changed == 'true'))) }}
       android: ${{ steps.draft.outputs.heavy == 'true' && (steps.filter.outcome != 'success' || steps.filter.outputs.android_native == 'true' || (steps.draft.outputs.force_native == 'true' && (steps.filter.outputs.rust == 'true' || steps.lock.outputs.manifest_changed == 'true'))) }}
+      ardia_ui: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.ardia_ui == 'true' }}
+      mobile_core_changed: ${{ steps.filter.outcome != 'success' || steps.filter.outputs.mobile_core == 'true' || steps.filter.outputs.rust == 'true' || steps.lock.outputs.manifest_changed == 'true' }}
       mobile_lock_hash: ${{ steps.lock.outputs.mobile_lock_hash }}
     steps:
       - id: draft
@@ -144,6 +148,15 @@ jobs:
             /Cargo.lock
             /rust-toolchain.toml
             /scripts/ci/mobile-lock-hash.py
+      - name: Ensure push base commit is available for path filter
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]]; then
+            git cat-file -e "$BEFORE^{commit}" 2>/dev/null || GIT_TERMINAL_PROMPT=0 timeout 45 git fetch --no-tags --depth=1 --filter=blob:none origin "$BEFORE" || true
+          fi
       - id: filter
         if: github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || github.event.pull_request.changed_files < 3000)
         continue-on-error: true
@@ -154,9 +167,11 @@ jobs:
               - "packages/core/src/tlds.ts"
               - "packages/core/src/bangList.json"
               - "crates/ardia-mobile/**"
+              - "crates/ardia-flight-recorder/**"
               - "crates/ardia-browsing-core/**"
               - "crates/ardia-mobile-store/**"
               - "crates/ardia-mobile-sync/**"
+              - "crates/ardia-mobile-ux/**"
               - "crates/ardia-omnibox/**"
               - "crates/ardia-theme/**"
               - "crates/ardia-content-rules/**"
@@ -169,15 +184,26 @@ jobs:
               - "packages/core-rs/crates/ardia-import-core/**"
               - "packages/core-rs/crates/ardia-sync-core/**"
               - "packages/core-rs/crates/ardia-crypto/**"
+              - "rust-toolchain.toml"
+              - ".github/workflows/mobile-core.yml"
+            rust_checks_only:
               - "scripts/security/hostile-inputs.mjs"
               - "scripts/ci/mobile-lock-hash.py"
               - "deny.toml"
-              - "rust-toolchain.toml"
-              - ".github/workflows/mobile-core.yml"
               - ".config/nextest.toml"
             cargo_manifests:
               - "Cargo.toml"
               - "Cargo.lock"
+            ardia_ui:
+              - "apps/iphone/ArdiaUI/**"
+              - ".github/workflows/mobile-core.yml"
+            mobile_core:
+              - "packages/mobile-core/Package*"
+              - "packages/mobile-core/Sources/**"
+              - "packages/mobile-core/Tests/**"
+              - "scripts/mobile/build-core.sh"
+              - "scripts/lib/cargo-path.sh"
+              - ".github/workflows/mobile-core.yml"
             ios_native:
               - "apps/iphone/App/**"
               - "apps/iphone/Ardia.xcodeproj/**"
@@ -378,24 +404,12 @@ jobs:
             packages/mobile-core/ArdiaMobileFFI.xcframework
             packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift
             packages/mobile-core/.inputs-hash
-          key: mobile-core-xcframework-sim-mobile-ci-v1-${{ needs.changes.outputs.mobile_lock_hash }}-${{ hashFiles('rust-toolchain.toml', 'scripts/mobile/build-core.sh', 'scripts/lib/cargo-path.sh', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
+          key: mobile-core-xcframework-sim-mobile-ci-v1-${{ needs.changes.outputs.mobile_lock_hash }}-${{ hashFiles('rust-toolchain.toml', 'scripts/mobile/build-core.sh', 'scripts/lib/cargo-path.sh', 'crates/ardia-mobile/**', 'crates/ardia-flight-recorder/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: cas-key
-        env:
-          PREBUILT_KEY: ${{ steps.prebuilt.outputs.cache-primary-key }}
         run: |
           xcode="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
-          tree_oids=""
-          for p in apps/iphone/App apps/iphone/Ardia.xcodeproj apps/iphone/Ardia.xctestplan apps/iphone/ArdiaRuntime apps/iphone/ArdiaUI apps/iphone/Config apps/iphone/Extensions packages/mobile-core; do
-            oid="$(git rev-parse --verify -q "HEAD:$p" 2>/dev/null || true)"
-            if [ -n "$oid" ]; then
-              tree_oids+="$p=$oid"$'\n'
-            fi
-          done
-          if [ -n "$tree_oids" ]; then
-            src_hash="$(printf '%s%s\n' "$tree_oids" "$PREBUILT_KEY" | shasum -a 256 | cut -c1-12)"
-          else
-            src_hash="${GITHUB_SHA:0:12}"
-          fi
+          read -r week day hour <<< "$(date -u '+%G-W%V %Y%m%d %H')"
+          window="$(printf '%s-%02d' "$day" "$((10#$hour / 4 * 4))")"
           ardia_ui_oid="$(git rev-parse --verify -q "HEAD:apps/iphone/ArdiaUI" 2>/dev/null || true)"
           if [ -n "$ardia_ui_oid" ]; then
             ardia_ui_hash="${ardia_ui_oid:0:12}"
@@ -404,15 +418,15 @@ jobs:
           fi
           {
             echo "xcode=$xcode"
-            echo "prefix=xcode-cas-mobile-core-$xcode-$(date -u +%Y-%m)-"
-            echo "src_hash=$src_hash"
+            echo "prefix=xcode-cas-mobile-core-$xcode-$week-"
+            echo "window=$window"
             echo "ardia_ui_hash=$ardia_ui_hash"
           } >> "$GITHUB_OUTPUT"
       - id: cas
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/cas
-          key: ${{ steps.cas-key.outputs.prefix }}${{ steps.cas-key.outputs.src_hash }}
+          key: ${{ steps.cas-key.outputs.prefix }}${{ steps.cas-key.outputs.window }}
           restore-keys: ${{ steps.cas-key.outputs.prefix }}
       - id: spm
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -422,17 +436,19 @@ jobs:
           restore-keys: |
             mobile-core-spm-checkouts-v1-${{ steps.cas-key.outputs.xcode }}-
       - id: ardia-ui
+        if: needs.changes.outputs.ardia_ui == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/ardia-ui
-          key: mobile-core-ardia-ui-v1-${{ steps.cas-key.outputs.xcode }}-${{ steps.cas-key.outputs.ardia_ui_hash }}
+          key: mobile-core-ardia-ui-v1-noindex-${{ steps.cas-key.outputs.xcode }}-${{ steps.cas-key.outputs.ardia_ui_hash }}
           restore-keys: |
-            mobile-core-ardia-ui-v1-${{ steps.cas-key.outputs.xcode }}-
+            mobile-core-ardia-ui-v1-noindex-${{ steps.cas-key.outputs.xcode }}-
       - id: env
         if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: mobile-core-macos-v2
+          cache_window_hours: "4"
           lock_hash: ${{ needs.changes.outputs.mobile_lock_hash }}
           target: aarch64-apple-ios-sim
       - name: Build the XCFramework
@@ -446,22 +462,18 @@ jobs:
             packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift
             packages/mobile-core/.inputs-hash
           key: ${{ steps.prebuilt.outputs.cache-primary-key }}
-      - if: steps.prebuilt.outputs.cache-hit != 'true'
-        uses: ./.github/actions/rust-cache-save
-        with:
-          key_prefix: ${{ steps.env.outputs.key_prefix }}
-          lock: ${{ steps.env.outputs.lock }}
-          save: ${{ steps.env.outputs.save }}
-          main_scope: ${{ steps.env.outputs.main_scope }}
       - name: The build leaves tracked files unchanged
         run: |
           git diff --exit-code -- packages/mobile-core ':!packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift'
       - name: Restore ArdiaUI source timestamps
+        if: needs.changes.outputs.ardia_ui == 'true'
         run: python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" .ci/ardia-ui/source-times.json
       - name: Simulator tests, iPhone UI tests, and app build
         env:
           ARDIA_MOBILE_PREBUILT: ${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}
           SPM_CACHE_HIT: ${{ steps.spm.outputs.cache-hit == 'true' && '1' || '0' }}
+          RUN_ARDIA_UI_TESTS: ${{ needs.changes.outputs.ardia_ui }}
+          RUN_MOBILE_CORE_TESTS: ${{ needs.changes.outputs.mobile_core_changed }}
         run: |
           set -euo pipefail
           ncpu="$(sysctl -n hw.ncpu)"
@@ -477,20 +489,24 @@ jobs:
           ui_log="$RUNNER_TEMP/ui-app.log"
           (
             set -euo pipefail
-            (
-              cd packages/mobile-core
-              xcodebuild test -scheme ArdiaMobileCore -destination "id=$SIM_DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -jobs "$half" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas"
-            )
+            if [ "${RUN_MOBILE_CORE_TESTS:-true}" = true ]; then
+              (
+                cd packages/mobile-core
+                xcodebuild test -scheme ArdiaMobileCore -destination "id=$SIM_DEVICE" -derivedDataPath "$RUNNER_TEMP/dd" -jobs "$half" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" COMPILATION_CACHE_LIMIT_SIZE=2048
+              )
+            fi
             (
               cd apps/iphone/ArdiaRuntime
-              xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$SIM_DEVICE" -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" -jobs "$half" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas"
+              xcodebuild test -scheme ArdiaRuntime SWIFT_SUPPRESS_WARNINGS=NO -destination "id=$SIM_DEVICE" -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm-runtime" -derivedDataPath "$RUNNER_TEMP/runtime" -jobs "$half" COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" COMPILATION_CACHE_LIMIT_SIZE=2048
             )
           ) >"$sim_log" 2>&1 &
           pid_sim=$!
           (
             set -euo pipefail
-            swift test -j "$half" --package-path apps/iphone/ArdiaUI --scratch-path "$SCRATCH/ardia-ui"
-            xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" -clonedSourcePackagesDirPath "$SCRATCH/spm" -derivedDataPath "$RUNNER_TEMP/iphone" -jobs "$half" -quiet
+            if [ "${RUN_ARDIA_UI_TESTS:-true}" = true ]; then
+              swift test --disable-index-store -j "$half" --package-path apps/iphone/ArdiaUI --scratch-path "$SCRATCH/ardia-ui"
+            fi
+            xcodebuild build -project apps/iphone/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" COMPILATION_CACHE_LIMIT_SIZE=2048 -clonedSourcePackagesDirPath "$SCRATCH/spm" -derivedDataPath "$RUNNER_TEMP/iphone" -jobs "$half" -quiet
           ) >"$ui_log" 2>&1 &
           pid_ui=$!
           rc_sim=0
@@ -510,6 +526,13 @@ jobs:
           if [ "$rc_sim" != 0 ] || [ "$rc_ui" != 0 ]; then
             exit 1
           fi
+      - if: steps.prebuilt.outputs.cache-hit != 'true'
+        uses: ./.github/actions/rust-cache-save
+        with:
+          key_prefix: ${{ steps.env.outputs.key_prefix }}
+          lock: ${{ steps.env.outputs.lock }}
+          save: ${{ steps.env.outputs.save }}
+          main_scope: ${{ steps.env.outputs.main_scope }}
       - if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cas.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -520,10 +543,15 @@ jobs:
         with:
           path: .ci/spm
           key: ${{ steps.spm.outputs.cache-primary-key }}
-      - name: Record ArdiaUI source timestamps
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ardia-ui.outputs.cache-hit != 'true' }}
-        run: python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" .ci/ardia-ui/source-times.json
-      - if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ardia-ui.outputs.cache-hit != 'true' }}
+      - name: Prune ArdiaUI cache and record source timestamps
+        if: ${{ needs.changes.outputs.ardia_ui == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ardia-ui.outputs.cache-hit != 'true' }}
+        run: |
+          rm -rf .ci/ardia-ui/repositories
+          if [ -d .ci/ardia-ui ]; then
+            find .ci/ardia-ui -type d -name index -prune -exec rm -rf {} +
+          fi
+          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" .ci/ardia-ui/source-times.json
+      - if: ${{ needs.changes.outputs.ardia_ui == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ardia-ui.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/ardia-ui
@@ -597,12 +625,13 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: packages/mobile-core/android/core
-          key: mobile-core-android-prebuilt-arm64-mobile-ci-v1-${{ needs.changes.outputs.mobile_lock_hash }}-${{ hashFiles('rust-toolchain.toml', 'scripts/mobile/build-android-core.sh', 'scripts/lib/cargo-path.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
+          key: mobile-core-android-prebuilt-arm64-mobile-ci-v1-${{ needs.changes.outputs.mobile_lock_hash }}-${{ hashFiles('rust-toolchain.toml', 'scripts/mobile/build-android-core.sh', 'scripts/lib/cargo-path.sh', 'packages/mobile-core/android/uniffi.toml', 'packages/mobile-core/android/core.properties', 'crates/ardia-mobile/**', 'crates/ardia-flight-recorder/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: env
         if: steps.prebuilt.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: mobile-core-android-v2
+          cache_window_hours: "4"
           lock_hash: ${{ needs.changes.outputs.mobile_lock_hash }}
           target: aarch64-linux-android
           use_lld: "true"
@@ -624,6 +653,9 @@ jobs:
           restore-keys: |
             ${{ steps.gradle-key.outputs.prefix }}
             mobile-core-gradle-v3-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
       - name: Join Android SDK install
         run: |
           set -euo pipefail
@@ -638,30 +670,44 @@ jobs:
             cat "$RUNNER_TEMP/sdk-install.log" 2>/dev/null || true
             exit "$rc"
           fi
-      - name: Build Android Rust core and pre-warm Gradle
+      - name: Build Android Rust core, pre-warm Gradle, and run script tests
         if: steps.prebuilt.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           rust_log="$RUNNER_TEMP/android-rust-core.log"
           gradle_log="$RUNNER_TEMP/android-gradle-prewarm.log"
+          scripts_log="$RUNNER_TEMP/android-script-tests.log"
           scripts/mobile/build-android-core.sh --abi arm64-v8a --host --profile mobile-ci >"$rust_log" 2>&1 &
           pid_rust=$!
           (
             cd apps/android
-            ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true --daemon --build-cache --parallel --max-workers="$(nproc)" "-Dorg.gradle.jvmargs=$GRADLE_DAEMON_JVMARGS" -PardiaBuildRoot="$RUNNER_TEMP/android" :design:assembleDebug :engine:assembleDebug
+            ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true --daemon --build-cache --parallel --max-workers="$(nproc)" "-Dorg.gradle.jvmargs=$GRADLE_DAEMON_JVMARGS" -PardiaBuildRoot="$RUNNER_TEMP/android" :design:assembleDebug :engine:assembleDebug :app:generateSeededSchemes :app:generateMaterialSymbols :app:shareLauncherIcon :app:sharePhoneSources :app:mergeExtDexDebug
           ) >"$gradle_log" 2>&1 &
           pid_gradle=$!
+          (
+            set -euo pipefail
+            apps/android/scripts/release-plan.test.sh
+            python3 -I apps/android/scripts/check-release-apk.test.py
+            python3 -I scripts/phonon/phonon-notices.test.py
+            node --test packages/phone/android/scripts/page-footer.test.mjs
+          ) >"$scripts_log" 2>&1 &
+          pid_scripts=$!
           rc_rust=0
           wait "$pid_rust" || rc_rust=$?
           rc_gradle=0
           wait "$pid_gradle" || rc_gradle=$?
+          rc_scripts=0
+          wait "$pid_scripts" || rc_scripts=$?
           echo "::group::Build Android Rust core (exit $rc_rust)"
           cat "$rust_log"
           echo "::endgroup::"
-          echo "::group::Pre-warm Gradle :design and :engine (exit $rc_gradle)"
+          echo "::group::Pre-warm Gradle tasks (exit $rc_gradle)"
           cat "$gradle_log"
           echo "::endgroup::"
-          if [ "$rc_rust" != 0 ] || [ "$rc_gradle" != 0 ]; then
+          echo "::group::Script and page footer tests (exit $rc_scripts)"
+          cat "$scripts_log"
+          echo "::endgroup::"
+          if [ "$rc_rust" != 0 ] || [ "$rc_gradle" != 0 ] || [ "$rc_scripts" != 0 ]; then
             (cd apps/android && ./gradlew --stop >/dev/null 2>&1 || true)
             exit 1
           fi
@@ -670,24 +716,23 @@ jobs:
         with:
           path: packages/mobile-core/android/core
           key: ${{ steps.prebuilt.outputs.cache-primary-key }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-      - name: The release plan and release APK check rules
+      - name: Script and page footer tests
+        if: steps.prebuilt.outputs.cache-hit == 'true'
         run: |
+          set -euo pipefail
           apps/android/scripts/release-plan.test.sh
           python3 -I apps/android/scripts/check-release-apk.test.py
           python3 -I scripts/phonon/phonon-notices.test.py
-      - name: Test Android page footer detection
-        run: node --test packages/phone/android/scripts/page-footer.test.mjs
+          node --test packages/phone/android/scripts/page-footer.test.mjs
       - name: Build the app and test the bindings
         working-directory: apps/android
         env:
-          ARDIA_MOBILE_PREBUILT: ${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}
+          ARDIA_MOBILE_PREBUILT: "1"
+          PREBUILT_CACHE_HIT: ${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}
         run: |
           set -euo pipefail
           daemon_flag="--no-daemon"
-          if [ "$ARDIA_MOBILE_PREBUILT" = 0 ]; then
+          if [ "$PREBUILT_CACHE_HIT" = 0 ]; then
             daemon_flag="--daemon"
             trap './gradlew --stop >/dev/null 2>&1 || true' EXIT
           fi

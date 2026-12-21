@@ -3864,11 +3864,30 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assertTriggersMatchFilters(triggers, filters, ".github/workflows/mobile-core.yml");
   assert.ok(filters.ios_native.every((glob) => !glob.startsWith("!")));
   assert.deepEqual(filters.cargo_manifests, ["Cargo.toml", "Cargo.lock"]);
-  assert.ok(filters.rust.includes("scripts/ci/mobile-lock-hash.py"));
-  assert.ok(!filters.rust.includes("Cargo.lock"));
-  assert.ok(!filters.rust.includes("Cargo.toml"));
+  assert.deepEqual(filters.rust_checks_only, [
+    "scripts/security/hostile-inputs.mjs",
+    "scripts/ci/mobile-lock-hash.py",
+    "deny.toml",
+    ".config/nextest.toml",
+  ]);
+  for (const checkOnly of filters.rust_checks_only) {
+    assert.ok(!filters.rust.includes(checkOnly), `${checkOnly} stays out of native rust filter`);
+  }
+  assert.deepEqual(filters.ardia_ui, ["apps/iphone/ArdiaUI/**", ".github/workflows/mobile-core.yml"]);
+  assert.ok(filters.mobile_core.every((glob) => !glob.startsWith("apps/iphone/")));
   assert.equal(doc.jobs.changes.outputs.mobile_lock_hash, "${{ steps.lock.outputs.mobile_lock_hash }}");
+  assert.ok(doc.jobs.changes.outputs.rust.includes("steps.filter.outputs.rust_checks_only == 'true'"));
   assert.ok(doc.jobs.changes.outputs.rust.includes("steps.lock.outputs.manifest_changed == 'true'"));
+  assert.ok(!doc.jobs.changes.outputs.xcframework.includes("rust_checks_only"));
+  assert.ok(!doc.jobs.changes.outputs.android.includes("rust_checks_only"));
+  assert.equal(doc.jobs.changes.outputs.ardia_ui, "${{ steps.filter.outcome != 'success' || steps.filter.outputs.ardia_ui == 'true' }}");
+  assert.equal(doc.jobs.changes.outputs.mobile_core_changed, "${{ steps.filter.outcome != 'success' || steps.filter.outputs.mobile_core == 'true' || steps.filter.outputs.rust == 'true' || steps.lock.outputs.manifest_changed == 'true' }}");
+  const changesSteps = doc.jobs.changes.steps;
+  const fetchBeforeIdx = changesSteps.findIndex((step) => step.name === "Ensure push base commit is available for path filter");
+  const filterIdx = changesSteps.findIndex((step) => step.id === "filter");
+  assert.ok(fetchBeforeIdx >= 0 && fetchBeforeIdx < filterIdx);
+  assert.equal(changesSteps[fetchBeforeIdx].if, "github.event_name == 'push'");
+  assert.ok(changesSteps[fetchBeforeIdx].run.includes('git fetch --no-tags --depth=1 --filter=blob:none origin "$BEFORE"'));
 
   const iphone = (path) => `apps/iphone/${path}`;
   for (const included of [
@@ -3903,29 +3922,46 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.ok(!xcPrebuilt.with.key.includes("'Cargo.toml'"));
   const xcRustEnv = xcSteps.find((step) => step.id === "env");
   assert.equal(xcRustEnv.with.lock_hash, "${{ needs.changes.outputs.mobile_lock_hash }}");
+  assert.equal(xcRustEnv.with.cache_window_hours, "4");
   const casKey = xcSteps.find((step) => step.id === "cas-key");
-  assert.ok(casKey.run.includes("src_hash="));
+  assert.ok(casKey.run.includes("date -u '+%G-W%V %Y%m%d %H'"));
+  assert.ok(casKey.run.includes("window="));
   assert.ok(casKey.run.includes("ardia_ui_hash="));
+  assert.ok(!casKey.run.includes("date -u +%Y-%m"));
   assert.ok(!casKey.run.includes("date -u +%d"));
   const casRestore = xcSteps.find((step) => step.id === "cas");
-  assert.equal(casRestore.with.key, "${{ steps.cas-key.outputs.prefix }}${{ steps.cas-key.outputs.src_hash }}");
+  assert.equal(casRestore.with.key, "${{ steps.cas-key.outputs.prefix }}${{ steps.cas-key.outputs.window }}");
   const spmRestore = xcSteps.find((step) => step.id === "spm");
   assert.ok(spmRestore.with.key.startsWith("mobile-core-spm-checkouts-v1-"));
   assert.equal(spmRestore.with.path.trim(), ".ci/spm");
   const spmSave = xcSteps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.spm.outputs.cache-primary-key }}");
   assert.equal(spmSave.with.path.trim(), ".ci/spm");
   const uiRestore = xcSteps.find((step) => step.id === "ardia-ui");
-  assert.equal(uiRestore.with.key, "mobile-core-ardia-ui-v1-${{ steps.cas-key.outputs.xcode }}-${{ steps.cas-key.outputs.ardia_ui_hash }}");
+  assert.equal(uiRestore.if, "needs.changes.outputs.ardia_ui == 'true'");
+  assert.equal(uiRestore.with.key, "mobile-core-ardia-ui-v1-noindex-${{ steps.cas-key.outputs.xcode }}-${{ steps.cas-key.outputs.ardia_ui_hash }}");
   assert.equal(uiRestore.with.path.trim(), ".ci/ardia-ui");
   const uiSave = xcSteps.find((step) => step.uses?.startsWith("actions/cache/save@") && step.with.key === "${{ steps.ardia-ui.outputs.cache-primary-key }}");
   assert.equal(uiSave.with.path.trim(), ".ci/ardia-ui");
+  assert.ok(uiSave.if.includes("needs.changes.outputs.ardia_ui == 'true'"));
   const restoreTimesIdx = xcSteps.findIndex((step) => step.run?.includes('gpui-cache-times.py restore "$GITHUB_SHA" .ci/ardia-ui/source-times.json'));
   const simTestIdx = xcSteps.findIndex((step) => step.name === "Simulator tests, iPhone UI tests, and app build");
   const rustSaveIdx = xcSteps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
   const recordTimesIdx = xcSteps.findIndex((step) => step.run?.includes('gpui-cache-times.py record "$GITHUB_SHA" .ci/ardia-ui/source-times.json'));
-  assert.ok(restoreTimesIdx >= 0 && xcSteps[restoreTimesIdx].if === undefined, "ArdiaUI timestamp restore runs unconditionally even on prebuilt hits");
-  assert.ok(rustSaveIdx < restoreTimesIdx && restoreTimesIdx < simTestIdx);
+  assert.equal(xcSteps[restoreTimesIdx].if, "needs.changes.outputs.ardia_ui == 'true'");
+  assert.ok(xcSteps[recordTimesIdx].if.includes("needs.changes.outputs.ardia_ui == 'true'"));
+  assert.ok(xcSteps[recordTimesIdx].run.includes("rm -rf .ci/ardia-ui/repositories"));
+  assert.ok(xcSteps[recordTimesIdx].run.includes("find .ci/ardia-ui -type d -name index -prune -exec rm -rf {} +"));
+  assert.ok(restoreTimesIdx >= 0 && restoreTimesIdx < simTestIdx);
+  assert.ok(simTestIdx < rustSaveIdx);
   assert.ok(simTestIdx < recordTimesIdx && recordTimesIdx < xcSteps.indexOf(uiSave));
+  const simStep = xcSteps[simTestIdx];
+  assert.equal(simStep.env.RUN_ARDIA_UI_TESTS, "${{ needs.changes.outputs.ardia_ui }}");
+  assert.equal(simStep.env.RUN_MOBILE_CORE_TESTS, "${{ needs.changes.outputs.mobile_core_changed }}");
+  assert.ok(simStep.run.includes("swift test --disable-index-store"));
+  assert.equal((simStep.run.match(/COMPILATION_CACHE_LIMIT_SIZE=2048/g) ?? []).length, 3);
+  assert.ok(repoFile("apps/iphone/scripts/release-ios").includes("COMPILATION_CACHE_LIMIT_SIZE=2048"));
+  const cargoToml = repoFile("Cargo.toml");
+  assert.match(cargoToml, /\[profile\.mobile-ci\]\ninherits = "release"\nopt-level = 0\nlto = false\ncodegen-units = 64\ndebug = 0\npanic = "unwind"\n\n\[profile\.mobile-ci\.package\."\*"]\nopt-level = 1/);
 
   const androidSteps = doc.jobs.android.steps;
   const androidPrebuilt = androidSteps.find((step) => step.id === "prebuilt");
@@ -3933,6 +3969,16 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.ok(!androidPrebuilt.with.key.includes("'Cargo.lock'"));
   const androidRustEnv = androidSteps.find((step) => step.id === "env");
   assert.equal(androidRustEnv.with.lock_hash, "${{ needs.changes.outputs.mobile_lock_hash }}");
+  assert.equal(androidRustEnv.with.cache_window_hours, "4");
+  const androidPrewarm = androidSteps.find((step) => step.run?.includes(":app:mergeExtDexDebug"));
+  assert.ok(androidPrewarm);
+  for (const task of [":design:assembleDebug", ":engine:assembleDebug", ":app:generateSeededSchemes", ":app:generateMaterialSymbols", ":app:shareLauncherIcon", ":app:sharePhoneSources", ":app:mergeExtDexDebug"]) {
+    assert.ok(androidPrewarm.run.includes(task), task);
+  }
+  const androidBuildStep = androidSteps.find((step) => step.name === "Build the app and test the bindings");
+  assert.equal(androidBuildStep.env.ARDIA_MOBILE_PREBUILT, "1");
+  assert.equal(androidBuildStep.env.PREBUILT_CACHE_HIT, "${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}");
+  assert.ok(androidBuildStep.run.includes('if [ "$PREBUILT_CACHE_HIT" = 0 ]'));
   const gradleKey = androidSteps.find((step) => step.id === "gradle-key");
   assert.ok(gradleKey.run.includes("mobile-core-gradle-v3-"));
   assert.ok(gradleKey.run.includes("GITHUB_RUN_ID"));
@@ -3951,8 +3997,17 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
 
   const iosRelease = YAML.parse(workflow("ios-release.yml")).jobs.release;
   assert.equal(iosRelease["timeout-minutes"], 30);
+  const iosMobileLockIdx = iosRelease.steps.findIndex((step) => step.id === "mobile-lock");
+  const iosPrebuiltIdx = iosRelease.steps.findIndex((step) => step.id === "prebuilt");
+  assert.ok(iosMobileLockIdx >= 0 && iosMobileLockIdx < iosPrebuiltIdx);
+  assert.ok(iosRelease.steps[iosPrebuiltIdx].with.key.includes("${{ steps.mobile-lock.outputs.hash }}"));
+  assert.ok(!iosRelease.steps[iosPrebuiltIdx].with.key.includes("'Cargo.lock'"));
+  const iosCasKey = iosRelease.steps.find((step) => step.id === "cas-key");
+  assert.ok(iosCasKey.run.includes("date -u +%G-W%V"));
+  assert.ok(!iosCasKey.run.includes("date -u +%Y-%m"));
   const iosRustEnv = iosRelease.steps.find((step) => step.id === "rust-env");
   assert.equal(iosRustEnv.with.cache_prefix, "ios-release-macos-v1");
+  assert.equal(iosRustEnv.with.lock_hash, "${{ steps.mobile-lock.outputs.hash }}");
   const iosSpmRestore = iosRelease.steps.find((step) => step.uses?.startsWith("actions/cache/restore@") && step.with.key?.startsWith("mobile-core-spm-checkouts-v1-"));
   assert.equal(iosSpmRestore.with.path.trim(), ".ci/spm");
   assert.ok(iosSpmRestore.with["restore-keys"].includes("mobile-core-spm-${{ steps.cas-key.outputs.xcode }}-"));
@@ -3960,6 +4015,10 @@ test("Mobile core coalesces main pushes, scopes ios_native without negations, sp
   assert.ok(iosArchive.run.includes('RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm"'));
 
   const androidRelease = YAML.parse(workflow("android-release.yml")).jobs.release;
+  const androidRelLockIdx = androidRelease.steps.findIndex((step) => step.id === "mobile-lock");
+  const androidRelPrebuiltIdx = androidRelease.steps.findIndex((step) => step.id === "prebuilt");
+  assert.ok(androidRelLockIdx >= 0 && androidRelLockIdx < androidRelPrebuiltIdx);
+  assert.ok(androidRelease.steps[androidRelPrebuiltIdx].with.key.includes("steps.mobile-lock.outputs.hash"));
   const androidRelRust = androidRelease.steps.find((step) => step.id === "rust-env");
   assert.equal(androidRelRust.with.cache_prefix, "mobile-core-android-v2");
   const androidRelGradleKey = androidRelease.steps.find((step) => step.id === "gradle-key");
@@ -4115,7 +4174,7 @@ test("Mobile core changes lock step skips desktop-only Cargo.lock churn and trig
   writeFileSync(join(dir, "rust-toolchain.toml"), '[toolchain]\nchannel = "1.100.0"\n');
   writeFileSync(join(dir, "Cargo.toml"), '[workspace]\nresolver = "2"\nmembers = []\n');
   const roots = [
-    "ardia-mobile", "ardia-browsing-core", "ardia-content-rules", "ardia-mobile-store",
+    "ardia-mobile", "ardia-flight-recorder", "ardia-browsing-core", "ardia-content-rules", "ardia-mobile-store",
     "ardia-mobile-sync", "ardia-mobile-ux", "ardia-omnibox", "ardia-sync-merge",
     "ardia-sync-protocol", "ardia-theme", "ardia-uniffi-bindgen",
     "ardia-ffi", "ardia-import-ffi", "ardia-import-core", "ardia-sync-core", "ardia-crypto",
@@ -4448,6 +4507,88 @@ test("ios-release exports the signed IPA on 6-vCPU Blacksmith, uploads on free m
     assert.notEqual(refused.status, 0);
     assert.match(refused.stderr, /--export-ipa/);
   }
+
+  const planStep = release.steps.find((step) => step.id === "plan");
+  assert.ok(planStep.run.includes("asc.mjs certificates --save"));
+  assert.ok(planStep.run.includes("asc.mjs next-build"));
+  const runPlan = (extraEnv, stubBody) => {
+    const pdir = mkdtempSync(join(tmpdir(), "ios-plan-step-"));
+    t.after(() => rmSync(pdir, { recursive: true, force: true }));
+    const out = join(pdir, "out");
+    const sum = join(pdir, "sum");
+    const ascDir = join(pdir, "asc");
+    mkdirSync(ascDir, { recursive: true });
+    writeFileSync(out, "");
+    writeFileSync(sum, "");
+    const res = spawnSync("bash", ["--norc", "-c", `${stubBody}\n${planStep.run}`], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        RUNNER_TEMP: pdir,
+        GITHUB_OUTPUT: out,
+        GITHUB_STEP_SUMMARY: sum,
+        ASC_KEY: join(ascDir, "AuthKey.p8"),
+        BUILD_INPUT: "",
+        MODE: "upload",
+        RELEASE_VERSION: "1.0.2",
+        GITHUB_RUN_NUMBER: "9",
+        GITHUB_RUN_ATTEMPT: "1",
+        ...extraEnv,
+      },
+    });
+    return {
+      res,
+      outputs: Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").filter(Boolean).map((line) => line.split("="))),
+      certsExist: existsSync(join(ascDir, "certificates.json")),
+    };
+  };
+  const okPlan = runPlan(
+    {},
+    'node() { if [ "$2" = certificates ]; then printf "[]" > "$4"; echo "0 certificates recorded"; else echo "asc: retry" >&2; echo "77"; fi; }',
+  );
+  assert.equal(okPlan.res.status, 0, okPlan.res.stdout + okPlan.res.stderr);
+  assert.equal(okPlan.outputs.build, "77");
+  assert.equal(okPlan.outputs.version, "1.0.2");
+  assert.equal(okPlan.certsExist, true);
+  const failCert = runPlan(
+    {},
+    'node() { if [ "$2" = certificates ]; then echo "cert boom"; return 1; else echo "77"; fi; }',
+  );
+  assert.notEqual(failCert.res.status, 0);
+  const failBuild = runPlan(
+    {},
+    'node() { if [ "$2" = certificates ]; then printf "[]" > "$4"; else echo "build boom" >&2; return 1; fi; }',
+  );
+  assert.notEqual(failBuild.res.status, 0);
+});
+
+test("mobile-core cas-key produces weekly prefix and zero-padded 4-hour UTC window", (t) => {
+  const casKey = YAML.parse(workflow("mobile-core.yml")).jobs.xcframework.steps.find((step) => step.id === "cas-key");
+  const dir = mkdtempSync(join(tmpdir(), "mobile-cas-key-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const runCase = (stamp) => {
+    const out = join(dir, `out-${stamp.replace(/\s+/g, "_")}`);
+    writeFileSync(out, "");
+    const stub = [
+      'xcodebuild() { printf "Xcode 27.1\\nBuild version 27B123\\n"; }',
+      `date() { echo "${stamp}"; }`,
+      'git() { echo "abcdef0123456789"; }',
+    ].join("\n");
+    const res = spawnSync("bash", ["--norc", "-c", `${stub}\n${casKey.run}`], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, GITHUB_SHA: "0000000000000000" },
+    });
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split("=")));
+  };
+  const morning = runCase("2026-W52 20261221 03");
+  assert.equal(morning.prefix, "xcode-cas-mobile-core-27B123-2026-W52-");
+  assert.equal(morning.window, "20261221-00");
+  assert.equal(morning.ardia_ui_hash, "abcdef012345");
+  const midday = runCase("2026-W52 20261221 09");
+  assert.equal(midday.window, "20261221-08");
+  const night = runCase("2026-W52 20261221 23");
+  assert.equal(night.window, "20261221-20");
 });
 
 test("engine-series.yml uses blobless sparse checkout, main-only cache save, and gates checker tests on PRs", (t) => {

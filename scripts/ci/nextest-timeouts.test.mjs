@@ -103,8 +103,19 @@ function triggersOn(workflow, job, path) {
   if (filter) {
     const filters = YAML.parse(filter.with.filters);
     for (const [, output] of `${job.if ?? ""}`.matchAll(/needs\.changes\.outputs\.(\w+)/g)) {
-      for (const [, key] of `${changes.outputs[output]}`.matchAll(/steps\.filter\.outputs\.(\w+)/g)) {
-        if (!filters[key].includes(path)) missing.push(`changes filter ${key}`);
+      const expr = `${changes.outputs[output] ?? ""}`.replace(/^\$\{\{\s*|\s*\}\}$/g, "");
+      const disjunctiveKeys = expr
+        .split("||")
+        .map((clause) => clause.trim().match(/^steps\.filter\.outputs\.(\w+)\s*==\s*'true'$/)?.[1])
+        .filter(Boolean);
+      if (disjunctiveKeys.length) {
+        if (!disjunctiveKeys.some((key) => filters[key]?.includes(path))) {
+          missing.push(`changes filter ${disjunctiveKeys.join(" or ")}`);
+        }
+        continue;
+      }
+      for (const [, key] of expr.matchAll(/steps\.filter\.outputs\.(\w+)/g)) {
+        if (!filters[key]?.includes(path)) missing.push(`changes filter ${key}`);
       }
     }
   }
@@ -169,4 +180,50 @@ test("the profile parser accepts nextest durations and refuses a profile without
   assert.throws(() => ciProfile('[profile.ci]\nslow-timeout = "60s"\nglobal-timeout = "10m"\n'), /terminate-after/);
   assert.throws(() => ciProfile('[profile.ci]\nslow-timeout = { period = "60s", terminate-after = 5 }\n'), /global-timeout/);
   assert.throws(() => ciProfile('[profile.ci]\n[profile.ci.junit]\nslow-timeout = { period = "60s", terminate-after = 5 }\n'), /slow-timeout/);
+});
+
+test("triggersOn accepts any ungated disjunctive paths-filter branch and rejects gated or missing ones", () => {
+  const makeWorkflow = (outputExpr, filters) => ({
+    on: { pull_request: { paths: [CONFIG] } },
+    jobs: {
+      changes: {
+        outputs: { rust: outputExpr },
+        steps: [{ uses: "dorny/paths-filter@abc", with: { filters: YAML.stringify(filters) } }],
+      },
+    },
+  });
+  const job = { if: "needs.changes.outputs.rust == 'true'" };
+  assert.deepEqual(
+    triggersOn(
+      makeWorkflow("${{ steps.filter.outcome != 'success' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.rust_checks_only == 'true' }}", {
+        rust: ["crates/**"],
+        rust_checks_only: [CONFIG],
+      }),
+      job,
+      CONFIG,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    triggersOn(
+      makeWorkflow("${{ steps.filter.outputs.rust == 'true' || steps.filter.outputs.rust_checks_only == 'true' }}", {
+        rust: ["crates/**"],
+        rust_checks_only: ["other.toml"],
+      }),
+      job,
+      CONFIG,
+    ),
+    ["changes filter rust or rust_checks_only"],
+  );
+  assert.deepEqual(
+    triggersOn(
+      makeWorkflow("${{ steps.filter.outputs.rust == 'true' && steps.filter.outputs.rust_checks_only == 'true' }}", {
+        rust: ["crates/**"],
+        rust_checks_only: [CONFIG],
+      }),
+      job,
+      CONFIG,
+    ),
+    ["changes filter rust"],
+  );
 });

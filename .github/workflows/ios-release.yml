@@ -409,6 +409,11 @@ jobs:
             native) echo "### Archiving the $APP iPhone app" >> "$GITHUB_STEP_SUMMARY" ;;
             *) echo "::error::app must be native, not '$APP'"; exit 1 ;;
           esac
+      - id: mobile-lock
+        name: Compute mobile Cargo lock hash
+        run: |
+          set -euo pipefail
+          echo "hash=$(python3 -I scripts/ci/mobile-lock-hash.py --lock Cargo.lock --manifest Cargo.toml --toolchain rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
       - id: prebuilt
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -416,7 +421,7 @@ jobs:
             packages/mobile-core/ArdiaMobileFFI.xcframework
             packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift
             packages/mobile-core/.inputs-hash
-          key: mobile-core-xcframework-ios-mobile-v1-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-core.sh', 'crates/ardia-mobile/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
+          key: mobile-core-xcframework-ios-mobile-v1-${{ steps.mobile-lock.outputs.hash }}-${{ hashFiles('rust-toolchain.toml', 'scripts/lib/cargo-path.sh', 'scripts/mobile/build-core.sh', 'crates/ardia-mobile/**', 'crates/ardia-flight-recorder/**', 'crates/ardia-mobile-store/**', 'crates/ardia-mobile-sync/**', 'crates/ardia-mobile-ux/**', 'crates/ardia-browsing-core/**', 'crates/ardia-omnibox/**', 'crates/ardia-content-rules/**', 'crates/ardia-theme/**', 'crates/ardia-sync-merge/**', 'crates/ardia-sync-protocol/**', 'crates/ardia-uniffi-bindgen/**', 'packages/core-rs/**', 'packages/core/src/tlds.ts', 'packages/core/src/bangList.json') }}
       - id: cas-key
         env:
           PREBUILT_KEY: ${{ steps.prebuilt.outputs.cache-primary-key }}
@@ -436,7 +441,7 @@ jobs:
           fi
           {
             echo "xcode=$xcode"
-            echo "prefix=xcode-cas-iphone-native-release-$xcode-$(date -u +%Y-%m)-"
+            echo "prefix=xcode-cas-iphone-native-release-$xcode-$(date -u +%G-W%V)-"
             echo "src_hash=$src_hash"
           } >> "$GITHUB_OUTPUT"
       - id: cas
@@ -458,7 +463,7 @@ jobs:
         uses: ./.github/actions/rust-env
         with:
           cache_prefix: ios-release-macos-v1
-          lock_hash: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          lock_hash: ${{ steps.mobile-lock.outputs.hash }}
           target: aarch64-apple-ios
       - name: App Store Connect key
         env:
@@ -468,7 +473,6 @@ jobs:
           mkdir -p "$(dirname "$ASC_KEY")" && chmod 700 "$(dirname "$ASC_KEY")"
           (umask 077 && printf '%s' "$ASC_KEY_P8" | base64 -D > "$ASC_KEY")
           grep -q 'BEGIN PRIVATE KEY' "$ASC_KEY" || { echo "::error::NOTARY_KEY_P8 isn't a base64 .p8 key"; exit 1; }
-          node apps/iphone/scripts/asc.mjs certificates --save "$(dirname "$ASC_KEY")/certificates.json"
       - name: Development certificate
         env:
           IOS_DEVELOPMENT_P12: ${{ secrets.IOS_DEVELOPMENT_P12 }}
@@ -493,11 +497,34 @@ jobs:
           security find-identity -v -p codesigning "$keychain" | grep 'Apple Development: ' >/dev/null \
             || { echo "::error::the stored certificate isn't a valid Apple Development identity: $(security find-identity -v -p codesigning "$keychain" | tail -1)"; exit 1; }
       - id: plan
-        name: Build number
+        name: Build number and certificate snapshot
         run: |
           set -euo pipefail
+          cert_log="$RUNNER_TEMP/asc-certificates.log"
+          build_log="$RUNNER_TEMP/asc-next-build.log"
+          build_err="$RUNNER_TEMP/asc-next-build.err"
+          node apps/iphone/scripts/asc.mjs certificates --save "$(dirname "$ASC_KEY")/certificates.json" >"$cert_log" 2>&1 &
+          pid_cert=$!
+          pid_build=""
+          if [ -z "$BUILD_INPUT" ]; then
+            node apps/iphone/scripts/asc.mjs next-build >"$build_log" 2>"$build_err" &
+            pid_build=$!
+          fi
+          rc_cert=0
+          wait "$pid_cert" || rc_cert=$?
+          rc_build=0
+          if [ -n "$pid_build" ]; then
+            wait "$pid_build" || rc_build=$?
+          fi
+          cat "$cert_log"
+          if [ -s "$build_err" ]; then
+            cat "$build_err" >&2
+          fi
+          if [ "$rc_cert" != 0 ] || [ "$rc_build" != 0 ]; then
+            exit 1
+          fi
           build="$BUILD_INPUT"
-          [ -n "$build" ] || build="$(node apps/iphone/scripts/asc.mjs next-build)"
+          [ -n "$build" ] || build="$(cat "$build_log")"
           if [ "$MODE" = device ] && [ -z "$BUILD_INPUT" ]; then build="$build.$GITHUB_RUN_NUMBER"; [ "$GITHUB_RUN_ATTEMPT" = 1 ] || build="$build.$GITHUB_RUN_ATTEMPT"; fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"

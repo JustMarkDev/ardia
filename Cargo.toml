@@ -232,7 +232,12 @@ debug = 0
 opt-level = 2
 
 [profile.mobile-ci]
-inherits = "mobile"
-opt-level = 1
+inherits = "release"
+opt-level = 0
 lto = false
-codegen-units = 16
+codegen-units = 64
+debug = 0
+panic = "unwind"
+
+[profile.mobile-ci.package."*"]
+opt-level = 1

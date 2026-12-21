@@ -166,7 +166,7 @@ signing=(-allowProvisioningUpdates ${auth[@]+"${auth[@]}"})
 [ "$unsigned" = 0 ] || signing=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
 extra_build_settings=()
 if [ -n "${RELEASE_COMPILATION_CACHE_CAS_PATH:-}" ]; then
-  extra_build_settings=("COMPILATION_CACHE_ENABLE_CACHING=YES" "COMPILATION_CACHE_CAS_PATH=$RELEASE_COMPILATION_CACHE_CAS_PATH")
+  extra_build_settings=("COMPILATION_CACHE_ENABLE_CACHING=YES" "COMPILATION_CACHE_CAS_PATH=$RELEASE_COMPILATION_CACHE_CAS_PATH" "COMPILATION_CACHE_LIMIT_SIZE=2048")
 fi
 extra_xcodebuild_args=()
 if [ -n "${RELEASE_SPM_CACHE_DIR:-}" ]; then
