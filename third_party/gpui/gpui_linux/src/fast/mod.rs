@@ -18,6 +18,8 @@ pub(crate) mod wayland_connection;
 pub(crate) mod wayland_viewport;
 #[cfg(feature = "wayland")]
 pub(crate) mod wayland_wheel;
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(crate) mod window_move_gate;
 #[cfg(feature = "x11")]
 pub(crate) mod x11_compositor;
 #[cfg(feature = "x11")]

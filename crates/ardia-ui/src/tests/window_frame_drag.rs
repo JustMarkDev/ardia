@@ -834,6 +834,55 @@ fn dragging_every_main_window_address_field_moves_the_window_without_opening_the
 }
 
 #[gpui::test]
+fn a_drag_that_swallows_the_address_click_always_starts_the_window_move_at_80_percent(
+    cx: &mut TestAppContext,
+) {
+    struct ResetScale(f32);
+    impl Drop for ResetScale {
+        fn drop(&mut self) {
+            crate::scale::set(self.0);
+        }
+    }
+    let _reset = ResetScale(crate::scale::current());
+    const WOBBLE: f32 = 5.0;
+    for surface in AddressSurface::ALL {
+        let browser = surface.open(cx);
+        configure(
+            &browser,
+            cx,
+            SettingsPatch::new().set("interfaceScale", 0.8),
+        );
+        assert_eq!(crate::scale::current(), 0.8);
+        let from = grab(surface.field(&browser, cx));
+        let mut visual = browser.visual(cx);
+        let _ = visual.take_window_moves();
+
+        visual.simulate_mouse_down(from, MouseButton::Left, gpui::Modifiers::none());
+        assert!(
+            visual.take_window_moves().is_empty(),
+            "{surface:?}: a press alone asks for no move"
+        );
+        travel(&mut visual, from, WOBBLE);
+        visual.simulate_mouse_up(
+            from + point(px(WOBBLE), px(0.0)),
+            MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        visual.run_until_parked();
+
+        assert!(
+            !main_bar_open(&browser, cx),
+            "{surface:?}: a {WOBBLE} px wobble is past the slop at 80%, so the release is not a click"
+        );
+        assert_eq!(
+            visual.take_window_moves(),
+            vec![gpui::WindowMoveRequest::Held],
+            "{surface:?}: once the click is swallowed the window must move, so the request bypasses the platform's own press gate"
+        );
+    }
+}
+
+#[gpui::test]
 fn a_click_on_every_main_window_address_field_with_jitter_still_opens_the_bar(
     cx: &mut TestAppContext,
 ) {

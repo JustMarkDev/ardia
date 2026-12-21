@@ -861,6 +861,13 @@ impl Debug for DisplayId {
     }
 }
 
+#[allow(missing_docs)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowMoveRequest {
+    OnPress,
+    Held,
+}
+
 /// Which part of the window to resize
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResizeEdge {
@@ -1685,6 +1692,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn request_decorations(&self, _decorations: WindowDecorations) {}
     fn show_window_menu(&self, _position: Point<Pixels>) {}
     fn start_window_move(&self) {}
+    fn start_held_window_move(&self) {
+        self.start_window_move()
+    }
     fn start_tab_drag(&self) -> Option<oneshot::Receiver<Option<PointerTarget>>> {
         None
     }

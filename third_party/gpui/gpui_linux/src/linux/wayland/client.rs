@@ -410,6 +410,8 @@ pub(crate) struct WaylandClientState {
     continuous_scroll_delta: Option<Point<Pixels>>,
     discrete_scroll_delta: Option<Point<f32>>,
     fast_wheel: crate::fast::wayland_wheel::WheelScroll,
+    fast_move_gate: crate::fast::window_move_gate::MoveGate,
+    fast_move_press: Option<u32>,
     vertical_modifier: f32,
     horizontal_modifier: f32,
     scroll_event_received: bool,
@@ -1005,6 +1007,12 @@ pub(super) fn activate_surface(
 #[derive(Clone)]
 pub struct WaylandClientStatePtr(Weak<RefCell<WaylandClientState>>);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WindowMoveStart {
+    Deferred,
+    Now(Option<u32>),
+}
+
 impl WaylandClientStatePtr {
     pub(crate) fn floating_parent_for(
         &self,
@@ -1100,6 +1108,26 @@ impl WaylandClientStatePtr {
 
     pub fn get_serial(&self, kind: SerialKind) -> Serial {
         self.0.upgrade().unwrap().borrow().serial_tracker.get(kind)
+    }
+
+    pub(crate) fn held_window_move_press(&self) -> Option<u32> {
+        let client = self.0.upgrade()?;
+        let mut state = client.borrow_mut();
+        state.fast_move_gate.released();
+        state.fast_move_press
+    }
+
+    pub(crate) fn window_move_start(&self) -> WindowMoveStart {
+        let Some(client) = self.0.upgrade() else {
+            return WindowMoveStart::Now(None);
+        };
+        let mut state = client.borrow_mut();
+        match state.fast_move_gate.request() {
+            crate::fast::window_move_gate::MoveRequest::Armed => WindowMoveStart::Deferred,
+            crate::fast::window_move_gate::MoveRequest::Now => {
+                WindowMoveStart::Now(state.fast_move_press)
+            }
+        }
     }
 
     pub fn activation_context(&self) -> Option<ActivationContext> {
@@ -1937,6 +1965,8 @@ impl WaylandConnection {
             continuous_scroll_delta: None,
             discrete_scroll_delta: None,
             fast_wheel: Default::default(),
+            fast_move_gate: Default::default(),
+            fast_move_press: None,
             vertical_modifier: -1.0,
             horizontal_modifier: -1.0,
             button_pressed: None,
@@ -3506,6 +3536,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 state.reset_pointer_scroll();
                 state.pointer_native_view = None;
                 state.pointer_native_location = None;
+                state.fast_move_gate.released();
+                state.fast_move_press = None;
                 if let Some(focused_window) = state.mouse_focused_window.clone() {
                     let input = PlatformInput::MouseExited(MouseExitEvent {
                         position: state.mouse_location.unwrap(),
@@ -3574,12 +3606,22 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     {
                         state.enter_token = None;
                     }
+                    let position = state.mouse_location.unwrap();
+                    let left_held = state.fast_move_press.is_some();
+                    let start_move = state
+                        .fast_move_gate
+                        .moved((f32::from(position.x), f32::from(position.y)), left_held)
+                        .then_some(state.fast_move_press)
+                        .flatten();
                     let input = PlatformInput::MouseMove(MouseMoveEvent {
-                        position: state.mouse_location.unwrap(),
+                        position,
                         pressed_button: state.button_pressed,
                         modifiers: state.modifiers,
                     });
                     drop(state);
+                    if let Some(press) = start_move {
+                        window.begin_window_move(Some(press));
+                    }
                     window.handle_input(input);
                 }
             }
@@ -3606,6 +3648,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 note_raw_press(&mut state.click, over_gpui, button_state);
                 let button = linux_button_to_gpui(button);
                 let Some(button) = button else { return };
+                if button == MouseButton::Left && button_state == wl_pointer::ButtonState::Released
+                {
+                    state.fast_move_gate.released();
+                    state.fast_move_press = None;
+                }
                 if state.mouse_focused_window.is_none() {
                     if button_state == wl_pointer::ButtonState::Pressed
                         && let Some((views, id)) = state.pointer_native_view.clone()
@@ -3670,6 +3717,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         state.click.press(button, location, Instant::now());
 
                         state.button_pressed = Some(button);
+                        if button == MouseButton::Left {
+                            state.fast_move_gate.pressed(
+                                (f32::from(location.x), f32::from(location.y)),
+                                crate::fast::window_move_gate::MOVE_SLOP,
+                            );
+                            state.fast_move_press = Some(serial);
+                        }
 
                         if let Some(window) = state.mouse_focused_window.clone() {
                             let input = PlatformInput::MouseDown(MouseDownEvent {

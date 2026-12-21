@@ -65,6 +65,7 @@ pub(crate) struct TestWindowState {
     window_menu: Option<Point<Pixels>>,
     window_controls: crate::WindowControls,
     resize_edges: Vec<ResizeEdge>,
+    window_moves: Vec<crate::WindowMoveRequest>,
     maximized: bool,
     virtual_keyboard_dismissals: usize,
     moved_callback: Option<Box<dyn FnMut()>>,
@@ -174,6 +175,7 @@ impl TestWindow {
             window_menu: None,
             window_controls: crate::WindowControls::default(),
             resize_edges: Vec::new(),
+            window_moves: Vec::new(),
             maximized: false,
             virtual_keyboard_dismissals: 0,
             moved_callback: None,
@@ -367,6 +369,10 @@ impl TestWindow {
 
     pub fn take_resize_edges(&self) -> Vec<ResizeEdge> {
         std::mem::take(&mut self.0.lock().resize_edges)
+    }
+
+    pub fn take_window_moves(&self) -> Vec<crate::WindowMoveRequest> {
+        std::mem::take(&mut self.0.lock().window_moves)
     }
 
     pub fn virtual_keyboard_dismissals(&self) -> usize {
@@ -1105,7 +1111,19 @@ impl PlatformWindow for TestWindow {
         self.0.lock().window_controls
     }
 
-    fn start_window_move(&self) {}
+    fn start_window_move(&self) {
+        self.0
+            .lock()
+            .window_moves
+            .push(crate::WindowMoveRequest::OnPress);
+    }
+
+    fn start_held_window_move(&self) {
+        self.0
+            .lock()
+            .window_moves
+            .push(crate::WindowMoveRequest::Held);
+    }
 
     fn start_window_resize(&self, edge: ResizeEdge) {
         self.0.lock().resize_edges.push(edge);

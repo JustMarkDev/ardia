@@ -204,7 +204,13 @@ fn every_window_drag_goes_through_the_counted_hand_off() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     sources(&root, &mut files);
-    let raw = [".start_window_move(", "::start_window_move"].map(|call| call.to_owned());
+    let raw = [
+        ".start_window_move(",
+        "::start_window_move",
+        ".start_held_window_move(",
+        "::start_held_window_move",
+    ]
+    .map(|call| call.to_owned());
     let found: Vec<String> = files
         .iter()
         .filter(|file| !file.ends_with("sidebar/header.rs") && !file.ends_with(file!()))

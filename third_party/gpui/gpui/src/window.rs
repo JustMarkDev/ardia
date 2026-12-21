@@ -5402,6 +5402,11 @@ impl Window {
         self.platform_window.start_window_move()
     }
 
+    #[allow(missing_docs)]
+    pub fn start_held_window_move(&self) {
+        self.platform_window.start_held_window_move()
+    }
+
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
     pub fn set_client_inset(&mut self, inset: Pixels) {
         self.client_inset = Some(inset);

@@ -277,7 +277,7 @@ pub struct X11WindowState {
     pub(crate) counter_id: sync::Counter,
     pub(crate) last_sync_counter: Option<sync::Int64>,
     bounds: Bounds<Pixels>,
-    scale_factor: f32,
+    pub(crate) scale_factor: f32,
     /// Taken when the window is dropped. Its GPU objects use the X connection, so they mustn't
     /// outlive the window, which a display mode switch relies on.
     pub(crate) renderer: Option<WgpuRenderer>,
@@ -1084,20 +1084,34 @@ impl X11Window {
     }
 
     fn send_moveresize(&self, flag: u32) -> anyhow::Result<()> {
-        let state = self.0.state.borrow();
+        self.0.send_moveresize(flag)
+    }
+}
+
+impl X11WindowStatePtr {
+    pub(crate) fn begin_window_move(&self) {
+        if crate::fast::x11_window_move::started(self) {
+            return;
+        }
+        const MOVERESIZE_MOVE: u32 = 8;
+        self.send_moveresize(MOVERESIZE_MOVE).log_err();
+    }
+
+    pub(crate) fn send_moveresize(&self, flag: u32) -> anyhow::Result<()> {
+        let state = self.state.borrow();
 
         check_reply(
             || "X11 UngrabPointer before move/resize of window failed.",
-            self.0.xcb.ungrab_pointer(x11rb::CURRENT_TIME),
+            self.xcb.ungrab_pointer(x11rb::CURRENT_TIME),
         )?;
 
         let pointer = get_reply(
             || "X11 QueryPointer before move/resize of window failed.",
-            self.0.xcb.query_pointer(self.0.x_window),
+            self.xcb.query_pointer(self.x_window),
         )?;
         let message = ClientMessageEvent::new(
             32,
-            self.0.x_window,
+            self.x_window,
             state.atoms._NET_WM_MOVERESIZE,
             [
                 pointer.root_x as u32,
@@ -1109,7 +1123,7 @@ impl X11Window {
         );
         check_reply(
             || "X11 SendEvent to move/resize window failed.",
-            self.0.xcb.send_event(
+            self.xcb.send_event(
                 false,
                 state.x_root_window,
                 xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
@@ -1117,12 +1131,10 @@ impl X11Window {
             ),
         )?;
 
-        xcb_flush(&self.0.xcb);
+        xcb_flush(&self.xcb);
         Ok(())
     }
-}
 
-impl X11WindowStatePtr {
     pub(crate) fn kept_on_top(&self) -> bool {
         self.state.try_borrow().is_ok_and(|state| state.kept_on_top)
     }
@@ -2213,11 +2225,15 @@ impl PlatformWindow for X11Window {
     }
 
     fn start_window_move(&self) {
-        if crate::fast::x11_window_move::started(&self.0) {
+        if crate::fast::x11_window_move::deferred(&self.0) {
             return;
         }
-        const MOVERESIZE_MOVE: u32 = 8;
-        self.send_moveresize(MOVERESIZE_MOVE).log_err();
+        self.0.begin_window_move();
+    }
+
+    fn start_held_window_move(&self) {
+        crate::fast::x11_window_move::disarm(&self.0);
+        self.0.begin_window_move();
     }
 
     fn start_window_resize(&self, edge: ResizeEdge) {

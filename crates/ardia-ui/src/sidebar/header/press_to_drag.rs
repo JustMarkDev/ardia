@@ -59,7 +59,7 @@ impl PressToDrag {
             dragged: true,
             ..held
         }));
-        super::move_window_natively(window);
+        super::move_window_after_drag(window);
     }
 
     fn released(&self) {
