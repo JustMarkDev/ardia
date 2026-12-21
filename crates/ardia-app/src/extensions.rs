@@ -1069,6 +1069,7 @@ impl AppCoordinator {
                     sized: false,
                 },
             );
+            bridge.mirror_escape_facts(window);
         }
         if self.hands_out_page_views()
             && let (Some(side), Ok(view)) = (self.side(), engine.native_view_handle(opened))
@@ -1101,7 +1102,12 @@ impl AppCoordinator {
     }
 
     pub(crate) fn close_popup(&self, window: &WindowId) {
-        let Some(entry) = self.bridge.lock().popups.remove(window) else {
+        let Some(entry) = ({
+            let mut bridge = self.bridge.lock();
+            let entry = bridge.popups.remove(window);
+            bridge.mirror_escape_facts(window);
+            entry
+        }) else {
             return;
         };
         self.bridge.lock().popup_tabs.remove(&entry.engine_tab);
@@ -1919,6 +1925,7 @@ impl AppCoordinator {
                 Some(entry) if entry.engine_tab == tab => bridge.popups.remove(&window).is_some(),
                 _ => false,
             };
+            bridge.mirror_escape_facts(&window);
             let panel = match bridge.side_panels.get_mut(&window) {
                 Some(entry) if entry.cards.iter().any(|card| card.engine_tab == tab) => {
                     entry.cards.retain(|card| card.engine_tab != tab);

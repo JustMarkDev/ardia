@@ -19,17 +19,14 @@ impl AppCoordinator {
     ) -> bool {
         let engine_tabs: Vec<EngineTabId> = {
             let state = self.store().snapshot();
-            let Some(bridge) = self.bridge.try_lock() else {
-                return true;
-            };
-            let Some(listed) = bridge.windows.by_right(&window).cloned() else {
+            let Some(listed) = self.engine_windows.get(&window) else {
                 return true;
             };
             state
                 .tabs
                 .values()
                 .filter(|tab| tab.window_id == listed)
-                .filter_map(|tab| bridge.tabs.by_left(&tab.id).copied())
+                .filter_map(|tab| self.engine_tabs.left(&tab.id))
                 .collect()
         };
         let Some(engine) = self.engine() else {

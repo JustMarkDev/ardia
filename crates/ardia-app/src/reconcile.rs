@@ -1212,6 +1212,7 @@ impl AppCoordinator {
                 bridge.page_holes.remove(&window);
                 bridge.mounted_viewports.remove(&window);
                 bridge.chrome_recoverable.remove(&window);
+                bridge.mirror_escape_facts(&window);
                 bridge.placed_slots.remove(&window);
                 bridge.page_slot_retries.remove(&window);
                 bridge.window_profiles.remove(&window);

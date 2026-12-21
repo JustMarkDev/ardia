@@ -2910,7 +2910,7 @@ impl AppCoordinator {
             crate::little_handoff::close_cancelled(&asked);
         }
         let (forced, profiles) = {
-            let mut bridge = self.bridge.lock();
+            let bridge = self.bridge.lock();
             let requested = bridge.closing_windows.remove(&window);
             let profiles = bridge.profiles.engine_profiles();
             (

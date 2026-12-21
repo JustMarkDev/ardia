@@ -239,6 +239,7 @@ pub fn set_page_inert(app: &AppCoordinator, window: WindowId, inert: bool) {
             } else {
                 bridge.overlay_holds.windows.remove(&window);
             }
+            bridge.mirror_escape_facts(&window);
         }
         if inert {
             host.hold_page(app, &window);
@@ -252,6 +253,7 @@ pub fn forget_window(app: &AppCoordinator, window: &WindowId) {
     {
         let mut bridge = app.bridge.lock();
         bridge.overlay_holds.windows.remove(window);
+        bridge.mirror_escape_facts(window);
         bridge.page_presses.remove(window);
     }
     with_bridge(|host| host.forget_window(app, window));

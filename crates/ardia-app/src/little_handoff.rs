@@ -217,11 +217,7 @@ pub fn engine_close_asked(
     coordinator: &crate::coordinator::AppCoordinator,
     engine_window: ardia_engine::EngineWindowId,
 ) {
-    let Some(window) = coordinator
-        .bridge
-        .try_lock()
-        .and_then(|bridge| bridge.windows.by_right(&engine_window).cloned())
-    else {
+    let Some(window) = coordinator.engine_windows.get(&engine_window) else {
         return;
     };
     close_asked(coordinator, &window);

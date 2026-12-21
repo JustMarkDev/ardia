@@ -449,35 +449,20 @@ impl AppCoordinator {
     }
 
     pub fn handle_unclaimed_escape(&self, engine_window: EngineWindowId) -> bool {
-        let state_window = {
-            let Some(bridge) = self.bridge.try_lock() else {
-                return false;
-            };
-            let Some(window) = bridge.windows.by_right(&engine_window).cloned() else {
-                return false;
-            };
-            window
+        let Some(state_window) = self.engine_windows.get(&engine_window) else {
+            return false;
         };
         self.handle_unclaimed_escape_in_window(state_window)
     }
 
     pub fn handle_unclaimed_escape_in_window(&self, state_window: ardia_state::WindowId) -> bool {
-        let (popup_tab, has_gpui, chrome_recoverable, generation) = {
-            let Some(bridge) = self.bridge.try_lock() else {
-                return false;
-            };
-            let popup_tab = bridge
-                .popups
-                .get(&state_window)
-                .map(|popup| popup.engine_tab);
-            let has_gpui = bridge.gpui.contains_key(&state_window);
-            let chrome_recoverable = bridge.chrome_recoverable.contains(&state_window);
-            let generation = bridge
-                .overlay_holds
-                .current(&state_window)
-                .filter(|_| has_gpui);
-            (popup_tab, has_gpui, chrome_recoverable, generation)
-        };
+        let crate::coordinator::EscapeFacts {
+            popup_tab,
+            has_gpui,
+            chrome_recoverable,
+            overlay_generation,
+        } = self.escape_facts.get(&state_window).unwrap_or_default();
+        let generation = overlay_generation.filter(|_| has_gpui);
         let state = self.store().snapshot();
         let Some(browser) = state.window(state_window.as_str()) else {
             return false;
@@ -534,24 +519,55 @@ impl AppCoordinator {
             });
             return true;
         }
-        if browser.kind == WindowKind::LittleArdia
-            && state
-                .active_tab(state_window.as_str())
-                .is_some_and(|tab| ardia_ui::site::prompts::prompt_waits_on_screen(self, tab))
+        if browser.kind == WindowKind::LittleArdia {
+            return self.escape_closes_little_ardia(state_window);
+        }
+        false
+    }
+
+    fn escape_closes_little_ardia(&self, window: ardia_state::WindowId) -> bool {
+        let state = self.store().snapshot();
+        if state.fullscreen_tab(window.as_str()).is_some()
+            || state
+                .window(window.as_str())
+                .is_none_or(|browser| browser.is_full_screen())
         {
             return false;
         }
-        if browser.kind == WindowKind::LittleArdia
-            && state.fullscreen_tab(state_window.as_str()).is_none()
-            && !browser.is_full_screen()
-        {
+        if self.bridge.try_lock().is_none() {
             self.post(move |coordinator| {
-                ardia_telemetry::counts::count("little_ardia_escape_closes");
-                ardia_ui::host::UiHost::request_window_close(coordinator, state_window);
+                if coordinator.little_ardia_ask_waits(&window) == Some(false) {
+                    coordinator.close_little_ardia_on_escape(window);
+                }
             });
             return true;
         }
-        false
+        if self.little_ardia_ask_waits(&window) != Some(false) {
+            return false;
+        }
+        self.post(move |coordinator| coordinator.close_little_ardia_on_escape(window));
+        true
+    }
+
+    fn little_ardia_ask_waits(&self, window: &ardia_state::WindowId) -> Option<bool> {
+        let state = self.store().snapshot();
+        let browser = state.window(window.as_str())?;
+        if browser.kind != WindowKind::LittleArdia
+            || browser.is_full_screen()
+            || state.fullscreen_tab(window.as_str()).is_some()
+        {
+            return None;
+        }
+        Some(
+            state
+                .active_tab(window.as_str())
+                .is_some_and(|tab| ardia_ui::site::prompts::prompt_waits_on_screen(self, tab)),
+        )
+    }
+
+    fn close_little_ardia_on_escape(&self, window: ardia_state::WindowId) {
+        ardia_telemetry::counts::count("little_ardia_escape_closes");
+        ardia_ui::host::UiHost::request_window_close(self, window);
     }
 
     fn close_find_bar(&self, tab: ardia_state::TabId) {
@@ -592,9 +608,9 @@ impl AppCoordinator {
 
     pub fn window_for_new_tabs(&self, profile: Option<EngineProfileId>) -> Option<EngineWindowId> {
         let state = self.store().snapshot();
-        let bridge = self.bridge.try_lock()?;
+        let profiles = &self.engine_profiles;
         let owner = match profile {
-            Some(profile) => Some(bridge.profiles.owner(profile)?.clone()),
+            Some(profile) => Some(profiles.owner(profile)?),
             None => None,
         };
         let window = state
@@ -605,13 +621,12 @@ impl AppCoordinator {
             .find(|w| match &owner {
                 None => w.kind == WindowKind::Main,
                 Some(ProfileOwner::Private(_)) => {
-                    w.kind == WindowKind::Incognito
-                        && bridge.profiles.engine_of(&w.profile_id) == profile
+                    w.kind == WindowKind::Incognito && profiles.engine_of(&w.profile_id) == profile
                 }
                 Some(ProfileOwner::Regular(owner)) => {
                     w.kind == WindowKind::Main
                         && (&w.profile_id == owner
-                            || bridge.profiles.engine_of(&w.profile_id) == profile
+                            || profiles.engine_of(&w.profile_id) == profile
                             || (!w.profile_id.is_incognito()
                                 && state.profiles.contains_key(owner)
                                 && state.profiles.contains_key(&w.profile_id)
@@ -622,19 +637,13 @@ impl AppCoordinator {
                             || !state.view_tabs(w.id.as_str(), Some(owner)).is_empty())
                 }
             })?;
-        bridge.windows.by_left(&window.id).copied()
+        self.engine_windows.left(&window.id)
     }
 
     pub fn engine_window_closing(&self, window: EngineWindowId) {
-        match self.bridge.try_lock() {
-            Some(mut bridge) => {
-                if bridge.windows.by_right(&window).is_some() {
-                    bridge
-                        .closing_windows
-                        .insert(window, crate::counted::token());
-                }
-            }
-            None => log::warn!("{window} closed while its state was busy"),
+        if self.engine_windows.get(&window).is_some() {
+            self.closing_engine_windows
+                .insert(window, crate::counted::token());
         }
     }
 
@@ -894,6 +903,133 @@ mod tests {
         assert_eq!(
             policy.new_browser_window(Some(profile), NewBrowserKind::App),
             NewBrowserWindow::Refuse
+        );
+    }
+
+    #[test]
+    fn new_tab_placement_and_window_closing_never_give_up_while_the_bridge_is_busy() {
+        let (app, window) = started_app("busy-bridge-new-tabs");
+        let tab = app
+            .dispatch_action(ardia_state::Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://hosted.example/".into()),
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .expect("tab");
+        for _ in 0..24 {
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        let engine = app.engine().expect("engine");
+        let engine_window = app.engine_window(&window).expect("engine window");
+        let profile = engine
+            .tab_info(app.engine_tab(&tab).expect("engine tab"))
+            .unwrap()
+            .profile
+            .expect("profile");
+        let busy = app.bridge.lock();
+        assert_eq!(
+            app.window_for_new_tabs(Some(profile)),
+            Some(engine_window),
+            "a page-opened tab lands in the front window even while a reconcile holds the bridge"
+        );
+        assert_eq!(app.window_for_new_tabs(None), Some(engine_window));
+        assert!(app.window_hosts_engine_profile(engine_window, profile));
+        app.engine_window_closing(engine_window);
+        drop(busy);
+        assert!(
+            app.bridge
+                .lock()
+                .closing_windows
+                .contains_key(&engine_window),
+            "a window the engine closes while the bridge is busy is still marked closing"
+        );
+    }
+
+    #[test]
+    fn escape_closes_a_peek_and_dismisses_an_extension_popup_while_the_bridge_is_busy() {
+        let (app, window) = started_app("busy-bridge-escape");
+        let source = app
+            .dispatch_action(ardia_state::Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some("https://source.example/".into()),
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .expect("source tab");
+        app.dispatch_action(ardia_state::Action::OpenPeek {
+            window: window.clone(),
+            url: "https://peek.example/article".into(),
+            source: Some(source.clone()),
+        })
+        .unwrap();
+        for _ in 0..24 {
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        let engine_window = app.engine_window(&window).expect("engine window");
+        let busy = app.bridge.lock();
+        assert!(
+            app.handle_unclaimed_escape(engine_window),
+            "an Escape the page left closes the Peek even while a reconcile holds the bridge"
+        );
+        drop(busy);
+        for _ in 0..24 {
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        assert!(app.store().snapshot().shown_peek(window.as_str()).is_none());
+        let popup = EngineTabId::from_raw(4242).unwrap();
+        {
+            let mut bridge = app.bridge.lock();
+            bridge.popups.insert(
+                window.clone(),
+                crate::extensions::PopupEntry {
+                    extension_id: "sample".into(),
+                    name: "Sample".into(),
+                    engine_tab: popup,
+                    opened_on: source,
+                    size: (200.0, 300.0),
+                    content_scale: None,
+                    sized: true,
+                },
+            );
+            bridge.mirror_escape_facts(&window);
+        }
+        let busy = app.bridge.lock();
+        assert_eq!(
+            app.escape_facts
+                .get(&window)
+                .and_then(|facts| facts.popup_tab),
+            Some(popup),
+            "the popup an Escape would dismiss is readable without the bridge"
+        );
+        assert!(app.handle_unclaimed_escape_in_window(window.clone()));
+        drop(busy);
+        for _ in 0..24 {
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        assert!(
+            !app.bridge.lock().popups.contains_key(&window),
+            "the Escape taken while the bridge was busy closes the popup once it is free"
+        );
+        assert_eq!(
+            app.escape_facts
+                .get(&window)
+                .and_then(|facts| facts.popup_tab),
+            None
         );
     }
 

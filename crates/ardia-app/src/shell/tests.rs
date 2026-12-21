@@ -219,7 +219,11 @@ fn a_shown_settings_window_never_stands_in_for_a_minimized_or_closed_browser_win
         .expect("a main window");
     let browser: gpui::AnyWindowHandle = cx.add_window(|_, _| Blank).into();
     let settings: gpui::AnyWindowHandle = cx.add_window(|_, _| Blank).into();
-    app.bridge.lock().gpui.insert(main.clone(), browser);
+    {
+        let mut bridge = app.bridge.lock();
+        bridge.gpui.insert(main.clone(), browser);
+        bridge.mirror_escape_facts(&main);
+    }
     let only_settings = move |window: &mut gpui::Window| window.window_handle() == settings;
     let only_browser = move |window: &mut gpui::Window| window.window_handle() == browser;
 
@@ -356,7 +360,11 @@ fn the_last_window_quits_only_when_no_window_opened_before_the_check_ran(
     app.open_home_window_now(None);
     let main = app.store().snapshot().window_order[0].clone();
     let browser: gpui::AnyWindowHandle = cx.add_window(|_, _| Blank).into();
-    app.bridge.lock().gpui.insert(main.clone(), browser);
+    {
+        let mut bridge = app.bridge.lock();
+        bridge.gpui.insert(main.clone(), browser);
+        bridge.mirror_escape_facts(&main);
+    }
     let mut shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
     assert_eq!(
         shell.quits_with_last_window,

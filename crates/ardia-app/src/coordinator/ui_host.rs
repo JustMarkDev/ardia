@@ -307,12 +307,9 @@ impl UiHost for AppCoordinator {
         if self.is_shutting_down() {
             return;
         }
-        let mut bridge = self.bridge.lock();
-        if recoverable {
-            bridge.chrome_recoverable.insert(window);
-        } else {
-            bridge.chrome_recoverable.remove(&window);
-        }
+        self.bridge
+            .lock()
+            .mark_chrome_recoverable(window, recoverable);
     }
 
     fn devtools_layout(
@@ -1461,6 +1458,7 @@ impl UiHost for AppCoordinator {
             let mut bridge = self.bridge.lock();
             bridge.gpui_requested.remove(&window_id);
             bridge.gpui.insert(window_id.clone(), handle);
+            bridge.mirror_escape_facts(&window_id);
         }
         let kind = self
             .store

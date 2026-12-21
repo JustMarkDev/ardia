@@ -237,7 +237,9 @@ impl AppCoordinator {
         let mut bridge = self.bridge.lock();
         bridge.app_windows.remove(window);
         bridge.gpui_geometry.remove(window);
-        bridge.gpui.remove(window).is_some()
+        let removed = bridge.gpui.remove(window).is_some();
+        bridge.mirror_escape_facts(window);
+        removed
     }
 
     #[cfg(test)]
