@@ -92,7 +92,15 @@ fn page_redrawn_after(previous: NativeViewFrame, placement: NativeViewFrame) -> 
 
 pub(crate) fn placement_shown(shown: PlacementShown) {
     if let Some((views, _)) = owner_of(shown.key) {
-        views.placement_shown(shown);
+        static NIRI: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            std::env::var_os("NIRI_SOCKET").is_some()
+                || std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
+                    desktop
+                        .split(':')
+                        .any(|name| name.eq_ignore_ascii_case("niri"))
+                })
+        });
+        views.placement_shown(shown, *NIRI);
     }
 }
 
@@ -298,7 +306,8 @@ struct AttachedView {
     placement: Option<NativeViewFrame>,
     placements_sent: u64,
     sent: Option<NativeViewFrame>,
-    placement_unshown: Option<(u64, wl_callback::WlCallback)>,
+    placement_unshown: Option<(u64, PendingPageFrame)>,
+    niri_watch: Option<NiriPageWatch>,
     resize: ResizeWait,
     positioned_by_next_parent_commit: bool,
 }
@@ -425,6 +434,22 @@ pub(crate) struct PlacementShown {
     placement: u64,
 }
 
+struct PendingPageFrame(wl_callback::WlCallback);
+
+impl Drop for PendingPageFrame {
+    fn drop(&mut self) {
+        if let Some(backend) = self.0.backend().upgrade() {
+            let _ = backend.destroy_object(&self.0.id());
+        }
+    }
+}
+
+struct NiriPageWatch {
+    placement: u64,
+    pending: Option<PendingPageFrame>,
+    timer: Weak<()>,
+}
+
 pub(crate) struct WaylandNativeViews {
     connection: Connection,
     parent: wl_surface::WlSurface,
@@ -441,6 +466,7 @@ pub(crate) struct WaylandNativeViews {
     scale: Cell<f32>,
     window_area: Cell<Option<Bounds<i32>>>,
     synchronized: Cell<bool>,
+    parent_geometry_pending: Cell<bool>,
     generations: Cell<u64>,
     keyboard_released: RefCell<Option<KeyboardReleased>>,
     page_committed: RefCell<Option<PageCommitted>>,
@@ -486,6 +512,7 @@ impl WaylandNativeViews {
             scale: Cell::new(1.0),
             window_area: Cell::new(None),
             synchronized: Cell::new(false),
+            parent_geometry_pending: Cell::new(false),
             generations: Cell::new(0),
             keyboard_released: RefCell::new(None),
             page_committed: RefCell::new(None),
@@ -601,6 +628,7 @@ impl WaylandNativeViews {
             placements_sent: 0,
             sent: None,
             placement_unshown: None,
+            niri_watch: None,
             resize: ResizeWait::default(),
             positioned_by_next_parent_commit: false,
         });
@@ -862,6 +890,7 @@ impl WaylandNativeViews {
             let Some(placement) = placement else {
                 attached.sent = None;
                 attached.placement_unshown = None;
+                attached.niri_watch = None;
                 continue;
             };
             if unsent {
@@ -886,14 +915,14 @@ impl WaylandNativeViews {
                 let Some(surface) = surface else {
                     continue;
                 };
-                let shown = surface.frame(
+                let shown = PendingPageFrame(surface.frame(
                     &self.qh,
                     PlacementShown {
                         key,
                         generation,
                         placement: sent,
                     },
-                );
+                ));
                 if let Some(attached) = self
                     .views
                     .borrow_mut()
@@ -901,6 +930,7 @@ impl WaylandNativeViews {
                     .find(|attached| attached.key == key && attached.generation == generation)
                 {
                     attached.placement_unshown = Some((sent, shown));
+                    attached.niri_watch = None;
                 }
             }
         }
@@ -1066,20 +1096,88 @@ impl WaylandNativeViews {
             .all(|attached| attached.placement_unshown.is_none())
     }
 
-    fn placement_shown(&self, shown: PlacementShown) {
+    fn placement_shown(self: &Rc<Self>, shown: PlacementShown, niri: bool) {
         let Ok(mut views) = self.views.try_borrow_mut() else {
             return;
         };
-        if let Some(attached) = views.iter_mut().find(|attached| {
-            attached.key == shown.key
-                && attached.generation == shown.generation
-                && attached
-                    .placement_unshown
-                    .as_ref()
-                    .is_some_and(|(sent, _)| *sent == shown.placement)
-        }) {
-            attached.placement_unshown = None;
+        let Some(view) = views
+            .iter_mut()
+            .find(|view| view.key == shown.key && view.generation == shown.generation)
+        else {
+            return;
+        };
+        if view
+            .placement_unshown
+            .as_ref()
+            .is_some_and(|(sent, _)| *sent == shown.placement)
+        {
+            view.placement_unshown = None;
+            if niri {
+                view.niri_watch = Some(NiriPageWatch {
+                    placement: shown.placement,
+                    pending: None,
+                    timer: Weak::new(),
+                });
+            }
         }
+        if let Some(watch) = &mut view.niri_watch
+            && watch.placement == shown.placement
+        {
+            watch.pending = None;
+            if watch.timer.strong_count() == 0 {
+                self.watch_page(&view.surface, shown, watch);
+            }
+        }
+    }
+
+    fn watch_page(
+        self: &Rc<Self>,
+        surface: &wl_surface::WlSurface,
+        shown: PlacementShown,
+        watch: &mut NiriPageWatch,
+    ) {
+        let Some(host) = &self.host else { return };
+        watch.pending = Some(PendingPageFrame(surface.frame(&self.qh, shown)));
+        let timer = Rc::new(());
+        watch.timer = Rc::downgrade(&timer);
+        let window = Rc::downgrade(self);
+        host.post_task(
+            std::time::Duration::from_millis(50),
+            Box::new(move || {
+                if let Some(window) = window.upgrade() {
+                    window.check_page(shown, &timer);
+                }
+            }),
+        );
+    }
+
+    fn check_page(self: &Rc<Self>, shown: PlacementShown, timer: &Rc<()>) {
+        let mut views = self.views.borrow_mut();
+        let Some(view) = views
+            .iter_mut()
+            .find(|view| view.key == shown.key && view.generation == shown.generation)
+        else {
+            return;
+        };
+        let Some(watch) = &mut view.niri_watch else {
+            return;
+        };
+        if !watch.timer.ptr_eq(&Rc::downgrade(timer)) {
+            return;
+        }
+        if watch.pending.is_none() {
+            self.watch_page(&view.surface, shown, watch);
+        } else if !self.parent_geometry_pending.get()
+            && !self.synchronized.get()
+            && !views.iter().any(|view| {
+                view.positioned_by_next_parent_commit
+                    || view.resize.synced
+                    || view.resize.held.is_some()
+            })
+        {
+            self.parent.commit();
+        }
+        self.connection.flush().log_err();
     }
 
     pub(crate) fn set_focused(&self, id: Option<NativeViewId>) {
@@ -1097,7 +1195,12 @@ impl WaylandNativeViews {
         host.set_native_keyboard(self.window_handle(), view);
     }
 
+    pub(crate) fn stage_parent_geometry(&self) {
+        self.parent_geometry_pending.set(true);
+    }
+
     pub(crate) fn after_commit(&self) {
+        self.parent_geometry_pending.set(false);
         if let Ok(mut views) = self.views.try_borrow_mut() {
             let synchronized = self.synchronized.get();
             for attached in views.iter_mut() {
@@ -1602,7 +1705,9 @@ mod tests {
         );
     }
 
+    #[derive(Default)]
     struct RecordingHost {
+        tasks: RefCell<Vec<Box<dyn FnOnce()>>>,
         placed: RefCell<Vec<(u64, NativeViewFrame, u64)>>,
     }
 
@@ -1618,7 +1723,9 @@ mod tests {
 
         fn unwatch(&self, _watch: crate::linux::HostWatch) {}
 
-        fn post_task(&self, _delay: std::time::Duration, _task: Box<dyn FnOnce()>) {}
+        fn post_task(&self, _delay: std::time::Duration, task: Box<dyn FnOnce()>) {
+            self.tasks.borrow_mut().push(task);
+        }
 
         fn request_quit(&self) {}
 
@@ -1659,6 +1766,7 @@ mod tests {
             placements_sent: 0,
             sent: None,
             placement_unshown: None,
+            niri_watch: None,
             resize: ResizeWait::default(),
             positioned_by_next_parent_commit: false,
         });
@@ -1675,9 +1783,7 @@ mod tests {
 
     #[test]
     fn toggling_back_before_the_page_commits_sends_chromium_the_shown_size_again() {
-        let host = Rc::new(RecordingHost {
-            placed: RefCell::new(Vec::new()),
-        });
+        let host = Rc::new(RecordingHost::default());
         let (views, id, _server) = views_with_one_page(host.clone());
         let start = std::time::Instant::now();
         let narrow = placed_at(id, 1031);
@@ -1721,12 +1827,8 @@ mod tests {
     #[test]
     fn a_page_moved_to_another_window_never_takes_a_sequence_a_notice_from_its_old_window_could_release()
      {
-        let first_host = Rc::new(RecordingHost {
-            placed: RefCell::new(Vec::new()),
-        });
-        let second_host = Rc::new(RecordingHost {
-            placed: RefCell::new(Vec::new()),
-        });
+        let first_host = Rc::new(RecordingHost::default());
+        let second_host = Rc::new(RecordingHost::default());
         let (first, id, _first_server) = views_with_one_page(first_host.clone());
         let (second, _, _second_server) = views_with_one_page(second_host.clone());
         let start = std::time::Instant::now();
@@ -1751,9 +1853,7 @@ mod tests {
 
     #[test]
     fn a_reattached_page_never_takes_a_sequence_an_old_notice_could_release() {
-        let host = Rc::new(RecordingHost {
-            placed: RefCell::new(Vec::new()),
-        });
+        let host = Rc::new(RecordingHost::default());
         let (views, id, _server) = views_with_one_page(host.clone());
         let start = std::time::Instant::now();
         views.place_pages(placed_at(id, 800));
@@ -2320,11 +2420,98 @@ mod tests {
     }
 
     #[test]
+    fn niri_releases_a_stranded_page_buffer_once_without_polling_a_static_page() {
+        let host = Rc::new(RecordingHost::default());
+        let mut window = RecordedWindow::with_host(1, Some(host.clone()));
+        let (id, page) = window.pages[0];
+        window.views.place_pages(placed_at(id, 800));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        let shown = {
+            let views = window.views.views.borrow();
+            let view = &views[0];
+            PlacementShown {
+                key: view.key,
+                generation: view.generation,
+                placement: view.placements_sent,
+            }
+        };
+        window.tree();
+        let advance = || {
+            let task = host
+                .tasks
+                .borrow_mut()
+                .pop()
+                .expect("page progress arms a check");
+            assert!(host.tasks.borrow().is_empty());
+            task();
+        };
+        let views = window.views.clone();
+        let frame = || views.placement_shown(shown, true);
+        frame();
+        frame();
+        advance();
+        window.connection.flush().unwrap();
+        let requests = requests_sent(&mut window.server);
+        assert_eq!(requests.len(), 2);
+        assert!(
+            requests
+                .iter()
+                .all(|(object, op, _)| *object == page && *op == 3)
+        );
+        advance();
+        assert_eq!(
+            requests_sent(&mut window.server),
+            [(window.parent, 6, vec![])]
+        );
+        assert!(host.tasks.borrow().is_empty());
+        frame();
+        window.views.stage_parent_geometry();
+        window.tree();
+        advance();
+        assert!(requests_sent(&mut window.server).is_empty());
+        window.parent_surface.commit();
+        window.views.after_commit();
+        frame();
+        window.tree();
+        advance();
+        assert_eq!(
+            requests_sent(&mut window.server),
+            [(window.parent, 6, vec![])]
+        );
+        frame();
+        window.views.set_synchronized(true);
+        window.tree();
+        advance();
+        assert!(requests_sent(&mut window.server).is_empty());
+        window.views.set_synchronized(false);
+        frame();
+        let pending = views.views.borrow()[0]
+            .niri_watch
+            .as_ref()
+            .unwrap()
+            .pending
+            .as_ref()
+            .unwrap()
+            .0
+            .clone();
+        assert!(pending.is_alive());
+        window.views.place_pages(Vec::new());
+        assert!(!pending.is_alive());
+        window.views.place_pages(placed_at(id, 800));
+        window.tree();
+        advance();
+        frame();
+        window.connection.flush().unwrap();
+        assert!(requests_sent(&mut window.server).is_empty());
+        assert_eq!(window.views.frame_shown(id), Some(false));
+        assert!(host.tasks.borrow().is_empty());
+    }
+
+    #[test]
     fn a_remapped_page_waits_for_its_own_frame_even_after_a_same_size_commit() {
-        let host = Rc::new(RecordingHost {
-            placed: RefCell::default(),
-        });
-        let mut window = RecordedWindow::with_host(2, Some(host));
+        let host = Rc::new(RecordingHost::default());
+        let mut window = RecordedWindow::with_host(2, Some(host.clone()));
         let [(old, red), (new, green)] = window.pages[..] else {
             unreachable!()
         };
@@ -2346,14 +2533,24 @@ mod tests {
         };
         present(&[new]);
         let stale = pending(new);
+        let stale_callback = window.views.views.borrow()[1]
+            .placement_unshown
+            .as_ref()
+            .unwrap()
+            .1
+            .0
+            .clone();
+        assert!(stale_callback.is_alive());
         present(&[old]);
+        assert!(!stale_callback.is_alive());
         assert_eq!(window.views.frame_shown(new), Some(false));
         present(&[old, new]);
         let current = pending(new);
         window.views.note_committed(new, current.placement);
-        window.views.placement_shown(stale);
+        window.views.placement_shown(stale, false);
         assert_eq!(window.views.frame_shown(new), Some(false));
-        window.views.placement_shown(current);
+        window.views.placement_shown(current, false);
+        assert!(host.tasks.borrow().is_empty());
         assert_eq!(window.views.frame_shown(new), Some(true));
         assert_eq!(window.views.frame_shown(old), Some(false));
         assert!(

@@ -1652,6 +1652,7 @@ impl WaylandWindowStatePtr {
             .map(|v| f32::from(v) as i32)
             .map_size(|v| if v <= 0 { 1 } else { v });
 
+            self.native_views.stage_parent_geometry();
             state.surface_state.set_geometry(
                 window_geometry.origin.x,
                 window_geometry.origin.y,
@@ -2010,6 +2011,7 @@ impl WaylandWindowStatePtr {
             {
                 return;
             }
+            self.native_views.stage_parent_geometry();
             if let Some(size) = size {
                 state.bounds.size = size;
             }
@@ -2307,6 +2309,9 @@ impl PlatformWindow for WaylandWindow {
         .map(|v| f32::from(v) as i32)
         .map_size(|v| if v <= 0 { 1 } else { v });
 
+        if size != state.bounds.size || state.redraw_requested {
+            self.0.native_views.stage_parent_geometry();
+        }
         state.surface_state.set_geometry(
             window_geometry.origin.x,
             window_geometry.origin.y,
