@@ -2310,12 +2310,18 @@ test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fa
     assert.equal(save.with.key, "${{ steps.verifier.outputs.cache-primary-key }}");
     assert.match(save.if, /steps.verifier.outputs.cache-hit != 'true'/);
     for (const event of ["push", "workflow_dispatch", "workflow_call"]) assert.ok(save.if.includes(`github.event_name == '${event}'`));
-    for (const cached of [null, "", "cached"]) {
+    assert.deepEqual(restore.with.path.trim().split("\n"), [
+      "${{ runner.temp }}/win-verify/ardia-update-verify.exe", "${{ runner.temp }}/win-verify/ardia_update_verify.pdb",
+    ]);
+    assert.match(restore.with.key, /^gpui-win-verifier-v2-/);
+    for (const [cached, cachedPdb, cachedMatches] of [[null, null, true], ["", "symbols", true], ["cached", null, true], ["cached", "stale", false], ["cached", "symbols", true]]) {
       const dir = mkdtempSync(join(tmpdir(), "windows verifier "));
       t.after(() => rmSync(dir, { recursive: true, force: true }));
-      const binary = restore.with.path.replace("${{ runner.temp }}", dir);
+      const [binary, pdb] = restore.with.path.trim().split("\n").map((path) => path.replace("${{ runner.temp }}", dir));
       mkdirSync(dirname(binary), { recursive: true });
       if (cached !== null) writeFileSync(binary, cached);
+      if (cachedPdb !== null) writeFileSync(pdb, cachedPdb);
+      const reused = Boolean(cached) && cachedPdb !== null && cachedMatches;
       const stub = `
         cargo() {
           [[ \${CARGO_PROFILE_CI_PACKAGE_STRIP:-} == none ]] || return 44
@@ -2324,12 +2330,18 @@ test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fa
           echo symbols > "target/$TARGET/$APP_PROFILE/ardia_app_host.pdb"
         }
         node() {
-          [[ $1 == scripts/windows/app-symbols.mjs && $2 == check && $3 == "$RUNNER_TEMP/win-bins/ardia_app_host.dll" && $4 == "$RUNNER_TEMP/win-bins/ardia_app_host.pdb" ]] || return 43
-          echo checked > "$RUNNER_TEMP/symbols-checked"
+          [[ $1 == scripts/windows/app-symbols.mjs && $2 == check ]] || return 43
+          case "$3|$4" in
+            "$RUNNER_TEMP/win-bins/ardia_app_host.dll|$RUNNER_TEMP/win-bins/ardia_app_host.pdb") echo checked > "$RUNNER_TEMP/symbols-checked" ;;
+            "$RUNNER_TEMP/win-bins/ardia-update-verify.exe|$RUNNER_TEMP/win-bins/ardia_update_verify.pdb") echo checked > "$RUNNER_TEMP/verifier-symbols-checked" ;;
+            "$RUNNER_TEMP/win-verify/ardia-update-verify.exe|$RUNNER_TEMP/win-verify/ardia_update_verify.pdb") [[ $(<"$4") != stale ]] || return 1 ;;
+            *) return 43 ;;
+          esac
         }
         pwsh() {
           [[ $3 == scripts/windows/update-verify.ps1 && $5 == "$SLUG" && $6 == -Out ]] || return 42
           echo built > "$7/ardia-update-verify.exe"
+          echo built > "$7/ardia_update_verify.pdb"
         }
         touch "$GITHUB_OUTPUT"
         ${check.run}
@@ -2340,8 +2352,10 @@ test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fa
           GITHUB_OUTPUT: join(dir, "output"), GITHUB_STEP_SUMMARY: join(dir, "summary") },
       });
       assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.equal(readFileSync(join(dir, "win-bins/ardia-update-verify.exe"), "utf8").trim(), cached || "built");
-      assert.equal(existsSync(join(dir, "win-build/verify.log")), !cached);
+      assert.equal(readFileSync(join(dir, "win-bins/ardia-update-verify.exe"), "utf8").trim(), reused ? cached : "built");
+      assert.equal(readFileSync(join(dir, "win-bins/ardia_update_verify.pdb"), "utf8").trim(), reused ? cachedPdb : "built");
+      assert.equal(existsSync(join(dir, "win-build/verify.log")), !reused);
+      assert.ok(existsSync(join(dir, "verifier-symbols-checked")));
       assert.ok(existsSync(join(dir, "win-bins/ardia_app_host.dll")));
       assert.ok(existsSync(join(dir, "win-bins/ardia_app_host.pdb")));
       assert.ok(existsSync(join(dir, "symbols-checked")));
@@ -2373,13 +2387,13 @@ test("Windows x64 package and smoke extract both compressed binaries before asse
   };
   assert.equal(build[upload].with.path, "${{ runner.temp }}/win-bins/*.zst");
   assert.equal(build[upload].with["compression-level"], 0);
-  checkZstd(build[upload - 1], "-T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe");
+  checkZstd(build[upload - 1], "-T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb");
   for (const id of ["gpui-x64", "gpui-x64-smoke"]) {
     const { steps } = jobs[id];
     const download = artifact(steps);
     assert.equal(steps[download].with.path, "${{ runner.temp }}/win-bins");
     assert.equal(steps[download + 1].if, steps[download].if);
-    checkZstd(steps[download + 1], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst");
+    checkZstd(steps[download + 1], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
     assert.ok(download + 1 < steps.findIndex((step) => step.id === "assemble"));
   }
 });

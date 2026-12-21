@@ -5,18 +5,20 @@ import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
 
-const USAGE = `usage: node scripts/windows/app-symbols.mjs check DLL PDB
-       node scripts/windows/app-symbols.mjs pack DLL PDB OUT.zip
+const USAGE = `usage: node scripts/windows/app-symbols.mjs check IMAGE PDB
+       node scripts/windows/app-symbols.mjs pack IMAGE PDB [IMAGE PDB...] OUT.zip
 
-check reads DLL's CodeView (RSDS) debug record and PDB's PDB-info GUID and DBI
-age, and fails unless DLL names PDB and both carry the same GUID and age. A DLL
-linked without /DEBUG has no CodeView record, so its frames can never be named:
-check refuses it. On success it prints the symbol-store key.
+check reads IMAGE's (a DLL or EXE) CodeView (RSDS) debug record and PDB's
+PDB-info GUID and DBI age, and fails unless IMAGE names PDB and both carry the
+same GUID and age. An image linked without /DEBUG (rustc's /DEBUG:NONE, which
+Cargo's default strip = "debuginfo" gives a release build) has no CodeView
+record, so its frames can never be named: check refuses it. On success it
+prints the symbol-store key.
 
-pack runs the same check, then writes OUT.zip in symstore layout,
-<pdb name>/<GUID><age>/<pdb name>, plus symbols.json naming the DLL, its
-SHA-256, the PDB name and the key. WinDbg, cdb and symchk resolve frames from
-the extracted folder with .sympath+ <folder> (or _NT_SYMBOL_PATH).`;
+pack runs the same check on every pair, then writes OUT.zip in symstore layout,
+<pdb name>/<GUID><age>/<pdb name> for each PDB, plus symbols.json listing each
+image, its SHA-256, its PDB name and key. WinDbg, cdb and symchk resolve frames
+from the extracted folder with .sympath+ <folder> (or _NT_SYMBOL_PATH).`;
 
 const IMAGE_DEBUG_TYPE_CODEVIEW = 2;
 const DEBUG_DIRECTORY_INDEX = 6;
@@ -154,17 +156,17 @@ function regularFile(path, what) {
   return readFileSync(path);
 }
 
-export function matchSymbols(dllPath, pdbPath) {
-  const dll = regularFile(dllPath, "DLL");
+export function matchSymbols(imagePath, pdbPath) {
+  const image = regularFile(imagePath, "image");
   const pdb = regularFile(pdbPath, "PDB");
-  const codeView = readCodeView(dll);
-  if (!codeView) fail(`${basename(dllPath)} has no CodeView debug record, so its frames can never be symbolized: link it with /DEBUG (CARGO_PROFILE_<P>_STRIP=none)`);
+  const codeView = readCodeView(image);
+  if (!codeView) fail(`${basename(imagePath)} has no CodeView debug record, so its frames can never be symbolized: link it with /DEBUG (CARGO_PROFILE_<P>_STRIP=none)`);
   const pdbName = codeView.pdbPath.split(/[\\/]/).pop();
-  if (pdbName.toLowerCase() !== basename(pdbPath).toLowerCase()) fail(`${basename(dllPath)} names ${pdbName}, not ${basename(pdbPath)}`);
+  if (pdbName.toLowerCase() !== basename(pdbPath).toLowerCase()) fail(`${basename(imagePath)} names ${pdbName}, not ${basename(pdbPath)}`);
   const signature = readPdbSignature(pdb);
-  if (!signature.guid.equals(codeView.guid)) fail(`${basename(pdbPath)} is GUID ${guidString(signature.guid)}, but ${basename(dllPath)} wants ${guidString(codeView.guid)}: a stale or foreign PDB`);
-  if (signature.age !== codeView.age) fail(`${basename(pdbPath)} is age ${signature.age}, but ${basename(dllPath)} wants age ${codeView.age}: a stale or foreign PDB`);
-  return { dll, pdb, pdbName, key: symbolStoreKey(codeView.guid, codeView.age) };
+  if (!signature.guid.equals(codeView.guid)) fail(`${basename(pdbPath)} is GUID ${guidString(signature.guid)}, but ${basename(imagePath)} wants ${guidString(codeView.guid)}: a stale or foreign PDB`);
+  if (signature.age !== codeView.age) fail(`${basename(pdbPath)} is age ${signature.age}, but ${basename(imagePath)} wants age ${codeView.age}: a stale or foreign PDB`);
+  return { image, pdb, pdbName, key: symbolStoreKey(codeView.guid, codeView.age) };
 }
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
@@ -226,20 +228,21 @@ export function zipArchive(entries) {
   return Buffer.concat([...locals, centralDirectory, end]);
 }
 
-export function packSymbols(dllPath, pdbPath, outPath) {
+export function packSymbols(pairs, outPath) {
   if (!outPath.endsWith(".zip")) fail(`${outPath} isn't a .zip`);
-  const { dll, pdb, pdbName, key } = matchSymbols(dllPath, pdbPath);
-  const listing = {
-    dll: basename(dllPath),
-    dll_sha256: createHash("sha256").update(dll).digest("hex"),
-    pdb: pdbName,
-    key,
-    path: `${pdbName}/${key}/${pdbName}`,
-  };
-  const archive = zipArchive([
-    { name: listing.path, data: pdb },
-    { name: "symbols.json", data: Buffer.from(`${JSON.stringify(listing, null, 2)}\n`) },
-  ]);
+  if (pairs.length === 0) fail("there is no image and PDB to pack");
+  const listing = [];
+  const entries = [];
+  const names = new Set();
+  for (const [imagePath, pdbPath] of pairs) {
+    const { image, pdb, pdbName, key } = matchSymbols(imagePath, pdbPath);
+    if (names.has(pdbName.toLowerCase())) fail(`two images name ${pdbName}, so one would shadow the other in the symbol store`);
+    names.add(pdbName.toLowerCase());
+    const path = `${pdbName}/${key}/${pdbName}`;
+    listing.push({ file: basename(imagePath), sha256: createHash("sha256").update(image).digest("hex"), pdb: pdbName, key, path });
+    entries.push({ name: path, data: pdb });
+  }
+  const archive = zipArchive([...entries, { name: "symbols.json", data: Buffer.from(`${JSON.stringify(listing, null, 2)}\n`) }]);
   const partial = `${outPath}.partial`;
   try {
     writeFileSync(partial, archive);
@@ -258,9 +261,12 @@ export function main(argv) {
     console.log(`app-symbols: ${basename(rest[0])} matches ${pdbName} ${key}`);
     return 0;
   }
-  if (command === "pack" && rest.length === 3) {
-    const listing = packSymbols(resolve(rest[0]), resolve(rest[1]), resolve(rest[2]));
-    console.log(`app-symbols: packed ${listing.path} into ${basename(rest[2])}`);
+  if (command === "pack" && rest.length >= 3 && rest.length % 2 === 1) {
+    const out = rest.at(-1);
+    const pairs = [];
+    for (let index = 0; index + 1 < rest.length - 1; index += 2) pairs.push([resolve(rest[index]), resolve(rest[index + 1])]);
+    const listing = packSymbols(pairs, resolve(out));
+    for (const entry of listing) console.log(`app-symbols: packed ${entry.path} into ${basename(out)}`);
     return 0;
   }
   console.error(USAGE);

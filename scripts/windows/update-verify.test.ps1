@@ -12,7 +12,7 @@ function Write-Cmd([string]$Path, [string[]]$Lines) {
 
 function Write-FakeRust([string]$Dir, [string]$Label, [string]$Log) {
   New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-  Write-Cmd (Join-Path $Dir "cargo.cmd") @(">>`"$Log`" echo $Label`:cargo %*", "exit /b 0")
+  Write-Cmd (Join-Path $Dir "cargo.cmd") @(">>`"$Log`" echo $Label`:cargo %*", ">>`"$Log`" echo $Label`:strip=%CARGO_PROFILE_RELEASE_STRIP%", "exit /b 0")
   Join-Path $Dir "cargo.cmd"
 }
 
@@ -44,7 +44,9 @@ try {
   $fakeTarget = Join-Path $fakeCore "target\x86_64-pc-windows-msvc\release"
   New-Item -ItemType Directory -Force -Path $caller, $fakeCore, $fakeTarget | Out-Null
   [System.IO.File]::WriteAllBytes((Join-Path $fakeTarget "ardia-update-verify.exe"), [byte[]](0x4d, 0x5a, 0x90, 0x00))
+  [System.IO.File]::WriteAllBytes((Join-Path $fakeTarget "ardia_update_verify.pdb"), [byte[]](0x4d, 0x69, 0x63, 0x72))
   Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+  Remove-Item Env:CARGO_PROFILE_RELEASE_STRIP -ErrorAction SilentlyContinue
 
   $log = Join-Path $scratch "pinned.log"
   $toolchainCargo = Write-FakeRust (Join-Path $scratch "rustup-home\toolchains\pinned\bin") "toolchain" $log
@@ -64,12 +66,15 @@ try {
     Check "relative -Out returns the caller-relative destination" $expected $copied
     Check "relative -Out copies ardia-update-verify.exe under the caller directory" $true (Test-Path -LiteralPath $expected -PathType Leaf)
     Check "relative -Out does not write under packages/core-rs" $false (Test-Path -LiteralPath $wrong -PathType Leaf)
+    Check "relative -Out keeps ardia_update_verify.pdb beside the copied exe" $true (Test-Path -LiteralPath (Join-Path $caller "$relativeOut\ardia_update_verify.pdb") -PathType Leaf)
   } finally {
     Pop-Location
   }
   $calls = Read-Log $log
   Check "the pinned toolchain's cargo builds over a standalone cargo earlier on PATH" $true ($calls -match "(?m)^toolchain:cargo build --locked --release --quiet -p ardia-update-verify --target x86_64-pc-windows-msvc\s*$")
   Check "the standalone cargo earlier on PATH never runs" $false ($calls -match "(?m)^standalone:")
+  Check "the verifier links with /DEBUG (CARGO_PROFILE_RELEASE_STRIP=none)" $true ($calls -match "(?m)^toolchain:strip=none\s*$")
+  Check "the caller's CARGO_PROFILE_RELEASE_STRIP is restored" $true ($null -eq $env:CARGO_PROFILE_RELEASE_STRIP)
   Check "rustup names the pinned cargo before adding the target" $true ($calls -match "(?s)rustup which cargo.*rustup target add x86_64-pc-windows-msvc")
   Check "the caller's PATH is restored" $before $env:PATH
 
@@ -81,6 +86,12 @@ try {
   $built = & (Join-Path $PSScriptRoot "update-verify.ps1") -Cpu x64 -CoreDir $fakeCore
   Check "rustup is found in CARGO_HOME\bin when PATH lacks it" (Join-Path $fakeTarget "ardia-update-verify.exe") $built
   Check "the CARGO_HOME rustup's pinned cargo builds" $true ((Read-Log $homeLog) -match "(?m)^toolchain:cargo build ")
+
+  Remove-Item -LiteralPath (Join-Path $fakeTarget "ardia_update_verify.pdb") -Force
+  $env:PATH = $systemPath
+  $message = ""
+  try { & (Join-Path $PSScriptRoot "update-verify.ps1") -Cpu x64 -CoreDir $fakeCore | Out-Null } catch { $message = "$_" }
+  Check "a verifier built without its PDB stops with a clear error" $true ($message -like "*without /DEBUG*ardia_update_verify.pdb*")
 
   foreach ($case in @(
     @{ Name = "a failing rustup which cargo"; Cargo = $toolchainCargo; Exit = 1; Error = "rustup couldn't name the cargo" },

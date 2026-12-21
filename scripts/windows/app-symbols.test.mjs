@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -205,18 +205,58 @@ test("pack writes the PDB in symstore layout with a listing", (t) => {
   const path = "ardia_app_host.pdb/54DBF69FEB9D8D254C4C44205044422E1/ardia_app_host.pdb";
   assert.deepEqual([...entries.keys()], [path, "symbols.json"]);
   assert.ok(entries.get(path).equals(readFileSync(pdbPath)));
-  const listing = JSON.parse(entries.get("symbols.json"));
+  const [listing] = JSON.parse(entries.get("symbols.json"));
   assert.equal(listing.key, "54DBF69FEB9D8D254C4C44205044422E1");
-  assert.equal(listing.dll, "ardia_app_host.dll");
-  assert.match(listing.dll_sha256, /^[0-9a-f]{64}$/);
+  assert.equal(listing.file, "ardia_app_host.dll");
+  assert.match(listing.sha256, /^[0-9a-f]{64}$/);
   assert.equal(existsSync(`${out}.partial`), false);
+});
+
+test("pack puts the app DLL's and the update verifier's PDBs in one symbol store", (t) => {
+  const dir = scratch(t);
+  const { dllPath, pdbPath } = writePair(dir);
+  const verifierGuid = Buffer.from(GUID);
+  verifierGuid[15] ^= 0x5a;
+  const verifierExe = join(dir, "ardia-update-verify.exe");
+  const verifierPdb = join(dir, "ardia_update_verify.pdb");
+  writeFileSync(verifierExe, peImage({ codeView: { guid: verifierGuid, age: 2, pdbPath: "D:\\a\\target\\release\\deps\\ardia_update_verify.pdb" } }));
+  writeFileSync(verifierPdb, pdbFile({ guid: verifierGuid, age: 2 }));
+  const out = join(dir, "Ardia-0.2.53-windows-x64-symbols.zip");
+  const run = spawnSync(process.execPath, [SCRIPT, "pack", dllPath, pdbPath, verifierExe, verifierPdb, out], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  const entries = unzip(readFileSync(out));
+  const appPath = "ardia_app_host.pdb/54DBF69FEB9D8D254C4C44205044422E1/ardia_app_host.pdb";
+  const verifierKey = `${guidString(verifierGuid)}2`;
+  const verifierPath = `ardia_update_verify.pdb/${verifierKey}/ardia_update_verify.pdb`;
+  assert.deepEqual([...entries.keys()], [appPath, verifierPath, "symbols.json"]);
+  assert.ok(entries.get(verifierPath).equals(readFileSync(verifierPdb)));
+  assert.deepEqual(JSON.parse(entries.get("symbols.json")).map(({ file, pdb, key }) => ({ file, pdb, key })), [
+    { file: "ardia_app_host.dll", pdb: "ardia_app_host.pdb", key: "54DBF69FEB9D8D254C4C44205044422E1" },
+    { file: "ardia-update-verify.exe", pdb: "ardia_update_verify.pdb", key: verifierKey },
+  ]);
+});
+
+test("pack refuses a verifier linked /DEBUG:NONE and two images naming one PDB", (t) => {
+  const dir = scratch(t);
+  const { dllPath, pdbPath } = writePair(dir);
+  const verifierExe = join(dir, "ardia-update-verify.exe");
+  const verifierPdb = join(dir, "ardia_update_verify.pdb");
+  writeFileSync(verifierExe, peImage({ codeView: null }));
+  writeFileSync(verifierPdb, pdbFile());
+  const out = join(dir, "symbols.zip");
+  assert.throws(() => packSymbols([[dllPath, pdbPath], [verifierExe, verifierPdb]], out), /ardia-update-verify\.exe has no CodeView debug record/);
+  assert.throws(() => packSymbols([[dllPath, pdbPath], [dllPath, pdbPath]], out), /two images name ardia_app_host\.pdb/);
+  assert.equal(existsSync(out), false);
+  for (const args of [[dllPath, pdbPath, verifierExe, out], [dllPath, out]]) {
+    assert.equal(spawnSync(process.execPath, [SCRIPT, "pack", ...args], { encoding: "utf8" }).status, 2);
+  }
 });
 
 test("pack leaves nothing behind when the check fails", (t) => {
   const dir = scratch(t);
   const { dllPath, pdbPath } = writePair(dir, { dll: peImage({ codeView: null }) });
   const out = join(dir, "symbols.zip");
-  assert.throws(() => packSymbols(dllPath, pdbPath, out), /no CodeView/);
+  assert.throws(() => packSymbols([[dllPath, pdbPath]], out), /no CodeView/);
   assert.equal(existsSync(out), false);
   assert.equal(existsSync(`${out}.partial`), false);
 });
@@ -245,12 +285,32 @@ function hasTool(tool) {
 test("every Windows app build links /DEBUG and keeps a matching PDB", () => {
   assert.match(WINDOWS_WORKFLOW, /profile_env=\$\(printf '%s' "\$APP_PROFILE" \| tr 'a-z-' 'A-Z_'\)\n\s+export "CARGO_PROFILE_\$\{profile_env\}_STRIP=none"\n\s+cargo build --locked --profile "\$APP_PROFILE" -p ardia-app-host/);
   assert.match(WINDOWS_WORKFLOW, /cp "target\/\$TARGET\/\$APP_PROFILE\/ardia_app_host\.pdb" "\$bins\/ardia_app_host\.pdb"\n\s+node scripts\/windows\/app-symbols\.mjs check "\$bins\/ardia_app_host\.dll" "\$bins\/ardia_app_host\.pdb"/);
-  assert.match(WINDOWS_WORKFLOW, /zstd -T0 -1 ardia_app_host\.dll ardia_app_host\.pdb ardia-update-verify\.exe/);
-  assert.match(WINDOWS_WORKFLOW, /zstd -d ardia_app_host\.dll\.zst ardia_app_host\.pdb\.zst ardia-update-verify\.exe\.zst/);
+  assert.match(WINDOWS_WORKFLOW, /zstd -T0 -1 ardia_app_host\.dll ardia_app_host\.pdb ardia-update-verify\.exe ardia_update_verify\.pdb\n/);
+  assert.match(WINDOWS_WORKFLOW, /zstd -d ardia_app_host\.dll\.zst ardia_app_host\.pdb\.zst ardia-update-verify\.exe\.zst ardia_update_verify\.pdb\.zst\n/);
   assert.match(WINDOWS_WORKFLOW, /-Include "ardia_app_host\*\.dll", "ardia_app_host\*\.pdb"/);
   const releaseFiles = WINDOWS_WORKFLOW.match(/scripts\/windows\/release-files\.ps1 [^\n]+/g);
   assert.equal(releaseFiles.length, 2);
-  for (const call of releaseFiles) assert.match(call, /-AppDll "\$\{\{ runner\.temp \}\}\/win-bins\/ardia_app_host\.dll" -AppPdb "\$\{\{ runner\.temp \}\}\/win-bins\/ardia_app_host\.pdb"/);
+  for (const call of releaseFiles) assert.match(call, /-AppDll "\$\{\{ runner\.temp \}\}\/win-bins\/ardia_app_host\.dll" -AppPdb "\$\{\{ runner\.temp \}\}\/win-bins\/ardia_app_host\.pdb" -VerifierExe "\$\{\{ runner\.temp \}\}\/win-bins\/ardia-update-verify\.exe" -VerifierPdb "\$\{\{ runner\.temp \}\}\/win-bins\/ardia_update_verify\.pdb"/);
+});
+
+test("the update verifier links /DEBUG and every build checks its PDB before shipping it", () => {
+  const UPDATE_VERIFY = readFileSync(fileURLToPath(new URL("./update-verify.ps1", import.meta.url)), "utf8");
+  assert.match(UPDATE_VERIFY, /\$env:CARGO_PROFILE_RELEASE_STRIP = "none"\n\s+try \{\n\s+& cargo build --locked --release --quiet -p ardia-update-verify/);
+  assert.match(UPDATE_VERIFY, /Copy-Item -LiteralPath \$symbols -Destination \(Join-Path \$outDir "ardia_update_verify\.pdb"\)/);
+  assert.match(WINDOWS_WORKFLOW, /cp "\$RUNNER_TEMP\/win-verify\/ardia_update_verify\.pdb" "\$bins\/ardia_update_verify\.pdb"\n\s+node scripts\/windows\/app-symbols\.mjs check "\$bins\/ardia-update-verify\.exe" "\$bins\/ardia_update_verify\.pdb"/);
+  assert.match(WINDOWS_WORKFLOW, /node scripts\/windows\/app-symbols\.mjs check "\$verifier" "\$verifier_pdb"; then\n\s+echo "ready=true"/);
+  const cached = WINDOWS_WORKFLOW.match(/path: \|\n\s+\$\{\{ runner\.temp \}\}\/win-verify\/ardia-update-verify\.exe\n\s+\$\{\{ runner\.temp \}\}\/win-verify\/ardia_update_verify\.pdb\n/g);
+  assert.equal(cached?.length, 2, "the verifier cache restores and saves the exe with its PDB");
+});
+
+test("every Windows script that builds a shipped Rust binary links it with /DEBUG", () => {
+  const scripts = readdirSync(fileURLToPath(new URL(".", import.meta.url))).filter((name) => name.endsWith(".ps1") && !name.endsWith(".test.ps1"));
+  const builders = scripts.filter((name) => /cargo(\.exe)?["']?\s+build\b/.test(readFileSync(fileURLToPath(new URL(`./${name}`, import.meta.url)), "utf8")));
+  assert.ok(builders.includes("update-verify.ps1"), "update-verify.ps1 builds the verifier");
+  for (const name of builders) {
+    const source = readFileSync(fileURLToPath(new URL(`./${name}`, import.meta.url)), "utf8");
+    assert.match(source, /\$env:CARGO_PROFILE_\w+_STRIP = "none"/, `${name} runs cargo build without CARGO_PROFILE_<P>_STRIP=none, so rustc links /DEBUG:NONE and its frames can't be symbolized`);
+  }
 });
 
 test("every Windows job that runs app-symbols.mjs checks it out", () => {
@@ -265,7 +325,8 @@ test("every Windows job that runs app-symbols.mjs checks it out", () => {
 test("Windows releases name, check and publish the symbols archive", () => {
   assert.match(RELEASE_FILES, /\[Parameter\(Mandatory = \$true\)\]\[string\]\$AppPdb/);
   assert.match(RELEASE_FILES, /"Ardia-\$\(\$stamped\.version\)-windows-\$Cpu-symbols\.zip"/);
-  assert.match(RELEASE_FILES, /app-symbols\.mjs"\) pack \$AppDll \$AppPdb \$symbols\nif \(\$LASTEXITCODE -ne 0\)/);
+  assert.match(RELEASE_FILES, /\[Parameter\(Mandatory = \$true\)\]\[string\]\$VerifierPdb/);
+  assert.match(RELEASE_FILES, /app-symbols\.mjs"\) pack \$AppDll \$AppPdb \$VerifierExe \$VerifierPdb \$symbols\nif \(\$LASTEXITCODE -ne 0\)/);
   assert.match(RELEASE_WORKFLOW, /WINDOWS_BUILT_HERE: \$\{\{ needs\.windows\.result == 'success' \}\}/);
   assert.match(RELEASE_WORKFLOW, /file="Ardia-\$VERSION-windows-\$cpu-symbols\.zip"[\s\S]{0,400}elif \[ "\$WINDOWS_BUILT_HERE" = true \]; then\n\s+echo "::error::/);
   assert.match(PUBLISH, /windows_symbols="Ardia-\$version-windows-\$cpu-symbols\.zip"\n\s+if \[ -f "\$windows\/\$windows_symbols" \] && \[ -f "\$windows\/\$windows_symbols\.sha256" \]; then\n\s+windows_assets\+=\("\$windows_symbols"\)/);

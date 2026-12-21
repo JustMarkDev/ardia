@@ -45,21 +45,28 @@ try {
   & rustup target add $target | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "update-verify.ps1: rustup target add $target failed with $LASTEXITCODE" }
   $previousFlags = $env:RUSTFLAGS
+  $previousStrip = $env:CARGO_PROFILE_RELEASE_STRIP
   $env:RUSTFLAGS = if ($previousFlags) { "$previousFlags -C target-feature=+crt-static" } else { "-C target-feature=+crt-static" }
+  $env:CARGO_PROFILE_RELEASE_STRIP = "none"
   try {
     & cargo build --locked --release --quiet -p ardia-update-verify --target $target
     if ($LASTEXITCODE -ne 0) { throw "cargo build ardia-update-verify failed with $LASTEXITCODE" }
   } finally {
     $env:RUSTFLAGS = $previousFlags
+    $env:CARGO_PROFILE_RELEASE_STRIP = $previousStrip
   }
   $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $core "target" }
   if (-not [System.IO.Path]::IsPathRooted($targetDir)) { $targetDir = Join-Path $core $targetDir }
   $binary = Join-Path $targetDir "$target\release\ardia-update-verify.exe"
+  $symbols = Join-Path $targetDir "$target\release\ardia_update_verify.pdb"
   if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw "update-verify.ps1: cargo built no $binary" }
+  if (-not (Test-Path -LiteralPath $symbols -PathType Leaf)) { throw "update-verify.ps1: cargo linked $binary without /DEBUG, so there is no $symbols to symbolize its frames" }
   if ($resolvedOut) {
     New-Item -ItemType Directory -Force -Path $resolvedOut | Out-Null
-    $dest = Join-Path (Resolve-Path -LiteralPath $resolvedOut).Path "ardia-update-verify.exe"
+    $outDir = (Resolve-Path -LiteralPath $resolvedOut).Path
+    $dest = Join-Path $outDir "ardia-update-verify.exe"
     Copy-Item -LiteralPath $binary -Destination $dest -Force
+    Copy-Item -LiteralPath $symbols -Destination (Join-Path $outDir "ardia_update_verify.pdb") -Force
     $binary = $dest
   }
   Write-Output $binary
