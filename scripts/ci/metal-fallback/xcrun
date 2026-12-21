@@ -1,19 +1,38 @@
 #!/bin/bash
 set -eu
 if [[ ${1:-} == -sdk && ( ${3:-} == metal || ${3:-} == metallib ) && ! -f "$RUNNER_TEMP/metal-toolchain.ready" ]]; then
-  python3 -I - "$RUNNER_TEMP" "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh" >&2 <<'PY'
+  python3 -I - "$RUNNER_TEMP" "$GITHUB_WORKSPACE/scripts/ci/metal-toolchain.sh" "${ARDIA_METAL_STATUS_FILE:-}" "${ARDIA_METAL_LOG_FILE:-}" >&2 <<'PY'
 import fcntl
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 ready = Path(sys.argv[1]) / "metal-toolchain.ready"
+status_arg, log_arg = sys.argv[3], sys.argv[4]
 with ready.with_suffix(".lock").open("a") as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     if not ready.is_file():
-        result = subprocess.run([sys.argv[2]], pass_fds=(lock.fileno(),))
-        if result.returncode:
-            sys.exit(result.returncode)
+        if status_arg:
+            status_path = Path(status_arg)
+            deadline = time.monotonic() + 900.0
+            while not status_path.is_file() and time.monotonic() < deadline:
+                time.sleep(0.2)
+            if log_arg:
+                log_path = Path(log_arg)
+                if log_path.is_file():
+                    sys.stderr.write(log_path.read_text(encoding="utf-8", errors="replace"))
+            if not status_path.is_file():
+                sys.stderr.write("::error::metal timed out\n")
+                sys.exit(1)
+            rc = status_path.read_text(encoding="utf-8", errors="replace").strip()
+            if rc != "0":
+                sys.stderr.write("::error::metal failed\n")
+                sys.exit(int(rc) if rc.isdigit() and int(rc) > 0 else 1)
+        else:
+            result = subprocess.run([sys.argv[2]], pass_fds=(lock.fileno(),))
+            if result.returncode:
+                sys.exit(result.returncode)
         ready.touch()
 PY
 fi

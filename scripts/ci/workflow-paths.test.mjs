@@ -1390,12 +1390,15 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.match(steps[fetch].run, /wait_bg rustup[\s\S]*if \[ -z "\$MATCHED" \][\s\S]*cd "\$GPUI_TREE"[\s\S]*cargo fetch --locked --target "\$target"/);
     assert.match(steps[finish].run, /start_bg symbols scripts\/lib\/engine-symbols-published/);
     assert.doesNotMatch(steps[finish].run, /wait_bg metal/);
-    assert.equal(steps[build].env.ARDIA_WAIT_FOR_METAL, "1");
+    assert.match(metal.run, /ARDIA_METAL_STATUS_FILE=\$prep\/metal\.rc/);
+    assert.match(metal.run, /ARDIA_METAL_LOG_FILE=\$prep\/metal\.log/);
+    assert.equal(steps[build].env?.ARDIA_WAIT_FOR_METAL, undefined);
+    assert.match(repoFile("scripts/ci/metal-fallback/xcrun"), /ARDIA_METAL_STATUS_FILE/);
     assert.match(repoFile("scripts/release/gpui-archive.sh"), /ARDIA_WAIT_FOR_METAL[\s\S]*wait_bg metal[\s\S]*"\$gpui\/scripts\/build-gpui-macos.sh" "\$\{build_args/);
     const archive = steps.findIndex((step) => step.run?.includes("start_bg archive"));
     const verify = steps.findIndex((step) => step.run?.includes("wait_bg symbols"));
     assert.ok(build < verify && verify < archive && archive < index("prepare-cache"));
-    assert.match(steps[verify].run, /wait_bg symbols[\s\S]*wait_bg dependencies/);
+    assert.match(steps[verify].run, /ARDIA_METAL_STATUS_FILE[\s\S]*wait_bg metal[\s\S]*wait_bg symbols[\s\S]*wait_bg dependencies/);
     assert.equal(steps[verify].env.MATCHED, steps[fetch].env.MATCHED);
     assert.ok(build < index("prepare-cache") && index("prepare-cache") < index("save-gpui-cache"));
     const prepare = steps[index("prepare-cache")];

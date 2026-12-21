@@ -148,6 +148,87 @@ test("the native and bundle jobs defer installation until compilation for comple
   assert.equal(read("fetches")[0], "5");
 });
 
+test("xcode-cache-build reads version.plist without invoking xcodebuild and falls back when absent", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "xcode-cache-build-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  const contents = join(dir, "Xcode.app/Contents");
+  const devDir = join(contents, "Developer");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(devDir, { recursive: true });
+  writeFileSync(
+    join(contents, "version.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>ProductBuildVersion</key><string>27C47</string></dict></plist>
+`,
+  );
+  writeFileSync(
+    join(bin, "plutil"),
+    `#!/bin/bash\n[ "$1" = -extract ] && [ "$3" = raw ] || exit 1\nexec env -u DEVELOPER_DIR python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[2], "rb"))[sys.argv[1]])' "$2" "$4"\n`,
+    { mode: 0o755 },
+  );
+  const calls = join(dir, "xcodebuild.calls");
+  writeFileSync(
+    join(bin, "xcodebuild"),
+    `#!/bin/bash\necho "$*" >> ${JSON.stringify(calls)}\necho "Xcode 27.0"\necho "Build version 27F99"\n`,
+    { mode: 0o755 },
+  );
+  const out = join(dir, "github.out");
+  const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, DEVELOPER_DIR: devDir, GITHUB_OUTPUT: out };
+  const fromPlist = spawnSync(join(here, "xcode-cache-build.sh"), [], { encoding: "utf8", env });
+  assert.equal(fromPlist.status, 0, fromPlist.stderr);
+  assert.equal(readFileSync(out, "utf8").trim(), "build=27C47");
+  assert.throws(() => readFileSync(calls, "utf8"));
+
+  rmSync(join(contents, "version.plist"));
+  writeFileSync(out, "");
+  const fallback = spawnSync(join(here, "xcode-cache-build.sh"), [], { encoding: "utf8", env });
+  assert.equal(fallback.status, 0, fallback.stderr);
+  assert.equal(readFileSync(out, "utf8").trim(), "build=27F99");
+  assert.equal(readFileSync(calls, "utf8").trim(), "-version");
+});
+
+test("metal-fallback xcrun waits for background Metal installation and surfaces failures", (t) => {
+  const { dir, bin, read } = stubs(t, {});
+  const statusFile = join(dir, "metal.rc");
+  const logFile = join(dir, "metal.log");
+  writeFileSync(logFile, "background metal setup\n");
+  const fallback = join(repo, "scripts/ci/metal-fallback/xcrun");
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    RUNNER_TEMP: dir,
+    GITHUB_WORKSPACE: repo,
+    ARDIA_METAL_STATUS_FILE: statusFile,
+    ARDIA_METAL_LOG_FILE: logFile,
+  };
+  const invoke = (...args) =>
+    spawnSync("bash", ["-ec", 'exec() { echo "$@"; }; source "$0"', fallback, ...args], { env, encoding: "utf8" });
+
+  writeFileSync(statusFile, "1\n");
+  const failed = invoke("-sdk", "macosx", "metal", "-v");
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /background metal setup/);
+  assert.match(failed.stderr, /::error::metal failed/);
+  assert.deepEqual(read("calls"), []);
+
+  rmSync(statusFile);
+  const delayed = spawnSync(
+    "bash",
+    [
+      "-ec",
+      '(sleep 0.3; printf "0\\n" > "$ARDIA_METAL_STATUS_FILE.part" && mv "$ARDIA_METAL_STATUS_FILE.part" "$ARDIA_METAL_STATUS_FILE") & exec() { echo "$@"; }; source "$0" -sdk macosx metal -v',
+      fallback,
+    ],
+    { env, encoding: "utf8" },
+  );
+  assert.equal(delayed.status, 0, delayed.stderr);
+  assert.equal(delayed.stdout.trim(), "/usr/bin/xcrun -sdk macosx metal -v");
+  assert.match(delayed.stderr, /background metal setup/);
+  assert.deepEqual(read("calls"), []);
+});
+
 test("release Metal setup defers on cached shaders and propagates a background install failure", (t) => {
   const { dir, bin, read } = stubs(t, { failedFetches: 4 });
   const { jobs } = YAML.parse(readFileSync(join(repo, ".github/workflows/release.yml"), "utf8"));
@@ -155,7 +236,7 @@ test("release Metal setup defers on cached shaders and propagates a background i
   mkdirSync(join(dir, "prep"));
   const env = {
     ...process.env, PATH: bin + ":" + process.env.PATH, XCODE: "27A1", MATCHED: "main",
-    RUNNER_TEMP: dir, GITHUB_WORKSPACE: repo, GITHUB_PATH: join(dir, "paths"), GPUI_TREE: repo, GPUI_TARGET_DIR: target,
+    RUNNER_TEMP: dir, GITHUB_WORKSPACE: repo, GITHUB_PATH: join(dir, "paths"), GITHUB_ENV: join(dir, "env"), GPUI_TREE: repo, GPUI_TARGET_DIR: target,
   };
   for (const job of [jobs.build, jobs["intel-build"]]) {
     env.METAL_PROFILE = job.env.METAL_PROFILE;
@@ -167,17 +248,21 @@ test("release Metal setup defers on cached shaders and propagates a background i
     const check = job.steps.find((s) => s.id === "metal").run + "\nwait_bg metal";
     const run = (extra) => {
       rmSync(join(dir, "prep/metal.rc"), { force: true });
+      writeFileSync(env.GITHUB_ENV, "");
       return spawnSync("bash", ["-ec", check], { cwd: repo, env: { ...env, ...extra }, encoding: "utf8", timeout: 15000 });
     };
     const warm = run({});
     assert.equal(warm.status, 0, warm.stderr);
     assert.match(warm.stdout, /Found cached GPUI Metal shaders/);
     assert.equal(readFileSync(env.GITHUB_PATH, "utf8").trim().split("\n").at(-1), join(repo, "scripts/ci/metal-fallback"));
+    assert.equal(readFileSync(env.GITHUB_ENV, "utf8"), "");
     if (job === jobs.build) {
       assert.deepEqual(read("calls"), []);
       const cold = run({ MATCHED: "" });
       assert.equal(cold.status, 1);
       assert.match(cold.stdout, /metal failed/);
+      assert.match(readFileSync(env.GITHUB_ENV, "utf8"), /ARDIA_METAL_STATUS_FILE=.*\/prep\/metal\.rc/);
+      assert.match(readFileSync(env.GITHUB_ENV, "utf8"), /ARDIA_METAL_LOG_FILE=.*\/prep\/metal\.log/);
     } else {
       const changed = run({ XCODE: "27A2" });
       assert.match(changed.stdout, /Found cached GPUI Metal shaders/);

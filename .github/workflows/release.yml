@@ -717,12 +717,20 @@ jobs:
         run: &release-metal |
           set -euo pipefail
           . .github/release/mac-setup.sh
+          if [[ -x scripts/ci/metal-fallback/xcrun ]]; then
+            echo "$GITHUB_WORKSPACE/scripts/ci/metal-fallback" >> "$GITHUB_PATH"
+          fi
           if [[ -n "$MATCHED" && -x scripts/ci/metal-fallback/xcrun ]] &&
             python3 -I scripts/ci/metal-inputs.py cached "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"; then
-            echo "$GITHUB_WORKSPACE/scripts/ci/metal-fallback" >> "$GITHUB_PATH"
             echo 0 > "$prep/metal.rc"
           else
             start_bg metal scripts/ci/metal-toolchain.sh
+            if [[ -x scripts/ci/metal-fallback/xcrun ]]; then
+              {
+                echo "ARDIA_METAL_STATUS_FILE=$prep/metal.rc"
+                echo "ARDIA_METAL_LOG_FILE=$prep/metal.log"
+              } >> "$GITHUB_ENV"
+            fi
           fi
       - &mac-fetch
         name: Finish Rust and fetch cold Cargo dependencies during setup
@@ -789,8 +797,6 @@ jobs:
           echo "- GPUI port: \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
       - *release-videos
       - name: Build
-        env:
-          ARDIA_WAIT_FOR_METAL: "1"
         run: |
           args=("$VERSION" --phase build)
           if [ "$DRY_RUN" = true ]; then args+=(--rc); fi
@@ -806,6 +812,7 @@ jobs:
         run: |
           set -euo pipefail
           . .github/release/mac-setup.sh
+          if [ -n "${ARDIA_METAL_STATUS_FILE:-}" ] && [ ! -f "$RUNNER_TEMP/metal-toolchain.ready" ]; then wait_bg metal; fi
           if [ -n "${ARDIA_SWIFT_SHIMS:-}" ]; then wait_bg swift; fi
           wait_bg symbols
           cat "$prep/symbols.out"
@@ -1560,8 +1567,6 @@ jobs:
           echo "- Intel Mac: GPUI port \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\` (mac-x64)" >> "$GITHUB_STEP_SUMMARY"
       - *release-videos
       - name: Build
-        env:
-          ARDIA_WAIT_FOR_METAL: "1"
         if: steps.engine.outputs.available == 'true'
         run: |
           args=("$VERSION" --phase build)
