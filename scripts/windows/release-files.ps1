@@ -2,6 +2,8 @@ param(
   [Parameter(Mandatory = $true)][string]$Installer,
   [Parameter(Mandatory = $true)][string]$Identity,
   [Parameter(Mandatory = $true)][ValidateSet("x64", "arm64")][string]$Cpu,
+  [Parameter(Mandatory = $true)][string]$AppDll,
+  [Parameter(Mandatory = $true)][string]$AppPdb,
   [Parameter(Mandatory = $true)][string]$Out
 )
 
@@ -21,4 +23,10 @@ Copy-Item -LiteralPath $setup -Destination $target -Force
 Copy-Item -LiteralPath $Identity -Destination (Join-Path $Out "Ardia.build.json") -Force
 $hash = (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant()
 [System.IO.File]::WriteAllText("$target.sha256", "$hash  $name`n", (New-Object System.Text.UTF8Encoding $false))
+$symbolsName = "Ardia-$($stamped.version)-windows-$Cpu-symbols.zip"
+$symbols = Join-Path $Out $symbolsName
+& node (Join-Path $PSScriptRoot "app-symbols.mjs") pack $AppDll $AppPdb $symbols
+if ($LASTEXITCODE -ne 0) { throw "app-symbols.mjs couldn't pack $AppPdb for $AppDll" }
+$symbolsHash = (Get-FileHash -LiteralPath $symbols -Algorithm SHA256).Hash.ToLowerInvariant()
+[System.IO.File]::WriteAllText("$symbols.sha256", "$symbolsHash  $symbolsName`n", (New-Object System.Text.UTF8Encoding $false))
 Write-Host "release-files: $name is Ardia $($stamped.version), build $($stamped.build), SHA-256 $hash"

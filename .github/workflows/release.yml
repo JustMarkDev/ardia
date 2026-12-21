@@ -2382,6 +2382,7 @@ jobs:
         env:
           WINDOWS_REQUESTED: ${{ inputs.windows }}
           WINDOWS_RESULT: ${{ needs.preflight.outputs.source_has_windows == 'true' && 'success' || needs.windows.result }}
+          WINDOWS_BUILT_HERE: ${{ needs.windows.result == 'success' }}
         run: |
           windows="dist/$VERSION/windows"
           if [ "$WINDOWS_REQUESTED" != "true" ]; then
@@ -2401,6 +2402,16 @@ jobs:
                 || { echo "::error::$file.sha256 isn't one checksum line naming $file, so v$VERSION isn't tagged"; exit 1; }
             done
             (cd "$windows" && sha256sum -c --quiet "Ardia-$VERSION-windows-x64-setup.exe.sha256" "Ardia-$VERSION-windows-arm64-setup.exe.sha256" "Ardia-$VERSION-windows-source.tar.xz.sha256") || { echo "::error::the Windows files don't match their .sha256 files, so v$VERSION isn't tagged"; exit 1; }
+            for cpu in x64 arm64; do
+              file="Ardia-$VERSION-windows-$cpu-symbols.zip"
+              if [ -f "$windows/$file" ] && [ -f "$windows/$file.sha256" ]; then
+                (cd "$windows" && sha256sum -c --quiet "$file.sha256") || { echo "::error::$file doesn't match its .sha256, so v$VERSION isn't tagged"; exit 1; }
+              elif [ "$WINDOWS_BUILT_HERE" = true ]; then
+                echo "::error::$windows has no $file or its .sha256, so v$VERSION would ship Windows $cpu app frames that can't be symbolized"; exit 1
+              else
+                echo "::warning::the promoted Windows build has no $file, so its $cpu app frames can't be symbolized"
+              fi
+            done
             echo "- Windows: x64 and arm64 installers with the engine's source" >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: The app's symbols

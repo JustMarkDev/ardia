@@ -114,6 +114,12 @@ elif [ -d "$windows" ]; then
       [ -f "$file" ] || die "$windows has no $(basename "$file") (the Release workflow's windows job makes them, or remove $windows to publish without Windows)"
     done
     windows_assets+=("$windows_setup")
+    windows_symbols="Ardia-$version-windows-$cpu-symbols.zip"
+    if [ -f "$windows/$windows_symbols" ] && [ -f "$windows/$windows_symbols.sha256" ]; then
+      windows_assets+=("$windows_symbols")
+    else
+      echo "note: no $windows_symbols (and its .sha256) in $windows: Windows $cpu app frames in v$version stacks can't be symbolized"
+    fi
   done
   windows_source="Ardia-$version-windows-source.tar.xz"
   for file in "$windows/$windows_source" "$windows/$windows_source.sha256"; do
