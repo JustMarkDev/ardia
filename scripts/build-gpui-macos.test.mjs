@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { fixtureSeed, writeSeededBlocker } from "./ubo/fixture.mjs";
+import { SEED_PATH } from "./ubo/seed.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const bundler = join(root, "scripts/build-gpui-macos.sh");
@@ -74,6 +76,14 @@ done`);
   }
 }
 
+function preparedUbo(target, seed) {
+  const script = readFileSync(join(root, "crates/ardia-app/resources/ubo.sh"), "utf8");
+  const setting = (name) => new RegExp(`^${name}="([^"]+)"`, "m").exec(script)[1];
+  const ubo = join(target, "gpui-ubo/ubo");
+  writeSeededBlocker(join(ubo, "ext"), { seed });
+  writeFileSync(join(ubo, ".version"), `${setting("UBO_VERSION")}-${setting("UBO_PATCH")}\n`);
+}
+
 function realPackage(t, extra, opts = {}) {
   const work = mkdtempSync(join(tmpdir(), "gpui-real-"));
   t.after(() => rmSync(work, { recursive: true, force: true }));
@@ -86,11 +96,16 @@ function realPackage(t, extra, opts = {}) {
   writeFileSync(join(debugDir, "ardia"), "stub-ardia");
   chmodSync(join(debugDir, "ardia"), 0o755);
   makeFakeTools(binDir, opts);
+  if (opts.ubo !== undefined) preparedUbo(target, opts.ubo);
   const result = spawnSync("bash", [bundler, "--no-framework", ...(opts.build ? [] : ["--skip-build"]), "--out", out, ...extra], {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, CI: "1", CARGO_TARGET_DIR: target, PATH: `${binDir}:${process.env.PATH}` },
+    env: { ...process.env, CI: "1", CARGO_TARGET_DIR: target, PATH: `${binDir}:${process.env.PATH}`, ...(opts.env ?? {}) },
   });
+  if (opts.expectFailure) {
+    assert.notEqual(result.status, 0, "the bundler should refuse");
+    return { app: join(out, "Ardia.app"), target, stderr: result.stderr };
+  }
   assert.equal(result.status, 0, result.stderr);
   return { app: join(out, "Ardia.app"), target, stderr: result.stderr };
 }
@@ -314,6 +329,124 @@ test("the swap lock lives outside the output folder, keyed by the folder's real 
   assert.equal(lockIn(relative(root, out), root), direct);
   assert.equal(lockIn(`${out}/`, root), direct);
   assert.notEqual(lockIn(join(work, "other-out"), root), direct);
+});
+
+test("--require-ubo-seed bundles a seeded uBlock Origin and its seed, so a new profile's first page skips compiling every list (#13004)", onMac, (t) => {
+  for (const extra of [["--require-ubo-seed"], []]) {
+    const env = extra.length ? {} : { ARDIA_REQUIRE_UBO_SEED: "1" };
+    const { app } = realPackage(t, extra, { ubo: fixtureSeed(), env });
+    const bundled = join(app, "Contents/Resources/Extensions/ublock");
+    assert.deepEqual(JSON.parse(readFileSync(join(bundled, SEED_PATH), "utf8")), fixtureSeed());
+    assert.ok(existsSync(join(app, "Contents/Resources/Extensions/ublock.fingerprint")));
+  }
+});
+
+test("--require-ubo-seed refuses a bundle whose uBlock Origin has no seed or a stale one, and a plain build still ships it unseeded (#13004)", onMac, (t) => {
+  for (const seed of [null, fixtureSeed({ version: "1.77.4b46" })]) {
+    const { stderr } = realPackage(t, ["--require-ubo-seed"], { ubo: seed, expectFailure: true });
+    assert.match(stderr, /the bundled uBlock Origin has no seed for this build/);
+  }
+  const { app } = realPackage(t, [], { ubo: null });
+  assert.ok(existsSync(join(app, "Contents/Resources/Extensions/ublock/manifest.json")));
+  assert.ok(!existsSync(join(app, "Contents/Resources/Extensions/ublock", SEED_PATH)));
+});
+
+test("--require-ubo-seed refuses a bundle when uBlock Origin could not be prepared at all (#13004)", onMac, (t) => {
+  const { stderr } = realPackage(t, ["--require-ubo-seed"], { build: true, expectFailure: true });
+  assert.match(stderr, /uBlock Origin could not be prepared, and --require-ubo-seed needs a seeded content blocker/);
+});
+
+function workflowJob(workflow, name) {
+  const start = workflow.indexOf(`\n  ${name}:\n`);
+  assert.ok(start >= 0, `release.yml has a ${name} job`);
+  const rest = workflow.slice(start + 1);
+  const next = rest.slice(1).search(/\n  [a-z][\w-]*:\n/);
+  return next < 0 ? rest : rest.slice(0, next + 1);
+}
+
+test("macOS release builds bundle the seed the release's own Linux job makes, handed over as an artifact (#13004)", () => {
+  const release = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
+  const linux = readFileSync(join(root, ".github/workflows/linux.yml"), "utf8");
+  const seeder = workflowJob(release, "ubo-seed");
+  assert.match(seeder, /\n    runs-on: ubuntu-24\.04\n/);
+  assert.match(seeder, /ref: \$\{\{ needs\.preflight\.outputs\.port_sha \}\}/, "the seed is made for the commit the Mac app is built from");
+  const linuxOutDir = /uses: \.\/\.github\/actions\/ubo-seed\n\s+with:\n\s+out_dir: (.*)\n/.exec(linux)[1];
+  assert.match(seeder, new RegExp(`uses: \\./\\.github/actions/ubo\\n\\s+with:\\n\\s+out_dir: ${linuxOutDir.replace(/[$.{}]/g, "\\$&")}\\n`), "the release restores Linux CI's gpui-ubo-v2 entry at the path it was saved from");
+  assert.match(seeder, /if: steps\.seeded\.outputs\.valid != 'true'\n\s+uses: \.\/\.github\/actions\/ubo-seed\n/, "a seed Linux CI already made is never redone");
+  assert.match(seeder, /actions\/upload-artifact@[0-9a-f]{40}\n\s+with:\n\s+name: ubo-seeded\n/);
+  assert.match(seeder, /include-hidden-files: true/, "ubo.sh's .version stamp travels with the seed, so the Mac build keeps it");
+  assert.match(seeder, /gpui-ubo\/ubo\/\.version\n/);
+  for (const name of ["build", "intel-build"]) {
+    const job = workflowJob(release, name);
+    assert.match(job, /\n    needs: \[preflight, ubo-seed\]\n/, name);
+    const order = [
+      /run: rm -rf "\$GPUI_TARGET_DIR\/gpui-ubo\/ubo"\n/,
+      /actions\/download-artifact@[0-9a-f]{40}\n\s+with:\n\s+name: ubo-seeded\n\s+path: \$\{\{ env\.GPUI_TARGET_DIR \}\}\/gpui-ubo\/ubo\n/,
+      /run: node "\$GPUI_TREE\/scripts\/ubo\/seed\.mjs" --check --blocker "\$GPUI_TARGET_DIR\/gpui-ubo\/ubo\/ext"\n/,
+      /- name: Build\n(?:.*\n){1,4}?\s+ARDIA_REQUIRE_UBO_SEED: "1"\n/,
+    ].map((step) => job.search(step));
+    assert.ok(order.every((at) => at >= 0), `${name} clears, downloads, checks and requires the seed: ${order}`);
+    assert.deepEqual([...order].sort((x, y) => x - y), order, `${name} does those in order, before Build`);
+  }
+});
+
+function localDependencies(file, text) {
+  const deps = new Set();
+  const dir = dirname(file);
+  const add = (path) => {
+    const rel = relative(root, join(root, path));
+    if (!rel.startsWith("..") && existsSync(join(root, rel)) && statSync(join(root, rel)).isFile()) deps.add(rel);
+  };
+  if (/\.ya?ml$/.test(file)) {
+    for (const [, path] of text.matchAll(/(?:^|[\s"'=(])\.?\/?((?:scripts|crates|packages|engine|apps)\/[\w./-]+\.(?:sh|py|mjs|cjs|js|tsv))\b/g)) add(path);
+    for (const [, action] of text.matchAll(/uses: \.\/(\.github\/actions\/[\w-]+)/g)) add(`${action}/action.yml`);
+  }
+  if (/\.(sh|bash)$/.test(file) || /^#!.*bash/.test(text)) {
+    for (const [, path] of text.matchAll(/\$\{?here\}?\/([\w./-]+)/g)) add(join(dir, path));
+    for (const [, path] of text.matchAll(/\$\{?root\}?\/([\w./-]+)/g)) add(path);
+  }
+  if (file.endsWith(".py")) {
+    for (const [, name] of text.matchAll(/^\s*(?:from|import) (\w+)/gm)) add(join(dir, `${name}.py`));
+    for (const [, name] of text.matchAll(/HERE \/ '([\w./-]+)'/g)) add(join(dir, name));
+  }
+  if (file.endsWith(".mjs")) {
+    for (const [, path] of text.matchAll(/from "(\.{1,2}\/[^"]+)"/g)) add(join(dir, path));
+    for (const [, path] of text.matchAll(/new URL\("(\.{1,2}\/[^"]+)", import\.meta\.url\)/g)) add(join(dir, path));
+  }
+  return deps;
+}
+
+function dependencyClosure(entryText) {
+  const seen = new Set();
+  const queue = [...localDependencies(".github/workflows/release.yml", entryText)];
+  while (queue.length) {
+    const file = queue.shift();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const dep of localDependencies(file, readFileSync(join(root, file), "utf8"))) queue.push(dep);
+  }
+  return [...seen].sort();
+}
+
+test("the release's ubo-seed job checks out every local file it runs, down to the engine fetch's Python helpers (#13004)", () => {
+  const release = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
+  const job = workflowJob(release, "ubo-seed");
+  const sparse = /sparse-checkout: \|\n((?:\s{12}\/.*\n)+)/.exec(job)[1].trim().split(/\s+/).map((path) => path.slice(1));
+  const covered = (path) => sparse.some((entry) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry));
+  const closure = dependencyClosure(job);
+  for (const needed of ["scripts/linux/runtime_files.py", "scripts/linux/glibc_baseline.py", "scripts/linux/wayland_dispatch_probe.py", "engine/engine-key.sh", "crates/ardia-app/resources/ubo.sh", "scripts/ubo/seed.mjs"]) {
+    assert.ok(closure.includes(needed), `the dependency walk reaches ${needed}: ${closure.join(", ")}`);
+  }
+  assert.deepEqual(closure.filter((path) => !covered(path)), [], "ubo-seed's sparse checkout misses files the job runs");
+});
+
+test("no workflow or action hands the uBlock Origin seed across operating systems through actions/cache (#13004)", () => {
+  const files = [".github/workflows", ".github/actions"].flatMap((dir) =>
+    readdirSync(join(root, dir), { recursive: true }).filter((file) => /\.ya?ml$/.test(file)).map((file) => join(root, dir, file)),
+  );
+  for (const file of files) {
+    assert.doesNotMatch(readFileSync(file, "utf8"), /gpui-ubo-seeded|ubo-seed-restore/, relative(root, file));
+  }
 });
 
 test("a real build leaves nothing but Ardia.app in its output folder", onMac, (t) => {

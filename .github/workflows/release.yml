@@ -558,7 +558,7 @@ jobs:
           fi
 
   build:
-    needs: preflight
+    needs: [preflight, ubo-seed]
     if: ${{ needs.preflight.outputs.promoted != 'true' }}
     runs-on: blacksmith-12vcpu-macos-27
     timeout-minutes: 150
@@ -811,9 +811,22 @@ jobs:
           wait "$p_elig"
           echo "- GPUI port: \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
       - *release-videos
+      - name: Clear the uBlock Origin the target cache holds
+        if: steps.paths.outcome == 'success'
+        run: rm -rf "$GPUI_TARGET_DIR/gpui-ubo/ubo"
+      - name: Use the precompiled uBlock Origin
+        if: steps.paths.outcome == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ubo-seeded
+          path: ${{ env.GPUI_TARGET_DIR }}/gpui-ubo/ubo
+      - name: Check the precompiled uBlock Origin
+        if: steps.paths.outcome == 'success'
+        run: node "$GPUI_TREE/scripts/ubo/seed.mjs" --check --blocker "$GPUI_TARGET_DIR/gpui-ubo/ubo/ext"
       - name: Build
         env:
           GPUI_BUNDLE_MESSAGES: ${{ runner.temp }}/release-cargo.jsonl
+          ARDIA_REQUIRE_UBO_SEED: "1"
         run: |
           . .github/release/mac-setup.sh
           wait_bg feed
@@ -1441,8 +1454,82 @@ jobs:
       - *remove-signing
       - *smoke-summary
 
-  intel-build:
+  ubo-seed:
     needs: preflight
+    if: ${{ needs.preflight.outputs.promoted != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      ENGINE_ARCH: linux-x86_64
+      ARDIACORE_PREBUILT_REPO: ${{ vars.ARDIACORE_PREBUILT_REPO || 'ardia-browser/ardia' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
+        with:
+          persist-credentials: false
+          ref: ${{ needs.preflight.outputs.port_sha }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/ubo/
+            /.github/actions/ubo-seed/
+            /crates/ardia-app/resources/ubo.sh
+            /engine/
+            /packages/ardiacore/prebuilt-engines.tsv
+            /packages/ardiacore/prebuilt-engines-linux.tsv
+            /packages/ardiacore/scripts/engine-match.sh
+            /packages/ardiacore/scripts/fetch-engine.sh
+            /scripts/linux/fetch-engine.sh
+            /scripts/linux/glibc_baseline.py
+            /scripts/linux/runtime_files.py
+            /scripts/linux/wayland_dispatch_probe.py
+            /scripts/ubo/
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: ubo
+        uses: ./.github/actions/ubo
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+      - id: seeded
+        env:
+          BLOCKER: ${{ runner.temp }}/gpui-ubo/ubo/ext
+        run: |
+          if node scripts/ubo/seed.mjs --check --blocker "$BLOCKER"; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: engine
+        if: steps.seeded.outputs.valid != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH")" >> "$GITHUB_OUTPUT"
+      - if: steps.seeded.outputs.valid != 'true'
+        uses: ./.github/actions/ubo-seed
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+          chrome: ${{ steps.engine.outputs.dir }}/chrome
+          save: ${{ steps.ubo.outputs.cache_hit != 'true' }}
+      - run: node scripts/ubo/seed.mjs --check --blocker "$RUNNER_TEMP/gpui-ubo/ubo/ext"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ubo-seeded
+          path: |
+            ${{ runner.temp }}/gpui-ubo/ubo/ext/
+            ${{ runner.temp }}/gpui-ubo/ubo/.version
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
+
+  intel-build:
+    needs: [preflight, ubo-seed]
     if: ${{ needs.preflight.outputs.promoted != 'true' }}
     runs-on: blacksmith-12vcpu-macos-27
     timeout-minutes: 150
@@ -1620,10 +1707,23 @@ jobs:
           wait "$p_elig"
           echo "- Intel Mac: GPUI port \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\` (mac-x64)" >> "$GITHUB_STEP_SUMMARY"
       - *release-videos
+      - name: Clear the uBlock Origin the target cache holds
+        if: steps.engine.outputs.available == 'true'
+        run: rm -rf "$GPUI_TARGET_DIR/gpui-ubo/ubo"
+      - name: Use the precompiled uBlock Origin
+        if: steps.engine.outputs.available == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ubo-seeded
+          path: ${{ env.GPUI_TARGET_DIR }}/gpui-ubo/ubo
+      - name: Check the precompiled uBlock Origin
+        if: steps.engine.outputs.available == 'true'
+        run: node "$GPUI_TREE/scripts/ubo/seed.mjs" --check --blocker "$GPUI_TARGET_DIR/gpui-ubo/ubo/ext"
       - name: Build
         if: steps.engine.outputs.available == 'true'
         env:
           GPUI_BUNDLE_MESSAGES: ${{ runner.temp }}/release-cargo.jsonl
+          ARDIA_REQUIRE_UBO_SEED: "1"
         run: |
           . .github/release/mac-setup.sh
           wait_bg feed

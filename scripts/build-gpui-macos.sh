@@ -56,6 +56,10 @@ Options:
                        fails, unless the build is strict (see --strict-engine), so a shipped build never
                        compiles its shaders at launch (GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it, as in
                        scripts/gpui-checks.sh)
+  --require-ubo-seed   Fail unless the bundled uBlock Origin carries a precompiled filter seed the loader in
+                       js/start.js takes (scripts/ubo/seed.mjs --check), so a new profile's first page
+                       never waits for every default list to compile; ARDIA_REQUIRE_UBO_SEED=1 does the
+                       same. Release CI restores the seed Linux CI makes (.github/actions/ubo-seed-restore)
   --test-build         Build with the test-build feature, so a scratch copy honours test answers
                        such as ARDIA_TEST_REFUSAL_ANSWER; never for a copy anyone installs
   --out <dir>          Put Ardia.app in <dir> (default: target/gpui-app)
@@ -143,10 +147,12 @@ bundle_framework=1
 skip_build=0
 dry=0
 strict_engine=0
+require_ubo_seed="${ARDIA_REQUIRE_UBO_SEED:-0}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --release) release=1 ;;
+    --require-ubo-seed) require_ubo_seed=1 ;;
     --profile)
       [[ $# -ge 2 && ( "$2" == dev-hot || "$2" == dev-fast ) ]] || fail "--profile needs dev-hot or dev-fast"
       cargo_profile="$2"
@@ -771,12 +777,21 @@ fi
 embed_ublock() {
   local extensions="$contents/Resources/Extensions"
   if ! wait_or_prepare "$ubo_pid" "${ubo_command[@]}"; then
+    [[ "$require_ubo_seed" != 1 ]] || fail "uBlock Origin could not be prepared, and --require-ubo-seed needs a seeded content blocker"
     printf 'build-gpui-macos: warning: uBlock Origin could not be prepared; the app has no content blocker\n' >&2
     return 0
   fi
-  [[ -f "$ubo_vendor/ubo/ext/manifest.json" ]] || return 0
+  if [[ ! -f "$ubo_vendor/ubo/ext/manifest.json" ]]; then
+    [[ "$require_ubo_seed" != 1 ]] || fail "$ubo_vendor/ubo/ext is not a prepared uBlock Origin, and --require-ubo-seed needs a seeded content blocker"
+    return 0
+  fi
   mkdir -p "$extensions"
   rsync -a --delete "$ubo_vendor/ubo/ext/" "$extensions/ublock/"
+  if [[ "$require_ubo_seed" == 1 ]]; then
+    command -v node >/dev/null || fail "--require-ubo-seed checks the seed with node, and node is not on PATH"
+    node "$repo/scripts/ubo/seed.mjs" --check --blocker "$extensions/ublock" >/dev/null \
+      || fail "the bundled uBlock Origin has no seed for this build; restore the seeded directory Linux CI saves (.github/actions/ubo-seed-restore) or seed it with scripts/ubo/seed.mjs"
+  fi
   (cd "$extensions/ublock" && find . -type f ! -path './_metadata/*' -print0 | LC_ALL=C sort -z \
     | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1) >"$extensions/ublock.fingerprint"
   rsync -a --delete "$ubo_settings/" "$extensions/ublock-lite-settings/"

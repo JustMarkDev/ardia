@@ -2051,6 +2051,13 @@ longer reached from the GPUI app.
   under the `ubo.sh` and `seed.mjs` hash for every Linux and Windows packaging job; `package.py` and
   `assemble-gpui.ps1` seed the staged copy themselves on a cache miss (`--if-unseeded` skips a valid seed), and
   `smoke-gpui.mjs --require-ubo` fails a package without one. `--no-ubo-seed` / `-NoUboSeed` opt out.
+  macOS gets the same seed from the release run itself: `release.yml`'s `ubo-seed` job (`ubuntu-24.04`, the port
+  commit) restores the `gpui-ubo-v2` entry at the path the Linux package job saved it from, seeds with the exact Linux
+  engine only when `seed.mjs --check` rejects it, and uploads the seeded `ubo/` (with `ubo.sh`'s `.version` stamp) as
+  the `ubo-seeded` artifact. Both macOS builds need that job, replace their `gpui-ubo/ubo` with the artifact, check it,
+  and bundle with `ARDIA_REQUIRE_UBO_SEED=1`, so `build-gpui-macos.sh` fails a bundle whose blocker the check rejects.
+  An `actions/cache` entry never crosses operating systems here: the macOS engine is a framework with no standalone
+  browser to seed with, and the seed is the same on every platform (`chromium ipaddress native_css_has ublock webext`).
 - **Saved engine.** `ubo.sh` makes uBlock Origin save its compiled engine (its selfie) 3 s after its lists change
   instead of 53 s. Without it, a launch that ended within about a minute of the first one left no selfie, and the next
   launch rebuilt the engine from the compiled lists (about 3.2 s here) while its page requests waited on uBlock's
