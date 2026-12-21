@@ -271,3 +271,22 @@ test("every flag the real workspace gets is one Cargo accepts, and it turns runt
   }
 });
 
+
+test("the lint step fails when the pattern lint or the render reach check fails, so CI can't pass over their errors (#13067)", () => {
+  const patterns = join(tree, "scripts", "lint-patterns.sh");
+  const reach = join(tree, "scripts", "lint-render-reach.mjs");
+  writeFileSync(patterns, '#!/bin/sh\necho "lint-patterns $*" >> "$FAKE_LOG"\nexit "${FAKE_PATTERNS_EXIT:-0}"\n');
+  chmodSync(patterns, 0o755);
+  writeFileSync(reach, 'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.FAKE_LOG, "render-reach\\n");\nprocess.exit(Number(process.env.FAKE_REACH_EXIT || 0));\n');
+  try {
+    for (const [patternsExit, reachExit, ok] of [["0", "0", true], ["1", "0", false], ["0", "1", false], ["2", "0", false]]) {
+      const result = run(["lint"], { os: "Linux", env: { FAKE_PATTERNS_EXIT: patternsExit, FAKE_REACH_EXIT: reachExit } });
+      const label = `lint-patterns exit ${patternsExit}, render reach exit ${reachExit}`;
+      assert.ok(result.calls.includes("lint-patterns --test"), `${label}: ${result.calls}`);
+      assert.equal(result.status === 0, ok, `${label}: gpui-checks exited ${result.status}\n${result.stderr}`);
+    }
+  } finally {
+    rmSync(patterns, { force: true });
+    rmSync(reach, { force: true });
+  }
+});

@@ -7,7 +7,6 @@ use gpui::{
 };
 
 use crate::look::Palette;
-use crate::primitives::controls::shadow;
 use crate::primitives::icons::{Icon, symbol_icon};
 use crate::primitives::tokens::space;
 use crate::primitives::tokens::typography::TextRole;
@@ -77,7 +76,10 @@ impl Render for RuleDrag {
             .bg(p.popover_fill)
             .border(px(1.))
             .border_color(p.popover_border)
-            .shadow(vec![shadow(p.card_shadow, 4., 12.)])
+            .shadow(crate::primitives::tokens::shadows(
+                &crate::primitives::tokens::shadow::POPOVER,
+                p.dark,
+            ))
             .text_color(p.text)
             .truncate()
             .child(self.title.clone())

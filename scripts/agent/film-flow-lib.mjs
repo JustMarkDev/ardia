@@ -107,6 +107,27 @@ const press = (label, after, before) => ({
   beforeParams: inSettings(before ? [{ type: "click", ...before }] : [{ type: "move", x: 600, y: 600 }]),
   label,
 });
+const ruleFrom = { x: 520, y: 205 };
+const ruleTo = { x: 520, y: 300 };
+const addRule = (text) => ({
+  type: "rpc",
+  method: "airTraffic.addRule",
+  params: { when: { kind: "contains", text }, open: "tab" },
+  label: `add-rule-${text}`,
+});
+const dragRule = (label, path, { moves = 20, ms = 30, holdAt = 12, holdMs = 1200 } = {}) => [
+  { type: "rpc", method: "input", params: inSettings([{ type: "move", ...path[0] }, { type: "down", ...path[0] }]), label: `${label}-press` },
+  ...Array.from({ length: moves }, (_, n) => [
+    { type: "wait", ms: n === holdAt ? holdMs : ms, label: `${label}-hold-${n}`, ...(n === holdAt ? { capture: "dragging" } : {}) },
+    { type: "rpc", method: "input", params: inSettings([{ type: "drag", ...alongPath(path, (n + 1) / moves) }]), label: `${label}-move-${n}` },
+  ]).flat(),
+  { type: "wait", ms: 120, label: `${label}-rest` },
+  { type: "rpc", method: "input", params: inSettings([{ type: "up", ...path.at(-1) }]), label: `${label}-release` },
+  { type: "wait", ms: 200, label: `${label}-released` },
+  { type: "rpc", method: "input", params: inSettings([{ type: "move", x: path.at(-1).x + 2, y: path.at(-1).y + 2 }]), label: `${label}-repaint` },
+  { type: "wait", ms: 200, label: `${label}-repainted` },
+  { type: "rpc", method: "input", params: inSettings([{ type: "move", x: path.at(-1).x, y: path.at(-1).y }]), label: `${label}-repaint-again` },
+];
 const grainDial = { x: 659, y: 448, radius: 19 };
 const grainArc = Array.from({ length: 11 }, (_, n) => {
   const turn = (n * 20 * Math.PI) / 180;
@@ -828,6 +849,44 @@ export const SCENARIOS = Object.freeze({
       { label: "press-1", atSec: 6.2 },
       { label: "press-2", atSec: 8.1 },
       { label: "press-4", atSec: 12.0 },
+    ],
+  },
+  "settings-rule-drag": {
+    name: "settings-rule-drag",
+    description: "Seed three link-routing rules, open Settings > Automations and drag the first rule below the others, holding mid-drag so the dragged rule's chip and its shadow show",
+    route: "ardia://settings/automations",
+    fps: DEFAULT_FPS,
+    window: "settings",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar" },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 800, label: "settle-start" },
+      addRule("alpha"),
+      addRule("bravo"),
+      addRule("charlie"),
+      { type: "rpc", method: "open_url", params: { url: "ardia://settings/automations" }, label: "open-automations" },
+      { type: "wait", ms: 1500, label: "settle-automations" },
+      {
+        type: "rpc",
+        method: "input",
+        params: inSettings([
+          { type: "scroll", x: 520, y: 360, dx: 0, dy: -600, phase: "began" },
+          { type: "scroll", x: 520, y: 360, dx: 0, dy: -600, phase: "changed" },
+          { type: "scroll", x: 520, y: 360, dx: 0, dy: 0, phase: "ended" },
+        ]),
+        label: "scroll-to-link-routing",
+      },
+      { type: "wait", ms: 1200, label: "settle-scrolled", capture: "rules" },
+      ...dragRule("drag-rule", [ruleFrom, { x: ruleFrom.x + 30, y: ruleFrom.y + 20 }, ruleTo]),
+      { type: "wait", ms: 1500, label: "settle-dropped", capture: "dropped" },
+    ],
+    keyframes: [
+      { label: "rules", atSec: 3.0 },
+      { label: "dragging", atSec: 5.0 },
+      { label: "dropped", atSec: 7.0 },
     ],
   },
 });

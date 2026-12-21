@@ -5,6 +5,9 @@ valid:
   - "fn parse(bytes: &[u8]) -> Option<&u8> { bytes.get(1) }"
   - "#[cfg(test)] mod tests { fn check() { let _ = bytes[0].unwrap(); } }"
   - "#[test] fn check() { panic!(); }"
+  - "#[cfg(kani)] mod proofs { #[kani::proof] fn holds() { let path = std::str::from_utf8(&bytes[..len]).unwrap(); assert!(bytes[0] == b'/'); } }"
+  - "#[kani::proof] fn holds() { let _ = bytes[1]; }"
+  - "#[cfg(all(kani, feature = \"proofs\"))] mod proofs { fn holds() { let _ = bytes[0]; } }"
 invalid:
   - "#[allow(clippy::unwrap_used)] fn parse() {}"
   - "#[allow(clippy::panic)] fn parse() {}"
@@ -16,3 +19,6 @@ invalid:
   - "fn parse() { panic!(\"bad input\"); }"
   - "fn parse() { let _ = bytes[i]; }"
   - "fn parse() { let _ = &text[at..]; }"
+  - "#[cfg(not(kani))] fn parse(bytes: &[u8]) -> u8 { bytes[0] }"
+  - "#[cfg(kanidm)] fn parse(bytes: &[u8]) -> u8 { bytes[0] }"
+  - "fn parse(bytes: &[u8]) -> u8 { bytes[0] }"

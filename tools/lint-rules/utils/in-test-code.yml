@@ -15,7 +15,7 @@ rule:
                 - kind: attribute_item
                 - kind: line_comment
           kind: attribute_item
-          regex: ^#\[cfg\(\s*(test\b|all\(\s*([^()]*,\s*)?test\b)
+          regex: ^#\[cfg\(\s*((test|kani)\b|all\(\s*([^()]*,\s*)?(test|kani)\b)
     - inside:
         stopBy: end
         kind: function_item
@@ -26,7 +26,7 @@ rule:
                 - kind: attribute_item
                 - kind: line_comment
           kind: attribute_item
-          regex: ^#\[(\w+::)?test\b
+          regex: ^#\[((\w+::)?test|kani::proof)\b
     - inside:
         stopBy: end
         kind: mod_item
