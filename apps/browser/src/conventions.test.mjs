@@ -26,11 +26,7 @@ import { embeddedToSource, scanHashSimple, scanMarkup, scanPowerShell, scanPytho
 
 const RULES = ["native-loops", "size", "env", "naming", "comments", "file-names", "bare-sleep", "bash-rc", "mkdir-lock", "expiring-skip", "docker-digest"];
 const SIZE_CAP = { js: 400, native: 600 };
-const GENERATED = new Set([
-  "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-core.js",
-  "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-sync.js",
-  ".github/pdd-kit/trust-gate.mjs",
-]);
+const GENERATED = new Set([".github/pdd-kit/trust-gate.mjs"]);
 const ONE_INJECTED_SCRIPT = new Set(["packages/ardiacore/ios/page_script.js"]);
 const FROZEN_SPECS = new Set(["packages/core/src/suggest.reference.ts"]);
 const LAUNCH_CONFIG = [/^packages\/ardiacore\/ios\/ArdiaLaunchConfig\.\w+$/];
@@ -833,7 +829,6 @@ if (ARGS.includes("--expired")) {
 
   for (const path of [
     "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Research/Fetch/ResearchProxy.swift",
-    "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Research/ResearchProxy.swift",
   ]) {
     test(`ResearchProxy listener binds IPv4 loopback without acceptLocalOnly in ${path}`, () => {
       const { code } = scanFile(repoFile(path), "swift");

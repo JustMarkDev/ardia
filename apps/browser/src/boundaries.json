@@ -1574,10 +1574,10 @@
         "packages/phone/android/src/main/java/com/ardia/phone/ResearchPageLoader.kt#private suspend fun extractInert",
         "packages/phone/android/src/test/java/com/ardia/research/ResearchAddressPolicyTest.kt#redirectHopsToPrivateAddressesReturnNoText",
         "packages/phone/android/src/test/java/com/ardia/research/ResearchAddressPolicyTest.kt#crossOriginRedirectDropsCredentialHeaders",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Research/ResearchAddressPolicy.swift#public static func allows",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Research/ResearchProxy.swift#private func serve",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Research/ResearchPageFetcher.swift#func fetch",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/ResearchAddressPolicyTests.swift#redirectsToPrivateServicesReturnNoSourceText"
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Research/ResearchAddressPolicy.swift#public static func allows",
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Research/Fetch/ResearchProxy.swift#private func serve",
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Research/Fetch/ResearchPageFetcher.swift#func fetch",
+        "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/ResearchAddressPolicyTests.swift#redirectsToPrivateServicesReturnNoSourceText"
       ],
       "detected": false
     },
@@ -1593,41 +1593,12 @@
       "detected": false
     },
     {
-      "id": "phone-page:downloadPrompt",
-      "source": "page",
-      "guard": "iPhone's download prompt (Download \u201cname\u201d?) shows a file name the server or the link chose. Both suggested names and percent-decoded URL path parts go through ResponseDownload.sanitizedFileName, which splits past slash and backslash separators at the Unicode scalar level (so combining or joining scalars after a separator can't hide path traversal), strips every Unicode control, format, line/paragraph separator, surrogate, private-use and unassigned scalar (so a right-to-left override or newline can't disguise an extension or spoof the dialog), rejects dot segments, skips data: URL paths, falls back to host or a generic label, and shortens to 80 characters keeping a short extension. DownloadManager.uniqueURL runs the same sanitization, caps saved filenames to 200 UTF-8 bytes, and appends as a single path component. Action downloads are restricted to http, https, blob and data schemes (ResponseDownload.allowsScheme). View is offered only for a main-frame response the page can show, nothing downloads until the person taps Download, and a superseded, cancelled, discarded or navigated prompt always cancels (ResponseDownload.responseDecision and navigationGeneration checks).",
-      "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func sanitizedFileName",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func shownName",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func responseDecision",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/ResponseDownload.swift#static func allowsScheme",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/DownloadManager.swift#nonisolated static func uniqueURL",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#fileprivate func askToDownload",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/ResponseDownloadTests.swift#a site can't put line breaks, control characters or a right-to-left override in the prompt"
-      ],
-      "detected": false
-    },
-    {
-      "id": "phone-page:linkPreview",
-      "source": "page",
-      "guard": "iPhone's link preview (a long press on a page link) loads only http and https web links (LinkPreviewPolicy.allowsInitial, refusing file:, data:, blob:, javascript:, vbscript:, ardia-browse: and external app routes) in a separate WKWebView with the pressing tab's non-persistent Incognito or normal data store, installing a preview-local content blocker context with its own counter before preparing navigation and re-preparing across redirects. It has no UI delegate, takes no touches, blocks inline playback, autoplay, Picture in Picture, AirPlay, popups, downloads, all Content-Disposition attachments across frames and origins, HTTP auth prompts and TLS certificate bypasses, restricts subframes to http/https/about:blank/about:srcdoc, and tears down its web view, rule lists, scripts and message handlers on disappear and deinit. Opening the preview loads the same checked link in the tab.",
-      "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#enum LinkPreviewPolicy",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#final class LinkPreviewController",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/LinkPreview.swift#ExternalLinks.route(url",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/LinkPreviewPolicyTests.swift#initial previews allow only http and https web links"
-      ],
-      "detected": false
-    },
-    {
       "id": "phone-page:certificateException",
       "source": "page",
       "guard": "iPhone's Visit Website on a This Connection Is Not Private page. It is offered only after a main-frame https load failed provisionally with a certificate error whose own error URL and server trust were reported by WebKit (never falling back to the previous committed page), and only after Show Details and a confirmation bound to that failure's unique visitToken and navigationGeneration (rejecting stale or replacement confirmations). The exception is kept in memory only (never written to disk), for that exact normalized host, port and leaf certificate, and for the tab's side (normal or Incognito); Incognito exceptions end with the Incognito session. Both WebTab and WKDownload server-trust challenges are answered with the server's own trust only when all of those match; any other certificate, host, port or challenge gets WebKit's default handling. While a page is on an excepted host and port its native security reads insecure and the address bar marks it Not Secure, clearing immediately on navigation to another origin (pageIsInsecure).",
       "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/CertificateExceptions.swift#public func allows",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#public func visitDespiteCertificate",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#if method == NSURLAuthenticationMethodServerTrust",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/CertificateExceptionsTests.swift#a site is let through only with the certificate it was refused with"
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Policy/CertificateExceptions.swift#public func allows",
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Host/WebTab.swift#public func visitDespiteCertificate"
       ],
       "detected": false
     },
@@ -1742,24 +1713,6 @@
         "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Host/WebPageView.swift#func showInline",
         "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/MediaReporterTests.swift#onlyTrustedVideoExitsRequestAnInlinePageEvenWhenMuted",
         "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/FullscreenReturnTests.swift#onlyTheCurrentHostCanReclaimThePageAfterExit"
-      ],
-      "detected": false
-    },
-    {
-      "id": "phone-page-media:ardiaMedia",
-      "source": "main-world",
-      "guard": "iPhone: the page media script's messages come from the page world, which the page can rewrite, so WebMedia treats every field as the page's own claim: PageMediaMessage.parse takes only the media, left, hello, gone and undone types with a 6 to 16 character lowercase token, a known state or outcome, and for media and hello a keepsPlaying that must be a real boolean or is dropped; hello and gone only add or remove that token's frame in WebMedia's per-page list of at most 16 known frames, and a hello or report whose keepsPlaying differs from the setting only makes WebMedia send that frame the setting through PageMediaCommand.keepPlaying, so a page can learn the setting but never change it; the answer a frame gives to the departure's depart command is taken only as a whole count from 1 to 1000 (PageMediaDeparture.pausedCount; negative, NaN, infinite, boolean or non-number answers are 0) and the departure run adds counts with saturation, so a page can't overflow it; an undone report takes its generation, resumed and refused only as whole counts (generation 1 to 2^31-1, the others 0 to 1000, through the same reader) and is dropped when none of them counts, and it only ever adds to a usage count once per page and departure; PageMediaReport.parse clamps durations to a week, positions to the duration, rates to 16 and play counts, takes only real booleans, keeps titles and artists to one 200-character line without control, format or separator characters, and artwork only as a plain https address without credentials, spaces or non-ASCII; a message is tied to the page by its web view, never by anything it says. Commands go back only through PageMediaCommand's fixed scripts carrying a checked token, an offered skip length, a departure generation and Ardia's own uptime clock, all integers native made, so nothing the page sent is ever evaluated. The JS side keeps only https artwork, finite numbers and 200-character text (nowPlaying.mediaFromEvent) and never loads artwork for an Incognito tab",
-      "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PageMediaMessage.swift#static func parse",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PageMediaReport.swift#static func parse",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PageMediaCommand.swift#func script(token",
-        "packages/phone/ios/WebMedia.swift#func received",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#titlesComeOutAsOneShortCleanLine",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#artworkIsOnlyAPlainSecureAddress",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#commandsNeedTheFramesOwnToken",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#framesAnnounceThemselvesAndLeaveWithTheirToken",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#aPageAnswerIsOnlyEverASmallCount",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/PageMediaTests.swift#anUndoReportIsOnlyEverSmallCountsForAGeneration"
       ],
       "detected": false
     },
@@ -2886,108 +2839,6 @@
       "count": 3
     },
     {
-      "id": "phone-sync:loginMirror",
-      "source": "sync",
-      "guard": "A desktop sealed pws record reaching the iPhone's app-private password mirror. The companion read-only view validates canonical HTTPS origins, record keys, bounded usernames/seals/owners and escaped-byte budgets. LoginIndex accepts only a bounded regular no-follow file whose authenticated content, activation, connection and digest match the device-only Keychain state. The new in-app vault service owns exactly state, key-tag and key accounts; deleting them cannot delete unrelated app credentials. The password key requires user presence and is never synchronized; non-interactive keyTag checks read the unsecret key-tag item and check key existence with interactionNotAllowed=true so status and sync passes never trigger Face ID, while authenticated fills still verify the key item's own kSecAttrGeneric tag. LoginsPublisher's existing rule table, epochs and locks activate a current view, hold transient unavailable reads, and revoke denied/off/disconnected or replaced state. The app-owned persisted opt-in replaces OS provider lookup, invalidates pending attempts immediately, and prevents refresh after opt-out or Remove Passwords. Keychain state/key cleanup, off markers and failed-delete retries retain the reviewed fail-closed behavior. All sync transitions use the existing serial queue, leases and connection serials; a late or timed-out transition cannot publish for a replaced connection. Stop Syncing revokes before deleting sync state; Change Folder clears read-side scopes and file cursors, retaining only queued app writes, and persists folder identity before granting access. A fresh accepted snapshot and its offered-content digest bind both picker rows and the locked handoff to the current folder. Disabled consent removes the enable marker instead of allocating a replacement file. Index, off marker, lock and opt-in are in one private Application Support directory excluded from backup; no credential-provider extension or shared login access group participates.",
-      "checks": [
-        "packages/sync/src/companion/logins.ts#fillableOrigin",
-        "packages/sync/src/companion/logins.ts#viewLogins",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginOrigin.swift#fillable",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginRecords.swift#offered",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginRecords.swift#isSeal",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginIndex.swift#open",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginsRules.swift#decide",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginsPublisher.swift#revoke",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginsPublisher.swift#deny",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/KeychainLoginStore.swift#deleteAll",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/KeychainLoginStore.swift#kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/KeychainLoginStore.swift#keyTag",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaPasswordsTests/KeychainLoginStoreTests.swift#backgroundChecksAndRefreshesNeverTriggerUserPresence",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/VaultLock.swift#held",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/RegularFile.swift#RegularFile",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/SyncService.swift#dropLoginsConnection",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/SyncService.swift#loginsView",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/LoginsDriver.swift#LoginsDriver",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginRecords.swift#escapedBytes",
-        "packages/sync/src/companion/logins.ts#escapedBytes",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/SyncService.swift#folderGeneration",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/SyncService.swift#enqueue",
-        "packages/phone/ios/PhoneLogins.swift#providerState",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaSyncTests/SyncLoginsTransitionTests.swift#round7_blocker1_aConnectPausedBeforeItForgetsARetiredEngineCanNeverDeleteALaterConnectsState",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaSyncTests/SyncLoginsTransitionTests.swift#round7_blocker2b_aDeletionSeenByADiscardedOldFolderCycleStillShowsAfterChangeFolderToACopy",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaPasswordsTests/LoginsRulesTests.swift#round5_everyInputCombinationDecidesByTheFirstTableRowThatMatches",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaPasswordsTests/LoginRecordTests.swift#round6_blocker4_theWorstListAtTheLimitsFitsTheIndexFile",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaPasswordsTests/PublisherTests.swift#round6_blocker1_aRevokeThatCantTakeTheLockDeniesAtOnceAndStaysPendingUntilALockedPass",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaSyncTests/SyncLoginsParityTests.swift#round6_blocker4_theNativeChargeAndNumbersMatchTheShippedCompanion",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaPasswordsTests/LoginOriginTests.swift#noSharedHostileInputBecomesAnOrigin",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaSyncTests/SyncLoginsParityTests.swift#theNativeOriginRuleMatchesTheShippedCompanionBundle"
-      ],
-      "detected": false
-    },
-    {
-      "id": "phone-passwords:pageFill",
-      "source": "page",
-      "guard": "An explicit Fill Password action in Ardia's shown network page, normal or private. A native session binds the live opted-in driver and sync connection, shown-tab generation, host/window/scene, WebView identity, navigation and committed document. Synthetic HTML, loading/failing/insecure pages and background or replaced hosts are refused. A dedicated main-frame WKContentWorld captures an expiring one-use nonce and original document, focused username/current-password nodes, form owner, values and same-origin form action; prepare and commit require both location.origin and globalThis.origin to equal the native canonical HTTPS origin. Detached, hidden, disabled, readonly, replaced, ambiguous, new-password and cross-frame targets are refused. Native picker metadata comes only from the exact-origin encrypted mirror. One LAContext authenticates device ownership and unlocks the device-only Keychain key. Immediately before synchronous WebKit dispatch, the live session and target are rechecked inside LoginsFill.complete's nonwaiting vault lock. The renderer consumes the nonce and validates the original nodes, document, primary action and submit overrides before any write, preflights native value normalization on detached inputs, with structured arguments and no plaintext in React Native, page-world scripts, telemetry or replies. Dispatch is irreversible; later revocation cannot recall it, but it remains confined to the original authorized document and fields. Success is counted only on a boolean DOM acknowledgement, and private attempts never count.",
-      "checks": [
-        "packages/phone/ios/PageViewPasswords.swift#fillPassword",
-        "packages/phone/ios/PageViewPasswords.swift#current",
-        "packages/phone/ios/PhoneLogins.swift#session",
-        "packages/phone/ios/PhoneLogins.swift#dispatch",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PagePasswordFields.swift#prepare",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PagePasswordFields.swift#commit",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#loadHTML",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/RequestedOrigin.swift#canonical",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginsFill.swift#complete",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/KeychainLoginStore.swift#deleteAll",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaPasswordsTests/DestinationFillTests.swift#theHandoffRefusesEveryOtherDestination"
-      ],
-      "detected": false
-    },
-    {
-      "id": "phone-passwords:loginReport",
-      "source": "page",
-      "guard": "Save Password on iPhone. The capture script runs only in the main frame inside the fill's dedicated ArdiaPasswordFields WKContentWorld, and its report handler (ardiaLoginReport) is registered for that world only, so the page's own scripts can neither see nor call it; native drops any message whose frameInfo is not the main frame, whose world is not that one or whose sender is not https. The world posts nothing until native arms that document: on each commit, finish and tab show, PageLoginSaves arms a fresh random token per tab and committed document only when the tab is not private (WebTab and PageView), the document is not synthetic, filling is on with a live sync session, Offer to Save is on and the canonical origin is not on the never list; otherwise it disarms the world and drops any pending submission. arm() also requires location.origin and globalThis.origin to equal that origin. The armed world listens only to trusted submit events, Enter in a password field and clicks on a submit control that has a form, in the capture phase; it reads controls by form owner (the pristine HTMLFormElement.elements getter, or document inputs with no form owner), requires exactly one visible password input (connected, not disabled, with client rects, computed visibility not hidden or collapse) that is not a one-time-code field, takes the last visible text, email or tel input before it as the username, reads values with the HTMLInputElement value getter captured at document start, drops ill-formed strings, passwords over 4,096 UTF-8 bytes and usernames over 512 JSON-escaped bytes or holding a control, format, separator, private-use or unassigned character (other than U+200D), as LoginRecords.usernameFits does, and repeats nothing within 2 s. Native checks the armed token, the tab's current committed document, the sender's WKSecurityOrigin against the origin recorded at that commit (RequestedOrigin.canonical, the fill's storage rule; never the message), eligibility and that the tab is shown before SubmissionReport.parse decodes anything; parse accepts only {kind:\"submit\",armed,field,username,password} or {kind:\"gone\",armed,field} with 32-hex tokens, reads the raw UTF-16 units so lone surrogates are refused, and enforces the same byte limits and the companion's username rule. Submissions are charged at most 5 per 10 s per tab and document (a new document resets it; gone reports never charge and count only for the pending submission's field); a refused or replaced submission wipes the tab's older one. The tab's own profile comes from the phone's tabs table by page id (the selected profile only for an unassigned tab; no row, no save), and its logins owner from the sync view. The pending LoginSubmission's bytes are zeroed when decided, replaced, after 60 s, on tab close, on disarm and when protected data goes away. The prompt appears on the tab's next committed document within 60 s or a gone report on the same document, only while that tab is shown, unparked and the scene active, and is dismissed on provisional navigation start, commit, tab change, parking, backgrounding or a session change; eligibility is checked again when the person answers. Native seals with the sync keys (SyncService.sealLogin, bound to that engine and logins connection) and wipes the plain copy before deciding against that owner's exact-origin rows in the encrypted mirror, comparing UTF-8 bytes; Save runs only if the same PhoneLoginSession, engine and connection are still current, and passes only the Base64 seal, origin, username, the tab's profile and the logins owner it decided against to companionSaveLogin, which refuses a changed owner; success is counted only when the next completed cycle's view (within 30 s) holds exactly that seal for that owner, origin and username. Nothing plain reaches React Native, telemetry or the page. The shared hostile list runs through the parser in SaveOfferTests.",
-      "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PagePasswordFields.swift#install",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PagePasswordFields.swift#arm",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PagePasswordFields.swift#PageLoginReports",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginSubmission.swift#parse",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/SaveOffer.swift#watchedOrigin",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/SaveOffer.swift#decide",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/RequestedOrigin.swift#canonical",
-        "packages/phone/ios/PageLoginSaves.swift#rearm",
-        "packages/phone/ios/PageLoginSaves.swift#heard",
-        "packages/phone/ios/PageLoginSaves.swift#hold",
-        "packages/phone/ios/PageLoginSaves.swift#offer",
-        "packages/phone/ios/PageLoginSaves.swift#presentable",
-        "packages/phone/ios/PhoneSyncHost.swift#profileSavingLogins",
-        "packages/phone/ios/PhoneSync/Sources/PhoneSync/PhoneBrowsingSource.swift#tabProfile",
-        "packages/phone/ios/PhoneLogins.swift#seal",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/SyncService.swift#saveLogin",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/SyncEngine.swift#saveLogin",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaPasswordsTests/SaveOfferTests.swift#parsesOnlyWellFormedArmedReportsAndDropsEverySharedHostileInput"
-      ],
-      "detected": false
-    },
-    {
-      "id": "phone-passwords:focusOffer",
-      "source": "page",
-      "guard": "In-app keyboard password suggestion pill on iPhone. Inside the dedicated ArdiaPasswordFields WKContentWorld, only trusted focusin events on a main-frame HTTPS fillable target (unambiguous username/password pair, password-only field, or login-identifier username-only step-1 field) with a safe same-origin HTTPS form destination post {kind:\"focus\"} to ardiaLoginReport; moving focus off the target, blurring into an iframe, or pagehide posts {kind:\"blur\"}. PageLoginReports drops any message whose frameInfo is not the main frame, whose world is not ArdiaPasswordFields, or whose sender is not https. LoginFocusReport.parse accepts only a single-key {kind:\"focus\"} or {kind:\"blur\"} dictionary and drops every other shape and shared hostile string. PageLoginOffers checks that no fill is in progress, a live PhoneLoginSession exists, the sender's WKSecurityOrigin equals the tab's committed canonical origin (RequestedOrigin.canonical, LoginOrigin.fillable), and PageLoginOfferTarget matches the shown, unparked, resting, foreground-active, secure committed document before charging LoginFocusBudget (at most 20 focus reports per 10 s per tab and document; blur never charges). Exact-origin rows are read asynchronously from the encrypted mirror (never prompting Face ID) and re-verified against the host generation and target before presenting the native PageLoginOfferButton capsule above the keyboard (hidden if KeyboardVisibilityRules.offerPillFrame finds insufficient room above the keyboard). Tapping a suggestion verifies the captured page identity and runs PagePasswordAttempt preflight; username-only step-1 fields write only the displayed username via commitUsername after re-checking the current shelf (never opening the password key), while pair and password-only fields require Face ID/passcode authentication, VaultLock verification and isolated-world commit. Keyboard dismissal, swipe-down, navigation, tab change, parking, pinch, resigning active, backgrounding, protected-data loss or PhoneLogins.changed clears the pill immediately.",
-      "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PagePasswordFields.swift#PageLoginReports",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/PagePasswordFields.swift#commitUsername",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginFocusOffer.swift#parse",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginFocusOffer.swift#charge",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaPasswords/LoginFocusOffer.swift#make",
-        "packages/phone/ios/PageLoginOffer.swift#heard",
-        "packages/phone/ios/PageLoginOffer.swift#matches",
-        "packages/phone/ios/PageLoginSaveBanner.swift#present",
-        "packages/phone/ios/PageViewPasswords.swift#fillPassword",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaPasswordsTests/LoginFocusOfferTests.swift#focusReportParsesOnlyExactFocusAndBlurPayloads"
-      ],
-      "detected": false
-    },
-    {
       "id": "android-logins:synced-record",
       "source": "sync",
       "guard": "A desktop login reaches the Android in-app fill index only from the native sync view, never through React Native, and only while one owner (LoginStore) allows it by its rule table: the switch is on, the screen lock and this activation's key pair are ready, and the view is the current one for the confirmed sync connection. Nothing is decrypted ahead of time: the index keeps the sealed value as the desktop wrote it. LoginRows.eligible admits a row only when its origin is a canonical https origin that serializes back unchanged (the companion's fillableOrigin rule, driven by the same fixture list as companion.test.ts), its username fits 512 JSON-escaped bytes (any characters the companion emits, so no budgeted row is dropped; the picker shows hidden characters as U+FFFD and the fill message escapes them), its record id matches, and its seal is Base64 of at most 8,192 characters; at most 5,000 rows and 4 MiB of escaped origin, username and seal, in the companion's order (LoginIndexTest runs one mixed list through the companion's own viewLogins and then through Kotlin). The same checks (LoginRows.within) and the content digest run again whenever the index is read back, before a good state is trusted; a damaged index or key file under a good state is revoked and activated again. The shared hostile list runs through the guard and is checked at the index in LoginStoreTest and LoginOriginTest",
@@ -3059,12 +2910,9 @@
         "packages/phone/android/src/main/java/com/ardia/blocking/ScriptletTable.kt#BlockingScripts.jsString",
         "packages/phone/android/src/main/java/com/ardia/blocking/Preparser.kt#fun holds",
         "packages/phone/android/src/main/java/com/ardia/blocking/FilterParser.kt#ScriptletTable.parse(line, trustsScriptlets)",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Blocking/ScriptletTable.swift#static func parse",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Blocking/ScriptletTable.swift#static func runs",
         "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Blocking/Scriptlets/ardia-scriptlets.js#const scriptlets = {",
         "packages/phone/android/src/test/java/com/ardia/blocking/ScriptletReviewTest.kt#eachSharedHostileValueIsRefusedOrReachesThePageAsData",
-        "packages/phone/android/src/main/java/com/ardia/blocking/CompiledListFile.kt#if (id != expectedId) return null",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/ScriptletTests.swift#hostileArgumentTextStaysDataInThePageScript"
+        "packages/phone/android/src/main/java/com/ardia/blocking/CompiledListFile.kt#if (id != expectedId) return null"
       ],
       "detected": false
     },
@@ -4009,48 +3857,9 @@
       "detected": false,
       "guard": "an ardia:// link is dropped over 32 KiB (SystemInputLimits.fitsLink on iOS, PhoneSystemLinks.fitsLink on Android), parsed by SystemLink (Swift and Kotlin) into a fixed set of kinds, and open takes only an http(s) url. Voice search, a search that runs at once and incognito act only for a link authenticated with this install's 32-byte random key (iOS: a SHA-256 HMAC of the link from the private app group System/link-signing-key; Android: noBackupFilesDir/link-key, attached to explicit intents by SystemIntents and the unexported ShortcutActivity), verified in constant time; unsigned search, voice and incognito links only fill the search field and keep the current browsing mode. Upgrade or onboarding replay retains the original source and marks the link replayed. Queries are cut to 2,048 UTF-16 units with control characters flattened, tab and download ids to 128 printable characters",
       "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemLinkKey.swift#isSigned",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemInputLimits.swift#longestLink",
         "packages/phone/android/src/main/java/com/ardia/phone/LinkKey.kt#matches",
         "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#LONGEST_LINK",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemLinkKeyTests.swift#a signature only verifies for its command and parameters",
         "packages/phone/android/src/test/java/com/ardia/phone/PhoneSystemLinksTest.kt#onlyLinksCarryingThisInstallsKeyCountAsArdiasOwnWidgetsAndShortcuts"
-      ]
-    },
-    {
-      "id": "phone-links:webLinks",
-      "source": "phone-other-app",
-      "detected": false,
-      "guard": "an http(s) link handed to Ardia as the default browser (openURLContexts, ACTION_VIEW) is taken only with an http or https scheme, dropped over 32 KiB of UTF-8 natively, and linkRules refuses one with control characters or over 32 KiB of UTF-8. Default browser links open a new tab in the current mode and are marked fromAnotherApp unless replayed. Android assigns the extension source to a raw share handoff only if the intent carries the install key",
-      "checks": [
-        "packages/phone/ios/PhoneSystem.swift#receive(url: URL)"
-      ]
-    },
-    {
-      "id": "phone-links:handoff",
-      "source": "phone-other-app",
-      "detected": false,
-      "guard": "a Handoff activity is taken only as NSUserActivityTypeBrowsingWeb with an http(s) webpageURL of at most 32 KiB, then passes linkRules like any web link",
-      "checks": [
-        "packages/phone/ios/PhoneSystem.swift#NSUserActivityTypeBrowsingWeb"
-      ]
-    },
-    {
-      "id": "phone-links:spotlight",
-      "source": "phone-other-app",
-      "detected": false,
-      "guard": "a Spotlight result's identifier is reduced to the first UUID it contains (tabID(fromItemIdentifier:)) and switches only to an open or archived tab with that id; private tabs are never indexed or opened",
-      "checks": [
-        "packages/phone/ios/PhoneSystem.swift#tabID(fromItemIdentifier"
-      ]
-    },
-    {
-      "id": "phone-links:quickActions",
-      "source": "native",
-      "detected": false,
-      "guard": "a Home Screen quick action maps only through the fixed PhoneSystemLinks.quickActions table; on Android the static shortcuts start the unexported ShortcutActivity, which only the launcher acting for Ardia can start, and it adds the link key",
-      "checks": [
-        "packages/phone/ios/PhoneSystem.swift#quickActions"
       ]
     },
     {
@@ -4068,42 +3877,7 @@
       "detected": false,
       "guard": "On iPhone, ShareInput reads at most 16 attachment providers off the main actor and stops waiting after 3 seconds. It drops text over 1 MiB and scans at most 64 KiB for links. Safari rejects URLs over 8,192 UTF-16 units and caps the title at 2,048 before passing the result to the extension. On each provider, ShareInput tries the Safari result, the URL, then plain text. SharedLink.check allows only http(s) URLs with a host, strips credentials, and limits URLs to 32 KiB. SharedLink strips credentials from URL occurrences in both the address and title, including URLs nested in raw query values and fragment segments, before the title is capped at 300 characters. The sheet asks the user to pick one of at most 10 links, or offers search for plain text. Android looks for the first http(s) link in the first 16,384 UTF-16 units of EXTRA_TEXT. Both share sheets cut search text to 2,048 UTF-16 units before signing the handoff. iOS queues an inbox fallback for URL handoffs. Android can send a signed explicit ACTION_VIEW intent when the raw URL fits 32 KiB.",
       "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareInput.swift#public static func resolve",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareInput.swift#static func load",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#script, file and data links are refused by name",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#a title containing a credentialed URL drops the username and password",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#a provider that never answers can't hold the sheet past the deadline",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemInputLimits.swift#sharedSearch",
         "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#sharedSearch"
-      ]
-    },
-    {
-      "id": "phone-store:filesMigration",
-      "source": "phone-files-visible",
-      "detected": false,
-      "guard": "the iOS migration checks the Documents directory, SQLite directory and each database family member with lstat before moving them. The directories must be directories, and browser.db, its WAL, SHM and rollback journal must be regular files if present. A resumed move checks the staged family before publishing it",
-      "checks": [
-        "packages/phone/ios/PhoneSync/Sources/PhoneSync/BrowserDatabaseLocation.swift#sourceFamily",
-        "packages/phone/ios/PhoneSync/Tests/PhoneSyncTests/BrowserDatabaseLocationTests.swift#migration rejects symlinked source directories and family members"
-      ]
-    },
-    {
-      "id": "phone-share:appGroupInbox",
-      "source": "phone-app-group",
-      "detected": false,
-      "guard": "An open item in the App Group inbox becomes an open link only when SharedLink accepts it. The app keeps the fallback file until JavaScript handles and acknowledges the open. A bounded receipt for the signed request UUID suppresses replays after inbox cleanup. An add stays in the native inbox until the app acknowledges a durable SQLite write, and SQLite retains a deletion receipt through native removal and the queued replay window. linkRules checks http(s), control characters and the 32 KiB limit again before opening a link. phone-share:outbox describes how the store reads and retains queued items.",
-      "checks": [
-        "packages/phone/ios/PhoneSystem.swift#private func drainInbox",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/ShareSheetTests.swift#an interrupted open survives a restart before JS acknowledges it"
-      ]
-    },
-    {
-      "id": "phone-share:appGroupSnapshot",
-      "source": "phone-app-group",
-      "detected": false,
-      "guard": "Widgets and the Share sheet use an empty snapshot when System/snapshot.json exceeds 512 KiB, fails to decode or has an unknown version. phone-share:snapshot covers how the writer keeps the file within that limit.",
-      "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#currentVersion"
       ]
     },
     {
@@ -4112,64 +3886,8 @@
       "detected": false,
       "guard": "the page title in browser state and visit payloads crosses the bridge cut to 1,024 UTF-16 units (PagePayloads.pageTitle on both phones). Tab writes cut titles to 1,024 UTF-16 units before SQLite stores them. New and imported history visits use the same title limit and drop URLs over 32 KiB of UTF-8. Sync can still export longer titles from existing rows",
       "checks": [
-        "packages/phone/ios/PagePayloads.swift#pageTitle",
         "packages/phone/android/src/main/java/com/ardia/phone/PagePayloads.kt#pageTitle"
       ]
-    },
-    {
-      "id": "phone-sync:receivedTabs",
-      "source": "sync",
-      "detected": false,
-      "guard": "tabs and history a Mac sends through the sync folder reach the phone's database only with an http(s) address (PhoneBrowsingSource.isSyncable) and their titles are cut to 1,024 characters when the tab is written",
-      "checks": [
-        "packages/phone/ios/PhoneSync/Sources/PhoneSync/PhoneBrowsingSource.swift#isSyncable"
-      ]
-    },
-    {
-      "id": "phone-share:outbox",
-      "source": "phone-app-group",
-      "guard": "SystemStore.pendingInbox reads regular UUID-named files up to 64 KiB. It keeps unreadable files for retry and quarantines files with invalid names, sizes, JSON or mismatched IDs. SystemStore.enqueue accepts only http and https links with a host, strips credentials, and caps titles, identifiers and queue size. Adds have their own quota. ShareDelivery validates the link and target again. It falls back to the Mac's first Space after the Space list settles. The queue uses the same UUID across attempts and only clears a successful send when sync reports publication. Final failures stay on disk until Ardia confirms a notification or the app acknowledges the notice.",
-      "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func pendingInbox",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#static func validated",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SharedLink.swift#public static func check",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/ShareDelivery.swift#public static func decide",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#the inbox refuses anything that is not a web page",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#a full inbox refuses new items and garbage files are cleared"
-      ],
-      "detected": false
-    },
-    {
-      "id": "phone-share:snapshot",
-      "source": "phone-app-group",
-      "guard": "The share extension and widgets read a version 1 snapshot of at most 512 KiB. SystemStore.save bounds and sanitizes the device and Space lists and trims widget tabs to the same byte limit before replacing the file. SystemSnapshot.sanitized limits the share list to 8 devices and 64 Spaces and keeps only valid IDs, bounded labels, recognized colors and receivers listed in the snapshot.",
-      "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func loadSnapshot",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemShared.swift#public func sanitized",
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/SystemSpaces.swift#func sanitized(knownMacs",
-        "packages/phone/ios/ArdiaKit/Tests/ArdiaDesignTests/SystemSharedTests.swift#a snapshot with Spaces round-trips and hostile fields are cleaned on read"
-      ],
-      "detected": false
-    },
-    {
-      "id": "phone-share:outboxSignal",
-      "source": "phone-darwin-notify",
-      "guard": "The app observes com.ardia.browser.ios.share-outbox only to start a drain of its own app group outbox on the main actor; the notification carries nothing, a drain already running absorbs repeats, and every item is checked as in phone-share:outbox, so a stray or repeated post can at most make the app look at its own files again.",
-      "checks": [
-        "packages/phone/ios/ShareOutbox.swift#func observeSignal",
-        "packages/phone/ios/ShareOutbox.swift#func drain"
-      ],
-      "detected": false
-    },
-    {
-      "id": "phone-page:elementFullscreen",
-      "source": "page",
-      "guard": "On iPhone a page's requestFullscreen() is honoured because WKPreferences.isElementFullscreenEnabled is on; WebKit itself requires a user gesture, draws its own exit control and Swipe down to exit banner, and the app reads only WKWebView.fullscreenState (entering or in full screen) to hide its bar, never anything the page sends",
-      "checks": [
-        "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift#configuration.preferences.isElementFullscreenEnabled = true",
-        "packages/phone/ios/PageWatcher.swift#let now = state == .enteringFullscreen || state == .inFullscreen"
-      ],
-      "detected": false
     },
     {
       "id": "native:open-at-login",

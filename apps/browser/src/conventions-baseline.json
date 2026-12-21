@@ -7,24 +7,16 @@
     "packages/phone/android/src/main/java/com/ardia/phone/PageGestures.kt": 1,
     "packages/phone/android/src/main/java/com/ardia/phone/PageView.kt": 1,
     "packages/phone/android/src/main/java/com/ardia/phone/PhonePages.kt": 1,
-    "packages/phone/android/src/main/java/com/ardia/sync/SyncService.kt": 1,
-    "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Blocking/FilterListConverter.swift": 1,
-    "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Blocking/FilterLists.swift": 1,
-    "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Tabs/TabStore.swift": 1,
-    "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/WebTab.swift": 1,
-    "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/SyncService.swift": 1
+    "packages/phone/android/src/main/java/com/ardia/sync/SyncService.kt": 1
   },
   "env": {},
-  "naming": {
-    "packages/phone/ios/ArdiaKit/Sources/ArdiaSync/SyncFolderAccess.swift": 1
-  },
+  "naming": {},
   "comments": {
     "apps/browser/assets/offline-game-pipeline/build_assets.py": 3,
     "apps/browser/assets/offline-game-pipeline/inline.py": 1,
     "apps/browser/assets/offline-game-pipeline/tint_maps.py": 1,
     "apps/dashboard/pipeline/ch_sync.py": 3,
     "apps/dashboard/src/server/triage/replies.ts": 2,
-    "packages/phone/ios/ArdiaKit/Tests/ArdiaBrowserTests/BlockingTests.swift": 2,
     "scripts/agent/cpu-cap": 3,
     "scripts/windows/engine/check_inputs_test.py": 1,
     "scripts/windows/engine/prebuilt_test.py": 1

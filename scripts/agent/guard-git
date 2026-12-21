@@ -1410,21 +1410,6 @@ GENERATED_COPIES = (
         "package": "packages/shaders",
         "modules": ("esbuild",),
     },
-    {
-        "what": "the iPhone app's shared bundles in packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts",
-        "generator": "apps/phone/scripts/bundle-shared.mjs",
-        "check": ("node", "--no-warnings", "apps/phone/scripts/bundle-shared.mjs", "--check"),
-        "regenerate": "node apps/phone/scripts/bundle-shared.mjs",
-        "inputs": (
-            "packages/sync/src",
-            "packages/core/src",
-            "apps/phone/scripts/bundle-shared.mjs",
-            "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts",
-        ),
-        "reads": ("packages/sync/src", "packages/core/src", "apps/phone/scripts/bundle-shared.mjs", "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts"),
-        "package": "apps/phone",
-        "modules": (),
-    },
 )
 COPY_CHECK_TIMEOUT_SECONDS = 45
 

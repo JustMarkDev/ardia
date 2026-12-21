@@ -1,30 +1,25 @@
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "playwright";
 
-function playwrightHeadlessShell() {
-  for (const cache of [join(homedir(), "Library/Caches/ms-playwright"), join(homedir(), ".cache/ms-playwright")]) {
-    if (!existsSync(cache)) continue;
-    for (const dir of readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")).sort().reverse())
-      for (const build of ["chrome-headless-shell-mac-arm64", "chrome-headless-shell-mac-x64", "chrome-headless-shell-linux64", "chrome-linux"]) {
-        const path = join(cache, dir, build, build === "chrome-linux" ? "headless_shell" : "chrome-headless-shell");
-        if (existsSync(path)) return path;
-      }
-  }
-  return null;
-}
+const HEADLESS_SHELL_BUILDS = ["mac-arm64", "mac-x64", "linux64"];
+const INSTALLED = [
+  "/usr/bin/google-chrome",
+  "/usr/bin/google-chrome-stable",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+];
 
-function findChromium() {
-  if (process.env.ARDIA_TEST_CHROMIUM && existsSync(process.env.ARDIA_TEST_CHROMIUM)) return process.env.ARDIA_TEST_CHROMIUM;
-  if (existsSync(chromium.executablePath())) return chromium.executablePath();
-  const shell = playwrightHeadlessShell();
-  if (shell) return shell;
-  return ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path) => existsSync(path)) ?? null;
-}
+const downloadedShells = () =>
+  [join(homedir(), "Library/Caches/ms-playwright"), join(homedir(), ".cache/ms-playwright")]
+    .filter((cache) => existsSync(cache))
+    .flatMap((cache) => readdirSync(cache).filter((dir) => dir.startsWith("chromium_headless_shell-")).sort().reverse().map((dir) => join(cache, dir)))
+    .flatMap((dir) => HEADLESS_SHELL_BUILDS.map((build) => join(dir, `chrome-headless-shell-${build}`, "chrome-headless-shell")));
 
-const chromiumPath = findChromium();
+export const CHROMIUM = [process.env.ARDIA_TEST_CHROMIUM, ...downloadedShells(), ...INSTALLED].find((path) => path && existsSync(path)) ?? null;
 
-export const CHROMIUM_MISSING = chromiumPath === null && !process.env.CI && "no Chromium for Playwright (install Playwright's or set ARDIA_TEST_CHROMIUM)";
+if (!CHROMIUM && process.env.CI) throw new Error("this CI job has no Chromium: run the test on a runner with Google Chrome or set ARDIA_TEST_CHROMIUM");
 
-export const launchChromium = (options = {}) => chromium.launch({ executablePath: chromiumPath, headless: true, ...options });
+export const CHROMIUM_MISSING = !CHROMIUM && "no Chromium (install Google Chrome or set ARDIA_TEST_CHROMIUM)";

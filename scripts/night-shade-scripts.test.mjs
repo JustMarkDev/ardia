@@ -6,7 +6,6 @@ import vm from "node:vm";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const NATIVE_SOURCE = "apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift";
-const EXPO_SOURCE = "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Web/NightShade.swift";
 const STYLE_ID = "ardia-night-shade";
 const WHITE = "rgb(255, 255, 255)";
 const DARK = "rgb(17, 17, 17)";
@@ -63,7 +62,6 @@ function createPage({ host, prefersDark = true, handlerName, inlineBackground = 
     root,
     head: null,
     body: null,
-    links: [],
     readyState: "loading",
     posted: [],
     pendingAnswers: [],
@@ -74,7 +72,7 @@ function createPage({ host, prefersDark = true, handlerName, inlineBackground = 
   const backgroundOf = (element) => {
     if (element !== root) return inlineBackground;
     if (find(root, STYLE_ID)) return WHITE;
-    return page.links.reduce((color, link) => (link.sheet && link.background ? link.background : color), TRANSPARENT);
+    return TRANSPARENT;
   };
 
   const receive = (name, sent) => {
@@ -101,7 +99,7 @@ function createPage({ host, prefersDark = true, handlerName, inlineBackground = 
     },
     getElementById: (id) => find(root, id),
     createElement: (tagName) => new FakeElement(tagName),
-    querySelectorAll: () => page.links,
+    querySelectorAll: () => [],
     addEventListener: addListener("document"),
   };
 
@@ -151,21 +149,9 @@ function createPage({ host, prefersDark = true, handlerName, inlineBackground = 
       page.head = root.appendChild(new FakeElement("head"));
       mutate();
     },
-    addStylesheet() {
-      const link = page.head.appendChild(new FakeElement("link"));
-      link.rel = "stylesheet";
-      page.links.push(link);
-      mutate();
-      return link;
-    },
     startBody() {
       page.body = root.appendChild(new FakeElement("body"));
       mutate();
-    },
-    loadStylesheet(link, background) {
-      link.sheet = {};
-      link.background = background ?? null;
-      dispatch("document", "load", { target: link }, true);
     },
     domContentLoaded() {
       page.readyState = "interactive";
@@ -190,12 +176,6 @@ function createPage({ host, prefersDark = true, handlerName, inlineBackground = 
 function nativePage({ start, host = "light.example", ...options }) {
   const page = createPage({ host, handlerName: "ardiaNightShade", ...options });
   page.run(bake(pageScript(NATIVE_SOURCE), "__ARDIA_NIGHT_SHADE_START__", start));
-  return page;
-}
-
-function expoPage({ baked, host = "site.example", ...options }) {
-  const page = createPage({ host, handlerName: "ardiaPage", ...options });
-  page.run(bake(pageScript(EXPO_SOURCE), "__ARDIA_NIGHT_SHADE_BAKED__", baked));
   return page;
 }
 
@@ -295,67 +275,5 @@ describe("the native iPhone app's Night Shade script", () => {
     assert.equal(page.isShaded(), false);
     page.run(`window.__ardiaNightShade("always")`);
     assert.equal(page.isShaded(), true);
-  });
-});
-
-describe("the Expo iPhone app's Night Shade script", () => {
-  test("shades a site with a light verdict at document start", () => {
-    const page = expoPage({ baked: { mode: "always", verdict: "light" } });
-    assert.equal(page.isShaded(), true);
-  });
-
-  test("leaves a site with a dark verdict alone", () => {
-    const page = expoPage({ baked: { mode: "always", verdict: "dark" }, inlineBackground: DARK });
-    page.startHead();
-    page.startBody();
-    assert.equal(page.isShaded(), false);
-  });
-
-  test("shades a site with no verdict once its stylesheet has loaded, not at DOMContentLoaded", async () => {
-    const page = expoPage({ baked: { mode: "always", verdict: null } });
-    page.startHead();
-    const sheet = page.addStylesheet();
-    page.startBody();
-    assert.equal(page.isShaded(), false, "the colours are unknown while the stylesheet loads");
-    page.loadStylesheet(sheet, WHITE);
-    assert.equal(page.isShaded(), true, "light as soon as the stylesheet says so");
-    page.domContentLoaded();
-    await page.flush();
-    assert.equal(page.isShaded(), true);
-    assert.deepEqual(page.reports().at(-1), { type: "nightShadeVerdict", verdict: "light" });
-  });
-
-  test("never shades a site with no verdict whose stylesheet makes it dark", async () => {
-    const page = expoPage({ baked: { mode: "always", verdict: null } });
-    page.startHead();
-    const sheet = page.addStylesheet();
-    page.startBody();
-    page.loadStylesheet(sheet, DARK);
-    assert.equal(page.isShaded(), false);
-    page.domContentLoaded();
-    await page.flush();
-    assert.equal(page.isShaded(), false);
-    assert.deepEqual(page.reports().at(-1), { type: "nightShadeVerdict", verdict: "dark" });
-  });
-
-  test("lifts an early shade when a later stylesheet gives the page a dark look", () => {
-    const page = expoPage({ baked: { mode: "always", verdict: null } });
-    page.startHead();
-    const first = page.addStylesheet();
-    const second = page.addStylesheet();
-    page.startBody();
-    page.loadStylesheet(first, WHITE);
-    assert.equal(page.isShaded(), true);
-    page.loadStylesheet(second, DARK);
-    assert.equal(page.isShaded(), false);
-  });
-
-  test("does not guess while every stylesheet is still loading", () => {
-    const page = expoPage({ baked: { mode: "always", verdict: null } });
-    page.startHead();
-    page.addStylesheet();
-    page.addStylesheet();
-    page.startBody();
-    assert.equal(page.isShaded(), false);
   });
 });

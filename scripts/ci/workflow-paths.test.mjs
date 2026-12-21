@@ -3819,9 +3819,6 @@ test("Checks keeps every root test and downloads release movies only on shard on
     "packages/sync/package.json",
     "packages/sync/src/scope.ts",
     "packages/shaders/package.json",
-    "packages/phone/package.json",
-    "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-sync.js",
-    "packages/phone/android/scripts/sync-bundle-register.mjs",
     "scripts/security/hostile-inputs.mjs",
   ];
   assert.deepEqual(

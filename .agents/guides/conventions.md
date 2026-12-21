@@ -92,7 +92,7 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
   modules are `camelCase.ts`, and platform twins add their suffix (`.macos`, `.ios`, `.windows`, `.linux`, `.win`,
   `.mac`, `.desktop`, `.web`, `.native`).
 - At most 400 lines per TS/TSX file (`apps/browser/src`, `packages/*/src`), 600 per native file (`crates/**/*.rs`,
-  `packages/phone` for iPhone's Swift and Android's Kotlin and Java alike, `engine/ardiacore/src`,
+  `packages/phone` for Android's Kotlin and Java, `engine/ardiacore/src`,
   `engine/chromium/src`). Tests, fixtures and generated files are exempt, and so is
   `packages/ardiacore/ios/page_script.js` (injected as one closure into every frame so its helpers share builtins
   captured before page code runs) and `packages/core/src/suggest.reference.ts` (the frozen spec `suggest.property.test.ts`

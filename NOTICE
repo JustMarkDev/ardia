@@ -29,9 +29,8 @@ Ardia builds on and ships third-party software under its own licenses, including
 - The !bang list by Kagi Search and imput (MIT, see third_party/bangs/LICENSE), from Helium's
   services.helium.imput.net/bangs.json: a snapshot in packages/core/src/bangList.json
 - liquid-dom by Andras Prifer (MIT, see third_party/liquid-dom/LICENSE), https://github.com/AndrewPrifer/liquid-dom:
-  the phone apps' Liquid Glass lens and rim light are a port of its glass shader's height profile, refraction
-  and specular math (packages/phone/android/src/main/java/com/ardia/phone/LiquidGlass.kt on Android,
-  packages/phone/ios/ArdiaKit/Sources/ArdiaDesign/LiquidGlassShader.swift on iPhone)
+  Android's Liquid Glass lens and rim light are a port of its glass shader's height profile, refraction
+  and specular math (packages/phone/android/src/main/java/com/ardia/phone/LiquidGlass.kt)
 - liquid-glass by Bilal Abdullah Gürşen (MIT, see third_party/liquid-glass/LICENSE), https://github.com/bilalgursen/liquid-glass:
   its shared WebGL2 glass engine and DOM snapshot, vendored from commit 6b3913ff171ad592a4d8c8b8a9d72fb64647c305 with a
   leading `// @ts-nocheck` and Ardia's patches (listeners released on WebGL context loss and once no glass is left, no

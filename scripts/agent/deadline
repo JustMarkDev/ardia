@@ -16,7 +16,7 @@
 # leaves the tree and has its parent exit, all within the same 100 ms. Exits with the command's status, or 124 at the
 # deadline.
 #
-#   scripts/agent/deadline -- swift test --package-path packages/phone/ios/ArdiaKit --scratch-path /tmp/me-ardiakit
+#   scripts/agent/deadline -- swift test --package-path packages/sync --scratch-path /tmp/me-sync
 #   scripts/agent/deadline --timeout 300 -- xcodebuild test …
 set -uo pipefail
 

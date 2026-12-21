@@ -6,8 +6,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsrs -p .",
-    "test:portable": "node --test \"src/**/*.test.ts\" && pnpm run test:bundle",
-    "test:bundle": "ARDIA_SYNC_BUNDLE=../phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/ardia-sync.js node --import ../phone/android/scripts/sync-bundle-register.mjs --test --test-reporter=dot src/companion/companion.test.ts",
+    "test:portable": "node --test \"src/**/*.test.ts\"",
     "test": "../core-rs/scripts/build-xcframework.sh && swift test --scratch-path \"${TMPDIR:-/tmp}/ardia-sync-swiftpm\" && pnpm run test:portable && node scripts/legacy-migration-e2e.mjs"
   },
   "devDependencies": {

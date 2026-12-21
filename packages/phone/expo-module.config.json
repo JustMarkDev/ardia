@@ -1,9 +1,0 @@
-{
-  "platforms": ["android", "ios"],
-  "android": {
-    "modules": ["com.ardia.phone.PageViewModule", "com.ardia.phone.BlockingModule", "com.ardia.phone.DownloadsModule", "com.ardia.phone.SyncModule", "com.ardia.phone.SystemModule", "com.ardia.phone.DefaultBrowserModule", "com.ardia.phone.ScanModule", "com.ardia.phone.SpeechModule", "com.ardia.phone.FaviconModule", "com.ardia.phone.NetworkModule", "com.ardia.phone.ClipboardModule", "com.ardia.phone.LookModule", "com.ardia.phone.LegacyModule", "com.ardia.phone.KeyboardModule", "com.ardia.phone.CompletingFieldModule", "com.ardia.phone.AccessibilityModule", "com.ardia.phone.FadeModule", "com.ardia.phone.BackModule", "com.ardia.phone.SettingsUIModule", "com.ardia.phone.MotionModule", "com.ardia.phone.BrowseForMeModule", "com.ardia.phone.MaterialModule", "com.ardia.phone.LoginsModule", "com.ardia.phone.AppIconModule", "com.ardia.phone.ArdiaHapticsModule"]
-  },
-  "ios": {
-    "modules": ["PageViewModule", "BlockingModule", "DownloadsModule", "SystemModule", "DefaultBrowserModule", "LegacyModule", "SyncModule", "ScanModule", "LookModule", "SpeechModule", "CompletingFieldModule", "PhoneNetworkModule", "FadeModule", "PasteButtonModule", "PhoneClipboardModule", "MenusModule", "MotionModule", "SettingsUIModule", "ScreenLayoutModule", "SearchStageModule", "SystemGlassModule", "GlassGroupModule", "BrowseForMeModule", "PhoneSymbolModule", "IncognitoEyesModule", "AppIconModule", "LoginsModule", "PageLoadingModule", "TabDragModule", "ArdiaHapticsModule"]
-  }
-}
