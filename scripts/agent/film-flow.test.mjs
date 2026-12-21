@@ -40,6 +40,7 @@ import {
   parseArgs,
   pickTapVideo,
   actionForSide,
+  paramsForSide,
   requestWithFallback,
   resolveWarmBefore,
 } from "./film-flow-lib.mjs";
@@ -55,6 +56,7 @@ const EXPECTED_SCENARIOS = [
   "ntp-whats-sent",
   "settings-updates",
   "settings-general",
+  "settings-profile-theme",
   "group-merge",
   "split-view",
   "swipe-history",
@@ -100,13 +102,23 @@ test("a step with a fallback asks the older method when the newer one fails, and
   assert.deepEqual(await requestWithFallback(direct, () => next++, action, {}, saved), { tabId: "tab-3" });
 });
 
+test("Before can aim the same step at the old layout while After keeps the scenario's params", () => {
+  const press = { type: "rpc", method: "input", params: { actions: [{ type: "click", x: 10, y: 20 }] } };
+  const aimed = { ...press, beforeParams: { actions: [{ type: "click", x: 30, y: 40 }] } };
+  assert.deepEqual(paramsForSide(aimed, "before"), aimed.beforeParams);
+  assert.deepEqual(paramsForSide(aimed, "after"), press.params);
+  assert.deepEqual(paramsForSide(press, "before"), press.params);
+  assert.deepEqual(paramsForSide({ type: "rpc", method: "status" }, "after"), {});
+});
+
 test("a scenario that holds its frames pads both sides so a static window still spans the scenario", () => {
   const held = buildSideBySideFilterGraph({ holdSec: 27 });
   assert.match(held, /\[0:v\]setpts=PTS-STARTPTS,fps=60,tpad=stop_mode=clone:stop_duration=27,setsar=1\[left_t\]/);
   assert.match(held, /\[1:v\]setpts=PTS-STARTPTS,fps=60,tpad=stop_mode=clone:stop_duration=27,setsar=1\[right_t\]/);
   assert.doesNotMatch(buildSideBySideFilterGraph(), /tpad/);
-  assert.equal(SCENARIOS["settings-filter-lists"].holdSec, 27);
-  for (const name of EXPECTED_SCENARIOS.filter((scenario) => scenario !== "settings-filter-lists")) {
+  const holds = { "settings-filter-lists": 27, "settings-profile-theme": 2 };
+  for (const [name, seconds] of Object.entries(holds)) assert.equal(SCENARIOS[name].holdSec, seconds);
+  for (const name of EXPECTED_SCENARIOS.filter((scenario) => !(scenario in holds))) {
     assert.equal(SCENARIOS[name].holdSec, undefined, `${name} keeps its own length`);
   }
 });

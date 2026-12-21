@@ -1459,39 +1459,17 @@ fn profile_colour(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
     else {
         return div().into_any_element();
     };
-    let preset = target.preset;
-    let detail = target.detail();
-    let chosen = Some(preset);
-    let edited = target
-        .stored
-        .as_deref()
-        .map(|theme| crate::primitives::theme_bridge::hsla(theme.accent()));
-    let swatch_row = div()
-        .debug_selector(move || format!("setting:{}", row.id))
-        .child(
-            FormRow::new(SharedString::from(format!("setting:{}", row.id)), &p)
-                .title(rows::shown_keys(row.title))
-                .description(detail)
-                .reveal(view.flash_glow(row.id))
-                .child(te::swatches(&view.emit, &profile_id, chosen, edited)),
-        )
-        .into_any_element();
-    let editor = div()
-        .p(px(space::L))
-        .child(te::editor(
-            &view.emit,
-            &view.host,
-            target,
-            view.theme_stop,
-            &p,
-        ))
-        .into_any_element();
+    let editor = div().child(te::editor(
+        &view.emit,
+        &view.host,
+        target,
+        view.theme_stop,
+        &p,
+        te::arc_button(view, profile_id),
+    ));
     div()
-        .child(
-            crate::primitives::list::group_header(&p, "Theme", None)
-                .child(te::arc_button(view, profile_id)),
-        )
-        .child(group(&p, vec![swatch_row, editor]))
+        .child(crate::primitives::list::group_header(&p, "Theme", None))
+        .child(revealed_block(view, row, editor))
         .into_any_element()
 }
 

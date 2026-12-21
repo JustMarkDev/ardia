@@ -36,6 +36,7 @@ fn open_settings_editor(browser: &Browser, cx: &mut TestAppContext) -> VisualTes
         ..ScrollEvent::default()
     });
     visual.run_until_parked();
+    super::settings_profiles::open_color_controls(&mut visual);
     visual
 }
 
@@ -102,10 +103,7 @@ fn settings_hex_field_shows_the_selected_stop_and_applies_typed_hex(cx: &mut Tes
         .preset()
         .spec()
         .swatch;
-    let preset = ProfileTheme::starting(swatch).look.stops[0]
-        .color
-        .to_rgba()
-        .to_hex_rgb();
+    let preset = swatch.to_hex_rgb();
     let mut visual = open_settings_editor(&browser, cx);
 
     focus(&mut visual, SETTINGS_HEX);
@@ -242,6 +240,7 @@ fn open_personalize(browser: &Browser, cx: &mut TestAppContext) -> VisualTestCon
         .expect("Personalize button");
     visual.simulate_click(button.center(), Modifiers::none());
     visual.run_until_parked();
+    super::settings_profiles::open_color_controls(&mut visual);
     visual
 }
 
@@ -293,17 +292,17 @@ fn personalize_clicking_the_panel_commits_the_hex_draft(cx: &mut TestAppContext)
     let panel = visual
         .debug_bounds("personalize-panel")
         .expect("the Personalize panel");
-    let heading = point(
-        panel.left() + px(PANEL_HEADING_INSET),
-        panel.top() + px(PANEL_HEADING_INSET),
+    let padding = point(
+        panel.left() + px(PANEL_INSET),
+        panel.top() + px(PANEL_INSET),
     );
-    visual.simulate_click(heading, Modifiers::none());
+    visual.simulate_click(padding, Modifiers::none());
     visual.run_until_parked();
 
     assert_eq!(
         first_stop_hex(&browser, &profile).as_deref(),
         Some("#00AA77"),
-        "clicking the panel heading blurs the field and commits the draft"
+        "clicking the panel padding blurs the field and commits the draft"
     );
     assert!(
         visual.debug_bounds("personalize-panel").is_some(),
@@ -313,7 +312,7 @@ fn personalize_clicking_the_panel_commits_the_hex_draft(cx: &mut TestAppContext)
     assert_eq!(field_text(&mut visual), "#00AA77");
 }
 
-const PANEL_HEADING_INSET: f32 = 22.0;
+const PANEL_INSET: f32 = 8.0;
 
 fn twin_stop_theme(browser: &Browser) -> (ProfileTheme, String) {
     let profile = browser.state().profile_order[0].clone();

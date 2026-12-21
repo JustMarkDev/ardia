@@ -241,16 +241,23 @@ impl OnboardingWindowView {
                 now,
             );
             running |= waiting;
-            let profile = self.state.profile(self.profile().as_str()).cloned();
-            let accent = profile
-                .as_ref()
-                .map_or(ardia_theme::ProfileColor::Plum.spec().swatch, |p| {
-                    ardia_theme::profile_accent(p.look())
-                });
+            let id = self.profile();
+            let profile = self.state.profile(id.as_str());
+            let draft = crate::theme_editor::LiveTheme::draft(id.as_str(), cx);
+            let accent = draft.map_or_else(
+                || {
+                    profile.map_or(ardia_theme::ProfileColor::Plum.spec().swatch, |p| {
+                        ardia_theme::profile_accent(p.look())
+                    })
+                },
+                |theme| theme.accent(),
+            );
             let inputs = super::mock::MockInputs {
                 settings: &shown,
                 accent,
-                custom: profile.as_ref().and_then(|p| p.theme.clone()),
+                custom: draft
+                    .cloned()
+                    .or_else(|| profile.and_then(|p| p.theme.clone())),
                 system_dark: crate::look::system_dark(window.appearance()),
             };
             let host = self.host.clone();

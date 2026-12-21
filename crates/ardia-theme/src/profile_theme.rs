@@ -1221,6 +1221,16 @@ impl Theme {
         adaptive_ink: bool,
     ) -> Self {
         let shown = custom.shown(app_dark, source);
+        Self::custom_shown(custom, color, &shown, source, adaptive_ink)
+    }
+
+    pub fn custom_shown(
+        custom: &Arc<ProfileTheme>,
+        color: ProfileColor,
+        shown: &ShownLook,
+        source: LookSource,
+        adaptive_ink: bool,
+    ) -> Self {
         let dark = shown.dark;
         let look = &shown.look.look;
         let preset = Theme::preset(ThemeFamily::Preset(color), dark);

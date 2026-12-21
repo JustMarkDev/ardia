@@ -16,7 +16,7 @@ use ardia_state::windows::WindowKind;
 use ardia_theme::layout::command_bar;
 use ardia_theme::motion::Spring;
 use ardia_theme::profile_theme::ThemeFamily;
-use ardia_theme::winter_icon::WinterMarkLayer;
+use ardia_theme::winter_icon::{WinterIconThemeKey, WinterMarkLayer};
 use ardia_theme::{ProfileColor, RgbaColor};
 use gpui::{
     AnyElement, Image, ImageFormat, IntoElement, ParentElement, RenderOnce, Styled, div, img,
@@ -231,6 +231,12 @@ struct Mark {
     at: Rect,
 }
 
+#[derive(Default)]
+struct MarkFrames {
+    pending: Option<WinterIconThemeKey>,
+    shown: Option<[Arc<gpui::RenderImage>; 3]>,
+}
+
 impl RenderOnce for Mark {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let seconds = if cx.reduce_motion() {
@@ -241,8 +247,26 @@ impl RenderOnce for Mark {
         if seconds < INTRO_LENGTH {
             window.request_animation_frame();
         }
-        let accent = self.accent;
-        let dark = self.dark;
+        let frames = window.use_keyed_state(
+            gpui::SharedString::from(format!("ntp-mark:{}", self.tab.as_str())),
+            cx,
+            |_, _| MarkFrames::default(),
+        );
+        let current = WinterIconThemeKey::from_rgba(self.accent, self.dark);
+        let pending = frames.read(cx).pending.filter(|key| *key != current);
+        for key in pending.into_iter().chain([current]) {
+            let layers = MarkLayer::PAINT_ORDER.map(|layer| {
+                themed_mark_layer(key.accent(), key.dark, layer).use_render_image(window, cx)
+            });
+            let [Some(sun), Some(back), Some(front)] = layers else {
+                frames.update(cx, |state, _| state.pending = Some(key));
+                break;
+            };
+            frames.update(cx, |state, _| {
+                state.pending = None;
+                state.shown = Some([sun, back, front]);
+            });
+        }
         div()
             .id("ntp-mark")
             .debug_selector(|| "ntp-mark".into())
@@ -252,18 +276,23 @@ impl RenderOnce for Mark {
             .w(px(self.at.w))
             .h(px(self.at.h))
             .overflow_hidden()
-            .children(MarkLayer::PAINT_ORDER.iter().map(move |&layer| {
-                let (x, y) = if seconds < INTRO_LENGTH {
-                    intro_offsets(layer, seconds)
-                } else {
-                    (0.0, 0.0)
-                };
-                img(themed_mark_layer(accent, dark, layer))
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .size(px(MARK_SIZE))
-            }))
+            .children(
+                MarkLayer::PAINT_ORDER
+                    .into_iter()
+                    .zip(frames.read(cx).shown.iter().flatten().cloned())
+                    .map(move |(layer, image)| {
+                        let (x, y) = if seconds < INTRO_LENGTH {
+                            intro_offsets(layer, seconds)
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        img(image)
+                            .absolute()
+                            .left(px(x))
+                            .top(px(y))
+                            .size(px(MARK_SIZE))
+                    }),
+            )
     }
 }
 

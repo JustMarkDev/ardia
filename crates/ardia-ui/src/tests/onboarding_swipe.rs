@@ -312,18 +312,11 @@ fn small_and_large_windows_hand_over_from_where_the_section_was(cx: &mut TestApp
 
 #[gpui::test]
 fn a_section_taller_than_a_small_window_scrolls_inside_before_it_turns(cx: &mut TestAppContext) {
-    let mut onboarding = Onboarding::sized(cx, Some((760.0, 480.0)));
+    let mut onboarding = Onboarding::sized(cx, Some((760.0, 360.0)));
     let room = f32::from(onboarding.bounds("onboarding-sections").size.height);
-    let mut tall = false;
-    for _ in 0..12 {
-        if f32::from(onboarding.bounds("onboarding-active").size.height) > room {
-            tall = true;
-            break;
-        }
-        onboarding.visual.simulate_keystrokes("down");
-        onboarding.settle();
-    }
-    assert!(tall, "some question is taller than a 480-point window");
+    onboarding.visual.simulate_keystrokes("down");
+    onboarding.settle();
+    assert!(f32::from(onboarding.bounds("onboarding-active").size.height) > room);
     let index = onboarding.index();
     let rest = onboarding.top("onboarding-active");
     onboarding.swipe(&[-20.0; 5]);

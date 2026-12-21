@@ -29,6 +29,13 @@ fn click(v: &mut VisualTestContext, sel: &str) {
     click_at(v, pos);
 }
 
+pub(super) fn open_color_controls(v: &mut VisualTestContext) {
+    let pad = bounds(v, "theme-pad").center();
+    v.simulate_mouse_down(pad, MouseButton::Right, Modifiers::none());
+    v.simulate_mouse_up(pad, MouseButton::Right, Modifiers::none());
+    v.run_until_parked();
+}
+
 fn scroll_card(v: &mut VisualTestContext, dy: f32) {
     let position = bounds(v, "settings-card").center();
     v.simulate_event(ScrollEvent {
@@ -199,6 +206,8 @@ fn keeping_the_readable_theme_does_not_widen_the_profile_editor(cx: &mut TestApp
     apply("light");
     v.run_until_parked();
     scroll_card(&mut v, -415.);
+    open_color_controls(&mut v);
+    click(&mut v, "theme-profile");
     let light = bounds(&mut v, "theme-preview");
     assert!(v.debug_bounds("theme-mode-note").is_none());
 
@@ -1005,6 +1014,8 @@ fn texture_menus_merge_live_store_and_follow_appearance_switch(cx: &mut TestAppC
         set_theme(h, &p, Some(plum_theme(0.25, ThemeTexture::Grain)));
     });
     let mut v = open_personalize(&browser, cx);
+    open_color_controls(&mut v);
+    click(&mut v, "theme-finish");
     let btn = personalize_bounds(&mut v, &browser, "texture");
     click_at(&mut v, btn.center());
     let profile = first_profile(&browser.host);
@@ -1036,6 +1047,8 @@ fn texture_menus_merge_live_store_and_follow_appearance_switch(cx: &mut TestAppC
             v.simulate_appearance_change(WindowAppearance::Light);
             click(&mut v, "settings-pane:Profiles");
             scroll_card(&mut v, -450.);
+            open_color_controls(&mut v);
+            click(&mut v, "theme-finish");
             let b = bounds(&mut v, "settings-theme-texture");
             (Some(h), v, b)
         } else {
@@ -1044,6 +1057,8 @@ fn texture_menus_merge_live_store_and_follow_appearance_switch(cx: &mut TestAppC
             let mut v = browser.visual(cx);
             v.simulate_appearance_change(WindowAppearance::Light);
             click(&mut v, "ntp-customize");
+            open_color_controls(&mut v);
+            click(&mut v, "theme-finish");
             let b = personalize_bounds(&mut v, &browser, "texture");
             (None, v, b)
         };
@@ -1146,12 +1161,20 @@ fn noise_slider_at_zero_preserves_untouched_clears_unsaved_and_keeps_synced_them
 
         v.update(|w, cx| {
             w.dispatch_event(mouse_event(0, high), cx);
-            assert!(theme_of(&browser.host, &profile).is_some());
+            assert!(untouched());
             w.dispatch_event(mouse_event(1, zero), cx);
             w.dispatch_event(mouse_event(2, zero), cx);
         });
         v.run_until_parked();
         assert!(theme_of(&browser.host, &profile).is_none());
+
+        click_at(&mut v, high);
+        assert!(
+            theme_of(&browser.host, &profile).is_some_and(|theme| theme.look.grain > 0.9),
+            "releasing on the grain track saves the grain"
+        );
+        set_theme(&browser.host, &profile, None);
+        v.run_until_parked();
 
         let sync_zero =
             |v: &mut VisualTestContext, rect: Bounds<Pixels>, want: &Arc<ProfileTheme>| {
@@ -1226,6 +1249,8 @@ fn fitted_popup_settings_texture(cx: &mut TestAppContext) {
     let (host, _, mut v) = settings(cx, |_| {});
     assert!(!host.native_menus());
     scroll_card(&mut v, -450.);
+    open_color_controls(&mut v);
+    click(&mut v, "theme-finish");
     click(&mut v, "settings-theme-texture");
     click(&mut v, "menu-item:denim");
     assert_eq!(
@@ -1237,6 +1262,9 @@ fn fitted_popup_settings_texture(cx: &mut TestAppContext) {
 #[gpui::test]
 fn fitted_popup_empty_arc_menu_ignores_enter_and_closes_on_escape(cx: &mut TestAppContext) {
     let (_, _, mut v) = settings(cx, |_| {});
+    scroll_card(&mut v, -450.);
+    open_color_controls(&mut v);
+    click(&mut v, "theme-profile");
     click(&mut v, "theme-import-arc");
     v.simulate_keystrokes("enter");
     v.run_until_parked();
@@ -1250,6 +1278,8 @@ fn fitted_popup_empty_arc_menu_ignores_enter_and_closes_on_escape(cx: &mut TestA
 fn fitted_popup_personalize_texture(cx: &mut TestAppContext) {
     let browser = Browser::open_with(cx, |_| {});
     let mut v = open_personalize(&browser, cx);
+    open_color_controls(&mut v);
+    click(&mut v, "theme-finish");
     let btn = personalize_bounds(&mut v, &browser, "texture");
     click_at(&mut v, btn.center());
     click(&mut v, "menu-item:tweed");
@@ -1281,6 +1311,8 @@ fn native_popup_profile_and_texture_keep_host_choices(cx: &mut TestAppContext) {
         ProfileColor::Green
     );
     scroll_card(&mut v, -450.);
+    open_color_controls(&mut v);
+    click(&mut v, "theme-finish");
     click(&mut v, "settings-theme-texture");
     assert!(host.resolve_menu(None));
     v.run_until_parked();

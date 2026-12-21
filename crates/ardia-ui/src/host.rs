@@ -1,4 +1,4 @@
-use crate::window::swipe_overlay::{PageSwipe, SwipeHaptic, SwipeList};
+use crate::window::swipe_overlay::{DetentWeight, PageSwipe, SwipeHaptic, SwipeList};
 use std::sync::Arc;
 
 use ardia_engine::{
@@ -971,6 +971,8 @@ pub trait UiHost: Send + Sync + 'static {
     }
 
     fn swipe_haptic(&self, _haptic: SwipeHaptic) {}
+
+    fn detent_haptic(&self, _fallback: SwipeHaptic, _weight: DetentWeight) {}
 
     fn frozen_picture(&self, _window_id: &WindowId) -> Option<Arc<Image>> {
         None

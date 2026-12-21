@@ -1,33 +1,45 @@
+mod gesture;
+mod live;
+pub(crate) use live::LiveTheme;
 pub mod hex;
+mod motion;
+mod palette;
+mod presets;
+pub use presets::preset_label;
+pub(crate) use presets::profile_presets;
+mod surface;
 mod texture_picker;
 use texture_picker::TexturePicker;
+
+use gesture::{Gesture, Part, adjustable};
+use surface::diameter;
+pub use surface::{pad_image, pad_pixels};
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use ardia_theme::profile_theme::{
-    MAX_THEME_STOPS, PAD_LIGHTNESS, ThemeColor, ThemeMode, ThemeStop, pad_color, pad_position,
-    stop_lightness,
+    MAX_THEME_STOPS, ThemeColor, ThemeMode, ThemeStop, pad_color, pad_position, stop_lightness,
 };
-use ardia_theme::{ProfileTheme, RgbaColor, ThemeLook, ThemeTexture};
+use ardia_theme::{ProfileColor, ProfileTheme, RgbaColor, ThemeLook, ThemeTexture};
 use gpui::{
-    AnyElement, App, Bounds, DragMoveEvent, FontWeight, Image, ImageFormat, IntoElement,
-    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels, SharedString, Styled, Window,
-    canvas, div, img, prelude::*,
+    AnyElement, App, Bounds, Div, FontWeight, Image, ImageFormat, IntoElement, MouseButton,
+    ParentElement, Pixels, RenderOnce, SharedString, Stateful, Styled, Window, canvas, div, img,
+    prelude::*,
 };
 
 use crate::look::Palette;
-
-use crate::primitives::controls::EmptyDrag;
+use crate::primitives::a11y::{Accessible, Role};
+use crate::primitives::controls::{IconButton, PushButton, Slider, Toggle, tooltip};
+use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::space;
+use crate::primitives::tokens::{radius, space};
 use crate::scale::px;
+use ardia_theme::tokens::{icon_button, opacity, system};
 
-type Slide = Rc<dyn Fn(f64, bool, &mut Window, &mut App)>;
-
-pub const PAD: f32 = 172.0;
-pub const KNOB: f32 = 22.0;
+pub const PAD: f32 = 272.0;
+pub const KNOB: f32 = 36.0;
 pub const LABEL: f32 = 112.0;
 pub const LIGHTNESS_STEPS: usize = 24;
 pub const THUMB: f32 = 14.0;
@@ -40,6 +52,16 @@ const SAME_ANGLE: f64 = 0.5;
 
 pub type TexturePick = Rc<dyn Fn(ThemeTexture, &mut Window, &mut App)>;
 pub type Change = Rc<dyn Fn(ProfileTheme, bool, &mut Window, &mut App)>;
+pub(crate) type Details = Box<dyn FnOnce(&ProfileTheme) -> AnyElement>;
+pub type ChoosePreset = Rc<dyn Fn(ProfileColor, &mut Window, &mut App)>;
+
+pub struct Presets {
+    pub prefix: &'static str,
+    pub chosen: Option<ProfileColor>,
+    pub choose: ChoosePreset,
+}
+
+pub type ResolveLook = Rc<dyn Fn(&ProfileTheme) -> ardia_theme::profile_theme::ShownLook>;
 pub type Pick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -175,72 +197,22 @@ pub(crate) fn bmp(width: usize, height: usize, bgra: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn pad_pixels(side: usize) -> Vec<u8> {
-    let mut bgra = vec![0u8; side * side * 4];
-    let half = side as f64 / 2.0;
-    for row in 0..side {
-        for col in 0..side {
-            let (x, y) = (
-                (col as f64 + 0.5) / side as f64,
-                (row as f64 + 0.5) / side as f64,
-            );
-            let r = ((col as f64 + 0.5) - half).hypot((row as f64 + 0.5) - half);
-            let alpha = (half - r + 0.5).clamp(0.0, 1.0);
-            if alpha <= 0.0 {
-                continue;
-            }
-            let c = pad_color(x, y, PAD_LIGHTNESS);
-            let i = (row * side + col) * 4;
-            let channel = |v: f64| (v.clamp(0.0, 1.0) * alpha * 255.0).round() as u8;
-            bgra[i] = channel(c.b);
-            bgra[i + 1] = channel(c.g);
-            bgra[i + 2] = channel(c.r);
-            bgra[i + 3] = (alpha * 255.0).round() as u8;
-        }
-    }
-    bgra
-}
-
-pub fn pad_image() -> Arc<Image> {
-    static PAD_IMAGE: OnceLock<Arc<Image>> = OnceLock::new();
-    Arc::clone(PAD_IMAGE.get_or_init(|| {
-        let side = (PAD * 2.0) as usize;
-        Arc::new(Image::from_bytes(
-            ImageFormat::Bmp,
-            bmp(side, side, &pad_pixels(side)),
-        ))
-    }))
-}
-
 pub struct ThemeEditor {
     pub id: SharedString,
     pub subject: SharedString,
+    pub editing_dark: Option<bool>,
     pub theme: ProfileTheme,
     pub start: Option<ProfileTheme>,
     pub selected: usize,
-    pub stacked: bool,
+    pub presets: Presets,
     pub p: Palette,
+    pub host: Arc<dyn crate::host::UiHost>,
+    pub shown: ResolveLook,
     pub on_change: Change,
     pub on_select: Pick,
     pub on_reset: Option<Action>,
-    pub host: Arc<dyn crate::host::UiHost>,
     pub on_texture: TexturePick,
     pub native_form: bool,
-}
-
-#[derive(Clone, Copy)]
-struct PadDrag(u64);
-#[derive(Clone, Copy)]
-struct TrackDrag(u64);
-#[derive(Clone, Copy)]
-struct DialDrag(u64);
-
-fn key(id: &str, part: &str) -> u64 {
-    format!("{id}:{part}")
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-            (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-        })
 }
 
 fn label(text: &'static str, p: &Palette) -> AnyElement {
@@ -250,100 +222,6 @@ fn label(text: &'static str, p: &Palette) -> AnyElement {
         .whitespace_nowrap()
         .child(text)
         .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn track(
-    id: SharedString,
-    value: f32,
-    snap: Option<f64>,
-    bar: AnyElement,
-    thumb: Option<gpui::Hsla>,
-    title: &'static str,
-    on_change: Slide,
-) -> AnyElement {
-    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-    let recorded = Rc::clone(&bounds);
-    let drag_key = key(&id, "track");
-    let value_at = move |x: Pixels, b: Bounds<Pixels>| {
-        let width = f64::from(f32::from(b.size.width));
-        if width <= 0.0 {
-            return None;
-        }
-        let v =
-            ((f64::from(f32::from(x)) - f64::from(f32::from(b.left()))) / width).clamp(0.0, 1.0);
-        Some(snap.map_or(v, |s| snap_to_start(v, s, width)))
-    };
-    let (down, moved, up) = (on_change.clone(), on_change.clone(), on_change);
-    let down_bounds = Rc::clone(&bounds);
-    let up_bounds = Rc::clone(&bounds);
-    let debug_id = id.clone();
-    crate::primitives::controls::Slider::inset_track(
-        id,
-        title,
-        format!("{:.0}%", value * 100.0),
-        THUMB,
-    )
-    .debug_selector(move || debug_id.to_string())
-    .child(
-        div()
-            .relative()
-            .h(px(20.))
-            .flex()
-            .items_center()
-            .child(
-                canvas(move |b, _, _| recorded.set(b), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
-            )
-            .child(div().w_full().child(bar))
-            .child(
-                div()
-                    .absolute()
-                    .left(gpui::relative(value))
-                    .ml(px(-THUMB / 2.))
-                    .size(px(THUMB))
-                    .rounded_full()
-                    .bg(thumb.unwrap_or(hsla(ardia_theme::tokens::system::KNOB_FILL)))
-                    .border(px(if thumb.is_some() { 2.0 } else { 1.0 }))
-                    .border_color(if thumb.is_some() {
-                        hsla(ardia_theme::tokens::system::KNOB_FILL)
-                    } else {
-                        hsla(ardia_theme::tokens::system::THUMB_BORDER)
-                    })
-                    .when(thumb.is_some(), |this| {
-                        this.child(
-                            div()
-                                .absolute()
-                                .inset(px(-5.))
-                                .rounded_full()
-                                .border(px(1.))
-                                .border_color(hsla(ardia_theme::tokens::system::KNOB_OUTLINE)),
-                        )
-                    }),
-            ),
-    )
-    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-        cx.stop_propagation();
-        if let Some(v) = value_at(e.position.x, down_bounds.get()) {
-            down(v, false, window, cx);
-        }
-    })
-    .on_mouse_up(MouseButton::Left, move |e: &MouseUpEvent, window, cx| {
-        if let Some(v) = value_at(e.position.x, up_bounds.get()) {
-            up(v, true, window, cx);
-        }
-    })
-    .on_drag(TrackDrag(drag_key), |_, _, _, cx| cx.new(|_| EmptyDrag))
-    .on_drag_move(move |e: &DragMoveEvent<TrackDrag>, window, cx| {
-        if e.drag(cx).0 != drag_key {
-            return;
-        }
-        if let Some(v) = value_at(e.event.position.x, bounds.get()) {
-            moved(v, false, window, cx);
-        }
-    })
-    .into_any_element()
 }
 
 fn amount_bar(value: f32, p: &Palette) -> AnyElement {
@@ -367,192 +245,82 @@ fn amount_bar(value: f32, p: &Palette) -> AnyElement {
 }
 
 impl ThemeEditor {
-    fn slider(
+    fn slider_control(
         &self,
-        part: &'static str,
+        gesture: &Gesture,
+        part: Part,
+        key: &str,
         title: &'static str,
-        value: f64,
-        snap: Option<f64>,
-        apply: fn(&mut ThemeLook, f64),
-        trailing: Option<AnyElement>,
-    ) -> AnyElement {
-        let base = self.theme.clone();
-        let change = self.on_change.clone();
-        let on: Slide = Rc::new(move |v, settle, window, cx| {
-            let mut next = base.clone();
-            apply(&mut next.look, v);
-            change(next, settle, window, cx);
-        });
-        let bar = track(
-            SharedString::from(format!("{}-{part}", self.id)),
-            value as f32,
-            snap,
-            amount_bar(value as f32, &self.p),
-            None,
-            title,
-            on,
-        );
-        let control = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(space::M))
-            .child(div().flex_1().child(bar))
-            .children(trailing);
-        if self.stacked {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(space::S))
-                .child(label(title, &self.p))
-                .child(control)
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(space::ML))
-                .child(div().w(px(LABEL)).child(label(title, &self.p)))
-                .child(div().flex_1().child(control))
-                .into_any_element()
-        }
+    ) -> Stateful<Div> {
+        let id = SharedString::from(format!("{}-{key}", self.id));
+        let slider = div()
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
+            .a11y(Role::Slider, title)
+            .rounded(px(ardia_theme::tokens::radius::control()))
+            .relative();
+        gesture.bind(adjustable(slider, part, self, gesture), part, self, None)
     }
 
-    fn pad(&self) -> AnyElement {
-        let theme = self.theme.clone();
-        let stops = theme.look.stops.clone();
-        let selected = self.selected.min(stops.len().saturating_sub(1));
-        let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-        let recorded = Rc::clone(&bounds);
-        let drag_key = key(&self.id, "pad");
-        let dragging = Rc::new(Cell::new(selected));
-        let start = self
-            .start
-            .clone()
-            .filter(|s| s.look.stops.len() == theme.look.stops.len());
-        let point = move |x: Pixels, y: Pixels, b: Bounds<Pixels>| {
-            let px_ = f64::from(f32::from(x) - f32::from(b.left()))
-                / f64::from(PAD)
-                / f64::from(crate::scale::current());
-            let py_ = f64::from(f32::from(y) - f32::from(b.top()))
-                / f64::from(PAD)
-                / f64::from(crate::scale::current());
-            (px_.clamp(0.0, 1.0), py_.clamp(0.0, 1.0))
-        };
-        let place = {
-            move |p: (f64, f64), index: usize, base: &ProfileTheme| {
-                let p = inside_circle(p);
-                let p = match start.as_ref().and_then(|s| s.look.stops.get(index)) {
-                    Some(origin) => snap_point_to_start(p, (origin.x, origin.y), f64::from(PAD)),
-                    None => p,
-                };
-                let mut next = base.clone();
-                next.look = next.look.with_stop_at(index, p.0, p.1);
-                next
-            }
-        };
-        let (change_down, change_move, change_up) = (
-            self.on_change.clone(),
-            self.on_change.clone(),
-            self.on_change.clone(),
-        );
-        let select = self.on_select.clone();
-        let (down_theme, move_theme, up_theme) = (theme.clone(), theme.clone(), theme);
-        let (down_bounds, up_bounds) = (Rc::clone(&bounds), Rc::clone(&bounds));
-        let (down_drag, move_drag, up_drag) = (
-            Rc::clone(&dragging),
-            Rc::clone(&dragging),
-            Rc::clone(&dragging),
-        );
-        let (place_down, place_move, place_up) = (place.clone(), place.clone(), place);
-        let knobs = stops.iter().enumerate().map(|(i, s)| {
-            div()
-                .absolute()
-                .left(px(s.x as f32 * PAD - KNOB / 2.))
-                .top(px(s.y as f32 * PAD - KNOB / 2.))
-                .size(px(KNOB))
-                .rounded_full()
-                .border(px(if i == selected { 3.0 } else { 2.0 }))
-                .border_color(hsla(ardia_theme::tokens::system::KNOB_FILL))
-                .bg(hex_of(s.color))
-                .child(
-                    div()
-                        .absolute()
-                        .inset(px(-4.))
-                        .rounded_full()
-                        .border(px(1.))
-                        .border_color(hsla(ardia_theme::tokens::system::KNOB_OUTLINE)),
-                )
-        });
-        div()
-            .id(SharedString::from(format!("{}-pad", self.id)))
-            .debug_selector(|| "theme-pad".into())
-            .relative()
-            .flex_none()
-            .size(px(PAD))
+    fn track(
+        &self,
+        gesture: &Gesture,
+        part: Part,
+        key: &str,
+        title: &'static str,
+        bar: AnyElement,
+        thumb: Option<gpui::Hsla>,
+    ) -> AnyElement {
+        let value = part.value(&self.theme.look) as f32;
+        let id = SharedString::from(format!("{}-{key}", self.id));
+        let track = Slider::inset_track(id.clone(), title, format!("{:.0}%", value * 100.), THUMB)
+            .debug_selector(move || id.to_string());
+        gesture
+            .bind(adjustable(track, part, self, gesture), part, self, None)
             .child(
-                canvas(move |b, _, _| recorded.set(b), |_, _, _, _| {})
-                    .absolute()
-                    .size_full(),
+                div()
+                    .relative()
+                    .h(px(20.))
+                    .flex()
+                    .items_center()
+                    .child(div().w_full().child(bar))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(gpui::relative(value))
+                            .ml(px(-THUMB / 2.))
+                            .size(px(THUMB))
+                            .rounded_full()
+                            .bg(thumb.unwrap_or(hsla(system::KNOB_FILL)))
+                            .border(px(if thumb.is_some() { 2. } else { 1. }))
+                            .border_color(if thumb.is_some() {
+                                hsla(system::KNOB_OUTLINE)
+                            } else {
+                                hsla(system::THUMB_BORDER)
+                            }),
+                    ),
             )
-            .child(img(pad_image()).absolute().inset_0().size(px(PAD)))
-            .children(knobs)
-            .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                let b = down_bounds.get();
-                let p = point(e.position.x, e.position.y, b);
-                let hit = down_theme.look.stops.iter().position(|s| {
-                    ((s.x - p.0) * f64::from(PAD)).hypot((s.y - p.1) * f64::from(PAD))
-                        <= f64::from(KNOB / 2.0 + 3.0)
-                });
-                let index = hit.unwrap_or(selected);
-                down_drag.set(index);
-                select(index, window, cx);
-                if hit.is_none() {
-                    change_down(place_down(p, index, &down_theme), false, window, cx);
-                }
-            })
-            .on_drag(PadDrag(drag_key), |_, _, _, cx| cx.new(|_| EmptyDrag))
-            .on_drag_move(move |e: &DragMoveEvent<PadDrag>, window, cx| {
-                if e.drag(cx).0 != drag_key {
-                    return;
-                }
-                let p = point(e.event.position.x, e.event.position.y, e.bounds);
-                change_move(
-                    place_move(p, move_drag.get(), &move_theme),
-                    false,
-                    window,
-                    cx,
-                );
-            })
-            .on_mouse_up(MouseButton::Left, move |e: &MouseUpEvent, window, cx| {
-                let p = point(e.position.x, e.position.y, up_bounds.get());
-                change_up(place_up(p, up_drag.get(), &up_theme), true, window, cx);
-            })
             .into_any_element()
     }
 
-    fn lightness(&self) -> AnyElement {
+    fn row(&self, title: &'static str, control: AnyElement) -> AnyElement {
+        div()
+            .flex()
+            .min_h(px(DIAL))
+            .items_center()
+            .gap(px(space::ML))
+            .child(div().w(px(LABEL)).child(label(title, &self.p)))
+            .child(div().flex_1().child(control))
+            .into_any_element()
+    }
+
+    fn lightness(&self, gesture: &Gesture) -> AnyElement {
         let index = self
             .selected
             .min(self.theme.look.stops.len().saturating_sub(1));
         let Some(stop) = self.theme.look.stops.get(index).cloned() else {
             return div().into_any_element();
         };
-        let snap = self
-            .start
-            .as_ref()
-            .filter(|s| s.look.stops.len() == self.theme.look.stops.len())
-            .and_then(|s| s.look.stops.get(index))
-            .map(stop_lightness);
-        let base = self.theme.clone();
-        let change = self.on_change.clone();
-        let on: Slide = Rc::new(move |v, settle, window, cx| {
-            let mut next = base.clone();
-            next.look = next.look.with_stop_lightness(index, v);
-            change(next, settle, window, cx);
-        });
         let bar = div()
             .h(px(8.))
             .rounded_full()
@@ -572,31 +340,34 @@ impl ThemeEditor {
                     )))
             }))
             .into_any_element();
+
         div()
-            .w(px(PAD))
-            .child(track(
-                SharedString::from(format!("{}-lightness", self.id)),
-                stop_lightness(&stop) as f32,
-                snap,
+            .w_full()
+            .child(self.track(
+                gesture,
+                Part::Lightness(index),
+                "lightness",
+                "Lightness",
                 bar,
                 Some(hex_of(stop.color)),
-                "Lightness",
-                on,
             ))
             .into_any_element()
     }
 
-    fn hex_entry(&self) -> AnyElement {
+    fn hex_entry(&self, gesture: &Gesture) -> AnyElement {
         let index = self
             .selected
             .min(self.theme.look.stops.len().saturating_sub(1));
         let Some(stop) = self.theme.look.stops.get(index) else {
             return div().into_any_element();
         };
-        let base = self.theme.clone();
+        let read = gesture.edit_base(self);
         let change = self.on_change.clone();
         let apply: hex::ApplyHex = Rc::new(move |color, settle, window, cx| {
-            let mut next = base.clone();
+            let mut next = read(window, cx);
+            if index >= next.look.stops.len() {
+                return;
+            }
             next.look = next
                 .look
                 .with_stop_color(index, ThemeColor::from_rgba(color));
@@ -613,114 +384,99 @@ impl ThemeEditor {
         .into_any_element()
     }
 
-    fn stop_row(&self) -> AnyElement {
-        let p = self.p;
+    fn read_theme(&self) -> impl Fn() -> ProfileTheme + 'static {
+        let host = self.host.clone();
+        let subject = self.subject.clone();
+        let shown = self.shown.clone();
+        let fallback = self.theme.clone();
+        move || {
+            let state = host.store().snapshot();
+            let Some(profile) = state.profile(subject.as_ref()) else {
+                return fallback.clone();
+            };
+            match profile.theme.as_deref() {
+                Some(theme) if theme.dark.is_some() && fallback.dark.is_none() => {
+                    theme.resolved(shown(theme).requested_dark)
+                }
+                Some(theme) => theme.clone(),
+                None => preset_starting_theme(profile.color.preset().spec().swatch),
+            }
+        }
+    }
+
+    fn stop_row(&self, gesture: &Gesture) -> AnyElement {
+        let independent = gesture.independent;
         let count = self.theme.look.stops.len();
-        let index = self.selected.min(count.saturating_sub(1));
-        let stepper = |id: &'static str,
-                       glyph: crate::primitives::icons::Icon,
-                       tooltip: &'static str,
-                       enabled: bool,
-                       run: Action| {
-            crate::primitives::controls::StepperButton::new(
-                SharedString::from(format!("{}-{id}", self.id)),
-                glyph,
-                tooltip,
-                &p,
-            )
-            .disabled(!enabled)
-            .on_click(move |_, window, cx| run(window, cx))
-        };
+        let stepper =
+            |id: &'static str, glyph: Icon, title: &'static str, enabled: bool, run: Action| {
+                IconButton::new(
+                    SharedString::from(format!("{}-{id}", self.id)),
+                    glyph,
+                    &self.p,
+                )
+                .size(icon_button::TOOLBAR)
+                .label(title)
+                .tooltip(title, &self.p)
+                .disabled(!enabled)
+                .on_click(move |_, window, cx| run(window, cx))
+            };
         let remove = {
-            let base = self.theme.clone();
+            let read = gesture.edit_base(self);
+            let selected = self.selected;
             let change = self.on_change.clone();
             let select = self.on_select.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
-                let mut next = base.clone();
-                next.look = next.look.without_stop(index);
+                let mut next = read(window, cx);
+                let Some((look, focus)) = palette::removed(&next.look, independent, selected)
+                else {
+                    return;
+                };
+                next.look = look;
                 change(next, true, window, cx);
-                select(index.saturating_sub(1), window, cx);
+                select(focus, window, cx);
+                window.refresh();
             }) as Action
         };
         let add = {
-            let base = self.theme.clone();
+            let read = gesture.edit_base(self);
             let change = self.on_change.clone();
             let select = self.on_select.clone();
+            let host = self.host.clone();
             Rc::new(move |window: &mut Window, cx: &mut App| {
-                let mut next = base.clone();
-                next.look = next.look.with_added_stop();
+                let mut next = read(window, cx);
+                let Some((look, index)) = palette::added(&next.look, independent) else {
+                    return;
+                };
+                next.look = look;
+                gesture::Tick::AddColor.play(host.as_ref());
                 change(next, true, window, cx);
-                select(count, window, cx);
+                select(index, window, cx);
+                window.refresh();
             }) as Action
         };
-        let reset = self.on_reset.clone();
         div()
-            .w(px(PAD))
             .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(crate::primitives::tokens::type_size::caption()))
-                    .text_color(p.text_secondary)
-                    .child(SharedString::from(format!(
-                        "{count} of {MAX_THEME_STOPS} colors"
-                    ))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(space::XS))
-                    .when_some(reset, |this, reset| {
-                        this.child(crate::primitives::controls::PushButton::caption_link(
-                            SharedString::from(format!("{}-reset", self.id)),
-                            "Reset",
-                            &p,
-                            move |_, window, cx| reset(window, cx),
-                        ))
-                    })
-                    .child(stepper(
-                        "remove",
-                        crate::primitives::icons::Icon::Minus,
-                        "Remove Color",
-                        count > 1,
-                        remove,
-                    ))
-                    .child(stepper(
-                        "add",
-                        crate::primitives::icons::Icon::Plus,
-                        "Add Color",
-                        count < MAX_THEME_STOPS,
-                        add,
-                    )),
-            )
+            .gap(px(space::XS))
+            .child(stepper(
+                "remove",
+                Icon::Minus,
+                "Remove Color",
+                count > 1,
+                remove,
+            ))
+            .child(stepper(
+                "add",
+                Icon::Plus,
+                "Add Color",
+                count < MAX_THEME_STOPS,
+                add,
+            ))
             .into_any_element()
     }
 
-    fn dial(&self) -> AnyElement {
+    fn dial(&self, gesture: &Gesture) -> AnyElement {
         let p = self.p;
         let angle = self.theme.look.angle();
-        let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-        let recorded = Rc::clone(&bounds);
-        let drag_key = key(&self.id, "dial");
-        let at = |x: Pixels, y: Pixels, b: Bounds<Pixels>| {
-            let c = b.center();
-            dial_angle(f64::from(f32::from(x - c.x)), f64::from(f32::from(y - c.y)))
-        };
-        let base = self.theme.clone();
-        let change = self.on_change.clone();
-        let set = Rc::new(
-            move |degrees: f64, settle: bool, window: &mut Window, cx: &mut App| {
-                let mut next = base.clone();
-                next.look = next.look.with_angle(degrees);
-                change(next, settle, window, cx);
-            },
-        );
-        let (down, moved, up) = (Rc::clone(&set), Rc::clone(&set), set);
-        let (down_bounds, up_bounds) = (Rc::clone(&bounds), Rc::clone(&bounds));
         let radians = angle.to_radians() as f32;
         let accent = p.form_accent;
         let needle = canvas(
@@ -743,56 +499,26 @@ impl ThemeEditor {
         )
         .absolute()
         .size_full();
-        let control = crate::primitives::controls::Slider::dial(
-            SharedString::from(format!("{}-dial", self.id)),
-            "Direction",
-            format!("{}\u{b0}", self.theme.look.angle().round()),
-            DIAL,
-            &p,
-        )
-        .child(
-            canvas(move |b, _, _| recorded.set(b), |_, _, _, _| {})
-                .absolute()
-                .size_full(),
-        )
-        .child(needle)
-        .child(
-            div()
-                .absolute()
-                .left(px(DIAL / 2.0 - DIAL_HUB / 2.0 - 1.0))
-                .top(px(DIAL / 2.0 - DIAL_HUB / 2.0 - 1.0))
-                .size(px(DIAL_HUB))
-                .rounded_full()
-                .bg(p.form_accent),
-        )
-        .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-            cx.stop_propagation();
-            down(
-                at(e.position.x, e.position.y, down_bounds.get()),
-                false,
-                window,
-                cx,
+        let id = SharedString::from(format!("{}-dial", self.id));
+        let dial = Slider::dial(id.clone(), "Direction", format!("{angle:.0}°"), DIAL, &p)
+            .debug_selector(move || id.to_string());
+        let control = gesture
+            .bind(
+                adjustable(dial, Part::Direction, self, gesture),
+                Part::Direction,
+                self,
+                None,
+            )
+            .child(needle)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(DIAL / 2.0 - DIAL_HUB / 2.0 - 1.0))
+                    .top(px(DIAL / 2.0 - DIAL_HUB / 2.0 - 1.0))
+                    .size(px(DIAL_HUB))
+                    .rounded_full()
+                    .bg(p.form_accent),
             );
-        })
-        .on_drag(DialDrag(drag_key), |_, _, _, cx| cx.new(|_| EmptyDrag))
-        .on_drag_move(move |e: &DragMoveEvent<DialDrag>, window, cx| {
-            if e.drag(cx).0 == drag_key {
-                moved(
-                    at(e.event.position.x, e.event.position.y, e.bounds),
-                    false,
-                    window,
-                    cx,
-                );
-            }
-        })
-        .on_mouse_up(MouseButton::Left, move |e: &MouseUpEvent, window, cx| {
-            up(
-                at(e.position.x, e.position.y, up_bounds.get()),
-                true,
-                window,
-                cx,
-            );
-        });
         let row = div()
             .flex()
             .flex_row()
@@ -805,41 +531,30 @@ impl ThemeEditor {
                     .text_color(p.text_secondary)
                     .child(SharedString::from(format!("{}°", angle.round() as i64))),
             );
-        if self.stacked {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(space::S))
-                .child(label("Direction", &p))
-                .child(row)
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .child(div().w(px(LABEL + 10.)).child(label("Direction", &p)))
-                .child(row)
-                .into_any_element()
-        }
+
+        self.row("Direction", row.into_any_element())
     }
 
     pub fn render(self) -> AnyElement {
-        self.render_with(None, None)
+        EditorView {
+            editor: self,
+            modes: None,
+            details: None,
+        }
+        .into_any_element()
     }
 
-    pub fn render_full(self, preview: AnyElement, appearance: AnyElement) -> AnyElement {
-        self.render_with(Some(preview), Some(appearance))
+    pub(crate) fn render_full(self, modes: Option<AnyElement>, details: Details) -> AnyElement {
+        EditorView {
+            editor: self,
+            modes,
+            details: Some(details),
+        }
+        .into_any_element()
     }
 
-    fn render_with(
-        self,
-        preview: Option<AnyElement>,
-        appearance: Option<AnyElement>,
-    ) -> AnyElement {
-        let full = preview.is_some();
+    fn finish_controls(&self, gesture: &Gesture) -> AnyElement {
         let look = &self.theme.look;
-        let start = self.start.as_ref().map(|s| s.look.clone());
         let noise_pop = TexturePicker {
             id: format!("{}-texture", self.id).into(),
             host: self.host.clone(),
@@ -849,62 +564,300 @@ impl ThemeEditor {
             native: self.native_form,
         }
         .into_any_element();
-        let stops = div()
-            .when(full, |this| this.flex_none())
+
+        div()
             .flex()
             .flex_col()
-            .gap(px(space::M))
-            .child(self.pad())
-            .child(self.lightness())
-            .child(self.hex_entry())
-            .child(self.stop_row());
-        let controls = div()
-            .flex_1()
-            .min_w_0()
-            .when(full, |this| this.flex_basis(px(256.)))
+            .gap(px(space::XXS))
+            .child(self.row("Texture", noise_pop))
+            .child(self.row(
+                "Blur",
+                self.track(
+                    gesture,
+                    Part::Blur,
+                    "blur",
+                    "Blur",
+                    amount_bar(look.translucency as f32, &self.p),
+                    None,
+                ),
+            ))
+            .child(self.dial(gesture))
+            .into_any_element()
+    }
+
+    fn color_controls(&self, gesture: &Gesture, options: gpui::Entity<Options>) -> AnyElement {
+        let look = &self.theme.look;
+        div()
             .flex()
             .flex_col()
-            .gap(px(if self.stacked { 16.0 } else { 12.0 }))
-            .children(preview)
-            .child(self.slider(
-                "intensity",
-                "Intensity",
-                look.intensity,
-                start.as_ref().map(|s| s.intensity),
-                |l, v| l.intensity = v,
-                None,
+            .gap(px(space::S))
+            .child(self.hex_entry(gesture))
+            .child(self.lightness(gesture))
+            .when(look.stops.len() > 1, |this| {
+                this.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(label("Link colors", &self.p))
+                        .child(
+                            Toggle::new(
+                                SharedString::from(format!("{}-link", self.id)),
+                                !gesture.independent,
+                                &self.p,
+                            )
+                            .label("Link colors")
+                            .native(self.native_form)
+                            .on_toggle(move |linked, window, cx| {
+                                options.update(cx, |o, _| o.independent = !linked);
+                                window.refresh();
+                            }),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn tools(&self, options: &gpui::Entity<Options>, current: Tool, full: bool) -> AnyElement {
+        let button = |tool, selector: &'static str, icon, title: &'static str| {
+            let state = options.clone();
+            IconButton::new(
+                SharedString::from(format!("{}-{selector}", self.id)),
+                icon,
+                &self.p,
+            )
+            .selector(selector)
+            .size(icon_button::TOOLBAR)
+            .label(title)
+            .tooltip(title, &self.p)
+            .toggled((current == tool).then_some(self.p.row_hover))
+            .on_click(move |_, window, cx| Options::show(&state, tool, window, cx))
+        };
+        div()
+            .flex()
+            .gap(px(space::XS))
+            .child(button(
+                Tool::Color,
+                "theme-color",
+                Icon::Palette,
+                "Edit color",
             ))
-            .child(self.slider(
-                "blur",
-                "Pass-through blur",
-                look.translucency,
-                start.as_ref().map(|s| s.translucency),
-                |l, v| l.translucency = v,
-                None,
+            .child(button(
+                Tool::Finish,
+                "theme-finish",
+                Icon::Sliders,
+                "Texture, blur and direction",
             ))
-            .child(self.slider(
-                "noise",
-                "Noise",
-                look.grain,
-                start.as_ref().map(|s| s.grain),
-                |l, v| l.grain = v,
-                Some(noise_pop),
-            ))
-            .child(self.dial())
-            .children(appearance);
+            .when(full, |this| {
+                this.child(button(
+                    Tool::Profile,
+                    "theme-profile",
+                    Icon::Eye,
+                    "Preview and import",
+                ))
+            })
+            .child(button(Tool::Picker, "theme-done", Icon::Check, "Done"))
+            .into_any_element()
+    }
+
+    fn content(
+        &self,
+        gesture: &Gesture,
+        options: gpui::Entity<Options>,
+        dots: motion::Dots,
+        modes: Option<AnyElement>,
+        details: Option<Details>,
+    ) -> AnyElement {
+        let full = details.is_some();
+        let tool = gesture.tool;
+        let controls = if tool == Tool::Picker {
+            self.stop_row(gesture)
+        } else {
+            self.tools(&options, tool, full)
+        };
+        let pad = div()
+            .relative()
+            .flex_none()
+            .size(px(PAD))
+            .child(self.pad(gesture, &options, dots))
+            .when_some(modes, |this, modes| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top(px(8.))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(modes),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(8.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(controls),
+            )
+            .when_some(
+                self.on_reset.clone().filter(|_| tool != Tool::Picker),
+                |this, reset| {
+                    this.child(
+                        div().absolute().bottom(px(8.)).left(px(8.)).child(
+                            IconButton::new(
+                                SharedString::from(format!("{}-reset", self.id)),
+                                Icon::Undo,
+                                &self.p,
+                            )
+                            .label("Reset theme")
+                            .tooltip("Reset theme", &self.p)
+                            .size(icon_button::TOOLBAR)
+                            .on_click(move |_, window, cx| reset(window, cx)),
+                        ),
+                    )
+                },
+            );
+        let footer = match tool {
+            Tool::Color => self.color_controls(gesture, options.clone()),
+            Tool::Finish => self.finish_controls(gesture),
+            Tool::Profile if let Some(details) = details => details(&self.theme),
+            _ => div()
+                .flex()
+                .flex_col()
+                .gap(px(space::L))
+                .child(self.swatches())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XL))
+                        .px(px(space::M))
+                        .child(div().flex_1().min_w_0().child(self.wave(gesture)))
+                        .child(self.grain(gesture)),
+                )
+                .into_any_element(),
+        };
+        let picker = div()
+            .flex_none()
+            .w(px(PAD))
+            .flex()
+            .flex_col()
+            .gap(px(space::L))
+            .child(pad)
+            .child(
+                div()
+                    .min_h(px(88.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(footer),
+            );
+        let surface = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .when(full, |this| {
+                this.p(px(space::ML))
+                    .rounded(px(radius::card()))
+                    .bg(self.p.group_fill.blend(hsla(self.theme.accent()).opacity(
+                        if self.p.dark {
+                            opacity::STATUS_EDGE
+                        } else {
+                            opacity::WASH
+                        },
+                    )))
+                    .border(px(1.))
+                    .border_color(self.p.group_border)
+            })
+            .child(picker);
+        let gesture = gesture.clone();
         div()
             .id(self.id.clone())
-            .flex()
-            .flex_row()
-            .when(full, |this| {
-                this.flex_wrap().debug_selector(|| "theme-editor".into())
+            .relative()
+            .child(gesture.capture())
+            .capture_action({
+                let gesture = gesture.clone();
+                move |_: &crate::keybindings::Dismiss, window, cx| gesture.cancel(window, cx)
             })
-            .gap(px(space::XL))
+            .capture_key_down(move |e, window, cx| {
+                if e.keystroke.key == "escape" {
+                    gesture.cancel(window, cx);
+                }
+            })
+            .when(tool != Tool::Picker, |this| {
+                let dismiss = options.clone();
+                this.on_action(move |_: &crate::keybindings::Dismiss, window, cx| {
+                    Options::show(&dismiss, Tool::Picker, window, cx);
+                    cx.stop_propagation();
+                })
+                .on_key_down(move |e, window, cx| {
+                    if e.keystroke.key == "escape" {
+                        Options::show(&options, Tool::Picker, window, cx);
+                        cx.stop_propagation();
+                    }
+                })
+            })
+            .flex()
+            .justify_center()
+            .when(full, |this| this.debug_selector(|| "theme-editor".into()))
             .text_color(self.p.text)
             .font_weight(FontWeight::NORMAL)
-            .child(stops)
-            .child(controls)
+            .child(surface)
             .into_any_element()
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Tool {
+    #[default]
+    Picker,
+    Color,
+    Finish,
+    Profile,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Options {
+    tool: Tool,
+    independent: bool,
+}
+
+impl Options {
+    fn show(state: &gpui::Entity<Self>, tool: Tool, window: &mut Window, cx: &mut App) {
+        state.update(cx, |options, _| options.tool = tool);
+        window.refresh();
+    }
+}
+
+#[derive(IntoElement)]
+struct EditorView {
+    editor: ThemeEditor,
+    modes: Option<AnyElement>,
+    details: Option<Details>,
+}
+
+impl RenderOnce for EditorView {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = SharedString::from(format!(
+            "{}-gesture:{:?}:{}",
+            self.editor.id, self.editor.editing_dark, self.editor.subject
+        ));
+        let options = window.use_keyed_state(
+            SharedString::from(format!("{}-options-state", self.editor.id)),
+            cx,
+            |_, _| Options::default(),
+        );
+        let state = *options.read(cx);
+        let gesture = Gesture::for_editor(id.clone(), state, window, cx);
+        if let Some(draft) = gesture.draft(cx) {
+            self.editor.theme = draft.clone();
+        }
+        let dots = motion::frame(id, &self.editor, &gesture, window, cx);
+        self.editor
+            .content(&gesture, options, dots, self.modes, self.details)
     }
 }
 

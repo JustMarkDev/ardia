@@ -7,22 +7,20 @@ use ardia_theme::ProfileColor;
 use ardia_theme::profile_theme::{LookSource, ProfileTheme, ShownLook, ThemeMode, ink_on};
 use gpui::{
     AnyElement, Hsla, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::*,
-    relative,
 };
 
 use crate::host::{ArcThemeChoice, NativeMenuItem, UiHost};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
-use crate::primitives::a11y::{Accessible, Role};
-use crate::primitives::controls::{PushButton, Segmented, color_swatch};
+use crate::primitives::controls::{ButtonKind, IconButton, PushButton};
 use crate::primitives::icons::Icon;
-use crate::primitives::theme_bridge::hsla;
-use crate::primitives::tokens::space;
-use crate::primitives::tokens::{radius, swatch};
+use crate::primitives::theme_bridge::{self as bridge, hsla};
+use crate::primitives::tokens::{radius, space};
 use crate::scale::px;
 use crate::theme_editor::{self as shared, Change, ThemeEditor};
+use ardia_theme::tokens::{icon_button, opacity};
 
-pub const PREVIEW_HEIGHT: f32 = 58.0;
+pub const PREVIEW_HEIGHT: f32 = 88.0;
 pub const STOP_COMMAND: &str = "settings:themeStop:";
 pub const NO_ARC_THEMES: &str = "No Arc spaces with a theme found";
 const NO_ARC_THEMES_ID: &str = "none";
@@ -34,6 +32,8 @@ pub struct ThemeTarget {
     pub preset: ProfileColor,
     pub follows_app: bool,
     pub app_dark: bool,
+    layout: ardia_state::model::TabLayout,
+    right: bool,
 }
 
 impl ThemeTarget {
@@ -47,10 +47,12 @@ impl ThemeTarget {
         Some(ThemeTarget {
             profile: profile_id.clone(),
             stored: profile.theme.clone(),
-            original: ProfileTheme::starting(preset.spec().swatch),
+            original: shared::preset_starting_theme(preset.spec().swatch),
             preset,
             follows_app: state.settings.spaces_follow_appearance,
             app_dark: state.app_dark(system_dark),
+            layout: super::panes::shown_tab_layout(state),
+            right: state.settings.sidebar_side == ardia_state::model::SidebarSide::Right,
         })
     }
 
@@ -105,14 +107,7 @@ impl ThemeTarget {
     }
 }
 
-pub fn preset_label(color: ProfileColor, edited: bool) -> String {
-    let name = crate::i18n::t(color.spec().name);
-    if edited {
-        crate::i18n::tf("{color}, edited", &[("color", name)])
-    } else {
-        name.to_owned()
-    }
-}
+pub use shared::preset_label;
 
 pub fn store_theme(profile: &ProfileId, theme: Option<ProfileTheme>) -> Msg {
     Msg::Store(Action::UpdateProfile {
@@ -124,62 +119,21 @@ pub fn store_theme(profile: &ProfileId, theme: Option<ProfileTheme>) -> Msg {
     })
 }
 
-pub const PREVIEW_WIDTH: f32 = 338.0;
-const PREVIEW_PIXELS_PER_POINT: usize = 2;
-const PREVIEW_RADIUS: f64 = radius::CONTROL as f64;
+pub const PREVIEW_WIDTH: f32 = 148.;
+const PREVIEW_SIZE: [f32; 2] = [PREVIEW_WIDTH, PREVIEW_HEIGHT];
 
-fn corner_coverage(x: f64, y: f64, width: f64, height: f64, radius: f64) -> f64 {
-    let radius = radius.min(width / 2.0).min(height / 2.0).max(0.0);
-    let cx = x.clamp(radius, (width - radius).max(radius));
-    let cy = y.clamp(radius, (height - radius).max(radius));
-    let distance = (x - cx).hypot(y - cy);
-    (radius - distance + 0.5).clamp(0.0, 1.0)
-}
-
-pub fn backdrop_pixels(
-    look: &ardia_theme::ThemeLook,
-    dark: bool,
-    width: usize,
-    height: usize,
-) -> Vec<u8> {
-    let scale = PREVIEW_PIXELS_PER_POINT as f64;
-    let (w, h) = (width as f64 / scale, height as f64 / scale);
-    let alpha = look.layer_alpha();
-    let under = ardia_theme::profile_theme::backdrop_under_grey(look.underlay_alpha(dark), dark);
-    let grain_opacity = look.grain_alpha() as f32;
-    let grain_tile = (grain_opacity > 0.0)
-        .then(|| ardia_theme::GrainTile::get(ardia_theme::GrainTexture::from_theme(look.texture)));
-    let mut bgra = vec![0u8; width * height * 4];
-    for row in 0..height {
-        for col in 0..width {
-            let (x, y) = ((col as f64 + 0.5) / scale, (row as f64 + 0.5) / scale);
-            let area = look.area(x, y, w, h);
-            let coverage = corner_coverage(x, y, w, h, PREVIEW_RADIUS);
-            let tile_alpha = grain_tile.map_or(0, |tile| tile.alpha_at(col as i64, row as i64));
-            let channel = |v: f64| {
-                let base = (alpha * v.clamp(0.0, 1.0) + (1.0 - alpha) * under) as f32;
-                let grained = match grain_tile {
-                    Some(tile) => tile.composite_channel(base, tile_alpha, grain_opacity, dark),
-                    None => base,
-                };
-                (f64::from(grained) * coverage * 255.0).round() as u8
-            };
-            let i = (row * width + col) * 4;
-            bgra[i] = channel(area[2]);
-            bgra[i + 1] = channel(area[1]);
-            bgra[i + 2] = channel(area[0]);
-            bgra[i + 3] = (coverage * 255.0).round() as u8;
-        }
-    }
-    bgra
+fn preview_fill(look: &ardia_theme::ThemeLook, dark: bool) -> bridge::ThemedFill {
+    let custom = ardia_theme::CustomBackdrop::of(look, dark, ThemeMode::Auto);
+    let treatment = ardia_theme::WindowTreatment::custom(custom, dark);
+    bridge::themed_fill_without_grain(&treatment, PREVIEW_SIZE, bridge::vibrancy_under(dark))
 }
 
 thread_local! {
-    static PREVIEW_CACHE: std::cell::RefCell<Option<(ardia_theme::ThemeLook, bool, Arc<gpui::Image>)>> =
+    static PREVIEW_CACHE: std::cell::RefCell<Option<(ardia_theme::ThemeLook, bool, Arc<bridge::ThemedFill>)>> =
         const { std::cell::RefCell::new(None) };
 }
 
-fn backdrop_image(theme: &ProfileTheme, dark: bool) -> Arc<gpui::Image> {
+fn backdrop_image(theme: &ProfileTheme, dark: bool) -> Arc<bridge::ThemedFill> {
     PREVIEW_CACHE.with(|cache| {
         if let Some((cached, cached_dark, image)) = cache.borrow().as_ref()
             && *cached == theme.look
@@ -187,64 +141,113 @@ fn backdrop_image(theme: &ProfileTheme, dark: bool) -> Arc<gpui::Image> {
         {
             return Arc::clone(image);
         }
-        let width = PREVIEW_WIDTH as usize * PREVIEW_PIXELS_PER_POINT;
-        let height = PREVIEW_HEIGHT as usize * PREVIEW_PIXELS_PER_POINT;
-        let pixels = backdrop_pixels(&theme.look, dark, width, height);
-        let image = Arc::new(gpui::Image::from_bytes(
-            gpui::ImageFormat::Bmp,
-            shared::bmp(width, height, &pixels),
-        ));
+        let image = Arc::new(preview_fill(&theme.look, dark));
         *cache.borrow_mut() = Some((theme.look.clone(), dark, Arc::clone(&image)));
         image
     })
 }
 
-fn preview(shown: &ShownLook) -> AnyElement {
+fn grain_overlay(texture: ardia_theme::ThemeTexture, dark: bool) -> Arc<gpui::RenderImage> {
+    use std::sync::OnceLock;
+    static IMAGES: [[OnceLock<Arc<gpui::RenderImage>>; 4]; 2] =
+        [const { [const { OnceLock::new() }; 4] }; 2];
+    let texture = ardia_theme::GrainTexture::from_theme(texture);
+    IMAGES[usize::from(dark)][texture.index()]
+        .get_or_init(|| {
+            use crate::window::backdrop_fallback::{GrainKey, grain_raster};
+            let tile = grain_raster(GrainKey {
+                texture,
+                dark,
+                side: ardia_theme::grain::TILE_SIDE as u32,
+            });
+            let [w, h] = PREVIEW_SIZE.map(|n| n as u32 * 2);
+            let pixels = image::RgbaImage::from_fn(w, h, |x, y| {
+                *tile.get_pixel(x % tile.width(), y % tile.height())
+            });
+            Arc::new(gpui::RenderImage::new([image::Frame::new(pixels)]))
+        })
+        .clone()
+}
+
+fn preview(shown: &ShownLook, top: bool, right: bool) -> AnyElement {
+    use super::mini_window::{Field, Layout, Look, MEDIUM, MiniWindow, TAB_ROWS};
+    use crate::primitives::icons::icon;
     let theme = &shown.look;
     let dark = shown.dark;
-    let line = hsla(
-        ink_on(&theme.look.opaque_tint(dark), dark).with_alpha(ardia_theme::tokens::opacity::RING),
-    );
+    let ink = hsla(ink_on(&theme.look.opaque_tint(dark), dark));
     let page = preview_page_fill(dark);
     let backdrop = backdrop_image(theme, dark);
+    let grain = theme.look.grain_alpha() as f32;
+    let radius = px(radius::CONTROL);
+    let mini = MiniWindow::new(
+        if top { Layout::Top } else { Layout::Side },
+        Look {
+            window: page.opacity(0.),
+            bar: ink.opacity(opacity::MARKER),
+            page,
+            field: if top {
+                None
+            } else {
+                Some(page.opacity(opacity::CAPTION_GLYPH))
+            },
+            accent: Some(ink.opacity(opacity::MUTED)),
+            edge: None,
+            closed: None,
+        },
+        MEDIUM,
+    )
+    .right(right)
+    .bars(&TAB_ROWS)
+    .accent(1)
+    .field(if top { Field::Toolbar } else { Field::Side }, false)
+    .overlay(
+        div()
+            .debug_selector(|| "theme-preview-page".into())
+            .size_full()
+            .when(top, |this| this.pt(px(MEDIUM.toolbar)))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(Icon::ArdiaMark, 23., hsla(theme.accent())))
+            .into_any_element(),
+    )
+    .render();
     div()
         .debug_selector(|| "theme-preview".into())
         .relative()
+        .flex_none()
+        .w(px(PREVIEW_WIDTH))
         .h(px(PREVIEW_HEIGHT))
-        .rounded(px(radius::CONTROL))
-        .overflow_hidden()
-        .child(
-            gpui::img(backdrop)
+        .rounded(radius)
+        .bg(backdrop.under)
+        .children(backdrop.layers.iter().map(|layer| {
+            div()
                 .absolute()
+                .inset_0()
+                .rounded(radius)
+                .bg(layer.background())
+        }))
+        .when(grain > 0., |this| {
+            this.child(
+                gpui::img(gpui::ImageSource::Render(grain_overlay(
+                    theme.look.texture,
+                    dark,
+                )))
+                .absolute()
+                .inset_0()
                 .size_full()
-                .object_fit(gpui::ObjectFit::Fill),
-        )
+                .rounded(radius)
+                .opacity(grain),
+            )
+        })
+        .child(mini)
         .child(
             div()
                 .absolute()
-                .size_full()
-                .p(px(space::S))
-                .flex()
-                .gap(px(space::S))
-                .child(
-                    div()
-                        .w(px(36.))
-                        .pt(px(space::XS))
-                        .flex()
-                        .flex_col()
-                        .gap(px(space::XS))
-                        .children([1.0f32, 0.7, 0.85].into_iter().map(move |share| {
-                            div().w(relative(share)).h(px(4.)).rounded_full().bg(line)
-                        })),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "theme-preview-page".into())
-                        .flex_1()
-                        .min_w_0()
-                        .rounded(px(radius::BADGE))
-                        .bg(page),
-                ),
+                .inset_0()
+                .rounded(radius)
+                .border(px(0.5))
+                .border_color(ink.opacity(opacity::TINT_WASH)),
         )
         .into_any_element()
 }
@@ -259,49 +262,56 @@ pub(super) fn preview_page_fill(dark: bool) -> Hsla {
     }
 }
 
-fn appearance_row(
+fn modes(emit: &Emit, target: &ThemeTarget, p: &Palette) -> Option<AnyElement> {
+    if target.follows_app {
+        return None;
+    }
+    let base = target.look();
+    let app_dark = target.app_dark;
+    let choices = [
+        (ThemeMode::Auto, Icon::Sparkles, "Match Ardia"),
+        (ThemeMode::Light, Icon::Sun, "Light"),
+        (ThemeMode::Dark, Icon::Moon, "Dark"),
+    ];
+    Some(
+        div()
+            .flex()
+            .gap(px(space::XS))
+            .children(choices.into_iter().map(|(mode, icon, title)| {
+                let profile = target.profile.clone();
+                let emit = emit.clone();
+                let current = base.mode == mode;
+                let next = ProfileTheme {
+                    mode,
+                    ..base.clone()
+                };
+                IconButton::new(title, icon, p)
+                    .label(title)
+                    .tooltip(title, p)
+                    .size(icon_button::TOOLBAR)
+                    .toggled(current.then_some(p.row_hover))
+                    .on_click(move |_, window, cx| {
+                        if current {
+                            return;
+                        }
+                        let shown = next.shown(app_dark, LookSource::Own);
+                        if shown.dark != shown.requested_dark {
+                            ardia_telemetry::counts::count("theme_editor_appearance_fallbacks");
+                        }
+                        emit.send(store_theme(&profile, Some(next.clone())), window, cx);
+                    })
+            }))
+            .into_any_element(),
+    )
+}
+
+fn details(
     emit: &Emit,
     target: &ThemeTarget,
-    editing: &ProfileTheme,
     shown: &ShownLook,
     p: &Palette,
+    import: AnyElement,
 ) -> AnyElement {
-    let control = if target.follows_app {
-        PushButton::new("profile-appearance", "Open Appearance Settings", p)
-            .on_click(emit.click(Msg::Command(SharedString::new_static(
-                "settings:reveal:appearance.theme",
-            ))))
-            .into_any_element()
-    } else {
-        let modes = [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Auto];
-        let index = modes
-            .iter()
-            .position(|mode| *mode == editing.mode)
-            .unwrap_or(2);
-        let emit = emit.clone();
-        let base = target.look();
-        let profile = target.profile.clone();
-        let app_dark = target.app_dark;
-        Segmented::new("theme-mode", index, p)
-            .label("Appearance")
-            .option("Light", Some(Icon::Sun))
-            .option("Dark", Some(Icon::Moon))
-            .option("Match Ardia", Some(Icon::HalfCircle))
-            .on_select(move |picked, window, cx| {
-                if let Some(mode) = modes.get(picked) {
-                    let next = ProfileTheme {
-                        mode: *mode,
-                        ..base.clone()
-                    };
-                    let shown = next.shown(app_dark, LookSource::Own);
-                    if shown.dark != shown.requested_dark {
-                        ardia_telemetry::counts::count("theme_editor_appearance_fallbacks");
-                    }
-                    emit.send(store_theme(&profile, Some(next)), window, cx);
-                }
-            })
-            .into_any_element()
-    };
     let kept = (shown.dark != shown.requested_dark).then(|| {
         TextRole::Caption
             .apply(div())
@@ -321,16 +331,31 @@ fn appearance_row(
         .child(
             div()
                 .flex()
+                .gap(px(space::M))
                 .items_center()
+                .child(preview(
+                    shown,
+                    target.layout == ardia_state::model::TabLayout::Top,
+                    target.right,
+                ))
                 .child(
                     div()
-                        .flex_none()
-                        .w(px(shared::LABEL + 10.))
-                        .text_size(px(crate::primitives::tokens::type_size::small()))
-                        .text_color(p.text)
-                        .child(crate::i18n::t("Appearance")),
-                )
-                .child(control),
+                        .flex()
+                        .flex_col()
+                        .gap(px(space::S))
+                        .items_start()
+                        .when(target.follows_app, |this| {
+                            this.child(PushButton::caption_link(
+                                "profile-appearance",
+                                "Appearance…",
+                                p,
+                                emit.click(Msg::Command(SharedString::new_static(
+                                    "settings:reveal:appearance.theme",
+                                ))),
+                            ))
+                        })
+                        .child(import),
+                ),
         )
         .children(kept)
         .into_any_element()
@@ -358,6 +383,7 @@ pub fn editor(
     target: ThemeTarget,
     selected: usize,
     p: &Palette,
+    import: AnyElement,
 ) -> AnyElement {
     let editing = target.editing();
     let target = Rc::new(target);
@@ -422,63 +448,49 @@ pub fn editor(
             emit.send(store_theme(&profile, kept), window, cx);
         })
     };
-    let shown = target.shown();
+    let advanced = {
+        let target = target.clone();
+        let emit = emit.clone();
+        let p = *p;
+        Box::new(move |theme: &ProfileTheme| {
+            let live =
+                merged_into_stored(&target, theme.clone()).shown(target.app_dark, target.source());
+            details(&emit, &target, &live, &p, import)
+        })
+    };
+    let presets = shared::profile_presets(
+        "preset:",
+        Some(target.preset),
+        Some(target.profile.clone()),
+        emit,
+    );
     ThemeEditor {
+        host: Arc::clone(host),
+        shown: {
+            let target = target.clone();
+            Rc::new(move |theme| {
+                merged_into_stored(&target, theme.clone()).shown(target.app_dark, target.source())
+            })
+        },
         id: "settings-theme".into(),
         subject: SharedString::from(target.profile.as_str().to_owned()),
-        theme: editing.clone(),
+        editing_dark: target
+            .stored
+            .as_ref()
+            .and_then(|t| t.dark.as_ref())
+            .map(|_| target.edits_dark()),
+        theme: editing,
         start: Some(target.original.clone()),
         selected,
-        stacked: false,
+        presets,
         p: *p,
         on_change,
         on_select,
         on_reset,
-        host: host.clone(),
         on_texture,
         native_form: true,
     }
-    .render_full(
-        preview(&shown),
-        appearance_row(emit, &target, &editing, &shown, p),
-    )
-}
-
-pub fn swatches(
-    emit: &Emit,
-    profile: &ProfileId,
-    chosen: Option<ProfileColor>,
-    edited: Option<Hsla>,
-) -> AnyElement {
-    div()
-        .id("theme-color")
-        .a11y(Role::RadioGroup, "Theme color")
-        .flex()
-        .flex_wrap()
-        .gap(px(swatch::GAP))
-        .children(ProfileColor::ALL.into_iter().map(|color| {
-            let selected = chosen == Some(color);
-            let ring = match edited {
-                Some(accent) if selected => accent,
-                _ => hsla(color.spec().swatch),
-            };
-            color_swatch(
-                format!("preset:{}", color.key()),
-                preset_label(color, selected && edited.is_some()),
-                ring,
-                selected,
-            )
-            .debug_selector(move || format!("preset:{}", color.key()))
-            .on_click(emit.click(Msg::Store(Action::UpdateProfile {
-                profile: profile.clone(),
-                patch: ProfilePatch {
-                    color: Some(color),
-                    theme: Some(None),
-                    ..ProfilePatch::default()
-                },
-            })))
-        }))
-        .into_any_element()
+    .render_full(modes(emit, &target, p), advanced)
 }
 
 pub fn arc_menu_items(choices: &[ArcThemeChoice]) -> Vec<NativeMenuItem> {
@@ -513,42 +525,44 @@ pub(super) fn arc_button(view: &super::SettingsWindowView, profile: ProfileId) -
         .debug_selector(|| ID.into())
         .child(super::panes::menu_trigger(view, ID.into(), false))
         .child(
-            PushButton::new(ID, "Import from Arc…", &p).on_click(move |_, window, cx| {
-                let trigger = anchors.borrow().get(ID).copied().unwrap_or_default();
-                let (emit, host, profile, popup) =
-                    (emit.clone(), host.clone(), profile.clone(), popup.clone());
-                let themes = host.arc_themes();
-                window
-                    .spawn(cx, async move |cx| {
-                        let choices = themes.await.unwrap_or_default();
-                        let Ok(reply) = cx.update(|window, cx| {
-                            super::fitted_menu::Popup::show(
-                                &popup,
-                                host.as_ref(),
-                                super::fitted_menu::PopupItems {
-                                    items: arc_menu_items(&choices),
-                                    verbatim: !choices.is_empty(),
-                                },
-                                trigger,
-                                p,
-                                window,
-                                cx,
-                            )
-                        }) else {
-                            return;
-                        };
-                        let Ok(Some(picked)) = reply.await else {
-                            return;
-                        };
-                        let Some(theme) = arc_pick(&choices, &picked) else {
-                            return;
-                        };
-                        let _ = cx.update(|window, cx| {
-                            emit.send(store_theme(&profile, Some(theme)), window, cx)
-                        });
-                    })
-                    .detach();
-            }),
+            PushButton::new(ID, "Import from Arc…", &p)
+                .kind(ButtonKind::Link)
+                .on_click(move |_, window, cx| {
+                    let trigger = anchors.borrow().get(ID).copied().unwrap_or_default();
+                    let (emit, host, profile, popup) =
+                        (emit.clone(), host.clone(), profile.clone(), popup.clone());
+                    let themes = host.arc_themes();
+                    window
+                        .spawn(cx, async move |cx| {
+                            let choices = themes.await.unwrap_or_default();
+                            let Ok(reply) = cx.update(|window, cx| {
+                                super::fitted_menu::Popup::show(
+                                    &popup,
+                                    host.as_ref(),
+                                    super::fitted_menu::PopupItems {
+                                        items: arc_menu_items(&choices),
+                                        verbatim: !choices.is_empty(),
+                                    },
+                                    trigger,
+                                    p,
+                                    window,
+                                    cx,
+                                )
+                            }) else {
+                                return;
+                            };
+                            let Ok(Some(picked)) = reply.await else {
+                                return;
+                            };
+                            let Some(theme) = arc_pick(&choices, &picked) else {
+                                return;
+                            };
+                            let _ = cx.update(|window, cx| {
+                                emit.send(store_theme(&profile, Some(theme)), window, cx)
+                            });
+                        })
+                        .detach();
+                }),
         )
         .into_any_element()
 }
@@ -556,6 +570,53 @@ pub(super) fn arc_button(view: &super::SettingsWindowView, profile: ProfileId) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    const PREVIEW_PIXELS_PER_POINT: usize = 2;
+    const PREVIEW_RADIUS: f64 = radius::CONTROL as f64;
+
+    fn corner_coverage(x: f64, y: f64, width: f64, height: f64, radius: f64) -> f64 {
+        let radius = radius.min(width / 2.0).min(height / 2.0).max(0.0);
+        let cx = x.clamp(radius, (width - radius).max(radius));
+        let cy = y.clamp(radius, (height - radius).max(radius));
+        let distance = (x - cx).hypot(y - cy);
+        (radius - distance + 0.5).clamp(0.0, 1.0)
+    }
+
+    pub fn backdrop_pixels(
+        look: &ardia_theme::ThemeLook,
+        dark: bool,
+        width: usize,
+        height: usize,
+    ) -> Vec<u8> {
+        let scale = PREVIEW_PIXELS_PER_POINT as f64;
+        let (w, h) = (width as f64 / scale, height as f64 / scale);
+        let grain_opacity = look.grain_alpha() as f32;
+        let grain_tile = (grain_opacity > 0.0).then(|| {
+            ardia_theme::GrainTile::get(ardia_theme::GrainTexture::from_theme(look.texture))
+        });
+        let fill = preview_fill(look, dark);
+        let mut bgra = vec![0u8; width * height * 4];
+        for row in 0..height {
+            for col in 0..width {
+                let (x, y) = ((col as f64 + 0.5) / scale, (row as f64 + 0.5) / scale);
+                let area = fill.color_at([w as f32, h as f32], [x as f32, y as f32]);
+                let coverage = corner_coverage(x, y, w, h, PREVIEW_RADIUS);
+                let tile_alpha = grain_tile.map_or(0, |tile| tile.alpha_at(col as i64, row as i64));
+                let channel = |base: f32| {
+                    let grained = match grain_tile {
+                        Some(tile) => tile.composite_channel(base, tile_alpha, grain_opacity, dark),
+                        None => base,
+                    };
+                    (f64::from(grained) * coverage * 255.0).round() as u8
+                };
+                let i = (row * width + col) * 4;
+                bgra[i] = channel(area.b);
+                bgra[i + 1] = channel(area.g);
+                bgra[i + 2] = channel(area.r);
+                bgra[i + 3] = (coverage * 255.0).round() as u8;
+            }
+        }
+        bgra
+    }
 
     #[test]
     fn the_preview_backdrop_follows_the_arc_gradient_and_rounds_its_corners() {

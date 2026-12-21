@@ -364,6 +364,8 @@ pub(super) fn shoot_the_theme_editor_hex_field_in_settings() {
             })
             .expect("the window is open");
         shot.settle();
+        let at = bounds_of(&mut shot, "theme-pad").center();
+        right_click(&mut shot, at);
         let height = shot
             .cx
             .update_window(handle, |_, window, _| {

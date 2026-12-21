@@ -56,6 +56,54 @@ const scrollTabList = (label) => [
   { type: "rpc", method: "input", params: { actions: [listStep("ended", 0)] }, label: `${label}-lift` },
 ];
 
+const inSettings = (actions) => ({ window: "settings", actions });
+const alongPath = (path, t) => {
+  const legs = path.length - 1;
+  const at = Math.min(legs - 1, Math.floor(t * legs));
+  const local = t * legs - at;
+  const [from, to] = [path[at], path[at + 1]];
+  return { x: Math.round(from.x + (to.x - from.x) * local), y: Math.round(from.y + (to.y - from.y) * local) };
+};
+const stroke = (label, after, before, { moves = 16, ms = 35 } = {}) => [
+  {
+    type: "rpc",
+    method: "input",
+    params: inSettings([{ type: "move", ...after[0] }, { type: "down", ...after[0] }]),
+    beforeParams: inSettings([{ type: "move", ...before[0] }, { type: "down", ...before[0] }]),
+    label: `${label}-press`,
+  },
+  ...Array.from({ length: moves }, (_, n) => [
+    { type: "wait", ms, label: `${label}-hold-${n}` },
+    {
+      type: "rpc",
+      method: "input",
+      params: inSettings([{ type: "drag", ...alongPath(after, (n + 1) / moves) }]),
+      beforeParams: inSettings([{ type: "drag", ...alongPath(before, (n + 1) / moves) }]),
+      label: `${label}-move-${n}`,
+    },
+  ]).flat(),
+  { type: "wait", ms: 80, label: `${label}-rest` },
+  {
+    type: "rpc",
+    method: "input",
+    params: inSettings([{ type: "up", ...after.at(-1) }]),
+    beforeParams: inSettings([{ type: "up", ...before.at(-1) }]),
+    label: `${label}-release`,
+  },
+];
+const press = (label, after, before) => ({
+  type: "rpc",
+  method: "input",
+  params: inSettings([{ type: "click", ...after }]),
+  beforeParams: inSettings(before ? [{ type: "click", ...before }] : [{ type: "move", x: 600, y: 600 }]),
+  label,
+});
+const grainDial = { x: 659, y: 448, radius: 19 };
+const grainArc = Array.from({ length: 11 }, (_, n) => {
+  const turn = (n * 20 * Math.PI) / 180;
+  return { x: grainDial.x + grainDial.radius * Math.sin(turn), y: grainDial.y - grainDial.radius * Math.cos(turn) };
+});
+
 export const SCENARIOS = Object.freeze({
   omnibox: {
     name: "omnibox",
@@ -275,6 +323,54 @@ export const SCENARIOS = Object.freeze({
     keyframes: [
       { label: "top", atSec: 0.3 },
       { label: "scrolled", atSec: 0.85 },
+    ],
+  },
+  "settings-profile-theme": {
+    name: "settings-profile-theme",
+    description: "Edit the profile theme in Settings > Profiles: move the main color, add a color, raise intensity, turn up grain, remove the color, pick a preset and open the precise editor",
+    route: "ardia://settings/profiles",
+    fps: DEFAULT_FPS,
+    holdSec: 2,
+    window: "settings",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar" },
+      env: {},
+    },
+    actions: [
+      { type: "rpc", method: "open_url", params: { url: "ardia://settings/profiles" }, label: "open-settings-profiles" },
+      { type: "wait", ms: 1200, label: "settle-profiles" },
+      {
+        type: "rpc",
+        method: "input",
+        params: inSettings([{ type: "scroll", x: 520, y: 360, dx: 0, dy: -400, phase: "changed" }]),
+        label: "scroll-to-theme",
+      },
+      { type: "wait", ms: 900, label: "settle-theme" },
+      ...stroke("move-main-color", [{ x: 580, y: 226 }, { x: 540, y: 190 }, { x: 485, y: 172 }], [{ x: 364, y: 212 }, { x: 330, y: 200 }, { x: 292, y: 206 }]),
+      { type: "wait", ms: 700, label: "settle-color" },
+      press("add-color", { x: 571, y: 352 }, { x: 406, y: 416 }),
+      { type: "wait", ms: 1100, label: "settle-added" },
+      ...stroke("raise-intensity", [{ x: 541, y: 448 }, { x: 612, y: 448 }], [{ x: 739, y: 245 }, { x: 830, y: 245 }]),
+      { type: "wait", ms: 700, label: "settle-intensity" },
+      ...stroke("turn-grain", grainArc, [{ x: 563, y: 313 }, { x: 690, y: 313 }], { moves: 20 }),
+      { type: "wait", ms: 700, label: "settle-grain" },
+      press("remove-color", { x: 538, y: 352 }, { x: 378, y: 416 }),
+      { type: "wait", ms: 1100, label: "settle-removed" },
+      press("pick-blue", { x: 603, y: 402 }, { x: 657, y: 128 }),
+      { type: "wait", ms: 1200, label: "settle-preset" },
+      press("open-precise-editor", { x: 516, y: 221, clicks: 2 }),
+      { type: "wait", ms: 1800, label: "hold-precise-editor" },
+    ],
+    keyframes: [
+      { label: "start", atSec: 2.0 },
+      { label: "moved", atSec: 3.3 },
+      { label: "added", atSec: 4.5 },
+      { label: "intensity", atSec: 5.9 },
+      { label: "grain", atSec: 7.5 },
+      { label: "removed", atSec: 8.8 },
+      { label: "preset", atSec: 9.9 },
+      { label: "precise", atSec: 11.2 },
     ],
   },
   "settings-filter-lists": {
@@ -1417,6 +1513,10 @@ export function makeBadgePng(text, { bg = [20, 20, 24, 224], fg = [255, 255, 255
   ]);
 }
 
+export function paramsForSide(action, side) {
+  return (side === "before" && action.beforeParams) || action.params || {};
+}
+
 export function actionForSide(action, side) {
   if (side !== "after" || !action.fallback) return action;
   const { fallback: _dropped, ...strict } = action;
@@ -1803,7 +1903,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
         await deps.waitMs(action.ms);
         if (action.capture) captures.set(action.capture, { start, end: deps.now() - anchorWallMs });
       } else if (action.type === "rpc") {
-        const params = resolveActionParams(action.params ?? {}, saved);
+        const params = resolveActionParams(paramsForSide(action, side.side), saved);
         if (checkMotion && action.motionMs) {
           motions.push({ label: action.label, startMs: deps.now(), durationMs: action.motionMs });
         }

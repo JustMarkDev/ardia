@@ -63,6 +63,25 @@ pub enum SwipeHaptic {
     Alignment,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetentWeight {
+    Light,
+    Medium,
+    Strong,
+}
+
+impl DetentWeight {
+    pub fn of(level: f64) -> Self {
+        if level < 1. / 3. {
+            Self::Light
+        } else if level < 2. / 3. {
+            Self::Medium
+        } else {
+            Self::Strong
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SwipeItem {
     pub title: String,

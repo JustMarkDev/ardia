@@ -3,7 +3,6 @@ use std::collections::HashSet;
 
 use ardia_state::omnibox::url::host_of;
 use ardia_state::{BrowserState, WindowId};
-use ardia_theme::ProfileColor;
 use ardia_theme::tokens::space;
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, img,
@@ -822,38 +821,23 @@ impl OnboardingWindowView {
             .into_any_element()
     }
 
+    pub(super) fn theme_presets(
+        chosen: ardia_theme::ProfileColor,
+        cx: &Context<Self>,
+    ) -> crate::theme_editor::Presets {
+        let weak = cx.weak_entity();
+        crate::theme_editor::Presets {
+            prefix: "onboarding-color-",
+            chosen: Some(chosen),
+            choose: std::rc::Rc::new(move |color, _, cx| {
+                let _ = weak.update(cx, |this, cx| this.preview_color(color, cx));
+            }),
+        }
+    }
+
     fn color_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let ink = self.ink();
-        let profile = self.profile();
-        let chosen = self
-            .state
-            .profile(profile.as_str())
-            .map(|p| p.color.preset());
-        let swatches = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .gap(px(space::XS))
-            .children(ProfileColor::ALL.into_iter().map(|color| {
-                let selected = chosen == Some(color);
-                let click = self.listen(cx, move |this, _, cx| this.preview_color(color, cx));
-                crate::primitives::controls::large_profile_swatch(
-                    format!("onboarding-color-{}", color.key()),
-                    color,
-                    selected,
-                )
-                .on_click(click)
-            }));
-        let editor = self.theme_editor_card(cx);
-        let body = vec![
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(space::XXXL))
-                .child(swatches)
-                .children(editor)
-                .into_any_element(),
-        ];
+        let body = self.theme_editor_card(cx).into_iter().collect();
         section_layout("Pick a theme color", None, body, &ink)
     }
 

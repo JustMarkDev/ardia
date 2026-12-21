@@ -1,4 +1,4 @@
-use ardia_ui::window::swipe_overlay::{PageSwipe, SwipeHaptic, SwipeList};
+use ardia_ui::window::swipe_overlay::{DetentWeight, PageSwipe, SwipeHaptic, SwipeList};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -1819,6 +1819,10 @@ impl UiHost for AppCoordinator {
 
     fn swipe_haptic(&self, haptic: SwipeHaptic) {
         crate::page_swipe::haptic(haptic);
+    }
+
+    fn detent_haptic(&self, fallback: SwipeHaptic, weight: DetentWeight) {
+        crate::page_swipe::detent(fallback, weight);
     }
 
     fn page_scroll(

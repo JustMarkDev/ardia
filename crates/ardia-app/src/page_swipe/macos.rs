@@ -1,8 +1,17 @@
-use ardia_ui::window::swipe_overlay::SwipeHaptic;
+use ardia_ui::window::swipe_overlay::{DetentWeight, SwipeHaptic};
 use ardia_ui::window::swipe_tracker::ScrollInput;
 use gpui::ScrollPhase;
 
 use crate::page_swipe::{on_discrete_swipe, on_scroll_event};
+
+#[path = "actuator.rs"]
+mod actuator;
+
+pub fn detent(fallback: SwipeHaptic, weight: DetentWeight) {
+    if !actuator::click(weight) {
+        haptic(fallback);
+    }
+}
 
 pub fn haptic(pattern: SwipeHaptic) {
     use objc2::msg_send;

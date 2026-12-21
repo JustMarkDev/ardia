@@ -208,6 +208,7 @@ mod tab_switcher_page_focus;
 mod theme_hex;
 mod theme_layout;
 mod theme_mode;
+mod theme_pad_bursts;
 mod tick_scope;
 mod tile_glyph;
 mod tile_over_folder;

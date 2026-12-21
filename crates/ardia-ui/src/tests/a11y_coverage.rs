@@ -871,7 +871,19 @@ fn render(scene: Scene, cx: &mut TestAppContext) -> Vec<Node> {
         S::General => scenes::pane(cx, Pane::General, |_| {}),
         S::Tabs => scenes::pane(cx, Pane::Tabs, |_| {}),
         S::Appearance => scenes::pane(cx, Pane::Appearance, |_| {}),
-        S::Profiles => scenes::pane(cx, Pane::Profiles, |_| {}),
+        S::Profiles => {
+            let (_, handle) = scenes::settings_window(cx, |_| {});
+            let window = handle.into();
+            gpui::VisualTestContext::from_window(window, cx)
+                .simulate_resize(gpui::size(gpui::px(900.), gpui::px(1000.)));
+            scenes::click(cx, window, "settings-pane:Profiles");
+            let mut nodes = scenes::tree(cx, window);
+            let mut visual = gpui::VisualTestContext::from_window(window, cx);
+            super::settings_profiles::open_color_controls(&mut visual);
+            scenes::click(cx, window, "theme-finish");
+            nodes.extend(scenes::tree(cx, window));
+            nodes
+        }
         S::Shortcuts => scenes::pane(cx, Pane::Shortcuts, |_| {}),
         S::Advanced => scenes::pane(cx, Pane::Advanced, |_| {}),
         S::Sites => scenes::subpage(cx, "settings:sub:open:sites"),
