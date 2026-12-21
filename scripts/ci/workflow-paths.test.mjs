@@ -483,7 +483,9 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   }
   const key = (FALLBACK_PREFIX) => run("key", { PREFIX: inputs(bundle).cache_prefix, FALLBACK_PREFIX, XCODE: "27A9275", TOOLCHAIN: "1.100.0" });
   assert.equal(key(action.inputs.fallback_cache_prefix.default).fallback_base, undefined);
-  const { base, fallback_base, suffix } = key(inputs(bundle).fallback_cache_prefix);
+  const { base, fallback_base, previous_base, suffix, xcode_prefix } = key(inputs(bundle).fallback_cache_prefix);
+  assert.equal(xcode_prefix, "27A9275-");
+  assert.equal(previous_base, "gpui-bundle-macos-v2-27A9275-rust-1.100.0");
   assert.equal(action.outputs.cache_suffix.value, "${{ steps.key.outputs.suffix }}");
   const probe = macos.steps.findIndex((item) => item.id === "bundle-probe");
   const [nativeSave, lookup, isolate, restoreBundle, warm, seed] = macos.steps.slice(probe - 1, probe + 5);
@@ -528,19 +530,23 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.equal(seed.with.crates, "ardia-app");
   assert.equal(seed.with.key_prefix.replace("${{ steps.env.outputs.cache_suffix }}", suffix), base);
   assert.equal(lookup.with.key, seed.with.key_prefix + "-" + seed.with.main_scope);
-  assert.equal(seed.with.main_scope, "main-${{ steps.env.outputs.lock }}-bundle");
-  assert.equal(base, "gpui-bundle-macos-v2-27A9275-rust-1.100.0");
-  assert.equal(fallback_base, "gpui-macos-v3-27A9275-rust-1.100.0");
+  assert.equal(seed.with.main_scope, "main-${{ steps.env.outputs.lock }}-${{ steps.env.outputs.xcode_build }}-bundle");
+  assert.equal(base, "gpui-bundle-macos-v2-rust-1.100.0");
+  assert.equal(fallback_base, "gpui-macos-v3-rust-1.100.0");
   const restore = step("cache").with["restore-keys"].trim().split("\n");
-  assert.match(restore.at(-5), /outputs\.legacy/);
-  assert.match(restore.at(-4), /previous_base, inputs.lock_hash/);
-  assert.match(restore.at(-3), /previous_base && format/);
-  assert.match(restore.at(-2), /fallback_base && format\('\{0\}-main-\{1\}-', steps.key.outputs.fallback_base, inputs.lock_hash\)/);
+  assert.match(restore.at(-6), /outputs\.legacy/);
+  assert.match(restore.at(-5), /previous_base, inputs.lock_hash/);
+  assert.match(restore.at(-4), /previous_base && format/);
+  assert.match(restore.at(-3), /fallback_base && format\('\{0\}-main-\{1\}-\{2\}', steps.key.outputs.fallback_base, inputs.lock_hash, steps.key.outputs.xcode_prefix\)/);
+  assert.match(restore.at(-2), /fallback_base && steps.key.outputs.xcode_prefix && format\('\{0\}-main-\{1\}-', steps.key.outputs.fallback_base, inputs.lock_hash\)/);
   assert.match(restore.at(-1), /fallback_base && format\('\{0\}-main-', steps.key.outputs.fallback_base\)/);
   const policy = (MATCHED, env = {}) => run("policy", {
-    BASE: base, FALLBACK_BASE: fallback_base, MATCHED, EVENT: "pull_request", SAME_REPO: "true", HIT: "false", RESTORE_CARGO_CACHE: "true", ...env,
+    BASE: base, XCODE_PREFIX: xcode_prefix, PREVIOUS_BASE: previous_base, FALLBACK_BASE: fallback_base, MATCHED, EVENT: "pull_request", SAME_REPO: "true", HIT: "false", RESTORE_CARGO_CACHE: "true", ...env,
   });
-  assert.deepEqual(policy(`${base}-main-abc-tree`), { save: "false", main_lock_hit: "true" });
+  assert.deepEqual(policy(`${base}-main-abc-27A9275-tree`), { save: "false", main_lock_hit: "true" });
+  assert.deepEqual(policy(`${previous_base}-main-abc-tree`), { save: "false", main_lock_hit: "true" });
+  assert.deepEqual(policy(`${base}-main-abc-27A0000-tree`), { save: "true", main_lock_hit: "false" });
+  assert.deepEqual(policy(`${base}-main-abc-27A0000-tree`, { EVENT: "push" }), { save: "true", main_lock_hit: "false" });
   assert.deepEqual(policy(`${base}-pr-11811-abc`, { HIT: "true" }), { save: "false", main_lock_hit: "false" });
   const windowsKey = run("key", { PREFIX: inputs(windows).cache_prefix, RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0" });
   assert.equal(windowsKey.previous_base, "gpui-windows-v4-rust-1.100.0");
@@ -549,9 +555,9 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   const appKey = run("key", { PREFIX: prefix, RUNNER_OS: "Windows", XCODE: "", TOOLCHAIN: "1.100.0" });
   assert.equal(appKey.previous_base, prefix + "-rust-1.100.0-tar-v1");
   assert.equal(appKey.base, prefix + "-rust-1.100.0-tar-zstd-v2");
-  assert.deepEqual(policy(`${windowsKey.previous_base}-main-abc-tree`, { BASE: windowsKey.base, PREVIOUS_BASE: windowsKey.previous_base }),
+  assert.deepEqual(policy(`${windowsKey.previous_base}-main-abc-tree`, { BASE: windowsKey.base, XCODE_PREFIX: "", PREVIOUS_BASE: windowsKey.previous_base }),
     { save: "false", main_lock_hit: "true" });
-  const fallback = `${fallback_base}-main-abc-tree`;
+  const fallback = `${fallback_base}-main-abc-27A9275-tree`;
   assert.deepEqual(policy(fallback), { save: "true", main_lock_hit: "false", fallback_lock_hit: "true" });
   assert.equal(step("key").env.MAIN_SCOPE_SUFFIX, "${{ inputs.main_scope_suffix }}");
   const fullScopeExpr = "${{ needs.plan.outputs.full == 'true' && 'full' || '' }}";
@@ -559,7 +565,7 @@ test("GPUI bundles can reuse native main artifacts and still save their own PR c
   assert.equal(inputs(windows).main_scope_suffix, fullScopeExpr);
   const plainScope = run("key", { PREFIX: inputs(macos).cache_prefix, XCODE: "27A9275", TOOLCHAIN: "1.100.0" }, REPO).main_scope;
   const fullScope = run("key", { PREFIX: inputs(macos).cache_prefix, XCODE: "27A9275", TOOLCHAIN: "1.100.0", MAIN_SCOPE_SUFFIX: "full" }, REPO).main_scope;
-  assert.match(plainScope, /^main-abc-[0-9a-f]{12}$/);
+  assert.match(plainScope, /^main-abc-27A9275-[0-9a-f]{12}$/);
   assert.equal(fullScope, `${plainScope}-full`);
   writeFileSync(output, "");
   const badSuffix = spawnSync("bash", ["--norc", "-c", step("key").run], {

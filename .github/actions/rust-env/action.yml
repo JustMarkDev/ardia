@@ -96,7 +96,8 @@ runs:
         if [ -z "$channel" ] && [ -f rust-toolchain.toml ]; then
           channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
         fi
-        suffix="${XCODE:+-$XCODE}-rust-${channel:-default}"
+        suffix="-rust-${channel:-default}"
+        xcode_prefix="${XCODE:+$XCODE-}"
         if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || [ -n "${CACHE_WINDOW_HOURS:-}" ]; then
           window=${CACHE_WINDOW_HOURS:-24}
           case "$window" in
@@ -104,7 +105,7 @@ runs:
             *) echo "::error::cache_window_hours must be a positive divisor of 24" >&2; exit 1 ;;
           esac
           stamp=$(date -u +%Y%m%d%H)
-          main_scope="main-$LOCK-${stamp:0:8}"
+          main_scope="main-$LOCK-${xcode_prefix}${stamp:0:8}"
           if [ "$window" != 24 ]; then
             hour=$((10#${stamp:8:2} / window * window))
             main_scope+="-$(printf '%02d' "$hour")"
@@ -124,9 +125,9 @@ runs:
             else
               src_hash=$(printf '%s' "$tree_oids" | shasum -a 256 | cut -c1-12)
             fi
-            main_scope="main-$LOCK-$src_hash"
+            main_scope="main-$LOCK-${xcode_prefix}$src_hash"
           elif [ "${RUNNER_ENVIRONMENT:-}" != github-hosted ] && [ -z "${CACHE_WINDOW_HOURS:-}" ]; then
-            main_scope="main-$LOCK-$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 6))"
+            main_scope="main-$LOCK-${xcode_prefix}$(date -u +%Y%m%d)-$((10#$(date -u +%H) / 6))"
           fi
         fi
         if [ -n "${MAIN_SCOPE_SUFFIX:-}" ]; then
@@ -148,7 +149,10 @@ runs:
               echo "previous_base=$PREFIX$suffix"
               suffix+="-tar-v1"
             fi
+          elif [ -n "${XCODE:-}" ]; then
+            echo "previous_base=$PREFIX-$XCODE$suffix"
           fi
+          echo "xcode_prefix=$xcode_prefix"
           echo "suffix=$suffix"
           echo "base=$PREFIX$suffix"
           echo "legacy=$PREFIX${XCODE:+-$XCODE}-$LOCK"
@@ -264,8 +268,10 @@ runs:
         ARDIA_PACKED_CACHE: "true"
       with:
         path: ${{ inputs.cache_path }}
-        key: ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-latest
-        restore-keys: ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-
+        key: ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-${{ steps.key.outputs.xcode_prefix }}latest
+        restore-keys: |
+          ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-${{ steps.key.outputs.xcode_prefix }}
+          ${{ steps.key.outputs.xcode_prefix && steps.key.outputs.previous_base && format('{0}-main-{1}-', steps.key.outputs.previous_base, inputs.lock_hash) || '' }}
     - id: cache
       if: inputs.restore_cargo_cache == 'true' && steps.main-cache.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -276,12 +282,14 @@ runs:
         path: ${{ inputs.cache_path }}
         key: ${{ steps.key.outputs.base }}-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, inputs.lock_hash) || steps.key.outputs.main_scope }}
         restore-keys: |
-          ${{ github.event_name != 'pull_request' && format('{0}-main-{1}-', steps.key.outputs.base, inputs.lock_hash) || '' }}
+          ${{ github.event_name != 'pull_request' && format('{0}-main-{1}-{2}', steps.key.outputs.base, inputs.lock_hash, steps.key.outputs.xcode_prefix) || '' }}
+          ${{ steps.key.outputs.xcode_prefix && format('{0}-main-{1}-', steps.key.outputs.base, inputs.lock_hash) || '' }}
           ${{ steps.key.outputs.base }}-main-
           ${{ steps.key.outputs.legacy }}-main-
           ${{ steps.key.outputs.previous_base && format('{0}-main-{1}-', steps.key.outputs.previous_base, inputs.lock_hash) || '' }}
           ${{ steps.key.outputs.previous_base && format('{0}-main-', steps.key.outputs.previous_base) || '' }}
-          ${{ steps.key.outputs.fallback_base && format('{0}-main-{1}-', steps.key.outputs.fallback_base, inputs.lock_hash) || '' }}
+          ${{ steps.key.outputs.fallback_base && format('{0}-main-{1}-{2}', steps.key.outputs.fallback_base, inputs.lock_hash, steps.key.outputs.xcode_prefix) || '' }}
+          ${{ steps.key.outputs.fallback_base && steps.key.outputs.xcode_prefix && format('{0}-main-{1}-', steps.key.outputs.fallback_base, inputs.lock_hash) || '' }}
           ${{ steps.key.outputs.fallback_base && format('{0}-main-', steps.key.outputs.fallback_base) || '' }}
     - name: Unpack Windows Cargo cache
       if: runner.os == 'Windows' && inputs.restore_cargo_cache == 'true'
@@ -293,6 +301,7 @@ runs:
       shell: bash
       env:
         BASE: ${{ steps.key.outputs.base }}
+        XCODE_PREFIX: ${{ steps.key.outputs.xcode_prefix }}
         PREVIOUS_BASE: ${{ steps.key.outputs.previous_base }}
         CACHE_WINDOW_HOURS: ${{ inputs.cache_window_hours }}
         FALLBACK_BASE: ${{ steps.key.outputs.fallback_base }}
@@ -322,11 +331,11 @@ runs:
           echo "main_lock_hit=$main_lock_hit" >> "$GITHUB_OUTPUT"
           exit 0
         fi
-        if [[ -n "$LOCK" && "$MATCHED" == "$BASE-main-$LOCK-"* ]]; then
+        if [[ -n "$LOCK" && "$MATCHED" == "$BASE-main-$LOCK-${XCODE_PREFIX:-}"* ]]; then
           main_lock_hit=true
         elif [[ -n "$LOCK" && -n "${PREVIOUS_BASE:-}" && "$MATCHED" == "$PREVIOUS_BASE-main-$LOCK-"* ]]; then
           main_lock_hit=true
-        elif [[ -n "$LOCK" && -n "${FALLBACK_BASE:-}" && "$MATCHED" == "$FALLBACK_BASE-main-$LOCK-"* ]]; then
+        elif [[ -n "$LOCK" && -n "${FALLBACK_BASE:-}" && "$MATCHED" == "$FALLBACK_BASE-main-$LOCK-${XCODE_PREFIX:-}"* ]]; then
           echo "fallback_lock_hit=true" >> "$GITHUB_OUTPUT"
         fi
         why="the exact key is already saved"

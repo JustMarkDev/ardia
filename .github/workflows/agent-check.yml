@@ -84,7 +84,10 @@ jobs:
         run: |
           channel=""
           if [ -f rust-toolchain.toml ]; then channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml); fi
-          echo "main=$PREFIX${XCODE:+-$XCODE}-rust-${channel:-default}-main" >> "$GITHUB_OUTPUT"
+          echo "main=$PREFIX-rust-${channel:-default}-main" >> "$GITHUB_OUTPUT"
+          if [ -n "${XCODE:-}" ]; then
+            echo "legacy_main=$PREFIX-$XCODE-rust-${channel:-default}-main" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: runner.os != 'Windows'
         with:
@@ -96,7 +99,9 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.main }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
           restore-keys: |
             ${{ steps.cargo-cache.outputs.main }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+            ${{ steps.cargo-cache.outputs.legacy_main && format('{0}-{1}-', steps.cargo-cache.outputs.legacy_main, hashFiles('rust-toolchain.toml', 'Cargo.lock')) || '' }}
             ${{ steps.cargo-cache.outputs.main }}-
+            ${{ steps.cargo-cache.outputs.legacy_main && format('{0}-', steps.cargo-cache.outputs.legacy_main) || '' }}
       - name: Exclude Rust and the workspace from Windows Defender
         if: runner.os == 'Windows'
         shell: pwsh

@@ -1035,7 +1035,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: &bundle-key gpui-bundle-macos-v2${{ steps.env.outputs.cache_suffix }}-main-${{ steps.env.outputs.lock }}-bundle
+          key: &bundle-key gpui-bundle-macos-v2${{ steps.env.outputs.cache_suffix }}-main-${{ steps.env.outputs.lock }}-${{ steps.env.outputs.xcode_build }}-bundle
       - id: isolate-native
         if: steps.bundle-probe.outcome == 'success' && steps.bundle-probe.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -1076,7 +1076,7 @@ jobs:
         with:
           key_prefix: gpui-bundle-macos-v2${{ steps.env.outputs.cache_suffix }}
           lock: ${{ steps.env.outputs.lock }}
-          main_scope: main-${{ steps.env.outputs.lock }}-bundle
+          main_scope: main-${{ steps.env.outputs.lock }}-${{ steps.env.outputs.xcode_build }}-bundle
           metal_stamp: ${{ steps.env.outputs.metal_stamp }}
           xcode_build: ${{ steps.env.outputs.xcode_build }}
           save: "true"

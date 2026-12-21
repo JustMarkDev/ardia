@@ -47,15 +47,18 @@ test("a matching main lock skips the immutable PR key and only a miss enables th
   const [main, direct] = restores;
   assert.match(main.uses, /^actions\/cache\/restore@/);
   assert.equal(direct.uses, main.uses);
-  const prefix = "${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-";
+  const prefix = "${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-${{ steps.key.outputs.xcode_prefix }}";
   assert.equal(main.with.key, prefix + "latest");
-  assert.equal(main.with["restore-keys"], prefix);
+  const [mainPrimary, mainPrevious] = main.with["restore-keys"].trim().split("\n");
+  assert.equal(mainPrimary, prefix);
+  assert.equal(mainPrevious, "${{ steps.key.outputs.xcode_prefix && steps.key.outputs.previous_base && format('{0}-main-{1}-', steps.key.outputs.previous_base, inputs.lock_hash) || '' }}");
   assert.equal(direct.with.key, "${{ steps.key.outputs.base }}-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, inputs.lock_hash) || steps.key.outputs.main_scope }}");
   assert.equal(save.with.key, direct.with.key.replace("steps.key.outputs.base", "inputs.key_prefix")
     .replace("inputs.lock_hash", "inputs.lock").replace("steps.key.outputs.main_scope", "inputs.main_scope"));
   assert.equal(save.if, "inputs.save == 'true'");
-  const [lock, toolchain, legacy, ...fallback] = direct.with["restore-keys"].trim().split("\n");
-  assert.equal(lock, "${{ github.event_name != 'pull_request' && format('{0}-main-{1}-', steps.key.outputs.base, inputs.lock_hash) || '' }}");
+  const [lock, xcodeFallback, toolchain, legacy, ...fallback] = direct.with["restore-keys"].trim().split("\n");
+  assert.equal(lock, "${{ github.event_name != 'pull_request' && format('{0}-main-{1}-{2}', steps.key.outputs.base, inputs.lock_hash, steps.key.outputs.xcode_prefix) || '' }}");
+  assert.equal(xcodeFallback, "${{ steps.key.outputs.xcode_prefix && format('{0}-main-{1}-', steps.key.outputs.base, inputs.lock_hash) || '' }}");
   assert.equal(toolchain, "${{ steps.key.outputs.base }}-main-");
   assert.equal(legacy, "${{ steps.key.outputs.legacy }}-main-");
   for (const key of fallback) assert.match(key, /format\('\{0\}-main-/);
@@ -66,7 +69,10 @@ test("a matching main lock skips the immutable PR key and only a miss enables th
   const pr = "gpui-pr-11811-abc";
   const fresh = "gpui-main-abc-new";
   function restorePR(newestFirst) {
-    const lockPrefix = main.with["restore-keys"].replace("${{ steps.key.outputs.base }}", "gpui").replace("${{ inputs.lock_hash }}", "abc");
+    const lockPrefix = mainPrimary
+      .replace("${{ steps.key.outputs.base }}", "gpui")
+      .replace("${{ inputs.lock_hash }}", "abc")
+      .replace("${{ steps.key.outputs.xcode_prefix }}", "");
     const matched = newestFirst.find((key) => key.startsWith(lockPrefix)) ?? "";
     const [probe, fallback] = enabled("pull_request", matched);
     assert.equal(probe, true);
