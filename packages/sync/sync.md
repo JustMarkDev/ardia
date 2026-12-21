@@ -348,7 +348,18 @@ Each scope holds a replica: `key → { h: HLC, v: value | null, o: [device, seq]
   ones still on their way). Local data is published before remote data is applied, so joining is a union: no
   local bookmark, visit or password is lost. Settings and profile names are the exception
   (`adoptRemoteOnJoin`): a joining Mac takes the synced values and doesn't publish its defaults
-  until it has read another device's file (`awaitRemote`). Data that existed before sync was
+  until it has read another device's file (`awaitRemote`). Pinned tabs, pinned groups and open tabs are keyed by each
+  computer's own tab and group ids, so a union would give a computer that joins with the same pins, groups and tabs a
+  second copy of each (#12569). Their adapters publish nothing until the profile scope has joined, and the joining
+  apply first lets each local pinned group, pin and open tab that has never synced take the key of an unclaimed
+  remote record for the same thing: a pinned group with the same name, a standalone pin with the same home page
+  (never the page it happens to show), a group member with the same page or home in the same group, an open tab with
+  the same page. Claims run before any pinned-area adapter applies, so a remote row or tile folder lands on the
+  claimed tab, and a claimed group keeps the members only this computer had, which then publish into it. Each record
+  and each local item is claimed at most once, only a computer joining another one claims, and nothing is deleted,
+  so a pin only one computer had is kept (tested for every overlap of two computers' pins and groups in
+  `crates/ardia-sync/src/join_claims_tests.rs`). Duplicates made by
+  earlier builds stay until removed by hand. Data that existed before sync was
   turned on (passwords, history) is published with its own creation time
   (`Clock.at(editedAt)`), so it doesn't beat a later edit made elsewhere.
 - **Version vectors.** `vv[device]` is the highest seq such that every file of that device up to

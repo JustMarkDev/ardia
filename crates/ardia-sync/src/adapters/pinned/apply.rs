@@ -17,7 +17,7 @@ use super::small::arrange_window;
 use super::{
     GROUP_LOOK, PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ORDER, PIN_ROW, PIN_TAB, ROW,
     anchor_in, home_window, looked_color, marked_tile, new_group_id, new_tab_id, pin_sync,
-    synced_home,
+    synced_home, tab_mut,
 };
 use crate::adapters::CycleContext;
 
@@ -295,10 +295,6 @@ fn remove_quietly(s: &mut BrowserState, ids: &[TabId]) {
     s.groups = Arc::new(groups::leave_groups(&s.groups, &gone));
 }
 
-fn tab_mut<'a>(s: &'a mut BrowserState, id: &str) -> Option<&'a mut Tab> {
-    Arc::make_mut(&mut s.tabs).get_mut(id).map(Arc::make_mut)
-}
-
 pub fn apply_pinned(
     cx: &CycleContext,
     profile: &ProfileId,
@@ -364,6 +360,8 @@ pub fn pinned_state(
                 .shift_remove(profile);
         }
     }
+    let visible: &IndexMap<String, Value> =
+        &super::claims::claim_unsynced(&mut s, profile, visible, records);
     let new_pin_window = if shown { home.clone() } else { park.clone() };
     let scope: HashSet<WindowId> = [home.clone(), park.clone()].into_iter().collect();
     let mut ids = Ids::default();

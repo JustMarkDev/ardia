@@ -856,6 +856,13 @@ impl Adapter for OpenTabsAdapter {
                     return false;
                 }
                 let closed: HashSet<String> = closes(&self.cx, &self.profile).into_iter().collect();
+                if super::claims::joining(records.state()) {
+                    let s = self.cx.host.state();
+                    let missing = orphans(&s, &self.profile, records.state(), &closed);
+                    if !missing.is_empty() {
+                        adopt_matching_tabs(&self.cx, &self.profile, records.state(), &missing);
+                    }
+                }
                 apply_open_tabs(
                     &self.cx,
                     &self.profile,

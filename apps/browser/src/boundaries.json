@@ -2108,6 +2108,14 @@
       ]
     },
     {
+      "id": "rust-sync-adapter:ardia-sync/src/adapters/mod.rs#UntilJoined",
+      "source": "sync",
+      "guard": "Wraps another adapter and adds no decoding of its own",
+      "checks": [
+        "crates/ardia-sync/src/adapters/mod.rs#impl Adapter for UntilJoined"
+      ]
+    },
+    {
       "id": "rust-sync-adapter:ardia-sync/src/adapters/mod.rs#Refreshing",
       "source": "sync",
       "guard": "Wraps another adapter and adds no decoding of its own",

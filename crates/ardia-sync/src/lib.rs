@@ -29,6 +29,8 @@ mod crash_tests;
 #[cfg(test)]
 mod growth_invariants;
 #[cfg(test)]
+mod join_claims_tests;
+#[cfg(test)]
 mod phone_interop_tests;
 #[cfg(test)]
 mod pinned_home_tests;

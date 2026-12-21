@@ -343,6 +343,67 @@ impl<A: Adapter> Adapter for InTodaysNames<A> {
     }
 }
 
+pub struct UntilJoined {
+    pub adapter: Box<dyn Adapter>,
+    pub cx: CycleContext,
+    pub profile: ProfileId,
+}
+
+impl Adapter for UntilJoined {
+    fn prefix(&self) -> &str {
+        self.adapter.prefix()
+    }
+
+    fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
+        if pinned::claims::joining(cx.state()) {
+            return None;
+        }
+        self.adapter.extract(cx)
+    }
+
+    fn apply(
+        &mut self,
+        visible: &IndexMap<String, Value>,
+        changed: &IndexSet<String>,
+        records: &ApplyRecords,
+    ) -> bool {
+        pinned::claims::claim_in_host(&self.cx, &self.profile, records);
+        self.adapter.apply(visible, changed, records)
+    }
+
+    fn apply_waits(&self) -> bool {
+        self.adapter.apply_waits()
+    }
+
+    fn edited_at(&self, value: &Value) -> Option<i64> {
+        self.adapter.edited_at(value)
+    }
+
+    fn extracts_only_from(&self) -> Option<u64> {
+        self.adapter.extracts_only_from()
+    }
+
+    fn adopt_remote_on_join(&self) -> bool {
+        self.adapter.adopt_remote_on_join()
+    }
+
+    fn publish_after_pull(&self) -> bool {
+        self.adapter.publish_after_pull()
+    }
+
+    fn extract_uses_base(&self) -> bool {
+        self.adapter.extract_uses_base()
+    }
+
+    fn saves_whole(&self) -> bool {
+        self.adapter.saves_whole()
+    }
+
+    fn session_backed(&self) -> bool {
+        self.adapter.session_backed()
+    }
+}
+
 pub struct FromSession(pub Box<dyn Adapter>);
 
 impl Adapter for FromSession {
