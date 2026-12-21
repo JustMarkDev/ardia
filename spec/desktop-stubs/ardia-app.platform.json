@@ -2,7 +2,7 @@
   "source": "crates/ardia-app/src/platform/mod.rs",
   "stubs": {
     "decode_thumbnail_bgra": "tracked:#5077",
-    "observe_screen_lock": "tracked:#5077",
+    "observe_screen_lock": "tracked:#13149",
     "set_address_length": "tracked:#5077"
   }
 }

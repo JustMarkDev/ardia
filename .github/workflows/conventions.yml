@@ -43,6 +43,9 @@ jobs:
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
@@ -87,3 +90,16 @@ jobs:
           fi
           [ "$design_rc" -eq 0 ] || exit "$design_rc"
           exit "$test_rc"
+      - name: Tracked parity gaps point at open issues
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --depth=1 --filter=blob:none origin "$BASE_SHA"
+          if git diff --quiet "$BASE_SHA" HEAD -- spec/feature-matrix.json spec/desktop-stubs engine/desktop-unsupported-ops.json; then
+            echo "no parity table changed"
+            exit 0
+          fi
+          node scripts/parity-open-issues.mjs

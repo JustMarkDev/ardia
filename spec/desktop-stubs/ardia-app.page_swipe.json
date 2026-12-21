@@ -3,7 +3,7 @@
   "stubs": {
     "detent": "desktop-only:force-touch-haptics",
     "haptic": "desktop-only:force-touch-haptics",
-    "install_monitor": "tracked:#5077",
-    "system_swipe_enabled": "tracked:#5077"
+    "install_monitor": "tracked:#12394",
+    "system_swipe_enabled": "tracked:#12394"
   }
 }

@@ -1,6 +1,6 @@
 {
   "source": "crates/ardia-app/src/scroll_phase/platform.rs",
   "stubs": {
-    "install": "tracked:#5077"
+    "install": "tracked:#12394"
   }
 }

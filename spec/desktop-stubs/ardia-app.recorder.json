@@ -1,6 +1,6 @@
 {
   "source": "crates/ardia-app/src/recorder/platform.rs",
   "stubs": {
-    "can_record": "tracked:#5077"
+    "can_record": "tracked:#2082"
   }
 }

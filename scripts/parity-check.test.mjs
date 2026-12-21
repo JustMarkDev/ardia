@@ -14,16 +14,21 @@ import {
   validateDesktopStubs,
 } from "./desktop-stubs.mjs";
 
+import { closedIssueErrors, trackedIssueRefs } from "./parity-open-issues.mjs";
+
 import {
   ALLOWED_DESKTOP_ONLY_REASONS,
   checkRepositoryParity,
+  collectUnmetNeeds,
   DESKTOP_ONLY_CATCHALL_CEILINGS,
-  desktopGapErrors,
   extractCargoDependencies,
   extractDesktopCommands,
   extractDesktopSettings,
   extractMobileActions,
   extractMobileSettings,
+  needErrors,
+  readMatrix,
+  repositoryUnmetNeeds,
   resolveWorkspaceCrates,
   validateParity,
 } from "./parity-check.mjs";
@@ -41,13 +46,15 @@ test("repository feature-matrix.json matches desktop settings, commands, mobile 
 test("validateParity rejects unregistered desktop settings and commands", () => {
   const errors = validateParity({
     matrix: {
-      version: 1,
+      version: 2,
       trackingIssue: 11724,
       features: {
         omnibox: {
           title: "Omnibox",
           core: "ardia-omnibox",
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
         },
@@ -67,25 +74,31 @@ test("validateParity rejects unregistered desktop settings and commands", () => 
 test("validateParity rejects stale entries, invalid mobileKey, unverified mobile claims, and self-tracked issues", () => {
   const errors = validateParity({
     matrix: {
-      version: 1,
+      version: 2,
       trackingIssue: 11724,
       features: {
         omnibox: {
           title: "Omnibox",
           core: "ardia-omnibox",
-          desktop: "desktop-only:not-allowed-on-desktop",
+          macos: "desktop-only:not-allowed-on-desktop",
+          windows: "desktop-only:not-allowed-on-desktop",
+          linux: "desktop-only:not-allowed-on-desktop",
           iphone: "wip",
           android: "tracked:#11724",
         },
       },
       settings: {
         claimedWithoutKey: {
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
         },
         removedSetting: {
-          desktop: "implemented",
+          macos: "implemented",
+          windows: "implemented",
+          linux: "implemented",
           iphone: "implemented",
           android: "implemented",
           mobileKey: "does.not.exist",
@@ -93,7 +106,9 @@ test("validateParity rejects stale entries, invalid mobileKey, unverified mobile
       },
       commands: {
         removedCommand: {
-          desktop: "implemented",
+          macos: "implemented",
+          windows: "implemented",
+          linux: "implemented",
           iphone: "implemented",
           android: "implemented",
         },
@@ -108,21 +123,92 @@ test("validateParity rejects stale entries, invalid mobileKey, unverified mobile
   assert.ok(errors.some((e) => e.includes('Stale desktop setting "removedSetting"')));
   assert.ok(errors.some((e) => e.includes('unknown mobileKey "does.not.exist"')));
   assert.ok(errors.some((e) => e.includes('Stale desktop command "removedCommand"')));
-  assert.ok(errors.some((e) => e.includes('Invalid desktop status for feature "omnibox"')));
+  assert.ok(errors.some((e) => e.includes('Invalid windows status for feature "omnibox"')));
   assert.ok(errors.some((e) => e.includes('Invalid iphone status for feature "omnibox"')));
   assert.ok(errors.some((e) => e.includes('Invalid android status for feature "omnibox"')));
 });
 
-test("desktopGaps names one tracked desktop OS without hiding the ones that work", () => {
-  const feature = (desktopGaps, desktop = "shared") => ({ title: "Fork", core: "ardia-state", desktop, iphone: "shared", android: "shared", desktopGaps });
-  assert.deepEqual(desktopGapErrors("fork", feature(undefined)), []);
-  assert.deepEqual(desktopGapErrors("fork", feature({ windows: "tracked:#6646" })), []);
-  assert.ok(desktopGapErrors("fork", feature({})).some((e) => e.includes("non-empty object")));
-  assert.ok(desktopGapErrors("fork", feature({ windows: "shared" })).some((e) => e.includes("must be tracked:#N")));
-  assert.ok(desktopGapErrors("fork", feature({ beos: "tracked:#1" })).some((e) => e.includes('unknown OS "beos"')));
-  assert.ok(desktopGapErrors("fork", feature({ windows: "tracked:#11724" }), 11724).some((e) => e.includes("must be tracked:#N")));
-  assert.ok(desktopGapErrors("fork", feature({ windows: "tracked:#6646" }, "tracked:#1")).some((e) => e.includes("only qualifies")));
-  assert.ok(desktopGapErrors("fork", feature({ macos: "tracked:#1", linux: "tracked:#1", windows: "tracked:#1" })).some((e) => e.includes("covers every desktop OS")));
+const osEntry = (overrides = {}) => ({
+  macos: "implemented",
+  windows: "implemented",
+  linux: "implemented",
+  iphone: "desktop-only:desktop-windowing",
+  android: "desktop-only:desktop-windowing",
+  ...overrides,
+});
+
+const checkSetting = (entry, unmetNeeds = null) =>
+  validateParity({
+    matrix: {
+      version: 2,
+      trackingIssue: 11724,
+      features: { omnibox: { title: "Omnibox", core: "platform-native", ...osEntry() } },
+      settings: { swipe: entry },
+      commands: {},
+    },
+    desktopSettings: ["swipe"],
+    desktopCommands: [],
+    mobileSettings: [],
+    unmetNeeds,
+  });
+
+test("every desktop OS needs its own honest status", () => {
+  assert.deepEqual(checkSetting(osEntry()), []);
+  assert.deepEqual(checkSetting(osEntry({ windows: "tracked:#7", linux: "not-applicable:webkit-engine-is-macos-only" })), []);
+  for (const os of ["macos", "windows", "linux"]) {
+    for (const status of [undefined, "silent-no-op", "partial", "tracked:#11724", "desktop-only:desktop-windowing", "not-applicable:because"]) {
+      const errors = checkSetting(osEntry({ [os]: status }));
+      assert.ok(errors.some((e) => e.includes(`Invalid ${os} status for setting "swipe"`)), `${os} ${status}`);
+    }
+  }
+  assert.ok(checkSetting(osEntry({ macos: "not-applicable:webkit-engine-is-macos-only" })).some((e) => e.includes("Invalid macos status")));
+  assert.ok(checkSetting(osEntry({ iphone: "not-applicable:webkit-engine-is-macos-only" })).some((e) => e.includes("Invalid iphone status")));
+  assert.ok(checkSetting(osEntry({ desktop: "implemented" })).some((e) => e.includes('still uses "desktop"')));
+  assert.ok(checkSetting(osEntry({ desktopGaps: {} })).some((e) => e.includes('still uses "desktopGaps"')));
+});
+
+test("a silent no-op fails: an OS can't claim an item whose engine op or adapter it refuses", () => {
+  const unmet = collectUnmetNeeds({
+    unsupportedOps: { linux: { "tab.callPage": {} }, windows: {} },
+    stubModules: new Map([["ardia-app.page_swipe", { stubs: new Map([["install", 1]]) }]]),
+  });
+  const op = checkSetting(osEntry({ needs: ["op:tab.callPage"] }), unmet);
+  assert.equal(op.length, 1);
+  assert.match(op[0], /^Silent no-op: setting "swipe" claims "implemented" on linux, but op:tab\.callPage/);
+  assert.deepEqual(checkSetting(osEntry({ needs: ["op:tab.callPage"], linux: "tracked:#7" }), unmet), []);
+  const stub = checkSetting(osEntry({ needs: ["stub:ardia-app.page_swipe#install"] }), unmet);
+  assert.deepEqual(stub.map((e) => e.match(/ on (\w+),/)[1]), ["windows", "linux"]);
+  assert.ok(checkSetting(osEntry({ needs: ["op:tab.wired"] }), unmet)[0].includes("no desktop OS refuses or stubs any more"));
+  assert.ok(checkSetting(osEntry({ needs: ["callPage"] }), unmet)[0].includes("invalid entry"));
+  assert.ok(checkSetting(osEntry({ needs: [] }), unmet)[0].includes("non-empty array"));
+});
+
+test("claiming any repository item with unmet needs fails the real check", () => {
+  const matrix = readMatrix();
+  const unmet = repositoryUnmetNeeds();
+  let checked = 0;
+  for (const section of ["features", "settings", "commands"]) {
+    for (const [id, entry] of Object.entries(matrix[section])) {
+      for (const os of ["windows", "linux"]) {
+        if (!entry.needs?.some((need) => unmet[os].has(need))) continue;
+        const errors = needErrors(id, { ...entry, [os]: "implemented" }, unmet);
+        assert.ok(errors.some((e) => e.startsWith("Silent no-op:") && e.includes(` on ${os},`)), `${id} ${os}`);
+        checked += 1;
+      }
+    }
+  }
+  assert.ok(checked > 20);
+});
+
+test("tracked gaps must point at open issues", () => {
+  const refs = trackedIssueRefs(fileURLToPath(new URL("../", import.meta.url)));
+  assert.ok(refs.size > 10);
+  assert.ok([...refs.keys()].every((number) => Number.isInteger(number) && number > 0));
+  const some = new Map([[1, ["a.json x"]], [2, ["b.json y"]], [3, ["c.json z"]]]);
+  const errors = closedIssueErrors(some, new Map([[1, "OPEN"], [2, "CLOSED"]]));
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /#2 is closed.*b\.json y/);
+  assert.match(errors[1], /#3 wasn't found.*c\.json z/);
 });
 
 test("extractors parse settings, commands, mobile actions, and Cargo.toml dependencies", () => {
@@ -172,13 +258,15 @@ test("extractors parse settings, commands, mobile actions, and Cargo.toml depend
 test("validateParity verifies shared mobile command actions and bases", () => {
   const errors = validateParity({
     matrix: {
-      version: 1,
+      version: 2,
       trackingIssue: 11724,
       features: {
         omnibox: {
           title: "Omnibox",
           core: "ardia-omnibox",
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
         },
@@ -186,30 +274,40 @@ test("validateParity verifies shared mobile command actions and bases", () => {
       settings: {},
       commands: {
         badBasisCmd: {
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
           mobileBasis: "Invalid Basis!",
         },
         missingProofCmd: {
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
         },
         okActionCmd: {
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
           mobileAction: "Close",
         },
         okBasisCmd: {
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
           mobileBasis: "mobile-store-bookmarks",
         },
         unknownActionCmd: {
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
           mobileAction: "DoesNotExist",
@@ -235,48 +333,60 @@ test("validateParity validates feature core crates and Cargo.toml dependencies",
 
   const errors = validateParity({
     matrix: {
-      version: 1,
+      version: 2,
       trackingIssue: 11724,
       features: {
         desktopMissingDep: {
           title: "Desktop missing dep",
           core: "ardia-mobile-store",
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
         },
         missingCrate: {
           title: "Missing crate",
           core: "ardia-does-not-exist",
-          desktop: "implemented",
+          macos: "implemented",
+          windows: "implemented",
+          linux: "implemented",
           iphone: "implemented",
           android: "implemented",
         },
         mobileMissingDep: {
           title: "Mobile missing dep",
           core: "ardia-unused",
-          desktop: "implemented",
+          macos: "implemented",
+          windows: "implemented",
+          linux: "implemented",
           iphone: "shared",
           android: "shared",
         },
         mobileStateClaim: {
           title: "State on mobile",
           core: "ardia-state",
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
         },
         nativeShared: {
           title: "Native shared",
           core: "platform-native",
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "implemented",
         },
         validDualCore: {
           title: "Valid dual core",
           core: "ardia-browsing-core, ardia-mobile-store",
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
         },
@@ -292,7 +402,7 @@ test("validateParity validates feature core crates and Cargo.toml dependencies",
     mobileCrateDeps,
   });
 
-  assert.ok(errors.some((e) => e.includes('Feature "nativeShared" declares core "platform-native" and cannot claim "shared" on desktop')));
+  assert.ok(errors.some((e) => e.includes('Feature "nativeShared" declares core "platform-native" and cannot claim "shared" on windows')));
   assert.ok(errors.some((e) => e.includes('Feature "nativeShared" declares core "platform-native" and cannot claim "shared" on iphone')));
   assert.ok(errors.some((e) => e.includes('Feature "mobileStateClaim" uses desktop-only core "ardia-state" and cannot claim "shared" on iphone')));
   assert.ok(errors.some((e) => e.includes('Feature "mobileStateClaim" uses desktop-only core "ardia-state" and cannot claim "shared" on android')));
@@ -316,27 +426,33 @@ test("validateParity enforces desktop-only allowlist and shrinking catch-all rat
   assert.equal(DESKTOP_ONLY_CATCHALL_CEILINGS["desktop-workflow-command"], 6);
 
   const baseMatrix = {
-    version: 1,
+    version: 2,
     trackingIssue: 11724,
     features: {
       omnibox: {
         title: "Omnibox",
         core: "ardia-omnibox",
-        desktop: "shared",
+        macos: "shared",
+        windows: "shared",
+        linux: "shared",
         iphone: "shared",
         android: "shared",
       },
     },
     settings: {
       unlistedReason: {
-        desktop: "implemented",
+        macos: "implemented",
+        windows: "implemented",
+        linux: "implemented",
         iphone: "desktop-only:brand-new-vague-reason",
         android: "desktop-only:desktop-specific-preference",
       },
     },
     commands: {
       catchallCmd: {
-        desktop: "implemented",
+        macos: "implemented",
+        windows: "implemented",
+        linux: "implemented",
         iphone: "desktop-only:desktop-specific-command",
         android: "desktop-only:desktop-specific-command",
       },
@@ -363,7 +479,9 @@ test("validateParity enforces desktop-only allowlist and shrinking catch-all rat
       ...baseMatrix,
       settings: {
         unlistedReason: {
-          desktop: "implemented",
+          macos: "implemented",
+          windows: "implemented",
+          linux: "implemented",
           iphone: "desktop-only:desktop-windowing",
           android: "desktop-only:desktop-windowing",
         },
@@ -466,62 +584,78 @@ test("validateParity rejects multi-crate ardia-state on mobile and adversarial m
 
   const errors = validateParity({
     matrix: {
-      version: 1,
+      version: 2,
       trackingIssue: 11724,
       features: {
         disjointSharedCores: {
           title: "Disjoint desktop and mobile cores",
           core: "ardia-desktop-only, ardia-mobile-store",
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
         },
         emptyCore: {
           title: "Empty core",
           core: "   ",
-          desktop: "implemented",
+          macos: "implemented",
+          windows: "implemented",
+          linux: "implemented",
           iphone: "implemented",
           android: "implemented",
         },
         emptyListPart: {
           title: "Empty list part",
           core: "ardia-browsing-core, , ardia-mobile-store",
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
         },
         invalidCrateName: {
           title: "Bad crate syntax",
           core: "../escape, BadUpper",
-          desktop: "implemented",
+          macos: "implemented",
+          windows: "implemented",
+          linux: "implemented",
           iphone: "implemented",
           android: "implemented",
         },
         multiCrateState: {
           title: "Multi-crate ardia-state bypass attempt",
           core: "ardia-state, ardia-mobile-store",
-          desktop: "shared",
+          macos: "shared",
+          windows: "shared",
+          linux: "shared",
           iphone: "shared",
           android: "shared",
         },
         unknownFeatureReason: {
           title: "Unknown reason",
           core: "platform-native",
-          desktop: "implemented",
+          macos: "implemented",
+          windows: "implemented",
+          linux: "implemented",
           iphone: "desktop-only:made-up-reason",
           android: "desktop-only:desktop-workflow-command",
         },
       },
       settings: {
         prefOne: {
-          desktop: "implemented",
+          macos: "implemented",
+          windows: "implemented",
+          linux: "implemented",
           iphone: "desktop-only:desktop-specific-preference",
           android: "desktop-only:desktop-specific-preference",
         },
       },
       commands: {
         cmdOne: {
-          desktop: "implemented",
+          macos: "implemented",
+          windows: "implemented",
+          linux: "implemented",
           iphone: "desktop-only:desktop-specific-command",
           android: "desktop-only:desktop-workflow-command",
         },

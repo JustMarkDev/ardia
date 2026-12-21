@@ -1,6 +1,6 @@
 {
   "source": "crates/ardia-app/src/link_sources/platform.rs",
   "stubs": {
-    "current_sender": "tracked:#5077"
+    "current_sender": "tracked:#13148"
   }
 }

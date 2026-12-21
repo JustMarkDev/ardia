@@ -1,7 +1,7 @@
 {
   "source": "crates/ardia-app/src/calendar/platform.rs",
   "stubs": {
-    "HAS_SYSTEM_SOURCE": "tracked:#5077",
-    "open_privacy_settings": "tracked:#5077"
+    "HAS_SYSTEM_SOURCE": "tracked:#13151",
+    "open_privacy_settings": "tracked:#13151"
   }
 }

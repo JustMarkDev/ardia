@@ -1,6 +1,6 @@
 {
   "source": "crates/ardia-app/src/mouse_gestures/platform.rs",
   "stubs": {
-    "install": "tracked:#5077"
+    "install": "tracked:#12409"
   }
 }

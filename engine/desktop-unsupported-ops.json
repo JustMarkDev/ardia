@@ -4,7 +4,7 @@
   "linux": {
     "engine.allowDesktopCapture": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 12460,
       "reason": "Desktop capture source approval is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.askBeforeTerminating": {
@@ -18,7 +18,7 @@
     },
     "engine.closeCastDialog": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13141,
       "reason": "Cast dialog dismissal op is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.closeNativeDisplaySource": {
@@ -31,7 +31,7 @@
     },
     "engine.deviceChooserAction": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13139,
       "reason": "WebUSB/Bluetooth/HID device chooser action op is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.endTracing": {
@@ -79,17 +79,17 @@
     },
     "engine.resolvePermission": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13139,
       "reason": "Site permission prompt resolution op is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.selectDevice": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13139,
       "reason": "Device chooser selection op is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.setPageScript": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13138,
       "reason": "Dynamic page script update op is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.setPagesPickDisplayMedia": {
@@ -114,22 +114,22 @@
     },
     "engine.startCasting": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13141,
       "reason": "Media Router start casting op is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.stopCasting": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13141,
       "reason": "Media Router stop casting op is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.terminateCastRoute": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13141,
       "reason": "Media Router terminate cast route op is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.testChooserEvents": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13139,
       "reason": "Test chooser event log query is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.testExternalLaunches": {
@@ -148,17 +148,17 @@
     },
     "profile.sleepIdleProfile": {
       "status": "tracked",
-      "issue": 6645,
+      "issue": 13142,
       "reason": "Idle profile sleep op is not wired in DispatchDesktopProfileOp"
     },
     "profile.unloadIdleProfile": {
       "status": "tracked",
-      "issue": 6645,
+      "issue": 13142,
       "reason": "Idle profile unload op is not wired in DispatchDesktopProfileOp"
     },
     "profile.watchCastRoutes": {
       "status": "tracked",
-      "issue": 6645,
+      "issue": 13141,
       "reason": "Media Router cast route observer op is not wired in DispatchDesktopProfileOp"
     },
     "tab.askBeforeLeaving": {
@@ -168,17 +168,17 @@
     },
     "tab.autofillPrompt": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13139,
       "reason": "Autofill prompt query op is not wired in DispatchDesktopTabOp"
     },
     "tab.callFrame": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13138,
       "reason": "Subframe page-script message op is not wired in DispatchDesktopTabOp"
     },
     "tab.callPage": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13138,
       "reason": "Main-frame page-script message op is not wired in DispatchDesktopTabOp"
     },
     "tab.coverPage": {
@@ -187,7 +187,7 @@
     },
     "tab.deliverHeldPageMessages": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13138,
       "reason": "Deferred page message flush op is not wired in DispatchDesktopTabOp"
     },
     "tab.devToolsLayout": {
@@ -197,12 +197,12 @@
     },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",
-      "issue": 9795,
+      "issue": 13138,
       "reason": "Frame-targeted executeJavaScript falls through to tab.op executeJavaScript which is not wired in DispatchDesktopTabOp"
     },
     "tab.grantUserActivation": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13138,
       "reason": "Frame user-activation grant op is not wired in DispatchDesktopTabOp"
     },
     "tab.noteInShownSlot": {
@@ -215,17 +215,17 @@
     },
     "tab.passwordPrompt": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13139,
       "reason": "Password prompt query op is not wired in DispatchDesktopTabOp"
     },
     "tab.resolveAutofillPrompt": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13139,
       "reason": "Autofill prompt resolution op is not wired in DispatchDesktopTabOp"
     },
     "tab.resolvePasswordPrompt": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13139,
       "reason": "Password prompt resolution op is not wired in DispatchDesktopTabOp"
     },
     "tab.resolveUnresponsive": {
@@ -253,17 +253,17 @@
     },
     "tab.shareThisTabInsteadFor": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 12460,
       "reason": "Tab capture source handoff op is not wired in DispatchDesktopTabOp"
     },
     "tab.showCastDialog": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 13141,
       "reason": "Cast dialog open op is not wired in DispatchDesktopTabOp"
     },
     "tab.stopCapture": {
       "status": "tracked",
-      "issue": 5077,
+      "issue": 12460,
       "reason": "Active screen/tab capture stop op is not wired in DispatchDesktopTabOp"
     },
     "tab.uncoverPage": {
@@ -287,12 +287,12 @@
   "windows": {
     "engine.allowDesktopCapture": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 12460,
       "reason": "Desktop capture source approval is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.answerTerminate": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 6739,
       "reason": "Quit confirmation answer op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.askBeforeTerminating": {
@@ -301,12 +301,12 @@
     },
     "engine.beginTracing": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 5077,
       "reason": "Engine tracing start op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.closeCastDialog": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13141,
       "reason": "Cast dialog dismissal op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.closeNativeDisplaySource": {
@@ -319,22 +319,22 @@
     },
     "engine.deviceChooserAction": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13139,
       "reason": "WebUSB/Bluetooth/HID device chooser action op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.endTracing": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 5077,
       "reason": "Engine tracing stop op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.holdTabsForCli": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 5077,
       "reason": "CLI tab sleep hold op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.isTracing": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 5077,
       "reason": "Engine tracing state query is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.nativeDisplayPicker": {
@@ -366,22 +366,22 @@
     },
     "engine.resolveExternalApp": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13137,
       "reason": "External app launch prompt resolution op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.resolvePermission": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13139,
       "reason": "Site permission prompt resolution op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.selectDevice": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13139,
       "reason": "Device chooser selection op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.setPageScript": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13138,
       "reason": "Dynamic page script update op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.setPagesPickDisplayMedia": {
@@ -411,27 +411,27 @@
     },
     "engine.startCasting": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13141,
       "reason": "Media Router start casting op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.stopCasting": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13141,
       "reason": "Media Router stop casting op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.terminateCastRoute": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13141,
       "reason": "Media Router terminate cast route op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.testChooserEvents": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13139,
       "reason": "Test chooser event log query is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.testExternalLaunches": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13137,
       "reason": "Test external launch log query is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.videoUpscalingState": {
@@ -445,17 +445,17 @@
     },
     "profile.sleepIdleProfile": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13142,
       "reason": "Idle profile sleep op is not wired in DispatchDesktopProfileOp"
     },
     "profile.unloadIdleProfile": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13142,
       "reason": "Idle profile unload op is not wired in DispatchDesktopProfileOp"
     },
     "profile.watchCastRoutes": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13141,
       "reason": "Media Router cast route observer op is not wired in DispatchDesktopProfileOp"
     },
     "tab.askBeforeLeaving": {
@@ -465,17 +465,17 @@
     },
     "tab.autofillPrompt": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13139,
       "reason": "Autofill prompt query op is not wired in DispatchDesktopTabOp"
     },
     "tab.callFrame": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13138,
       "reason": "Subframe page-script message op is not wired in DispatchDesktopTabOp"
     },
     "tab.callPage": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13138,
       "reason": "Main-frame page-script message op is not wired in DispatchDesktopTabOp"
     },
     "tab.coverPage": {
@@ -484,27 +484,27 @@
     },
     "tab.deliverHeldPageMessages": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13138,
       "reason": "Deferred page message flush op is not wired in DispatchDesktopTabOp"
     },
     "tab.devToolsLayout": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 5077,
       "reason": "Docked DevTools split layout query op is not wired in DispatchDesktopTabOp"
     },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",
-      "issue": 7459,
+      "issue": 13138,
       "reason": "Frame-targeted executeJavaScript falls through to tab.op executeJavaScript which is not wired in DispatchDesktopTabOp"
     },
     "tab.grantUserActivation": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13138,
       "reason": "Frame user-activation grant op is not wired in DispatchDesktopTabOp"
     },
     "tab.nativeView": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 5077,
       "reason": "The Windows host places hosted page HWNDs itself; answering nativeView for a normal tab makes the GPUI app embed that HWND as well, which left the page blank and unfocusable on a Windows 11 VM, so only extension views answer it until the Windows app stops placing pages"
     },
     "tab.noteInShownSlot": {
@@ -517,17 +517,17 @@
     },
     "tab.passwordPrompt": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13139,
       "reason": "Password prompt query op is not wired in DispatchDesktopTabOp"
     },
     "tab.resolveAutofillPrompt": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13139,
       "reason": "Autofill prompt resolution op is not wired in DispatchDesktopTabOp"
     },
     "tab.resolvePasswordPrompt": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13139,
       "reason": "Password prompt resolution op is not wired in DispatchDesktopTabOp"
     },
     "tab.setContentsBackgroundColor": {
@@ -540,27 +540,27 @@
     },
     "tab.setTemporary": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 5077,
       "reason": "Temporary tab marker op is not wired in DispatchDesktopTabOp"
     },
     "tab.setTemporarySource": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 5077,
       "reason": "Temporary tab opener association op is not wired in DispatchDesktopTabOp"
     },
     "tab.shareThisTabInsteadFor": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 12460,
       "reason": "Tab capture source handoff op is not wired in DispatchDesktopTabOp"
     },
     "tab.showCastDialog": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 13141,
       "reason": "Cast dialog open op is not wired in DispatchDesktopTabOp"
     },
     "tab.stopCapture": {
       "status": "tracked",
-      "issue": 6646,
+      "issue": 12460,
       "reason": "Active screen/tab capture stop op is not wired in DispatchDesktopTabOp"
     },
     "tab.uncoverPage": {

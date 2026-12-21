@@ -3,7 +3,7 @@
   "stubs": {
     "AppCoordinator::CAN_WAKE_HIDDEN_PAGE": "tracked:#5077",
     "AppCoordinator::PRELOAD_MENU_EXTENSIONS": "tracked:#5077",
-    "AppCoordinator::SUPPORTS_APP_SHIMS": "tracked:#5077",
+    "AppCoordinator::SUPPORTS_APP_SHIMS": "tracked:#13143",
     "AppCoordinator::SUPPORTS_PIP_GLASS": "tracked:#5077",
     "AppCoordinator::SUPPORTS_WEBKIT": "desktop-only:webkit-engine-is-macos-only",
     "AppCoordinator::USES_PAGE_SCRIPT_TINT": "tracked:#5077",
