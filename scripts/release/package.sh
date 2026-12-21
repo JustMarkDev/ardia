@@ -24,7 +24,8 @@ fi
 echo "==> Package DMG"
 staging="$dist/dmg"
 mkdir -p "$staging"
-ditto "$app" "$staging/Ardia.app"
+rm -rf "$staging/Ardia.app"
+cp -cpR "$app" "$staging/Ardia.app" 2>/dev/null || { rm -rf "$staging/Ardia.app"; ditto "$app" "$staging/Ardia.app"; }
 ln -s /Applications "$staging/Applications"
 cp "$root/scripts/dmg/background.tiff" "$staging/.background.tiff"
 cp "$root/scripts/dmg/DS_Store" "$staging/.DS_Store"

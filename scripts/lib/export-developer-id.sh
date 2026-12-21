@@ -56,7 +56,7 @@ identifier() {
 
 rm -rf "$app"
 mkdir -p "$(dirname "$app")"
-ditto "$source_app" "$app"
+cp -cpR "$source_app" "$app" 2>/dev/null || { rm -rf "$app"; ditto "$source_app" "$app"; }
 cp "$profile" "$app/Contents/embedded.provisionprofile"
 while IFS= read -r -d '' code; do
   if [ -n "${7:-}" ]; then

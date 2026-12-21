@@ -12,7 +12,32 @@ arch="$(mac_arch)" || exit 1
 fwv="$(cd "$app/Contents/Frameworks/Chromium Framework.framework/Versions/Current" && pwd -P)"
 
 echo "==> Verify"
-codesign --verify --deep --strict "$app"
+verify_work="$(mktemp -d "${TMPDIR:-/tmp}/ac-verify.XXXXXX")"
+pinned="$verify_work/pinned"
+mkdir -p "$pinned"
+deep_pid=""
+plugins_pid=""
+cleanup_verify() {
+  if [ -n "$deep_pid" ]; then
+    kill "$deep_pid" 2>/dev/null || true
+    wait "$deep_pid" 2>/dev/null || true
+  fi
+  if [ -n "$plugins_pid" ]; then
+    kill "$plugins_pid" 2>/dev/null || true
+    wait "$plugins_pid" 2>/dev/null || true
+  fi
+  rm -rf "$verify_work"
+}
+trap cleanup_verify EXIT
+codesign --verify --deep --strict "$app" > "$verify_work/deep.log" 2>&1 &
+deep_pid=$!
+(
+  python3 -I "$root/scripts/release/official-plugins.py" fixtures "$pinned" >/dev/null \
+    || { echo "error: the pinned official plugins couldn't be fetched and verified against the pin" >&2; exit 1; }
+  "$root/scripts/release/official-signatures.sh" "$pinned" \
+    || { echo "error: a pinned official plugin has a program whose signature is invalid or another team's" >&2; exit 1; }
+) > "$verify_work/plugins.log" 2>&1 &
+plugins_pid=$!
 [ -d "$archive/dSYMs/Ardia.app.dSYM" ] || die "the archive has no Ardia.app.dSYM"
 entitlements() { codesign -d --entitlements - --xml "$1" 2>/dev/null; }
 info() { plutil -extract "$1" raw "$app/Contents/Info.plist" 2>/dev/null; }
@@ -49,10 +74,6 @@ recorded_registry="$(plutil -extract ArdiaProgramRegistry json -o - "$app/Conten
 [ -n "$recorded_registry" ] || die "Info.plist has no ArdiaProgramRegistry"
 python3 -I "$root/scripts/release/official-plugins.py" verify-registry "$recorded_registry" \
   || die "Info.plist's ArdiaProgramRegistry doesn't match the pin's reserved programs and legacy installs"
-pinned="$(mktemp -d /tmp/ac-verify-pin.XXXXXX)"
-python3 -I "$root/scripts/release/official-plugins.py" fixtures "$pinned" >/dev/null || { rm -rf "$pinned"; die "the pinned official plugins couldn't be fetched and verified against the pin"; }
-"$root/scripts/release/official-signatures.sh" "$pinned" || { rm -rf "$pinned"; die "a pinned official plugin has a program whose signature is invalid or another team's"; }
-rm -rf "$pinned"
 [ -f "$app/Contents/Resources/Extensions/ublock/manifest.json" ] || die "no uBlock Origin in the app"
 [ -f "$app/Contents/Resources/ContentRules/rulesets.json" ] || die "no WebKit content rules in the app"
 for file in "$root"/LICENSE* "$root/NOTICE"; do
@@ -92,3 +113,18 @@ if [ "$arch" != arm64 ]; then
   done < <(find "$app" -type f -perm -u+x -print0)
   echo "every Mach-O executable in the app has a $arch slice"
 fi
+deep_rc=0
+wait "$deep_pid" || deep_rc=$?
+deep_pid=""
+if [ "$deep_rc" != 0 ]; then
+  cat "$verify_work/deep.log" >&2
+  exit "$deep_rc"
+fi
+plugins_rc=0
+wait "$plugins_pid" || plugins_rc=$?
+plugins_pid=""
+if [ "$plugins_rc" != 0 ]; then
+  cat "$verify_work/plugins.log" >&2
+  exit "$plugins_rc"
+fi
+cat "$verify_work/plugins.log"
