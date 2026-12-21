@@ -1923,7 +1923,15 @@ test("Linux verifies each recorded display independently and keeps both failure 
       timeout() {
         if [[ "$*" == *reauth-check* ]]; then
           touch "$RUNNER_TEMP/reauth-started"
-          if [[ "$*" == *AppImage* ]]; then return 44; fi
+          if [[ "$*" == *AppImage* ]]; then
+            touch "$RUNNER_TEMP/reauth-appimage-started"
+            until [[ -f "$RUNNER_TEMP/reauth-tar-started" || $SECONDS -ge 4 ]]; do sleep 0.01; done
+            test -f "$RUNNER_TEMP/reauth-tar-started" || return 46
+            return 44
+          fi
+          touch "$RUNNER_TEMP/reauth-tar-started"
+          until [[ -f "$RUNNER_TEMP/reauth-appimage-started" || $SECONDS -ge 4 ]]; do sleep 0.01; done
+          test -f "$RUNNER_TEMP/reauth-appimage-started" || return 47
           return 43
         fi
         if [[ "$SMOKE_DISPLAY" == X11 ]]; then
@@ -2393,12 +2401,17 @@ test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fa
         }
         node() {
           [[ $1 == scripts/windows/app-symbols.mjs && $2 == check ]] || return 43
-          case "$3|$4" in
-            "$RUNNER_TEMP/win-bins/ardia_app_host.dll|$RUNNER_TEMP/win-bins/ardia_app_host.pdb") echo checked > "$RUNNER_TEMP/symbols-checked" ;;
-            "$RUNNER_TEMP/win-bins/ardia-update-verify.exe|$RUNNER_TEMP/win-bins/ardia_update_verify.pdb") echo checked > "$RUNNER_TEMP/verifier-symbols-checked" ;;
-            "$RUNNER_TEMP/win-verify/ardia-update-verify.exe|$RUNNER_TEMP/win-verify/ardia_update_verify.pdb") [[ $(<"$4") != stale ]] || return 1 ;;
-            *) return 43 ;;
-          esac
+          shift 2
+          (( $# >= 2 && $# % 2 == 0 )) || return 43
+          while (( $# >= 2 )); do
+            case "$1|$2" in
+              "$RUNNER_TEMP/win-bins/ardia_app_host.dll|$RUNNER_TEMP/win-bins/ardia_app_host.pdb") echo checked > "$RUNNER_TEMP/symbols-checked" ;;
+              "$RUNNER_TEMP/win-bins/ardia-update-verify.exe|$RUNNER_TEMP/win-bins/ardia_update_verify.pdb") echo checked > "$RUNNER_TEMP/verifier-symbols-checked" ;;
+              "$RUNNER_TEMP/win-verify/ardia-update-verify.exe|$RUNNER_TEMP/win-verify/ardia_update_verify.pdb") [[ $(<"$2") != stale ]] || return 1 ;;
+              *) return 43 ;;
+            esac
+            shift 2
+          done
         }
         pwsh() {
           [[ $3 == scripts/windows/update-verify.ps1 && $5 == "$SLUG" && $6 == -Out ]] || return 42
@@ -2458,6 +2471,19 @@ test("Windows x64 package and smoke extract both compressed binaries before asse
     checkZstd(steps[download + 1], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
     assert.ok(download + 1 < steps.findIndex((step) => step.id === "assemble"));
   }
+  const armBuild = jobs["gpui-arm64-build"].steps;
+  const armUpload = armBuild.findIndex((step) => step.with?.name === "windows-arm64-bins");
+  assert.deepEqual(armBuild[armUpload].with.path.trim().split("\n"), [
+    "${{ runner.temp }}/win-bins/*.zst", "${{ runner.temp }}/win-bins/vc-redist",
+  ]);
+  assert.equal(armBuild[armUpload].with["compression-level"], 0);
+  checkZstd(armBuild[armUpload - 1], "-T0 -1 ardia_app_host.dll ardia_app_host.pdb ardia-update-verify.exe ardia_update_verify.pdb");
+  const armPackage = jobs["gpui-arm64"].steps;
+  const armDownload = armPackage.findIndex((step) => step.with?.name === "windows-arm64-bins");
+  assert.equal(armPackage[armDownload].with.path, "${{ runner.temp }}/win-bins");
+  assert.equal(armPackage[armDownload + 1].if, armPackage[armDownload].if);
+  checkZstd(armPackage[armDownload + 1], "-d ardia_app_host.dll.zst ardia_app_host.pdb.zst ardia-update-verify.exe.zst ardia_update_verify.pdb.zst");
+  assert.ok(armDownload + 1 < armPackage.findIndex((step) => step.id === "assemble"));
 });
 
 test("Windows sparse checkouts keep build inputs separate from packaging and smoke inputs", (t) => {
@@ -2655,7 +2681,9 @@ test("desktop builds expand sources during setup and join before reusing timesta
       assert.ok(start < mount && mount < restore);
       if (job === pack) {
         bootstrap.push("packages/core-rs/rust-toolchain.toml");
-        assert.ok(steps[finish].run.includes('"$STICKY_ROOT/target/gpui-source-times.json"'));
+        assert.ok(steps[finish].run.includes('"$STICKY_ROOT/target-zigbuild"'));
+        assert.ok(steps[finish].run.includes('"$app_target/gpui-source-times-release.json"'));
+        assert.ok(steps[finish].run.includes('python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$times_file"'));
       } else {
         assert.equal(steps[restore].with.times_file, job.env.CARGO_TARGET_DIR + "/gpui-source-times.json");
         assert.ok(steps[finish].run.includes('python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$CARGO_TARGET_DIR/gpui-source-times.json"'));
@@ -3356,6 +3384,94 @@ test("linux.yml and windows.yml skip the package build of a regular pull request
       assert.match(steps, /^        if: env\.PACKAGE_BUILD == 'true' && /m, `${name}: sticky disk mount waits for PACKAGE_BUILD`);
     }
   }
+});
+
+test("linux.yml and windows.yml never cancel in-progress main pushes and Linux separates zigbuild sticky targets", (t) => {
+  for (const name of ["linux.yml", "windows.yml"]) {
+    const doc = YAML.parse(workflow(name));
+    assert.equal(doc.concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}", name);
+  }
+  const linux = YAML.parse(workflow("linux.yml")).jobs;
+  const finish = linux["gpui-x64"].steps.find((step) => step.run?.includes("gpui-cache-times.py restore")).run;
+  const build = linux["gpui-x64"].steps.find((step) => step.id === "build").run;
+  const dir = mkdtempSync(join(tmpdir(), "linux-sticky-mode-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "sources.status"), "0\n");
+  writeFileSync(join(dir, "sources.log"), "");
+  for (const [full, release, expected] of [
+    ["false", "false", `${dir}/target/gpui-source-times.json`],
+    ["true", "false", `${dir}/target-zigbuild/gpui-source-times.json`],
+    ["true", "true", `${dir}/target-zigbuild/gpui-source-times-release.json`],
+  ]) {
+    const res = spawnSync("bash", ["-euc", `python3() { echo "$5"; }\n${finish}`], {
+      encoding: "utf8",
+      env: { ...process.env, RUNNER_TEMP: dir, STICKY_ROOT: dir, GITHUB_SHA: "abc", FULL: full, RELEASE_MODE: release },
+    });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout.trim(), expected);
+  }
+  assert.match(build, /target-zigbuild/);
+  assert.match(build, /gpui-source-times-release\.json/);
+  const scriptsJob = linux["gpui-scripts"];
+  const scriptsCheckout = scriptsJob.steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.equal(scriptsCheckout.with.filter, "blob:none");
+  assert.ok(scriptsCheckout.with["sparse-checkout"]);
+  const scriptsSelected = sparseSelection(t, () => scriptsCheckout.with);
+  const scriptFixtures = [
+    "infra/site/nginx.conf",
+    "apps/site/public/rpm/ardia.repo",
+    "crates/ardia-app/src/linux_update_kind.rs",
+    "crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs",
+    "engine/ardiacore-linux/src/ardia/linux/ac_linux_import_readers.cc",
+    "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png",
+  ];
+  assert.deepEqual(scriptsSelected("gpui-scripts", scriptFixtures), scriptFixtures);
+  const aptStart = scriptsJob.steps.findIndex((step) => step.id === "apt-start");
+  const setupNode = scriptsJob.steps.findIndex((step) => step.uses?.startsWith("actions/setup-node@"));
+  const aptWait = scriptsJob.steps.findIndex((step) => step.name === "Wait for script test tools");
+  assert.ok(aptStart >= 0 && aptStart < setupNode && setupNode < aptWait);
+  const windows = YAML.parse(workflow("windows.yml")).jobs;
+  for (const cpu of ["x64", "arm64"]) {
+    const { steps } = windows[`gpui-${cpu}-build`];
+    const probe = steps.findIndex((step) => step.id === "python");
+    const setup = steps.findIndex((step) => step.uses?.startsWith("actions/setup-python@"));
+    assert.ok(probe >= 0 && setup === probe + 1);
+    assert.equal(steps[setup].if, "env.PACKAGE_BUILD == 'true' && steps.python.outputs.ready != 'true'");
+  }
+});
+
+test("Windows main push narrows arm64 builds to ARM64-impacting paths", async () => {
+  const depth = YAML.parse(workflow("windows.yml")).jobs.identity.steps.find((step) => step.id === "depth").with.script;
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const run = async (changed, planResult) => {
+    const outputs = {};
+    const execFileSync = (cmd, args) => {
+      if (cmd === "git" && args[0] === "cat-file") return "";
+      if (cmd === "python3") return JSON.stringify(planResult);
+      if (cmd === "git" && args[0] === "diff") return changed.join("\0") + "\0";
+      throw new Error(`unexpected ${cmd} ${args.join(" ")}`);
+    };
+    const fn = new AsyncFunction("require", "context", "core", "process", "github", depth);
+    await fn(
+      (mod) => (mod === "child_process" ? { execFileSync } : {}),
+      { eventName: "push", payload: { forced: false } },
+      { setOutput: (k, v) => { outputs[k] = v; }, info: () => {}, warning: () => {} },
+      { env: { BEFORE: "1".repeat(40) } },
+      {},
+    );
+    return outputs;
+  };
+  assert.equal((await run(["scripts/windows/smoke-gpui.ps1"], { full: true, build: true })).arm64_build, "false");
+  assert.equal((await run(["scripts/windows/peek-clicks-gpui.ps1"], { full: true, build: true })).arm64_build, "false");
+  assert.equal((await run(["scripts/windows/windows.md"], { full: true, build: true })).arm64_build, "false");
+  assert.equal((await run(["scripts/windows/gpui-layout.test.ps1"], { full: true, build: true })).arm64_build, "false");
+  assert.equal((await run(["scripts/windows/engine/prebuilt.json"], { full: true, build: true })).arm64_build, "true");
+  assert.equal((await run(["scripts/windows/installer/Ardia.iss"], { full: true, build: true })).arm64_build, "true");
+  assert.equal((await run(["scripts/windows/assemble-gpui.ps1"], { full: true, build: true })).arm64_build, "true");
+  assert.equal((await run(["scripts/windows/app-symbols.mjs"], { full: true, build: true })).arm64_build, "true");
+  assert.equal((await run([".github/workflows/windows.yml"], { full: true, build: true })).arm64_build, "true");
+  assert.equal((await run(["engine/chromium/src/chrome/browser/ardia/ac_downloads.cc"], { full: true, build: true })).arm64_build, "true");
+  assert.equal((await run(["crates/ardia-engine/src/lib.rs"], { full: false, build: true })).arm64_build, "false");
 });
 
 test("gpui.yml cancels superseded pull requests and main pushes but isolates every release tag run", () => {

@@ -242,8 +242,9 @@ case " $* " in *" $MISSING "*) exit 42 ;; esac
                            CARGO_INCREMENTAL='0', STICKY_ROOT='/sticky')
                 subprocess.run(['bash', '-euc', command], cwd=root, env=env, check=True)
                 profile = ' --profile ci-package' if release == 'false' else ''
+                target_dir = '/sticky/target' if fast == '1' else '/sticky/target-zigbuild'
                 self.assertEqual((root / 'app-lib.path').read_text().strip(),
-                                 f'{fast} {int(release == "false")} app-lib --cpu x64{profile} --target-dir /sticky/target')
+                                 f'{fast} {int(release == "false")} app-lib --cpu x64{profile} --target-dir {target_dir}')
 
     def test_native_lanes_partition_the_default_release_formats_and_provenance(self):
         script = (REPO / 'scripts/linux/release.sh').read_text()

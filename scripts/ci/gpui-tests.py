@@ -772,16 +772,19 @@ def evict_sticky_entries(root, profiles, budget, protected=()):
                 path.unlink()
 
 
-def sticky_package_graph(messages, target, artifact):
+def sticky_package_graph(messages, targets, artifact):
+    targets = (targets,) if isinstance(targets, Path) else tuple(targets)
     active = build_artifacts(messages)
     directories = {
         path.parent for path in active if path.name == artifact and path.is_file()
-        and path.parent.parent.parent == target and path.parent.name in ("release", "ci-package")
+        and path.parent.parent.parent in targets and path.parent.name in ("release", "ci-package")
         and path.resolve() == path
     }
     if len(directories) != 1:
-        raise ValueError(f"expected one built {artifact} under {target} in {messages}")
+        expected = " or ".join(str(target) for target in targets)
+        raise ValueError(f"expected one built {artifact} under {expected} in {messages}")
     directory = directories.pop()
+    target = directory.parent.parent
     return active, (target / directory.name, directory)
 
 
@@ -791,7 +794,7 @@ def prune_sticky(root, *, budget=20 * 2**30, package_messages=()):
     if package_messages:
         app, verifier = package_messages
         graphs = (
-            sticky_package_graph(app, root / "target", "libardia_app_host.rlib"),
+            sticky_package_graph(app, (root / "target", root / "target-zigbuild"), "libardia_app_host.rlib"),
             sticky_package_graph(verifier, root / "core-rs-target", "ardia-update-verify"),
         )
         for active, trees in graphs:
@@ -800,7 +803,7 @@ def prune_sticky(root, *, budget=20 * 2**30, package_messages=()):
     package_bases = {profile.parent for profile in protected}
     cutoff = time.time() - 86400
     profiles = []
-    for target in (root / "target", root / "core-rs-target"):
+    for target in (root / "target", root / "target-zigbuild", root / "core-rs-target"):
         if not target.is_dir() or target.is_symlink():
             continue
         triples = [path for path in sticky_children(target)

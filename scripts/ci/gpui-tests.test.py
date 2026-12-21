@@ -5872,23 +5872,34 @@ unused = { path = "unused", optional = true }
         target = cargo(["rustc", "-vV"]).split("host: ")[1].splitlines()[0]
         flags = ["cargo", "build", "--locked", "--target", target, "--message-format=json-render-diagnostics"]
         verify = [*flags, "--release", "--quiet", "--bin", "ardia-update-verify", "--target-dir", "core-rs-target"]
-        for profile, incremental in (("ci-package", "1"), ("release", "0")):
-            with self.subTest(profile=profile), patch.dict(os.environ, CARGO_INCREMENTAL=incremental):
-                app = [*flags, "--profile", profile, "--lib"]
+        for target_dir, profile, incremental in (
+            ("target", "ci-package", "1"),
+            ("target-zigbuild", "ci-package", "1"),
+            ("target-zigbuild", "release", "0"),
+        ):
+            with self.subTest(target_dir=target_dir, profile=profile), patch.dict(os.environ, CARGO_INCREMENTAL=incremental):
+                other_dir = "target-zigbuild" if target_dir == "target" else "target"
+                other_unit = self.put(f"{other_dir}/x86_64-unknown-linux-gnu/ci-package/deps/libother-0000000000000001.rlib")
+                app = [*flags, "--profile", profile, "--lib", "--target-dir", target_dir]
                 obsolete = [Path(path) for row in map(json.loads, cargo([*app, "--features", "unused"]).splitlines())
                             if row.get("target", {}).get("name") == "unused" for path in row["filenames"]]
                 self.assertTrue(obsolete and all(path.exists() for path in obsolete))
                 messages = [self.put(f"{name}.jsonl", cargo(command).encode()) for name, command in (("app", app), ("verify", verify))]
-                cold = self.put("target/debug/build/other/aaaaaaaaaaaaaaaa/out/old")
+                cold = self.put(f"{target_dir}/debug/build/other/aaaaaaaaaaaaaaaa/out/old")
                 with patch.object(Path, "is_mount", return_value=True), patch.object(gpui.subprocess, "run"), \
                         patch.object(gpui.shutil, "disk_usage", return_value=SimpleNamespace(used=1)):
                     gpui.prune_sticky(self.root, budget=0, package_messages=messages)
                 self.assertFalse(cold.exists())
                 self.assertFalse(any(path.exists() for path in obsolete))
+                self.assertFalse(other_unit.exists())
                 for command in (app, verify):
                     rows = [row for row in map(json.loads, cargo(command).splitlines()) if row["reason"] == "compiler-artifact"]
                     self.assertTrue(rows)
                     self.assertEqual([row["target"]["name"] for row in rows if not row["fresh"]], [])
+                other_keep = self.put(f"{other_dir}/x86_64-unknown-linux-gnu/ci-package/deps/libkeep-0000000000000002.rlib")
+                with patch.object(Path, "is_mount", return_value=False), patch.object(gpui.subprocess, "run"):
+                    gpui.prune_sticky(self.root, package_messages=messages)
+                self.assertTrue(other_keep.exists())
 
     def test_package_pruning_tracks_the_promoted_library_and_keeps_the_next_build_fresh(self):
         self.put("Cargo.toml", (

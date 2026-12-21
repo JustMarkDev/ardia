@@ -5,7 +5,7 @@ import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateRawSync } from "node:zlib";
 
-const USAGE = `usage: node scripts/windows/app-symbols.mjs check IMAGE PDB
+const USAGE = `usage: node scripts/windows/app-symbols.mjs check IMAGE PDB [IMAGE PDB...]
        node scripts/windows/app-symbols.mjs pack IMAGE PDB [IMAGE PDB...] OUT.zip
 
 check reads IMAGE's (a DLL or EXE) CodeView (RSDS) debug record and PDB's
@@ -256,9 +256,11 @@ export function packSymbols(pairs, outPath) {
 
 export function main(argv) {
   const [command, ...rest] = argv;
-  if (command === "check" && rest.length === 2) {
-    const { pdbName, key } = matchSymbols(resolve(rest[0]), resolve(rest[1]));
-    console.log(`app-symbols: ${basename(rest[0])} matches ${pdbName} ${key}`);
+  if (command === "check" && rest.length >= 2 && rest.length % 2 === 0) {
+    for (let index = 0; index < rest.length; index += 2) {
+      const { pdbName, key } = matchSymbols(resolve(rest[index]), resolve(rest[index + 1]));
+      console.log(`app-symbols: ${basename(rest[index])} matches ${pdbName} ${key}`);
+    }
     return 0;
   }
   if (command === "pack" && rest.length >= 3 && rest.length % 2 === 1) {

@@ -97,7 +97,7 @@ env:
 
 concurrency:
   group: linux-gpui-${{ inputs.cpu || 'x64' }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gate:
@@ -379,7 +379,7 @@ jobs:
           ARDIA_APT_CACHE: ${{ env.STICKY_ROOT }}/build-apt
         run: |
           set -euo pipefail
-          mkdir -p "$STICKY_ROOT"/{target,core-rs-target,cargo-registry,cargo-git,rustup,ardia-zigbuild,build-apt}
+          mkdir -p "$STICKY_ROOT"/{target,target-zigbuild,core-rs-target,cargo-registry,cargo-git,rustup,ardia-zigbuild,build-apt}
           mkdir -p "$HOME/.cargo" "$HOME/.cache"
           rm -rf "$HOME/.cargo/registry" "$HOME/.cargo/git" "$HOME/.cache/ardia-zigbuild"
           ln -sfn "$STICKY_ROOT/cargo-registry" "$HOME/.cargo/registry"
@@ -424,7 +424,11 @@ jobs:
           cat "$RUNNER_TEMP/sources.log"
           [[ -f "$status" ]] || { echo "::error::Linux source checkout timed out"; exit 1; }
           [[ $(<"$status") == 0 ]] || { echo "::error::Linux source checkout failed"; exit 1; }
-          python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$STICKY_ROOT/target/gpui-source-times.json"
+          app_target="$STICKY_ROOT/target"
+          if [[ "${FULL:-false}" == true || "${RELEASE_MODE:-false}" == true ]]; then app_target="$STICKY_ROOT/target-zigbuild"; fi
+          times_file="$app_target/gpui-source-times.json"
+          if [[ "${RELEASE_MODE:-false}" == true ]]; then times_file="$app_target/gpui-source-times-release.json"; fi
+          python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" "$times_file"
       - name: Build binaries
         id: build
         if: env.PACKAGE_BUILD == 'true'
@@ -441,10 +445,12 @@ jobs:
             export ARDIA_VERIFY_MESSAGES="$work/verify.jsonl"
           fi
           (
+            app_target="$STICKY_ROOT/target"
+            if [ "$FAST_CI" != 1 ]; then app_target="$STICKY_ROOT/target-zigbuild"; fi
             if [ "$RELEASE_MODE" != true ]; then
-              app_lib=$(CARGO_INCREMENTAL=${APP_INCREMENTAL:-1} scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --profile ci-package --target-dir "$STICKY_ROOT/target")
+              app_lib=$(CARGO_INCREMENTAL=${APP_INCREMENTAL:-1} scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --profile ci-package --target-dir "$app_target")
             else
-              app_lib=$(scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --target-dir "$STICKY_ROOT/target")
+              app_lib=$(scripts/linux/build-gpui.sh app-lib --cpu "$CPU" --target-dir "$app_target")
             fi
             printf '%s\n' "$app_lib" >"$work/app-lib.path"
           ) >"$work/app.log" 2>&1 &
@@ -487,7 +493,11 @@ jobs:
             rm -f "$pack.part"
             echo "::warning::Could not cache Linux source blobs"
           fi
-          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$STICKY_ROOT/target/gpui-source-times.json" || rc=$?
+          app_target="$STICKY_ROOT/target"
+          if [[ "${FAST_CI:-1}" != 1 ]]; then app_target="$STICKY_ROOT/target-zigbuild"; fi
+          times_file="$app_target/gpui-source-times.json"
+          if [[ "${RELEASE_MODE:-false}" == true ]]; then times_file="$app_target/gpui-source-times-release.json"; fi
+          python3 -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$times_file" || rc=$?
           if [[ $rc == 0 ]]; then
             python3 -I scripts/ci/gpui-tests.py prune-sticky "$STICKY_ROOT" --package-messages "$ARDIA_CARGO_MESSAGES" "$ARDIA_VERIFY_MESSAGES" || rc=$?
           fi
@@ -954,17 +964,17 @@ jobs:
           fi
           exit "$failed"
       - &release_apt_save
-        if: ${{ success() && steps.apt-wait.outputs.installed == 'true' && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        if: ${{ success() && steps.apt-wait.outputs.installed == 'true' && steps.apt-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - if: ${{ success() && matrix.lane == 'tar' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && matrix.lane == 'tar' && steps.engine-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
           key: engine-linux-${{ env.CPU }}-v3-${{ steps.engine-key.outputs.tree }}-${{ steps.engine-key.outputs.row_digest }}
-      - if: matrix.lane == 'appimage' && steps.appimage-cache.outputs.cache-hit != 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')
+      - if: matrix.lane == 'appimage' && steps.appimage-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-appimage
@@ -1087,13 +1097,40 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
-      - uses: ./.github/actions/tune-runner
-        with:
-          eatmydata: "true"
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-          package-manager-cache: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /Cargo.toml
+            /apps/cli/install.sh
+            /apps/site/public/rpm/
+            /apps/site/src/content/release-notes/
+            /apps/**/*.sh
+            /crates/*/Cargo.toml
+            /crates/*/src/lib.rs
+            /crates/*/src/main.rs
+            /crates/*/src/bin/
+            /crates/*/tests/*/main.rs
+            /crates/ardia-app/src/linux_update_kind.rs
+            /crates/ardia-app/src/sync_engine/actions/platform/linux_reauth.rs
+            /crates/ardia-app/tests/refusal_dialog_attached.rs
+            /crates/ardia-ui/preview.rs
+            /engine/ardiacore-linux/content-blocker/
+            /engine/ardiacore-linux/src/ardia/linux/ac_linux_import_readers.cc
+            /engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png
+            /engine/patches/
+            /infra/site/nginx.conf
+            /packages/core-rs/Cargo.toml
+            /packages/core-rs/crates/*/Cargo.toml
+            /packages/core-rs/crates/*/src/lib.rs
+            /packages/core-rs/crates/*/src/main.rs
+            /packages/**/*.sh
+            /scripts/
+            /third_party/gpui/*/Cargo.toml
+            /third_party/gpui/*/src/gpui*.rs
+            /third_party/gpui/*/src/lib.rs
+            /third_party/gpui/*/tests/*.rs
+            /third_party/gpui/*/benches/*.rs
       - id: apt-meta
         run: |
           echo "key=apt-v1-ubuntu-24.04-x86_64-linux-scripts-debs-${{ inputs.version != '' && 'flatpak' || 'ostree' }}-$(( $(date +%s) / (6 * 86400) ))" >> "$GITHUB_OUTPUT"
@@ -1103,18 +1140,52 @@ jobs:
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - name: Script test tools
+      - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
+      - name: Start script test tools
+        id: apt-start
         env:
           RELEASE: ${{ inputs.version != '' }}
           ARDIA_APT_OFFLINE: "1"
           ARDIA_APT_EATMYDATA: "1"
+          ARDIA_APT_NO_DOCS: "1"
           ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
         run: |
+          set -euo pipefail
+          echo "LD_PRELOAD=" >> "$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/apt-scripts.status"
+          nohup bash -s >"$RUNNER_TEMP/apt-scripts.log" 2>&1 <<'EOF' &
+          rc=0
           extra=()
           if [ "$RELEASE" = true ]; then extra+=(flatpak); fi
           scripts/linux/apt-install.sh \
             xvfb xauth xcompmgr ffmpeg sway wf-recorder \
-            binutils dpkg fakeroot xz-utils zstd rpm cpio gnupg openssl libwayland-client0 ostree "${extra[@]}"
+            binutils dpkg fakeroot xz-utils zstd rpm cpio gnupg openssl libwayland-client0 ostree "${extra[@]}" || rc=$?
+          echo "$rc" >"$RUNNER_TEMP/apt-scripts.status.part"
+          mv "$RUNNER_TEMP/apt-scripts.status.part" "$RUNNER_TEMP/apt-scripts.status"
+          EOF
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Wait for script test tools
+        if: ${{ !cancelled() && steps.apt-start.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          status="$RUNNER_TEMP/apt-scripts.status"
+          deadline=$((SECONDS + 600))
+          until [ -f "$status" ] || (( SECONDS >= deadline )); do sleep 0.25; done
+          cat "$RUNNER_TEMP/apt-scripts.log"
+          if [ ! -f "$status" ]; then
+            echo "::error::Linux script test packages did not finish in 10 minutes"
+            exit 1
+          fi
+          rc=$(cat "$status")
+          if [ "$rc" != 0 ]; then
+            echo "::error::Linux script test packages failed with exit code $rc"
+            exit "$rc"
+          fi
       - name: Run Linux script tests
         run: |
           set -euo pipefail
@@ -1145,7 +1216,7 @@ jobs:
             [ "$rc" = 0 ] || failed=1
           done
           exit "$failed"
-      - if: ${{ success() && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && steps.apt-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
@@ -1403,6 +1474,7 @@ jobs:
           ) &
           smoke_pid=$!
           reauth_rc=""
+          reauth_pids=()
           if [ "$kind" = x11 ] && [ "$HAS_LOADER" = true ]; then
             reauth_rc=0
             login_password="$(openssl rand -hex 16)"
@@ -1420,11 +1492,19 @@ jobs:
               [ -f "$reauth_package" ] || continue
               (
                 export ARDIA_LOGIN_PASSWORD="$login_password"
+                export TMPDIR="$RUNNER_TEMP/reauth-tmp-$format"
+                mkdir -p "$TMPDIR" && chmod 700 "$TMPDIR"
                 run_timed "reauth-$format" timeout -k 30s 4m node scripts/linux/reauth-check.mjs --package "$reauth_package" --out "$RUNNER_TEMP/reauth/$format"
-              ) || reauth_rc=1
+              ) &
+              reauth_pids+=("$!")
             done
           fi
           wait "$smoke_pid" || smoke_rc=$?
+          if [ "${#reauth_pids[@]}" -gt 0 ]; then
+            for pid in "${reauth_pids[@]}"; do
+              wait "$pid" || reauth_rc=1
+            done
+          fi
           if [ "$DRM_CHECK" = true ] && [ "$kind" = x11 ]; then
             drm_rc=0
             run_timed drm timeout -k 30s 20m node scripts/linux/drm-check.mjs --package "$package" --out "$RUNNER_TEMP/drm" || drm_rc=$?
@@ -1467,17 +1547,17 @@ jobs:
             failed=1
           fi
           exit "$failed"
-      - if: ${{ success() && matrix.display == 'X11' && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && matrix.display == 'X11' && steps.apt-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
-      - if: ${{ success() && matrix.display == 'X11' && steps.appimage-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && matrix.display == 'X11' && steps.appimage-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-appimage
           key: linux-appimage-v1-${{ env.CPU }}-${{ hashFiles('scripts/linux/linux_formats.py') }}
-      - if: ${{ success() && matrix.display == 'X11' && steps.engine-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && matrix.display == 'X11' && steps.engine-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/browser/build-ardiacore/prebuilt-${{ env.ENGINE_ARCH }}
@@ -1807,17 +1887,17 @@ jobs:
         with:
           path: ~/.cache/ardia-distro-${{ matrix.suite }}
           key: ${{ steps.distro-cache.outputs.cache-primary-key }}
-      - if: ${{ success() && (matrix.suite == 'deb' || matrix.suite == 'rpm-fedora' || matrix.suite == 'flatpak-ubuntu') && steps.apt-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+      - if: ${{ success() && (matrix.suite == 'deb' || matrix.suite == 'rpm-fedora' || matrix.suite == 'flatpak-ubuntu') && steps.apt-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
       - id: prune-tools
-        if: ${{ success() && matrix.suite == 'flatpak-ubuntu' && steps.tools-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        if: ${{ success() && matrix.suite == 'flatpak-ubuntu' && steps.tools-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         continue-on-error: true
         run: scripts/linux/prune-flatpak-cache.sh
       - &flatpak_cache_save
-        if: ${{ success() && steps.prune-tools.outcome == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        if: ${{ success() && steps.prune-tools.outcome == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: *flatpak_cache_paths
@@ -1916,7 +1996,7 @@ jobs:
           key: ${{ steps.tools-cache.outputs.cache-primary-key }}
           lookup-only: true
       - id: prune-tools
-        if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && steps.tools-recheck.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
+        if: ${{ success() && steps.tools-cache.outputs.cache-hit != 'true' && steps.tools-recheck.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') }}
         continue-on-error: true
         run: scripts/linux/prune-flatpak-cache.sh
       - *flatpak_cache_save
