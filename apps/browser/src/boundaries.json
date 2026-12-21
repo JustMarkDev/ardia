@@ -2813,6 +2813,18 @@
       "count": 4
     },
     {
+      "id": "rust-socket-area:remote",
+      "source": "socket",
+      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, refusing wrong types and unknown fields; remote.revoke validates clientId with remote_control::valid_id and remote.devices never returns pairing secrets",
+      "checks": [
+        "crates/ardia-app/src/control_protocol.rs#pub fn parse_request",
+        "crates/ardia-app/src/ipc.rs#pub(crate) fn control_admits",
+        "crates/ardia-app/src/control_ops/schema.rs#pub fn schema_problem",
+        "crates/ardia-app/src/remote_control.rs#pub fn valid_id"
+      ],
+      "count": 4
+    },
+    {
       "id": "rust-socket-area:sharedFolders",
       "source": "socket",
       "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url",

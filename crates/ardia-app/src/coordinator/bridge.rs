@@ -344,6 +344,7 @@ pub struct Bridge {
     pub settings_data: crate::settings_data::SettingsData,
     pub settings_services: crate::settings_services::SettingsServices,
     pub program_control: crate::program_control::ProgramControlBook,
+    pub remote_control: crate::remote_control::RemoteControlBook,
     pub handoffs: crate::handoff::HandoffBook,
     pub cli_active_tab: crate::cli_active_tab::SentActive,
     pub prompts: PromptBook,

@@ -30,6 +30,7 @@ pub mod presets;
 pub mod profiles;
 pub mod prompts;
 pub mod redact;
+pub mod remote;
 pub mod schema;
 pub mod secrets;
 pub mod settings;

@@ -127,9 +127,10 @@ pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
 pub const MAX_LAUNCH_ACTIONS: usize = 20;
 pub const COMMAND_BAR_START_MAX_TABS: u64 = 50;
 
-const LOCAL_ONLY_KEYS: [&str; 19] = [
+const LOCAL_ONLY_KEYS: [&str; 20] = [
     "cliControl",
     "cliPrivateWindows",
+    "cliRemoteControl",
     "allowJavaScriptFromAppleEvents",
     "extensionSearchEngines",
     "defaultProfileId",
@@ -478,6 +479,7 @@ settings! {
     allow_javascript_from_apple_events: "allowJavaScriptFromAppleEvents" => bool = false, any, false;
     cli_control: "cliControl" => bool = true, any, false;
     cli_private_windows: "cliPrivateWindows" => bool = false, any, false;
+    cli_remote_control: "cliRemoteControl" => bool = false, any, false;
     show_cli_pill: "showCliPill" => bool = true, any, true;
     show_bookmarks: "showBookmarks" => bool = true, any, true;
     bookmarks_bar: "bookmarksBar" => BookmarksBar = BookmarksBar::Never, any, true;
@@ -849,8 +851,8 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 163);
-        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
+        assert_eq!(SETTINGS.len(), 164);
+        assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 20);
     }
 
     #[test]

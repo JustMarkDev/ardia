@@ -328,6 +328,11 @@
       "iphone": "desktop-only:desktop-windowing",
       "android": "desktop-only:desktop-windowing"
     },
+    "cliRemoteControl": {
+      "desktop": "implemented",
+      "iphone": "desktop-only:desktop-cli-and-automation",
+      "android": "desktop-only:desktop-cli-and-automation"
+    },
     "closedTopAppTiles": {
       "desktop": "implemented",
       "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",

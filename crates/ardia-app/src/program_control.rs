@@ -767,6 +767,7 @@ impl AppCoordinator {
         if on && let Some(me) = self.weak().upgrade() {
             let _ = me.ensure_control_socket();
         }
+        self.sync_remote_control_host();
         if !self.on_main_thread() {
             self.post(|coordinator| coordinator.sync_control_server());
             return;
