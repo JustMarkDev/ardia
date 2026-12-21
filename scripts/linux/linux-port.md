@@ -2832,9 +2832,10 @@ prerequisite for naming the Linux executable `ardia`.
 - **Who the running Ardia lets in.** It admits a launch-only peer (`open_url`, `open_urls`, `open_window` and
   `open_queued` only, without program control) whose executable is its own, or is `ardia` or `chrome` in the folder its own executable was
   installed in (`launched_from_own_install`), even after a package update deleted its own binary and `/proc/self/exe`
-  ends in ` (deleted)`, and across the rename from `chrome` to `ardia`. An AppImage (a new mount path for each run) and a
-  Flatpak launch (pid 0 across pid namespaces, so no peer token) aren't admitted, so those fall-backs are refused;
-  their launches still reach a running Ardia through the singleton. With consent, `control_launch_only_admissions`
+  ends in ` (deleted)`, and across the rename from `chrome` to `ardia`. Each AppImage launch can have a different mount or extraction directory.
+  For two AppImage browser paths, the verified peer executable digest must match the running browser's
+  `/proc/self/exe` digest and the peer must still be alive. This lets the second launch open links even with program
+  control off. A Flatpak launch across pid namespaces has no peer token and still needs the singleton. With consent, `control_launch_only_admissions`
   counts the launch-only peers let in and `control_linux_peer_refusals` the Linux peers turned away (unidentified, or
   with program control off), so how often the fall-back runs is known.
 - **Waiting.** After the release, one absolute 15-second deadline covers connecting, writing and the whole reply,

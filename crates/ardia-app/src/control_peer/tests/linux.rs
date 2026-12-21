@@ -205,6 +205,44 @@ pub(crate) mod programs {
 }
 
 #[test]
+fn appimage_relaunches_require_the_same_browser_across_mounts() {
+    let root = tempfile::tempdir().unwrap();
+    let own = programs::install_as(&root.path().join(".mount_Ardia123456/lib/ardia"), "ardia");
+    let other = programs::install_as(&root.path().join(".mount_Ardia654321/lib/ardia"), "ardia");
+    let matches = |peer: &ControlPeer| linux::matches_appimage(own.to_str().unwrap(), peer, &own);
+    let running = programs::run(&other);
+    let mut peer = resolve(&running.token);
+    assert!(matches(&peer));
+    assert!(!linux::matches_appimage(
+        "/usr/lib/ardia/ardia",
+        &peer,
+        &own
+    ));
+    assert!(!linux::matches_appimage(
+        own.to_str().unwrap(),
+        &peer,
+        root.path().join("missing")
+    ));
+    drop(running);
+    for (path, accepted) in [
+        ("/tmp/appimage_extracted_123/lib/ardia/ardia", true),
+        ("/opt/lib/ardia/ardia", false),
+        (".mount_Ardia/lib/ardia/ardia", false),
+        ("/tmp/.mount_Ardia/lib/ardia/chrome-sandbox", false),
+        ("/tmp/.mount_Ardia/other/lib/ardia/ardia", false),
+    ] {
+        peer.path = Some(path.to_owned());
+        assert_eq!(matches(&peer), accepted, "{path}");
+    }
+    peer.path = Some(other.to_str().unwrap().to_owned());
+    peer.cdhash = None;
+    assert!(!matches(&peer));
+    programs::change(&other);
+    let changed = programs::run(&other);
+    assert!(!matches(&resolve(&changed.token)));
+}
+
+#[test]
 fn a_linux_program_is_keyed_by_the_hash_of_the_file_it_runs() {
     let dir = tempfile::tempdir().expect("dir");
     let path = programs::install(dir.path());

@@ -11,10 +11,10 @@ pub(crate) fn launch_only(policy: &Policy, peer: &ControlPeer, token: &PeerToken
     let allowed = token.belongs_to_current_user()
         && peer.path.as_deref().is_some_and(|path| {
             policy.own_code.as_ref().and_then(|own| own.path.as_deref()) == Some(path)
-                || policy
-                    .own_executable
-                    .as_deref()
-                    .is_some_and(|own| crate::control_peer::launched_from_own_install(own, path))
+                || policy.own_executable.as_deref().is_some_and(|own| {
+                    crate::control_peer::launched_from_own_install(own, path)
+                        || crate::control_peer::same_appimage_browser(own, peer, token)
+                })
         });
     if allowed {
         ardia_telemetry::counts::count(LAUNCH_ONLY_ADMISSIONS);
