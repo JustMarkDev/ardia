@@ -19,12 +19,16 @@ Logic is written once. Only code that calls the OS is written per platform.
 
 ## Status (#5416)
 
-No Windows app ships until Windows runs on the GPUI app. The WebUI shell this document describes (Chromium's
+Windows ships the GPUI app: `make-installer.ps1` and `smoke-gpui.ps1` refuse a folder without `ArdiaApp.dll`, so no
+installed build opens the WebUI shell on its own. The WebUI shell this document describes (Chromium's
 `chrome.exe` as `Ardia.exe`, serving the shared desktop UI from `apps/desktop` at `chrome://ardia/`) was removed with
 its packaging, installer, `windows-alpha` feed and `windows.yml`; the last tree that had them is `da91d83d26`. The
 Windows engine still builds (x64 on CI's engine workflows, ARM64 on `mini`, `spec/engine/build-windows.md`) from
 `scripts/windows/engine/`, and its native layer, the WebUI host included, stays until the GPUI port decides what it
-keeps. `scripts/windows/engine/inputs` contains the icon and `EngineApi.h` used by the Windows build and engine key.
+keeps (#5077, Stage B1). The GPUI app still calls three functions of that layer from `tab_calls.cc`:
+`ExecuteExtensionAction`, `ExtensionActionStatesOf` and `ExtensionSidePanelUrl` in `webui/webui_extensions.cc`. CI does
+not run the shell's own `tests/webui_*_test.cc`; `scripts/ci/test-files-run.test.mjs` lists them, so take them off that
+list when they go. `scripts/windows/engine/inputs` contains the icon and `EngineApi.h` used by the Windows build and engine key.
 `ardia-sync-vectors` keeps the legacy Windows wordlist as a test fixture.
 
 ## Data from the 0.2.47 app (GPUI)
@@ -81,7 +85,8 @@ puts an engine and that UI build together and gives the launcher Ardia's icon an
 upgrading the WebUI shell" below has its switches). A browser process started without `--ardia-shell` or `--headless` opens the
 WebUI shell in the WebUI profile (`%LOCALAPPDATA%\Ardia WebUI\Chromium`), as `--ardia-shell=webui` does, and a child
 process (`--type=` with a value) is no shell ("Selecting the shell and keeping real data out" below). The engine's
-React Native branch, taken only with `--ardia-shell=rnw` or with `ArdiaApp.dll` beside the launcher, is dormant, since no install ships that file.
+app path (named after the React Native app it first loaded), taken with `--ardia-shell=rnw` or with `ArdiaApp.dll` beside
+the launcher, is the one every GPUI install uses.
 The bullets below that name the React Native app describe what it did, for an upgrade from it.
 
 - Features the engine turns off at launch (`AddLaunchSwitches` in `scripts/windows/engine/src/ardia/win/main.cc`,

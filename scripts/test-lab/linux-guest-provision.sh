@@ -23,7 +23,7 @@ export DEBIAN_FRONTEND=noninteractive
 sudo mkdir -p /media/rosetta
 grep -q '^rosetta ' /etc/fstab || echo "rosetta /media/rosetta virtiofs ro,nofail 0 0" | sudo tee -a /etc/fstab >/dev/null
 mountpoint -q /media/rosetta || sudo mount -t virtiofs rosetta /media/rosetta || true
-sudo apt-get update -qq
+sudo apt-get update -qq --allow-releaseinfo-change
 sudo apt-get install -y -qq binfmt-support >/dev/null
 if [ -x /media/rosetta/rosetta ] && [ ! -e /proc/sys/fs/binfmt_misc/rosetta ]; then
   sudo /usr/sbin/update-binfmts --install rosetta /media/rosetta/rosetta \
@@ -39,7 +39,7 @@ if ! grep -x amd64 >/dev/null <<<"$(dpkg --print-foreign-architectures)"; then
   fi
   printf 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu\nSuites: %s %s-updates %s-security\nComponents: main universe restricted multiverse\nArchitectures: amd64\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
     "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" | sudo tee /etc/apt/sources.list.d/amd64.sources >/dev/null
-  sudo apt-get update -qq
+  sudo apt-get update -qq --allow-releaseinfo-change
 fi
 
 native=(

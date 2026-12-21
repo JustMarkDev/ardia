@@ -2110,7 +2110,7 @@ jobs:
           trap 'rm -f "$key"' EXIT
           install -m 600 /dev/null "$key"
           printf '%s\n' "$LINUX_RPM_GPG_PRIVATE_KEY" > "$key"
-          if ! (sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends rpm createrepo-c gnupg && scripts/linux/rpm/sign-release.sh --cpu arm64 --dir "$dir" --key "$key"); then
+          if ! (sudo apt-get update -qq --allow-releaseinfo-change && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends rpm createrepo-c gnupg && scripts/linux/rpm/sign-release.sh --cpu arm64 --dir "$dir" --key "$key"); then
             rm -f "$rpm" "$rpm.sha256" "$dir"/ardia-rpm-arm64-repodata-*
             echo "rpm dropped: signing failed" >> "$dir/provenance.txt"
             echo "::warning::Linux arm64 ships without its RPM because signing failed"
@@ -2215,7 +2215,7 @@ jobs:
             echo "::error::no LINUX_RPM_GPG_PRIVATE_KEY secret, so v$VERSION can't carry a signed .rpm or its dnf and zypper repository: the release leaves the .rpm out (scripts/linux/rpm/new-signing-key.sh makes the key, scripts/linux/linux-ci.md)"
             exit 1
           fi
-          sudo apt-get update -qq
+          sudo apt-get update -qq --allow-releaseinfo-change
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends rpm createrepo-c gnupg python3
           key="$RUNNER_TEMP/linux-rpm-key.asc"
           install -m 600 /dev/null "$key"
@@ -2515,7 +2515,7 @@ jobs:
           fi
       - name: gpg, to check a carried rpm repository's signature
         continue-on-error: true
-        run: command -v gpg >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg; }
+        run: command -v gpg >/dev/null || { sudo apt-get update -qq --allow-releaseinfo-change && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg; }
       - name: Merge Linux arm64 Flatpak bundle
         if: needs.linux-arm64-sign.result == 'success' || needs.preflight.outputs.source_has_linux_arm64 == 'true'
         run: |

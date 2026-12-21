@@ -166,6 +166,7 @@ const FIXTURE_NAMES = {
   "scripts/agent/warm-main.test.mjs": [".gitignore"],
   "scripts/ci/linux-fixture-scope.test.mjs": ["spec/control-socket.md"],
   "scripts/ci/workflow-paths.test.mjs": ["AGENTS.md", "LICENSE", "NOTICE", "deny.toml", "pnpm-lock.yaml", "pnpm-workspace.yaml", "rustfmt.toml", "sgconfig.yml", "tsconfig.base.json", "turbo.json"],
+  "scripts/ci/test-files-run.test.mjs": [".gitignore"],
   "scripts/lib/worktree-deps.test.mjs": [".gitignore", "pnpm-lock.yaml", "pnpm-workspace.yaml"],
   "scripts/release/site-version.test.mjs": ["README.md"],
 };

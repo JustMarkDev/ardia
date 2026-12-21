@@ -155,7 +155,7 @@ win_packages() {
     dpkg-query -W -f '${Status}\n' "$package" 2>/dev/null | grep -x 'install ok installed' >/dev/null || missing=1
   done
   [ "$missing" = 1 ] || return 0
-  sudo apt-get update -qq
+  sudo apt-get update -qq --allow-releaseinfo-change
   sudo apt-get install -y -qq msitools librsvg2-bin python3-pil git curl unzip zip patch fuse3 libfuse2t64 >/dev/null
 }
 [ "$platform" != win-x64 ] || case "$cmd" in seed | build | instrument | package) win_packages ;; esac
@@ -163,7 +163,7 @@ win_packages() {
 cross_binutils() {
   [ "$(uname -m)" != aarch64 ] || return 0
   command -v aarch64-linux-gnu-strip >/dev/null && command -v aarch64-linux-gnu-objcopy >/dev/null && return 0
-  sudo apt-get update -qq
+  sudo apt-get update -qq --allow-releaseinfo-change
   sudo apt-get install -y -qq binutils-aarch64-linux-gnu >/dev/null
 }
 [ "$platform" != linux-arm64 ] || case "$cmd" in build | instrument | package) cross_binutils ;; esac

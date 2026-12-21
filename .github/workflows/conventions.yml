@@ -73,6 +73,9 @@ jobs:
           design_log="$RUNNER_TEMP/check-design.log"
           node apps/videos/scripts/check-design.mjs >"$design_log" 2>&1 &
           design_pid=$!
+          lock_log="$RUNNER_TEMP/mobile-lock-hash.log"
+          python3 -IB scripts/ci/mobile-lock-hash.test.py >"$lock_log" 2>&1 &
+          lock_pid=$!
           test_rc=0
           node --no-warnings --test --test-concurrency=4 \
             apps/browser/src/conventions.test.mjs \
@@ -80,6 +83,8 @@ jobs:
             scripts/design-tokens-check.test.mjs \
             scripts/parity-check.test.mjs \
             scripts/telemetry-schema-check.test.mjs \
+            scripts/ci/test-files-run.test.mjs \
+            scripts/ci/apt-update.test.mjs \
             apps/iphone/scripts/asc.test.mjs \
             extras/plugins/opencode-sidechat/test/session.test.ts \
             extras/plugins/zen-tiling-shell/test/tiling.test.ts || test_rc=$?
@@ -88,6 +93,10 @@ jobs:
           if [ -s "$design_log" ]; then
             cat "$design_log"
           fi
+          lock_rc=0
+          wait "$lock_pid" || lock_rc=$?
+          cat "$lock_log"
+          [ "$lock_rc" -eq 0 ] || exit "$lock_rc"
           [ "$design_rc" -eq 0 ] || exit "$design_rc"
           exit "$test_rc"
       - name: Tracked parity gaps point at open issues

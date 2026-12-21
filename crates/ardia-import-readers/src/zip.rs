@@ -220,4 +220,225 @@ mod tests {
         assert!(!is_safe_name("Safari Export\\..\\escape.csv"));
         assert!(!is_safe_name(""));
     }
+
+    const DEFLATED: u16 = 8;
+    const LINK_MODE: u32 = (SYMBOLIC_LINK | 0o777) << 16;
+
+    #[derive(Clone)]
+    struct Claim {
+        name: String,
+        host: u16,
+        flags: u16,
+        method: u16,
+        crc: u32,
+        compressed: usize,
+        size: usize,
+        mode: u32,
+        local: usize,
+    }
+
+    fn claim(name: &str, compressed: usize, size: usize) -> Claim {
+        Claim {
+            name: name.into(),
+            host: UNIX_HOST,
+            flags: 0,
+            method: DEFLATED,
+            crc: 0,
+            compressed,
+            size,
+            mode: 0,
+            local: 0,
+        }
+    }
+
+    fn put16(out: &mut Vec<u8>, value: usize) {
+        out.extend(u16::try_from(value).unwrap().to_le_bytes());
+    }
+
+    fn put32(out: &mut Vec<u8>, value: usize) {
+        out.extend(u32::try_from(value).unwrap().to_le_bytes());
+    }
+
+    fn local_entry(out: &mut Vec<u8>, body: &[u8]) -> usize {
+        let at = out.len();
+        put32(out, 0x0403_4B50);
+        out.extend([0; 26]);
+        out.extend(body);
+        at
+    }
+
+    fn with_directory(mut out: Vec<u8>, claims: &[Claim]) -> Vec<u8> {
+        let directory = out.len();
+        for claim in claims {
+            put32(&mut out, 0x0201_4B50);
+            put16(&mut out, usize::from(claim.host << 8));
+            put16(&mut out, 20);
+            put16(&mut out, usize::from(claim.flags));
+            put16(&mut out, usize::from(claim.method));
+            put32(&mut out, 0);
+            out.extend(claim.crc.to_le_bytes());
+            put32(&mut out, claim.compressed);
+            put32(&mut out, claim.size);
+            put16(&mut out, claim.name.len());
+            out.extend([0; 8]);
+            out.extend(claim.mode.to_le_bytes());
+            put32(&mut out, claim.local);
+            out.extend(claim.name.as_bytes());
+        }
+        put32(&mut out, 0x0605_4B50);
+        out.extend([0; 6]);
+        put16(&mut out, claims.len());
+        put32(&mut out, 0);
+        put32(&mut out, directory);
+        put16(&mut out, 0);
+        out
+    }
+
+    fn sharing_one_body(body: usize, claims: &[Claim]) -> Vec<u8> {
+        let mut out = Vec::new();
+        local_entry(&mut out, &vec![0; body]);
+        with_directory(out, claims)
+    }
+
+    fn refusal(data: &[u8]) -> Option<String> {
+        Archive::open(data).err()
+    }
+
+    #[test]
+    fn a_zip_holds_at_most_ten_thousand_entries() {
+        let mut out = Vec::new();
+        let mut claims: Vec<Claim> = (0..=MAX_ENTRIES)
+            .map(|index| Claim {
+                local: local_entry(&mut out, &[]),
+                ..claim(&format!("{index}"), 0, 0)
+            })
+            .collect();
+        assert_eq!(
+            refusal(&with_directory(out.clone(), &claims)).as_deref(),
+            Some("The zip file has more than 10000 entries")
+        );
+        claims.pop();
+        let data = with_directory(out, &claims);
+        assert_eq!(Archive::open(&data).unwrap().entries.len(), MAX_ENTRIES);
+    }
+
+    #[test]
+    fn an_entry_over_a_gigabyte_is_refused_before_its_body_is_read() {
+        for (compressed, size) in [
+            (MAX_ENTRY_SIZE, MAX_ENTRY_SIZE + 1),
+            (MAX_ENTRY_SIZE + 1, MAX_ENTRY_SIZE),
+        ] {
+            assert_eq!(
+                refusal(&sharing_one_body(0, &[claim("big", compressed, size)])).as_deref(),
+                Some("big in the zip file is over 1024 MB")
+            );
+        }
+        let largest = claim("big", MAX_ENTRY_SIZE, MAX_ENTRY_SIZE);
+        assert_eq!(
+            refusal(&sharing_one_body(0, &[largest])).as_deref(),
+            Some("Damaged zip entry")
+        );
+    }
+
+    #[test]
+    fn entries_that_together_unpack_past_four_gigabytes_are_refused() {
+        let body = MAX_ENTRY_SIZE.div_ceil(MAX_RATIO);
+        let mut claims = vec![claim("part", body, MAX_ENTRY_SIZE); MAX_EXPANDED / MAX_ENTRY_SIZE];
+        assert_eq!(
+            refusal(&sharing_one_body(body, &claims)).as_deref(),
+            Some("Damaged zip file: its entries overlap")
+        );
+        claims.push(claim("last", 1, 1));
+        assert_eq!(
+            refusal(&sharing_one_body(body, &claims)).as_deref(),
+            Some("The zip file unpacks to more than 4096 MB")
+        );
+    }
+
+    #[test]
+    fn an_entry_that_inflates_past_the_ratio_is_refused() {
+        let least = RATIO_FLOOR.div_ceil(MAX_RATIO + 1);
+        let at_the_limit = sharing_one_body(least, &[claim("bomb", least, RATIO_FLOOR)]);
+        assert_eq!(Archive::open(&at_the_limit).unwrap().entries.len(), 1);
+        for compressed in [0, 1, least - 1] {
+            assert_eq!(
+                refusal(&sharing_one_body(
+                    least,
+                    &[claim("bomb", compressed, RATIO_FLOOR)]
+                ))
+                .as_deref(),
+                Some("bomb in the zip file unpacks to more than 200 times its size")
+            );
+        }
+        let small = sharing_one_body(1, &[claim("small", 1, RATIO_FLOOR - 1)]);
+        assert_eq!(Archive::open(&small).unwrap().entries.len(), 1);
+    }
+
+    #[test]
+    fn links_encrypted_entries_and_unsafe_names_are_left_out() {
+        let mut out = Vec::new();
+        let claims = [
+            Claim {
+                mode: LINK_MODE,
+                ..claim("link", 0, 0)
+            },
+            Claim {
+                flags: 1,
+                ..claim("encrypted", 0, 0)
+            },
+            claim("../escape", 0, 0),
+            Claim {
+                mode: LINK_MODE,
+                host: 0,
+                ..claim("dos", 0, 0)
+            },
+            claim("kept", 0, 0),
+        ]
+        .map(|claim| Claim {
+            local: local_entry(&mut out, &[]),
+            ..claim
+        });
+        let data = with_directory(out, &claims);
+        let archive = Archive::open(&data).unwrap();
+        let names: Vec<&str> = archive.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["dos", "kept"]);
+    }
+
+    #[test]
+    fn an_entry_never_extracts_to_more_or_other_than_it_claimed() {
+        let text = vec![b'a'; 4096];
+        let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), Default::default());
+        std::io::Write::write_all(&mut encoder, &text).unwrap();
+        let body = encoder.finish().unwrap();
+        let mut crc = flate2::Crc::new();
+        crc.update(&text);
+        let honest = Claim {
+            crc: crc.sum(),
+            ..claim("text", body.len(), text.len())
+        };
+        let extracted = |claim: Claim| {
+            let mut out = Vec::new();
+            local_entry(&mut out, &body);
+            let data = with_directory(out, &[claim]);
+            let archive = Archive::open(&data).unwrap();
+            archive.extract(&archive.entries[0])
+        };
+        assert_eq!(extracted(honest.clone()), Ok(text.clone()));
+        for size in [text.len() - 1, text.len() + 1] {
+            assert_eq!(
+                extracted(Claim {
+                    size,
+                    ..honest.clone()
+                }),
+                Err("Couldn't inflate text".into())
+            );
+        }
+        assert_eq!(
+            extracted(Claim {
+                crc: !honest.crc,
+                ..honest
+            }),
+            Err("text is damaged".into())
+        );
+    }
 }

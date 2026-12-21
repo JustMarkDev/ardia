@@ -199,6 +199,8 @@ class ListValue {
   size_t size() const { return items_.size(); }
   bool empty() const { return items_.empty(); }
   void clear() { items_.clear(); }
+  template <typename Predicate>
+  size_t EraseIf(Predicate predicate) { return std::erase_if(items_, predicate); }
   bool contains(std::string_view s) const {
     for (const auto& item : items_) {
       if (item.is_string() && item.GetString() == s) return true;

@@ -18,6 +18,7 @@ on:
       - "crates/ardia-engine/src/launch.rs"
       - "crates/ardia-engine/src/launch/**"
       - "packages/ardiacore/ios/page_script.js"
+      - "packages/ardiacore/tests/fixtures/feature-switches/**"
       - "apps/browser/assets/offline-game/**"
       - "apps/browser/assets/offline-game-pipeline/**"
       - ".github/workflows/windows-engine-inputs.yml"
@@ -88,6 +89,7 @@ jobs:
             crates/ardia-engine/src
             engine
             packages/ardiacore/ios
+            packages/ardiacore/tests/fixtures/feature-switches
             packages/core-rs
             scripts/agent
             scripts/lib
@@ -154,6 +156,7 @@ jobs:
           launch_cc launch-features-cc scripts/windows/engine/tests/launch_features_test.cc "$RUNNER_TEMP/launch_features_test"
           launch_cc cli-control-file-policy-cc scripts/windows/engine/tests/cli_control_file_policy_test.cc "$RUNNER_TEMP/cli_control_file_policy_test"
           launch page-theme-script-js node --test scripts/windows/engine/tests/page_theme_script.test.mjs
+          launch launch-defaults-test python3 -m unittest discover -s engine/ardiacore/tests
           launch launch-features-js node --test scripts/windows/engine/tests/launch_features.test.mjs
           for pid in "${pids[@]}"; do
             wait "$pid" || true
