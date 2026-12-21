@@ -13,8 +13,8 @@ public nonisolated struct AppLinkSigner: LinkSigning {
     key = store?.loadOrCreate()
   }
 
-  public func isSigned(key candidate: String) -> Bool {
-    key?.matches(candidate) ?? false
+  public func isSigned(_ components: URLComponents) -> Bool {
+    key?.signs(components) ?? false
   }
 
   public func link(for request: SystemRequest) -> URL? {

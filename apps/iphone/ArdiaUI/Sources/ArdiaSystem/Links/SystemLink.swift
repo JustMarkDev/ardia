@@ -12,7 +12,6 @@ public nonisolated enum SystemLink: Hashable, Sendable {
   case downloads
 
   public static let scheme = AppIdentity.current.urlScheme
-  public static let keyName = "key"
 
   public var host: String {
     switch self {
@@ -43,8 +42,11 @@ public nonisolated enum SystemLink: Hashable, Sendable {
     case .voiceSearch, .incognito, .macTabs, .inbox, .downloads:
       break
     }
-    if let key { items.append(URLQueryItem(name: Self.keyName, value: key.hex)) }
-    if !items.isEmpty { components.percentEncodedQueryItems = items.map(Self.strictlyEncoded) }
+    var encoded = items.map(Self.strictlyEncoded)
+    if let key {
+      encoded.append(URLQueryItem(name: LinkKey.signatureName, value: key.signature(host: host, path: components.percentEncodedPath, items: encoded)))
+    }
+    if !encoded.isEmpty { components.percentEncodedQueryItems = encoded }
     guard let url = components.url, url.absoluteString.utf8.count <= LinkRules.longestLink else { return nil }
     return url
   }

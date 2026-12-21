@@ -14,6 +14,7 @@
           .foregroundStyle(.secondary)
       }
       .frame(width: side, height: side)
+      .privacySensitive()
       .widgetAccentable()
       .accessibilityHidden(true)
     }

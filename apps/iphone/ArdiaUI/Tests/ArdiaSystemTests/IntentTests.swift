@@ -126,7 +126,7 @@ struct IntentTests {
     router.route(.tab(id: "../../x"))
     #expect(received.count == 3)
     #expect(key.signs(received[0]))
-    #expect(received[1].absoluteString.hasPrefix("ardiarust://search?q=a%20b&key="))
+    #expect(received[1].absoluteString.hasPrefix("ardiarust://search?q=a%20b&sig="))
     #expect(!key.signs(received[2]))
     #expect(received[2].host() == "open")
   }

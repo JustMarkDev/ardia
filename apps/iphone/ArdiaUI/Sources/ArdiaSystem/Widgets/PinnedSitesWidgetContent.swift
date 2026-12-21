@@ -43,6 +43,7 @@
           .textRole(.badge).fontWeight(.regular)
           .foregroundStyle(.secondary)
           .lineLimit(1)
+          .privacySensitive()
       }
       .frame(maxWidth: .infinity)
       .contentShape(.rect)

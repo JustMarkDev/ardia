@@ -106,8 +106,9 @@ Storage
 - The database is `Application Support/Core`, file protection `completeUntilFirstUserAuthentication`, and included in
   backups. `Application Support/Sync` uses the same protection and is excluded from backups. `CorePaths.prepare` sets
   both.
-- Tab snapshots and other caches live in `Caches`. Private tabs, history and downloads are never written to disk.
-  `Documents` holds only Downloads.
+- Tab snapshots and other caches live in `Caches`. Private tabs and history are never written to disk.
+  `Documents` holds only Downloads. Incognito downloads go to `tmp/PrivateDownloads/<session>`, out of Files, and are
+  deleted when the private session ends and at the next launch.
 - Keychain items are `ThisDeviceOnly`, not synchronizable, and use the data-protection keychain. `KeychainItem.write`
   updates in place and falls back to add.
 - A locked store waits for protected data. A damaged store is set aside once (`CoreClient.setAsideAndReopen`) and
@@ -241,7 +242,11 @@ Security (every external input is untrusted)
   in `ardia-omnibox`. Typed or pasted `data:`, `blob:` and `file:` are blocked at the top level, and `javascript:`
   is blocked everywhere.
 - An unsigned `ardia://open` is external input. Unsigned links downgrade voice and Incognito to a plain search and
-  never auto-submit. Private tabs refuse the `ardia:` scheme.
+  never auto-submit, and cannot restore an archived tab or read the outbox. Private tabs refuse the `ardia:` scheme.
+- Widget and intent links carry `sig`, an HMAC-SHA256 over host, path and query with the app group key
+  `link-signing-key`. The old bare `key=` file is deleted on load, so links signed with it count as unsigned.
+- Widget titles, hosts and site icons are `privacySensitive`, so the Lock Screen and StandBy redact them while the
+  iPhone is locked.
 - Pasted and fetched sizes are capped. Research fetches check the resolved IP.
 - `ardiaMedia` and the password scripts run in isolated content worlds. Password fill is main frame only, https
   only, origin checked, fills on tap, and is off in private tabs.

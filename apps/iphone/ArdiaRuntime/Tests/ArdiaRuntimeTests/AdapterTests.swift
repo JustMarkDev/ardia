@@ -278,6 +278,117 @@ struct AdapterTests {
     pairings.remove()
     #expect(pairings.load() == nil)
   }
+
+  @Test("Private downloads stay out of the store and regular library yet remain previewable, retryable and removable in Incognito until it ends")
+  func privateDownloadsInApp() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let downloads = scratch.root.appending(path: "Downloads", directoryHint: .isDirectory)
+    let privateRoot = scratch.root.appending(path: "PrivateDownloads", directoryHint: .isDirectory)
+    let source = scratch.root.appending(path: "secret.pdf")
+    try Data(count: 2048).write(to: source)
+    let center = DownloadCenter(directory: downloads, privateRoot: privateRoot)
+    let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
+    center.observer = recorder
+    let model = AppModel(core: runtime)
+    let regularTabID = try #require(try runtime.apply(.open(url: "https://regular.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
+    let privateTabID = try #require(try runtime.apply(.open(url: "https://private.example/", isPrivate: true, fromAnotherApp: false), nowMs: 2).selectedId)
+    model.refreshTabs()
+    let library = LiveLibrarySource(
+      runtime: runtime,
+      downloadsDirectory: downloads,
+      actions: LibraryActions(
+        cancelDownload: { center.cancel(activityID: $0) },
+        retryDownload: { _ in },
+        retryPrivateDownload: { LiveLibrarySource.retryPrivateDownload($0, model: model, downloads: center) },
+        spaces: { SpacesState(sync: .off) },
+        privateDownloads: { LiveLibrarySource.privateItems(from: center, showingPrivate: model.isShowingPrivate) },
+        removePrivateDownloads: { LiveLibrarySource.removePrivateDownloads($0, showingPrivate: model.isShowingPrivate, from: center) }
+      )
+    )
+    let persistedOnly = LiveLibrarySource(runtime: runtime, downloadsDirectory: downloads, actions: .none)
+    let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    let first = await webView.startDownload(using: URLRequest(url: source))
+    center.track(first, isPrivate: true)
+    let firstID = try #require(center.items.first?.id)
+    let response = URLResponse(url: source, mimeType: "application/pdf", expectedContentLength: 2048, textEncodingName: nil)
+    let firstTarget = try #require(await center.download(first, decideDestinationUsing: response, suggestedFilename: "secret.pdf"))
+    try Data(count: 2048).write(to: firstTarget)
+    center.downloadDidFinish(first)
+
+    model.isIncognito = false
+    #expect(model.selectTab(id: regularTabID))
+    #expect(!model.isShowingPrivate)
+    #expect(try await library.downloads().isEmpty)
+    try await library.removeDownloads(ids: [firstID.uuidString.lowercased()])
+    #expect(FileManager.default.fileExists(atPath: firstTarget.path(percentEncoded: false)))
+
+    #expect(LiveNotifications.enterPrivateContext(model))
+    #expect(model.isShowingPrivate)
+    #expect(model.selectedTab?.id == privateTabID)
+
+    let listed = try await library.downloads()
+    #expect(listed.count == 1)
+    #expect(listed.first?.id == firstID.uuidString.lowercased())
+    #expect(listed.first?.state == .finished)
+    #expect(listed.first?.fileURL == firstTarget.resolvingSymlinksInPath().standardizedFileURL)
+    #expect(try await persistedOnly.downloads().isEmpty)
+    #expect(LiveNotifications.finishedFile(for: firstID, in: center) == firstTarget.resolvingSymlinksInPath().standardizedFileURL)
+    #expect(LiveNotifications.finishedFile(for: firstID, in: center, allowPrivate: false) == nil)
+
+    try await library.removeDownloads(ids: [firstID.uuidString.lowercased()])
+    #expect(try await library.downloads().isEmpty)
+    #expect(LiveNotifications.finishedFile(for: firstID, in: center) == nil)
+    #expect(!FileManager.default.fileExists(atPath: firstTarget.path(percentEncoded: false)))
+
+    let second = await webView.startDownload(using: URLRequest(url: source))
+    center.track(second, isPrivate: true)
+    let secondID = try #require(center.items.first?.id)
+    let secondTarget = try #require(await center.download(second, decideDestinationUsing: response, suggestedFilename: "second.pdf"))
+    try Data(count: 2048).write(to: secondTarget)
+    center.downloadDidFinish(second)
+    #expect(try await library.downloads().map(\.id) == [secondID.uuidString.lowercased()])
+
+    let failed = await webView.startDownload(using: URLRequest(url: source))
+    center.track(failed, isPrivate: true)
+    let failedID = try #require(center.items.last?.id)
+    let remote = try #require(URL(string: "https://downloads.example/retry.pdf"))
+    let remoteResponse = URLResponse(url: remote, mimeType: "application/pdf", expectedContentLength: 2048, textEncodingName: nil)
+    _ = await center.download(failed, decideDestinationUsing: remoteResponse, suggestedFilename: "retry.pdf")
+    center.download(failed, didFailWithError: URLError(.notConnectedToInternet), resumeData: nil)
+
+    model.isIncognito = false
+    #expect(model.selectTab(id: regularTabID))
+    #expect(!model.isShowingPrivate)
+    #expect(try await library.downloads().isEmpty)
+    await #expect(throws: LibraryProblem.unavailable) {
+      try await library.retryDownload(id: failedID.uuidString.lowercased())
+    }
+
+    #expect(model.selectTab(id: privateTabID))
+    #expect(model.isShowingPrivate)
+    let listedWithFailed = try await library.downloads()
+    #expect(listedWithFailed.first(where: { $0.id == failedID.uuidString.lowercased() })?.state == .failed)
+    try await library.retryDownload(id: failedID.uuidString.lowercased())
+    #expect(model.isIncognito)
+    #expect(model.tabs.tabs.contains { $0.isPrivate && $0.url == remote.absoluteString })
+    #expect(!model.tabs.tabs.contains { !$0.isPrivate && $0.url == remote.absoluteString })
+
+    _ = try runtime.applyMobile(.closeAllPrivate, nowMs: 3)
+    model.isIncognito = false
+    model.refreshTabs()
+    #expect(!LiveNotifications.enterPrivateContext(model))
+    center.forgetPrivate()
+    #expect(try await library.downloads().isEmpty)
+    #expect(LiveNotifications.finishedFile(for: secondID, in: center) == nil)
+    #expect(!FileManager.default.fileExists(atPath: secondTarget.path(percentEncoded: false)))
+    await #expect(throws: LibraryProblem.unavailable) {
+      try await library.retryDownload(id: failedID.uuidString.lowercased())
+    }
+    await center.waitForCleanup()
+    await runtime.close()
+  }
 }
 
 @Suite("Adapter rules with fakes")

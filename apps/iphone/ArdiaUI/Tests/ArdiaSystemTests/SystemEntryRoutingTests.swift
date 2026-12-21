@@ -138,7 +138,7 @@ struct SystemEntryRoutingTests {
   }
 
   @Test func `a forged key from another app is treated as unsigned`() throws {
-    try tap(URL(string: "ardiarust://incognito?key=" + String(repeating: "a", count: 64)))
+    try tap(URL(string: "ardiarust://incognito?sig=" + String(repeating: "a", count: 64)))
     #expect(model.shell.search?.incognito == false)
     #expect(!model.isIncognito)
   }

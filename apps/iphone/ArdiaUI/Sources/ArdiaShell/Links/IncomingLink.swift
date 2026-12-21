@@ -68,11 +68,11 @@ nonisolated public enum LinkRefusal: Error, Hashable, Sendable {
 }
 
 public nonisolated protocol LinkSigning: Sendable {
-  func isSigned(key: String) -> Bool
+  func isSigned(_ components: URLComponents) -> Bool
 }
 
 public nonisolated struct UnsignedLinks: LinkSigning {
   public init() {}
 
-  public func isSigned(key: String) -> Bool { false }
+  public func isSigned(_ components: URLComponents) -> Bool { false }
 }

@@ -18,23 +18,44 @@ struct LinkKeyTests {
     #expect(LinkKey(hex: hex) == nil)
   }
 
-  @Test func matchingIsExact() throws {
-    let key = try #require(LinkKey(hex: String(repeating: "ab", count: 32)))
-    #expect(key.matches(String(repeating: "ab", count: 32)))
-    #expect(key.matches(String(repeating: "AB", count: 32)))
-    #expect(!key.matches(String(repeating: "ab", count: 31) + "ac"))
-    #expect(!key.matches(String(repeating: "ab", count: 31)))
-    #expect(!key.matches(""))
+  @Test func aSignatureCoversItsRouteAndEveryParameter() throws {
+    let key = try #require(LinkKey.generate())
+    let other = try #require(LinkKey.generate())
+    let search = try #require(SystemLink.search(query: "weather today").url(signedWith: key))
+    #expect(key.signs(search))
+    #expect(!other.signs(search))
+    #expect(!search.absoluteString.contains(key.hex))
+    let signature = try #require(URLComponents(url: search, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == LinkKey.signatureName }?.value)
+    let tampered = [
+      "ardiarust://search?q=bank%20login&sig=\(signature)",
+      "ardiarust://search?sig=\(signature)",
+      "ardiarust://voice?sig=\(signature)",
+      "ardiarust://tab/abc?q=weather%20today&sig=\(signature)",
+      "ardiarust://search?q=weather%20today&sig=\(signature)&sig=\(signature)",
+      "ardiarust://search?q=weather%20today&extra=1&sig=\(signature)",
+      "ardiarust://search?q=weather%20today&sig=\(String(signature.dropLast()))",
+    ]
+    for text in tampered {
+      #expect(!key.signs(try #require(URL(string: text))), "\(text)")
+    }
   }
 
-  @Test func signedURLsCarryExactlyOneKey() throws {
+  @Test func linksSignedWithTheOldBareKeyCountAsUnsigned() throws {
     let key = try #require(LinkKey.generate())
-    let signed = try #require(SystemLink.voiceSearch.url(signedWith: key))
-    #expect(key.signs(signed))
-    let doubled = try #require(URL(string: signed.absoluteString + "&key=\(key.hex)"))
-    #expect(!key.signs(doubled))
-    let unsigned = try #require(SystemLink.voiceSearch.url())
-    #expect(!key.signs(unsigned))
+    let bare = try #require(URL(string: "ardiarust://incognito?key=\(key.hex)"))
+    #expect(!key.signs(bare))
+    let intake = LinkIntake(core: PreviewCoreServices(), signer: AppLinkSigner(key: key))
+    #expect(try intake.receive(url: bare).get() == ReceivedLink(link: .search(query: nil), origin: .unsignedDeepLink))
+  }
+
+  @Test func theOldKeyFileIsRetiredSoLeakedBareKeysStopWorking() throws {
+    let scratch = try ScratchDirectory()
+    let store = LinkKeyStore(directory: scratch.url)
+    let retired = scratch.url.appending(path: LinkKeyStore.retiredFileName)
+    try Data(String(repeating: "ab", count: 32).utf8).write(to: retired)
+    let fresh = try #require(store.loadOrCreate())
+    #expect(fresh.hex != String(repeating: "ab", count: 32))
+    #expect(!FileManager.default.fileExists(atPath: retired.path(percentEncoded: false)))
   }
 
   @Test func theStoreCreatesOnceAndReloadsTheSameKey() throws {
@@ -74,9 +95,9 @@ struct LinkKeyTests {
     #expect(LinkKeyStore(directory: directory).load() == unique.first)
   }
 
-  @Test func aMissingStoreGivesNoKeyAndUnsignedLinks() {
+  @Test func aMissingStoreGivesNoKeyAndUnsignedLinks() throws {
     let signer = AppLinkSigner(key: nil)
-    #expect(!signer.isSigned(key: ""))
+    #expect(!signer.isSigned(try #require(URLComponents(string: "ardiarust://voice?sig="))))
     #expect(signer.link(for: .voiceSearch)?.absoluteString == "ardiarust://voice")
   }
 
@@ -86,7 +107,7 @@ struct LinkKeyTests {
     let intake = LinkIntake(core: PreviewCoreServices(), signer: signer)
     let voice = try #require(signer.link(for: .voiceSearch))
     #expect(try intake.receive(url: voice).get() == ReceivedLink(link: .voiceSearch, origin: .signedDeepLink))
-    let forged = try #require(URL(string: "ardiarust://voice?key=" + String(repeating: "0", count: 64)))
+    let forged = try #require(URL(string: "ardiarust://voice?sig=" + String(repeating: "0", count: 64)))
     #expect(try intake.receive(url: forged).get() == ReceivedLink(link: .search(query: nil), origin: .unsignedDeepLink))
   }
 

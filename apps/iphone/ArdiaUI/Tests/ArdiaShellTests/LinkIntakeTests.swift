@@ -5,7 +5,9 @@ import Testing
 
 struct SignedWith: LinkSigning {
   let key: String
-  func isSigned(key: String) -> Bool { key == self.key }
+  func isSigned(_ components: URLComponents) -> Bool {
+    (components.queryItems ?? []).filter { $0.name == LinkIntake.signatureName }.compactMap(\.value) == [key]
+  }
 }
 
 struct LinkIntakeTests {
@@ -35,12 +37,12 @@ struct LinkIntakeTests {
   }
 
   @Test func `signed open is first party`() throws {
-    let received = try receive("ardiarust://open?url=https%3A%2F%2Fexample.com&key=secret").get()
+    let received = try receive("ardiarust://open?url=https%3A%2F%2Fexample.com&sig=secret").get()
     #expect(received.origin == .signedDeepLink)
   }
 
   @Test func `two keys never count as signed`() throws {
-    #expect(try receive("ardiarust://voice?key=secret&key=secret").get().origin == .unsignedDeepLink)
+    #expect(try receive("ardiarust://voice?sig=secret&sig=secret").get().origin == .unsignedDeepLink)
   }
 
   @Test(arguments: [
@@ -69,8 +71,8 @@ struct LinkIntakeTests {
   @Test func `unsigned voice and incognito only open the search field`() throws {
     #expect(try receive("ardiarust://voice").get().link == .search(query: nil))
     #expect(try receive("ardiarust://incognito").get().link == .search(query: nil))
-    #expect(try receive("ardiarust://voice?key=secret").get().link == .voiceSearch)
-    #expect(try receive("ardiarust://incognito?key=secret").get().link == .incognito)
+    #expect(try receive("ardiarust://voice?sig=secret").get().link == .voiceSearch)
+    #expect(try receive("ardiarust://incognito?sig=secret").get().link == .incognito)
   }
 
   @Test func `search queries are flattened and clamped`() throws {

@@ -54,7 +54,7 @@ struct AppModelTests {
 
   @Test func `signed voice opens the voice cover`() throws {
     let model = model()
-    model.receive(url: try #require(URL(string: "ardiarust://voice?key=secret")))
+    model.receive(url: try #require(URL(string: "ardiarust://voice?sig=secret")))
     #expect(model.shell.cover == .voiceSearch)
   }
 

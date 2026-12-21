@@ -252,6 +252,10 @@ public final class AppModel {
       send(.closeSearch)
       send(.present(.library(.downloads)))
     case .inbox:
+      guard received.origin.actsForThePerson else {
+        lastRefusal = .badParameter
+        return
+      }
       let epoch = linkEpoch
       let received = now()
       ingestOutbox { [weak self] report in
@@ -311,6 +315,10 @@ public final class AppModel {
       isIncognito = open.isPrivate
       send(.dismissAll)
       selectTab(id: id)
+      return
+    }
+    guard origin.actsForThePerson else {
+      lastRefusal = .badParameter
       return
     }
     guard restoreArchivedTab(id) else { return }

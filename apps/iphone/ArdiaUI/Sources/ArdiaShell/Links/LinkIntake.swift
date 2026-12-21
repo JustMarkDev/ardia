@@ -5,6 +5,7 @@ public struct LinkIntake {
   public static let longestLink = 32 * 1024
   public static let longestQuery = 2048
   public static let longestID = 128
+  nonisolated public static let signatureName = "sig"
   public static let appScheme = AppIdentity.current.urlScheme
 
   let core: any CoreServices
@@ -37,8 +38,7 @@ public struct LinkIntake {
 
   private func appLink(_ components: URLComponents) -> Result<ReceivedLink, LinkRefusal> {
     let items = components.queryItems ?? []
-    let keys = items.filter { $0.name == "key" }.compactMap(\.value)
-    let origin: LinkOrigin = keys.count == 1 && keys.first.map(signer.isSigned) == true ? .signedDeepLink : .unsignedDeepLink
+    let origin: LinkOrigin = signer.isSigned(components) ? .signedDeepLink : .unsignedDeepLink
     let first = { (name: String) in items.first { $0.name == name }?.value }
     switch components.host?.lowercased() {
     case "search":
@@ -62,7 +62,7 @@ public struct LinkIntake {
     case "inbox":
       return .success(ReceivedLink(link: .inbox, origin: origin))
     case "downloads":
-      guard components.path.isEmpty || components.path == "/", items.allSatisfy({ $0.name == "key" }) else { return .failure(.badParameter) }
+      guard components.path.isEmpty || components.path == "/", items.allSatisfy({ $0.name == Self.signatureName }) else { return .failure(.badParameter) }
       return .success(ReceivedLink(link: .downloads, origin: origin))
     default:
       return .failure(.unknownRoute)

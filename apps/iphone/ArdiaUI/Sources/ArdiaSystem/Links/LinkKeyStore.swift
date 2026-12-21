@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 public nonisolated struct LinkKeyStore: Sendable {
-  public static let fileName = "link-key"
+  public static let fileName = "link-signing-key"
+  public static let retiredFileName = "link-key"
   static let largestFile = 256
 
   public let directory: URL
@@ -30,6 +31,7 @@ public nonisolated struct LinkKeyStore: Sendable {
   }
 
   public func loadOrCreate(generate: () -> LinkKey? = LinkKey.generate) -> LinkKey? {
+    try? FileManager.default.removeItem(at: directory.appending(path: Self.retiredFileName))
     switch Self.read(file) {
     case .key(let existing): return existing
     case .unreadable: return nil

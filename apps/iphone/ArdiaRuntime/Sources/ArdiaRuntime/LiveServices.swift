@@ -79,6 +79,10 @@ public final class LiveServices {
           guard let model, let validated = try? model.core.validateExternalUrl(url.absoluteString, source: .typed) else { return }
           model.openPage(validated)
         },
+        retryPrivateDownload: { [weak web, weak model] id in
+          guard let model, let downloads = web?.downloads else { return false }
+          return LiveLibrarySource.retryPrivateDownload(id, model: model, downloads: downloads)
+        },
         bookmarks: { [weak sync, weak deckSource] in
           guard let profiles = sync?.view?.profiles else { return nil }
           let space = deckSource?.snapshot.currentSpaceId
@@ -88,6 +92,14 @@ public final class LiveServices {
         spaces: { [weak sync, weak deckSource] in
           guard let sync else { return SpacesState(sync: .off) }
           return ViewMapping.spaces(view: sync.view, health: sync.health, currentSpace: deckSource?.snapshot.currentSpaceId)
+        },
+        privateDownloads: { [weak web, weak model] in
+          guard let model, let downloads = web?.downloads else { return [] }
+          return LiveLibrarySource.privateItems(from: downloads, showingPrivate: model.isShowingPrivate)
+        },
+        removePrivateDownloads: { [weak web, weak model] ids in
+          guard let model, let downloads = web?.downloads else { return [] }
+          return LiveLibrarySource.removePrivateDownloads(ids, showingPrivate: model.isShowingPrivate, from: downloads)
         }
       )
     )
@@ -181,8 +193,10 @@ public final class LiveServices {
     guard let model else { return }
     let web = web
     let nightShade = nightShade
+    let notifications = notifications
     privateBrowsingWatch = Task {
       for await hasPrivate in Observations({ model.tabs.tabs.contains(where: \.isPrivate) }) where !hasPrivate {
+        notifications.dismissPrivatePreview()
         web.sync(with: model.tabs)
         nightShade.endPrivateBrowsing()
       }
@@ -240,7 +254,10 @@ public final class LiveServices {
       Task { [notifications] in await notifications.refresh() }
       sync.sceneBecameActive()
       refreshDefaultBrowserStatus()
+    case .inactive:
+      notifications.dismissPrivatePreview()
     case .background:
+      notifications.dismissPrivatePreview()
       sync.sceneEnteredBackground()
       SyncBackground.schedule()
     default:

@@ -15,6 +15,7 @@
             .foregroundStyle(.secondary)
         }
         .frame(width: 22, height: 22)
+        .privacySensitive()
         .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 0) {
           Text(verbatim: tab.displayTitle)
@@ -28,6 +29,7 @@
               .lineLimit(1)
           }
         }
+        .privacySensitive()
         Spacer(minLength: 0)
       }
       .contentShape(.rect)

@@ -68,16 +68,16 @@ struct DeepLinkRoutingTests {
 
   @Test(arguments: [
     ("ardiarust://search?q=swift", ReceivedLink(link: .search(query: "swift"), origin: .unsignedDeepLink)),
-    ("ardiarust://SEARCH?q=swift&key=secret", ReceivedLink(link: .search(query: "swift"), origin: .signedDeepLink)),
+    ("ardiarust://SEARCH?q=swift&sig=secret", ReceivedLink(link: .search(query: "swift"), origin: .signedDeepLink)),
     ("ardiarust://search?q=%20%20", ReceivedLink(link: .search(query: nil), origin: .unsignedDeepLink)),
     ("ardiarust://voice", ReceivedLink(link: .search(query: nil), origin: .unsignedDeepLink)),
-    ("ardiarust://voice?key=secret", ReceivedLink(link: .voiceSearch, origin: .signedDeepLink)),
+    ("ardiarust://voice?sig=secret", ReceivedLink(link: .voiceSearch, origin: .signedDeepLink)),
     ("ardiarust://incognito", ReceivedLink(link: .search(query: nil), origin: .unsignedDeepLink)),
-    ("ardiarust://incognito?key=secret", ReceivedLink(link: .incognito, origin: .signedDeepLink)),
+    ("ardiarust://incognito?sig=secret", ReceivedLink(link: .incognito, origin: .signedDeepLink)),
     ("ardiarust://mac-tabs", ReceivedLink(link: .macTabs, origin: .unsignedDeepLink)),
     ("ardiarust://inbox", ReceivedLink(link: .inbox, origin: .unsignedDeepLink)),
     ("ardiarust://downloads", ReceivedLink(link: .downloads, origin: .unsignedDeepLink)),
-    ("ardiarust://Downloads/?key=secret", ReceivedLink(link: .downloads, origin: .signedDeepLink)),
+    ("ardiarust://Downloads/?sig=secret", ReceivedLink(link: .downloads, origin: .signedDeepLink)),
     ("ardiarust://tab/DEMO-2", ReceivedLink(link: .tab(id: "demo-2"), origin: .unsignedDeepLink)),
   ])
   func `every app host parses to the Expo route`(text: String, expected: ReceivedLink) throws {
@@ -93,7 +93,7 @@ struct DeepLinkRoutingTests {
 
   @Test func `a signed search runs at once in a new tab`() throws {
     model.send(.present(.archive))
-    try open("ardiarust://search?q=swift%20testing&key=secret")
+    try open("ardiarust://search?q=swift%20testing&sig=secret")
     #expect(model.shell.search == nil)
     #expect(model.shell.sheet == nil)
     #expect(model.shell.surface == .browsing)
@@ -102,7 +102,7 @@ struct DeepLinkRoutingTests {
 
   @Test func `a signed search without an omnibox falls back to the field`() throws {
     let routing = DeepLinkRoutingTests(report: OutboxReport(), searches: false)
-    try routing.open("ardiarust://search?q=swift&key=secret")
+    try routing.open("ardiarust://search?q=swift&sig=secret")
     #expect(routing.model.shell.search?.query == "swift")
     #expect(routing.model.tabs.tabs.count == 2)
   }
@@ -117,10 +117,10 @@ struct DeepLinkRoutingTests {
   }
 
   @Test func `signed incognito opens an incognito field and signed voice leaves incognito`() throws {
-    try open("ardiarust://incognito?key=secret")
+    try open("ardiarust://incognito?sig=secret")
     #expect(model.shell.search?.incognito == true)
     #expect(model.isIncognito)
-    try open("ardiarust://voice?key=secret")
+    try open("ardiarust://voice?sig=secret")
     #expect(model.shell.cover == .voiceSearch)
     #expect(!model.isIncognito)
   }
@@ -150,10 +150,24 @@ struct DeepLinkRoutingTests {
       asked.append(id)
       return (try? core.apply(.open(url: "https://restored.example/", isPrivate: false, fromAnotherApp: false), nowMs: 9)) != nil
     }
-    try open("ardiarust://tab/archived-7")
+    try open("ardiarust://tab/archived-7?sig=secret")
     #expect(asked == ["archived-7"])
     #expect(model.selectedTab?.url == "https://restored.example/")
     #expect(model.shell.surface == .browsing)
+  }
+
+  @Test func `an unsigned tab link cannot restore an archived tab or read the inbox`() async throws {
+    var asked: [String] = []
+    model.restoreArchivedTab = { id in
+      asked.append(id)
+      return true
+    }
+    try open("ardiarust://tab/archived-7")
+    #expect(asked.isEmpty)
+    #expect(model.lastRefusal == .badParameter)
+    try open("ardiarust://inbox")
+    #expect(core.ingests.withLock { $0 } == 0)
+    #expect(model.shell.surface == .start)
   }
 
   @Test func `a tab link to a tab that is gone changes nothing`() throws {
@@ -163,7 +177,7 @@ struct DeepLinkRoutingTests {
     #expect(model.tabs.tabs.count == 2)
   }
 
-  @Test(arguments: ["ardiarust://downloads/report.pdf", "ardiarust://downloads?url=https%3A%2F%2Fexample.com", "ardiarust://downloads?key=secret&open=1"])
+  @Test(arguments: ["ardiarust://downloads/report.pdf", "ardiarust://downloads?url=https%3A%2F%2Fexample.com", "ardiarust://downloads?sig=secret&open=1"])
   func `a downloads link with anything extra is refused`(text: String) throws {
     let intake = LinkIntake(core: PreviewCoreServices(), signer: SignedWith(key: "secret"))
     #expect(throws: LinkRefusal.badParameter) { try intake.receive(url: #require(URL(string: text))).get() }
@@ -185,7 +199,7 @@ struct DeepLinkRoutingTests {
     #expect(model.selectedTab?.id == "demo-1")
     #expect(!model.isIncognito)
     #expect(model.lastRefusal == .badParameter)
-    try open("ardiarust://tab/\(privateID)?key=secret")
+    try open("ardiarust://tab/\(privateID)?sig=secret")
     #expect(model.selectedTab?.id == privateID)
     #expect(model.isIncognito)
   }
@@ -202,7 +216,7 @@ struct DeepLinkRoutingTests {
   @Test func `the inbox opens the deck when it opened tabs`() async throws {
     let routing = DeepLinkRoutingTests(report: OutboxReport(applied: 2), searches: true)
     routing.model.send(.present(.archive))
-    try routing.open("ardiarust://inbox")
+    try routing.open("ardiarust://inbox?sig=secret")
     await routing.backgroundWorkFinished()
     #expect(routing.core.ingests.withLock { $0 } == 1)
     #expect(routing.model.shell.surface == .deck)
@@ -212,7 +226,7 @@ struct DeepLinkRoutingTests {
   @Test func `an inbox that takes longer than the link deadline leaves the screen alone`() async throws {
     let routing = DeepLinkRoutingTests(report: OutboxReport(applied: 2), searches: true)
     routing.core.ingestTakes.withLock { $0 = AppModel.linkDeadline + .milliseconds(1) }
-    try routing.open("ardiarust://inbox")
+    try routing.open("ardiarust://inbox?sig=secret")
     await routing.backgroundWorkFinished()
     #expect(routing.core.ingests.withLock { $0 } == 1)
     #expect(routing.model.shell.surface == .start)
@@ -221,14 +235,14 @@ struct DeepLinkRoutingTests {
   @Test func `an inbox that finishes inside the deadline still opens the deck`() async throws {
     let routing = DeepLinkRoutingTests(report: OutboxReport(applied: 2), searches: true)
     routing.core.ingestTakes.withLock { $0 = AppModel.linkDeadline }
-    try routing.open("ardiarust://inbox")
+    try routing.open("ardiarust://inbox?sig=secret")
     await routing.backgroundWorkFinished()
     #expect(routing.model.shell.surface == .deck)
   }
 
   @Test func `a newer link wins over an inbox still being read`() async throws {
     let routing = DeepLinkRoutingTests(report: OutboxReport(applied: 2), searches: true)
-    try routing.open("ardiarust://inbox")
+    try routing.open("ardiarust://inbox?sig=secret")
     try routing.open("ardiarust://search?q=later")
     await routing.backgroundWorkFinished()
     #expect(routing.core.ingests.withLock { $0 } == 1)
@@ -236,7 +250,7 @@ struct DeepLinkRoutingTests {
   }
 
   @Test func `an empty inbox stays where it is`() async throws {
-    try open("ardiarust://inbox")
+    try open("ardiarust://inbox?sig=secret")
     await backgroundWorkFinished()
     #expect(core.ingests.withLock { $0 } == 1)
     #expect(model.shell.surface == .start)
@@ -245,7 +259,7 @@ struct DeepLinkRoutingTests {
   @Test func `the inbox is read during onboarding but the deck waits`() async throws {
     let routing = DeepLinkRoutingTests(report: OutboxReport(applied: 1), searches: true)
     routing.model.send(.beginOnboarding)
-    try routing.open("ardiarust://inbox")
+    try routing.open("ardiarust://inbox?sig=secret")
     await routing.backgroundWorkFinished()
     #expect(routing.model.heldLink == nil)
     #expect(routing.core.ingests.withLock { $0 } == 1)

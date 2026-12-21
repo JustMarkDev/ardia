@@ -48,11 +48,13 @@
           .textRole(.supporting).fontWeight(.semibold)
           .foregroundStyle(.primary)
           .lineLimit(3)
+          .privacySensitive()
         if let host = tab.host {
           Text(verbatim: host)
             .textRole(.tiny).fontWeight(.regular)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            .privacySensitive()
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
