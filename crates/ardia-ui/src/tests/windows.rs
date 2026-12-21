@@ -1448,9 +1448,7 @@ fn settings_no_results_wraps_inside_the_search_column(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn little_ardia_offers_keep_window_on_top_where_the_desktop_has_no_menu_bar(
-    cx: &mut TestAppContext,
-) {
+fn little_ardia_offers_keep_window_on_top_where_the_desktop_supports_it(cx: &mut TestAppContext) {
     let (mut w, little) = open_little(cx, |_| {});
     let offered = crate::window::offers_keep_on_top_button_on(Platform::current(), false);
     assert_eq!(w.has("little-keep-on-top"), offered);
