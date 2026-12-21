@@ -1,0 +1,10 @@
+id: drain-without-watchdog
+valid:
+  - 'fn let_go(app: &Arc<AppCoordinator>) -> bool { let deadline = crate::boot::arm_shutdown_watchdog(QUIT_DRAIN); drain_profile_writers_by(app, QUIT_DRAIN, deadline) }'
+  - 'fn quit(app: &Arc<AppCoordinator>) { let deadline = arm_shutdown_watchdog(budget); let _ = drain_profile_writers_by(app, budget, deadline); }'
+  - 'fn let_go(app: &Arc<AppCoordinator>) -> bool { let deadline = crate::boot::arm_shutdown_watchdog(QUIT_DRAIN); let drained = catch_unwind(AssertUnwindSafe(|| drain_profile_writers_by(app, QUIT_DRAIN, deadline))).unwrap_or(false); drained }'
+invalid:
+  - 'fn stop(app: &Arc<AppCoordinator>) -> bool { let deadline = Instant::now() + QUIT_DRAIN.total; drain_profile_writers_by(app, QUIT_DRAIN, deadline) }'
+  - 'fn stop(app: &Arc<AppCoordinator>) -> bool { crate::boot::drain_profile_writers(app) }'
+  - 'fn stop(app: &Arc<AppCoordinator>) -> bool { let drained = drain_profile_writers_by(app, QUIT_DRAIN, deadline); arm_shutdown_watchdog(QUIT_DRAIN); drained }'
+  - 'fn stop(app: &Arc<AppCoordinator>) -> bool { let later = || arm_shutdown_watchdog(QUIT_DRAIN); drain_profile_writers_by(app, QUIT_DRAIN, deadline) }'

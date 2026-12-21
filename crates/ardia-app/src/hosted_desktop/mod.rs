@@ -182,17 +182,21 @@ pub fn request_quit() {
 }
 
 pub fn stop() -> bool {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
     let Some(hosted) = HOSTED.with_borrow_mut(Option::take) else {
         return true;
     };
+    let_go(hosted)
+}
+
+fn let_go(hosted: Hosted) -> bool {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     let Hosted {
         instance,
         coordinator,
         app,
         kept,
     } = hosted;
-    let deadline = std::time::Instant::now() + QUIT_DRAIN.total;
+    let deadline = crate::boot::arm_shutdown_watchdog(QUIT_DRAIN);
     let channel = crate::updater::current_channel();
     if catch_unwind(AssertUnwindSafe(|| {
         let install = crate::windows_updates::install_at_quit(
@@ -222,6 +226,7 @@ pub fn stop() -> bool {
         drain_profile_writers_by(&coordinator, QUIT_DRAIN, deadline)
     }))
     .unwrap_or(false);
+    crate::boot::end_if_undrained(drained, crate::shutdown_watchdog::conclude);
     let instance = if drained {
         Some(instance)
     } else {
@@ -265,6 +270,112 @@ pub fn stop() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const STUCK_STOP: &str = "ARDIA_HOSTED_STUCK_STOP_DIR";
+    const LETTING_GO: &str = "letting go";
+
+    #[test]
+    fn a_hosted_stop_whose_session_save_is_stuck_in_the_kernel() {
+        let Ok(dir) = std::env::var(STUCK_STOP) else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let (store, _) = ardia_state::BrowserStore::open(
+            ardia_state::DataDir::new(&dir),
+            ardia_state::persistence::session::LoadOptions::default(),
+        )
+        .unwrap();
+        let store = Arc::new(store);
+        let engine: Arc<dyn BrowserEngine> = Arc::new(ardia_engine::MockBrowserEngine::started());
+        let coordinator =
+            AppCoordinator::new(store.clone(), engine, crate::CoordinatorConfig::default());
+        coordinator.start();
+        coordinator.pump();
+        let crate::instance::Claim::Ours(instance) = crate::instance::claim(&dir).unwrap() else {
+            panic!("the scratch folder was already locked");
+        };
+        let (reached, _resume) = ardia_state::persistence::pause_next_admitted_rename_in(&dir);
+        store
+            .dispatch(ardia_state::Action::OpenWindow {
+                kind: ardia_state::windows::WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap();
+        std::thread::spawn(move || store.flush(std::time::Duration::from_secs(60)));
+        reached
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the session save reached its rename");
+        println!("{LETTING_GO}");
+        let drained = let_go(Hosted {
+            instance,
+            coordinator,
+            app: None,
+            kept: Vec::new(),
+        });
+        println!("let go, drained {drained}");
+        std::process::exit(0);
+    }
+
+    #[test]
+    fn a_stuck_write_ends_a_linux_or_windows_quit_at_the_drain_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "hosted_desktop::tests::a_hosted_stop_whose_session_save_is_stuck_in_the_kernel",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(STUCK_STOP, dir.path())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let output = child.stdout.take().unwrap();
+        let (began, beginning) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(output)
+                .lines()
+                .map_while(Result::ok)
+            {
+                if line.trim_end().ends_with(LETTING_GO) {
+                    let _ = began.send(std::time::Instant::now());
+                }
+            }
+        });
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(40);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= limit {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the stopped app was still running 40 s later");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let began = beginning
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .expect("the child reached its stop");
+        let took = began.elapsed();
+        assert_eq!(
+            status.code(),
+            Some(crate::boot::DRAIN_TIMEOUT_EXIT),
+            "a stop whose writes never finished went on past its drain instead of ending the process"
+        );
+        assert!(
+            took >= QUIT_DRAIN
+                .total
+                .saturating_sub(std::time::Duration::from_millis(100))
+                && took <= QUIT_DRAIN.total + std::time::Duration::from_millis(1500),
+            "the stuck stop ended {took:?} after it began; its budget is {:?}",
+            QUIT_DRAIN.total
+        );
+    }
     use crate::windows_updates::{QuitInstall, install_at_quit, reopens_after};
 
     fn held_update_app() -> Arc<AppCoordinator> {

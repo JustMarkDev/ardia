@@ -1,0 +1,41 @@
+id: drain-without-watchdog
+language: Rust
+severity: error
+message: "Arm the shutdown watchdog in an earlier statement of the same body before draining the profile writers at quit."
+note: "The drain only waits for its writers until the deadline. Without the watchdog nothing ends the process when a write stays stuck in the kernel (a full disk), so the rest of the quit can block on that writer forever and the app reports shuttingDown: true with its profile locked (#12960). Call crate::boot::arm_shutdown_watchdog first and drain by the deadline it returns."
+ignores:
+  - crates/ardia-app/src/boot/shutdown.rs
+  - crates/**/tests/**
+utils:
+  after-arm:
+    follows:
+      stopBy: end
+      any:
+        - kind: let_declaration
+        - kind: expression_statement
+      has:
+        stopBy:
+          any:
+            - kind: closure_expression
+            - kind: function_item
+        kind: call_expression
+        has:
+          field: function
+          regex: (^|::)arm_shutdown_watchdog$
+rule:
+  all:
+    - kind: call_expression
+    - has:
+        field: function
+        regex: (^|::)drain_profile_writers(_by|_within)?$
+    - not:
+        any:
+          - matches: after-arm
+          - inside:
+              stopBy: end
+              any:
+                - kind: let_declaration
+                - kind: expression_statement
+              matches: after-arm
+    - not:
+        matches: in-test-code
