@@ -2046,6 +2046,12 @@ jobs:
           args=(--cpu "$CPU" "$repo" "$IMAGE")
           if [ "$IMAGE" = ubuntu:24.04 ]; then args=(--drm "${args[@]}"); fi
           timeout -k 1m 30m scripts/linux/flatpak-install-test.sh "${args[@]}"
+      - name: Flag the Flatpak this release leaves out
+        if: steps.install.outcome == 'failure'
+        run: |
+          reason="the $CPU Flatpak failed scripts/linux/flatpak-install-test.sh on $IMAGE, so the release leaves it out (the install step log names why)"
+          echo "::error title=Flatpak left out of the release::$reason"
+          echo "- Linux: $reason" >> "$GITHUB_STEP_SUMMARY"
 
   release-flatpak-fedora:
     name: Linux GPUI release Flatpak install (x64 Fedora)

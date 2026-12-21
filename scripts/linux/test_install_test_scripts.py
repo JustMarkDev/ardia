@@ -37,7 +37,7 @@ while [ $# -gt 0 ]; do
       rest=${{spec#*:}}
       guest=${{rest%%:*}}
       mounts[$guest]=$host
-      if [ "$guest" = /install-test-deps.sh ]; then bash -n "$host" || exit 2; fi
+      if [ "$guest" = /install-test-deps.sh ] || [ "$guest" = /quit-hang-report.sh ]; then bash -n "$host" || exit 2; fi
       [ -z "${{MOUNTS_SEEN:-}}" ] || echo "$guest" >> "$MOUNTS_SEEN"
       if [ "$guest" = /work ]; then work_dir=$host; fi
       shift 2 ;;
@@ -392,6 +392,52 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(guest, mounts)
                 self.assertNotIn(absent, mounts)
+
+    def test_the_flatpak_test_names_what_keeps_ardia_running_after_quit(self):
+        script = (HERE / 'flatpak-install-test.sh').read_text()
+        with tempfile.TemporaryDirectory() as scratch:
+            _, _, mounts = run_with_stub_engine(HERE / 'flatpak-install-test.sh', 'ardia.flatpak', pathlib.Path(scratch))
+        self.assertIn('/quit-hang-report.sh', mounts)
+        hangs = [line for line in script.splitlines() if 'was still running 30 seconds after' in line]
+        self.assertEqual(len(hangs), 2, 'the first run and each Widevine run check their quit')
+        for line in hangs:
+            self.assertRegex(line, r'quit_hung "\$(box|drm)/[^"]*exited"; fail ')
+        for hang, exit_check in (('still running 30 seconds after quit', 'Ardia exited with $exited after quit'),
+                                 ('still running 30 seconds after the Widevine', 'Ardia exited with $exited after the Widevine')):
+            self.assertLess(script.index(hang), script.index(exit_check),
+                            'a run that keeps going after quit writes no exit marker, so the hang report must come before the exit check')
+        self.assertIn('flatpak ps --columns=instance,pid,child-pid,application', script)
+        self.assertIn('bash /quit-hang-report.sh', script)
+
+    def test_the_quit_hang_report_names_each_stuck_process_and_thread(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            proc = pathlib.Path(scratch)
+
+            def process(pid, ppid, args, threads):
+                folder = proc / str(pid)
+                (folder / 'task').mkdir(parents=True)
+                (folder / 'cmdline').write_bytes(b'\0'.join(arg.encode() for arg in args) + b'\0')
+                (folder / 'stat').write_text(f'{pid} ({args[0].rsplit("/", 1)[-1][:15]}) S {ppid} 1 1 0 -1\n')
+                for tid, name, state, wchan in threads:
+                    task = folder / 'task' / str(tid)
+                    task.mkdir()
+                    (task / 'comm').write_text(name + '\n')
+                    (task / 'stat').write_text(f'{tid} ({name}) {state} {ppid} 1 1 0 -1\n')
+                    (task / 'wchan').write_text(wchan)
+
+            process(40, 1, ['/app/lib/ardia/ardia', '--ozone-platform=x11'], [(40, 'ardia', 'S', 'futex_wait_queue'), (52, 'Chrome_IOThread', 'D', 'do_epoll_wait')])
+            process(61, 40, ['/app/bin/zypak-helper', 'child', '/app/lib/ardia/ardia', '--type=zygote'], [(61, 'zypak-helper', 'S', 'do_wait')])
+            process(77, 1, ['/usr/bin/Xvfb', ':99'], [(77, 'Xvfb', 'S', 'ep_poll')])
+            result = subprocess.run(['bash', str(HERE / 'quit-hang-report.sh')], env={**os.environ, 'PROC_ROOT': str(proc)}, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('process 40 parent 1 state S threads 2: /app/lib/ardia/ardia --ozone-platform=x11', result.stdout)
+            self.assertIn('  thread 52 Chrome_IOThread state D waits in do_epoll_wait', result.stdout)
+            self.assertIn('process 61 parent 40 state S threads 1: /app/bin/zypak-helper child', result.stdout)
+            self.assertNotIn('Xvfb', result.stdout)
+            for folder in (40, 61):
+                shutil.rmtree(proc / str(folder))
+            result = subprocess.run(['bash', str(HERE / 'quit-hang-report.sh')], env={**os.environ, 'PROC_ROOT': str(proc)}, capture_output=True, text=True, timeout=30)
+            self.assertIn('no process matches', result.stdout)
 
     def test_the_flatpak_test_refuses_a_folder_without_the_stable_app_ref(self):
         with tempfile.TemporaryDirectory() as scratch:
