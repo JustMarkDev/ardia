@@ -3778,6 +3778,57 @@ class CacheTimeAgreementTest(unittest.TestCase):
             restore.assert_not_called()
             self.assertIn("Restored no timestamps", out.getvalue())
 
+    def test_missing_directory_skips_descendant_lstats_on_record_and_restore(self):
+        with tempfile.TemporaryDirectory() as directory:
+            present_dir = Path(directory) / "present"
+            present_dir.mkdir()
+            present_file = present_dir / "lib.rs"
+            present_file.touch()
+            os.utime(present_file, ns=(1_000_000_000, 2_000_000_000))
+            missing_dir = str(Path(directory) / "absent")
+            entries = [
+                (missing_dir, "040000 tree deadbeef"),
+                (f"{missing_dir}/a.rs", "100644 blob 1111"),
+                (f"{missing_dir}/sub/b.rs", "100644 blob 2222"),
+                (f"{missing_dir}-sibling", "040000 tree cafebabe"),
+                (str(present_file), "100644 blob 3333"),
+            ]
+            seen = []
+            real_lstat = os.lstat
+
+            def spy_lstat(path):
+                seen.append(path)
+                return real_lstat(path)
+
+            with patch.object(self.cache, "tracked_entries", return_value=entries), \
+                    patch.object(self.cache.os, "lstat", side_effect=spy_lstat):
+                recorded = self.cache.record_entries("commit")
+            self.assertEqual(seen, [missing_dir, f"{missing_dir}-sibling", str(present_file)])
+            self.assertEqual(list(recorded), [str(present_file)])
+
+            seen.clear()
+            receipt = {path: [identity, 2_000_000_000] for path, identity in entries}
+            with patch.object(self.cache, "tracked_entries", return_value=entries), \
+                    patch.object(self.cache.os, "lstat", side_effect=spy_lstat):
+                count = self.cache.restore_times("commit", receipt)
+            self.assertEqual(count, 1)
+            self.assertEqual(seen, [missing_dir, f"{missing_dir}-sibling", str(present_file)])
+
+    def test_parse_workspace_metadata_matches_cargo_metadata_closure(self):
+        if self.cache.tomllib is None:
+            self.skipTest("tomllib requires Python 3.11+")
+        parsed = self.cache.parse_workspace_metadata(gpui.REPO)
+        self.assertIsNotNone(parsed)
+        cargo_meta = json.loads(subprocess.check_output(
+            ["cargo", "metadata", "--no-deps", "--format-version", "1", "--offline"],
+            cwd=gpui.REPO,
+        ))
+        for crates in (["ardia-app"], ["ardia-ui"], ["ardia-webkit", "ardia-engine"], ["ardia-state"]):
+            self.assertEqual(
+                self.cache.skipped_package_dirs(parsed, gpui.REPO, crates),
+                self.cache.skipped_package_dirs(cargo_meta, gpui.REPO, crates),
+            )
+
 
 class ScopeTest(unittest.TestCase):
     def setUp(self):
