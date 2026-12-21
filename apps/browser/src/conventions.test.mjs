@@ -1389,6 +1389,17 @@ if (ARGS.includes("--expired")) {
       rmSync(sparse, { recursive: true, force: true });
     }
   });
+  test("the flags spec/cli.md says the Linux ardia launcher hands to the CLI are the ones it hands over", () => {
+    const spec = readFileSync(REPO + "spec/cli.md", "utf8").replace(/\s+/g, " ");
+    const sentence = spec.match(/The command answers its own flags (.*?), alone or after shared options/);
+    assert.ok(sentence, "spec/cli.md names the flags the CLI answers on Linux");
+    const documented = [...sentence[1].matchAll(/`ardia (-[^`]+)`/g)].map((match) => match[1]).sort();
+    const launcher = readFileSync(REPO + "scripts/linux/ardia-launch", "utf8");
+    const arm = launcher.match(/^\s*((?:-[-a-z]+ \| )*-[-a-z]+)\) return 0 ;;$/m);
+    assert.ok(arm, "scripts/linux/ardia-launch has one case arm that hands flags to the CLI");
+    const handed = arm[1].split(" | ").filter((flag) => flag !== "--skill").sort();
+    assert.deepEqual(handed, documented);
+  });
   test("agent docs reference existing repository paths", () => {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());
     assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);

@@ -88,12 +88,35 @@ test("--skill reaches the command on its own or after shared options", HANDS_OVE
   }
 });
 
-test("--version and --help after a command-only shared option reach the command, but stay with the browser on their own or after --data-dir", HANDS_OVER, (t) => {
-  for (const args of [["--port", "9222", "-h"], ["--json", "--version"], ["--ws=ws://127.0.0.1:1/x", "--help"], ["--data-dir", "ROOT/d", "--timeout", "5", "--help"]]) {
+test("--version, --help and -h reach the command on their own or after any shared option, as on macOS", HANDS_OVER, (t) => {
+  const calls = [
+    ["--version"],
+    ["--help"],
+    ["-h"],
+    ["--port", "9222", "-h"],
+    ["--json", "--version"],
+    ["--ws=ws://127.0.0.1:1/x", "--help"],
+    ["--data-dir", "ROOT/d", "--timeout", "5", "--help"],
+    ["--data-dir", "ROOT/d", "--version"],
+    ["--data-dir=ROOT/d", "-h"],
+  ];
+  for (const args of calls) {
     assert.deepEqual(launch(t, args), args.map((arg) => `command ${arg}`), args.join(" "));
+    assert.deepEqual(launch(t, args, { command: null, setup: pluginCommand() }), args.map((arg) => `plugin ${arg}`), `plugin ${args.join(" ")}`);
   }
-  for (const args of [["--version"], ["--help"], ["-h"], ["--data-dir", "ROOT/d", "--version"], ["--data-dir=ROOT/d", "-h"]]) {
+});
+
+test("--version and --help after a browser switch, a URL or -- stay with the browser", (t) => {
+  for (const args of [["--incognito", "--version"], ["https://example.com", "--help"], ["--", "-h"], ["--new-window", "-h"]]) {
     assert.deepEqual(launch(t, args), args.map((arg) => `browser ${arg}`), args.join(" "));
+  }
+});
+
+test("without a runnable command, --version, --help and -h stay with the browser", (t) => {
+  for (const options of [{ command: null }, { installed: "folder" }, { installed: "unexecutable" }]) {
+    for (const flag of ["--version", "--help", "-h"]) {
+      assert.deepEqual(launch(t, [flag], options), [`browser ${flag}`], `${flag} ${JSON.stringify(options)}`);
+    }
   }
 });
 
@@ -112,7 +135,6 @@ test("shared options without a command word after them still open the browser", 
     ["--json", "--", "tabs"],
     ["--", "tabs"],
     ["--", "--skill"],
-    ["--version"],
   ];
   for (const args of launches) {
     assert.deepEqual(launch(t, args), args.map((arg) => `browser ${arg}`), args.join(" "));
@@ -188,13 +210,13 @@ test("an older command installed the old way still answers before the plugin's c
 });
 
 test("with only the plugin's ardia, bare launches, URLs, files and browser switches still open the browser", (t) => {
-  for (const args of [[], ["https://example.com"], ["example.com"], ["page"], ["--incognito"], ["--new-window"], ["--new-window", "https://example.com"], ["--incognito", "tabs"], ["--version"]]) {
+  for (const args of [[], ["https://example.com"], ["example.com"], ["page"], ["--incognito"], ["--new-window"], ["--new-window", "https://example.com"], ["--incognito", "tabs"]]) {
     assert.deepEqual(launch(t, args, { command: null, setup: pluginCommand() }), args.length ? args.map((arg) => `browser ${arg}`) : ["browser"], args.join(" "));
   }
 });
 
 test("hosts, URLs, switches and files still open in the browser", (t) => {
-  for (const argument of ["example.com", "https://example.com", "localhost:3000", "--new-window", "--version", "page"]) {
+  for (const argument of ["example.com", "https://example.com", "localhost:3000", "--new-window", "page"]) {
     assert.deepEqual(launch(t, [argument]), [`browser ${argument}`], argument);
   }
   assert.deepEqual(launch(t, []), ["browser"]);

@@ -76,7 +76,8 @@ runtime's `lib/ardia/ardia-launch` through `ProgramsV3/cli/.browser-launcher`. M
 managed link. An isolated `cliBinDir` links directly to its own CLI. Both PATH orders and shells that cached the old path reach the same launcher.
 A different system program named `ardia` still blocks linking. Systems without Ardia's launcher keep a direct CLI link.
 
-Bare launches, URLs, files, `--incognito` and `--new-window` open the browser. A command such as `ardia tabs`
+Bare launches, URLs, files, `--incognito` and `--new-window` open the browser. The command answers its own flags
+`ardia --help`, `ardia -h` and `ardia --version`, alone or after shared options, as on macOS. A command such as `ardia tabs`
 checks `$ARDIA_CLI_HOME/current/bin/ardia` first when `ARDIA_CLI_HOME` is set, then
 `$ARDIA_DATA_DIR/ProgramsV3/cli/current/bin/ardia` when `ARDIA_DATA_DIR` is set, then the legacy
 `${XDG_DATA_HOME:-$HOME/.local/share}/ardia/cli/current/bin/ardia` (when `ARDIA_CLI_HOME` is unset), and finally

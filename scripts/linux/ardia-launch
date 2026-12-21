@@ -38,17 +38,14 @@ resolve_ardia_command() {
 resolve_ardia_command || true
 command_word='^[abcdefghijklmnopqrstuvwxyz][abcdefghijklmnopqrstuvwxyz0123456789-]*$'
 names_a_command() {
-  local argument cli_only=""
+  local argument
   while [[ $# -gt 0 ]]; do
     argument=$1
     shift
     case "$argument" in
-      --skill) return 0 ;;
-      --version | --help | -h) [[ -n "$cli_only" ]]; return ;;
-      --port | --ws | --timeout) cli_only=1; [[ $# -gt 0 && "$1" != -* ]] && shift ;;
-      --data-dir) [[ $# -gt 0 && "$1" != -* ]] && shift ;;
-      --port=* | --ws=* | --timeout=* | --json) cli_only=1 ;;
-      --data-dir=*) ;;
+      --skill | --version | --help | -h) return 0 ;;
+      --port | --ws | --timeout | --data-dir) [[ $# -gt 0 && "$1" != -* ]] && shift ;;
+      --port=* | --ws=* | --timeout=* | --json | --data-dir=*) ;;
       *) [[ "$argument" =~ $command_word && ! -f "$argument" ]]; return ;;
     esac
   done
