@@ -1938,13 +1938,13 @@ test("Linux verifies each recorded display independently and keeps both failure 
           touch "$RUNNER_TEMP/reauth-started"
           if [[ "$*" == *AppImage* ]]; then
             touch "$RUNNER_TEMP/reauth-appimage-started"
-            until [[ -f "$RUNNER_TEMP/reauth-tar-started" || $SECONDS -ge 4 ]]; do sleep 0.01; done
-            test -f "$RUNNER_TEMP/reauth-tar-started" || return 46
+            test -f "$RUNNER_TEMP/reauth-tar-done" || return 46
             return 44
           fi
-          touch "$RUNNER_TEMP/reauth-tar-started"
-          until [[ -f "$RUNNER_TEMP/reauth-appimage-started" || $SECONDS -ge 4 ]]; do sleep 0.01; done
-          test -f "$RUNNER_TEMP/reauth-appimage-started" || return 47
+          deadline=$((SECONDS + 1))
+          until [[ -f "$RUNNER_TEMP/reauth-appimage-started" || $SECONDS -ge $deadline ]]; do sleep 0.01; done
+          test ! -f "$RUNNER_TEMP/reauth-appimage-started" || return 47
+          touch "$RUNNER_TEMP/reauth-tar-done"
           return 43
         fi
         if [[ "$SMOKE_DISPLAY" == X11 ]]; then

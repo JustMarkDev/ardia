@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+usage() {
+  printf '%s\n' \
+    "usage: scripts/linux/keyring-session <command> [args...]" \
+    "" \
+    "Runs the command in its own D-Bus session whose login keyring gnome-keyring-daemon has already created and unlocked" \
+    "with a throwaway password, the way a desktop login leaves it, so Ardia's Secret Service lookups answer at once instead" \
+    "of waiting on an unlock prompt that a session with no display can never show. Exits 70 when the keyring can't be" \
+    "unlocked, and otherwise with the command's status."
+}
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  "") usage >&2; exit 64 ;;
+esac
+exec dbus-run-session -- bash -c '
+  set -euo pipefail
+  password=$(od -An -N16 -tx1 /dev/urandom | tr -d " \n")
+  printf %s "$password" | gnome-keyring-daemon --unlock --components=secrets >/dev/null || exit 70
+  unset password
+  exec "$@"
+' keyring-session "$@"

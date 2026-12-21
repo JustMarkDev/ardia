@@ -17,7 +17,7 @@ password must reveal the code. See scripts/linux/linux-ci.md › Reauth check.`
 
 export const CONFIRM_TITLE = "Confirm It's You";
 export const LOGIN_PASSWORD_ENV = "ARDIA_LOGIN_PASSWORD";
-export const KEYRING_ENV = "ARDIA_REAUTH_CHECK_KEYRING";
+export const KEYRING_SESSION = fileURLToPath(new URL("./keyring-session", import.meta.url));
 export const SETTINGS_SPOTS = { search: [100, 25], firstResult: [100, 75], turnOn: [829, 586], kitClose: [573, 446], connect: [673, 586], showCode: [334, 352] };
 export const CANCEL_AT = { x: 0.61, y: 0.82 };
 export const CHKPWD_PATHS = ["/usr/sbin/unix_chkpwd", "/sbin/unix_chkpwd", "/usr/bin/unix_chkpwd", "/run/wrappers/bin/unix_chkpwd"];
@@ -46,11 +46,18 @@ export function parseArgs(argv) {
   return options;
 }
 
-export function launchPlan({ launcher, args, scratch, dataDir, marker, keyring, base = process.env }) {
-  const env = { ...base, HOME: join(scratch, "home"), XDG_RUNTIME_DIR: join(scratch, "runtime"), XDG_SESSION_TYPE: "x11", DBUS_SYSTEM_BUS_ADDRESS: `unix:path=${join(scratch, "no-system-bus")}`, ARDIA_DATA_DIR: dataDir, ARDIA_TEST_INPUT: "1", RUST_LOG: "info", [RUN_MARKER]: marker, [KEYRING_ENV]: keyring };
+export function launchPlan({ launcher, args, scratch, dataDir, marker, base = process.env }) {
+  const env = { ...base, HOME: join(scratch, "home"), XDG_RUNTIME_DIR: join(scratch, "runtime"), XDG_SESSION_TYPE: "x11", DBUS_SYSTEM_BUS_ADDRESS: `unix:path=${join(scratch, "no-system-bus")}`, ARDIA_DATA_DIR: dataDir, ARDIA_TEST_INPUT: "1", RUST_LOG: "info", [RUN_MARKER]: marker };
   for (const name of ["ARDIA_BACKGROUND", "ARDIA_LOG", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", LOGIN_PASSWORD_ENV]) delete env[name];
-  const unlock = `printf %s "$${KEYRING_ENV}" | gnome-keyring-daemon --unlock --components=secrets >/dev/null || exit 70; unset ${KEYRING_ENV}; exec "$@"`;
-  return { command: "xvfb-run", args: [...XVFB_ARGS, "dbus-run-session", "--", "bash", "-c", unlock, "bash", launcher, ...args], env };
+  return { command: "xvfb-run", args: [...XVFB_ARGS, KEYRING_SESSION, launcher, ...args], env };
+}
+
+export function askedAgain({ answers, answered, dialog, window }) {
+  return () => {
+    if (answers().length > answered) return "answered";
+    const found = dialog();
+    return found?.id && found.id !== window.id ? found : null;
+  };
 }
 
 export function viewableWindow(xwininfo) {
@@ -162,7 +169,7 @@ export async function runCheck(options, env = process.env) {
       mkdirSync(dataDir, { recursive: true, mode: 0o700 });
       seedSession(dataDir);
       const marker = randomUUID();
-      const plan = launchPlan({ launcher: layout.launcher, args, scratch: dir, dataDir, marker, keyring: randomBytes(16).toString("hex"), base: env });
+      const plan = launchPlan({ launcher: layout.launcher, args, scratch: dir, dataDir, marker, base: env });
       for (const path of [plan.env.HOME, plan.env.XDG_RUNTIME_DIR]) mkdirSync(path, { mode: 0o700 });
       const proc = spawn(plan.command, plan.args, { cwd: layout.runtime, env: plan.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
       family = watchProcessFamily(proc.pid, { marker });
@@ -250,7 +257,7 @@ export async function runCheck(options, env = process.env) {
     const typed = fieldChanges(empty, capture("wrong-password-typed"), window);
     if (typed < 200) throw new Error(`wrong-password: the typed password never reached the field (${typed} pixels changed)`);
     keysX11(display, "Return");
-    const again = await until(Date.now() + WAIT_MS, () => (answers().length > answered ? "answered" : dialog()?.id && dialog().id !== window.id && dialog()), alive);
+    const again = await until(Date.now() + WAIT_MS, askedAgain({ answers, answered, dialog, window }), alive);
     capture("wrong-password-checked");
     if (!again || again === "answered") throw new Error(`wrong-password: "${CONFIRM_TITLE}" didn't ask again (the engine answered ${answers()[answered] ?? "nothing"})`);
     clickX11(display, { x: again.x + Math.round(again.width / 2), y: again.y + Math.round(again.height * 0.55) }, 1);

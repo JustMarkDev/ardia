@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CODE_BOX, ENGINE_ANSWER, KEYRING_ENV, LOGIN_PASSWORD_ENV, OWNER_CHECK, codeDrawn, fieldChanges, launchPlan, noWindow, parseArgs, runCheck, settingsOrigin, viewableWindow } from "./reauth-check.mjs";
+import { fileURLToPath } from "node:url";
+import { CODE_BOX, ENGINE_ANSWER, KEYRING_SESSION, LOGIN_PASSWORD_ENV, OWNER_CHECK, askedAgain, codeDrawn, fieldChanges, launchPlan, noWindow, parseArgs, runCheck, settingsOrigin, viewableWindow } from "./reauth-check.mjs";
 import { RUN_MARKER, XVFB_ARGS } from "./smoke-gpui.mjs";
 
 test("parseArgs takes one of --app and --package and an --out", () => {
@@ -15,13 +17,35 @@ test("parseArgs takes one of --app and --package and an --out", () => {
 
 test("launchPlan runs a foreground Ardia in its own D-Bus session and keyring, with no system bus", () => {
   const base = { PATH: "/bin", ARDIA_BACKGROUND: "1", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus", XDG_DATA_HOME: "/home/me/.local/share", GNOME_KEYRING_CONTROL: "/run/user/1/keyring", ARDIA_LOG: "warn", [LOGIN_PASSWORD_ENV]: "secret12" };
-  const { command, args, env } = launchPlan({ launcher: "/pkg/AppRun", args: ["--no-onboarding"], scratch: "/s", dataDir: "/s/data", marker: "m1", keyring: "k1", base });
+  const { command, args, env } = launchPlan({ launcher: "/pkg/AppRun", args: ["--no-onboarding"], scratch: "/s", dataDir: "/s/data", marker: "m1", base });
   assert.equal(command, "xvfb-run");
-  assert.deepEqual(args.slice(0, XVFB_ARGS.length + 4), [...XVFB_ARGS, "dbus-run-session", "--", "bash", "-c"]);
-  assert.match(args[XVFB_ARGS.length + 4], new RegExp(`gnome-keyring-daemon --unlock --components=secrets >/dev/null \\|\\| exit 70; unset ${KEYRING_ENV}; exec "\\$@"`));
-  assert.deepEqual(args.slice(XVFB_ARGS.length + 5), ["bash", "/pkg/AppRun", "--no-onboarding"]);
-  assert.deepEqual([env.DBUS_SYSTEM_BUS_ADDRESS, env.ARDIA_DATA_DIR, env.ARDIA_TEST_INPUT, env.HOME, env[RUN_MARKER], env[KEYRING_ENV]], ["unix:path=/s/no-system-bus", "/s/data", "1", "/s/home", "m1", "k1"]);
+  assert.deepEqual(args, [...XVFB_ARGS, KEYRING_SESSION, "/pkg/AppRun", "--no-onboarding"]);
+  assert.equal(KEYRING_SESSION, fileURLToPath(new URL("./keyring-session", import.meta.url)));
+  assert.deepEqual([env.DBUS_SYSTEM_BUS_ADDRESS, env.ARDIA_DATA_DIR, env.ARDIA_TEST_INPUT, env.HOME, env[RUN_MARKER]], ["unix:path=/s/no-system-bus", "/s/data", "1", "/s/home", "m1"]);
   for (const name of ["ARDIA_BACKGROUND", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_HOME", "GNOME_KEYRING_CONTROL", "ARDIA_LOG", LOGIN_PASSWORD_ENV]) assert.equal(name in env, false, name);
+});
+
+test("launchPlan execs a native launcher and a launcher script alike inside the keyring session", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "reauth-launch-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tool = (name, body) => {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(dir, name), 0o755);
+  };
+  tool("dbus-run-session", '[ "$1" = -- ] || exit 90\nshift\nexec "$@"');
+  tool("gnome-keyring-daemon", "cat >/dev/null");
+  tool("AppRun", 'printf "script:%s" "$*"');
+  const run = (launcher) => {
+    const { args } = launchPlan({ launcher, args: ["--no-onboarding"], scratch: dir, dataDir: join(dir, "data"), marker: "m1", base: {} });
+    const [session, ...rest] = args.slice(XVFB_ARGS.length);
+    return spawnSync(session, rest, { encoding: "utf8", env: { PATH: `${dir}:${process.env.PATH}` } });
+  };
+  const native = run("/bin/echo");
+  assert.equal(native.status, 0, native.stderr);
+  assert.equal(native.stdout, "--no-onboarding\n");
+  const script = run(join(dir, "AppRun"));
+  assert.equal(script.status, 0, script.stderr);
+  assert.equal(script.stdout, "script:--no-onboarding");
 });
 
 test("viewableWindow and settingsOrigin read xwininfo", () => {
@@ -78,6 +102,43 @@ test("the owner check lines the check reads are the ones linux_reauth.rs writes"
   const lines = log.match(OWNER_CHECK);
   assert.equal(lines.length, 2);
   assert.deepEqual(lines.map((line) => ENGINE_ANSWER.exec(line)?.[1]), [undefined, "Denied"]);
+});
+
+test("askedAgain reads the dialog once per probe, so a window that unmaps between reads is a miss, not a crash (#12876)", () => {
+  const first = { id: "0x200009", x: 600, y: 393, width: 400, height: 214 };
+  const replies = (...windows) => {
+    const dialog = () => (dialog.calls += 1, windows.shift() ?? null);
+    dialog.calls = 0;
+    return dialog;
+  };
+  const probe = (dialog, answers = []) => askedAgain({ answers: () => answers, answered: 0, dialog, window: first });
+  const reopened = { ...first, id: "0x20000c" };
+  const unmapping = replies(reopened, null, null);
+  assert.equal(probe(unmapping)(), reopened);
+  assert.equal(unmapping.calls, 1);
+  const closing = replies({ ...first }, null, null);
+  assert.equal(probe(closing)(), null);
+  assert.equal(closing.calls, 1);
+  const gone = replies(null, reopened);
+  assert.equal(probe(gone)(), null);
+  assert.equal(gone.calls, 1);
+  const answered = replies(reopened);
+  assert.equal(probe(answered, ["Denied"])(), "answered");
+  assert.equal(answered.calls, 0);
+});
+
+test("no script guards one call's result and then reads a fresh call's, which can return null in between", () => {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const listed = spawnSync("git", ["ls-files", "-z", "scripts/*.mjs", "scripts/*.js", "scripts/*.cjs"], { cwd: root, encoding: "utf8" });
+  assert.equal(listed.status, 0, listed.stderr);
+  const files = listed.stdout.split("\0").filter(Boolean);
+  assert.ok(files.includes("scripts/linux/reauth-check.mjs"));
+  const recall = /\b([A-Za-z_$][\w$]*)\(\)\?\.[\w$]+\s*&&\s*\1\(\)[.[]/;
+  assert.match(["dialog()?.id", "dialog().id !== window.id", "dialog()"].join(" && "), recall);
+  assert.match(["windows()?.length", "windows()[0]"].join(" && "), recall);
+  assert.doesNotMatch('const found = dialog(); found?.id && found.id !== window.id', recall);
+  const offenders = files.filter((file) => existsSync(join(root, file)) && recall.test(readFileSync(join(root, file), "utf8")));
+  assert.deepEqual(offenders, []);
 });
 
 test("noWindow tells an owner check that answered without asking from a click that missed", () => {

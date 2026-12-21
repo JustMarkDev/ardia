@@ -1193,7 +1193,7 @@ jobs:
           logs="$RUNNER_TEMP/script-test-logs"
           mkdir -p "$logs"
           (
-            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/reauth-check.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs
+            node --test scripts/linux/ardia-launch.test.mjs scripts/linux/ardia-update.test.mjs scripts/linux/sign-update.test.mjs scripts/linux/smoke-gpui.test.mjs scripts/linux/smoke-gpui-wayland.test.mjs scripts/linux/smoke-gpui-wayland-input.test.mjs scripts/linux/smoke-gpui-record.test.mjs scripts/linux/smoke.test.mjs scripts/linux/drm-check.test.mjs scripts/linux/reauth-check.test.mjs scripts/linux/keyring-session.test.mjs scripts/linux/release-assets.test.mjs scripts/linux/browser-slot.test.mjs scripts/verify-packaged-features.test.mjs
           ) >"$logs/node.log" 2>&1 &
           node_pid=$!
           (
@@ -1470,7 +1470,7 @@ jobs:
             export HOME="$RUNNER_TEMP/$kind-home" XDG_RUNTIME_DIR="$RUNNER_TEMP/$kind-runtime"
             unset XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
             mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" || exit 1
-            run_timed "$kind" timeout -k 30s 10m dbus-run-session -- node scripts/linux/smoke-gpui.mjs "${smoke_args[@]}"
+            run_timed "$kind" timeout -k 30s 10m scripts/linux/keyring-session node scripts/linux/smoke-gpui.mjs "${smoke_args[@]}"
           ) &
           smoke_pid=$!
           reauth_rc=""
@@ -1484,20 +1484,22 @@ jobs:
               reauth_rc=1
               login_password=""
             fi
-            for format in tar appimage; do
-              reauth_package="$package"
-              if [ "$format" = appimage ]; then
-                reauth_package="$out/Ardia-$VERSION-linux-$CPU.AppImage"
-              fi
-              [ -f "$reauth_package" ] || continue
-              (
-                export ARDIA_LOGIN_PASSWORD="$login_password"
+            (
+              export ARDIA_LOGIN_PASSWORD="$login_password"
+              failed=0
+              for format in tar appimage; do
+                reauth_package="$package"
+                if [ "$format" = appimage ]; then
+                  reauth_package="$out/Ardia-$VERSION-linux-$CPU.AppImage"
+                fi
+                [ -f "$reauth_package" ] || continue
                 export TMPDIR="$RUNNER_TEMP/reauth-tmp-$format"
                 mkdir -p "$TMPDIR" && chmod 700 "$TMPDIR"
-                run_timed "reauth-$format" timeout -k 30s 4m node scripts/linux/reauth-check.mjs --package "$reauth_package" --out "$RUNNER_TEMP/reauth/$format"
-              ) &
-              reauth_pids+=("$!")
-            done
+                run_timed "reauth-$format" timeout -k 30s 4m node scripts/linux/reauth-check.mjs --package "$reauth_package" --out "$RUNNER_TEMP/reauth/$format" || failed=1
+              done
+              exit "$failed"
+            ) &
+            reauth_pids+=("$!")
           fi
           wait "$smoke_pid" || smoke_rc=$?
           if [ "${#reauth_pids[@]}" -gt 0 ]; then
