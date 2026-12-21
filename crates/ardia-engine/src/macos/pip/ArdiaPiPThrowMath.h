@@ -179,6 +179,15 @@ inline double Shortfall(Rect p, const Screen *screens, int count) {
   return reach + std::max(0.0, p.maxY() - top) + std::max(0.0, bottom - p.y);
 }
 
+inline bool StillPeeks(Rect p, double peek, const Screen *screens, int count) {
+  for (int i = 0; i < count; i++) {
+    const Rect &v = screens[i].visible;
+    const double wide = std::min(p.maxX(), v.maxX()) - std::max(p.x, v.x);
+    if (wide + 1e-9 >= std::min(peek, p.w) && p.y + 1e-9 >= v.y && p.maxY() <= v.maxY() + 1e-9) return true;
+  }
+  return false;
+}
+
 inline Rect Shifted(Rect r, double dx, double dy) { return {r.x + dx, r.y + dy, r.w, r.h}; }
 
 inline double Outside(double v, double size, double start, double extent) {

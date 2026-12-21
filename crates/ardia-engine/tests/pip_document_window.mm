@@ -174,13 +174,24 @@ static void CheckLittleLinkWindow() {
 
 static BOOL ChromeFramelessWindow(id, SEL, NSWindow *window) { return window && window == gChromeWindow; }
 
+static NSRect PulledOntoScreen(NSRect rect, NSScreen *screen) {
+  const NSRect visible = screen.visibleFrame;
+  rect.origin.x = MIN(MAX(NSMinX(rect), NSMinX(visible)), NSMaxX(visible) - NSWidth(rect));
+  rect.origin.y = MIN(MAX(NSMinY(rect), NSMinY(visible)), NSMaxY(visible) - NSHeight(rect));
+  return rect;
+}
+
 static void FakeChromeClasses() {
   Class core = objc_allocateClassPair(NSObject.class, "ArdiaCoreWindow", 0);
   class_addMethod(object_getClass(core), @selector(isChromeFramelessWindow:), (IMP)ChromeFramelessWindow, "B@:@");
   objc_registerClassPair(core);
   objc_registerClassPair(objc_allocateClassPair(NSView.class, "RenderWidgetHostViewCocoa", 0));
   objc_registerClassPair(objc_allocateClassPair(NSWindow.class, "NativeWidgetMacNSWindow", 0));
-  objc_registerClassPair(objc_allocateClassPair(NSWindow.class, "NativeWidgetMacFramelessNSWindow", 0));
+  Class frameless = objc_allocateClassPair(NSWindow.class, "NativeWidgetMacFramelessNSWindow", 0);
+  class_addMethod(frameless, @selector(constrainFrameRect:toScreen:), imp_implementationWithBlock(^NSRect(NSWindow *, NSRect rect, NSScreen *screen) {
+    return PulledOntoScreen(rect, screen ?: NSScreen.mainScreen);
+  }), method_getTypeEncoding(class_getInstanceMethod(NSWindow.class, @selector(constrainFrameRect:toScreen:))));
+  objc_registerClassPair(frameless);
 }
 
 static NSWindow *DocumentWindow() {
@@ -199,6 +210,51 @@ static NSWindow *DocumentWindow() {
   gChromeWindow = window;
   [window orderFront:nil];
   return window;
+}
+
+static NSScreen *OutermostScreen(ArdiaPiPEdge edge) {
+  NSScreen *outermost = NSScreen.screens.firstObject;
+  for (NSScreen *screen in NSScreen.screens) {
+    if (edge == ArdiaPiPEdgeRight ? NSMaxX(screen.frame) > NSMaxX(outermost.frame) : NSMinX(screen.frame) < NSMinX(outermost.frame)) outermost = screen;
+  }
+  return outermost;
+}
+
+static bool ThrowMathAloneRefuses(NSRect rect) {
+  const auto screens = ardia_pip::ThrowScreens();
+  return ardia_pip_throw::Shortfall(ardia_pip::ThrowRect(rect), screens.data(), (int)screens.size()) > 1e-9;
+}
+
+static void CheckTuckedWindowKeepsItsPlace() {
+  NSRect everyScreen = NSZeroRect;
+  for (NSScreen *each in NSScreen.screens) everyScreen = NSUnionRect(everyScreen, each.frame);
+  NSWindow *window = [[NSClassFromString(@"NativeWidgetMacFramelessNSWindow") alloc] initWithContentRect:NSMakeRect(0, 0, 320, 180)
+                                                                                                styleMask:NSWindowStyleMaskBorderless
+                                                                                                  backing:NSBackingStoreBuffered
+                                                                                                    defer:NO];
+  window.releasedWhenClosed = NO;
+  ArdiaPiPController *controller = [[ArdiaPiPController alloc] initWithWindow:window];
+  for (ArdiaPiPEdge edge : {ArdiaPiPEdgeRight, ArdiaPiPEdgeLeft}) {
+    const bool right = edge == ArdiaPiPEdgeRight;
+    NSScreen *screen = OutermostScreen(edge);
+    const NSRect visible = screen.visibleFrame;
+    [window setFrame:NSMakeRect(NSMidX(visible) - 160, NSMidY(visible) - 90, 320, 180) display:NO];
+    const NSRect tucked = [controller frameStashedAt:edge];
+    Expect(ThrowMathAloneRefuses(tucked), right ? "the right tuck sits past the outermost display, where the throw math alone refuses it"
+                                                : "the left tuck sits past the outermost display, where the throw math alone refuses it");
+    Expect(!NSEqualRects([window constrainFrameRect:tucked toScreen:screen], tucked),
+           right ? "a PiP that isn't tucked is still pulled back from the right edge" : "a PiP that isn't tucked is still pulled back from the left edge");
+    [controller setStashedEdge:edge];
+    Expect(NSEqualRects([window constrainFrameRect:tucked toScreen:screen], tucked),
+           right ? "a PiP tucked at the right edge stays tucked when AppKit constrains it on a Space switch"
+                 : "a PiP tucked at the left edge stays tucked when AppKit constrains it on a Space switch");
+    NSRect lost = tucked;
+    lost.origin.x = right ? NSMaxX(everyScreen) + 100 : NSMinX(everyScreen) - NSWidth(tucked) - 100;
+    Expect(!NSEqualRects([window constrainFrameRect:lost toScreen:screen], lost), "a tucked PiP pushed off every screen is still pulled back");
+    [controller setStashedEdge:ArdiaPiPEdgeNone];
+  }
+  [controller detach];
+  [window close];
 }
 
 static BOOL SendScroll(NSWindow *window, CGScrollPhase phase) {
@@ -448,6 +504,7 @@ int main() {
     [window close];
     CheckFingersRestingOnVideo();
     CheckResizingKeepsWindowEdge();
+    CheckTuckedWindowKeepsItsPlace();
     printf("%d failed\n", gFailures);
     return gFailures ? 1 : 0;
   }
