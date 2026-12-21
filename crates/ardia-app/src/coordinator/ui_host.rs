@@ -1031,7 +1031,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn page_editing_text(&self, tab_id: &TabId) -> Option<bool> {
-        let engine_tab = self.engine_tab(tab_id)?;
+        let engine_tab = self.engine_tabs.left(tab_id)?;
         let engine = self.engine()?;
         let side = self.side()?.borrow();
         let view = side.views.get(&engine_tab)?;

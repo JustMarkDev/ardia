@@ -128,7 +128,6 @@ pub(crate) struct EngineTabState {
     pub devtools_tool: Option<ardia_ui::DevToolsTool>,
     pub new_tab: bool,
     pub theme_stale: bool,
-    pub focused_link_frame: Option<String>,
     pub home: super::TabHomeState,
     pub first_page: FirstPage,
 }
@@ -354,6 +353,7 @@ pub struct Bridge {
     pub blocker: crate::content_blocker::BlockerBook,
     pub closing_windows: crate::maps::SharedMap<EngineWindowId, crate::counted::Token>,
     pub(crate) escape_facts: crate::maps::SharedMap<WindowId, EscapeFacts>,
+    pub(crate) focused_link_frames: crate::maps::SharedMap<TabId, String>,
     pub(crate) extension_windows: crate::extension_windows::ExtensionWindows,
     pub closing_tabs: HashSet<EngineTabId>,
     pub reparenting_tabs: HashSet<EngineTabId>,

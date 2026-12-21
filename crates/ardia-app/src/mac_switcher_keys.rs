@@ -87,12 +87,9 @@ pub(crate) fn mac_page_command(
             if !ardia_state::actions::left_home(tab) {
                 return None;
             }
-            app.bridge
-                .try_lock()?
-                .runtime(&tab.id)
-                .engine
-                .focused_link_frame
-                .as_ref()?;
+            if !app.focused_link_frames.contains_key(&tab.id) {
+                return None;
+            }
             (ardia_ui::UiHost::page_editing_text(app, &tab.id) != Some(true))
                 .then_some("returnToPinnedUrl")
         }

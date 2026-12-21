@@ -150,6 +150,7 @@ pub struct AppCoordinator {
     pub(crate) engine_tabs: crate::maps::RightIndex<ardia_state::TabId, ardia_engine::EngineTabId>,
     pub(crate) engine_profiles: crate::maps::ProfileReader,
     pub(crate) escape_facts: crate::maps::SharedMap<WindowId, bridge::EscapeFacts>,
+    pub(crate) focused_link_frames: crate::maps::SharedMap<ardia_state::TabId, String>,
     pub(crate) closing_engine_windows:
         crate::maps::SharedMap<EngineWindowId, crate::counted::Token>,
     pub(crate) linux_page_holds: Mutex<crate::linux_page_keys::PageHolds>,
@@ -266,6 +267,7 @@ impl AppCoordinator {
             engine_tabs: bridge.tabs.right_index(),
             engine_profiles: bridge.profiles.reader(),
             escape_facts: bridge.escape_facts.clone(),
+            focused_link_frames: bridge.focused_link_frames.clone(),
             closing_engine_windows: bridge.closing_windows.clone(),
             bridge: ardia_profile::strict::Mutex::new(bridge),
             linux_page_holds: Mutex::default(),

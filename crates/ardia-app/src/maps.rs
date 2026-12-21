@@ -197,6 +197,19 @@ impl<K: Eq + Hash, V: Clone> SharedMap<K, V> {
     pub fn contains_key(&self, key: &K) -> bool {
         self.0.lock().contains_key(key)
     }
+
+    pub fn remove_if(&self, key: &K, matches: impl FnOnce(&V) -> bool) -> bool {
+        let mut map = self.0.lock();
+        let found = map.get(key).is_some_and(matches);
+        if found {
+            map.remove(key);
+        }
+        found
+    }
+
+    pub fn retain(&self, keep: impl FnMut(&K, &mut V) -> bool) {
+        self.0.lock().retain(keep);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
