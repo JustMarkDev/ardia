@@ -83,6 +83,7 @@ pub(crate) fn prepare_environment(config: &LaunchConfig) {
         && !crate::private_pasteboard::isolate(name)
     {
         log::error!("a hidden instance couldn't move its clipboard off the general pasteboard");
+        crate::logging::flush();
         std::process::exit(70);
     }
     if let Some(framework) = &config.framework {

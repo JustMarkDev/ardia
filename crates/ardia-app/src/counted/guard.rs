@@ -110,6 +110,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ),
     ("little_handoff/macos.rs watch_app_links block", "per-event"),
     ("live/mod.rs start thread", "per-event"),
+    ("logging.rs spawn thread", "no-telemetry"),
     ("popup_host/macos.rs observe block", "per-event"),
     (
         "popup_host/mod.rs dismiss_overlay executor",
@@ -363,6 +364,8 @@ const REVIEWED_QUEUES: &[(&str, &str)] = &[
     ("link_clicks.rs tabs", "no-telemetry"),
     ("link_sources.rs SENDERS", "data"),
     ("little_handoff/recent.rs newest_first", "data"),
+    ("logging.rs pending", "no-telemetry"),
+    ("logging.rs records", "no-telemetry"),
     ("media/autoplay.rs entries", "data"),
     ("media_artwork.rs order", "data"),
     ("linux_page_keys.rs held", "data"),

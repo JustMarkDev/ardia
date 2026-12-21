@@ -63,6 +63,7 @@ pub unsafe extern "C" fn ArdiaAppStart(engine: *const ArdiaEngineApi) -> i32 {
     if catch_unwind(tear_down).is_err() {
         log::error!("the app panicked while undoing a refused start");
     }
+    ardia_app::logging::flush();
     code
 }
 
@@ -71,6 +72,7 @@ pub unsafe extern "C" fn ArdiaAppStop() {
     if catch_unwind(tear_down).is_err() {
         log::error!("the app panicked while it stopped");
     }
+    ardia_app::logging::flush();
 }
 
 #[unsafe(no_mangle)]
