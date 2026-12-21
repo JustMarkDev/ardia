@@ -333,7 +333,7 @@ class BrowseForMe(
         phase = when {
             usesCloud -> Phase.Failed(problem ?: listOfNotNull(reason, TRY_AGAIN).joinToString(" "))
             missing.isMomentary -> Phase.Failed(listOfNotNull(problem, reason, TRY_AGAIN).joinToString(" "))
-            else -> Phase.NeedsChatGPT(listOfNotNull(problem, reason).joinToString(" ").ifEmpty { null })
+            else -> Phase.NeedsChatGPT(reason?.takeIf { it.isNotEmpty() })
         }
     }
 

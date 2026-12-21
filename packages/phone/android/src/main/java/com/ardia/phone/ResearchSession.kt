@@ -264,16 +264,20 @@ internal class ResearchSession(context: Context, val query: String, private val 
 
     private fun unanswered(problem: String?, missing: OnDeviceWriter.Availability) {
         if (stoppedEarly) return
-        val reason = if (missing == OnDeviceWriter.Availability.Downloading) "Gemini Nano is still downloading to this phone. Browse again when it’s ready." else missing.reason?.let { "$it." }
-        phase = when {
-            chatGPT.isConnected -> Phase.Failed(problem ?: listOfNotNull(reason, "Try again.").joinToString(" "))
-            missing.isMomentary -> Phase.Failed(listOfNotNull(problem, reason, "Try again.").joinToString(" "))
-            else -> Phase.NeedsChatGPT(listOfNotNull(problem, reason.takeIf { missing != OnDeviceWriter.Availability.NotOffered }).joinToString(" ").ifEmpty { null })
-        }
+        phase = unansweredPhase(chatGPT.isConnected, problem, missing)
     }
 
     companion object {
         private const val READ_CONCURRENCY = 3
         private const val CHATGPT_CHARACTER_BUDGET = 24_000
+
+        internal fun unansweredPhase(isConnected: Boolean, problem: String?, missing: OnDeviceWriter.Availability): Phase {
+            val reason = if (missing == OnDeviceWriter.Availability.Downloading) "Gemini Nano is still downloading to this phone. Browse again when it’s ready." else missing.reason?.let { "$it." }
+            return when {
+                isConnected -> Phase.Failed(problem ?: listOfNotNull(reason, "Try again.").joinToString(" "))
+                missing.isMomentary -> Phase.Failed(listOfNotNull(problem, reason, "Try again.").joinToString(" "))
+                else -> Phase.NeedsChatGPT(reason.takeIf { missing != OnDeviceWriter.Availability.NotOffered })
+            }
+        }
     }
 }

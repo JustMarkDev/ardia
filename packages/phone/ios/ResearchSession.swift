@@ -282,14 +282,17 @@ final class ResearchSession: Identifiable {
 
   private func unanswered(problem: String?, note: String?, isMomentary: Bool) {
     guard !stoppedEarly else { return }
+    phase = Self.unansweredPhase(isConnected: chatGPT?.isConnected == true, problem: problem, note: note, isMomentary: isMomentary)
+  }
+
+  static func unansweredPhase(isConnected: Bool, problem: String?, note: String?, isMomentary: Bool) -> Phase {
     let tryAgain = String(localized: "Try again.")
-    if chatGPT?.isConnected == true {
-      phase = .failed(problem ?? [note, tryAgain].compactMap(\.self).joined(separator: " "))
+    if isConnected {
+      return .failed(problem ?? [note, tryAgain].compactMap(\.self).joined(separator: " "))
     } else if isMomentary {
-      phase = .failed([problem, note, tryAgain].compactMap(\.self).joined(separator: " "))
+      return .failed([problem, note, tryAgain].compactMap(\.self).joined(separator: " "))
     } else {
-      let explained = [problem, note].compactMap(\.self).joined(separator: " ")
-      phase = .needsChatGPT(note: explained.isEmpty ? nil : explained)
+      return .needsChatGPT(note: note?.isEmpty == false ? note : nil)
     }
   }
 

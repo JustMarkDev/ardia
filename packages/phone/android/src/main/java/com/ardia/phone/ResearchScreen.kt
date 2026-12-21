@@ -267,7 +267,7 @@ private fun NeedsChatGPT(session: ResearchSession, phase: ResearchSession.Phase.
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.medium)) {
-        phase.note?.let { note -> account.problem?.let { note.replace(it, "").trim() } ?: note }?.takeIf { it.isNotEmpty() }?.let {
+        phase.note?.takeIf { it.isNotEmpty() }?.let {
             Text(it, style = ArdiaType.body, color = SystemPalette.secondaryLabel.current)
         }
         Text("Continue with ChatGPT to use Browse for Me on this phone. It takes ChatGPT Plus or Pro.", style = ArdiaType.body, color = SystemPalette.label.current)

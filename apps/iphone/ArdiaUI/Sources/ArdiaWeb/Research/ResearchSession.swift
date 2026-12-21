@@ -302,7 +302,7 @@ public final class ResearchSession: Identifiable {
     } else if isMomentary {
       phase = .failed([problem, note, tryAgain].compactMap(\.self).joined(separator: " "))
     } else {
-      phase = .needsChatGPT(note: explained.isEmpty ? nil : explained)
+      phase = .needsChatGPT(note: note?.isEmpty == false ? note : nil)
     }
   }
 
