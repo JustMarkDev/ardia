@@ -34,7 +34,11 @@ def prepare(folder):
                 "-target", os.environ["ARDIA_ARCH"] + "-apple-macos12.0", "-O", "-swift-version", "5",
                 "-o", str(folder / library), *sorted(map(str, (app / "swift" / name).glob("*.swift")))]
         output, key = fingerprint(args)
-        subprocess.run(["xcrun", *args], check=True)
+        snapshot = folder / "sources" / name
+        snapshot.mkdir(parents=True)
+        sources = args[args.index("-o") + 2:]
+        copies = [str(shutil.copy2(source, snapshot)) for source in sources]
+        subprocess.run(["xcrun", *args[:len(args) - len(sources)], *copies], check=True)
         output.rename(folder / key)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
