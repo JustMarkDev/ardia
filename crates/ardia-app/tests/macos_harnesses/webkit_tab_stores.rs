@@ -28,7 +28,8 @@ mod macos {
     const SITE: &str = "http://127.0.0.1:9/";
     const PINNED: &str = "http://127.0.0.1:9/home";
     const CHROMIUM: &str = "http://localhost:9/";
-    const LIVE_PAGE: &str = "<title>Live</title><script>const load = Number(sessionStorage.load || 0) + 1; sessionStorage.load = load; let n = 0; const tick = setInterval(() => { n += 1; document.title = `(${n}) Live ${load}`; if (n >= 8) { clearInterval(tick); const icon = document.createElement(\"link\"); icon.rel = \"icon\"; icon.href = \"/live.png\"; document.head.appendChild(icon); } }, 120);</script>";
+    const LIVE_PAGE: &str = "<title>Live</title><script>const load = Number(sessionStorage.load || 0) + 1; sessionStorage.load = load; document.documentElement.dataset.load = load;</script>";
+    const LIVE_RETITLES: u32 = 8;
     const SHOP_PAGE: &str = "<title>Shop</title><link rel=\"icon\" href=\"/shop.png\"><script>addEventListener(\"pageshow\", (event) => { if (event.persisted) { document.title = \"Shop again\"; history.pushState({}, \"\", \"/shop/item\"); } });</script>";
 
     struct Harness {
@@ -595,6 +596,28 @@ mod macos {
         page::web_of(tab).and_then(|web| unsafe { web.title() }.map(|title| title.to_string()))
     }
 
+    fn retitle_live_page(h: &Harness, tab: &TabId, load: u32) -> bool {
+        if !until(h, 15, || title_of(tab).as_deref() == Some("Live")) {
+            return false;
+        }
+        (1..=LIVE_RETITLES).all(|n| {
+            let icon = if n == LIVE_RETITLES {
+                "const icon = document.createElement(\"link\"); icon.rel = \"icon\"; icon.href = \"/live.png\"; document.head.appendChild(icon);"
+            } else {
+                ""
+            };
+            page::evaluate(
+                tab,
+                &format!(
+                    "document.title = `({n}) Live ${{document.documentElement.dataset.load}}`; {icon} post(\"result\", \"1\")"
+                ),
+                Box::new(|_| {}),
+            );
+            let wanted = format!("({n}) Live {load}");
+            until(h, 15, || title_of(tab).as_deref() == Some(wanted.as_str()))
+        })
+    }
+
     fn a_closing_page_answers_its_waiting_popup_decision(run: &mut Run) {
         let h = Harness::new();
         let base = serve();
@@ -687,7 +710,7 @@ mod macos {
             })
         };
         let visits = || row().map(|(visits, _, _)| visits);
-        let retitled = until(&h, 15, || title_of(&tab).as_deref() == Some("(8) Live 1"));
+        let retitled = retitle_live_page(&h, &tab, 1);
         h.pump();
         run.check(
             "a WebKit page that retitles itself eight times keeps one History visit",
@@ -702,7 +725,7 @@ mod macos {
             refined,
         );
         page::reload(&tab, false);
-        let reloaded = until(&h, 15, || title_of(&tab).as_deref() == Some("(8) Live 2"));
+        let reloaded = retitle_live_page(&h, &tab, 2);
         h.pump();
         run.check(
             "reloading the WebKit page adds exactly one more History visit",
