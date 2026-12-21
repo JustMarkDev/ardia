@@ -599,6 +599,22 @@ class LinuxAppHost : public BrowserCollectionObserver,
     Emit(topic, std::move(payload));
   }
 
+  BrowserWindowInterface* OpenEmptyPage(uint64_t parent,
+                                        Profile* profile) override {
+    if (library_stopped_ || quit_committed_ || !profile || parent == 0 ||
+        !attached_windows_.Contains(parent)) {
+      return nullptr;
+    }
+    for (const auto& [browser, hosted] : hosted_) {
+      if (hosted.parent == parent && hosted.profile == profile &&
+          !browser->IsDeleteScheduled() &&
+          browser->GetTabStripModel()->empty()) {
+        return browser;
+      }
+    }
+    return NewPage(parent, profile);
+  }
+
   bool StartLibrary(const base::FilePath& library_path) {
     ui_task_runner_ = base::SingleThreadTaskRunner::GetCurrentDefault();
     {

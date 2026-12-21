@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -13,6 +14,8 @@ namespace ardia::desktop_extension_windows {
 
 inline constexpr int kNoTab = -1;
 inline constexpr int kNoWindow = -1;
+inline constexpr int kCurrentWindow = -2;
+inline constexpr int kFocusElsewhere = -3;
 
 struct WindowKey {
   uint64_t app_window = 0;
@@ -126,6 +129,65 @@ inline int BeforeTab(const std::vector<int>& window_tabs,
   return index >= 0 && index < static_cast<int>(remaining.size())
              ? remaining[index]
              : kNoTab;
+}
+
+inline int UnpinnedBefore(const std::vector<int>& window_tabs,
+                          size_t pinned,
+                          int index) {
+  if (index < 0) {
+    return kNoTab;
+  }
+  const size_t at = std::max(static_cast<size_t>(index),
+                             std::min(pinned, window_tabs.size()));
+  return at < window_tabs.size() ? window_tabs[at] : kNoTab;
+}
+
+struct TabIn {
+  int tab = kNoTab;
+  int window = kNoWindow;
+};
+
+struct MovePlan {
+  bool ours = false;
+  bool refused = false;
+  std::vector<std::pair<int, std::vector<int>>> groups;
+};
+
+template <typename IsAppWindow>
+MovePlan PlanMoves(const std::vector<TabIn>& tabs,
+                   std::optional<int> requested,
+                   int current,
+                   IsAppWindow is_app_window) {
+  if (requested == kCurrentWindow && current != kNoWindow) {
+    requested = current;
+  }
+  const bool to_app_window = requested && is_app_window(*requested);
+  MovePlan plan;
+  bool any_app_tab = false;
+  bool all_app_tabs = true;
+  for (const TabIn& tab : tabs) {
+    if (tab.window == kNoWindow) {
+      all_app_tabs = false;
+      continue;
+    }
+    any_app_tab = true;
+    const int target = requested ? *requested : tab.window;
+    auto group = std::find_if(plan.groups.begin(), plan.groups.end(),
+                              [target](const auto& entry) {
+                                return entry.first == target;
+                              });
+    if (group == plan.groups.end()) {
+      plan.groups.emplace_back(target, std::vector<int>(1, tab.tab));
+    } else {
+      group->second.push_back(tab.tab);
+    }
+  }
+  plan.ours = to_app_window || any_app_tab;
+  plan.refused = plan.ours && (!all_app_tabs || (requested && !to_app_window));
+  if (!plan.ours || plan.refused) {
+    plan.groups.clear();
+  }
+  return plan;
 }
 
 inline std::vector<int> PreferredTabs(const std::vector<int>& shown_oldest_first,
@@ -346,7 +408,10 @@ inline std::vector<Event> Diff(const Snapshot& before,
       events.push_back({.change = Change::kWindowRemoved, .window = window.id});
     }
   }
-  if (before.focused != after.focused) {
+  const bool focus_left_a_native_window =
+      before.focused == kFocusElsewhere && after.focused == kNoWindow;
+  if (before.focused != after.focused && after.focused != kFocusElsewhere &&
+      !focus_left_a_native_window) {
     events.push_back({.change = Change::kFocusChanged, .window = after.focused});
   }
   return events;

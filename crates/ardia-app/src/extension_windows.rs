@@ -16,6 +16,7 @@ struct ExtensionWindow {
     focused: bool,
     state: ExtensionWindowState,
     active: Option<EngineTabId>,
+    pinned: usize,
 }
 
 const PENDING_LIFETIME: std::time::Duration = std::time::Duration::from_secs(5);
@@ -55,18 +56,26 @@ fn engine_tab_order(
     state: &BrowserState,
     window: &BrowserWindow,
     engine_tabs: &MirroredBiMap<TabId, EngineTabId>,
-) -> Vec<EngineTabId> {
+) -> (Vec<EngineTabId>, usize) {
     let (pinned, rest): (Vec<_>, Vec<_>) = window
         .tab_ids
         .iter()
         .filter_map(|id| state.tab(id.as_str()))
         .filter(|tab| tab.window_id == window.id)
         .partition(|tab| state.in_pinned_container(tab.id.as_str()));
-    pinned
-        .into_iter()
-        .chain(rest)
+    let pinned: Vec<EngineTabId> = pinned
+        .iter()
         .filter_map(|tab| engine_tabs.by_left(&tab.id).copied())
-        .collect()
+        .collect();
+    let pinned_count = pinned.len();
+    let order = pinned
+        .into_iter()
+        .chain(
+            rest.iter()
+                .filter_map(|tab| engine_tabs.by_left(&tab.id).copied()),
+        )
+        .collect();
+    (order, pinned_count)
 }
 
 fn saved_look(window: &BrowserWindow) -> ExtensionWindowState {
@@ -261,9 +270,11 @@ impl AppCoordinator {
                     let window = state
                         .window(id.as_str())
                         .filter(|window| window.kind.has_tabs())?;
+                    let (tabs, pinned) = engine_tab_order(state, window, &bridge.tabs);
                     let wanted = ExtensionWindow {
                         engine_window: *engine_window,
-                        tabs: engine_tab_order(state, window, &bridge.tabs),
+                        tabs,
+                        pinned,
                         focused: focused.as_ref() == Some(id),
                         state: bridge
                             .extension_windows
@@ -304,6 +315,7 @@ impl AppCoordinator {
                     state: wanted.state,
                     done: done.clone(),
                     active: wanted.active,
+                    pinned: wanted.pinned,
                 },
             );
             match sent {

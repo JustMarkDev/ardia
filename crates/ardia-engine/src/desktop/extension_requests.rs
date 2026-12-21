@@ -20,21 +20,26 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             state: look,
             done,
             active,
+            pinned,
         } = command
         else {
             return self.window_op_command(window, command);
         };
-        let (keys, active_key): (Vec<String>, Option<String>) = {
+        let (keys, active_key, pinned_keys): (Vec<String>, Option<String>, usize) = {
             let state = self.shared.state.lock();
             let key_of = |tab: &EngineTabId| state.tabs.get(tab).map(|entry| entry.key.clone());
             (
                 tabs.iter().filter_map(key_of).collect(),
                 active.as_ref().and_then(key_of),
+                tabs.iter().take(pinned).filter_map(key_of).count(),
             )
         };
         let mut payload = json!({ "op": "extensionWindow", "tabs": keys, "focused": focused, "state": look, "active": active_key });
         if !done.is_empty() {
             payload["done"] = json!(done);
+        }
+        if pinned_keys > 0 {
+            payload["pinned"] = json!(pinned_keys);
         }
         self.window_op_payload(window, payload)
     }

@@ -99,6 +99,8 @@ base::DictValue ExtensionWindows::Describe(const base::DictValue& args,
   if (const std::string* active = args.FindString("active")) {
     report.active = *active;
   }
+  report.pinned = static_cast<size_t>(
+      std::max(0, args.FindInt("pinned").value_or(0)));
   if (report.focused) {
     for (auto& [other, earlier] : reports_) {
       if (other != app_window) {
@@ -288,6 +290,11 @@ bool ExtensionWindows::SendRemoveWindow(const std::string& request,
   return true;
 }
 
+BrowserWindowInterface* ExtensionWindows::OpenEmptyPage(uint64_t app_window,
+                                                        Profile* profile) {
+  return delegate_->OpenEmptyPage(app_window, profile);
+}
+
 void ExtensionWindows::Push(uint64_t app_window,
                             std::vector<std::string> done) {
   auto found = reports_.find(app_window);
@@ -295,9 +302,12 @@ void ExtensionWindows::Push(uint64_t app_window,
     return;
   }
   std::vector<int> ids;
-  for (const std::string& key : found->second.keys) {
-    if (content::WebContents* contents = delegate_->TabWithKey(key)) {
+  size_t pinned = 0;
+  for (size_t index = 0; index < found->second.keys.size(); ++index) {
+    if (content::WebContents* contents =
+            delegate_->TabWithKey(found->second.keys[index])) {
       ids.push_back(extensions::ExtensionTabUtil::GetTabId(contents));
+      pinned += index < found->second.pinned ? 1 : 0;
     }
   }
   int active = ardia::desktop_extension_windows::kNoTab;
@@ -308,7 +318,8 @@ void ExtensionWindows::Push(uint64_t app_window,
     }
   }
   app_windows::SetAppWindow(app_window, std::move(ids), found->second.focused,
-                            found->second.state, active, std::move(done));
+                            found->second.state, active, pinned,
+                            std::move(done));
 }
 
 }

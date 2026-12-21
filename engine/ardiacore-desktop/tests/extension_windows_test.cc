@@ -1,8 +1,10 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "ardia/desktop/ac_desktop_extension_windows_policy.h"
@@ -377,6 +379,56 @@ void TheIncreasingRunIsTheLongest() {
   EXPECT((windows::LongestIncreasingRun({2, 1, 0}).size() == 1));
 }
 
+bool IsAppWindow(int window) {
+  return window == 5 || window == 6;
+}
+
+void AMoveToTheCurrentWindowResolvesItBeforeGrouping() {
+  const std::vector<windows::TabIn> tabs = {{.tab = 1, .window = 5}, {.tab = 2, .window = 5}};
+  windows::MovePlan plan = windows::PlanMoves(tabs, windows::kCurrentWindow, 6, IsAppWindow);
+  EXPECT(plan.ours && !plan.refused);
+  EXPECT((plan.groups == std::vector<std::pair<int, std::vector<int>>>{{6, {1, 2}}}));
+  plan = windows::PlanMoves(tabs, windows::kCurrentWindow, kNoWindow, IsAppWindow);
+  EXPECT(plan.ours && plan.refused && plan.groups.empty());
+  plan = windows::PlanMoves({{.tab = 1, .window = 5}, {.tab = 3, .window = 6}}, std::nullopt, kNoWindow,
+                            IsAppWindow);
+  EXPECT((plan.groups == std::vector<std::pair<int, std::vector<int>>>{{5, {1}}, {6, {3}}}));
+  plan = windows::PlanMoves({{.tab = 1, .window = 5}, {.tab = 9, .window = kNoWindow}}, 6, kNoWindow,
+                            IsAppWindow);
+  EXPECT(plan.ours && plan.refused);
+  plan = windows::PlanMoves({{.tab = 9, .window = kNoWindow}}, windows::kCurrentWindow, kNoWindow, IsAppWindow);
+  EXPECT(!plan.ours && !plan.refused);
+  plan = windows::PlanMoves({{.tab = 1, .window = 5}}, 7, kNoWindow, IsAppWindow);
+  EXPECT(plan.ours && plan.refused);
+}
+
+void ANewUnpinnedTabAtAPinnedIndexLandsAfterThePinnedTabs() {
+  EXPECT(windows::UnpinnedBefore({1, 2, 3}, 1, 0) == 2);
+  EXPECT(windows::UnpinnedBefore({1, 2, 3}, 2, 1) == 3);
+  EXPECT(windows::UnpinnedBefore({1, 2, 3}, 1, 2) == 3);
+  EXPECT(windows::UnpinnedBefore({1, 2, 3}, 1, 3) == kNoTab);
+  EXPECT(windows::UnpinnedBefore({1, 2, 3}, 0, 0) == 1);
+  EXPECT(windows::UnpinnedBefore({1, 2}, 2, 0) == kNoTab);
+  EXPECT(windows::UnpinnedBefore({1, 2}, 5, 0) == kNoTab);
+  EXPECT(windows::UnpinnedBefore({1, 2}, 1, -1) == kNoTab);
+  Membership membership;
+  membership.SetList(7, {1, 2});
+  const int before = windows::UnpinnedBefore({1, 2}, 1, 0);
+  const Placed projected = membership.Place({{.tab = 1, .parent = 7, .profile = 1},
+                                             {.tab = 2, .parent = 7, .profile = 1},
+                                             {.tab = 3, .parent = 7, .profile = 1, .before = before}});
+  EXPECT((projected == Placed{{{7, 1}, {1, 3, 2}}}));
+  EXPECT(windows::Diff(One(5, projected.at({7, 1}), 3), One(5, {1, 3, 2}, 3)).empty());
+}
+
+void FocusOnANativeWindowSaysNothingUntilAnArdiaWindowTakesItBack() {
+  EXPECT(windows::Diff(One(5, {1}, 1, 5), One(5, {1}, 1, windows::kFocusElsewhere)).empty());
+  EXPECT(windows::Diff(One(5, {1}, 1, windows::kFocusElsewhere), One(5, {1}, 1)).empty());
+  EXPECT((windows::Diff(One(5, {1}, 1, windows::kFocusElsewhere), One(5, {1}, 1, 5)) ==
+          std::vector<Event>{{.change = Change::kFocusChanged, .window = 5}}));
+  EXPECT((windows::Diff(One(5, {1}, 1), One(5, {1}, 1, windows::kFocusElsewhere))).empty());
+}
+
 }
 
 void ABackgroundOpenerHostsANewTabOnlyInItsOwnWindow() {
@@ -412,6 +464,9 @@ int main() {
   TheIncreasingRunIsTheLongest();
   AMoveIndexNamesTheTabItLandsBefore();
   ABackgroundOpenerHostsANewTabOnlyInItsOwnWindow();
+  AMoveToTheCurrentWindowResolvesItBeforeGrouping();
+  ANewUnpinnedTabAtAPinnedIndexLandsAfterThePinnedTabs();
+  FocusOnANativeWindowSaysNothingUntilAnArdiaWindowTakesItBack();
   if (failures) {
     std::cerr << failures << " of " << checks << " checks failed\n";
     return EXIT_FAILURE;

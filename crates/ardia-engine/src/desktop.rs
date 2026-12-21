@@ -4080,6 +4080,7 @@ mod tests {
                     state: crate::commands::ExtensionWindowState::Maximized,
                     done: Vec::new(),
                     active: Some(second),
+                    pinned: 1,
                 },
             )
             .unwrap();
@@ -4092,6 +4093,7 @@ mod tests {
                     state: crate::commands::ExtensionWindowState::Normal,
                     done: vec!["r1".into(), "r2".into()],
                     active: None,
+                    pinned: 0,
                 },
             )
             .unwrap();
@@ -4111,7 +4113,7 @@ mod tests {
             window_ops(&host),
             vec![
                 (
-                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second) }),
+                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1 }),
                     0x5000
                 ),
                 (
@@ -4302,6 +4304,7 @@ mod tests {
                     state: crate::commands::ExtensionWindowState::Normal,
                     done: Vec::new(),
                     active: Some(tab),
+                    pinned: 0,
                 },
             )
             .unwrap();

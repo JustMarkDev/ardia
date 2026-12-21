@@ -1,6 +1,7 @@
 #ifndef ARDIA_LINUX_AC_LINUX_EXTENSION_WINDOWS_H_
 #define ARDIA_LINUX_AC_LINUX_EXTENSION_WINDOWS_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -33,6 +34,8 @@ class ExtensionWindowsDelegate {
   virtual std::string KeyOfTab(int tab_id) const = 0;
   virtual std::optional<std::string> DesktopNameOf(Profile* profile) const = 0;
   virtual void EmitToApp(std::string_view topic, base::DictValue payload) = 0;
+  virtual BrowserWindowInterface* OpenEmptyPage(uint64_t parent,
+                                                Profile* profile) = 0;
 
  protected:
   ~ExtensionWindowsDelegate() = default;
@@ -77,6 +80,8 @@ class ExtensionWindows : public extensions::ardia_app_windows::Host {
   bool SendRemoveWindow(const std::string& request,
                         uint64_t app_window,
                         Profile* profile) override;
+  BrowserWindowInterface* OpenEmptyPage(uint64_t app_window,
+                                        Profile* profile) override;
 
  private:
   struct Report {
@@ -84,6 +89,7 @@ class ExtensionWindows : public extensions::ardia_app_windows::Host {
     bool focused = false;
     std::string state;
     std::string active;
+    size_t pinned = 0;
   };
 
   base::DictValue Describe(const base::DictValue& args, uint64_t app_window);

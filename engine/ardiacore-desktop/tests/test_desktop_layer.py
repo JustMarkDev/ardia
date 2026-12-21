@@ -3136,6 +3136,49 @@ class ExtensionWindowsTests(unittest.TestCase):
             self.build_and_run(scratch, 'extension_windows_test_sanitized', sanitize)
 
 
+def patch_function(text, signature):
+    start = text.index(signature)
+    end = text.index('\n+}\n', start)
+    return text[start:end]
+
+
+class ExtensionWindowsWiringTests(unittest.TestCase):
+    patch = (REPO / 'engine/patches/chromium-extension-app-windows.patch').read_text()
+    host = (LINUX / 'ac_linux_extension_windows.cc').read_text()
+    app_host = (LINUX / 'ac_linux_app_host.cc').read_text()
+
+    def test_a_move_resolves_the_current_window_before_planning(self):
+        move = patch_function(self.patch, 'TabsMoveFunction::MoveArdiaTabs(')
+        self.assertIn('ardia_app_windows::SeenWindowId(this, *window_id)', move)
+        self.assertIn('policy::PlanMoves(\n+      placed, window_id, current,', move)
+        self.assertNotIn('IsAppWindowId(*window_id)', move)
+
+    def test_a_pending_tab_is_placed_after_the_pinned_tabs(self):
+        place = patch_function(self.patch, '+void PlaceNextTab(')
+        self.assertIn('policy::UnpinnedBefore(', place)
+        self.assertIn('TheRegistry().PinnedIn(*window)', place)
+        self.assertIn('args.FindInt("pinned")', self.host)
+        self.assertIn('found->second.state, active, pinned,', self.host)
+
+    def test_the_first_tab_of_an_empty_window_gets_its_own_page(self):
+        create = patch_function(self.patch, 'ExtensionFunction::ResponseAction TabsCreateFunction::Run() {')
+        self.assertRegex(create, r'if \(!browser\) \{\n\+    browser = ardia_app_windows::OpenEmptyWindowAnchor\(')
+        anchor = patch_function(self.patch, '+BrowserWindowInterface* OpenEmptyWindowAnchor(')
+        self.assertIn('!window->tabs.empty()', anchor)
+        self.assertIn('host()->OpenEmptyPage(window->app_window', anchor)
+        self.assertIn('return delegate_->OpenEmptyPage(app_window, profile);', self.host)
+        page = self.app_host[self.app_host.index('BrowserWindowInterface* OpenEmptyPage('):]
+        page = page[:page.index('\n  }\n')]
+        self.assertIn('browser->GetTabStripModel()->empty()', page)
+        self.assertIn('return NewPage(parent, profile);', page)
+
+    def test_focus_on_a_native_window_is_its_own_state(self):
+        refresh = patch_function(self.patch, '+  void Refresh() {')
+        self.assertIn('FrontUnhostedBrowser(host_)', refresh)
+        self.assertIn('after.focused = policy::kFocusElsewhere;', refresh)
+        self.assertLess(refresh.index('policy::kFocusElsewhere'), refresh.index('blur_since_'))
+
+
 MEDIA_ROUTING_PROGRAM = r"""
 #include <cassert>
 #include <memory>

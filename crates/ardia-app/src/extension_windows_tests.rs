@@ -269,6 +269,47 @@ fn each_window_is_described_in_sidebar_order_with_pinned_tabs_first() {
     assert_eq!(without_b.len(), tabs.len() - 1);
 }
 
+fn last_pinned(engine: &MockBrowserEngine, window: EngineWindowId) -> usize {
+    engine
+        .calls()
+        .iter()
+        .rev()
+        .find_map(|call| match call {
+            MockCall::Window(sent_to, WindowCommand::ExtensionWindow { pinned, .. })
+                if *sent_to == window =>
+            {
+                Some(*pinned)
+            }
+            _ => None,
+        })
+        .expect("the window was described")
+}
+
+#[test]
+fn each_description_counts_the_pinned_tabs_it_leads_with() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, engine, window) = world(true);
+    let engine_window = app.engine_window(&window).unwrap();
+    let a = new_tab(&app, &window, "https://a.test/");
+    new_tab(&app, &window, "https://b.test/");
+    assert_eq!(last_pinned(&engine, engine_window), 0);
+    act(
+        &app,
+        Action::PinTabs {
+            tabs: vec![a.clone()],
+            pin: Some(TabPin::Row),
+        },
+    );
+    assert_eq!(last_pinned(&engine, engine_window), 1);
+    app.unbind_tab(&a);
+    app.sync_extension_windows_now();
+    assert_eq!(
+        last_pinned(&engine, engine_window),
+        0,
+        "a pinned tab with no engine tab isn't counted"
+    );
+}
+
 pub(crate) fn last_active(
     engine: &MockBrowserEngine,
     window: EngineWindowId,
