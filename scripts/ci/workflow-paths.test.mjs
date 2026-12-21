@@ -313,6 +313,40 @@ test("gpui.yml combines the draft policy and independent macOS scopes", () => {
   assert.match(text, /case "\$labels" in \*'"full-ci"'\* \| \*'"land"'\*\) ;; \*\) macos=false ;; esac/);
 });
 
+test("macOS film tools promote a working prior week without bundling the launchers as binaries", (t) => {
+  const { steps } = YAML.parse(workflow("gpui.yml")).jobs.macos;
+  const restore = steps.find((step) => step.id === "brew-cache");
+  const bundle = steps.find((step) => step.id === "film-bundle");
+  const save = steps.find((step) => step.with?.path === restore.with.path && step.uses.includes("cache/save"));
+  assert.equal(restore.with["restore-keys"], "homebrew-ffmpeg-v3-macos-arm64-");
+  assert.equal(restore.with.key, restore.with["restore-keys"] + "${{ steps.brew-meta.outputs.week }}");
+  assert.match(bundle.if, /steps\.brew-cache\.outputs\.cache-hit != 'true'/);
+  assert.match(save.if, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && steps\.film-bundle\.outcome == 'success'/);
+  assert.equal(save.with.key, "${{ steps.brew-cache.outputs.cache-primary-key }}");
+  const dir = mkdtempSync(join(tmpdir(), "film-cache-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  const cache = join(dir, ".cache/gpui-film-tools");
+  mkdirSync(bin);
+  mkdirSync(cache, { recursive: true });
+  for (const tool of ["ffmpeg", "ffprobe"]) {
+    writeFileSync(join(cache, tool), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
+  }
+  const install = steps.find((step) => step.name === "Start film tools install").run;
+  const worker = install.split("<<'EOF'\n")[1].split("\nEOF")[0];
+  const run = (script) => spawnSync("bash", ["--norc", "-ec", script.replaceAll("/opt/homebrew/bin", bin), "test", "log", "status"], {
+    cwd: dir, encoding: "utf8", env: { ...process.env, HOME: dir },
+  });
+  assert.equal(run("brew() { exit 42; }\n" + worker).status, 0);
+  for (const tool of ["ffmpeg", "ffprobe"]) assert.equal(realpathSync(join(bin, tool)), realpathSync(join(cache, tool)));
+  assert.equal(run(bundle.run).status, 0);
+  rmSync(join(bin, "ffprobe"));
+  rmSync(join(cache, "ffprobe"));
+  const fallback = run('brew() { echo "$*"; }\n' + worker);
+  assert.equal(fallback.status, 0, fallback.stderr);
+  assert.equal(readFileSync(join(dir, "log"), "utf8").trim(), "install --overwrite ffmpeg");
+});
+
 test("macOS Clippy runs only in the scoped lint job with Metal and a separate pruned cache", () => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   const { plan, macos, "macos-lint": lint, coverage } = jobs;
@@ -332,6 +366,7 @@ test("macOS Clippy runs only in the scoped lint job with Metal and a separate pr
   assert.ok(macEnv < macMetal && macMetal < macBrewMeta && macBrewMeta < macBrewCache && macBrewCache < macFilmInstall && macFilmInstall < macTests);
   assert.equal(macos.steps[macBrewCache]["continue-on-error"], true);
   assert.equal(macos.steps[macBrewCache]["timeout-minutes"], 1);
+  assert.equal(macos.steps[macTests].env.UNIFY_CRATES, "${{ needs.plan.outputs.full != 'true' && (steps.env.outputs.main_lock_hit == 'true' || (needs.plan.outputs.macos_all_tests != 'true' && contains(format(',{0},', env.GPUI_CRATES), ',ardia-app,'))) && needs.plan.outputs.macos_unify_crates_csv || '' }}");
   const macFilmBundle = macos.steps.find((step) => step.id === "film-bundle");
   assert.match(macFilmBundle.if, /steps\.brew-cache\.outcome == 'success'/);
   assert.equal(plan.outputs.macos_lint_crates_csv, "${{ steps.scope.outputs.macos_lint_crates_csv }}");
@@ -353,6 +388,21 @@ test("macOS Clippy runs only in the scoped lint job with Metal and a separate pr
   assert.equal(steps[save].with.crates, "${{ env.GPUI_CRATES }}");
 });
 
+test("macOS Clippy enables incremental queries for app and UI without changing lint targets", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "clippy-args-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "cargo"), '#!/bin/bash\necho "$*"\n', { mode: 0o755 });
+  for (const enabled of ["0", "1"]) {
+    const result = spawnSync("bash", ["--norc", join(REPO, "scripts/gpui-checks.sh"), "--crates", "ardia-app,ardia-test-features", "clippy"], {
+      encoding: "utf8",
+      env: { CI: "1", GIT_DIR: join(dir, "git"), PATH: dir + ":" + process.env.PATH, GPUI_MACOS_CLIPPY_INCREMENTAL: enabled },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const flags = enabled === "1" ? " --config profile.dev.package.ardia-app.incremental=true --config profile.dev.package.ardia-ui.incremental=true" : "";
+    assert.ok(result.stdout.includes("clippy --locked --no-deps -p ardia-app -p ardia-test-features --all-targets" + flags + " -- -D warnings"), result.stdout);
+  }
+});
+
 test("GPUI Clippy keeps full main coverage and unifies only warm PR scopes", () => {
   const { jobs } = YAML.parse(workflow("gpui.yml"));
   for (const [id, scoped, main] of [
@@ -369,11 +419,15 @@ test("GPUI Clippy keeps full main coverage and unifies only warm PR scopes", () 
     const warm = "warm_" + (id === "lint" ? "linux" : id.split("-")[0]) + "_lint_crates_csv";
     assert.equal(jobs.plan.outputs[warm], "${{ steps.scope.outputs." + warm + " }}");
     assert.equal(env.WARM_LINT_CRATES, "${{ needs.plan.outputs." + warm + " }}");
-    assert.equal(clippy.env.GPUI_CRATES, "${{ github.event_name == 'pull_request' && needs.plan.outputs.full != 'true' && steps.env.outputs.main_lock_hit == 'true' && env.WARM_LINT_CRATES || env.GPUI_CRATES }}");
     if (id === "macos-lint") {
-      assert.equal(env.CARGO_INCREMENTAL, "0");
+      assert.equal(clippy.env.GPUI_CRATES, "${{ github.event_name == 'pull_request' && needs.plan.outputs.full != 'true' && steps.env.outputs.matched_key != '' && env.WARM_LINT_CRATES || env.GPUI_CRATES }}");
+      assert.equal(env.CARGO_INCREMENTAL, undefined);
+      assert.equal(env.CARGO_PROFILE_DEV_INCREMENTAL, "false");
+      assert.equal(clippy.env.GPUI_MACOS_CLIPPY_INCREMENTAL, "1");
+      assert.match(clippy.run, /mv target\/clippy-incremental target\/debug\/incremental[\s\S]*scripts\/gpui-checks\.sh/);
       continue;
     }
+    assert.equal(clippy.env.GPUI_CRATES, "${{ github.event_name == 'pull_request' && needs.plan.outputs.full != 'true' && steps.env.outputs.main_lock_hit == 'true' && env.WARM_LINT_CRATES || env.GPUI_CRATES }}");
     const record = steps.find((step) => step.run?.includes("gpui-lock-hash"));
     assert.equal(setup.with.restore_cargo_cache, "false");
     assert.equal(record.env.LOCK, "${{ steps.env.outputs.lock }}");

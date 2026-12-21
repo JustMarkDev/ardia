@@ -690,6 +690,17 @@ def sticky_children(directory):
                 yield path
 
 
+def stage_clippy_incremental():
+    root = target_root()
+    entries = list(sticky_children(root / "debug" / "incremental"))
+    saved = root / "clippy-incremental"
+    for prefix, count in (("ardia_app-", 2), ("ardia_ui-", 1)):
+        candidates = [path for path in entries if path.name.startswith(prefix) and path.is_dir()]
+        for path in sorted(candidates, key=lambda path: path.stat().st_mtime_ns, reverse=True)[:count]:
+            saved.mkdir(exist_ok=True)
+            path.rename(saved / path.name)
+
+
 def prune_orphaned_build_units(profile, cutoff):
     fingerprints = profile / ".fingerprint"
     if fingerprints.is_symlink():
@@ -3786,6 +3797,7 @@ def main():
 def dispatch(args):
     if args.command == "prune-lint":
         prune_stale_artifacts(set(), cutoff=time.time() - 86400)
+        stage_clippy_incremental()
     elif args.command == "prune-sticky":
         prune_sticky(args.root, package_messages=args.package_messages)
     elif args.command == "prune-bundle":

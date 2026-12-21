@@ -929,6 +929,7 @@ jobs:
         with:
           path: ~/.cache/gpui-film-tools
           key: homebrew-ffmpeg-v3-macos-arm64-${{ steps.brew-meta.outputs.week }}
+          restore-keys: homebrew-ffmpeg-v3-macos-arm64-
       - name: Start film tools install
         if: needs.plan.outputs.macos_attached == 'true'
         env:
@@ -966,7 +967,10 @@ jobs:
           ATTACHED: ${{ needs.plan.outputs.macos_attached == 'true' && '--attached' || '' }}
           GPUI_FFMPEG_STATUS: ${{ needs.plan.outputs.macos_attached == 'true' && format('{0}/ffmpeg-install.status', runner.temp) || '' }}
           GPUI_FFMPEG_LOG: ${{ needs.plan.outputs.macos_attached == 'true' && format('{0}/ffmpeg-install.log', runner.temp) || '' }}
-          UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.macos_unify_crates_csv || '' }}
+          UNIFY_CRATES: >-
+            ${{ needs.plan.outputs.full != 'true' && (steps.env.outputs.main_lock_hit == 'true' ||
+            (needs.plan.outputs.macos_all_tests != 'true' && contains(format(',{0},', env.GPUI_CRATES), ',ardia-app,')))
+            && needs.plan.outputs.macos_unify_crates_csv || '' }}
           PRUNE_STALE: ${{ steps.env.outputs.save == 'true' && '--prune-stale-executables' || '' }}
         run: |
           . scripts/lib/releases.sh
@@ -989,7 +993,13 @@ jobs:
       - id: film-bundle
         if: ${{ steps.brew-meta.outputs.week != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.brew-cache.outcome == 'success' && steps.brew-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
-        run: bash scripts/ci/gpui-film-tools.sh
+        run: |
+          cached="$HOME/.cache/gpui-film-tools"
+          if [[ /opt/homebrew/bin/ffmpeg -ef "$cached/ffmpeg" && /opt/homebrew/bin/ffprobe -ef "$cached/ffprobe" ]]; then
+            exit 0
+          fi
+          rm -rf "$cached"
+          bash scripts/ci/gpui-film-tools.sh
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.film-bundle.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -1072,7 +1082,7 @@ jobs:
     timeout-minutes: 60
     env:
       CARGO_TERM_COLOR: never
-      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_INCREMENTAL: "false"
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_DEV_OPT_LEVEL: "0"
       GPUI_CRATES: >-
@@ -1102,8 +1112,12 @@ jobs:
         run: *check-metal
       - name: macOS Clippy
         env:
-          GPUI_CRATES: *warm-lint-crates
+          GPUI_CRATES: ${{ github.event_name == 'pull_request' && needs.plan.outputs.full != 'true' && steps.env.outputs.matched_key != '' && env.WARM_LINT_CRATES || env.GPUI_CRATES }}
+          GPUI_MACOS_CLIPPY_INCREMENTAL: "1"
         run: |
+          if [[ -d target/clippy-incremental ]]; then
+            mv target/clippy-incremental target/debug/incremental
+          fi
           . scripts/lib/releases.sh
           MACOSX_DEPLOYMENT_TARGET="$(app_version_setting ARDIA_MIN_MACOS)"
           export MACOSX_DEPLOYMENT_TARGET
