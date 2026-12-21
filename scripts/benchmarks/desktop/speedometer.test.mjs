@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer as createTcpServer } from "node:net";
 import { test } from "node:test";
-import { quitOnSignal, QUIT_SIGNALS, appFingerprint, bundlePids, bundleVersion, plistStrings, readPlist, cpuDelta, RunAborted, suiteFingerprint, waitUnlessFailed, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize, openArgs, seedTabs, MIN_SEED_TABS, savedTabCount, scratchDataDir, seedsOnlyFreshProfiles } from "./speedometer.mjs";
+import { quitOnSignal, QUIT_SIGNALS, appFingerprint, bundlePids, bundleVersion, plistStrings, readPlist, cpuDelta, RunAborted, suiteFingerprint, waitUnlessFailed, positiveInteger, RUN_TO_END, runIdentity, serve, staleRuns, suiteFile, cpuSeconds, launchArgs, launchEnv, markdown, pairs, processKind, report, rotation, scoreFromMetrics, summarize, openArgs, seedTabs, MIN_SEED_TABS, savedTabCount, scratchDataDir, seedsOnlyFreshProfiles, profileTemplate, cloneProfile, pageSocket, LIVE_MARKERS, waitForLoad, positiveNumber, cloneArgs, profileFingerprint, loadGate, refuseOpenDevtools, handshakeStatus, FOREIGN_ORIGIN, ARDIA_SYNC_STATE, armsToVet, vetBuilds } from "./speedometer.mjs";
 import { writeSeed } from "./seed.mjs";
 
 test("every app leads one round in turn", () => {
@@ -83,6 +84,200 @@ test("seeding never writes into a data dir other than the run's own fresh one", 
   assert.doesNotThrow(() => seedsOnlyFreshProfiles("ardia-tabs"));
 });
 
+test("a lived-in profile template is cloned only once it holds no live browser's locks", () => {
+  const root = mkdtempSync(join(tmpdir(), "sp-profile-"));
+  try {
+    const template = join(root, "template");
+    mkdirSync(join(template, "Chromium/Default"), { recursive: true });
+    writeFileSync(join(template, "session.json"), JSON.stringify({ tabs: [{}, {}] }));
+    assert.equal(profileTemplate("ardia-real", template), realpathSync(template));
+    for (const marker of LIVE_MARKERS) {
+      const path = join(template, marker);
+      mkdirSync(join(path, ".."), { recursive: true });
+      symlinkSync("live-host-1234", path);
+      assert.throws(() => profileTemplate("ardia-real", template), new RegExp(`still holds .*${marker.replace(/[/.]/g, "\\$&")}`));
+      rmSync(path);
+    }
+    assert.throws(() => profileTemplate("ardia-real", join(root, "missing")), /isn't a folder/);
+    assert.throws(() => profileTemplate("ardia-real", template, { tabs: 200 }), /can't be combined with --seed-tabs/);
+    assert.throws(() => profileTemplate("ardia-real", template, { env: ["ARDIA_DATA_DIR=/x"] }), /can't be combined with --env/);
+    const live = join(root, "Library/Application Support/com.ardia.browser");
+    mkdirSync(live, { recursive: true });
+    assert.throws(() => profileTemplate("ardia-real", live), /live profile location/);
+    const target = join(root, "runs/00-ardia-real/home/data");
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, "stale"), "x");
+    cloneProfile(template, target);
+    assert.equal(savedTabCount(join(target, "session.json")), 2);
+    assert.throws(() => readFileSync(join(target, "stale")), /ENOENT/);
+    writeFileSync(join(target, "session.json"), "{}");
+    assert.equal(savedTabCount(join(template, "session.json")), 2, "a run never writes back into its template");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a run waits for the Mac's load to fall to --max-load, and gives up after --load-wait", async () => {
+  const falling = [9, 7, 3];
+  const read = () => falling.shift() ?? 3;
+  const settled = await waitForLoad(4, 1000, read, {}, 1);
+  assert.equal(settled.ok, true);
+  assert.equal(settled.load, 3);
+  const busy = await waitForLoad(4, 20, () => 12, {}, 5);
+  assert.equal(busy.ok, false);
+  assert.equal(busy.load, 12);
+  const quiet = await waitForLoad(4, 0, () => 1);
+  assert.deepEqual([quiet.ok, quiet.seconds], [true, 0]);
+  await assert.rejects(waitForLoad(4, 1000, () => 12, { failure: new RunAborted("dialog") }, 1), /dialog/);
+  assert.equal(positiveNumber("max-load", "4.5"), 4.5);
+  for (const bad of ["0", "-1", "x", ""]) assert.throws(() => positiveNumber("max-load", bad), /above 0/);
+});
+
+test("a profile clones copy-on-write on macOS and as a plain copy elsewhere", () => {
+  assert.deepEqual(cloneArgs("/t", "/d", "darwin"), ["-cR", "/t", "/d"]);
+  assert.deepEqual(cloneArgs("/t", "/d", "linux"), ["-R", "/t", "/d"]);
+});
+
+test("a clone that cp didn't finish is removed and stops the run", () => {
+  const root = mkdtempSync(join(tmpdir(), "sp-clone-"));
+  try {
+    const target = join(root, "home/data");
+    const partial = (_, [, , to]) => {
+      mkdirSync(to, { recursive: true });
+      writeFileSync(join(to, "half"), "x");
+      return { status: 1, stderr: "cp: No space left on device\n" };
+    };
+    assert.throws(() => cloneProfile(join(root, "t"), target, { copy: partial }), /No space left on device/);
+    assert.throws(() => readFileSync(join(target, "half")), /ENOENT/);
+    const missing = () => ({ error: new Error("spawnSync cp ENOENT"), status: null });
+    assert.throws(() => cloneProfile(join(root, "t"), target, { copy: missing }), /spawnSync cp ENOENT/);
+    const killed = (_, [, , to]) => (mkdirSync(to, { recursive: true }), { status: null, signal: "SIGKILL", stderr: "" });
+    assert.throws(() => cloneProfile(join(root, "t"), target, { copy: killed }), /cp exited with SIGKILL/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a profile template's fingerprint changes when any of its files does", () => {
+  const root = mkdtempSync(join(tmpdir(), "sp-print-"));
+  try {
+    mkdirSync(join(root, "Chromium/Default"), { recursive: true });
+    writeFileSync(join(root, "session.json"), '{"lastProfileId":"p-2"}');
+    writeFileSync(join(root, "Chromium/Default/Secure Preferences"), "{}");
+    const before = profileFingerprint(root);
+    assert.equal(profileFingerprint(root), before);
+    writeFileSync(join(root, "session.json"), '{"lastProfileId":"default"}');
+    const edited = profileFingerprint(root);
+    assert.notEqual(edited, before);
+    rmSync(join(root, "Chromium/Default/Secure Preferences"));
+    assert.notEqual(profileFingerprint(root), edited);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("an Ardia clone of a lived-in profile carries no sync or shared-folder state", () => {
+  const root = mkdtempSync(join(tmpdir(), "sp-sync-"));
+  try {
+    const template = join(root, "template");
+    mkdirSync(join(template, "sync/g42"), { recursive: true });
+    writeFileSync(join(template, "sync/CURRENT"), '{"v":1,"gen":42}');
+    writeFileSync(join(template, "sync.json"), '{"v":2,"movedTo":"sync/"}');
+    writeFileSync(join(template, "shared-folders.json"), '{"folders":{"a":{}},"version":1}');
+    writeFileSync(join(template, "session.json"), '{"tabs":[{}]}');
+    const ardia = join(root, "runs/00-ardia-real/home/data");
+    cloneProfile(template, ardia, { ardia: true });
+    for (const entry of ARDIA_SYNC_STATE) assert.throws(() => statSync(join(ardia, entry)), /ENOENT/, `${entry} left in the clone`);
+    assert.equal(savedTabCount(join(ardia, "session.json")), 1);
+    for (const entry of ARDIA_SYNC_STATE) assert.ok(statSync(join(template, entry)), `${entry} removed from the template`);
+    const chromium = join(root, "runs/00-helium-real/home/udd");
+    cloneProfile(template, chromium);
+    assert.ok(statSync(join(chromium, "sync.json")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Ardia's DevTools port admits only its own origin, and a copied profile stops on a build that admits any", async () => {
+  assert.ok(launchArgs("ardia", { home: "/h", port: 9471 }).includes("--remote-allow-origins=http://127.0.0.1:9471"));
+  assert.ok(!launchArgs("helium", { home: "/h", port: 9471 }).some((a) => a.startsWith("--remote-allow-origins")));
+  const asked = [];
+  const answering = (status) => async (port, path, origin) => (asked.push([port, path, origin]), status);
+  await assert.rejects(refuseOpenDevtools(9471, "ws://127.0.0.1:9471/devtools/browser/x", answering(101)), /any origin drive its DevTools port/);
+  await refuseOpenDevtools(9471, "ws://127.0.0.1:9471/devtools/browser/x", answering(403));
+  assert.deepEqual(asked[0], [9471, "/devtools/browser/x", FOREIGN_ORIGIN]);
+});
+
+test("each Ardia build with a copied profile is vetted once, Chromium arms and fresh profiles are not", () => {
+  const apps = [
+    { name: "ardia", app: "/A.app" },
+    { name: "ardia-real", app: "/A.app" },
+    { name: "ardia-real-2", app: "/A.app" },
+    { name: "ardia-real-flags", app: "/A.app" },
+    { name: "ardia-new", app: "/B.app" },
+    { name: "helium-real", app: "/H.app" },
+  ];
+  const profiles = new Map(["ardia-real", "ardia-real-2", "ardia-real-flags", "ardia-new", "helium-real"].map((n) => [n, "/t"]));
+  const args = new Map([["ardia-real-flags", ["--remote-allow-origins=*"]]]);
+  assert.deepEqual(armsToVet(apps, profiles, args).map((a) => a.name), ["ardia-real", "ardia-real-flags", "ardia-new"]);
+});
+
+test("an unsafe build stops the session on its empty-profile probe, before any copied profile launches", async () => {
+  const events = [];
+  const instance = (name, status) => ({
+    port: 9471,
+    browserUrl: "ws://127.0.0.1:9471/devtools/browser/x",
+    probe: async () => (events.push(`probe ${name}`), status),
+    stop: async () => events.push(`stop ${name}`),
+  });
+  const statuses = { safe: 403, unsafe: 101, later: 403 };
+  const start = async ({ name }) => (events.push(`start ${name}`), instance(name, statuses[name]));
+  await assert.rejects(vetBuilds([{ name: "safe" }, { name: "unsafe" }, { name: "later" }], start), /any origin drive its DevTools port/);
+  assert.deepEqual(events, ["start safe", "probe safe", "stop safe", "start unsafe", "probe unsafe", "stop unsafe"]);
+  events.length = 0;
+  await vetBuilds([{ name: "safe" }, { name: "later" }], start);
+  assert.deepEqual(events, ["start safe", "probe safe", "stop safe", "start later", "probe later", "stop later"]);
+  const source = readFileSync(new URL("./speedometer.mjs", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("async function run(opt)"));
+  const vetted = body.indexOf("await vetBuilds(armsToVet(");
+  assert.ok(vetted > 0 && vetted < body.indexOf("await runOnce("), "run() vets builds before its first runOnce");
+});
+
+test("the DevTools handshake probe sends the foreign origin and reads the answer's status", async () => {
+  const seen = [];
+  const server = createTcpServer((socket) => socket.once("data", (d) => {
+    seen.push(String(d));
+    socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+  }));
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const { port } = server.address();
+    assert.equal(await handshakeStatus(port, "/devtools/browser/x", FOREIGN_ORIGIN), 403);
+    assert.match(seen[0], /^GET \/devtools\/browser\/x HTTP\/1\.1\r\n/);
+    assert.match(seen[0], new RegExp(`\r\nOrigin: ${FOREIGN_ORIGIN}\r\n`));
+    assert.match(seen[0], /\r\nUpgrade: websocket\r\n/);
+  } finally {
+    server.close();
+  }
+});
+
+test("changing the load gate makes a resumed --out refuse its earlier runs", () => {
+  const fields = { app: "/a", suite: "s", iterations: 10 };
+  assert.deepEqual(loadGate({}), {});
+  assert.deepEqual(loadGate({ maxLoad: 0 }), {});
+  const ungated = runIdentity({ ...fields, ...loadGate({}) });
+  assert.equal(ungated, runIdentity(fields), "runs without a gate keep their identity");
+  const gated = runIdentity({ ...fields, ...loadGate({ maxLoad: 6 }) });
+  const stricter = runIdentity({ ...fields, ...loadGate({ maxLoad: 4 }) });
+  assert.equal(new Set([ungated, gated, stricter]).size, 3);
+  const saved = [{ name: "ardia", round: 0, ok: true, identity: ungated }];
+  assert.deepEqual(staleRuns(saved, new Map([["ardia", gated]])), ["ardia round 1"]);
+});
+
+test("the Speedometer tab's socket is named from its target id, not looked up in /json/list", () => {
+  assert.equal(pageSocket(9471, "ABC"), "ws://127.0.0.1:9471/devtools/page/ABC");
+});
+
 test("each suite's steps split into sync and async time, summed per suite and per run", () => {
   const metrics = {
     "TodoMVC-React": { mean: 20 },
@@ -121,8 +316,8 @@ test("CPU time parses ps's formats and splits by process kind", () => {
 
 test("the report keeps failed runs out of the numbers and counts them", () => {
   const runs = [
-    { name: "a", ok: true, round: 0, version: "1", score: 70, seconds: 20, cpu: { renderer: 10 }, suites: { S: { mean: 10 } } },
-    { name: "a", ok: true, round: 1, version: "1", score: 72, seconds: 22, cpu: { renderer: 12 }, suites: { S: { mean: 12 } } },
+    { name: "a", ok: true, round: 0, version: "1", score: 70, seconds: 20, load: [2, 3], cpu: { renderer: 10 }, suites: { S: { mean: 10 } } },
+    { name: "a", ok: true, round: 1, version: "1", score: 72, seconds: 22, load: [9, 8], cpu: { renderer: 12 }, suites: { S: { mean: 12 } } },
     { name: "a", ok: false, round: 2, error: "x" },
     { name: "a", ok: false, round: 0, error: "retried and passed" },
     { name: "b", ok: true, version: "2", score: 75, seconds: 19, cpu: { renderer: 9 }, suites: { S: { mean: 9 } } },
@@ -134,6 +329,7 @@ test("the report keeps failed runs out of the numbers and counts them", () => {
   assert.equal(r.browsers.a.suites.S.median, 11);
   assert.equal(r.browsers.a.cpu.renderer, 11);
   assert.match(markdown(r), /\| Score, median \(n\) \| 71\.00 \(2\) \| 75\.00 \(1\) \|/);
+  assert.match(markdown(r), /\| 1-minute load at start, median \(max\) \| 5\.5 \(9\.0\) \| – \(–\) \|/);
 });
 
 test("summaries use the sample standard deviation", () => {

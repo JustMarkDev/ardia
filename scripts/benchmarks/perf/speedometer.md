@@ -17,7 +17,9 @@ Harness: `scripts/benchmarks/desktop/speedometer.mjs` (`--help`). Issue: #8733.
 - Per run it records Speedometer's own metrics (Score, per-suite means), the run's length from Speedometer's own
   completion callback (one awaited promise, so nothing polls the page while it runs), and the CPU time each process
   kind of the instance used during the run (`ps` cputime, before and after).
-- Run it on a Mac mini, never the owner's working Mac:
+- Run it on a Mac mini, never the owner's working Mac. On any Mac other agents also use, pass `--max-load <n>`: each
+  run then waits, after its settle, until the 1-minute load average is at most `n` (`--load-wait`, default 600 s),
+  and the report prints the load every arm started under:
 
 ```
 node scripts/benchmarks/desktop/speedometer.mjs run --suite <Speedometer checkout> --out <dir> --rounds 6 \
@@ -68,6 +70,110 @@ node scripts/benchmarks/desktop/speedometer.mjs run --suite "$SUITE" --out "$SCR
   --app ardia-fg="$ARDIA" --app helium-fg="$HELIUM" --front ardia-fg --front helium-fg \
   --app ardia-tabs="$ARDIA" --seed-tabs ardia-tabs=200 \
   --app ardia-fg-tabs="$ARDIA" --front ardia-fg-tabs --seed-tabs ardia-fg-tabs=200
+```
+
+## Results (2026-12-21, 0.2.53 against Helium 0.22.7.1, #12675)
+
+The owner measured Ardia 0.2.53-nightly.1 at 47.4 ± 2.8 on its live profile and Helium 0.22.7.1 at 60.8 ± 4.1, one
+run each, on mbp1 (MacBook Pro, Apple M5 Pro, 3024×1964 ProMotion). Both bundles here are scratch copies of mbp1's
+`/Applications` apps: Ardia runs Chromium 159.0.8154.112, Helium 158.0.8127.107. Every session used WebKit
+`release/3.1` `1386415`, the official 10 iterations and rotated rounds. Intervals are paired score differences, mean
+[95 % t interval], within rounds.
+
+### Three Macs, fresh profiles and a scrubbed copy of the real profile
+
+| Mac, session | Helium | Ardia | Ardia − Helium |
+|---|---:|---:|---:|
+| mini (M4, 60 Hz, load 1.7–4.8), 8 rounds, hidden | 60.34 | 61.04 | +0.91 [+0.21, +1.62] |
+| mini, focused window (`--front`) | 60.28 | 61.08 | +0.78 [+0.57, +1.00] |
+| lubeman-1 (M6 VM, quiet), 8 rounds, hidden | 68.75 | 70.79 | +2.09 [+1.76, +2.42] |
+| lubeman-1, focused window | 68.60 | 70.54 | +1.82 [+1.40, +2.25] |
+| lubeman-1, focused, real profile copy | 68.60 | 70.95 | +2.39 [+1.87, +2.92] |
+| mbp1 (AC, load 3–15), 6 rounds, hidden | 62.74 | 64.77 | +1.48 [−0.04, +3.00] |
+| mbp1, real profile copy (its saved space) | 62.74 | 63.07 | −0.99 [−3.49, +1.50] |
+| mbp1, the owner's Helium profile copy | 63.55 | — | +0.61 [−1.17, +2.39] vs fresh Helium |
+
+Ardia's focused window on mini was faster than Helium's in 14 of 20 suites and level in one, by 1.77 ms in Editor-TipTap, 0.75 ms in
+Perf-Dashboard and 0.63 ms in TodoMVC-jQuery. Its sync time was 274.0 ms against 275.8 ms and its async time 116.2 ms
+against 119.8 ms. Its GPU process used 1.30 s of CPU per run against Helium's 1.73 s.
+
+### What the owner's profile costs
+
+The real profile was an APFS clone of `~/Library/Application Support/com.ardia.browser` with `Chromium/Singleton*`,
+`ardia.lock` and the control socket removed (`--profile`). It restores 106 tabs across five profiles. Three extensions
+live in its Personal profile: iCloud Passwords (an 855 KB content script on `*://*/*` in every frame, with a
+`MutationObserver` on the whole document), ChatGPT and a YouTube Shorts blocker. Helium's profile holds only uBO.
+
+| Arm, on top of Helium 0.22.7.1 or Ardia 0.2.53 | Effect |
+|---|---:|
+| iCloud Passwords + ChatGPT in Helium, mini, focused | −0.82 [−1.13, −0.51] |
+| iCloud Passwords in Helium, lubeman-1 | −0.29 (medians, 8 rounds) |
+| iCloud Passwords in Ardia, lubeman-1 | −0.04 (medians, 8 rounds) |
+| iCloud Passwords in Ardia's Personal profile, mbp1, 8 rounds | −4.12 (median paired; mean −4.97 [−12.15, +2.21]) |
+| ChatGPT in Ardia's Personal profile, mbp1 | −0.42 (median paired) |
+| The whole profile without extensions against a fresh profile, mbp1 | −0.92 (median paired; mean +0.26 [−5.62, +6.14]) |
+
+iCloud Passwords costs most on mbp1 because Apple's Passwords helper answers there, so its content script does more
+work in every frame. In the rounds where mbp1's load was below 6, installing it cost Helium 3.13 points (one
+round) and Ardia 3.58 and 3.56 (two rounds). The rest of the profile (106 restored
+tabs, five profiles, plugins, the 4.5 MB `PluginsV3/event-journal.jsonl`) shows no cost.
+
+### Why the owner's runs disagreed
+
+mbp1 is also the Mac other agents build on. During these sessions `rustc` ran there at up to 850 % CPU and the
+1-minute load ranged from 3 to 33. Across these sessions the same Helium build scored from 36.7 to 64.7 there, and
+the same Ardia build from 34.5 to 68.4. Between rounds the whole Mac switched between a fast state (Ardia 63–68) and a slow one (53–56) at the
+same load. A browser measured once in each state differs by more than the owner's 13.4 points. Within every round
+Ardia stayed level with or ahead of Helium. Compare browsers only with interleaved rounds, and on a shared Mac pass
+`--max-load`.
+
+### Helium's runtime defaults and engine patches
+
+Ardia disables three PartitionAlloc features that Chromium 159 enables on macOS (`PartitionAllocLargeThreadCacheSize`,
+`PartitionAllocLargeEmptySlotSpanRing`, `PartitionAllocAdjustSizeWhenInForeground`), and also `AsyncLiveResize` and
+`ScalableFrameEviction`. It enables `AlignWakeUps`, `TimerSlackMac`, `Canvas2dDeferredFlush`,
+`PartitionAllocAdaptiveMemoryReclaimInterval`, `OnlyUseWindowResizeHelperOnResize` and the V8 concurrent Sparkplug
+and high-priority thread features, and shortens V8's memory reducer delays. The `hflags` arm restored all of these to
+Chromium's defaults, as Helium runs, through Ardia's own command line.
+
+| Mac | Helium's defaults against Ardia's |
+|---|---:|
+| mini, hidden | +0.20 [−0.06, +0.46] |
+| mini, focused | −0.12 [−0.35, +0.11] |
+| lubeman-1, hidden | −0.22 [−0.92, +0.48] |
+
+None of these is a speedup. Ardia keeps its defaults, which save memory and idle wake-ups. Of the 174 Chromium
+patches in `engine/patches/series`, none touches V8, PartitionAlloc, `base/task`, `cc` or `content/renderer`. The
+Blink patches add at most a null check or a flag read per event. The only per-frame Ardia work in Speedometer's
+iframe is the macOS page script. Deferring it in subframes measured as a 0.8 % regression (#11564).
+
+### Measuring a copied profile
+
+- Make the copy with sync off: delete `Chromium/Singleton*`, `Chromium/ardia-profile-owner`, `ardia.lock` and the
+  control socket. `--profile` refuses a template that still holds any of them. Every Ardia clone it makes also drops
+  `sync/`, `sync.json` and `shared-folders.json` before launch, so a run can't reach the real sync or iCloud Drive
+  folders.
+- A copied profile brings its extensions, and those can reach the loopback DevTools port. The harness launches
+  Ardia with `--remote-allow-origins` set to the port's own origin. Before it clones any profile, it starts each
+  Ardia build that has a `--profile` arm once, on an empty profile with that arm's switches. It stops the session
+  unless the port refuses a WebSocket from an extension origin, and it checks again in every run. Builds before #12745 always add `--remote-allow-origins=*`,
+  so they can't run a copied profile. The sessions above ran before that guard, on Macs and copies nobody else used.
+- Extensions stay installed only on the Mac whose profile it is. Chromium signs `Secure Preferences` with a
+  machine-specific key, so on another Mac a copy loads with no user extensions and only uBO runs. To price an
+  extension elsewhere, pass its unpacked folder with `--args <name>=--load-extension=<dir>` (Ardia keeps the switch
+  in scratch, mock-keychain instances).
+- A CDP tab opens in the profile of the restored window. The owner's copy saved its window in a profile without
+  extensions. To measure the Personal profile, set every `windows[].profileId` and `lastProfileId` in the copy's
+  `session.json` to `default`, and `profile.last_used` in `Chromium/Local State` to `Default`. Then check the page's
+  isolated worlds (`Runtime.executionContextCreated`) before trusting the arm.
+- On its first launch a copied profile restores its live tabs, opens the release notes after a version change and
+  can take more than 20 s to settle. Use `--settle 30`.
+
+```
+node scripts/benchmarks/desktop/speedometer.mjs run --suite "$SUITE" --out "$SCRATCH/out" --rounds 8 --settle 30 \
+  --max-load 6 --app helium="$HELIUM" --app ardia="$ARDIA" \
+  --app ardia-real="$ARDIA" --profile ardia-real="$SCRUBBED_COPY" \
+  --app ardia-fg="$ARDIA" --front ardia-fg --app helium-fg="$HELIUM" --front helium-fg
 ```
 
 ## Results (2026-12-20, 0.2.52 against Helium 0.22.7.1, #12461)
