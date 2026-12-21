@@ -957,7 +957,8 @@ fn close_items(state: &BrowserState, tab: &Tab, f: &Facts) -> Vec<MenuEntry> {
             .shortcut(hint_when(f.active, state, "closeTab"))
             .msg(store(Action::CloseTabs {
                 tabs: vec![tab.id.clone()],
-                last_closes_window: false,
+                last_closes_window: state
+                    .pointer_close_closes_window(std::slice::from_ref(&tab.id)),
             }))
             .entry(),
         MenuEntry::submenu(
@@ -1267,7 +1268,7 @@ pub fn multi_tab_menu(
                 MenuItem::new("close", format!("Close {n} Tabs")).icon(Icon::XMark),
                 vec![store(Action::CloseTabs {
                     tabs: ids.clone(),
-                    last_closes_window: false,
+                    last_closes_window: state.pointer_close_closes_window(&ids),
                 })],
             ),
             with_msgs(

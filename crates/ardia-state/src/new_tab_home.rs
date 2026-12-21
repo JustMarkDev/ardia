@@ -26,6 +26,15 @@ impl crate::state::BrowserState {
     pub(crate) fn can_mark_new_tab_home(&self, id: &TabId) -> bool {
         !self.in_pinned_container(id.as_str()) && self.split_of(id.as_str()).is_none()
     }
+
+    pub fn pointer_close_closes_window(&self, tabs: &[TabId]) -> bool {
+        !self.last_tab_keeps_window
+            && !tabs.is_empty()
+            && tabs.iter().all(|id| {
+                self.tab(id.as_str())
+                    .is_some_and(|tab| self.is_untouched_new_tab(tab))
+            })
+    }
 }
 
 impl Tab {

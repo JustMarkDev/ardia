@@ -326,51 +326,65 @@ fn the_ctrl_tab_switcher_stays_open_through_shift_and_commits_when_ctrl_goes_up(
 }
 
 #[gpui::test]
-fn command_w_closes_a_loaded_new_tab_home_beside_a_sleeping_pin(cx: &mut TestAppContext) {
-    let (b, pin) = open_tab(cx);
-    set_setting(&b, cx, "newTabOpens", "page");
-    set_setting(&b, cx, "newTabUrl", "https://home.example/");
-    b.act(
-        cx,
-        Action::SetPin {
-            tab: pin.clone(),
-            pin: Some(TabPin::TILE),
-        },
-    );
-    let page = b.new_tab(cx, "https://page.example/");
-    b.act(
-        cx,
-        Action::CloseTabs {
-            tabs: vec![pin],
-            last_closes_window: false,
-        },
-    );
-    b.keys(cx, "cmd-w");
-    let home = b.active();
-    assert_ne!(home, page);
-    assert!(b.state().is_empty_card_tab(&b.state().tabs[&home]));
-    let choice = b.host.new_tab_home(&b.window);
-    b.act(
-        cx,
-        Action::Navigate {
-            tab: home.clone(),
-            input: choice.url.clone().unwrap(),
-        },
-    );
-    b.host.opened_new_tab_home(&home, &choice);
-    b.act(
-        cx,
-        Action::UpdatePage {
-            tab: home,
-            update: PageUpdate {
-                url: choice.url,
-                loading: Some(false),
-                ..Default::default()
+fn every_close_route_closes_a_loaded_new_tab_home_beside_a_sleeping_pin(cx: &mut TestAppContext) {
+    for route in [
+        LastTabClose::CommandW,
+        LastTabClose::FileMenu,
+        LastTabClose::CloseButton,
+        LastTabClose::MiddleClick,
+    ] {
+        let (b, pin) = open_tab(cx);
+        set_setting(&b, cx, "newTabOpens", "page");
+        set_setting(&b, cx, "newTabUrl", "https://home.example/");
+        b.act(
+            cx,
+            Action::SetPin {
+                tab: pin.clone(),
+                pin: Some(TabPin::TILE),
             },
-        },
-    );
-    b.keys(cx, "cmd-w");
-    assert!(b.state().window(b.window.as_str()).is_none());
+        );
+        let page = b.new_tab(cx, "https://page.example/");
+        b.act(
+            cx,
+            Action::CloseTabs {
+                tabs: vec![pin],
+                last_closes_window: false,
+            },
+        );
+        let first = close_with(&b, cx, &page, route);
+        assert!(first.tab_gone && first.window_kept, "{route:?}");
+        let home = b.active();
+        assert_ne!(home, page, "{route:?}");
+        assert!(
+            b.state().is_empty_card_tab(&b.state().tabs[&home]),
+            "{route:?}"
+        );
+        let choice = b.host.new_tab_home(&b.window);
+        b.act(
+            cx,
+            Action::Navigate {
+                tab: home.clone(),
+                input: choice.url.clone().unwrap(),
+            },
+        );
+        b.host.opened_new_tab_home(&home, &choice);
+        b.act(
+            cx,
+            Action::UpdatePage {
+                tab: home.clone(),
+                update: PageUpdate {
+                    url: choice.url,
+                    loading: Some(false),
+                    ..Default::default()
+                },
+            },
+        );
+        let second = close_with(&b, cx, &home, route);
+        assert!(
+            second.tab_gone && !second.window_kept,
+            "{route:?} closes the window on the untouched home"
+        );
+    }
 }
 
 #[gpui::test]
@@ -448,13 +462,23 @@ fn close_the_last_tab(
         host.dispatch(Action::SetLastTabKeepsWindow { keeps });
     });
     let tab = b.active();
+    close_with(&b, cx, &tab, route)
+}
+
+fn close_with(
+    b: &Browser,
+    cx: &mut TestAppContext,
+    tab: &TabId,
+    route: LastTabClose,
+) -> AfterLastTab {
+    let tab = tab.clone();
     let press = |msg: crate::msg::Msg, cx: &mut TestAppContext| {
         b.handle.with_view(cx, |v, w, cx| v.handle(msg, w, cx));
         cx.run_until_parked();
     };
     match route {
         LastTabClose::CommandW => b.keys(cx, "cmd-w"),
-        LastTabClose::FileMenu => run_command(&b, cx, "closeTab"),
+        LastTabClose::FileMenu => run_command(b, cx, "closeTab"),
         LastTabClose::CloseButton => press(crate::msg::Msg::PressTabClose(tab.clone()), cx),
         LastTabClose::MiddleClick => {
             press(crate::msg::Msg::MiddlePressTab(tab.clone()), cx);

@@ -1,0 +1,59 @@
+id: single-tab-close-ignores-window-policy
+valid:
+  - |
+    fn close(state: &BrowserState, tab: TabId) -> Action {
+        let last_closes_window = state.pointer_close_closes_window(std::slice::from_ref(&tab));
+        Action::CloseTabs { tabs: vec![tab], last_closes_window }
+    }
+  - |
+    fn close_others(others: Vec<TabId>) -> Action {
+        Action::CloseTabs { tabs: others, last_closes_window: false }
+    }
+  - |
+    fn close_split(split: &Split) -> Action {
+        Action::CloseTabs { tabs: split.tab_ids(), last_closes_window: false }
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn close(tab: TabId) -> Action {
+            Action::CloseTabs { tabs: vec![tab], last_closes_window: false }
+        }
+    }
+  - |
+    fn close_items(state: &BrowserState, tab: &Tab, others: Vec<TabId>) -> Vec<MenuEntry> {
+        vec![
+            MenuItem::new("close", "Close Tab")
+                .msg(store(Action::CloseTabs {
+                    tabs: vec![tab.id.clone()],
+                    last_closes_window: state.pointer_close_closes_window(std::slice::from_ref(&tab.id)),
+                }))
+                .entry(),
+            MenuItem::new("closeOthers", "Close Other Tabs")
+                .msg(store(Action::CloseTabs { tabs: others, last_closes_window: false }))
+                .entry(),
+        ]
+    }
+invalid:
+  - |
+    fn close(tab: TabId) -> Action {
+        Action::CloseTabs { tabs: vec![tab], last_closes_window: false }
+    }
+  - |
+    fn close_menu(tab: &Tab) -> Msg {
+        store(ardia_state::Action::CloseTabs {
+            tabs: vec![tab.id.clone()],
+            last_closes_window: false,
+        })
+    }
+  - |
+    fn close_items(tab: &Tab) -> Vec<MenuEntry> {
+        vec![
+            MenuItem::new("close", "Close Tab")
+                .msg(store(Action::CloseTabs {
+                    tabs: vec![tab.id.clone()],
+                    last_closes_window: false,
+                }))
+                .entry(),
+        ]
+    }

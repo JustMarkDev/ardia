@@ -329,7 +329,31 @@ fn build_scenario(
     (w, win)
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Route {
+    CommandW,
+    Pointer,
+}
+
+fn last_closes_window(w: &World, tab: &TabId, route: Route) -> bool {
+    match route {
+        Route::CommandW => !w.state.leaves_empty_window(tab),
+        Route::Pointer => w
+            .state
+            .pointer_close_closes_window(std::slice::from_ref(tab)),
+    }
+}
+
 fn verify_cmd_w_terminates(w: &mut World, win: &WindowId, label: &str) -> Result<(), String> {
+    verify_close_terminates(w, win, label, Route::CommandW)
+}
+
+fn verify_close_terminates(
+    w: &mut World,
+    win: &WindowId,
+    label: &str,
+    route: Route,
+) -> Result<(), String> {
     let mut trace = Vec::new();
     let initial = w.state.active_tab(win.as_str()).map(|t| t.id.clone());
     let mut unloaded: HashSet<TabId> = w
@@ -364,8 +388,8 @@ fn verify_cmd_w_terminates(w: &mut World, win: &WindowId, label: &str) -> Result
             .view_tabs(win.as_str(), None)
             .iter()
             .any(|t| t.id != active && is_pinned(w, &t.id));
-        let leaves_empty = w.state.leaves_empty_window(&active);
-        close_tab(w, &active, !leaves_empty);
+        let closes = last_closes_window(w, &active, route);
+        close_tab(w, &active, closes);
         check_invariants(&w.state);
 
         if !was_pinned && !was_empty && has_pinned && !w.state.windows.contains_key(win) {
@@ -392,12 +416,15 @@ fn check_config(
     shape: ShapeRow,
     mode: &str,
 ) -> Result<(), String> {
-    let (mut w, win) = build_scenario(after, new_tab, share, shape, mode);
-    let label = format!(
-        "after={after:?} newTab={new_tab} share={share} shape={} pages={mode}",
-        shape.0
-    );
-    verify_cmd_w_terminates(&mut w, &win, &label)
+    for route in [Route::CommandW, Route::Pointer] {
+        let (mut w, win) = build_scenario(after, new_tab, share, shape, mode);
+        let label = format!(
+            "route={route:?} after={after:?} newTab={new_tab} share={share} shape={} pages={mode}",
+            shape.0
+        );
+        verify_close_terminates(&mut w, &win, &label, route)?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -1108,4 +1135,85 @@ fn deleting_a_container_clears_new_tab_home() {
     w.act(Action::DeleteContainer { profile, container });
     assert_eq!(w.state.tabs[&tab].container_id, None);
     assert_eq!(w.state.tabs[&tab].live.new_tab_home, None);
+}
+
+#[test]
+fn the_close_button_on_an_untouched_home_beside_sleeping_top_apps_closes_the_window() {
+    for keeps in [false, true] {
+        for committed in [false, true] {
+            let (mut w, win, blank) = world_with(Some(
+                SettingsPatch::new()
+                    .set("newTabOpens", "page")
+                    .set("newTabUrl", HOME),
+            ));
+            w.act(Action::SetLastTabKeepsWindow { keeps });
+            let pin = w.open_tab(&win, "https://app.example/");
+            pin_tabs(&mut w, std::slice::from_ref(&pin), TabPin::TILE);
+            let page = w.open_tab(&win, "https://page.example/");
+            w.close(&[&blank, &pin]);
+            assert!(
+                !w.state
+                    .pointer_close_closes_window(std::slice::from_ref(&page))
+            );
+            let closes = last_closes_window(&w, &page, Route::Pointer);
+            close_tab(&mut w, &page, closes);
+            assert!(w.state.windows.contains_key(&win), "keeps={keeps}");
+            let home = w.active(&win);
+            w.act(Action::Navigate {
+                tab: home.clone(),
+                input: HOME.into(),
+            });
+            w.act(NewTabHome::opening(home.clone()));
+            if committed {
+                w.act(Action::UpdatePage {
+                    tab: home.clone(),
+                    update: PageUpdate {
+                        url: Some(HOME.into()),
+                        loading: Some(false),
+                        ..Default::default()
+                    },
+                });
+            }
+            let pointer = last_closes_window(&w, &home, Route::Pointer);
+            let command_w = last_closes_window(&w, &home, Route::CommandW);
+            assert_eq!(pointer, !keeps, "keeps={keeps} committed={committed}");
+            assert_eq!(pointer, command_w, "keeps={keeps} committed={committed}");
+            close_tab(&mut w, &home, pointer);
+            assert_eq!(
+                w.state.windows.contains_key(&win),
+                keeps,
+                "keeps={keeps} committed={committed}"
+            );
+            check_invariants(&w.state);
+        }
+    }
+}
+
+#[test]
+fn the_close_button_agrees_with_command_w_on_every_untouched_last_tab() {
+    for keeps in [false, true] {
+        for mode in ["page", "commandBar"] {
+            for pinned in [false, true] {
+                let patch = SettingsPatch::new().set("newTabOpens", mode);
+                let (mut w, win, blank) = world_with(Some(patch));
+                w.act(Action::SetLastTabKeepsWindow { keeps });
+                if pinned {
+                    let pin = w.open_tab(&win, "https://app.example/");
+                    pin_tabs(&mut w, std::slice::from_ref(&pin), TabPin::TILE);
+                    w.close(&[&pin]);
+                }
+                let label = format!("keeps={keeps} mode={mode} pinned={pinned}");
+                assert!(w.state.is_empty_card_tab(&w.state.tabs[&blank]), "{label}");
+                assert_eq!(
+                    last_closes_window(&w, &blank, Route::Pointer),
+                    last_closes_window(&w, &blank, Route::CommandW) && !keeps,
+                    "{label}"
+                );
+                let closes = last_closes_window(&w, &blank, Route::Pointer);
+                close_tab(&mut w, &blank, closes);
+                assert_eq!(w.state.windows.contains_key(&win), keeps, "{label}");
+                check_invariants(&w.state);
+            }
+        }
+    }
 }

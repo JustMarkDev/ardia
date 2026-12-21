@@ -42,6 +42,7 @@ import {
   actionForSide,
   paramsForSide,
   requestWithFallback,
+  requestOrSkipClosedWindow,
   resolveWarmBefore,
 } from "./film-flow-lib.mjs";
 
@@ -71,6 +72,7 @@ const EXPECTED_SCENARIOS = [
   "settings-filter-lists",
   "page-loading",
   "tab-clone",
+  "close-last-tab-home",
 ];
 
 test("a step with a fallback asks the older method when the newer one fails, and renames what it answers", async () => {
@@ -119,7 +121,7 @@ test("a scenario that holds its frames pads both sides so a static window still 
   assert.match(held, /\[0:v\]setpts=PTS-STARTPTS,fps=60,tpad=stop_mode=clone:stop_duration=27,setsar=1\[left_t\]/);
   assert.match(held, /\[1:v\]setpts=PTS-STARTPTS,fps=60,tpad=stop_mode=clone:stop_duration=27,setsar=1\[right_t\]/);
   assert.doesNotMatch(buildSideBySideFilterGraph(), /tpad/);
-  const holds = { "settings-filter-lists": 27, "settings-profile-theme": 2 };
+  const holds = { "settings-filter-lists": 27, "settings-profile-theme": 2, "close-last-tab-home": 9 };
   for (const [name, seconds] of Object.entries(holds)) assert.equal(SCENARIOS[name].holdSec, seconds);
   for (const name of EXPECTED_SCENARIOS.filter((scenario) => !(scenario in holds))) {
     assert.equal(SCENARIOS[name].holdSec, undefined, `${name} keeps its own length`);
@@ -1453,4 +1455,15 @@ test("--before main reuses the prebuilt main.app only when its stamped SHA match
     else process.env.ARDIA_WARM_MAIN_APP = saved;
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("a step marked windowMayClose is skipped once the window it drives has closed, and any other failure still stops the film", async () => {
+  const closed = { request: async () => { throw new Error("no_window: no browser window is open"); } };
+  const press = { type: "rpc", method: "input", windowMayClose: true };
+  assert.deepEqual(await requestOrSkipClosedWindow(closed, () => 1, press, {}, {}), { skipped: "no_window" });
+  await assert.rejects(requestOrSkipClosedWindow(closed, () => 1, { ...press, windowMayClose: false }, {}, {}), /^Error: no_window/);
+  const broken = { request: async () => { throw new Error("bad_request: Values is required."); } };
+  await assert.rejects(requestOrSkipClosedWindow(broken, () => 1, press, {}, {}), /bad_request/);
+  const answered = { request: async () => ({ ok: true }) };
+  assert.deepEqual(await requestOrSkipClosedWindow(answered, () => 1, press, {}, {}), { ok: true });
 });

@@ -1,0 +1,51 @@
+id: single-tab-close-ignores-window-policy
+language: rust
+severity: error
+message: "closes the tab a person pointed at with last_closes_window hardcoded to false"
+note: "A × press, a middle click or a Close Tab menu item on the last tab must ask BrowserState::pointer_close_closes_window (or leaves_empty_window for ⌘W). Hardcoding false replaces an untouched New Tab home with another one on every press, so the window never closes beside sleeping Top Apps (#12985)."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+rule:
+  all:
+    - any:
+        - all:
+            - kind: struct_expression
+            - has:
+                field: name
+                regex: (^|::)CloseTabs$
+            - has:
+                stopBy: end
+                kind: field_initializer
+                all:
+                  - has:
+                      field: field
+                      regex: ^tabs$
+                  - has:
+                      field: value
+                      kind: macro_invocation
+                      regex: ^vec!\[[^,\]]*\]$
+            - has:
+                stopBy: end
+                kind: field_initializer
+                all:
+                  - has:
+                      field: field
+                      regex: ^last_closes_window$
+                  - has:
+                      field: value
+                      kind: boolean_literal
+                      regex: ^false$
+        - all:
+            - kind: token_tree
+            - regex: CloseTabs\s*\{\s*tabs:\s*vec!\[[^,\]\[]*\],\s*last_closes_window:\s*false\b
+            - not:
+                has:
+                  stopBy: end
+                  kind: token_tree
+                  regex: CloseTabs\s*\{\s*tabs:\s*vec!\[[^,\]\[]*\],\s*last_closes_window:\s*false\b
+    - not:
+        matches: in-test-code
