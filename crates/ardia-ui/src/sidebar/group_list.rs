@@ -402,7 +402,7 @@ impl RenderOnce for WiggleTitle {
             .min_w_0()
             .flex()
             .items_center()
-            .rotate(gpui::radians((value * WIGGLE_DEGREES).to_radians()))
+            .rotate(gpui::degrees(value * WIGGLE_DEGREES))
             .child(self.child)
     }
 }

@@ -919,7 +919,7 @@ impl RenderOnce for StackChevron {
                 crate::sidebar::group_list::glyphs::CHEVRON_DOWN,
                 12.,
                 self.color,
-                -std::f32::consts::FRAC_PI_2 * (1.0 - open),
+                gpui::turns(-0.25 * (1.0 - open)),
             ))
     }
 }

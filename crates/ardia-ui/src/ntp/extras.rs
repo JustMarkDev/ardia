@@ -564,7 +564,7 @@ fn postcard(
                     .w(px(card.w))
                     .h(px(card.h))
                     .scale(state.postcard_scale.value(now) * leave_scale)
-                    .rotate(gpui::radians(POSTCARD_TILT.to_radians()))
+                    .rotate(gpui::degrees(POSTCARD_TILT))
                     .child(
                         ArtworkButton::plate(
                             "ntp-postcard-card",
@@ -681,7 +681,7 @@ fn postage_stamp(accent: RgbaColor) -> AnyElement {
                 .text_size(px(crate::primitives::tokens::type_size::badge() * scale))
                 .font_weight(FontWeight::BOLD)
                 .text_color(label)
-                .rotate(gpui::radians(STAMP_TILT.to_radians()))
+                .rotate(gpui::degrees(STAMP_TILT))
                 .child(crate::i18n::t("WHAT'S NEW")),
         )
         .into_any_element()
@@ -808,7 +808,7 @@ fn notes_page(
                         .top(px(from_y * (1.0 - t)))
                         .opacity(page_opacity)
                         .scale(page_scale)
-                        .rotate(gpui::radians(page_tilt.to_radians()))
+                        .rotate(gpui::degrees(page_tilt))
                         .occlude()
                         .w(px(width))
                         .h(px(height))

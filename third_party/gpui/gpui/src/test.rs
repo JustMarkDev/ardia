@@ -147,6 +147,15 @@ pub struct Observation<T> {
     _subscription: Subscription,
 }
 
+impl<T> Observation<T> {
+    pub(crate) fn new(rx: async_channel::Receiver<T>, subscription: Subscription) -> Self {
+        Self {
+            rx: Box::pin(rx),
+            _subscription: subscription,
+        }
+    }
+}
+
 impl<T: 'static> futures::Stream for Observation<T> {
     type Item = T;
 
@@ -158,15 +167,19 @@ impl<T: 'static> futures::Stream for Observation<T> {
     }
 }
 
+impl<T: 'static> futures::stream::FusedStream for Observation<T> {
+    fn is_terminated(&self) -> bool {
+        futures::stream::FusedStream::is_terminated(&*self.rx)
+    }
+}
+
 /// observe returns a stream of the change events from the given `Entity`
 pub fn observe<T: 'static>(entity: &Entity<T>, cx: &mut TestAppContext) -> Observation<()> {
     let (tx, rx) = async_channel::unbounded();
-    let _subscription = cx.update(|cx| {
+    let subscription = cx.update(|cx| {
         cx.observe(entity, move |_, _| {
-            let _ = gpui::block_on(tx.send(()));
+            let _ = tx.try_send(());
         })
     });
-    let rx = Box::pin(rx);
-
-    Observation { rx, _subscription }
+    Observation::new(rx, subscription)
 }

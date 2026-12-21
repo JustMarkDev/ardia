@@ -2960,6 +2960,7 @@ impl Div {
     fn prepaint_inline_div(child: &mut InlineDivChild, window: &mut Window, cx: &mut App) {
         let bounds = window.layout_bounds(child.layout_id);
         child.bounds = bounds;
+        let parent_layout_id = window.replace_prepaint_layout_id(Some(child.layout_id));
         if child.div.extra.0.is_none() && !window.is_inspector_picking(cx) {
             if matches!(
                 child.div.children,
@@ -2972,9 +2973,10 @@ impl Div {
                 child.div.prepaint_plain_no_extra(bounds, window, cx);
                 crate::fast::layout_key::exit_prepaint_scope(window, scope);
             }
-            return;
+        } else {
+            Self::prepaint_inline_div_general(child, bounds, window, cx);
         }
-        Self::prepaint_inline_div_general(child, bounds, window, cx);
+        window.replace_prepaint_layout_id(parent_layout_id);
     }
 
     fn prepaint_inline_div_general(
@@ -5606,15 +5608,7 @@ impl Interactivity {
                 .as_ref()
                 .map(|handle| handle.0.borrow_mut());
 
-            let rem_size = window.current_rem_size();
-            // Taffy lays the box out with the padding snapped to the device pixel
-            // grid (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
-            // rem size, it exceeds `bounds` and leaves the box scrollable by the
-            // sub-pixel difference.
-            let padding = style
-                .padding
-                .to_pixels(bounds.size.into(), rem_size)
-                .map(|edge| window.pixel_snap(*edge));
+            let padding = window.element_padding();
             let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
             // The floating point values produced by Taffy and ours often vary
             // slightly after ~5 decimal places. This can lead to cases where after
@@ -10001,6 +9995,84 @@ mod tests {
             .unwrap();
 
         assert_eq!(focused, Some(item_b.id));
+    }
+
+    struct ScrollView(Option<AnyElement>);
+
+    impl ScrollView {
+        fn wrap(element: impl IntoElement, cx: &mut App) -> AnyElement {
+            cx.new(|_| ScrollView(Some(element.into_any_element())))
+                .into_any_element()
+        }
+    }
+
+    impl Render for ScrollView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.take().unwrap()
+        }
+    }
+
+    #[gpui::test]
+    fn padding_across_zero_does_not_create_scroll_overflow(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| window.set_scale_factor(1.));
+        let handle = ScrollHandle::new();
+        cx.draw(Point::default(), size(px(128.), px(128.)), |_, cx| {
+            let container = div()
+                .id("container")
+                .absolute()
+                .top(crate::relative(-0.5 / 128.))
+                .size(px(64.))
+                .pt(px(2.))
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .child(div().size_full());
+            ScrollView::wrap(div().size_full().child(container), cx)
+        });
+        let child = handle.bounds_for_item(0).unwrap();
+        assert_eq!(child.top() - handle.bounds().top(), px(1.));
+        assert_eq!(child.bottom(), handle.bounds().bottom());
+        assert_eq!(handle.max_offset().y, px(0.));
+    }
+
+    #[gpui::test]
+    fn scroll_extent_uses_containing_width_for_percentage_padding(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let handle = ScrollHandle::new();
+        cx.draw(Point::default(), size(px(400.), px(100.)), |_, cx| {
+            let container = div()
+                .id("container")
+                .w(px(200.))
+                .h(px(100.))
+                .py(crate::relative(0.1))
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .child(div().w_full().h(px(60.)));
+            ScrollView::wrap(div().size_full().child(container), cx)
+        });
+        assert_eq!(handle.bounds_for_item(0).unwrap().top(), px(40.));
+        assert_eq!(handle.max_offset().y, px(40.));
+    }
+
+    #[gpui::test]
+    fn lists_use_containing_width_for_percentage_padding(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state = crate::ListState::new(3, crate::ListAlignment::Top, px(0.)).measure_all();
+        let handle = crate::UniformListScrollHandle::new();
+        cx.draw(Point::default(), size(px(400.), px(100.)), |_, cx| {
+            let list = crate::list(state.clone(), |_, _, _| div().h(px(20.)).into_any())
+                .size_full()
+                .py(crate::relative(0.1));
+            let uniform = crate::uniform_list("rows", 3, |range, _, _| {
+                range.map(|_| div().h(px(20.))).collect()
+            })
+            .track_scroll(&handle)
+            .size_full()
+            .py(crate::relative(0.1));
+            ScrollView::wrap(div().size_full().flex().child(list).child(uniform), cx)
+        });
+        assert_eq!(state.max_offset_for_scrollbar().y, px(40.));
+        assert_eq!(handle.0.borrow().base_handle.max_offset().y, px(40.));
     }
 
     #[gpui::test]

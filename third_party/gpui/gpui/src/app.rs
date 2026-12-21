@@ -2853,8 +2853,14 @@ impl App {
         tid: TypeId,
         window: Option<WindowId>,
     ) {
-        if let Some(id) = window {
-            self.current_window_by_entity.insert(entity.entity_id(), id);
+        if let Some(id) = window.filter(|id| self.windows.contains_key(*id)) {
+            let replace = self
+                .current_window_by_entity
+                .get(&entity.entity_id())
+                .is_none_or(|existing| !self.windows.contains_key(*existing));
+            if replace {
+                self.current_window_by_entity.insert(entity.entity_id(), id);
+            }
         }
 
         if !self.has_new_entity_observers.get() {
@@ -2862,17 +2868,23 @@ impl App {
         }
 
         self.new_entity_observers.clone().retain(&tid, |observer| {
-            if let Some(id) = window {
-                self.update_window_id(id, {
-                    let entity = entity.clone();
-                    |_, window, cx| (observer)(entity, &mut Some(window), cx)
-                })
-                .expect("All windows should be off the stack when flushing effects");
-            } else {
-                (observer)(entity.clone(), &mut None, self)
-            }
+            self.with_creation_window(window, |mut window, cx| {
+                observer(entity.clone(), &mut window, cx)
+            });
             true
         });
+    }
+
+    pub(crate) fn with_creation_window<R>(
+        &mut self,
+        window: Option<WindowId>,
+        update: impl FnOnce(Option<&mut Window>, &mut App) -> R,
+    ) -> R {
+        let Some(id) = window.filter(|id| self.windows.contains_key(*id)) else {
+            return update(None, self);
+        };
+        self.update_window_id(id, |_, window, cx| update(Some(window), cx))
+            .expect("creation window is already being updated")
     }
 
     /// Run `f` against the entity's *current* window — the most recently
@@ -4197,8 +4209,21 @@ impl AppContext for App {
     /// The given function will be invoked with a [`Context`] and must return an object representing the entity. An
     /// [`Entity`] handle will be returned, which can be used to access the entity in a context.
     fn new<T: 'static>(&mut self, build_entity: impl FnOnce(&mut Context<T>) -> T) -> Entity<T> {
+        let reservation = self.reserve_entity();
+        self.insert_entity(reservation, build_entity)
+    }
+
+    fn reserve_entity<T: 'static>(&mut self) -> Reservation<T> {
+        Reservation(self.entities.reserve())
+    }
+
+    fn insert_entity<T: 'static>(
+        &mut self,
+        reservation: Reservation<T>,
+        build_entity: impl FnOnce(&mut Context<T>) -> T,
+    ) -> Entity<T> {
         self.update(|cx| {
-            let slot = cx.entities.reserve();
+            let slot = reservation.0;
             let entity_id = slot.entity_id();
             let entity = build_entity(&mut Context::new_context(cx, entity_id));
             let window = cx.window_update_stack.last().map(|state| state.window_id);
@@ -4214,22 +4239,6 @@ impl AppContext for App {
                 cx.current_window_by_entity.insert(entity_id, id);
             }
 
-            cx.entities.insert(slot, entity)
-        })
-    }
-
-    fn reserve_entity<T: 'static>(&mut self) -> Reservation<T> {
-        Reservation(self.entities.reserve())
-    }
-
-    fn insert_entity<T: 'static>(
-        &mut self,
-        reservation: Reservation<T>,
-        build_entity: impl FnOnce(&mut Context<T>) -> T,
-    ) -> Entity<T> {
-        self.update(|cx| {
-            let slot = reservation.0;
-            let entity = build_entity(&mut Context::new_context(cx, slot.entity_id()));
             cx.entities.insert(slot, entity)
         })
     }
@@ -4565,6 +4574,64 @@ mod test {
         AppContext, Context, Empty, FallbackFontClass, IntoElement, MissingGlyph, Render,
         TestAppContext, Window,
     };
+
+    #[gpui::test]
+    fn reserved_entities_use_the_insertion_window(cx: &mut TestAppContext) {
+        struct Created;
+        let first = cx.add_window(|_, _| Empty);
+        let second = cx.add_window(|_, _| Empty);
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = cx.read(|app| {
+            let observed = observed.clone();
+            app.observe_new::<Created>(move |_, window, cx| {
+                observed
+                    .borrow_mut()
+                    .push((cx.entity_id(), window.map(|w| w.window_handle())));
+            })
+        });
+        let reservation = first
+            .update(cx, |_, _, cx| cx.reserve_entity::<Created>())
+            .unwrap();
+        let id = reservation.entity_id();
+        assert!(observed.borrow().is_empty());
+        let mut target = second
+            .update(cx, |_, window, cx| window.to_async(cx))
+            .unwrap();
+        let entity = target.insert_entity(reservation, |_| Created);
+        assert_eq!(entity.entity_id(), id);
+        assert_eq!(observed.take(), [(id, Some(second.into()))]);
+        assert_eq!(
+            cx.with_window(id, |window, _| window.window_handle()),
+            Some(second.into())
+        );
+    }
+
+    #[gpui::test]
+    fn entity_creation_survives_window_close_before_delivery(cx: &mut TestAppContext) {
+        struct Created;
+        let window = cx.add_window(|_, _| Empty);
+        let observed = Rc::new(Cell::new(0));
+        let _subscription = cx.read(|app| {
+            let observed = observed.clone();
+            app.observe_new::<Created>(move |_, window, _| {
+                assert!(window.is_none());
+                observed.set(observed.get() + 1);
+            })
+        });
+        let mut closed = window
+            .update(cx, |_, window, cx| {
+                let target = window.to_async(cx);
+                cx.new(|_| Created);
+                window.remove_window();
+                target
+            })
+            .unwrap();
+        assert_eq!(observed.get(), 1);
+        let reservation = closed.reserve_entity();
+        let entity = closed.insert_entity(reservation, |_| Created);
+        assert_eq!(observed.get(), 2);
+        assert!(cx.with_window(entity.entity_id(), |_, _| ()).is_none());
+    }
 
     #[gpui::test]
     fn the_window_icon_reaches_open_windows_and_every_window_opened_after(cx: &mut TestAppContext) {

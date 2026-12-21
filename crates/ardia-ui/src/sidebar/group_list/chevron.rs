@@ -25,7 +25,7 @@ pub(crate) fn disclosure(color: Hsla, open: f32) -> AnyElement {
         glyphs::CHEVRON_DOWN,
         CHEVRON_BOX,
         color,
-        -std::f32::consts::FRAC_PI_2 * (1.0 - open),
+        gpui::turns(-0.25 * (1.0 - open)),
     )
     .into_any_element()
 }

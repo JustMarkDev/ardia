@@ -533,6 +533,7 @@ impl<E: Element> Drawable<E> {
                 }
 
                 let bounds = window.layout_bounds(layout_id);
+                let parent_layout_id = window.replace_prepaint_layout_id(Some(layout_id));
                 let mut pushed_a11y_node = false;
                 if window.a11y.is_active() {
                     if let Some(global_id) = global_id.as_ref() {
@@ -633,6 +634,7 @@ impl<E: Element> Drawable<E> {
                     crate::fast::layout_key::exit_prepaint_scope(window, scope);
                     (None, prepaint)
                 };
+                window.replace_prepaint_layout_id(parent_layout_id);
 
                 if pushed_a11y_node {
                     if let Some(global_id) = global_id.as_ref() {

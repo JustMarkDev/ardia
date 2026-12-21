@@ -116,6 +116,6 @@ fn draw_arrow_spinner(color: &Hsla, window: &mut Window, cx: &mut App) -> AnyEle
                         .weight(SymbolWeight::Semibold),
                 ),
         )
-        .rotate(gpui::radians(turn * std::f32::consts::TAU))
+        .rotate(gpui::turns(turn))
         .into_any_element()
 }

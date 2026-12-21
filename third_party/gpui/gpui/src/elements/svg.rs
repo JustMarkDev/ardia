@@ -1,5 +1,4 @@
 use std::{
-    f32::consts::TAU,
     fs,
     hash::{Hash, Hasher},
     path::Path,
@@ -11,7 +10,7 @@ use crate::{
     App, Asset, Bounds, Element, GlobalElementId, Hitbox, InspectorElementId, InteractiveElement,
     Interactivity, LayoutId, Pixels, Point, Radians, SharedString, Size, SpriteAnimation,
     StyleRefinement, Styled, TransformationMatrix, Window, ease_in_out, ease_out_quint, heartbeat,
-    linear, point, px, quadratic, radians, size,
+    linear, point, px, quadratic, radians, size, turns,
 };
 use gpui_util::ResultExt;
 
@@ -414,7 +413,7 @@ impl TimedTransformation {
     pub fn rotation(period: Duration, from: Transformation) -> Self {
         Self::new(period)
             .from(from)
-            .to(from.with_rotation(radians(from.rotate.0 + TAU)))
+            .to(from.with_rotation(from.rotate + turns(1.)))
     }
 
     pub(crate) fn is_animated(&self) -> bool {

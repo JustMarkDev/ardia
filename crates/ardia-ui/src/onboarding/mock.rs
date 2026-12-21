@@ -1070,7 +1070,7 @@ impl<'a> Kit<'a> {
         div()
             .flex_none()
             .size(px(boxed * self.g.s))
-            .rotate(gpui::radians(degrees.to_radians()))
+            .rotate(gpui::degrees(degrees))
             .child(
                 gpui::canvas(
                     |_, _, _| {},

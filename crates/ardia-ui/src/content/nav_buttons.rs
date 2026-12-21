@@ -12,7 +12,7 @@ use ardia_state::tabs::Tab;
 use ardia_theme::layout::toolbar;
 use gpui::{
     App, ClickEvent, ElementId, Hsla, IntoElement, MouseButton, ParentElement, RenderOnce,
-    SharedString, Styled, Transformation, Window, canvas, div, prelude::*, radians, size, svg,
+    SharedString, Styled, Transformation, Window, canvas, degrees, div, prelude::*, size, svg,
 };
 
 use crate::content::toolbar::{ToolbarInk, reload_enabled};
@@ -114,7 +114,7 @@ fn glyph(icon: Icon, side: f32, color: Hsla, pose: Pose) -> gpui::Div {
         .items_center()
         .justify_center()
         .scale(pose.scale)
-        .rotate(radians(pose.rotation.to_radians()))
+        .rotate(degrees(pose.rotation))
         .opacity(pose.opacity)
         .child(
             crate::primitives::icons::icon(icon, side, color)

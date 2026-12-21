@@ -1,4 +1,4 @@
-use gpui::{Hsla, IntoElement, Styled, Transformation, radians, svg};
+use gpui::{Hsla, IntoElement, Radians, Styled, Transformation, svg};
 
 use crate::scale::px;
 
@@ -13,6 +13,6 @@ pub fn glyph(data: &'static str, width: f32, height: f32, color: Hsla) -> gpui::
         .text_color(color)
 }
 
-pub fn turned(data: &'static str, side: f32, color: Hsla, angle: f32) -> impl IntoElement {
-    glyph(data, side, side, color).with_transformation(Transformation::rotate(radians(angle)))
+pub fn turned(data: &'static str, side: f32, color: Hsla, angle: Radians) -> impl IntoElement {
+    glyph(data, side, side, color).with_transformation(Transformation::rotate(angle))
 }

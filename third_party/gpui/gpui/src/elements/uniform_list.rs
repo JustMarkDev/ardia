@@ -495,11 +495,13 @@ fn prepaint_direct_div(
         window.with_absolute_element_offset(origin, |window| {
             window.element_id_stack.push(id);
             let bounds = window.layout_bounds(layout_id);
+            let parent_layout_id = window.replace_prepaint_layout_id(Some(layout_id));
             let node_id = window.next_frame.dispatch_tree.push_node();
             let hitbox_owner = window.hitbox_owners.push(None);
             let scope = crate::fast::layout_key::enter_prepaint_scope(window, fast_layout_key);
             let prepaint = div.prepaint(None, None, bounds, &mut request_layout, window, cx);
             crate::fast::layout_key::exit_prepaint_scope(window, scope);
+            window.replace_prepaint_layout_id(parent_layout_id);
             drop(hitbox_owner);
             window.next_frame.dispatch_tree.pop_node();
             let id_back = window.element_id_stack.pop().unwrap();
@@ -1006,7 +1008,7 @@ impl Element for UniformList {
                 .compute_style(global_id, None, window, cx);
             (
                 style.border_widths.to_pixels(rem_size),
-                style.padding.to_pixels(bounds.size.into(), rem_size),
+                window.element_padding(),
             )
         };
 
