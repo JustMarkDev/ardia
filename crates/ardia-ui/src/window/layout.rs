@@ -216,15 +216,6 @@ impl ChromeLayout {
         )
     }
 
-    pub fn sidebar_peek_radius(&self) -> f32 {
-        let gap = self.frame.peek;
-        if gap.left == self.frame.inset {
-            self.frame.radius
-        } else {
-            gap.radius.max(ardia_theme::tokens::radius::CONTROL)
-        }
-    }
-
     pub fn resting_peek(&self) -> Rect {
         resting_peek(
             self.frame,
@@ -284,13 +275,13 @@ fn resting_peek(
     sidebar_width: f32,
     trailing: bool,
 ) -> Rect {
-    let gap = frame.peek;
+    let inset = frame.inset;
     let x = if trailing {
-        width - gap.left - sidebar_width
+        width - inset - sidebar_width
     } else {
-        gap.left
+        inset
     };
-    Rect::new(x, gap.top, sidebar_width, height - gap.top - gap.bottom)
+    Rect::new(x, inset, sidebar_width, height - 2.0 * inset)
 }
 
 pub fn window_corner_in(measured: Option<crate::host::WindowCorner>) -> crate::host::WindowCorner {

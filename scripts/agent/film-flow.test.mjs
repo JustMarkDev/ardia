@@ -52,6 +52,8 @@ const EXPECTED_SCENARIOS = [
   "omnibox",
   "sidebar",
   "sidebar-peek",
+  "sidebar-peek-corners",
+  "sidebar-peek-corners-classic",
   "sidebar-outer-edge",
   "ntp-whats-sent",
   "settings-updates",

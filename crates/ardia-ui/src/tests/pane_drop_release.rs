@@ -863,7 +863,7 @@ fn a_floating_sidebar_sliding_over_a_still_pointer_takes_the_split_zone_away(
 }
 
 #[gpui::test]
-fn a_release_between_the_window_edge_and_the_floating_sidebar_neither_splits_nor_tears_off(
+fn a_release_at_the_window_edge_over_a_flush_floating_sidebar_neither_splits_nor_tears_off(
     cx: &mut TestAppContext,
 ) {
     let (browser, first, other) = floating_sidebar(cx);
@@ -877,9 +877,14 @@ fn a_release_between_the_window_edge_and_the_floating_sidebar_neither_splits_nor
     browser.redraw(cx);
     let page = browser.bounds(cx, "page").unwrap();
     let sidebar = browser.bounds(cx, "peek-sidebar").unwrap();
-    let column = point(sidebar.left() - px(0.5), page.center().y);
+    let column = point(page.left() + px(0.5), page.center().y);
+    assert_eq!(
+        sidebar.left(),
+        page.left(),
+        "at a 0 pt frame the sidebar sits flush with the window edge, leaving no page column beside it"
+    );
     assert!(
-        page.contains(&column) && !sidebar.contains(&column),
+        page.contains(&column) && sidebar.contains(&column),
         "{page:?} {sidebar:?}"
     );
     let tabs_before = browser.tab_count();

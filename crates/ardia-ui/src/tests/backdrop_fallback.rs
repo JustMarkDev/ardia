@@ -535,7 +535,7 @@ fn panel_scene(browser: &Browser, cx: &mut TestAppContext, selector: &'static st
         .unwrap_or_else(|| panic!("the {selector} is shown"));
     let radius = browser.view(cx, |view| {
         view.chrome_layout()
-            .map(|layout| layout.sidebar_peek_radius())
+            .map(|layout| layout.frame.radius)
             .unwrap_or_default()
     });
     browser.update(cx, |view, window, _| {

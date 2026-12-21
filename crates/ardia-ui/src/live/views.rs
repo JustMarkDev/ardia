@@ -797,7 +797,7 @@ pub fn alert_right_clearance(layout: &ChromeLayout, on_right: bool) -> Option<f3
     if layout.sidebar.is_some() {
         return Some(layout.sidebar_width);
     }
-    layout.peek.map(|peek| layout.frame.peek.left + peek.w)
+    layout.peek.map(|peek| layout.frame.inset + peek.w)
 }
 
 pub fn tile_badge(c: &crate::window::chrome::Chrome, tab: &Tab) -> Option<AnyElement> {
