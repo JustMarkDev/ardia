@@ -371,7 +371,9 @@ fn patched<'a>(inner: &'a Inner, urls: &[String]) -> CoreResult<IndexSlot<'a>> {
     {
         return Ok(slot);
     }
+    let partial = slot.take();
     drop(slot);
+    drop(partial);
     Ok(installed(inner, build_index(inner)?))
 }
 
@@ -641,3 +643,7 @@ fn suggest_with_index(
         completion: result.completion,
     }
 }
+
+#[cfg(test)]
+#[path = "omnibox_tests.rs"]
+mod tests;

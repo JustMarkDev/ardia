@@ -273,6 +273,9 @@ fn patch(cached: &mut TabsSnapshot, change: TabsChange) -> bool {
     cached.selected_id = change.selected_id;
     cached.archived_count = change.archived_count;
     cached.can_reopen = change.can_reopen;
+    if let Some(spaces) = change.spaces {
+        cached.spaces = spaces;
+    }
     true
 }
 

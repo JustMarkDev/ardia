@@ -101,7 +101,13 @@ public struct BrowserKeyCommands {
     let before = Set(deck.source.snapshot.tabs.map(\.id))
     guard deck.source.perform(.reopenLastClosed) else { return }
     deck.refresh()
-    guard let fresh = deck.source.snapshot.tabs.first(where: { !before.contains($0.id) }) else { return }
+    let after = deck.source.snapshot
+    let restored = after.tabs.filter { !before.contains($0.id) }
+    guard
+      let fresh = restored.first(where: { $0.id == after.selectedId })
+        ?? restored.first(where: { !$0.isPrivate && $0.spaceId == after.currentSpace?.id })
+        ?? restored.first
+    else { return }
     app.isIncognito = false
     deck.open(fresh)
   }

@@ -316,6 +316,12 @@ impl TabLifecycle {
         if let Some(target) =
             after_reopen(&reopened_ids, None, selected, self.policy.reopen_fallback)
         {
+            if self.space_filter.is_split()
+                && let Some(tab) = self.find(target)
+                && let Some(space) = self.space_filter.space_of(tab.space_id.as_ref()).cloned()
+            {
+                self.space_filter.current = Some(space);
+            }
             self.apply_select(Some(target), now, transition);
         }
     }

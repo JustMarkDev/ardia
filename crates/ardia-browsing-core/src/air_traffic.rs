@@ -252,13 +252,16 @@ pub fn parse_match_pattern(pattern: &str) -> Result<MatchSpec, &'static str> {
     if host.contains('%') {
         return Err("hosts can't have %");
     }
-    let host = if host.is_empty() || host.starts_with('[') {
-        host.to_lowercase()
+    let host = if host.is_empty() {
+        String::new()
     } else {
-        url::Url::parse(&format!("http://{host}/"))
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_owned))
-            .ok_or("the host has characters a hostname can't have")?
+        let canonical = url::Host::parse(host)
+            .map_err(|_| "the host has characters a hostname can't have")?
+            .to_string();
+        if canonical.trim_end_matches('.').is_empty() {
+            return Err("the host is empty");
+        }
+        canonical
     };
     Ok(MatchSpec {
         all: false,

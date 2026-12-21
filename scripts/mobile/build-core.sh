@@ -135,11 +135,17 @@ libraries=()
 for target in "${targets[@]}"; do
   libraries+=(-library "$target_dir/$target/$profile_dir/libardia_mobile.a" -headers "$work/headers")
 done
-rm -rf "$framework"
-xcodebuild -create-xcframework "${libraries[@]}" -output "$framework" >/dev/null
-mkdir -p "$(dirname "$generated")"
-cp "$work/generated/ArdiaMobile.swift" "$generated"
-printf '%s\n' "$wanted" > "$hash_file"
+xcodebuild -create-xcframework "${libraries[@]}" -output "$work/ArdiaMobileFFI.xcframework" >/dev/null
+lock="$(git rev-parse --absolute-git-dir)/mobile-core.lock"
+lockf -s -k -t 120 "$lock" /bin/bash -euc '
+  work=$1 framework=$2 generated=$3 hash_file=$4 wanted=$5
+  mkdir -p "$(dirname "$generated")"
+  rm -f "$hash_file"
+  rm -rf "$framework"
+  mv "$work/ArdiaMobileFFI.xcframework" "$framework"
+  mv "$work/generated/ArdiaMobile.swift" "$generated"
+  printf "%s\n" "$wanted" > "$hash_file"
+' publish "$work" "$framework" "$generated" "$hash_file" "$wanted"
 
 for target in "${targets[@]}"; do
   size="$(stat -f %z "$target_dir/$target/$profile_dir/libardia_mobile.a")"

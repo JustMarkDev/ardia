@@ -122,7 +122,7 @@ public final class LiveDeckSource: DeckSource {
     for change in changes {
       guard revision < .max, change.revision == revision + 1, change.opened == nil, change.reopenedIds.isEmpty,
         change.endedPageIds.isEmpty, change.removedIds.isEmpty, !change.clearArchived, !change.upserted.isEmpty,
-        change.selectedId == snapshot.selectedId
+        change.selectedId == snapshot.selectedId, change.spaces == nil
       else { return nil }
       for tab in change.upserted {
         guard tab.archivedAtMs == nil, let index = order.firstIndex(where: { $0.id == tab.id }) else { return nil }
@@ -215,7 +215,9 @@ public final class LiveDeckSource: DeckSource {
     case .closeAllPrivate:
       return finish(run(.closeAllPrivate))
     case .reopenLastClosed:
-      return finish(run(.reopenLastClosed))
+      guard let change = try? runtime.applyMobile(.reopenLastClosed, nowMs: wallClockMs()) else { return false }
+      followSpace(of: change.selectedId ?? change.reopenedIds.last)
+      return finish(true)
     case .moveToSpace(let id, let spaceId):
       let ran = run(.moveToSpace(id: id, spaceId: spaceId))
       let moved = ran && runtime.tabsSnapshot().tabs.contains { $0.id == id && !$0.isPrivate && $0.spaceId == spaceId }
@@ -277,6 +279,15 @@ public final class LiveDeckSource: DeckSource {
       }
     }
     return true
+  }
+
+  private func followSpace(of id: String?) {
+    let current = snapshot
+    guard let id, let tab = current.tabs.first(where: { $0.id == id }), !tab.isPrivate,
+      let space = current.spaces.first(where: { $0.id == tab.spaceId }), space.id != current.currentSpaceId
+    else { return }
+    currentSpaceId = space.id
+    model?.syncedLook = space.look
   }
 
   private func run(_ action: TabAction) -> Bool {

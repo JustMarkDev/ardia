@@ -9,6 +9,7 @@ import com.ardia.mobile.OpenRequest
 import com.ardia.mobile.TabAction
 import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.TabPatch
+import com.ardia.mobile.TabSpaces
 import com.ardia.mobile.TabsSnapshot
 import com.ardia.mobile.Transition
 import kotlinx.coroutines.runBlocking
@@ -87,6 +88,24 @@ class TabsSnapshotCacheTest {
         val (_, withoutPrivate) = cache.apply(TabAction.Close(privateId), 10L)
         assertEquals(tabs.snapshot(), withoutPrivate)
         assertTrue(withoutPrivate.privates.isEmpty())
+    }
+
+    @Test
+    fun reopeningAcrossSpacesPatchesTheCachedSpace() = runBlocking {
+        val tabs = Core.open(config(folder.root)).tabs()
+        val cache = TabsSnapshotCache(tabs)
+        fun spaces(current: String) = TabSpaces(current = current, defaultId = "home", known = listOf("home", "work"))
+        tabs.setSpaces(spaces("home"))
+        val home = checkNotNull(cache.apply(open("https://home.example/"), 1L).first.opened).id
+        cache.apply(TabAction.Close(home), 2L)
+        tabs.setSpaces(spaces("work"))
+        assertEquals(spaces("work"), cache.current().spaces)
+
+        val (_, reopened) = cache.apply(TabAction.ReopenLastClosed, 3L)
+        assertEquals(spaces("home"), reopened.spaces)
+        assertEquals(tabs.snapshot(), reopened)
+        assertEquals(tabs.snapshot(), cache.current())
+        assertEquals(home, cache.current().selectedId)
     }
 
     @Test

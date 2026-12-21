@@ -291,6 +291,29 @@ struct CoreRuntimeTests {
     await runtime.close()
   }
 
+  @Test("Reopening a tab from another Space patches the cached snapshot with that Space")
+  func reopenAcrossSpacesPatchesCachedSpace() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let spaces = { (current: String) in TabSpaces(current: current, defaultId: "home", known: ["home", "work"]) }
+    _ = try client.tabs.setSpaces(spaces: spaces("home"))
+    let opened = try runtime.apply(.open(url: "https://home.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
+    let home = try #require(opened.selectedId)
+    _ = try runtime.apply(.close(id: home), nowMs: 2)
+    _ = try client.tabs.setSpaces(spaces: spaces("work"))
+    _ = runtime.tabsSnapshot()
+    #expect(runtime.cachedTabsSnapshot?.spaces == spaces("work"))
+
+    _ = try runtime.applyMobile(.reopenLastClosed, nowMs: 3)
+    #expect(runtime.cachedTabsSnapshot?.spaces == spaces("home"))
+    #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+    #expect(runtime.tabsSnapshot().selectedId == home)
+
+    await runtime.close()
+  }
+
   @Test("Revision gaps invalidate the cached snapshot and fall back to a full read")
   func deltaFallbackOnRevisionGap() async throws {
     let scratch = try Scratch()
@@ -367,7 +390,7 @@ struct CoreRuntimeTests {
     func change(_ revision: UInt64) -> TabsChange {
       TabsChange(
         revision: revision, opened: nil, reopenedIds: [], endedPageIds: [], selectedId: nil, upserted: [], removedIds: [],
-        clearArchived: false, archivedCount: 0, canReopen: false)
+        clearArchived: false, archivedCount: 0, canReopen: false, spaces: nil)
     }
     runtime.receive(.tabsChanged(revision: base + 2, change: change(base + 2)))
     #expect(runtime.tabsChanges(after: base, through: base + 2) == nil)
@@ -397,7 +420,7 @@ struct CoreRuntimeTests {
     #expect(runtime.cachedTabsSnapshot == patched)
     let gapped = TabsChange(
       revision: change.revision + 2, opened: nil, reopenedIds: [], endedPageIds: [], selectedId: change.selectedId, upserted: change.upserted,
-      removedIds: [], clearArchived: false, archivedCount: change.archivedCount, canReopen: change.canReopen)
+      removedIds: [], clearArchived: false, archivedCount: change.archivedCount, canReopen: change.canReopen, spaces: change.spaces)
     runtime.receive(.tabsChanged(revision: gapped.revision, change: gapped))
     #expect(runtime.cachedTabsSnapshot == nil)
     #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))

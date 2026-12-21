@@ -452,6 +452,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   static func applyDelta(_ change: TabsChange, to cached: TabsSnapshot) -> TabsSnapshot? {
     let changeMutated =
       !change.upserted.isEmpty || !change.removedIds.isEmpty || !change.endedPageIds.isEmpty || change.clearArchived || change.opened != nil
+      || change.spaces != nil
     let expectedRevision = changeMutated ? (cached.revision == .max ? .max : cached.revision + 1) : cached.revision
     guard change.revision == expectedRevision else { return nil }
     var open = cached.open
@@ -475,7 +476,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       selectedId: change.selectedId,
       archivedCount: change.archivedCount,
       canReopen: change.canReopen,
-      spaces: cached.spaces
+      spaces: change.spaces ?? cached.spaces
     )
   }
 
