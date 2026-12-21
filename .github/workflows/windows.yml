@@ -543,6 +543,11 @@ jobs:
           bins="$RUNNER_TEMP/win-bins"
           mkdir -p "$work" "$bins"
           echo "Building ardia-app-host ($SLUG) with --profile $APP_PROFILE" >> "$GITHUB_STEP_SUMMARY"
+          profile="target/$TARGET/$APP_PROFILE"
+          if [[ -f "$profile/deps/ardia_app_host.dll" && ! -s "$profile/ardia_app_host.pdb" ]]; then
+            echo "Rebuilding cached Windows host missing its symbols"
+            pwsh -NoProfile -WorkingDirectory "$profile" -Command 'Get-ChildItem -Path ".\*", ".\deps\*" -Include "ardia_app_host*.dll", "ardia_app_host*.pdb" -File | Remove-Item -Force -ErrorAction Stop'
+          fi
           profile_env=$(printf '%s' "$APP_PROFILE" | tr 'a-z-' 'A-Z_')
           export "CARGO_PROFILE_${profile_env}_STRIP=none"
           cargo build --locked --profile "$APP_PROFILE" -p ardia-app-host --target "$TARGET" --message-format=json-render-diagnostics >"$work/app.jsonl" 2>"$work/app.log" &
@@ -579,19 +584,9 @@ jobs:
           set -euo pipefail
           python -I scripts/ci/gpui-tests.py prune-package "$RUNNER_TEMP/win-build/app.jsonl" "$TARGET" "$APP_PROFILE"
           du -sh "target/$APP_PROFILE" "target/$TARGET/$APP_PROFILE" || true
-      - &exclude-windows-host-dll
-        name: Exclude the staged ${{ env.SLUG }} host DLL from the CI cache
-        if: env.PACKAGE_BUILD == 'true' && env.APP_PROFILE == 'ci-package' && steps.env.outputs.save == 'true'
-        shell: pwsh
-        run: |
-          $profileDir = "target\$env:TARGET\$env:APP_PROFILE"
-          if (Test-Path -LiteralPath $profileDir) {
-            Get-ChildItem -LiteralPath $profileDir -Recurse -Include "ardia_app_host*.dll", "ardia_app_host*.pdb" -File -ErrorAction SilentlyContinue | Remove-Item -Force
-          }
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
         env:
-          WINDOWS_CACHE_ZSTD: "1"
           ZSTD_CLEVEL: "1"
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
@@ -1187,11 +1182,9 @@ jobs:
             Copy-Item -LiteralPath $src -Destination $dest -Force
           }
       - *prune-windows-cache
-      - *exclude-windows-host-dll
       - uses: ./.github/actions/rust-cache-save
         if: env.PACKAGE_BUILD == 'true'
         env:
-          WINDOWS_CACHE_ZSTD: "1"
           ZSTD_CLEVEL: "1"
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}

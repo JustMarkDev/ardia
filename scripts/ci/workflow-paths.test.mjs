@@ -2739,8 +2739,27 @@ function windowsCacheScripts(steps) {
   assert.equal(save.runs.steps[save.runs.steps.indexOf(pack) - 1].name, "Record cached source timestamps");
   assert.ok(save.runs.steps.indexOf(pack) < save.runs.steps.findIndex((step) => step.uses?.startsWith("actions/cache/save@")));
   for (const step of [pack, unpack]) assert.equal(step.env.CACHE_PATHS, "${{ inputs.cache_path }}");
+  for (const action of [restore, save]) assert.equal(action.inputs.windows_cache_zstd.default, "true");
+  assert.equal(pack.env.WINDOWS_CACHE_ZSTD, "${{ inputs.windows_cache_zstd }}");
+  const key = restore.runs.steps.find((step) => step.id === "key");
+  assert.equal(key.env.WINDOWS_CACHE_ZSTD, pack.env.WINDOWS_CACHE_ZSTD);
+  assert.equal(restore.runs.steps.find((step) => step.id === "main-cache").env.ARDIA_PACKED_CACHE, "true");
+  assert.equal(restore.runs.steps.find((step) => step.id === "cache").env.ARDIA_PACKED_CACHE, undefined);
+  const prefix = steps.find((step) => step.id === "env").with.cache_prefix;
+  const enableNative = restore.runs.steps.find((step) => step.name === "Enable native Windows Cargo cache extraction");
+  for (const id of ["main-cache", "cache"]) {
+    assert.equal(restore.runs.steps.find((step) => step.id === id).env.ARDIA_WINDOWS_CACHE_RESTORE,
+      "${{ runner.os == 'Windows' && runner.debug != '1' }}");
+  }
   return {
     setup: `
+      export WINDOWS_CACHE_ZSTD="${save.inputs.windows_cache_zstd.default}"
+      (
+        export RUNNER_OS=Windows TOOLCHAIN=1.100.0 XCODE="" LOCK=abc PREFIX='${prefix}' GITHUB_OUTPUT="$PWD/keys"
+        ${key.run}
+        grep -Fx "previous_base=$PREFIX-rust-1.100.0-tar-v1" keys
+        grep -Fx "base=$PREFIX-rust-1.100.0-tar-zstd-v2" keys
+      )
       export CACHE_PATHS='${cachePaths}' RUNNER_TEMP="$PWD" HOME="$PWD/home dir"
       mkdir -p "$HOME/.cargo/registry/index" "$HOME/.cargo/registry/cache" System32
       echo index > "$HOME/.cargo/registry/index/marker"
@@ -2748,6 +2767,7 @@ function windowsCacheScripts(steps) {
       cygpath() { echo "$PWD"; }
       export -f cygpath
     `,
+    enableNative: enableNative.run.replace("$GITHUB_ACTION_PATH", "$GITHUB_WORKSPACE/.github/actions/rust-env"),
     pack: pack.run.replace("$GITHUB_ACTION_PATH", "$GITHUB_WORKSPACE/.github/actions/rust-cache-save"),
     unpack: unpack.run.replace("$GITHUB_ACTION_PATH", "$GITHUB_WORKSPACE/.github/actions/rust-env"),
   };
@@ -2790,11 +2810,11 @@ test("Windows Cargo cache compresses distant duplicates and restores every compi
     ${cache.setup}
     cp -R target original
     ${cache.pack}
-    test -s target/cargo-cache.tar
+    test -s target/cargo-cache.tar.zst
     test ! -e "$HOME/.cargo/registry/cache"
     test ! -e "$HOME/.cargo/registry/index"
-    tar --format=pax -cf - target | zstd -T2 -q > control.zst
-    tar --format=pax -cf - target | PATH="$(cat paths):$PATH" zstd -T2 -q > cache.zst
+    tar --format=pax -cf - original | zstd -T2 -q > control.zst
+    tar --format=pax -cf - target | PATH="$(cat paths):$PATH" GITHUB_WORKSPACE="$PWD" zstd -T2 -q > cache.zst
     mv target packed
     zstd -dc cache.zst | tar -xf -
     mkdir -p "$HOME/.cargo/registry/index"
@@ -2806,9 +2826,18 @@ test("Windows Cargo cache compresses distant duplicates and restores every compi
     diff -qr original target
   `);
   assert.ok(statSync(join(dir, "cache.zst")).size + 4 * 2 ** 20 < statSync(join(dir, "control.zst")).size);
-  const artifacts = run(build).trim().split("\n").map(JSON.parse).filter((row) => row.reason === "compiler-artifact");
-  assert.ok(artifacts.some((row) => row.profile.test));
-  assert.deepEqual(artifacts.filter((row) => !row.fresh), []);
+  for (const format of ["tar-zstd-v2", "tar-v1"]) {
+    if (format === "tar-v1") run(`
+      ${cache.setup}
+      WINDOWS_CACHE_ZSTD=false ${cache.pack}
+      test -s target/cargo-cache.tar
+      ${cache.unpack}
+    `);
+    const artifacts = run(build).trim().split("\n").map(JSON.parse).filter((row) => row.reason === "compiler-artifact");
+    assert.ok(artifacts.some((row) => row.profile.test));
+    assert.deepEqual(artifacts.filter((row) => !row.fresh), []);
+    t.diagnostic(`${format} restored ${artifacts.length} Cargo units, 0 rebuilt`);
+  }
 });
 
 for (const os of ["macOS", "Windows"]) test(`${os} cache saves prune transient artifacts without disk usage walks and preserve generated outputs`, (t) => {
@@ -3021,13 +3050,7 @@ test("Windows Defender timeout only terminates the matching native worker tree",
 test("Windows package cache restores host and target fingerprints without rebuilding or hiding edits", (t) => {
   const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-x64-build"];
   const cache = windowsCacheScripts(steps);
-  const action = YAML.parse(repoFile(".github/actions/rust-env/action.yml"));
-  const tarOptions = "--blocking-factor=2048 --read-full-records";
-  for (const id of ["main-cache", "cache"]) {
-    assert.equal(action.runs.steps.find((step) => step.id === id).env.TAR_OPTIONS,
-      "${{ runner.os == 'Windows' && '" + tarOptions + "' || env.TAR_OPTIONS }}");
-  }
-  const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+  const prune = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs.steps[0];
   const restore = steps.find((step) => step.run?.includes("gpui-cache-times.py restore")).run;
   if (spawnSync("bash", ["-c", "command -v git && command -v tar && command -v zstd && python3 --version && cargo --version && rustc --version"]).status !== 0) {
     return t.skip("requires cargo, rustc, git, tar, zstd and python3");
@@ -3085,18 +3108,35 @@ for root in ("target", "home dir/.cargo/git/db", "home dir/.cargo/registry/index
             print(path, info.st_mode, info.st_nlink, info.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
 PYTHON
     }
+    touch target/debug/ardia_app_host.pdb target/debug/unrelated.pdb
+    RUNNER_OS=Windows
+    ${prune.run}
+    test -f target/debug/ardia_app_host.pdb
+    test ! -f target/debug/unrelated.pdb
     metadata > before
-    export COPYFILE_DISABLE=1 WINDOWS_CACHE_ZSTD="${save.env.WINDOWS_CACHE_ZSTD}"
+    export COPYFILE_DISABLE=1
     ${cache.pack}
     test "$(find target -mindepth 1)" = target/cargo-cache.tar.zst
     zstd -tq target/cargo-cache.tar.zst
     test ! -e "$HOME/.cargo/registry/index"
     test ! -e "$HOME/.cargo/git/db"
     test -f "$HOME/.cargo/registry/cache/marker"
-    tar --format=pax -cf - target | ZSTD_CLEVEL="${save.env.ZSTD_CLEVEL}" zstd -T2 -q > cache.zst
+    tar --format=pax -cf - target | ZSTD_CLEVEL=1 zstd -T2 -q > cache.zst
     mv target packed
     if tar --version | grep -q "GNU tar"; then
-      TAR_OPTIONS="${tarOptions}" tar -xf cache.zst -P -C "$PWD" --force-local --use-compress-program "zstd -d"
+      ${cache.enableNative}
+      (
+        export PATH="$(cat paths):$PATH" GITHUB_WORKSPACE="$PWD" ARDIA_WINDOWS_CACHE_RESTORE=true ARDIA_PACKED_CACHE=true
+        tar -xf cache.zst -P -C "$PWD" --force-local --use-compress-program "zstd -d" 2> native.log
+        if grep -F "Streaming outer Cargo cache" native.log; then
+          test -d cargo-cache-restore/ready/target
+          test ! -e target
+        else
+          grep -F "Extracting outer Cargo cache with zstd.exe" native.log
+        fi
+        echo invalid > broken.zst
+        if tar -xf broken.zst -P -C "$PWD" --force-local --use-compress-program "zstd -d"; then exit 1; fi
+      )
     else
       zstd -dc cache.zst | tar -xf -
     fi
@@ -3148,14 +3188,7 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.equal(steps[save].with.cache_path, "~/.cargo/registry/index\n~/.cargo/git/db\ntarget\n");
     assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
     assert.doesNotMatch(JSON.stringify(steps.slice(save + 1)), /(?<!core-rs\/)\btarget\b/);
-    assert.equal(steps[save].env.WINDOWS_CACHE_ZSTD, "1");
     assert.equal(steps[save].env.ZSTD_CLEVEL, "1");
-    const dll = steps[save - 1];
-    assert.equal(dll.shell, "pwsh");
-    assert.match(dll.if, /APP_PROFILE == 'ci-package'.*outputs.save == 'true'/);
-    assert.ok(dll.run.includes('$profileDir = "target\\$env:TARGET\\$env:APP_PROFILE"'));
-    assert.match(dll.run, /if \(Test-Path -LiteralPath \$profileDir\) \{\s+Get-ChildItem -LiteralPath \$profileDir -Recurse/);
-    assert.match(dll.run, /-Include "ardia_app_host\*\.dll", "ardia_app_host\*\.pdb" -File -ErrorAction SilentlyContinue \| Remove-Item -Force/);
     const cratesRestore = steps.find((step) => step.id === "crates-cache");
     assert.match(cratesRestore.uses, /^actions\/cache\/restore@/);
     assert.equal(cratesRestore.with.path, "~/.cargo/registry/cache");
@@ -3178,6 +3211,8 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.match(steps[start].run, /Get-Service WinDefend.*Status -ne "Running"/);
     assert.match(steps[start].run, /GITHUB_JOB -like "gpui-\*-build"[^}]+CARGO_HOME[^}]+RUSTUP_HOME[^}]+git\.exe[^}]+rustc\.exe[^}]+lld-link\.exe/);
     const build = steps.findIndex((step) => step.id === "build");
+    assert.match(steps[build].run, /if \[\[ -f "\$profile\/deps\/ardia_app_host\.dll" && ! -s "\$profile\/ardia_app_host\.pdb" \]\]; then[\s\S]*Remove-Item[\s\S]*fi\nprofile_env=/);
+    assert.doesNotMatch(JSON.stringify(steps.slice(build + 1, save)), /ardia_app_host\*\.dll/);
     assert.match(steps[build].run, /--profile "\$APP_PROFILE".*--message-format=json-render-diagnostics/);
     assert.equal(steps[save].with.save, "${{ steps.env.outputs.save }}");
     assert.doesNotMatch(JSON.stringify(steps), /rust-cache-save\/windows/);

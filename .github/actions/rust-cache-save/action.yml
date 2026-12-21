@@ -9,6 +9,8 @@ inputs:
     required: true
   main_scope:
     required: true
+  windows_cache_zstd:
+    default: "true"
   cache_path:
     default: |
       ~/.cargo/registry/index
@@ -34,7 +36,7 @@ runs:
       run: |
         if [ -d target ]; then
           find target -maxdepth 4 -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
-          find target -type f \( -name '*.pdb' -o -name '*.ilk' -o -name '*.exp' \) -delete 2>/dev/null || true
+          find target -type f \( \( -name '*.pdb' ! -name 'ardia_app_host.pdb' \) -o -name '*.ilk' -o -name '*.exp' \) -delete 2>/dev/null || true
         fi
         if [ "$RUNNER_OS" = macOS ]; then
           find target/debug/build -type d -path '*/out/*.dSYM' -prune -exec rm -rf {} + 2>/dev/null || true
@@ -66,6 +68,7 @@ runs:
       shell: bash
       env:
         CACHE_PATHS: ${{ inputs.cache_path }}
+        WINDOWS_CACHE_ZSTD: ${{ inputs.windows_cache_zstd }}
       run: bash "$GITHUB_ACTION_PATH/../rust-env/windows-cache.sh" pack
     - name: Compress native macOS artifacts with long-distance matching
       if: runner.os == 'macOS' && inputs.save == 'true' && startsWith(inputs.key_prefix, 'gpui-macos-v3-')

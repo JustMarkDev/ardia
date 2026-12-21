@@ -9,6 +9,8 @@ inputs:
     default: ""
   lock_hash:
     required: true
+  windows_cache_zstd:
+    default: "true"
   cache_path:
     default: |
       ~/.cargo/registry/index
@@ -78,6 +80,7 @@ runs:
       shell: bash
       env:
         PREFIX: ${{ inputs.cache_prefix }}
+        WINDOWS_CACHE_ZSTD: ${{ inputs.windows_cache_zstd }}
         COMPONENTS: ${{ inputs.components }}
         CACHE_WINDOW_HOURS: ${{ inputs.cache_window_hours }}
         FALLBACK_PREFIX: ${{ inputs.fallback_cache_prefix }}
@@ -128,7 +131,7 @@ runs:
             echo "fallback_base=$FALLBACK_PREFIX$suffix"
           fi
           if [[ ${RUNNER_OS:-} == Windows ]]; then
-            if [[ $PREFIX == gpui-win-app-* ]]; then
+            if [[ ${WINDOWS_CACHE_ZSTD:-} == true || ( -z ${WINDOWS_CACHE_ZSTD:-} && $PREFIX == gpui-win-app-* ) ]]; then
               echo "previous_base=$PREFIX$suffix-tar-v1"
               suffix+="-tar-zstd-v2"
             else
@@ -232,11 +235,23 @@ runs:
           printf "%s\n" "$rc" >"$2.part"
           mv "$2.part" "$2"
         ' metal-toolchain "$log" "$status" >/dev/null 2>&1 </dev/null &
+    - name: Enable native Windows Cargo cache extraction
+      if: runner.os == 'Windows' && inputs.restore_cargo_cache == 'true'
+      shell: bash
+      run: |
+        if command -v zstd.exe >/dev/null && [[ -x "$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe" ]]; then
+          bin="$RUNNER_TEMP/cargo-cache-restore"
+          mkdir -p "$bin"
+          tr -d '\r' < "$GITHUB_ACTION_PATH/windows/zstd" > "$bin/zstd"
+          chmod +x "$bin/zstd"
+          echo "$bin" >> "$GITHUB_PATH"
+        fi
     - id: main-cache
       if: inputs.restore_cargo_cache == 'true' && github.event_name == 'pull_request'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       env:
-        TAR_OPTIONS: ${{ runner.os == 'Windows' && '--blocking-factor=2048 --read-full-records' || env.TAR_OPTIONS }}
+        ARDIA_WINDOWS_CACHE_RESTORE: ${{ runner.os == 'Windows' && runner.debug != '1' }}
+        ARDIA_PACKED_CACHE: "true"
       with:
         path: ${{ inputs.cache_path }}
         key: ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-latest
@@ -245,7 +260,7 @@ runs:
       if: inputs.restore_cargo_cache == 'true' && steps.main-cache.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       env:
-        TAR_OPTIONS: ${{ runner.os == 'Windows' && '--blocking-factor=2048 --read-full-records' || env.TAR_OPTIONS }}
+        ARDIA_WINDOWS_CACHE_RESTORE: ${{ runner.os == 'Windows' && runner.debug != '1' }}
       with:
         path: ${{ inputs.cache_path }}
         key: ${{ steps.key.outputs.base }}-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, inputs.lock_hash) || steps.key.outputs.main_scope }}
