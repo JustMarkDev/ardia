@@ -1378,6 +1378,22 @@ pub(crate) struct A11yState {
     pub(crate) activation_handler: A11yActivationHandler,
 }
 
+pub(crate) fn release_a11y(a11y: &RefCell<Option<A11yState>>, hwnd: HWND) -> bool {
+    let Some(released) = a11y.try_borrow_mut().ok().and_then(|mut slot| slot.take()) else {
+        return false;
+    };
+    drop(released);
+    unsafe {
+        windows::Win32::UI::Accessibility::UiaReturnRawElementProvider(
+            hwnd,
+            WPARAM(0),
+            LPARAM(0),
+            None::<&windows::Win32::UI::Accessibility::IRawElementProviderSimple>,
+        );
+    }
+    true
+}
+
 pub(crate) struct A11yActivationHandler {
     callback: Box<dyn Fn() -> Option<accesskit::TreeUpdate> + Send + 'static>,
 }
@@ -1979,6 +1995,53 @@ mod tests {
     use windows::Win32::UI::WindowsAndMessaging::{
         HTCAPTION, SC_MAXIMIZE, SC_MOVE, SC_RESTORE, SW_MAXIMIZE, SW_NORMAL,
     };
+
+    #[test]
+    fn a_destroyed_window_releases_its_accessibility_tree_exactly_once() {
+        use super::{A11yActionHandler, A11yActivationHandler, A11yState, release_a11y};
+        use std::cell::RefCell;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, IsWindow, WINDOW_EX_STYLE, WS_OVERLAPPED,
+        };
+        use windows::core::w;
+
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("a11y"),
+                WS_OVERLAPPED,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let a11y = RefCell::new(Some(A11yState {
+            adapter: accesskit_windows::Adapter::new(
+                accesskit_windows::HWND(hwnd.0),
+                false,
+                A11yActionHandler(Box::new(|_| {})),
+            ),
+            activation_handler: A11yActivationHandler {
+                callback: Box::new(|| None),
+            },
+        }));
+        let held = a11y.borrow_mut();
+        assert!(!release_a11y(&a11y, hwnd));
+        drop(held);
+        unsafe { DestroyWindow(hwnd) }.unwrap();
+        assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
+        assert!(release_a11y(&a11y, hwnd));
+        assert!(a11y.borrow().is_none());
+        assert!(!release_a11y(&a11y, HWND::default()));
+    }
 
     #[test]
     fn test_double_click_interval() {
