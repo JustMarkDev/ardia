@@ -1,6 +1,7 @@
 package com.ardia.android.browse
 
 import com.ardia.browser.NightShadeMode
+import com.ardia.browser.PageDownload
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -81,6 +82,33 @@ class NightShadeControllerTest {
         assertEquals(SiteDarkChoice.Off, shade.choice("news.example", isPrivate = false))
         assertTrue(shade.resetSite("news.example", isPrivate = false))
         assertEquals(NightShadeMode.Always, shade.mode("news.example", isPrivate = false))
+    }
+
+    @Test
+    fun endingTheSessionDropsOnlyPrivatePrompts() {
+        val shade = NightShadeController(FakeSites())
+        val queue = PendingDownloads()
+        val privateFile = PageDownload("https://secret.example/a", "a", null, 1L, null, null, null, true)
+        val publicFile = privateFile.copy(url = "https://public.example/b", isPrivate = false)
+        queue.offer(privateFile)
+        queue.offer(publicFile)
+        queue.offer(privateFile.copy(url = "https://secret.example/c"))
+
+        clearPrivateSessionState(queue, shade)
+
+        assertEquals(1, queue.size)
+        assertEquals(publicFile, queue.head.value)
+    }
+
+    @Test
+    fun aNewPrivateSessionStartsWithoutOverridesEvenWithoutAnInterveningLookup() {
+        val shade = NightShadeController(FakeSites())
+        shade.setSite(true, "secret.example", isPrivate = true)
+        assertEquals(SiteDarkChoice.On, shade.choice("secret.example", isPrivate = true))
+
+        clearPrivateSessionState(PendingDownloads(), shade)
+
+        assertEquals(SiteDarkChoice.Default, shade.choice("secret.example", isPrivate = true))
     }
 
     @Test

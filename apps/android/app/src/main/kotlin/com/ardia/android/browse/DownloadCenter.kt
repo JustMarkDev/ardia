@@ -39,18 +39,14 @@ class DownloadCenter(
 
     val active: StateFlow<List<DownloadProgress>> = system.active
 
-    private val asking = PendingDownloads()
-    val pending: StateFlow<PageDownload?> = asking.head
+    internal val prompts = PendingDownloads()
+    val pending: StateFlow<PageDownload?> = prompts.head
 
-    fun ask(download: PageDownload): Boolean = asking.offer(download)
+    fun ask(download: PageDownload): Boolean = prompts.offer(download)
 
-    fun confirm(download: PageDownload): Boolean = asking.takeIfHead(download)?.let(::start) ?: false
+    fun confirm(download: PageDownload): Boolean = prompts.takeIfHead(download)?.let(::start) ?: false
 
-    fun decline(download: PageDownload): Boolean = asking.decline(download)
-
-    fun forgetPrivate() {
-        asking.dropWhere { it.isPrivate }
-    }
+    fun decline(download: PageDownload): Boolean = prompts.decline(download)
 
     init {
         scope.launch {

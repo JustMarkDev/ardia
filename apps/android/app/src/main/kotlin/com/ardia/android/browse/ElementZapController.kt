@@ -11,18 +11,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun <P : Any, D : Any> zapDocuments(surface: Flow<Surface>, pages: Flow<P?>, documents: (P) -> Flow<D>): Flow<D?> =
+    combine(surface, pages) { current, shown -> shown.takeIf { current == Surface.Browsing } }
+        .distinctUntilChanged()
+        .flatMapLatest { shown -> shown?.let(documents) ?: flowOf(null) }
+        .distinctUntilChanged()
 
 data class ZapState(
     val host: String,
@@ -46,21 +58,24 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     private var polling: Job? = null
     private var lastSerial = 0L
 
-    @OptIn(ExperimentalCoroutinesApi::class)
     fun watch() {
         scope.launch {
-            browser.shownPage
-                .flatMapLatest { shown -> shown?.state?.map { Triple(shown, it.url, it.loadCompletions) } ?: emptyFlow() }
-                .distinctUntilChanged()
-                .collect { (shown, url, _) ->
-                    val zapping = page
-                    if (zapping != null && (shown !== zapping || hostOf(url) != session?.host)) done()
-                    applyStored(shown)
-                    if (page === shown) {
-                        lastSerial = 0
-                        evaluate(shown, ZapScripts.picker) {}
-                    }
+            zapDocuments(browser.surface, browser.shownPage) { shown ->
+                shown.state.map { Triple(shown, it.url, it.loadCompletions) }
+            }.collectLatest { document ->
+                if (document == null) {
+                    done()
+                    return@collectLatest
                 }
+                val (shown, url, _) = document
+                val zapping = page
+                if (zapping != null && (shown !== zapping || hostOf(url) != session?.host)) done()
+                applyStored(shown)
+                if (page === shown) {
+                    lastSerial = 0
+                    evaluate(shown, ZapScripts.picker) {}
+                }
+            }
         }
     }
 
@@ -75,6 +90,7 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
 
     fun start(target: Page) {
         val host = hostOf(target.state.value.url) ?: return
+        if (browser.surface.value != Surface.Browsing || browser.shownPage.value !== target) return
         done()
         page = target
         session = ZapSession(host)
@@ -143,6 +159,8 @@ class ElementZapController(private val browser: Browser, private val scope: Coro
     private suspend fun applyStored(target: Page) {
         val host = hostOf(target.state.value.url) ?: return
         val selectors = runCatching { elements.list(host).map { it.selector } }.getOrDefault(emptyList()).filter(ZapSelector::isClean)
+        currentCoroutineContext().ensureActive()
+        if (hostOf(target.state.value.url) != host) return
         countsFlow.value = countsFlow.value + (host to selectors.size)
         evaluate(target, ZapScripts.hide(selectors)) {}
     }

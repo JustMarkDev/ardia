@@ -1,5 +1,6 @@
 package com.ardia.android.core
 
+import com.ardia.android.browse.visibleTabs
 import com.ardia.android.ui.DeckMenuWords
 import com.ardia.android.ui.SearchScopeRules
 import com.ardia.android.ui.SiteSearchOutcome
@@ -41,8 +42,8 @@ class SearchDeckCoreTest {
         ),
     )
 
-    private fun open(url: String) = TabAction.Open(
-        OpenRequest(url = url, title = null, origin = TabOrigin.TYPED, isPrivate = false, after = null, selecting = true, spaceId = null, received = null, pinnedKey = null),
+    private fun open(url: String, isPrivate: Boolean = false) = TabAction.Open(
+        OpenRequest(url = url, title = null, origin = TabOrigin.TYPED, isPrivate = isPrivate, after = null, selecting = true, spaceId = null, received = null, pinnedKey = null),
     )
 
     @Test
@@ -89,6 +90,29 @@ class SearchDeckCoreTest {
         assertNull(omnibox.keywordSearchScope("ad"))
         assertTrue(omnibox.removeSiteSearch(site.id))
         assertTrue(omnibox.siteSearches().isEmpty())
+    }
+
+    @Test
+    fun privateCardsFollowCoreDeckOrderAfterSelectingAnOlderTab() = runBlocking {
+        val core = core()
+        try {
+            val tabs = core.tabs()
+            tabs.apply(open("https://public.example/"), 1L)
+            val first = checkNotNull(tabs.apply(open("https://a.example/", true), 2L).opened).id
+            val second = checkNotNull(tabs.apply(open("https://b.example/", true), 3L).opened).id
+            val third = checkNotNull(tabs.apply(open("https://c.example/", true), 4L).opened).id
+            tabs.apply(TabAction.Select(first), 5L)
+            val snapshot = tabs.snapshot()
+            val expected = listOf(first, second, third)
+            assertEquals(expected, snapshot.privates.map { it.id })
+            assertEquals(expected, tabs.deckOrder().filter { it.isPrivate }.map { it.id })
+            assertEquals(expected, snapshot.visibleTabs(true) { tabs.deckOrder() }.map { it.id })
+            val customOrder = listOf(snapshot.open.single(), snapshot.privates[1], snapshot.privates[2], snapshot.privates[0])
+            assertEquals(listOf(second, third, first), snapshot.visibleTabs(true) { customOrder }.map { it.id })
+            assertEquals(expected, snapshot.visibleTabs(true) { error("unavailable") }.map { it.id })
+        } finally {
+            core.close()
+        }
     }
 
     @Test

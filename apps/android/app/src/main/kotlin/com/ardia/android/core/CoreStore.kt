@@ -174,7 +174,7 @@ class CoreStore internal constructor(
     fun deckOrderFor(snapshot: TabsSnapshot): List<Tab> {
         val cached = deckOrderCache
         if (cached != null && cached.first == snapshot.revision) return cached.second
-        val ordered = runCatching { tabs.deckOrder() }.getOrDefault(snapshot.open)
+        val ordered = runCatching { tabs.deckOrder() }.getOrElse { return snapshot.open + snapshot.privates }
         deckOrderCache = snapshot.revision to ordered
         return ordered
     }

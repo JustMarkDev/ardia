@@ -1,5 +1,11 @@
 package com.ardia.android.browse
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,6 +18,29 @@ class ElementZapTest {
     private val main = ZapNode("main", id = "content")
     private val body = ZapNode("body")
     private val chain = listOf(ad, aside, main, body)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun leavingBrowsingOrLosingThePageEndsPickingEvenWhenThePageReturns() = runTest {
+        val surface = MutableStateFlow(Surface.Browsing)
+        val document = MutableStateFlow("first")
+        val shown = MutableStateFlow<MutableStateFlow<String>?>(document)
+        val observed = mutableListOf<String?>()
+        val collector = launch { zapDocuments(surface, shown) { it }.toList(observed) }
+        runCurrent()
+        surface.value = Surface.Deck
+        runCurrent()
+        document.value = "second"
+        runCurrent()
+        surface.value = Surface.Browsing
+        runCurrent()
+        shown.value = null
+        runCurrent()
+        shown.value = document
+        runCurrent()
+        collector.cancel()
+        assertEquals(listOf("first", null, "second", null, "second"), observed)
+    }
 
     @Test
     fun segmentsPreferIdsThenCleanClassesThenPosition() {

@@ -14,6 +14,14 @@ class SearchMorphTest {
     private val pill = Rect(200f, 2200f, 880f, 2296f)
 
     @Test
+    fun switchingToIncognitoKeepsOnlyLocalRowsForTheCurrentQuery() {
+        val results = SearchRows("exam", listOf("local"), listOf("local", "remote"))
+        assertEquals(listOf("local", "remote"), results.shown("exam", incognito = false))
+        assertEquals(listOf("local"), results.shown("exam", incognito = true))
+        assertEquals(emptyList<String>(), results.shown("example", incognito = false))
+    }
+
+    @Test
     fun anchoredSearchRevealsTheEditableFieldWhileTheSheetRises() {
         val opening = TargetBasedAnimation(SearchMorph.openSpec(reduceMotion = false), Float.VectorConverter, 0f, 1f)
         val opacity = (0..300).map { ms ->
