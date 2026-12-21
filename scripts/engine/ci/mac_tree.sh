@@ -68,7 +68,15 @@ wait_all() {
 case "$cmd" in
   prefix)
     [ -n "$generation" ] || { echo "mac_tree: --generation is required" >&2; exit 64; }
-    xcode=$(xcodebuild -version | awk '/Build version/ { print $3 }')
+    dev_dir=${DEVELOPER_DIR:-$(xcode-select -p 2>/dev/null || true)}
+    version_plist=${dev_dir:+$(dirname "$dev_dir")/version.plist}
+    xcode=""
+    if [ -n "$version_plist" ] && [ -r "$version_plist" ] && command -v plutil >/dev/null 2>&1; then
+      xcode=$(plutil -extract ProductBuildVersion raw "$version_plist" 2>/dev/null || true)
+    fi
+    if [[ ! "$xcode" =~ ^[0-9A-Za-z]+$ ]]; then
+      xcode=$(xcodebuild -version | awk '/Build version/ { print $3 }')
+    fi
     sdk=$(xcrun --sdk macosx --show-sdk-version)
     echo "prefix=$stem-$generation-$xcode-$sdk"
     ;;
@@ -129,7 +137,7 @@ case "$cmd" in
         python3 -I "$here/snapshot_index.py" split --root "$root" --parts "$parts" --prefix "$prefix")
     fi
     IFS=$'\t' read -r base_sha count <"$root/.ardia-ci-base.tsv"
-    mkdir -p "$parts/overlay" "$parts/out" "$parts/listing"
+    mkdir -p "$parts/overlay" "$parts/out" "$parts/listing" "$work/digests"
     (
       if [ -f "$root/$out_rel/.siso_fs_state" ]; then
         env -u TRIPWIRE_KEY python3 -I "$here/mtime_rescue.py" --out "$root/$out_rel" --save-mtimes "$parts/out/mtimes.gz"
@@ -138,17 +146,17 @@ case "$cmd" in
     pid_mtimes=$!
     python3 -I "$here/snapshot_index.py" list --root "$root" --exclude "$out_rel/siso_" >"$work/listing.tsv"
     LC_ALL=C awk -F '\t' -v prefix="$out_rel/" 'index($1, prefix) == 1 && ($2 == "0o100000" || $2 == "0o120000") { print $1 }' "$work/listing.tsv" >"$work/out.list"
-    pack_list "$work/out.list" 1 >"$parts/out/part.tar.zst" &
+    pack_list "$work/out.list" 1 | python3 -I "$here/snapshot_index.py" hash-write --out "$parts/out/part.tar.zst" --digest-out "$work/digests/out.json" &
     pid_out=$!
-    zstd -q -9 -T0 -o "$parts/listing/listing.zst" "$work/listing.tsv" &
+    zstd -q -3 -T0 -c "$work/listing.tsv" | python3 -I "$here/snapshot_index.py" hash-write --out "$parts/listing/listing.zst" --digest-out "$work/digests/listing.json" &
     pid_listing=$!
     python3 -I "$here/snapshot_index.py" overlay --base "$root/.ardia-ci-base-listing.tsv" --now "$work/listing.tsv" \
       --exclude "$out_rel" >"$work/overlay.list"
-    pack_list "$work/overlay.list" 1 >"$parts/overlay/part.tar.zst" &
+    pack_list "$work/overlay.list" 1 | python3 -I "$here/snapshot_index.py" hash-write --out "$parts/overlay/part.tar.zst" --digest-out "$work/digests/overlay.json" &
     pid_overlay=$!
     wait_all "$pid_overlay" "$pid_out" "$pid_listing" "$pid_mtimes"
     python3 -I "$here/snapshot_index.py" index --prefix "$prefix" --run "$run" --commit "$commit" --complete "$complete" \
-      --base-sha "$base_sha" --base-count "$count" --base-new "$new_base" --verified-base "$verified" --parts "$parts" >"$parts/index.json"
+      --base-sha "$base_sha" --base-count "$count" --base-new "$new_base" --verified-base "$verified" --parts "$parts" --part-digests "$work/digests" >"$parts/index.json"
     python3 -I "$here/snapshot_index.py" sign --index "$parts/index.json"
     rm -rf "$work"
     ;;

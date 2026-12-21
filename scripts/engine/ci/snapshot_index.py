@@ -8,7 +8,8 @@
   snapshot_index.py reconcile --root R --listing L             removes entries L doesn't have, then fails unless the
                                                                tree's listing equals L
   snapshot_index.py index --prefix P --run ID --commit C --complete true|false --base-sha SHA --base-count N
-                          --base-new 0|1 --parts DIR           the index JSON for the parts in DIR
+                          --base-new 0|1 --parts DIR [--part-digests DIR]  the index JSON for the parts in DIR
+  snapshot_index.py hash-write --out PATH --digest-out PATH    write stdin to PATH while recording its stat-bound SHA-256
   snapshot_index.py keys INDEX                                 name=key lines for the workflow's cache steps
   snapshot_index.py verify --index INDEX --parts DIR           fails unless every part matches its SHA-256
   snapshot_index.py files --index INDEX --parts DIR --part P   the part's files, in order
@@ -135,7 +136,46 @@ def reconcile(root, listing_path):
                  f"(first: {(missing + differ)[:5]})")
 
 
-def build_index(prefix, run, commit, complete, base_sha, base_count, base_new, parts, verified=None):
+def hash_write(source, out_path, digest_out):
+    h = hashlib.sha256()
+    with open(out_path, "wb") as target:
+        while chunk := source.read(4 << 20):
+            target.write(chunk)
+            h.update(chunk)
+    st = os.lstat(out_path)
+    record = {
+        "sha256": h.hexdigest(),
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "ino": st.st_ino,
+        "dev": st.st_dev,
+    }
+    tmp = f"{digest_out}.tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(record, handle, sort_keys=True)
+    os.replace(tmp, digest_out)
+
+
+def part_digest(path, digest_path):
+    if digest_path and os.path.isfile(digest_path) and not os.path.islink(digest_path):
+        try:
+            entry = json.loads(pathlib.Path(digest_path).read_text())
+            st = os.lstat(path)
+        except (OSError, ValueError):
+            entry = None
+            st = None
+        if (isinstance(entry, dict) and st is not None and stat.S_ISREG(st.st_mode)
+                and st.st_size == entry.get("size")
+                and st.st_mtime_ns == entry.get("mtime_ns")
+                and st.st_ino == entry.get("ino")
+                and st.st_dev == entry.get("dev")
+                and isinstance(entry.get("sha256"), str)
+                and re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])):
+            return entry["sha256"]
+    return tree_scan.digest(path)
+
+
+def build_index(prefix, run, commit, complete, base_sha, base_count, base_new, parts, verified=None, part_digests=None):
     if not re.fullmatch(r"engine-(mac|mac-x64|win-arm64)-[A-Za-z0-9._-]+", prefix) or not re.fullmatch(r"[0-9]+(-[0-9]+)+", run):
         sys.exit("snapshot: bad --prefix or --run")
     index = {"format": 1, "prefix": prefix, "run": run, "commit": commit, "complete": complete == "true",
@@ -143,7 +183,14 @@ def build_index(prefix, run, commit, complete, base_sha, base_count, base_new, p
                       "keys": [f"{prefix}-base-{base_sha[:16]}-{i}" for i in range(1, int(base_count) + 1)]}}
     other_paths = {part: part_files(index, parts, part)[0] for part in ("overlay", "out", "listing")}
     with concurrent.futures.ThreadPoolExecutor(max_workers=SLOTS + 3) as pool:
-        part_futures = {part: pool.submit(tree_scan.digest, path) for part, path in other_paths.items()}
+        part_futures = {
+            part: pool.submit(
+                part_digest,
+                path,
+                os.path.join(part_digests, f"{part}.json") if part_digests else None,
+            )
+            for part, path in other_paths.items()
+        }
         if base_new == "1" and not verified:
             index["base"]["pieces"] = list(pool.map(tree_scan.digest, part_files(index, parts, "base")))
         elif verified and verified["sha256"] == base_sha and len(verified["pieces"]) == int(base_count):
@@ -271,7 +318,7 @@ def validate_keys(index, prefix=None):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["list", "split", "overlay", "reconcile", "index", "keys", "verify", "files", "sign", "check-signature"])
+    p.add_argument("command", choices=["list", "split", "overlay", "reconcile", "index", "hash-write", "keys", "verify", "files", "sign", "check-signature"])
     p.add_argument("index_file", nargs="?")
     p.add_argument("--root")
     p.add_argument("--exclude", action="append", default=[])
@@ -286,6 +333,9 @@ def main():
     p.add_argument("--base-count")
     p.add_argument("--base-new")
     p.add_argument("--parts")
+    p.add_argument("--part-digests")
+    p.add_argument("--out")
+    p.add_argument("--digest-out")
     p.add_argument("--verified-base")
     p.add_argument("--index")
     p.add_argument("--part", choices=["base", "overlay", "out", "listing"])
@@ -293,6 +343,10 @@ def main():
 
     if a.command == "list":
         emit(listing(a.root, a.exclude))
+    elif a.command == "hash-write":
+        if not a.out or not a.digest_out:
+            sys.exit("snapshot: hash-write needs --out and --digest-out")
+        hash_write(sys.stdin.buffer, a.out, a.digest_out)
     elif a.command == "overlay":
         base, now = read(a.base), read(a.now)
         for rel, row in sorted(now.items()):
@@ -306,7 +360,10 @@ def main():
         verified = json.loads(a.verified_base) if a.verified_base else None
         if verified:
             check_signature(verified, a.prefix)
-        index = build_index(a.prefix, a.run, a.commit, a.complete, a.base_sha, a.base_count, a.base_new, a.parts, verified)
+        index = build_index(
+            a.prefix, a.run, a.commit, a.complete, a.base_sha, a.base_count, a.base_new, a.parts,
+            verified, a.part_digests,
+        )
         print(json.dumps(index, sort_keys=True))
     elif a.command == "keys":
         keys, complete = validate_keys(json.load(open(a.index_file)))

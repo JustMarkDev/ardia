@@ -12,11 +12,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 CI = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CI))
 
+import snapshot_index  # noqa: E402
 import sync_tree  # noqa: E402
 
 KEY = "k" * 40
@@ -1033,6 +1035,65 @@ class MacTreeTest(Scratch):
         run(CI / "snapshot_index.py", "sign", "--index", bad_parts / "index.json", env={"TRIPWIRE_KEY": KEY})
         failed = self.mac_tree("unpack", "--root", self.tmp / "restored-bad", "--parts", bad_parts, check=False)
         self.assertNotEqual(failed.returncode, 0)
+
+    def test_hash_write_and_stat_checked_part_digests_avoid_rereading_parts(self):
+        parts = self.tmp / "hw-parts"
+        digests = self.tmp / "hw-digests"
+        digests.mkdir()
+        (parts / "base-1").mkdir(parents=True)
+        (parts / "base-1/piece").write_bytes(b"base")
+        payloads = {
+            "overlay": (parts / "overlay/part.tar.zst", b"overlay-bytes"),
+            "out": (parts / "out/part.tar.zst", b"out-bytes" * 100),
+            "listing": (parts / "listing/listing.zst", b"listing-bytes"),
+        }
+        for name, (dest, data) in payloads.items():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            proc = subprocess.run(
+                [sys.executable, "-I", str(CI / "snapshot_index.py"), "hash-write",
+                 "--out", str(dest), "--digest-out", str(digests / f"{name}.json")],
+                input=data, capture_output=True, check=True,
+            )
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(dest.read_bytes(), data)
+        base_sha = hashlib.sha256(b"base").hexdigest()
+        verified = {"sha256": base_sha, "pieces": [base_sha]}
+        with mock.patch.object(snapshot_index.tree_scan, "digest", side_effect=AssertionError("unexpected disk re-read")):
+            idx = snapshot_index.build_index(
+                "engine-mac-g-x-27", "9-1", "abc", "true", base_sha, "1", "0", str(parts), verified, str(digests),
+            )
+        for name, (_, data) in payloads.items():
+            self.assertEqual(idx[name]["sha256"], hashlib.sha256(data).hexdigest())
+        out_path = payloads["out"][0]
+        out_path.write_bytes(b"mutated-after-hash-write")
+        self.assertEqual(
+            snapshot_index.part_digest(str(out_path), str(digests / "out.json")),
+            hashlib.sha256(b"mutated-after-hash-write").hexdigest(),
+        )
+
+    def test_mac_tree_prefix_reads_version_plist_without_xcodebuild_and_falls_back(self):
+        fake_xcode = self.tmp / "Xcode.app/Contents"
+        dev_dir = fake_xcode / "Developer"
+        dev_dir.mkdir(parents=True)
+        (fake_xcode / "version.plist").write_text("stub-plist")
+        stub_bin = self.tmp / "stub-bin"
+        stub_bin.mkdir()
+        write(stub_bin / "plutil", "#!/bin/sh\necho 27A9275\n", 0o755)
+        write(stub_bin / "xcrun", "#!/bin/sh\necho 27.0\n", 0o755)
+        write(stub_bin / "xcodebuild", "#!/bin/sh\nexit 99\n", 0o755)
+        env = dict(os.environ, DEVELOPER_DIR=str(dev_dir), PATH=f"{stub_bin}:{os.environ.get('PATH', '')}")
+        res = subprocess.run(
+            ["bash", str(CI / "mac_tree.sh"), "prefix", "--generation", "gen1"],
+            capture_output=True, text=True, env=env, check=True,
+        )
+        self.assertEqual(res.stdout.strip(), "prefix=engine-mac-gen1-27A9275-27.0")
+        (fake_xcode / "version.plist").unlink()
+        write(stub_bin / "xcodebuild", "#!/bin/sh\nprintf 'Xcode 27.0\\nBuild version 27B100\\n'\n", 0o755)
+        res_fallback = subprocess.run(
+            ["bash", str(CI / "mac_tree.sh"), "prefix", "--generation", "gen1"],
+            capture_output=True, text=True, env=env, check=True,
+        )
+        self.assertEqual(res_fallback.stdout.strip(), "prefix=engine-mac-gen1-27B100-27.0")
 
 
 class UnpackArtifactTest(Scratch):
