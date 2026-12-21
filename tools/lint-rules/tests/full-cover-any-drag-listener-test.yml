@@ -1,0 +1,40 @@
+id: full-cover-any-drag-listener
+valid:
+  - |
+    fn targets(cx: &mut App) -> impl IntoElement {
+        let dragging = cx.has_active_drag();
+        div()
+            .absolute()
+            .inset_0()
+            .when(cx.active_drag_value::<TabDrag>().is_some(), |this| this.on_drop(on_drop))
+            .when(dragging, |this| this.opacity(0.5))
+    }
+  - |
+    fn row(cx: &mut App) -> impl IntoElement {
+        let dragging = cx.has_active_drag();
+        div().relative().when(dragging, |this| this.on_drop(on_drop))
+    }
+  - |
+    fn container(cx: &mut App) -> impl IntoElement {
+        div().absolute().inset_0().when(cx.has_active_drag(), |this| {
+            this.child(div().size_4().on_click(click))
+        })
+    }
+invalid:
+  - |
+    fn targets(cx: &mut App) -> impl IntoElement {
+        let dragging = cx.has_active_drag();
+        div()
+            .id("pane-drop-targets")
+            .absolute()
+            .inset_0()
+            .when(dragging, |this| {
+                let mover = lander.clone();
+                this.on_drag_move(on_move).on_drop(on_drop)
+            })
+            .child(preview)
+    }
+  - |
+    fn layer(cx: &mut App) -> impl IntoElement {
+        div().absolute().inset_0().when(cx.has_active_drag(), |this| this.on_drop(on_drop))
+    }

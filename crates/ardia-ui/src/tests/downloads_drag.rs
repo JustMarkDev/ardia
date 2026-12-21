@@ -8,7 +8,7 @@ use gpui::{
     TestAppContext,
 };
 
-use super::support::{InWindow, popover};
+use super::support::{InWindow, SteppedClock, popover};
 use crate::mock::HostCall;
 use crate::primitives::file_drag::PrivateFileDrag;
 use crate::tests::support::Browser;
@@ -490,4 +490,161 @@ fn a_file_dragged_out_of_downloads_survives_switching_apps_mid_drag(cx: &mut Tes
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum PageLayout {
+    DockedSidebar,
+    FloatingSidebar,
+    TopTabs,
+}
+
+fn browser_on_a_page(cx: &mut TestAppContext, layout: PageLayout) -> Browser {
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "https://upload.example/");
+    let raw = std::ptr::NonNull::<u32>::dangling().as_ptr() as usize;
+    browser.host.set_native_views(
+        tab,
+        Some(ardia_engine::NativeViewHandle(raw as *mut std::ffi::c_void)),
+        None,
+    );
+    match layout {
+        PageLayout::DockedSidebar => {}
+        PageLayout::FloatingSidebar => {
+            super::sidebar_peek_holds::hide_sidebar(&browser, cx);
+            super::sidebar_peek_holds::peek_out(&browser, cx);
+        }
+        PageLayout::TopTabs => browser.keys(cx, "shift-cmd-s"),
+    }
+    browser.redraw(cx);
+    browser
+}
+
+fn move_held(browser: &Browser, cx: &mut TestAppContext, position: Point<Pixels>) {
+    cx.in_window(browser.handle.into(), |_, window, cx| {
+        window.dispatch_event(
+            MouseMoveEvent {
+                position,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::none(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    browser.redraw(cx);
+}
+
+fn download_reaches_the_page(cx: &mut TestAppContext, layout: PageLayout, source: DragOutSource) {
+    let _clock = SteppedClock::start();
+    let dir = scratch(&format!("page-drag-{layout:?}-{source:?}"));
+    let file = dir.join("held.docx");
+    std::fs::write(&file, b"docx").expect("file");
+    let browser = browser_on_a_page(cx, layout);
+    add(
+        &browser,
+        cx,
+        download("held", &file, DownloadState::Finished, 1_000.0),
+    );
+    let page = browser.drawn(cx, "page").center();
+    let at = press_point(&browser, cx, source);
+    let mut visual = browser.visual(cx);
+    visual.accept_external_drags();
+    visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    move_held(&browser, cx, gpui::point(at.x - gpui::px(12.), at.y));
+    assert!(still_dragging(&browser, cx));
+    assert!(
+        browser.visual(cx).external_drag_files().is_empty(),
+        "the file stays in the window over its own chrome"
+    );
+    move_held(&browser, cx, page);
+    assert_eq!(
+        browser.visual(cx).external_drag_files(),
+        vec![(file, false)],
+        "over the page the platform carries the file itself"
+    );
+    assert!(!still_dragging(&browser, cx));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn another_apps_file_reaches_the_page(cx: &mut TestAppContext, layout: PageLayout) {
+    let _clock = SteppedClock::start();
+    let dir = scratch(&format!("chrome-crossing-{layout:?}"));
+    let saved = dir.join("saved.png");
+    std::fs::write(&saved, b"png").expect("file");
+    let browser = browser_on_a_page(cx, layout);
+    add(
+        &browser,
+        cx,
+        download("saved", &saved, DownloadState::Finished, 1_000.0),
+    );
+    let page = browser.drawn(cx, "page").center();
+    let chrome = button(&browser, cx);
+    let mut visual = browser.visual(cx);
+    visual.simulate_event(gpui::FileDropEvent::Entered {
+        position: chrome,
+        paths: gpui::ExternalPaths(smallvec::smallvec![PathBuf::from("/tmp/report.docx")]),
+    });
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert!(still_dragging(&browser, cx));
+    assert!(
+        cx.hit_test_native_view(browser.handle.into(), page)
+            .is_some(),
+        "the page takes the drag once it is over it"
+    );
+    browser
+        .visual(cx)
+        .simulate_event(gpui::FileDropEvent::Exited);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[gpui::test]
+fn a_downloads_row_reaches_the_page_beside_a_docked_sidebar(cx: &mut TestAppContext) {
+    download_reaches_the_page(cx, PageLayout::DockedSidebar, DragOutSource::PopoverRow);
+}
+
+#[gpui::test]
+fn a_downloads_row_reaches_the_page_under_a_floating_sidebar(cx: &mut TestAppContext) {
+    download_reaches_the_page(cx, PageLayout::FloatingSidebar, DragOutSource::PopoverRow);
+}
+
+#[gpui::test]
+fn a_downloads_row_reaches_the_page_below_top_tabs(cx: &mut TestAppContext) {
+    download_reaches_the_page(cx, PageLayout::TopTabs, DragOutSource::PopoverRow);
+}
+
+#[gpui::test]
+fn the_downloads_circle_reaches_the_page_beside_a_docked_sidebar(cx: &mut TestAppContext) {
+    download_reaches_the_page(cx, PageLayout::DockedSidebar, DragOutSource::ToolbarButton);
+}
+
+#[gpui::test]
+fn the_downloads_circle_reaches_the_page_under_a_floating_sidebar(cx: &mut TestAppContext) {
+    download_reaches_the_page(
+        cx,
+        PageLayout::FloatingSidebar,
+        DragOutSource::ToolbarButton,
+    );
+}
+
+#[gpui::test]
+fn the_downloads_circle_reaches_the_page_below_top_tabs(cx: &mut TestAppContext) {
+    download_reaches_the_page(cx, PageLayout::TopTabs, DragOutSource::ToolbarButton);
+}
+
+#[gpui::test]
+fn another_apps_file_reaches_the_page_after_crossing_a_docked_sidebar(cx: &mut TestAppContext) {
+    another_apps_file_reaches_the_page(cx, PageLayout::DockedSidebar);
+}
+
+#[gpui::test]
+fn another_apps_file_reaches_the_page_after_crossing_a_floating_sidebar(cx: &mut TestAppContext) {
+    another_apps_file_reaches_the_page(cx, PageLayout::FloatingSidebar);
+}
+
+#[gpui::test]
+fn another_apps_file_reaches_the_page_after_crossing_top_tabs(cx: &mut TestAppContext) {
+    another_apps_file_reaches_the_page(cx, PageLayout::TopTabs);
 }

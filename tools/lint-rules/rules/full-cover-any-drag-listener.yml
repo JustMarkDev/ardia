@@ -1,0 +1,38 @@
+id: full-cover-any-drag-listener
+language: rust
+severity: error
+message: "a full-cover absolute layer that takes drops during any drag hides the page from a file drag"
+note: "cx.has_active_drag() is true for file drags too, and a layer with drop listeners over the page keeps Window::hit_test_native_view from finding it, so a dragged download never becomes a platform drag and a file from another app never reaches the page (#12945). Gate the listeners on the drag they take: .when(cx.active_drag_value::<TabDrag>().is_some(), ...)."
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/test_support.rs
+  - third_party/**
+rule:
+  all:
+    - matches: spine-absolute
+    - matches: spine-inset_0
+    - any:
+        - pattern: $E.when($C.has_active_drag(), $BODY)
+        - all:
+            - pattern: $E.when($LIVE, $BODY)
+            - inside:
+                stopBy: end
+                kind: function_item
+                has:
+                  stopBy: end
+                  pattern: let $LIVE = $C.has_active_drag();
+    - has:
+        field: arguments
+        has:
+          kind: closure_expression
+          has:
+            field: body
+            any:
+              - matches: spine-pointer-listener
+              - kind: block
+                has:
+                  matches: spine-pointer-listener
+    - not:
+        matches: in-test-code

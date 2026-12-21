@@ -1113,7 +1113,7 @@ impl RenderOnce for PaneDropTargets {
             .id("pane-drop-targets")
             .absolute()
             .inset_0()
-            .when(dragging, |this| {
+            .when(cx.active_drag_value::<TabDrag>().is_some(), |this| {
                 let mover = Rc::clone(&lander);
                 let dropper = Rc::clone(&lander);
                 this.on_drag_move(move |event: &DragMoveEvent<TabDrag>, window, cx| {

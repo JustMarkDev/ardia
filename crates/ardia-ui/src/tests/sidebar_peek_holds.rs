@@ -9,7 +9,7 @@ use super::usage_sharing::sharing_on;
 use crate::UiHost;
 use crate::msg::Msg;
 
-fn hide_sidebar(browser: &Browser, cx: &mut TestAppContext) {
+pub(super) fn hide_sidebar(browser: &Browser, cx: &mut TestAppContext) {
     browser.keys(cx, "cmd-s");
     browser.update(cx, |view, _, _| view.snap_dock(0.0));
     browser.redraw(cx);
@@ -50,7 +50,7 @@ fn settles(browser: &Browser, cx: &mut TestAppContext) {
     browser.redraw(cx);
 }
 
-fn peek_out(browser: &Browser, cx: &mut TestAppContext) {
+pub(super) fn peek_out(browser: &Browser, cx: &mut TestAppContext) {
     browser.update(cx, |view, window, cx| {
         view.handle(Msg::EdgeHover(false), window, cx);
         view.handle(Msg::EdgeHover(true), window, cx);

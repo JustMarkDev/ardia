@@ -2,7 +2,7 @@ id: full-cover-listener
 language: rust
 severity: error
 message: "a full-cover absolute layer with pointer listeners swallows clicks meant for the page beneath"
-note: "Attach the listeners only while a drag is live (.when(cx.has_active_drag(), ...)), or make the layer a deliberate blocker with .occlude() (modal scrims; a scrim inside an occluding or deferred overlay is accepted). This is the page-click regression class. Allowed: window/frozen_page.rs, a click-to-activate stand-in drawn instead of a frozen page, so there is no live page beneath it."
+note: "Attach the listeners only while a drag they take is live (.when(cx.active_drag_value::<TabDrag>().is_some(), ...)), or make the layer a deliberate blocker with .occlude() (modal scrims; a scrim inside an occluding or deferred overlay is accepted). This is the page-click regression class. Allowed: window/frozen_page.rs, a click-to-activate stand-in drawn instead of a frozen page, so there is no live page beneath it."
 ignores:
   - crates/**/tests/**
   - crates/**/tests.rs
