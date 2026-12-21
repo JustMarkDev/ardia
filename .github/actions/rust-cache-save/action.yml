@@ -44,11 +44,11 @@ runs:
         pids=()
         (
           if [ -d target ]; then
-            find target -maxdepth 4 -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
+            find target -maxdepth 4 -type d \( -name deps -o -name .fingerprint \) -prune -o -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
           fi
           if [ "${RUNNER_OS:-}" = macOS ]; then
             if [ -d target/debug/build ]; then
-              find target/debug/build -type d -path '*/out/*.dSYM' -prune -exec rm -rf {} + 2>/dev/null || true
+              find target/debug/build -maxdepth 4 -type d -path '*/out/*.dSYM' -prune -exec rm -rf {} + 2>/dev/null || true
             fi
           elif [ "${RUNNER_OS:-}" = Windows ]; then
             if [ -d target ]; then
@@ -86,7 +86,7 @@ runs:
       run: |
         bin="$RUNNER_TEMP/gpui-macos-zstd"
         mkdir -p "$bin"
-        printf '%s\n' '#!/bin/bash' 'exec zstd -T0 --long=27 "$@"' > "$bin/zstdmt"
+        printf '%s\n' '#!/bin/bash' 'exec zstd -T0 -1 --long=27 "$@"' > "$bin/zstdmt"
         chmod +x "$bin/zstdmt"
         echo "$bin" >> "$GITHUB_PATH"
     - if: inputs.save == 'true'
