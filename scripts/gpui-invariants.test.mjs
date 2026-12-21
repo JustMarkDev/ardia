@@ -5587,3 +5587,49 @@ test("the Mac Peek's Genie plays the numbers spec/peek-motion.md gives it", () =
   ];
   assert.deepEqual(says.filter((text) => !spec.includes(text)), []);
 });
+
+test("promised files and bare images reach both GPUI's hosted view and the page's web view, which receives each promise before it drops (#12928)", () => {
+  const series = read("engine/patches/series").split("\n");
+  assert.ok(series.includes("chromium chromium-promised-file-drops.patch mac"), "the promised-file drop patch is in the mac series");
+  const added = read("engine/patches/chromium-promised-file-drops.patch")
+    .split("\n")
+    .filter((line) => /^[+ ]/.test(line) && !line.startsWith("+++"))
+    .map((line) => line.slice(1))
+    .join("\n");
+  const engineTypes = added.split("NSArray<NSString*>* ArdiaPromisedFileAndImageDragTypes() {")[1]?.split("\n}\n")[0];
+  assert.ok(engineTypes, "the web view names the promised file and image types it registers");
+  assert.match(engineTypes, /NSFilePromiseReceiver\.readableDraggedTypes/);
+  assert.match(engineTypes, /NSPasteboardTypePNG, NSPasteboardTypeTIFF/);
+  assert.match(added, /registerForDraggedTypes:\[@\[[\s\S]*?\] arrayByAddingObjectsFromArray:ArdiaPromisedFileAndImageDragTypes\(\)\]\]/);
+  const enter = added.split("[self ardiaPlacePromisedFilesInDropData:dropData")[1];
+  assert.match(enter ?? "", /^\s*fromPasteboard:sender\.draggingPasteboard\];\n\s*_host->SetDropData\(dropData\);/, "placeholders are in the drop data before the page sees the drag");
+  const receive = added.split("- (BOOL)ardiaReceivePromisedFiles:")[1]?.split("\n- (")[0] ?? "";
+  assert.match(receive, /receivePromisedFilesAtDestination:/);
+  assert.doesNotMatch(receive, /PerformDragOperation/, "the drop waits for every promised file");
+  assert.match(receive, /receivePromisedFilesAtDestination:staging/, "every receiver of a drag writes into the one staging folder");
+  const pin = added.split("bool ArdiaPinPromisedFile(NSURL* written, NSURL* delivered) {")[1]?.split("\n}\n")[0] ?? "";
+  assert.match(pin, /O_RDONLY \| O_NOFOLLOW[\s\S]*fstat\(from, &status\) != 0 \|\| !S_ISREG\(status\.st_mode\)[\s\S]*O_CREAT \| O_EXCL \| O_NOFOLLOW[\s\S]*fcopyfile\(from, to/,
+    "a promised file reaches the page only as a private copy of a regular file opened without following links");
+  const answered = added.split("- (void)ardiaPromisedFile:(NSUInteger)index")[1]?.split("\n- (")[0] ?? "";
+  assert.match(answered, /std::max<NSUInteger>\(1, drop\.receivers\[each\]\.fileNames\.count\)[\s\S]*return;[\s\S]*\[self ardiaFinishPromisedDrop:generation\]/,
+    "a drop waits for every file each receiver promised");
+  assert.match(added, /if \(dropData\.did_originate_from_renderer \|\| !dropData\.filenames\.empty\(\)\) \{\s*return;\s*\}/,
+    "a promise or bare image wins over file contents, which Chromium strips from a drag no renderer started");
+  assert.match(added, /bool ArdiaWriteDroppedImage\(NSData\* data, NSURL\* delivered\) \{[\s\S]*?O_CREAT \| O_EXCL \| O_NOFOLLOW/,
+    "bare image data reaches the page only as its own private file");
+  const finish = added.split("- (void)ardiaFinishPromisedDrop:(uint64_t)generation {")[1]?.split("\n- (")[0] ?? "";
+  assert.match(finish, /if \(!complete \|\| !current\) \{\s*ArdiaRemoveDropFolders\(@\[ drop\.folder \]\);[\s\S]*_host->DraggingExited\(\);[\s\S]*return;\s*\}[\s\S]*@"staging"[\s\S]*_host->PerformDragOperation/,
+    "a drop goes to the page only when every promise arrived, staging goes once it ends, and a failed or abandoned one is removed");
+  assert.match(added, /\[self cancelDelayedSetWebContentsOccluded\];\n  \[self ardiaRemoveDropFolders\];\n\}/, "the view removes the folders it delivered when it goes away");
+  assert.match(added, /preferredFilenameExtension/, "a fallback name takes its extension from the promised type");
+
+  const gpui = withoutComments(read("third_party/gpui/gpui_macos/src/window/external_drop.rs"));
+  const registered = gpui.split("pub(super) fn dragged_types()")[1]?.split("\n}\n")[0] ?? "";
+  assert.match(registered, /NSPasteboardTypePNG,\s*NSPasteboardTypeTIFF,/);
+  assert.match(registered, /types\.extend\(IMAGE_DRAG_TYPES\.iter\(\)/);
+  assert.match(registered, /types\.extend\(promised_file_drag_types\(\)\)/);
+  assert.match(gpui, /msg_send!\[class!\(NSFilePromiseReceiver\), readableDraggedTypes\]/);
+  const gpuiImages = quoted(gpui.split("const IMAGE_DRAG_TYPES")[1]?.split("];")[0] ?? "");
+  const engineImages = matches(engineTypes, /@"([^"]+)"/g);
+  assert.deepEqual(gpuiImages, engineImages, "GPUI forwards every image type the web view takes");
+});

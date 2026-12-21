@@ -31,6 +31,7 @@ chromium chromium-global-trace-id-64bit.patch
 chromium chromium-drag-start-event-id.patch
 chromium chromium-devtools-control-token.patch
 chromium chromium-drag-always-ends.patch
+chromium chromium-promised-file-drops.patch mac
 chromium chromium-widget-presentation-callback.patch
 chromium chromium-copy-popup-output-scale.patch mac,linux
 chromium chromium-capture-wake-lock-awake-only.patch

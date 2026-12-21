@@ -354,6 +354,7 @@ a Windows build needs.
 | `chromium-drag-start-event-id.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-devtools-control-token.patch` | applies | OS-neutral | Shared; nothing more |
 | `chromium-drag-always-ends.patch` | applies | Mac and shared | OS-neutral; applies as on the Mac |
+| `chromium-promised-file-drops.patch` | left out (`mac`) | Mac only | Changes only `WebContentsViewCocoa`; Windows already takes virtual-file drops (`FileGroupDescriptor`/`FileContents`) through `OSExchangeDataProviderWin` |
 | `chromium-widget-presentation-callback.patch` | applies | OS-neutral | Shared; `ac_cli_screenshot_frames.cc` builds on Windows and calls `ForceRedrawAndNotifyPresentation`, and sharing it keeps `platform_widget.mojom`, `widget_base.*`, `render_widget_host*`, and `mock_widget.*` aligned for `chromium-blink-page-snapshot.patch` with zero hunk offsets |
 | `chromium-copy-popup-output-scale.patch` | left out (`mac,linux`) | OS-neutral | Its fix places a popup or unbounded window in a copy whose output is scaled away from the device pixels, which only `tabs.screenshot`'s `maxEdge` asks for, and the Windows layer doesn't compile `ac_cli_screenshot.cc`, so taking it would move the Windows key and change nothing |
 | `chromium-capture-wake-lock-awake-only.patch` | applies | OS-neutral | Shared; nothing more |
