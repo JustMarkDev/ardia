@@ -44,6 +44,7 @@ const holdSwipeBack = (label) => [
 ];
 
 const MEDIA_PAGE = new URL("./film-flow-media.html", import.meta.url).href;
+const PEEK_PAGE = new URL("./film-flow-peek.html", import.meta.url).href;
 const FORK_PAGE = new URL("./film-flow-fork.html", import.meta.url).href;
 const tabListAt = { x: 130, y: 360 };
 const listStep = (phase, dy) => ({ type: "scroll", native: true, ...tabListAt, dx: 0, dy, phase });
@@ -447,6 +448,35 @@ export const SCENARIOS = Object.freeze({
     keyframes: [
       { label: "alone", atSec: 0.4 },
       { label: "merged", atSec: 4.0 },
+    ],
+  },
+  peek: {
+    name: "peek",
+    description: "Shift-click a link near the top left to Peek it, close it, then Peek and close a link near the bottom right, so the card grows out of and folds back into each link",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", peekModifier: "shift" },
+      env: {},
+    },
+    actions: [
+      { type: "rpc", method: "new_tab", params: { url: PEEK_PAGE }, saveAs: "source", label: "open-source" },
+      { type: "wait", ms: 1500, label: "settle-source" },
+      { type: "rpc", method: "tabs.click", params: { tab: "$source.tab", x: 120, y: 70, modifiers: 8, force: true }, label: "peek-top-left", motionMs: 300 },
+      { type: "wait", ms: 1600, label: "settle-top-left" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "escape" }] }, label: "close-top-left", motionMs: 200 },
+      { type: "wait", ms: 1000, label: "settle-closed" },
+      { type: "rpc", method: "tabs.click", params: { tab: "$source.tab", x: 900, y: 640, modifiers: 8, force: true }, label: "peek-bottom-right", motionMs: 300 },
+      { type: "wait", ms: 1600, label: "settle-bottom-right" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "escape" }] }, label: "close-bottom-right", motionMs: 200 },
+      { type: "wait", ms: 1000, label: "settle-final" },
+    ],
+    keyframes: [
+      { label: "source", atSec: 1.2 },
+      { label: "top-left-open", atSec: 3.2 },
+      { label: "bottom-right-open", atSec: 6.0 },
     ],
   },
   "split-view": {

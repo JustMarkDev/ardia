@@ -4800,7 +4800,7 @@ impl BrowserWindowView {
                 .natives
                 .attach(&tab.id, false, handle, page_bg, window, cx);
             if let Some(view) = &page {
-                view.set_scales_by_layer(tab.live.peek);
+                self.place_page_view(view, &tab, layout, window);
             }
             if let Some(view) = &page {
                 self.watch_page_focus(&tab.id, view, window, cx);
@@ -6398,14 +6398,17 @@ impl BrowserWindowView {
                 active_id.as_ref().filter(|_| !root_replaced),
                 |this, tab| {
                     let pane = self.active_pane(page, tab);
-                    this.children(self.overlays.render(
-                        &chrome,
-                        pane,
-                        tab,
-                        &pane_overlay,
-                        now,
-                        &self.overlay_stage,
-                    ))
+                    let undimmable = self.peek_motion.motion().warping();
+                    this.when(!undimmable, |this| {
+                        this.children(self.overlays.render(
+                            &chrome,
+                            pane,
+                            tab,
+                            &pane_overlay,
+                            now,
+                            &self.overlay_stage,
+                        ))
+                    })
                     .children(self.swipe.render(&chrome, pane, swipe_closes, now))
                     .children(self.other_pane_marks(
                         &chrome,

@@ -44,7 +44,9 @@ use std::{
 };
 
 mod first_responder;
+mod mesh;
 mod staging;
+mod warp_sheet;
 
 use first_responder::{
     FIRST_RESPONDER_REQUESTS, Responder, holder_of, input_target_for_focus, may_take_input,
@@ -159,8 +161,153 @@ struct AttachedView {
     corner_radii: [f64; 4],
     corners: CornerShape,
     responder: Option<*const AnyObject>,
+    warp: WarpState,
     /// Keeps gestures over attached views reaching GPUI while any view is attached.
     _gesture_monitor: Option<Rc<GestureMonitor>>,
+}
+
+#[derive(Default)]
+struct WarpState {
+    wanted: Option<gpui::NativeViewWarp>,
+    dirty: bool,
+    shown: bool,
+    image: Option<usize>,
+}
+
+enum WarpJob {
+    Keep,
+    Apply(gpui::NativeViewWarp, bool),
+    Clear,
+}
+
+pub(super) fn warp_available() -> bool {
+    mesh::available()
+}
+
+pub(super) fn set_warp(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    id: NativeViewId,
+    warp: Option<gpui::NativeViewWarp>,
+) {
+    let mut lock = window_state.lock();
+    if let Some(attached) = lock
+        .native_views
+        .views
+        .iter_mut()
+        .find(|attached| attached.id == id)
+        && attached.warp.wanted != warp
+    {
+        attached.warp.wanted = warp;
+        attached.warp.dirty = true;
+    }
+}
+
+fn page_space(placement: &Placement, top_down: bool) -> warp_sheet::LayerSpace {
+    let [container_x, container_y, _, _] = placement.container;
+    let [view_x, view_y, view_width, view_height] = placement.view;
+    warp_sheet::LayerSpace {
+        origin: [container_x + view_x, container_y + view_y],
+        size: [view_width, view_height],
+        top_down,
+    }
+}
+
+fn warp_vertices(
+    placement: &Placement,
+    warp: &gpui::NativeViewWarp,
+    gpui_frame: [f64; 4],
+    top_down: bool,
+) -> Vec<mesh::MeshVertex> {
+    warp_sheet::grid_vertices(
+        &page_space(placement, top_down),
+        gpui_frame,
+        &warp.to,
+        warp.rows,
+        warp.columns,
+    )
+}
+
+fn layer_is_top_down(view: &NSView) -> bool {
+    let flipped = view.isFlipped();
+    let Some(child) = view.subviews().firstObject() else {
+        return flipped;
+    };
+    let child_layer: *mut AnyObject = unsafe { msg_send![&*child, layer] };
+    if child_layer.is_null() {
+        return flipped;
+    }
+    let layer_frame: NSRect = unsafe { msg_send![child_layer, frame] };
+    let frame = child.frame();
+    let height = view.bounds().size.height;
+    let as_view = (layer_frame.origin.y - frame.origin.y).abs();
+    let as_flipped = (layer_frame.origin.y - (height - frame.origin.y - frame.size.height)).abs();
+    if as_view <= as_flipped {
+        flipped
+    } else {
+        !flipped
+    }
+}
+
+fn clear_view_warp(view: &NSView) {
+    let layer: *mut AnyObject = unsafe { msg_send![view, layer] };
+    let container = unsafe { view.superview() };
+    with_disabled_actions(|| {
+        mesh::clear(layer);
+        if let Some(container) = container {
+            warp_sheet::remove(unsafe { msg_send![&*container, layer] });
+        }
+    });
+    if view.alphaValue() != 1. {
+        view.setAlphaValue(1.);
+    }
+}
+
+fn apply_warp_job(
+    view: &NSView,
+    container: &NSView,
+    placement: &Placement,
+    job: WarpJob,
+    gpui_frame: [f64; 4],
+) {
+    match job {
+        WarpJob::Keep => {}
+        WarpJob::Apply(..) if !is_in_container(view, container) => {}
+        WarpJob::Clear => {
+            clear_view_warp(view);
+            with_disabled_actions(|| warp_sheet::remove(unsafe { msg_send![container, layer] }));
+        }
+        WarpJob::Apply(warp, image_changed) => {
+            let layer: *mut AnyObject = unsafe { msg_send![view, layer] };
+            let vertices = warp_vertices(placement, &warp, gpui_frame, layer_is_top_down(view));
+            let container_layer: *mut AnyObject = unsafe { msg_send![container, layer] };
+            let alpha = f64::from(warp.opacity).clamp(0., 1.);
+            with_disabled_actions(|| {
+                match warp.underlay.as_ref() {
+                    Some(underlay) => warp_sheet::place(
+                        container_layer,
+                        warp_sheet::SheetUnderlay {
+                            underlay,
+                            container: warp_sheet::LayerSpace {
+                                origin: [placement.container[0], placement.container[1]],
+                                size: placement.bounds,
+                                top_down: layer_is_top_down(container),
+                            },
+                            gpui_frame,
+                            rows: warp.rows,
+                            columns: warp.columns,
+                            opacity: alpha,
+                            image_changed,
+                        },
+                    ),
+                    None => warp_sheet::remove(container_layer),
+                }
+                mesh::apply(layer, &vertices, warp.rows, warp.columns)
+            });
+            if view.alphaValue() != alpha {
+                view.setAlphaValue(alpha);
+            }
+        }
+    }
 }
 
 /// Where a native view is shown, as `[x, y, width, height]` frames in points.
@@ -220,6 +367,70 @@ unsafe impl objc2::Encode for LayerTransform {
 }
 
 impl Placement {
+    const HIDDEN: Self = Self {
+        container: [0.; 4],
+        bounds: [0.; 2],
+        view: [0.; 4],
+        alpha: 0.,
+        layer: None,
+        round_visible_clip: false,
+    };
+
+    fn warped(
+        native_view: &PaintNativeView,
+        stage: Bounds<Pixels>,
+        scale_factor: f64,
+        gpui_frame: [f64; 4],
+    ) -> Option<Self> {
+        if !scale_factor.is_finite()
+            || scale_factor <= 0.
+            || !gpui_frame.iter().all(|value| value.is_finite())
+        {
+            return None;
+        }
+        let [gpui_x, gpui_y, _, gpui_height] = gpui_frame;
+        let stage = [
+            f64::from(f32::from(stage.origin.x)),
+            f64::from(f32::from(stage.origin.y)),
+            f64::from(f32::from(stage.size.width)),
+            f64::from(f32::from(stage.size.height)),
+        ];
+        let container = [
+            gpui_x + stage[0],
+            gpui_y + gpui_height - stage[1] - stage[3],
+            stage[2],
+            stage[3],
+        ];
+        let to_points = |value: ScaledPixels| f64::from(value) / scale_factor;
+        let bounds = native_view.bounds;
+        let height = to_points(bounds.size.height);
+        let view = [
+            gpui_x + to_points(bounds.origin.x) - container[0],
+            gpui_y + gpui_height - to_points(bounds.origin.y) - height - container[1],
+            to_points(bounds.size.width),
+            height,
+        ];
+        if !container
+            .iter()
+            .chain(view.iter())
+            .all(|value| value.is_finite())
+            || container[2] <= 0.
+            || container[3] <= 0.
+            || view[2] <= 0.
+            || view[3] <= 0.
+        {
+            return None;
+        }
+        Some(Self {
+            container,
+            bounds: [container[2], container[3]],
+            view,
+            alpha: 1.,
+            layer: None,
+            round_visible_clip: false,
+        })
+    }
+
     /// Places a view with the bounds and clip of `native_view`, both in
     /// device pixels from the top left of the GPUI view, whose frame is
     /// `gpui_frame`. Returns `None` if the clip leaves none of the view visible.
@@ -628,6 +839,9 @@ impl Drop for Attachment {
             )
         };
         note_native_view_hiding(&attached.view);
+        if attached.warp.shown {
+            clear_view_warp(&attached.view);
+        }
         if layout_writes::in_layout_or_display_callback() {
             let window = unsafe { Retained::retain(native_window.cast::<NSWindow>()) };
             let gpui_view = unsafe { Retained::retain(gpui_view.cast::<NSView>()) };
@@ -773,6 +987,7 @@ fn register_attachment(
     container: Retained<NSView>,
     warming: bool,
 ) -> Box<dyn Any> {
+    clear_view_warp(&view);
     let attached = AttachedView {
         id,
         view,
@@ -784,6 +999,7 @@ fn register_attachment(
         corner_radii: [0.; 4],
         corners: CornerShape::Square,
         responder: None,
+        warp: WarpState::default(),
         _gesture_monitor: GestureMonitor::acquire(),
     };
     let mut lock = window_state.lock();
@@ -1359,22 +1575,34 @@ pub(super) fn plan_layout(
     let mut backdrop_holes = Vec::new();
     let mut promoted = Vec::new();
     for attached in &state.native_views.views {
+        let warp = attached.warp.wanted.as_ref();
         let placement = scene
             .attached_native_views()
             .find(|native_view| native_view.id == attached.id)
             .and_then(|native_view| {
-                Placement::new(&underlay.native_view(native_view), scale_factor, gpui_frame)
-                    .map(|placement| (native_view, placement))
+                match warp {
+                    Some(warp) => {
+                        Placement::warped(native_view, warp.stage, scale_factor, gpui_frame)
+                    }
+                    None => {
+                        Placement::new(&underlay.native_view(native_view), scale_factor, gpui_frame)
+                    }
+                }
+                .map(|placement| (native_view, placement))
             });
-        let background = placement.as_ref().and_then(|(view, _)| {
-            let color = Rgba::from(view.background);
-            (color.a > 0.).then_some(color)
-        });
+        let background = match warp {
+            Some(warp) if placement.is_some() => Some(Rgba::from(warp.backdrop)),
+            _ => placement.as_ref().and_then(|(view, _)| {
+                let color = Rgba::from(view.background);
+                (color.a > 0.).then_some(color)
+            }),
+        };
         if let Some((view, placement)) = placement {
             shown_rects.push((view.order, attached.id, placement.container));
             if placement.alpha >= 1.
                 && view.opacity >= 1.
                 && placement.layer.is_none()
+                && warp.is_none()
                 && attached.is_in_container()
             {
                 let scale = (placement.container[2] / placement.bounds[0])
@@ -1398,6 +1626,7 @@ pub(super) fn plan_layout(
         if places_every_view
             || attached.needs_placement(placement)
             || attached.background != background
+            || attached.warp.dirty
         {
             placements.push((attached.id, placement, background));
         }
@@ -1534,13 +1763,38 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
                 let was_warming = attached.warming;
                 attached.warming = still_warming(was_warming, placement.as_ref());
                 let woke = was_warming && !attached.warming;
+                let warped = attached.warp.wanted.is_some();
+                let radii = if warped {
+                    [0.; 4]
+                } else {
+                    attached.corner_radii
+                };
                 let corners = placement
-                    .map(|placement| CornerShape::new(&placement, attached.corner_radii))
+                    .map(|placement| CornerShape::new(&placement, radii))
                     .filter(|corners| *corners != attached.corners);
                 if let Some(corners) = corners {
                     attached.corners = corners;
                 }
                 let square = attached.corners == CornerShape::Square;
+                let job = match (&attached.warp.wanted, placement) {
+                    (Some(warp), Some(_)) => {
+                        attached.warp.shown = true;
+                        let image = warp
+                            .underlay
+                            .as_ref()
+                            .map(|underlay| std::sync::Arc::as_ptr(&underlay.image) as usize);
+                        let image_changed = attached.warp.image != image;
+                        attached.warp.image = image;
+                        WarpJob::Apply(warp.clone(), image_changed)
+                    }
+                    _ if attached.warp.shown => {
+                        attached.warp.shown = false;
+                        attached.warp.image = None;
+                        WarpJob::Clear
+                    }
+                    _ => WarpJob::Keep,
+                };
+                attached.warp.dirty = false;
                 placements.push((
                     attached.view.clone(),
                     attached.container.clone(),
@@ -1550,6 +1804,7 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
                     square,
                     woke,
                     had_transform,
+                    job,
                 ));
             }
         }
@@ -1571,7 +1826,9 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
         )
     };
     let placed_any = !placements.is_empty();
-    for (view, container, placement, background, corners, square, woke, had_transform) in placements
+    let gpui_frame = layout.gpui_frame;
+    for (view, container, placement, background, corners, square, woke, had_transform, job) in
+        placements
     {
         if woke {
             set_accessibility_hidden(&container, false);
@@ -1592,9 +1849,11 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
                     with_disabled_actions(|| corners.apply(&container));
                 }
                 apply_container_background(&container, background, square);
+                apply_warp_job(&view, &container, &placement, job, gpui_frame);
                 container.setHidden(false);
             }
             None => {
+                apply_warp_job(&view, &container, &Placement::HIDDEN, job, gpui_frame);
                 if !container.isHidden() {
                     note_native_view_hiding(&view);
                 }
@@ -4409,6 +4668,56 @@ mod tests {
     }
 
     #[test]
+    fn a_view_left_warped_by_an_earlier_attachment_joins_flat_and_opaque() {
+        unsafe {
+            let page: Retained<NSView> = msg_send![class!(NSView), new];
+            page.setWantsLayer(true);
+            page.setAlphaValue(0.4);
+            clear_view_warp(&page);
+            assert_eq!(page.alphaValue(), 1.);
+        }
+    }
+
+    #[test]
+    fn a_warp_is_cleared_even_after_the_page_leaves_its_container() {
+        unsafe {
+            let container = new_container();
+            let page: Retained<NSView> = msg_send![class!(NSView), new];
+            page.setWantsLayer(true);
+            page.setAlphaValue(0.3);
+            apply_warp_job(
+                &page,
+                &container,
+                &Placement::HIDDEN,
+                WarpJob::Clear,
+                [0.; 4],
+            );
+            assert_eq!(page.alphaValue(), 1.);
+            page.setAlphaValue(0.3);
+            let warp = gpui::NativeViewWarp {
+                stage: gpui::Bounds::new(
+                    point(gpui::px(0.), gpui::px(0.)),
+                    size(gpui::px(10.), gpui::px(10.)),
+                ),
+                backdrop: gpui::Hsla::default(),
+                opacity: 0.5,
+                rows: 1,
+                columns: 1,
+                to: vec![point(gpui::px(0.), gpui::px(0.)); 4],
+                underlay: None,
+            };
+            apply_warp_job(
+                &page,
+                &container,
+                &Placement::HIDDEN,
+                WarpJob::Apply(warp, true),
+                [0.; 4],
+            );
+            assert_eq!(page.alphaValue(), 0.3);
+        }
+    }
+
+    #[test]
     fn placement_scales_a_view_through_its_container_at_its_layout_size() {
         let scaled = |x: f32, y: f32, width: f32, height: f32| Bounds {
             origin: point(ScaledPixels(x), ScaledPixels(y)),
@@ -4911,6 +5220,7 @@ mod tests {
                 corner_radii: [0.; 4],
                 corners: CornerShape::Square,
                 responder: None,
+                warp: WarpState::default(),
                 _gesture_monitor: None,
             };
             assert!(attached.needs_placement(Some(windowed)));
@@ -5203,6 +5513,7 @@ mod tests {
                     corner_radii: [0.; 4],
                     corners: CornerShape::Square,
                     responder: None,
+                    warp: WarpState::default(),
                     _gesture_monitor: None,
                 }],
                 ..NativeViews::default()
@@ -5248,6 +5559,7 @@ mod tests {
                     corner_radii: [0.; 4],
                     corners: CornerShape::Square,
                     responder: None,
+                    warp: WarpState::default(),
                     _gesture_monitor: None,
                 }],
                 ..NativeViews::default()
@@ -5363,6 +5675,7 @@ mod tests {
                     corner_radii: [0.; 4],
                     corners: CornerShape::Square,
                     responder: None,
+                    warp: WarpState::default(),
                     _gesture_monitor: None,
                 }],
                 focused: Some(id(1)),

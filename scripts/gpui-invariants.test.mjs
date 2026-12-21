@@ -5479,3 +5479,24 @@ test("every DirectWrite glyph run is placed by its bidi level, so right-to-left 
     assert.match(draw, /if pen\.right_to_left \{\s*glyphs\.reverse\(\);/, `${path}: right-to-left glyphs come out in visual order`);
   }
 });
+
+test("the Mac Peek's Genie plays the numbers spec/peek-motion.md gives it", () => {
+  const genie = readFileSync(join(root, "crates/ardia-ui/src/content/peek_genie.rs"), "utf8");
+  const motion = readFileSync(join(root, "crates/ardia-ui/src/content/peek_motion.rs"), "utf8");
+  const spec = readFileSync(join(root, "spec/peek-motion.md"), "utf8");
+  const constant = (source, name) => {
+    const found = source.match(new RegExp(`pub const ${name}: [a-z0-9]+ = ([0-9.]+);`));
+    assert.ok(found, `${name} is defined`);
+    return Number(found[1]);
+  };
+  const percent = (value) => String(Math.round(value * 100));
+  const says = [
+    `${constant(genie, "GENIE_ROWS")} rows, ${constant(genie, "GENIE_COLUMNS")} columns`,
+    `${constant(genie, "GENIE_RESPONSE")} s at the middle row (${constant(genie, "GENIE_CLOSE_RESPONSE")} s closing)`,
+    `widened to ${percent(constant(genie, "GENIE_NECK_WIDTH"))} % of the card`,
+    `${percent(constant(genie, "BOTTOM_LINK_STAGGER"))} % strength below it`,
+    `a ${constant(motion, "SCRIM_RESPONSE")} s spring`,
+    `${constant(motion, "SOURCE_WIDTH")} × ${constant(motion, "SOURCE_HEIGHT")} pt`,
+  ];
+  assert.deepEqual(says.filter((text) => !spec.includes(text)), []);
+});

@@ -90,7 +90,10 @@ pub use control_click::ControlClick;
 pub use liquid_glass::{PaintGlassSurface, PaintLiquidGlass};
 pub use native_view::NativeViewInputStep;
 use native_view::NativeViewState;
-pub use native_view::{ForeignWindowShade, NativeView, NativeViewDevicePlacement, NativeViewId};
+pub use native_view::{
+    ForeignWindowShade, MAX_NATIVE_VIEW_WARP_GRID, NativeView, NativeViewDevicePlacement,
+    NativeViewId, NativeViewUnderlay, NativeViewWarp,
+};
 pub use visual_effect::PaintVisualEffect;
 
 use self::a11y::A11y;
@@ -4945,6 +4948,26 @@ impl Window {
     #[allow(missing_docs)]
     pub fn shades_foreign_windows(&self) -> bool {
         self.platform_window.shades_foreign_windows()
+    }
+
+    #[allow(missing_docs)]
+    pub fn supports_native_view_warp(&self) -> bool {
+        self.platform_window.supports_native_view_warp()
+    }
+
+    #[allow(missing_docs)]
+    pub fn render_scene_snapshot_to_image(
+        &self,
+        snapshot: &crate::SceneSnapshot,
+        crop: Bounds<Pixels>,
+    ) -> anyhow::Result<image::RgbaImage> {
+        let scale = self.scale_factor();
+        let window = Bounds::new(Point::default(), self.viewport_size()).scale(scale);
+        let mut scene = Scene::default();
+        scene.replay_snapshot_translated(snapshot, Point::default(), window);
+        scene.finish();
+        let full = self.platform_window.render_to_image(&scene, 1.)?;
+        native_view::padded_crop(&full, crop.scale(scale))
     }
 
     #[allow(missing_docs)]

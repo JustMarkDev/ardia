@@ -58,6 +58,7 @@ const EXPECTED_SCENARIOS = [
   "settings-general",
   "settings-profile-theme",
   "group-merge",
+  "peek",
   "split-view",
   "swipe-history",
   "page-overlays",

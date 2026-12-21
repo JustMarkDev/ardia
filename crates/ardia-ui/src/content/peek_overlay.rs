@@ -8,21 +8,20 @@ use ardia_state::{Action, BrowserState, TabId};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Hsla, IntoElement, MouseButton, ParentElement, PinchEvent, SharedString,
-    Styled, Window, div, prelude::*,
+    AnyElement, App, IntoElement, ParentElement, PinchEvent, Styled, Window, div, prelude::*,
 };
 
+use crate::content::peek_card::{
+    CardLook, ChromeSnapshot, ShotSink, SideLook, card_chrome, side_buttons,
+};
 use crate::content::peek_motion::{Affine, PeekFrame, StageGeometry, stage_geometry, stage_input};
+use crate::content::peek_warp;
 
-use crate::little_ardia::small_chrome::{
-    SMALL_BAR_BUTTON, SMALL_BAR_GAP, SMALL_FIELD_GAP, SMALL_FIELD_HEIGHT, SMALL_INSET,
-    SMALL_WINDOW_RADIUS, SmallButton, buttons_width, page_label, shaped_small_button, small_button,
-    small_window_frame,
-};
+use crate::little_ardia::small_chrome::{SMALL_BAR_BUTTON, SMALL_WINDOW_RADIUS, SmallButton};
 use crate::msg::Msg;
-use crate::primitives::controls::{PushButton, shadow};
+use crate::primitives::controls::PushButton;
 use crate::primitives::icons::Icon;
-use crate::primitives::theme_bridge::{ThemedFill, hsla, rgba, themed_fill, vibrancy_under};
+use crate::primitives::theme_bridge::{ThemedFill, hsla, themed_fill, vibrancy_under};
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
@@ -129,7 +128,7 @@ pub fn peek_to_split(
     ])
 }
 
-fn buttons(c: &Chrome, tab: &Tab) -> Vec<SmallButton> {
+pub(crate) fn buttons(c: &Chrome, tab: &Tab) -> Vec<SmallButton> {
     let window = c.window.id.clone();
     let source = c
         .state
@@ -178,16 +177,13 @@ fn pressed_on_chrome(msg: Msg) -> Msg {
     Msg::PeekChrome(Box::new(msg))
 }
 
-fn color((white, alpha): (f32, f32)) -> Hsla {
-    hsla(ardia_theme::RgbaColor::gray(white).with_alpha(alpha))
-}
-
 pub type PeekPinch = Rc<dyn Fn(&PinchEvent, &mut Window, &mut App)>;
 
 pub struct PeekShown {
     pub geometry: StageGeometry,
     pub frame: PeekFrame,
     pub on_pinch: Option<PeekPinch>,
+    pub shot: Option<(ShotSink, u64)>,
 }
 
 pub const LEAST_SHOWN_OPACITY: f32 = 0.01;
@@ -248,6 +244,7 @@ pub fn resting_stage(c: &Chrome, page: Rect) -> PeekShown {
         frame: PeekFrame::at_rest(&geometry),
         geometry,
         on_pinch: None,
+        shot: None,
     }
 }
 
@@ -261,171 +258,42 @@ pub fn peek_overlay(
     let p = c.p;
     let area = c.layout.card;
     let radius = c.layout.frame.radius;
-    let placement = c.state.settings.peek_buttons;
     let g = shown.geometry;
     let f = shown.frame;
     let card = g.card;
-    let frame = small_window_frame(p.dark);
     let window = c.window.id.clone();
     let emit = c.emit.clone();
     let dismiss = Msg::Store(Action::ClosePeek { window });
-    let list = buttons(c, tab);
     let scrim = if p.dark { SCRIM_DARK } else { SCRIM_LIGHT };
-    let vibrancy = vibrancy_under(p.dark);
-    let fill = themed_fill(&c.look.treatment, [card.w, card.h], vibrancy);
-    let tint: Hsla = rgba(c.look.treatment.base_tint).into();
-    let bar_buttons = if placement == PeekButtons::Top {
-        list.len()
-    } else {
-        0
-    };
-    let field_right = SMALL_INSET + buttons_width(bar_buttons) + SMALL_FIELD_GAP;
-    let label = SharedString::from(peek_label(tab));
+    let fill = themed_fill(&c.look.treatment, [card.w, card.h], vibrancy_under(p.dark));
     let chrome_alpha = f.card_alpha * f.chrome_alpha;
-    let chrome_shown = chrome_alpha >= LEAST_SHOWN_OPACITY;
     let scrim_shown = f.scrim_alpha >= LEAST_SHOWN_OPACITY;
     let page_above = over_pages.page_sits_above();
     let page_shade = scrim * f.scrim_alpha.clamp(0.0, 1.0);
     let (chrome_at, chrome_scale) = placed(card, f.card);
     let (page_at, page_scale) = placed(g.page, f.page);
     let page_scale_safe = page_scale.max(1e-3);
-    let chrome = div()
-        .id("peek-card")
-        .debug_selector(|| "peek-card".into())
-        .absolute()
-        .left(px(chrome_at.x))
-        .top(px(chrome_at.y))
-        .w(px(card.w))
-        .h(px(card.h))
-        .when((chrome_scale - 1.0).abs() > 1e-4, |this| {
-            this.scale(chrome_scale)
-        })
-        .opacity(chrome_alpha.clamp(0.0, 1.0))
-        .rounded(px(SMALL_WINDOW_RADIUS))
-        .when(chrome_shown, |this| {
-            this.occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        })
-        .when(chrome_shown && page_above, |this| {
-            this.child(crate::content::web_slot::page_hole(SMALL_WINDOW_RADIUS))
-        })
-        .shadow(vec![shadow(
-            hsla(ardia_theme::tokens::SHADE).opacity(frame.shadow_opacity),
-            frame.shadow_y,
-            frame.shadow_radius,
-        )])
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(SMALL_WINDOW_RADIUS))
-                .overflow_hidden()
-                .bg(vibrancy)
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(SMALL_WINDOW_RADIUS))
-                        .bg(tint),
-                )
-                .children(fill.layers.iter().map(|layer| {
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(SMALL_WINDOW_RADIUS))
-                        .bg(layer.background())
-                }))
-                .child(
-                    div()
-                        .id("peek-bar")
-                        .debug_selector(|| "peek-bar".into())
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .w_full()
-                        .h(px(PEEK_BAR))
-                        .child(
-                            div()
-                                .id("peek-label")
-                                .a11y(crate::primitives::a11y::Role::Group, {
-                                    let host = crate::content::toolbar::page_host_label(&tab.url);
-                                    if host.is_empty() {
-                                        "Peek".to_owned()
-                                    } else {
-                                        format!("Peek: {host}")
-                                    }
-                                })
-                                .absolute()
-                                .left(px(SMALL_INSET))
-                                .right(px(field_right))
-                                .top(px((PEEK_BAR - SMALL_FIELD_HEIGHT) / 2.0))
-                                .h(px(SMALL_FIELD_HEIGHT))
-                                .tooltip(crate::primitives::controls::tooltip(label, p))
-                                .child(page_label(c, tab, false)),
-                        )
-                        .when(bar_buttons > 0, |this| {
-                            this.child(
-                                div()
-                                    .absolute()
-                                    .right(px(SMALL_INSET))
-                                    .top(px((PEEK_BAR - SMALL_BAR_BUTTON) / 2.0))
-                                    .flex()
-                                    .gap(px(SMALL_BAR_GAP))
-                                    .children(
-                                        buttons(c, tab)
-                                            .into_iter()
-                                            .map(|button| small_button(c, button)),
-                                    ),
-                            )
-                        }),
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(px(SMALL_WINDOW_RADIUS))
-                .border(px(0.5))
-                .border_color(color(frame.inner_rim)),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(-0.5))
-                .top(px(-0.5))
-                .right(px(-0.5))
-                .bottom(px(-0.5))
-                .rounded(px(SMALL_WINDOW_RADIUS + 0.5))
-                .border(px(0.5))
-                .border_color(color(frame.outer_rim)),
-        );
-    let side = (placement != PeekButtons::Top).then(|| {
-        let left = if placement == PeekButtons::Left {
-            card.x - SIDE_GAP - SMALL_BAR_BUTTON
-        } else {
-            card.right() + SIDE_GAP
-        };
-        div()
-            .id("peek-side-buttons")
-            .debug_selector(|| "peek-side-buttons".into())
-            .absolute()
-            .left(px(left))
-            .top(px(card.y + (PEEK_BAR - SMALL_BAR_BUTTON) / 2.0))
-            .flex()
-            .flex_col()
-            .gap(px(SIDE_GAP))
-            .opacity(f.scrim_alpha.clamp(0.0, 1.0))
-            .when(scrim_shown, |this| {
-                this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            })
-            .children(list.into_iter().rev().map(|button| {
-                crate::primitives::controls::floating_plate(SMALL_BAR_BUTTON, p)
-                    .child(shaped_small_button(c, button, SMALL_BAR_BUTTON / 2.0))
-                    .when(scrim_shown && page_above, |this| {
-                        this.child(crate::content::web_slot::page_hole(SMALL_BAR_BUTTON / 2.0))
-                    })
-            }))
-    });
+    let look = CardLook {
+        at: chrome_at,
+        scale: chrome_scale,
+        alpha: chrome_alpha,
+        live: true,
+        page_above,
+    };
+    let chrome = card_chrome(c, tab, card, look)
+        .children(peek_warp::input_shield(&f, shown.on_pinch.as_ref()));
+    let side_look = SideLook {
+        alpha: peek_warp::side_controls_alpha(&f),
+        live: true,
+        pressable: scrim_shown,
+        page_above,
+    };
+    let side = side_buttons(c, tab, card, side_look)
+        .map(|side| side.children(peek_warp::input_shield(&f, shown.on_pinch.as_ref())));
+    let shot = shown
+        .shot
+        .clone()
+        .map(|(sink, key)| ChromeSnapshot::new(c, tab, card, sink, key));
     let chrome = pinchable(chrome, shown.on_pinch.as_ref());
     let page_layer = div()
         .id("peek-page")
@@ -438,7 +306,7 @@ pub fn peek_overlay(
         .when((page_scale - 1.0).abs() > 1e-4, |this| {
             this.scale(page_scale)
         })
-        .opacity(f.card_alpha.clamp(0.0, 1.0))
+        .opacity(peek_warp::page_opacity(&f))
         .rounded_tl(px(f.top_radius / page_scale_safe))
         .rounded_tr(px(f.top_radius / page_scale_safe))
         .rounded_bl(px(f.bottom_radius / page_scale_safe))
@@ -446,6 +314,7 @@ pub fn peek_overlay(
         .overflow_hidden()
         .bg(p.panel)
         .child(body)
+        .children(peek_warp::input_shield(&f, shown.on_pinch.as_ref()))
         .child(page_fillets(
             PageFillets {
                 card,
@@ -474,8 +343,10 @@ pub fn peek_overlay(
                 .id("peek-scrim")
                 .debug_selector(|| "peek-scrim".into())
                 .absolute()
-                .inset_0()
-                .rounded(px(radius))
+                .left_0()
+                .top_0()
+                .w_full()
+                .map(|this| peek_warp::scrim_band(this, &f, &g, area.h, radius))
                 .bg(hsla(ardia_theme::tokens::SHADE).opacity(scrim))
                 .opacity(f.scrim_alpha.clamp(0.0, 1.0))
                 .when(scrim_shown, |this| match over_pages {
@@ -485,7 +356,7 @@ pub fn peek_overlay(
                     }
                     PeekScrim::LeavesPage => this,
                 })
-                .when(scrim_shown, |this| {
+                .when(scrim_shown && f.mesh.is_none(), |this| {
                     this.child(
                         PushButton::on_press("dismiss-peek", "Close Peek", move |window, cx| {
                             emit.send(dismiss.clone(), window, cx);
@@ -495,6 +366,7 @@ pub fn peek_overlay(
                     )
                 }),
         )
+        .children(shot)
         .map(|shell| crate::chrome_surfaces::peek(c, &tab.id, shell, side, chrome, page_layer))
         .into_any_element()
 }

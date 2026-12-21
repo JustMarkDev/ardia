@@ -76,9 +76,9 @@ fn round_plates_over_the_page_come_from_floating_plate() {
         found.join("\n")
     );
     let peek = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/content/peek_overlay.rs"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/content/peek_card.rs"),
     )
-    .expect("the peek overlay reads");
+    .expect("the peek card reads");
     let notes =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ntp/extras.rs"))
             .expect("the New Tab extras read");

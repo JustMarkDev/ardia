@@ -52,6 +52,7 @@ on:
       - ".nvmrc"
       - "patches/**"
       - "spec/dia-parity.md"
+      - "spec/peek-motion.md"
       - "**/*.test.*"
       - "**/*-test.mjs"
       - "**/*Tests.swift"
@@ -213,6 +214,7 @@ jobs:
                 "package.json",
                 ".nvmrc",
                 "spec/dia-parity.md",
+                "spec/peek-motion.md",
                 "**/*.test.*",
                 "**/*-test.mjs",
                 "**/*Tests.swift",

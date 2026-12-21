@@ -3749,6 +3749,14 @@ impl PlatformWindow for MacWindow {
         native_views::set_corner_radius(&self.0, id, radii);
     }
 
+    fn supports_native_view_warp(&self) -> bool {
+        native_views::warp_available()
+    }
+
+    fn set_native_view_warp(&self, id: gpui::NativeViewId, warp: Option<gpui::NativeViewWarp>) {
+        native_views::set_warp(&self.0, id, warp);
+    }
+
     fn wake_native_view_behind(&self, id: gpui::NativeViewId, behind: gpui::NativeViewId) -> bool {
         let woken = native_views::wake_behind(&self.0, id, behind);
         if woken {

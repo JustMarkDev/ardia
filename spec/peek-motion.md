@@ -5,7 +5,59 @@ came from, and everything after that (pinch, settle, close, Open as Tab) is Seam
 A resting Peek lays its page out at the card's own size and draws it 1:1, like Arc and Dia (#3150); Open as Tab lays it
 out once at the tab's size as it starts.
 
-## Design
+## GPUI (current desktop app)
+
+The GPUI port (d9a4275c29) carried over only the Windows and Linux zoom, so from 0.2.51 every Mac Peek grew and
+shrank as a plain zoom from the click (#12591). The Genie is back on the Mac with the same motion as before:
+
+- **Shared motion.** `crates/ardia-ui/src/content/peek_genie.rs` holds the Genie's math (36 rows, 4 columns, the rows'
+  staggered critically damped springs, the 12 % neck, rows held in order) and `peek_motion.rs` plays it: the entrance
+  and every close (×, Esc, ⌘W, a click on the dim, a pinch-in) warp, a close during the entrance starts from the mesh
+  on screen, and a pinch or Open as Tab during the entrance lands it at rest first. Each frame carries the card's mesh
+  (`PeekFrame::mesh`), and `peek_overlay::peek_warp` resamples it over the page's own rectangle.
+- **The page warps natively.** `NativeView::set_warp` hands the page's mesh, the stage (the content area) and the dim's
+  colour to the platform. On the Mac (`gpui_macos/src/window/native_views/mesh.rs`) the page's layer takes a private
+  `CAMeshTransform`, checked at runtime exactly as `ArdiaPeekMesh.m` did (factory and reader encodings, the layer
+  property, the depth constant, a vertex round-trip) with every call inside an Objective-C exception catch; any
+  failure stops warping for the session and the motion falls back to the zoom (`peek_mesh_fallbacks`). While the
+  page warps, its container fills the stage (the content area below the toolbar, `warp_stage`) and draws the dim
+  behind it, and GPUI dims only the toolbar band above it (`gpui_scrim_height`), so the warped page is never dimmed,
+  the dim is never doubled where the funnel leaves the page's rectangle, and the toolbar is dimmed throughout.
+  While the page warps, no press reaches the page or closes the Peek: the page's input stays at its resting
+  rectangle while its pixels are drawn elsewhere, so a press there could land on a control nobody sees under the
+  pointer, and the warped page reaches past that rectangle over the dim's button. Esc and a pinch still close it.
+  An engine switch's retiring page, which the mesh doesn't reach, keeps the zoom, and so does a Peek whose page or
+  source page GPUI draws itself (an internal page), since only a native view takes the mesh and GPUI's drawing sits
+  above it.
+- **The whole card warps as one sheet.** GPUI draws the bar, frame, rims, shadow and buttons (top or beside the
+  card), which a Core Animation mesh can't bend in place, so while a Peek is shown GPUI renders that chrome once, off
+  screen, into an image of the card plus the side buttons' room around it on every side (`peek_card::ChromeSnapshot`;
+  a crop past the window's edge is padded, never squeezed). The page's container carries that image as a layer
+  beneath the page (`NativeViewUnderlay`, `warp_sheet` in `gpui_macos`) and bends it with the same Genie, so the bar,
+  frame, rims, shadow and side buttons leave and return with the page like the React Native card and the Dock. The
+  margin around the card follows its nearest edge outward along the card's resting axes and shrinks with that edge
+  but never grows past its resting size (`GenieMesh::sample`), so a fold can't turn it inside out or smear the shadow
+  across the window. The live chrome stays hidden while the mesh is on and takes over, whole, on the frame the mesh
+  settles; a close hands the chrome to the sheet on its first frame and folds at once. The entrance waits for the
+  first snapshot that matches what the live chrome would show, redrawing at once while it waits, so a page that
+  finishes loading just before the open still opens on its loaded bar. A warp keeps the sheet it started with: the image is never redrawn while the mesh is on,
+  and at rest it is redrawn once the tab's title, address, icon, security, the theme or the card's place and size (the
+  crop it is drawn from, which follows the toolbar's height) have held still for 250 ms (`SHOT_SETTLE`), so a loading page costs one redraw, not one per change. A close that starts
+  before then folds the page alone with the fade below. While the page warps, GPUI leaves out the source page's own
+  overlays (link status, loading glow), which would otherwise sit undimmed above the native dim, and the chrome and
+  side buttons take no press (the same shield as the page), though a pinch still reaches the Peek.
+- **Without a snapshot the chrome is revealed by the Genie itself.** When the image can't be drawn or is stale, the live chrome
+  stays at rest and fades in with the Genie's own progress (`peek_genie::chrome_reveal`), measured in points on
+  screen: nothing shows while any point of the warped page is 12 pt or more from where it rests, then the chrome eases
+  in and is whole once every point is within 1 pt. A close first fades it out over 32 ms, two frames at 60 Hz, with
+  the page held flat (`chrome_close_fade`), and only then folds the page into the link; a close that starts
+  mid-entrance, with no chrome shown yet, folds at once. A pinch or Open as Tab that lands the Genie early keeps the
+  chrome where it was and finishes its fade from there.
+- **Linux and Windows** report no warp (`Window::supports_native_view_warp`), so they keep the zoom they always had.
+- **Not ported yet.** The `peekGenie` remote kill switch (GPUI has no remote switches), the `ARDIA_TEST` mesh keys,
+  and the residual warp that let a pinch during the entrance keep every point where it was.
+
+## Design (React Native app, retired)
 
 - **One native owner.** `PeekStage` (`packages/shell/ios/PeekStage.swift`) holds the scrim, the card chrome and the
   page in containers it owns, and one state machine (`PeekMotion.swift`) drives every frame from a display link:
