@@ -51,8 +51,8 @@ class DeckGeometryTest {
         val card = DeckGeometry.of(2076f, 2152f, 300f, 1870f, 120f, 2.4375f)
         assertEquals(2032f / 2076f, card.cardHeight / card.cardWidth, 0.001f)
         assertEquals(2076f, 2f * card.focusLeading + card.cardWidth, 0.01f)
-        assertTrue(card.cardTop >= 358f)
-        assertTrue(card.cardTop + card.cardHeight <= 1812f)
+        assertTrue(card.cardTop >= 319f)
+        assertTrue(card.cardTop + card.cardHeight <= 1851f)
     }
 
     @Test
@@ -75,9 +75,10 @@ class DeckGeometryTest {
     @Test
     fun phoneCardsFitTheWebViewportAndLeaveSpaceAboveAndBelow() {
         assertEquals(2310f / 1080f, phone.cardHeight / phone.cardWidth, 0.001f)
-        assertTrue(phone.cardTop >= 372f)
-        assertTrue(phone.cardTop + phone.cardHeight <= 2028.5f)
-        assertTrue(phone.cardWidth <= 1080f * 306f / 440f + 0.01f)
+        assertTrue(phone.cardTop >= 324f)
+        assertTrue(phone.cardTop <= 360f)
+        assertTrue(phone.cardTop + phone.cardHeight <= 2076.5f)
+        assertTrue(phone.cardWidth <= 1080f * 326f / 440f + 0.01f)
     }
 
     @Test

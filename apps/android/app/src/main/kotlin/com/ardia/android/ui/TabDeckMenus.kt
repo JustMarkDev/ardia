@@ -92,7 +92,7 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, groups: List<TabGr
             Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .height(Bar.topAppBar)
+                .height(Bar.touchTarget)
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
