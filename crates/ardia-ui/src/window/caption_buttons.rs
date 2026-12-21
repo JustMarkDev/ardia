@@ -2662,7 +2662,7 @@ mod tests {
     }
 
     #[test]
-    fn page_overlays_measured_below_the_corner_plate_never_touch_it() {
+    fn page_overlays_keep_the_page_corner_where_no_corner_plate_is_drawn() {
         use crate::content::find_bar::{FIND_TOP, find_bar_rect};
         use crate::content::split_view::MIN_PANE_POINTS;
         use crate::window::layout::{LayoutInput, Rect, chrome_layout};
@@ -2670,11 +2670,8 @@ mod tests {
         use gpui::WindowButton::{Close, Maximize, Minimize};
         let _pinned = Pinned::on(Platform::Windows);
         let none = [None, None, None];
-        let touches = |a: Rect, b: Rect| {
-            a.x < b.right() && a.right() > b.x && a.y < b.bottom() && a.bottom() > b.y
-        };
-        let beside = |a: Rect, b: Rect| a.x < b.right() && a.right() > b.x;
         for (platform, buttons) in [
+            (Platform::Windows, None),
             (
                 Platform::Linux,
                 Some(WindowButtonLayout {
@@ -2717,13 +2714,8 @@ mod tests {
                     let case =
                         format!("{platform:?} {buttons:?} width {width} trailing {trailing}");
                     let layout = chrome_layout(input);
-                    if platform == Platform::Linux {
-                        assert_eq!(layout.caption_corner, None, "{case}: none on a bare page");
-                        assert_eq!(page_corner_plate(&layout), None, "{case}: no plate");
-                        continue;
-                    }
-                    let plate = page_corner_plate(&layout)
-                        .unwrap_or_else(|| panic!("{case}: the buttons sit on a plate"));
+                    let plate = page_corner_plate(&layout);
+                    assert_eq!(plate, None, "{case}: no platform draws a corner plate");
                     for (name, covered) in [
                         ("docked", LayoutInput { dock: 1.0, ..input }),
                         (
@@ -2764,53 +2756,20 @@ mod tests {
                             page.h,
                         ),
                     ] {
-                        let plain = find_bar_rect(pane, None);
-                        let bar = find_bar_rect(pane, Some(plate));
-                        assert!(
-                            !touches(bar, plate),
-                            "{case}: find bar {bar:?} in {pane:?} under {plate:?}"
+                        let bar = find_bar_rect(pane, plate);
+                        assert_eq!(
+                            bar,
+                            find_bar_rect(pane, None),
+                            "{case}: {pane:?} keeps its find bar in the page corner"
                         );
-                        if beside(plain, plate) && pane.y < plate.bottom() {
-                            assert_eq!(bar.y, plate.bottom() + FIND_TOP, "{case}: {pane:?}");
-                        } else {
-                            assert_eq!(bar, plain, "{case}: {pane:?} is clear of the plate");
-                        }
-                        for span in [
-                            crate::content::pane_handle::WIDTH,
-                            260.0,
-                            340.0,
-                            420.0,
-                            440.0,
-                            600.0,
-                        ] {
-                            let mut left = pane.x;
-                            while left + span <= pane.right() {
-                                let top = top_below_corner_plate(Some(plate), left, span, pane.y);
-                                let placed = Rect::new(left, top, span, 1.0);
-                                assert!(!touches(placed, plate), "{case}: {placed:?}");
-                                if !beside(placed, plate) {
-                                    assert_eq!(top, pane.y, "{case}: {placed:?} stays put");
-                                }
-                                left += 10.0;
-                            }
-                        }
+                        assert_eq!(
+                            bar.y,
+                            pane.y + FIND_TOP,
+                            "{case}: {bar:?} stays {FIND_TOP} pt under {pane:?}"
+                        );
                     }
                 }
             }
-        }
-        draw_as(Some(Platform::Windows));
-        for (kind, toolbar_strip) in [
-            (EffectiveLayout::ArcSidebar, false),
-            (EffectiveLayout::Sidebar, true),
-        ] {
-            let layout = hidden_layout(kind, 0.0, 0.0, true);
-            assert_eq!(
-                page_corner_plate(&layout),
-                None,
-                "Windows holds its caption buttons in the reveal or toolbar strip, so no plate is needed"
-            );
-            assert_eq!(layout.caption_corner, None);
-            assert_eq!(layout.windows_strip.is_some(), toolbar_strip, "{kind:?}");
         }
         draw_as(Some(Platform::Mac));
         let mac = chrome_layout(input_of(EffectiveLayout::ArcSidebar));
@@ -2870,45 +2829,62 @@ mod tests {
     #[test]
     fn an_open_side_panel_moves_the_corner_caption_buttons_off_its_header() {
         let _linux = Pinned::on(Platform::Linux);
+        set_style(WindowButtons::Native);
+        set_desktop_layout(None);
         use ardia_state::model::EffectiveLayout;
-        for kind in [EffectiveLayout::Sidebar, EffectiveLayout::ArcSidebar] {
-            let mut layout = hidden_layout(kind, 0.0, 0.0, true);
-            let panel_room = 320.0;
-            layout.reserve_side_panel_room(panel_room);
-            let corner = layout.caption_corner.expect("a corner");
-            assert_eq!(corner[0], layout.card.right(), "{kind:?}");
-            let count = captions(Platform::Linux, false, WindowFrame::OWN).len();
-            let first = corner_first(corner, count);
-            let m = caption_metrics_of(Platform::Linux);
-            let close_right = first[0] + (count - 1) as f32 * m.pitch + m.button / 2.0;
-            assert!(
-                close_right <= layout.card.right(),
-                "{kind:?}: close stays left of the side panel at {}: {close_right}",
-                layout.card.right()
-            );
-            assert!(
-                toolbar_corner_room(&layout, Platform::Linux, layout.card.w) > 0.0,
-                "{kind:?}: the narrowed toolbar still makes room"
-            );
-            if let Some(plate) = corner_plate(&layout, count) {
-                assert!(plate.right() <= layout.card.right(), "{kind:?}: {plate:?}");
-            }
-        }
+        let mut layout = hidden_layout(EffectiveLayout::Sidebar, 0.0, 0.0, true);
+        let panel_room = 320.0;
+        layout.reserve_side_panel_room(panel_room);
+        let corner = layout.caption_corner.expect("a corner");
+        assert_eq!(corner[0], layout.card.right());
+        let count = corner_controls_in(&layout, Platform::Linux, false, WindowFrame::OWN).len();
+        let first = corner_first(corner, count);
+        let m = caption_metrics_of(Platform::Linux);
+        let close_right = first[0] + (count - 1) as f32 * m.pitch + m.button / 2.0;
+        assert!(
+            close_right <= layout.card.right(),
+            "close stays left of the side panel at {}: {close_right}",
+            layout.card.right()
+        );
+        assert!(
+            toolbar_corner_room(&layout, Platform::Linux, layout.card.w) > 0.0,
+            "the narrowed toolbar still makes room"
+        );
+        assert_eq!(
+            corner_plate(&layout, count),
+            None,
+            "Linux keeps the corner buttons without a plate"
+        );
+        let arc = hidden_layout(EffectiveLayout::ArcSidebar, 0.0, 0.0, true);
+        assert_eq!(
+            arc.caption_corner, None,
+            "a bare ArcSidebar draws no corner buttons"
+        );
     }
 
     #[test]
     fn dock_rails_move_the_corner_caption_buttons_with_the_card() {
         use crate::window::layout::Rect;
         use ardia_state::model::EffectiveLayout;
-        let _windows = Pinned::on(Platform::Windows);
-        let count = captions(Platform::Windows, false, WindowFrame::OWN).len();
+        let _linux = Pinned::on(Platform::Linux);
+        set_style(WindowButtons::Native);
+        set_desktop_layout(None);
         for kind in [
             EffectiveLayout::Sidebar,
             EffectiveLayout::ArcSidebar,
             EffectiveLayout::TopStrip,
         ] {
             let bare = hidden_layout(kind, 0.0, 0.0, true);
+            if kind == EffectiveLayout::ArcSidebar {
+                assert_eq!(
+                    bare.caption_corner, None,
+                    "{kind:?}: a bare page draws no corner buttons"
+                );
+                continue;
+            }
             let rest = bare.caption_corner.expect("a corner");
+            let count = corner_controls_in(&bare, Platform::Linux, false, WindowFrame::OWN).len();
+            let m = caption_metrics_of(Platform::Linux);
             for (docks, side_room) in [
                 ([0.0, 260.0, 0.0, 0.0], 0.0),
                 ([0.0, 0.0, 220.0, 0.0], 0.0),
@@ -2929,10 +2905,10 @@ mod tests {
                 );
                 let first = corner_first(corner, count);
                 let buttons = Rect::new(
-                    first[0] - BUTTON / 2.0,
-                    corner[1] - BUTTON / 2.0,
-                    (count - 1) as f32 * PITCH + BUTTON,
-                    BUTTON,
+                    first[0] - m.button / 2.0,
+                    corner[1] - m.height / 2.0,
+                    (count - 1) as f32 * m.pitch + m.button,
+                    m.height,
                 );
                 for covering in rails.into_iter().chain([side]).flatten() {
                     let across = buttons.right().min(covering.right()) - buttons.x.max(covering.x);
@@ -3086,34 +3062,44 @@ mod tests {
     #[test]
     fn a_side_panel_wider_than_a_narrow_window_keeps_the_caption_buttons_on_screen() {
         let _linux = Pinned::on(Platform::Linux);
+        set_style(WindowButtons::Native);
+        set_desktop_layout(None);
         use ardia_state::model::EffectiveLayout;
-        for kind in [EffectiveLayout::Sidebar, EffectiveLayout::ArcSidebar] {
-            let mut layout =
-                crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
-                    width: 500.0,
-                    ..input_of(kind)
-                });
-            layout.reserve_side_panel_room(600.0);
-            let corner = layout.caption_corner.expect("a corner");
-            let count = captions(Platform::Linux, false, WindowFrame::OWN).len();
-            let first = corner_first(corner, count);
-            let m = caption_metrics_of(Platform::Linux);
-            let close_right = first[0] + (count - 1) as f32 * m.pitch + m.button / 2.0;
-            assert!(
-                first[0] - m.button / 2.0 >= 0.0 && close_right <= layout.width,
-                "{kind:?}: {first:?}..{close_right} inside 0..{}",
-                layout.width
-            );
-        }
+        let mut layout = crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
+            width: 500.0,
+            ..input_of(EffectiveLayout::Sidebar)
+        });
+        layout.reserve_side_panel_room(600.0);
+        let corner = layout.caption_corner.expect("a corner");
+        let count = corner_controls_in(&layout, Platform::Linux, false, WindowFrame::OWN).len();
+        let first = corner_first(corner, count);
+        let m = caption_metrics_of(Platform::Linux);
+        let close_right = first[0] + (count - 1) as f32 * m.pitch + m.button / 2.0;
+        assert!(
+            first[0] - m.button / 2.0 >= 0.0 && close_right <= layout.width,
+            "Sidebar: {first:?}..{close_right} inside 0..{}",
+            layout.width
+        );
+        let mut arc = crate::window::layout::chrome_layout(crate::window::layout::LayoutInput {
+            width: 500.0,
+            ..input_of(EffectiveLayout::ArcSidebar)
+        });
+        arc.reserve_side_panel_room(600.0);
+        assert_eq!(
+            arc.caption_corner, None,
+            "ArcSidebar draws no corner buttons"
+        );
     }
 
     #[test]
     fn replacement_toolbars_stop_short_of_the_corner_caption_buttons() {
         let _linux = Pinned::on(Platform::Linux);
+        set_style(WindowButtons::Native);
+        set_desktop_layout(None);
         use ardia_state::model::EffectiveLayout;
-        let layout = hidden_layout(EffectiveLayout::ArcSidebar, 0.0, 0.0, true);
+        let layout = hidden_layout(EffectiveLayout::Sidebar, 0.0, 0.0, true);
         let corner = layout.caption_corner.expect("a corner");
-        let count = captions(Platform::Linux, false, WindowFrame::OWN).len();
+        let count = corner_controls_in(&layout, Platform::Linux, false, WindowFrame::OWN).len();
         let m = caption_metrics_of(Platform::Linux);
         let minimize_left = corner_first(corner, count)[0] - m.button / 2.0;
         let edge = crate::content::developer_bar::BUTTON_INSET;

@@ -75,16 +75,6 @@ enum Panes {
     Stacked,
 }
 
-impl Panes {
-    fn cleared(self) -> Vec<bool> {
-        match self {
-            Panes::One => vec![true],
-            Panes::SideBySide => vec![false, true],
-            Panes::Stacked => vec![true, false],
-        }
-    }
-}
-
 fn set(browser: &Browser, cx: &mut TestAppContext, key: &str, value: &str) {
     browser.patch(cx, SettingsPatch::new().set(key, value));
     browser.redraw(cx);
@@ -249,40 +239,31 @@ fn cleared_of(
 }
 
 #[gpui::test]
-fn with_the_sidebar_hidden_the_find_bar_clears_the_window_buttons_corner_plate(
+fn no_desktop_draws_a_corner_plate_and_every_find_bar_keeps_the_page_corner(
     cx: &mut TestAppContext,
 ) {
-    for (desktop, platform, buttons) in desktops()
-        .into_iter()
-        .filter(|(_, platform, _)| *platform != Platform::Windows)
-    {
+    for (desktop, platform, buttons) in desktops() {
         let _drawn = Drawn::on(platform, buttons);
         for panes in [Panes::One, Panes::SideBySide, Panes::Stacked] {
             let scene = Scene::open(cx, panes, "sidebar", true);
             let case = format!("{desktop}, {panes:?}");
             let plate = scene.plate(cx);
-            let on_plate = platform == Platform::Windows;
             assert_eq!(
-                plate.is_some(),
-                on_plate,
-                "{case}: only Windows sits its window buttons on a plate over the page"
+                plate, None,
+                "{case}: no platform draws a corner plate over the page"
             );
-            let cleared: Vec<bool> = scene
-                .bars(cx)
+            let bars = scene.bars(cx);
+            let cleared: Vec<bool> = bars
                 .into_iter()
                 .enumerate()
                 .map(|(index, (bar, pane))| {
                     cleared_of(&format!("{case}, pane {index}"), bar, pane, plate)
                 })
                 .collect();
-            let expected = if on_plate {
-                panes.cleared()
-            } else {
-                vec![false; panes.cleared().len()]
-            };
             assert_eq!(
-                cleared, expected,
-                "{case}: only the pane under the window buttons moves its bar"
+                cleared,
+                vec![false; cleared.len()],
+                "{case}: every pane keeps its find bar in the page corner"
             );
         }
     }
@@ -319,7 +300,7 @@ fn the_find_bar_keeps_the_page_corner_where_no_corner_plate_is_drawn(cx: &mut Te
 }
 
 #[gpui::test]
-fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_plate(
+fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_keep_the_page_corner(
     cx: &mut TestAppContext,
 ) {
     use crate::host_data::{CastDevice, CastPanel};
@@ -383,21 +364,12 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
         let page_right = browser
             .view(cx, |view| view.layout.map(|layout| layout.page().right()))
             .expect("the window is laid out");
-        let edge = plate.map_or(page_top, |plate| points(plate)[3]);
+        let edge = page_top;
         for (selector, margin) in [("cast-popover", POPOVER_MARGIN), ("handoff-card", space::L)] {
             let drawn = browser
                 .bounds(cx, selector)
                 .unwrap_or_else(|| panic!("{desktop}: {selector} is drawn"));
-            let [left, top, right, bottom] = points(drawn);
-            if let Some(plate) = plate {
-                let [plate_left, plate_top, plate_right, plate_bottom] = points(plate);
-                let wide = right.min(plate_right) - left.max(plate_left);
-                let tall = bottom.min(plate_bottom) - top.max(plate_top);
-                assert!(
-                    wide <= 0.0 || tall <= 0.0,
-                    "{desktop}: {selector} {drawn:?} overlaps the corner plate {plate:?} by {wide:.1} x {tall:.1} pt"
-                );
-            }
+            let [_, top, right, _] = points(drawn);
             assert!(
                 (top - edge - margin).abs() < 0.5,
                 "{desktop}: {selector} sits {margin} pt under {edge}: {drawn:?}"
@@ -411,9 +383,7 @@ fn with_the_sidebar_hidden_the_cast_picker_and_handoff_card_clear_the_corner_pla
 }
 
 #[gpui::test]
-fn toasts_clear_the_corner_plate_only_once_a_narrow_page_puts_them_under_it(
-    cx: &mut TestAppContext,
-) {
+fn toasts_keep_the_page_corner_where_no_corner_plate_is_drawn(cx: &mut TestAppContext) {
     use ardia_state::windows::{Toast, ToastKind};
     use ardia_theme::layout::panel::POPOVER_MARGIN;
     let [(desktop, platform, buttons), ..] = desktops();
@@ -437,45 +407,26 @@ fn toasts_clear_the_corner_plate_only_once_a_narrow_page_puts_them_under_it(
         },
     );
     browser.redraw(cx);
-    for (width, under) in [(1280.0, false), (560.0, true)] {
+    for width in [1280.0, 560.0] {
         gpui::VisualTestContext::from_window(browser.handle.into(), cx)
             .simulate_resize(gpui::size(gpui::px(width), gpui::px(700.0)));
         browser.redraw(cx);
         let case = format!("{desktop}, {width} pt wide");
-        let plate = scene.plate(cx).expect("the window buttons sit on a plate");
+        assert_eq!(
+            scene.plate(cx),
+            None,
+            "{case}: Windows keeps its caption buttons in the reveal strip, and no platform draws a corner plate"
+        );
         let toast = browser
             .bounds(cx, "toast")
             .unwrap_or_else(|| panic!("{case}: the toast shows"));
         let page_top = f32::from(scene.page(cx).top());
-        let [left, top, right, bottom] = points(toast);
-        let [plate_left, plate_top, plate_right, plate_bottom] = points(plate);
-        let wide = right.min(plate_right) - left.max(plate_left);
-        let tall = bottom.min(plate_bottom) - top.max(plate_top);
+        let [_, top, _, _] = points(toast);
         assert!(
-            wide <= 0.0 || tall <= 0.0,
-            "{case}: the toast {toast:?} overlaps the corner plate {plate:?} by {wide:.1} x {tall:.1} pt"
-        );
-        assert_eq!(
-            right > plate_left,
-            under,
-            "{case}: {toast:?} beside {plate:?}"
-        );
-        let (edge, gap) = if under {
-            (plate_bottom, lowered_toast_gap())
-        } else {
-            (page_top, POPOVER_MARGIN)
-        };
-        assert!(
-            (top - edge - gap).abs() < 0.5,
-            "{case}: the toast sits {gap} pt under {edge}: {toast:?}"
+            (top - page_top - POPOVER_MARGIN).abs() < 0.5,
+            "{case}: the toast sits {POPOVER_MARGIN} pt under {page_top}: {toast:?}"
         );
     }
-}
-
-fn lowered_toast_gap() -> f32 {
-    ardia_theme::layout::panel::POPOVER_MARGIN
-        .max(crate::popovers::toast_motion::ARRIVE_DROP)
-        .max(crate::popovers::toast_motion::LEAVE_RISE)
 }
 
 fn bare_layout(width: f32) -> crate::window::layout::ChromeLayout {
@@ -524,99 +475,72 @@ fn toast_with(action: Option<&str>) -> ardia_state::windows::Toast {
 }
 
 #[test]
-fn a_two_button_toast_and_its_entrance_stay_clear_of_the_corner_plate() {
+fn toast_placement_keeps_the_page_corner_without_a_corner_plate() {
     use crate::popovers::toast::{PASSWORD_APP_COPY, has_two_buttons, placement};
-    use crate::primitives::toasts::toast_width;
     use crate::window::caption_buttons::page_corner_plate;
-    use crate::window::layout::Rect;
     use ardia_theme::layout::panel::POPOVER_MARGIN;
-    let [(desktop, platform, buttons), ..] = desktops();
-    let _drawn = Drawn::on(platform, buttons);
-    let paired = toast_with(Some(PASSWORD_APP_COPY));
-    assert!(has_two_buttons(&paired));
-    let plain = toast_with(None);
-    let layout = bare_layout(718.0);
-    let page = layout.page();
-    let plate = page_corner_plate(&layout).expect("the buttons sit on a plate");
-    let travel =
-        crate::popovers::toast_motion::ARRIVE_DROP.max(crate::popovers::toast_motion::LEAVE_RISE);
-    for (name, toast) in [("two buttons", &paired), ("one line", &plain)] {
-        let width = toast_width(Some(page.w), has_two_buttons(toast));
-        let top = placement::stack(&layout, page, &[toast]).top;
-        let card = Rect::new(page.x + (page.w - width) / 2.0, top, width, 32.0);
-        let highest = Rect {
-            y: top - travel,
-            ..card
-        };
-        let case = format!("{desktop}, {name}, page {} pt", page.w);
-        assert!(!touches(card, plate), "{case}: {card:?} under {plate:?}");
-        if card.right() > plate.x {
-            assert!(
-                !touches(highest, plate),
-                "{case}: entering at {highest:?} crosses {plate:?}"
-            );
-        } else {
+    for (desktop, platform, buttons) in desktops() {
+        let _drawn = Drawn::on(platform, buttons);
+        let paired = toast_with(Some(PASSWORD_APP_COPY));
+        assert!(has_two_buttons(&paired));
+        let plain = toast_with(None);
+        let layout = bare_layout(718.0);
+        let page = layout.page();
+        assert_eq!(
+            page_corner_plate(&layout),
+            None,
+            "{desktop}: no platform draws a corner plate"
+        );
+        for (name, toast) in [("two buttons", &paired), ("one line", &plain)] {
+            let top = placement::stack(&layout, page, &[toast]).top;
+            let case = format!("{desktop}, {name}, page {} pt", page.w);
             assert_eq!(
                 top,
                 page.y + POPOVER_MARGIN,
-                "{case}: a toast clear of the plate stays put"
+                "{case}: the toast keeps the page corner"
             );
         }
     }
-    let wide = toast_width(Some(page.w), true);
-    assert!(
-        page.x + (page.w + wide) / 2.0 > plate.x,
-        "{desktop}: the two-button card reaches under the plate at this width"
-    );
-    assert!(
-        page.x + (page.w + toast_width(Some(page.w), false)) / 2.0 <= plate.x,
-        "{desktop}: a one-line card does not"
-    );
 }
 
 #[test]
-fn the_extension_popup_fallback_clears_the_plate_where_it_is_finally_drawn() {
+fn the_extension_popup_fallback_keeps_the_page_corner_without_a_corner_plate() {
     use crate::popovers::extensions::{fallback_anchor, popup_origin};
     use crate::window::caption_buttons::page_corner_plate;
-    use crate::window::layout::Rect;
-    let [(desktop, platform, buttons), ..] = desktops();
-    let _drawn = Drawn::on(platform, buttons);
-    let width = 320.0;
-    for (window, panel) in [(1280.0, 0.0), (1280.0, 1270.0)] {
-        let mut layout = bare_layout(window);
-        if panel > 0.0 {
-            layout.reserve_side_panel_room(panel);
-        }
-        let case = format!("{desktop}, side panel {panel} pt");
-        let plate = page_corner_plate(&layout).unwrap_or_else(|| panic!("{case}: a plate"));
-        let anchor = fallback_anchor(&layout, width, window);
-        let (left, top) = popup_origin(anchor, width, window);
-        let entering = Rect::new(
-            left,
-            top - crate::primitives::appear::SHIFT,
-            width,
-            crate::popovers::extensions::POPUP_MIN.1,
-        );
-        assert!(
-            !touches(entering, plate),
-            "{case}: the popup at {entering:?} crosses the plate {plate:?}"
-        );
-        let margin = ardia_theme::layout::panel::POPOVER_MARGIN;
-        assert!(
-            (top - plate.bottom() - margin).abs() < 0.01,
-            "{case}: the popup sits {margin} pt under the plate: {top}"
-        );
-        if panel == 0.0 {
-            assert!(
-                (layout.page().right() - (left + width) - margin).abs() < 0.01,
-                "{case}: and {margin} pt from the page's side"
+    use ardia_theme::layout::panel::POPOVER_MARGIN;
+    for (desktop, platform, buttons) in desktops() {
+        let _drawn = Drawn::on(platform, buttons);
+        let width = 320.0;
+        for (window, panel) in [(1280.0, 0.0), (1280.0, 1270.0)] {
+            let mut layout = bare_layout(window);
+            if panel > 0.0 {
+                layout.reserve_side_panel_room(panel);
+            }
+            let case = format!("{desktop}, side panel {panel} pt");
+            assert_eq!(
+                page_corner_plate(&layout),
+                None,
+                "{case}: no platform draws a corner plate"
             );
+            let anchor = fallback_anchor(&layout, width, window);
+            let (left, top) = popup_origin(anchor, width, window);
+            let page = layout.page();
+            assert!(
+                (top - page.y - POPOVER_MARGIN).abs() < 0.01,
+                "{case}: the popup sits {POPOVER_MARGIN} pt under the page top: {top}"
+            );
+            if panel == 0.0 {
+                assert!(
+                    (page.right() - (left + width) - POPOVER_MARGIN).abs() < 0.01,
+                    "{case}: and {POPOVER_MARGIN} pt from the page's side"
+                );
+            }
         }
     }
 }
 
 #[test]
-fn the_downloads_popover_without_its_sidebar_button_opens_below_the_corner_plate() {
+fn the_downloads_popover_clears_a_hypothetical_plate_while_no_desktop_draws_one() {
     use crate::popovers::downloads::{FALLBACK_SIDEBAR_LEFT, MARGIN, clear_of_corner_plate, place};
     use crate::window::caption_buttons::page_corner_plate;
     use crate::window::layout::Rect;
@@ -625,14 +549,13 @@ fn the_downloads_popover_without_its_sidebar_button_opens_below_the_corner_plate
         for trailing in [true, false] {
             let layout = bare_layout_on(1280.0, trailing);
             let case = format!("{desktop}, sidebar on the right {trailing}");
-            let plate = page_corner_plate(&layout);
             assert_eq!(
-                plate, None,
+                page_corner_plate(&layout),
+                None,
                 "{case}: neither Windows nor Linux draws a corner plate"
             );
-            let Some(plate) = plate else {
-                continue;
-            };
+            let page = layout.page();
+            let plate = Rect::new(page.right() - 170.0, page.y, 160.0, 40.0);
             let fallback = place((layout.width, layout.height), None, false, trailing, false);
             let placed = clear_of_corner_plate(fallback, Some(plate), 0.0);
             let top = placed.top.expect("the fallback opens downward");
@@ -660,74 +583,86 @@ fn the_downloads_popover_without_its_sidebar_button_opens_below_the_corner_plate
 }
 
 #[test]
-fn the_selection_search_bar_flips_below_text_selected_under_the_corner_plate() {
+fn the_selection_search_bar_clears_a_hypothetical_plate_while_no_desktop_draws_one() {
     use crate::site::model::{
         SELECTION_BAR_HEIGHT, SELECTION_GAP, SelectionRect, selection_place,
         selection_place_clear_of,
     };
     use crate::window::caption_buttons::page_corner_plate;
     use crate::window::layout::Rect;
-    let [(desktop, platform, buttons), ..] = desktops();
-    let _drawn = Drawn::on(platform, buttons);
-    let layout = bare_layout(1280.0);
-    let page = layout.page();
-    let window_plate = page_corner_plate(&layout).expect("the buttons sit on a plate");
-    let plate = Rect::new(
-        window_plate.x - page.x,
-        window_plate.y - page.y,
-        window_plate.w,
-        window_plate.h,
-    );
-    let width = 120.0;
-    let area = (page.w, page.h);
-    let near = SelectionRect {
-        x: page.w - 140.0,
-        y: 60.0,
-        width: 120.0,
-        height: 18.0,
-    };
-    let bar = |place: crate::site::model::SelectionPlace| {
-        Rect::new(place.x, place.y, width, SELECTION_BAR_HEIGHT)
-    };
-    let before = selection_place(near, 1.0, area, width).expect("shown");
-    assert!(
-        touches(bar(before), plate),
-        "{desktop}: above the text the bar sits under the plate"
-    );
-    let after = selection_place_clear_of(near, 1.0, area, width, Some(plate)).expect("shown");
-    assert!(
-        !touches(bar(after), plate),
-        "{desktop}: {after:?} under {plate:?}"
-    );
-    assert!(!after.above);
-    assert!(after.y >= near.y + near.height + SELECTION_GAP);
-    let far = SelectionRect { x: 200.0, ..near };
-    assert_eq!(
-        selection_place_clear_of(far, 1.0, area, width, Some(plate)),
-        selection_place(far, 1.0, area, width),
-        "{desktop}: text away from the corner keeps its bar above"
-    );
+    for (desktop, platform, buttons) in desktops() {
+        let _drawn = Drawn::on(platform, buttons);
+        let layout = bare_layout(1280.0);
+        let page = layout.page();
+        assert_eq!(
+            page_corner_plate(&layout),
+            None,
+            "{desktop}: no platform draws a corner plate"
+        );
+        let plate = Rect::new(page.w - 170.0, 0.0, 160.0, 40.0);
+        let width = 120.0;
+        let area = (page.w, page.h);
+        let near = SelectionRect {
+            x: page.w - 140.0,
+            y: 60.0,
+            width: 120.0,
+            height: 18.0,
+        };
+        let bar = |place: crate::site::model::SelectionPlace| {
+            Rect::new(place.x, place.y, width, SELECTION_BAR_HEIGHT)
+        };
+        let before = selection_place(near, 1.0, area, width).expect("shown");
+        assert!(
+            touches(bar(before), plate),
+            "{desktop}: above the text the bar sits under the plate"
+        );
+        let after = selection_place_clear_of(near, 1.0, area, width, Some(plate)).expect("shown");
+        assert!(
+            !touches(bar(after), plate),
+            "{desktop}: {after:?} under {plate:?}"
+        );
+        assert!(!after.above);
+        assert!(after.y >= near.y + near.height + SELECTION_GAP);
+        let far = SelectionRect { x: 200.0, ..near };
+        assert_eq!(
+            selection_place_clear_of(far, 1.0, area, width, Some(plate)),
+            selection_place(far, 1.0, area, width),
+            "{desktop}: text away from the corner keeps its bar above"
+        );
+    }
 }
 
 #[test]
-fn a_tall_extension_popup_lowered_under_the_plate_keeps_its_bottom_in_a_short_window() {
+fn a_tall_extension_popup_keeps_its_bottom_in_a_short_window_without_a_corner_plate() {
     use crate::popovers::extensions::{
         POPUP_EDGE, POPUP_MIN, fallback_anchor, fitted_height, popup_origin,
     };
+    use crate::window::caption_buttons::page_corner_plate;
+    use ardia_theme::layout::panel::POPOVER_MARGIN;
     let [(desktop, platform, buttons), ..] = desktops();
     let _drawn = Drawn::on(platform, buttons);
     let mut layout = bare_layout(900.0);
-    layout.height = 400.0;
+    layout.height = 300.0;
     let (width, height) = (320.0, 360.0);
+    assert_eq!(
+        page_corner_plate(&layout),
+        None,
+        "{desktop}: no platform draws a corner plate"
+    );
+    let page = layout.page();
     let (_, top) = popup_origin(
         fallback_anchor(&layout, width, layout.width),
         width,
         layout.width,
     );
+    assert!(
+        (top - page.y - POPOVER_MARGIN).abs() < 0.01,
+        "{desktop}: the popup starts {POPOVER_MARGIN} pt under the page top: {top}"
+    );
     let fitted = fitted_height(height, top, layout.height);
     assert!(
         top + height > layout.height - POPUP_EDGE,
-        "{desktop}: lowered under the plate the full popup would run off the window"
+        "{desktop}: the full popup would run off the short window"
     );
     assert!(
         top + fitted <= layout.height - POPUP_EDGE + 0.01,
