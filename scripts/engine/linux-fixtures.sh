@@ -310,7 +310,7 @@ sys.exit(0 if paths and all(is_pure_file(item) for item in paths) else 1)
     name=${file//\//-}
     # shellcheck disable=SC2016
     case "$file" in
-      engine/ardiacore-linux/tests/*.py) start "$name" bash -c 'cd "$1" && exec python3 -m unittest "$2"' bash "$(dirname "$file")" "$(basename "$file" .py)" ;;
+      engine/ardiacore-linux/tests/*.py|engine/ardiacore-desktop/tests/*.py) start "$name" bash -c 'cd "$1" && exec python3 -m unittest "$2"' bash "$(dirname "$file")" "$(basename "$file" .py)" ;;
       *.py) start "$name" python3 -m unittest discover -s "$(dirname "$file")" -p "$(basename "$file")" ;;
       *.mjs) start "$name" node --test "$file" ;;
       *) echo "$usage" >&2; exit 64 ;;

@@ -11,6 +11,13 @@ export const SUITES = [
   "engine/ardiacore-desktop/tests",
 ];
 export const DIRECT_ENTRIES = ["engine/ardiacore-linux/tests/bootstrap.test.mjs"];
+export const SCOPABLE_EXACT_FILES = new Set([
+  "scripts/linux/linux-port.md",
+  "spec/engine/build.md",
+  "spec/engine/build-windows.md",
+  "infra/site/nginx.conf",
+  "scripts/agent/engine-build",
+]);
 const QUOTES = ["'", '"', "`"];
 
 export const isEntry = (path) => DIRECT_ENTRIES.includes(path) || /^test[^/]*\.py$/.test(posix.basename(path));
@@ -52,6 +59,25 @@ function readersOf(path, files) {
   return readers;
 }
 
+function importersOf(path, files) {
+  const readers = new Set();
+  if (!path.endsWith(".py")) return readers;
+  const dir = posix.dirname(path);
+  const stem = posix.basename(path, ".py").replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`(?:^|\\n)\\s*(?:from\\s+${stem}\\s+import\\b|import\\s+(?:[^\\n#]*,\\s*)?${stem}\\b)`);
+  const direct = [...files].filter(([file, text]) => file !== path && posix.dirname(file) === dir && pattern.test(text)).map(([file]) => file);
+  for (const file of direct) {
+    if (isEntry(file)) {
+      readers.add(file);
+      continue;
+    }
+    const callers = [...files].filter(([caller, text]) => isEntry(caller) && text.includes(posix.basename(file))).map(([caller]) => caller);
+    if (!callers.length) return null;
+    callers.forEach((caller) => readers.add(caller));
+  }
+  return readers;
+}
+
 export function triggerGlobs(root = REPO) {
   const lines = readFileSync(join(root, ".github/workflows/linux-engine-fixtures.yml"), "utf8").replace(/\r\n/g, "\n").split("\n");
   const start = lines.findIndex((line) => /^    paths: &linux$/.test(line));
@@ -66,8 +92,8 @@ const globPattern = (glob) =>
 
 export const triggered = (globs, path) => globs.some((glob) => globPattern(glob).test(path));
 
-const isLinuxTestEntry = (path, files) =>
-  posix.dirname(path) === "engine/ardiacore-linux/tests" && isEntry(path) && files.has(path);
+const isSuiteEntry = (path, files) =>
+  SUITES.includes(posix.dirname(path)) && isEntry(path) && files.has(path);
 
 export function scope(paths, files, globs) {
   const relevant = paths.filter((path) => triggered(globs, path));
@@ -78,10 +104,17 @@ export function scope(paths, files, globs) {
       const readers = readersOf(path, files);
       if (!readers) return null;
       readers.forEach((reader) => selected.add(reader));
-    } else if (isLinuxTestEntry(path, files)) {
+    } else if (isSuiteEntry(path, files)) {
       selected.add(path);
       const readers = readersOf(path, files);
       if (!readers) return null;
+      readers.forEach((reader) => selected.add(reader));
+      const importers = importersOf(path, files);
+      if (!importers) return null;
+      importers.forEach((reader) => selected.add(reader));
+    } else if (SCOPABLE_EXACT_FILES.has(path)) {
+      const readers = readersOf(path, files);
+      if (!readers || !readers.size) return null;
       readers.forEach((reader) => selected.add(reader));
     } else {
       return null;
@@ -110,7 +143,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   const picked = scope(paths, suiteFiles(), triggerGlobs());
   const only = picked ? picked.join(",") : "";
   console.log(picked
-    ? `the only fixture inputs this change touches are crate sources, which ${picked.length} fixture modules read as text: ${picked.join(" ")}`
-    : `this change touches fixture inputs beyond the crate sources fixture modules read, so every Linux engine fixture runs`);
+    ? `the only fixture inputs this change touches are scoped crate sources, suite test entries, or text-read files, which ${picked.length} fixture modules cover: ${picked.join(" ")}`
+    : `this change touches fixture inputs beyond scoped crate sources, suite test entries, and text-read files, so every Linux engine fixture runs`);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `only=${only}\n`);
 }
