@@ -965,6 +965,34 @@ class MacTreeTest(Scratch):
         self.assertNotEqual(bad.returncode, 0)
         self.assertFalse((self.tmp / "restored2/chromium_git").exists())
 
+    def test_finish_preunpacked_verifies_reconciles_and_matches_full_unpack(self):
+        import artifact_store
+        root = self.tmp / "pre-root"
+        src = root / "chromium_git/chromium/src"
+        write(src / "base/a.cc", "a", 0o755)
+        write(src / "base/gone.cc", "gone")
+        write(src / "out/Release_GN_arm64/a.o", "o")
+        self.mac_tree("pack", "--root", root, "--parts", self.tmp / "pre-p1", "--prefix", "engine-mac-g-x-27", "--run", "1-1",
+                      "--commit", "c", "--base")
+        write(src / "base/a.cc", "b", 0o600)
+        os.unlink(src / "base/gone.cc")
+        write(src / "out/Release_GN_arm64/a.o", "o2")
+        self.mac_tree("pack", "--root", root, "--parts", self.tmp / "pre-p2", "--prefix", "engine-mac-g-x-27", "--run", "2-1",
+                      "--commit", "d", "--complete")
+        shutil.copytree(self.tmp / "pre-p1/base-1", self.tmp / "pre-p2/base-1")
+        index = json.loads((self.tmp / "pre-p2/index.json").read_text())
+        restored = self.tmp / "pre-restored"
+        restored.mkdir()
+        unpacker = artifact_store.StreamUnpacker(index, self.tmp / "pre-p2", restored)
+        for folder in ("listing", "overlay", "base-1", "out"):
+            unpacker.on_part_ready(folder, self.tmp / "pre-p2" / folder, None)
+        unpacker.finish()
+        self.mac_tree("unpack", "--root", restored, "--parts", self.tmp / "pre-p2", "--finish-preunpacked")
+        listing = lambda r, *e: run(CI / "snapshot_index.py", "list", "--root", r, *sum((["--exclude", x] for x in e), [])).stdout
+        self.assertEqual(listing(root, "chromium_git/chromium/src/out/Release_GN_arm64/siso_"), listing(restored))
+        self.assertTrue((self.tmp / "pre-p2/verified-base.json").is_file())
+        self.assertFalse((restored / "chromium_git/chromium/src/base/gone.cc").exists())
+
     def test_parallel_pack_and_unpack_handle_missing_out_symlinked_dirs_and_corrupt_stream(self):
         root = self.tmp / "par-root"
         src = root / "chromium_git/chromium/src"

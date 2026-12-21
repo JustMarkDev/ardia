@@ -16,9 +16,11 @@
 #                                                               (engine-mac-x64-… or engine-win-arm64-… with
 #                                                               --platform mac-x64 or win-arm64)
 #   mac_tree.sh keys --parts <dir>                              print each part's cache key from index.json
-#   mac_tree.sh unpack --root <dir> --parts <dir>               check every part, rebuild the tree, fix siso's mtimes;
-#                                                               with TRIPWIRE_KEY set (main and the seed), first refuse
-#                                                               an index main didn't sign
+#   mac_tree.sh unpack --root <dir> --parts <dir> [--finish-preunpacked]
+#                                                               check every part, rebuild the tree (or finish a tree
+#                                                               already extracted by artifact_store.py fetch-tree
+#                                                               --unpack-root), fix siso's mtimes; with TRIPWIRE_KEY set
+#                                                               (main and the seed), first refuse an index main didn't sign
 #   mac_tree.sh pack --root <dir> --parts <dir> --prefix <p> --run <id> --commit <sha> [--base] [--complete]
 #                                                               write the parts and index.json; --base packs a new base
 #                                                               (the seed), --complete marks the tree buildable; the
@@ -26,7 +28,10 @@
 # Old parts aren't deleted here: base parts expire after 90 days and the others after 30.
 set -euo pipefail
 cmd=${1:-}; shift || true
-root="" parts="" prefix="" run="" commit="" generation="" new_base=0 complete=false platform=mac-arm64
+case "$cmd" in
+  -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
+esac
+root="" parts="" prefix="" run="" commit="" generation="" new_base=0 complete=false platform=mac-arm64 preunpacked=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --root) root=$2; shift 2 ;;
@@ -38,6 +43,7 @@ while [ $# -gt 0 ]; do
     --platform) platform=$2; shift 2 ;;
     --base) new_base=1; shift ;;
     --complete) complete=true; shift ;;
+    --finish-preunpacked) preunpacked=1; shift ;;
     -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
     *) echo "mac_tree: unknown argument $1" >&2; exit 64 ;;
   esac
@@ -72,26 +78,34 @@ case "$cmd" in
   unpack)
     : "${root:?}" "${parts:?}"
     need_zstd
-    [ ! -e "$root" ] || [ -z "$(ls -A "$root")" ] || { echo "mac_tree: $root isn't empty" >&2; exit 1; }
-    if ! mkdir -p "$root" 2>/dev/null; then
-      sudo mkdir -p "$root"
-      sudo chown "$(id -u):$(id -g)" "$root"
+    if [ "$preunpacked" = 1 ]; then
+      [ -d "$root" ] || { echo "mac_tree: pre-unpacked $root is missing" >&2; exit 1; }
+      [ -f "$parts/listing.tsv" ] || { echo "mac_tree: pre-unpacked $parts/listing.tsv is missing" >&2; exit 1; }
+      python3 -I "$here/snapshot_index.py" verify --index "$parts/index.json" --parts "$parts" >"$parts/verified-base.json"
+      rm -f "$parts/.inline-digests.json"
+      mkdir -p "$root/$out_rel"
+    else
+      [ ! -e "$root" ] || [ -z "$(ls -A "$root")" ] || { echo "mac_tree: $root isn't empty" >&2; exit 1; }
+      if ! mkdir -p "$root" 2>/dev/null; then
+        sudo mkdir -p "$root"
+        sudo chown "$(id -u):$(id -g)" "$root"
+      fi
+      python3 -I "$here/snapshot_index.py" verify --index "$parts/index.json" --parts "$parts" >"$parts/verified-base.json"
+      rm -f "$parts/.inline-digests.json"
+      mkdir -p "$root/$out_rel"
+      zstd -d -T0 -q -c "$parts/out/part.tar.zst" | bsdtar -xpf - --no-same-owner -C "$root" &
+      pid_out=$!
+      zstd -d -q -c "$parts/listing/listing.zst" >"$parts/listing.tsv" &
+      pid_listing=$!
+      (
+        set -euo pipefail
+        python3 -I "$here/snapshot_index.py" files --index "$parts/index.json" --parts "$parts" --part base | tr '\n' '\0' |
+          xargs -0 cat | zstd -d -T0 -q | bsdtar -xpf - --no-same-owner -C "$root"
+        zstd -d -T0 -q -c "$parts/overlay/part.tar.zst" | bsdtar -xpf - --no-same-owner -C "$root"
+      ) &
+      pid_base_overlay=$!
+      wait_all "$pid_base_overlay" "$pid_out" "$pid_listing"
     fi
-    python3 -I "$here/snapshot_index.py" verify --index "$parts/index.json" --parts "$parts" >"$parts/verified-base.json"
-    rm -f "$parts/.inline-digests.json"
-    mkdir -p "$root/$out_rel"
-    zstd -d -T0 -q -c "$parts/out/part.tar.zst" | bsdtar -xpf - --no-same-owner -C "$root" &
-    pid_out=$!
-    zstd -d -q -c "$parts/listing/listing.zst" >"$parts/listing.tsv" &
-    pid_listing=$!
-    (
-      set -euo pipefail
-      python3 -I "$here/snapshot_index.py" files --index "$parts/index.json" --parts "$parts" --part base | tr '\n' '\0' |
-        xargs -0 cat | zstd -d -T0 -q | bsdtar -xpf - --no-same-owner -C "$root"
-      zstd -d -T0 -q -c "$parts/overlay/part.tar.zst" | bsdtar -xpf - --no-same-owner -C "$root"
-    ) &
-    pid_base_overlay=$!
-    wait_all "$pid_base_overlay" "$pid_out" "$pid_listing"
     python3 -I "$here/snapshot_index.py" reconcile --root "$root" --listing "$parts/listing.tsv"
     if [ -f "$root/$out_rel/.siso_fs_state" ]; then
       env -u TRIPWIRE_KEY python3 -I "$here/mtime_rescue.py" --out "$root/$out_rel" --index "$parts/index.json"

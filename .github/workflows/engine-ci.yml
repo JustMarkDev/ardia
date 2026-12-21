@@ -243,7 +243,7 @@ jobs:
         with:
           ref: ${{ env.HEAD_SHA }}
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
           filter: blob:none
       - uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
@@ -332,7 +332,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
           filter: blob:none
       - name: zstd before any cache step, so saves and restores agree on the cache version
         run: command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q zstd
@@ -346,8 +346,12 @@ jobs:
           env -u GH_TOKEN scripts/ci/metal-toolchain.sh &
           metal=$!
           trap 'kill "$metal" 2>/dev/null || true' EXIT
-          if python3 -I scripts/engine/ci/artifact_store.py --help 2>&1 | grep -w fetch-tree >/dev/null; then
+          if python3 -I scripts/engine/ci/artifact_store.py --help 2>&1 | grep -- --unpack-root >/dev/null && scripts/engine/ci/mac_tree.sh unpack --help 2>&1 | grep -- --finish-preunpacked >/dev/null; then
+            python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --require-complete --unpack-root "$TREE_ROOT_MAC"
+            env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS" --finish-preunpacked
+          elif python3 -I scripts/engine/ci/artifact_store.py --help 2>&1 | grep -w fetch-tree >/dev/null; then
             python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --require-complete
+            env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
           else
             found=$(python3 -I scripts/engine/ci/artifact_store.py fetch-index --prefix "$PREFIX" --kind index --dest "$MAC_INDEX")
             echo "$found"
@@ -355,8 +359,8 @@ jobs:
             mkdir -p "$MAC_PARTS" && cp "$MAC_INDEX/index.json" "$MAC_PARTS/index.json"
             scripts/engine/ci/mac_tree.sh keys --parts "$MAC_PARTS" | grep -x 'complete=true' >/dev/null || { echo "::error::the tree's seed hasn't finished"; exit 1; }
             python3 -I scripts/engine/ci/artifact_store.py fetch-parts --index "$MAC_PARTS/index.json" --parts "$MAC_PARTS"
+            env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
           fi
-          env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
           wait "$metal"
           trap - EXIT
       - run: scripts/engine/ci/tree.sh build --platform mac-arm64 --root "$TREE_ROOT_MAC" --budget-minutes 90
@@ -585,8 +589,8 @@ jobs:
             metal=$!
             trap 'kill "$metal" 2>/dev/null || true' EXIT
           fi
-          python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --check-signature --require-complete
-          env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --platform "$PLATFORM" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
+          python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "$PREFIX" --dest "$MAC_INDEX" --parts "$MAC_PARTS" --check-signature --require-complete --unpack-root "$TREE_ROOT_MAC"
+          env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --platform "$PLATFORM" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS" --finish-preunpacked
           if [[ "$PLATFORM" == mac-* ]]; then
             wait "$metal"
             trap - EXIT
