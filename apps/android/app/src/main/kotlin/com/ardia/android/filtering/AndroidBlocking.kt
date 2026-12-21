@@ -55,6 +55,7 @@ class AndroidBlocking(context: Context, private val store: CoreStore, private va
         .stateIn(scope, SharingStarted.Eagerly, describe())
 
     private var attached = false
+    private var prepareStarted = false
     private var backgroundStarted = false
 
     fun attach(engine: DevelopmentWebViewEngine) {
@@ -67,10 +68,16 @@ class AndroidBlocking(context: Context, private val store: CoreStore, private va
         scope.launch { combine(enabledState, blocker.scriptletChanges) { _, _ -> }.drop(1).collect { engine.refreshScriptlets() } }
     }
 
+    fun startPreparing() {
+        if (prepareStarted) return
+        prepareStarted = true
+        scope.launch(Dispatchers.Default) { runSafe { blocker.prepare() } }
+    }
+
     fun startBackgroundWork() {
+        startPreparing()
         if (backgroundStarted) return
         backgroundStarted = true
-        scope.launch(Dispatchers.Default) { runSafe { blocker.prepare() } }
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) = refreshIfDue()
         })
@@ -166,10 +173,14 @@ class AndroidBlocking(context: Context, private val store: CoreStore, private va
     }
 }
 
-private class SwitchedPageFilter(
+internal class SwitchedPageFilter(
     private val filter: com.ardia.blocking.PageFilter,
     private val isOn: () -> Boolean,
 ) : PageFilter {
+    override val isReady: Boolean get() = !isOn() || filter.isReady
+
+    override suspend fun awaitReady(timeoutMs: Long): Boolean = if (!isOn()) true else filter.awaitReady(timeoutMs)
+
     override fun blocks(requestUrl: String, pageUrl: String?, isMainFrame: Boolean, accept: String?): Boolean =
         isOn() && filter.blocks(requestUrl, pageUrl, isMainFrame, accept)
 

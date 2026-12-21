@@ -240,6 +240,7 @@ class Browser(
     }
 
     fun start() {
+        blocking.startPreparing()
         NativePictureInPicture.bind({ engine }, { hostActivity?.get() }, ::handlePictureInPictureEvent, ::handleVideoAssistantUsage)
         engine.onPrivateBrowsingEnded = {
             blocking.endPrivateBrowsing()

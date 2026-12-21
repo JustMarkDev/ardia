@@ -64,7 +64,7 @@ public final class LiveServices {
     self.settings = settings
     rules = LiveContentRuleSource(
       runtime: runtime, bundledDirectory: Bundle.main.url(forResource: "ContentRules", withExtension: nil),
-      lists: { [weak settings] in settings?.ruleInputs ?? [] },
+      lists: { [weak settings] in await settings?.prepareRuleInputs() ?? [] },
       exemptHosts: { [weak settings] in settings?.trustedHosts ?? [] })
     onboarding = LiveOnboardingSettings(runtime: runtime, sync: sync, offersDefaultBrowser: offersDefaultBrowser)
     pageMenu = LivePageMenuSource(

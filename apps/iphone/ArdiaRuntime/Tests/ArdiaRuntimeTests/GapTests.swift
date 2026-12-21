@@ -129,6 +129,51 @@ struct PageMenuGapTests {
     await runtime.close()
   }
 
+  @Test("Cold launch rule preparation loads persisted blocking flags and custom lists before settings.start")
+  func coldLaunchPrepareRuleInputs() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(await runtime.openedClient())
+    try client.settings.set(key: .blockingAds, value: .bool(false))
+    try client.settings.set(key: .blockingTrackers, value: .bool(false))
+    try client.settings.set(key: .blockingCookieBanners, value: .bool(false))
+
+    let customDir = scratch.root.appending(path: "custom-lists", directoryHint: .isDirectory)
+    let suiteName = "cold-launch-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suiteName))
+    defer { defaults.removePersistentDomain(forName: suiteName) }
+    let listURL = try #require(URL(string: "https://lists.example.test/custom.txt"))
+    let listId = CustomFilterList.id(for: listURL)
+    let entry = CustomListEntry(id: listId, url: listURL, title: "Custom")
+    defaults.set(try JSONEncoder().encode([entry]), forKey: CustomFilterLists.defaultsKey)
+    #expect(await CustomFilterLists.write("||custom-ad.example^\n", id: listId, directory: customDir))
+    try client.settings.set(key: .filterSelection, value: SettingsBridge.hostsValue([listId]))
+
+    let sync = SyncCoordinator(runtime: runtime, paths: scratch.paths, deviceName: "Test")
+    let vault = LiveLoginVault(sync: sync, currentSpace: { nil })
+    let customLists = CustomFilterLists(directory: customDir, defaults: defaults)
+    let settings = LiveSettings(
+      runtime: runtime,
+      sync: sync,
+      vault: vault,
+      bundledLists: [],
+      offers: SettingsOffers(pinchToSummarize: false, defaultBrowser: false, isDefaultBrowser: false),
+      customLists: customLists
+    )
+    let source = LiveContentRuleSource(
+      runtime: runtime,
+      bundledDirectory: nil,
+      lists: { await settings.prepareRuleInputs() },
+      exemptHosts: { settings.trustedHosts }
+    )
+    let specs = await source.ruleLists(isPrivate: false)
+    #expect(!specs.isEmpty)
+    #expect((source.ruleCount(for: listId) ?? 0) > 0)
+    #expect(source.ruleCount(for: BuiltInBlockRules.adsId) == nil)
+    await runtime.close()
+  }
+
   @Test("Recent searches come from history, newest first, and forgetting removes every visit")
   func recentSearches() async throws {
     let scratch = try Scratch()

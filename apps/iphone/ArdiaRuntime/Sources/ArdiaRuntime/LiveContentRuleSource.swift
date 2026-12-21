@@ -7,11 +7,11 @@ public final class LiveContentRuleSource: ContentRuleSource {
 
   private let runtime: CoreRuntime
   private let bundledDirectory: URL?
-  private let lists: () -> [CoreFilterList]
+  private let lists: () async -> [CoreFilterList]
   private let exemptHosts: () -> [String]
   private var rules: (any CoreContentRules)?
 
-  init(runtime: CoreRuntime, bundledDirectory: URL?, lists: @escaping () -> [CoreFilterList], exemptHosts: @escaping () -> [String]) {
+  init(runtime: CoreRuntime, bundledDirectory: URL?, lists: @escaping () async -> [CoreFilterList], exemptHosts: @escaping () -> [String]) {
     self.runtime = runtime
     self.bundledDirectory = bundledDirectory
     self.lists = lists
@@ -21,7 +21,11 @@ public final class LiveContentRuleSource: ContentRuleSource {
   public var storePrefix: String? { rules?.prefix }
 
   public func ruleLists(isPrivate: Bool) async -> [ContentRuleListSpec] {
-    let wanted = lists()
+    guard await runtime.openedClient() != nil else {
+      rules = nil
+      return []
+    }
+    let wanted = await lists()
     guard !wanted.isEmpty else {
       rules = nil
       return []

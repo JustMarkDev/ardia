@@ -70,6 +70,7 @@ struct DuoBrowsing: View {
     }
     .onChange(of: model.tabs, initial: true) { _, tabs in session.sync(with: tabs) }
     .onChange(of: model.selectedTab?.id, initial: true) { _, _ in
+      session.attach(model)
       if let selected = model.selectedTab, selected.hasPage { _ = session.show(selected, owner: liveOwner) }
     }
     .onChange(of: shownTab?.id) { _, id in

@@ -2,6 +2,7 @@ package com.ardia.blocking
 
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed class ContentBlockerState {
     data object Preparing : ContentBlockerState()
@@ -40,6 +42,7 @@ class ContentBlocker(
     private val mutableState = MutableStateFlow<ContentBlockerState>(ContentBlockerState.Preparing)
     private val prepareLock = Mutex()
     private val installLock = Mutex()
+    private val readySignal = CompletableDeferred<Unit>()
     private var prepared = false
     private var installedRevision = -1L
     private val engineRevision = MutableStateFlow(0L)
@@ -50,6 +53,8 @@ class ContentBlocker(
 
     val state: StateFlow<ContentBlockerState> = mutableState.asStateFlow()
 
+    val isReady: Boolean get() = readySignal.isCompleted
+
     val scriptletChanges: Flow<Unit> = combine(settings.revision, engineRevision) { _, _ -> }
 
     val isRefreshing: Boolean get() = filterLists.state.value.isUpdating
@@ -58,40 +63,58 @@ class ContentBlocker(
 
     fun start(): Job = scope.launch { prepare() }
 
+    suspend fun awaitReady(timeoutMs: Long = DEFAULT_READY_TIMEOUT_MS): Boolean {
+        if (readySignal.isCompleted) return true
+        if (timeoutMs <= 0L) return false
+        return withTimeoutOrNull(timeoutMs) {
+            readySignal.await()
+            true
+        } ?: false
+    }
+
     suspend fun prepare() {
         prepareLock.withLock {
-            if (prepared) return
-            val directory = filterLists.directory
-            val ready = try {
-                withContext(Dispatchers.IO) { directory.isDirectory || directory.mkdirs() }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                false
-            }
-            if (!ready) {
-                mutableState.value = ContentBlockerState.Failed("Ardia couldn’t set up content blocking. Restart Ardia to try again.")
+            if (prepared) {
+                readySignal.complete(Unit)
                 return
             }
-            scope.launch(workDispatcher) { runCatching { PublicSuffixes.shared } }
-            val loaded = try {
-                filterLists.loadCompiled()
-                true
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Throwable) {
-                mutableState.value = ContentBlockerState.Failed(FilterLists.ENGINE_BUILD_ERROR)
-                runCatching { onEngineBuildFailed?.invoke() }
-                false
-            }
-            if (loaded) syncEngine()
-            prepared = true
-            scope.launch { filterLists.compiled.filterNotNull().collect { install(it) } }
-            if (loaded && mutableState.value !is ContentBlockerState.Failed) {
-                mutableState.value = if (filterLists.hasUnrecoveredBuildFailure) {
-                    ContentBlockerState.Failed(FilterLists.ENGINE_BUILD_ERROR)
-                } else {
-                    ContentBlockerState.Ready(filterLists.state.value.lastUpdated)
+            try {
+                val directory = filterLists.directory
+                val ready = try {
+                    withContext(Dispatchers.IO) { directory.isDirectory || directory.mkdirs() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!ready) {
+                    mutableState.value = ContentBlockerState.Failed("Ardia couldn’t set up content blocking. Restart Ardia to try again.")
+                    return
+                }
+                scope.launch(workDispatcher) { runCatching { PublicSuffixes.shared } }
+                val loaded = try {
+                    filterLists.loadCompiled()
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    mutableState.value = ContentBlockerState.Failed(FilterLists.ENGINE_BUILD_ERROR)
+                    runCatching { onEngineBuildFailed?.invoke() }
+                    false
+                }
+                if (loaded) syncEngine()
+                prepared = true
+                scope.launch { filterLists.compiled.filterNotNull().collect { install(it) } }
+                if (loaded && mutableState.value !is ContentBlockerState.Failed) {
+                    mutableState.value = if (filterLists.hasUnrecoveredBuildFailure) {
+                        ContentBlockerState.Failed(FilterLists.ENGINE_BUILD_ERROR)
+                    } else {
+                        ContentBlockerState.Ready(filterLists.state.value.lastUpdated)
+                    }
+                }
+            } finally {
+                if (prepared || mutableState.value !is ContentBlockerState.Preparing) {
+                    readySignal.complete(Unit)
                 }
             }
         }
@@ -219,6 +242,8 @@ class ContentBlocker(
     }
 
     companion object {
+        const val DEFAULT_READY_TIMEOUT_MS = 1_000L
+
         fun create(directory: File, store: BlockingStore, downloader: FilterListDownloader): ContentBlocker {
             val settings = BlockingSettings(store)
             val lists = FilterLists(File(directory, "Filters"), store, downloader)
@@ -252,6 +277,11 @@ class PageFilter internal constructor(
     private val isPrivate: Boolean,
     private val counter: BlockedResourceCounter?,
 ) {
+    val isReady: Boolean get() = blocker.isReady
+
+    suspend fun awaitReady(timeoutMs: Long = ContentBlocker.DEFAULT_READY_TIMEOUT_MS): Boolean =
+        blocker.awaitReady(timeoutMs)
+
     fun blocks(requestUrl: String, pageUrl: String?, isMainFrame: Boolean, accept: String? = null): Boolean {
         val blocked = blocker.blocks(requestUrl, pageUrl, isMainFrame, type = null, isPrivate = isPrivate, accept = accept)
         if (blocked) counter?.add(1)

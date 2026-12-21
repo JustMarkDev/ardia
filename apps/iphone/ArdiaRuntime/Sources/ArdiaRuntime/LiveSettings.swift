@@ -214,6 +214,13 @@ public final class LiveSettings: SettingsServices {
     return .ready
   }
 
+  func prepareRuleInputs() async -> [CoreFilterList] {
+    guard await runtime.openedClient() != nil else { return [] }
+    if keys.isEmpty { reload() }
+    await customLists.load()
+    return ruleInputs
+  }
+
   var ruleInputs: [CoreFilterList] {
     let selected = Set(selectedLists)
     var inputs = BuiltInBlockRules.inputs(

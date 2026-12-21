@@ -86,6 +86,7 @@ class ArdiaRustApp : Application(), SyncOwner {
                 val engine = DevelopmentWebViewEngine(this@ArdiaRustApp, AppLinkPreferences(store))
                 val downloads = DownloadCenter(this@ArdiaRustApp, store, { engine }, scope)
                 val browser = Browser(this@ArdiaRustApp, store, engine, downloads, pictures, scope)
+                browser.blocking.startPreparing()
                 engine.warmUp()
                 browser.start()
                 browser
