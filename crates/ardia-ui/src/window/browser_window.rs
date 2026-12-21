@@ -72,6 +72,7 @@ mod key_follow;
 mod menu_focus;
 mod overlay_catcher;
 mod overlay_claims;
+mod popup_focus;
 #[cfg(test)]
 mod probes;
 #[cfg(test)]
@@ -164,6 +165,7 @@ pub struct BrowserWindowView {
     pub(crate) split_empty: crate::content::split_empty::SplitEmptyPanes,
     pub(crate) natives: NativeViews,
     pub(crate) popup_natives: NativeViews,
+    popup_keys: popup_focus::PopupKeys,
     pub(crate) backdrop: BackdropDriver,
     pub(crate) ui: ChromeUi,
     pub(crate) dock: Motion,
@@ -585,6 +587,7 @@ impl BrowserWindowView {
             split_empty: Default::default(),
             natives: NativeViews::default(),
             popup_natives: NativeViews::default(),
+            popup_keys: Default::default(),
             backdrop: BackdropDriver::default(),
             ui: ChromeUi::default(),
             dock: Motion::rest(if shown { 1.0 } else { 0.0 }),
@@ -5655,6 +5658,7 @@ impl BrowserWindowView {
             window,
             cx,
         );
+        self.hand_keys_to_extension_popup(popup.as_ref(), window, cx);
         let side_panel_body = {
             let slot = TabId::new("extension-side-panel");
             let handle = side_panel

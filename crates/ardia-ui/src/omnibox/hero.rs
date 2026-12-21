@@ -152,6 +152,7 @@ impl BrowserWindowView {
         let submitted = self.submit_began(matches!(event, InputEvent::Submit(_)), window, cx);
         let outcome = match event {
             InputEvent::Changed { deleting } => {
+                self.note_chrome_edit_for_popup();
                 self.panel.extensions =
                     crate::omnibox::extension_candidates(&self.host.extensions(&self.window_id));
                 self.panel.providers = crate::omnibox::provider_queries::discover_providers(

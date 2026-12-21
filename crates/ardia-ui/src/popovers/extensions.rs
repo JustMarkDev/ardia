@@ -13,6 +13,7 @@ use crate::scale::px;
 use crate::window::chrome::Chrome;
 use ardia_theme::tokens::radius;
 
+pub const POPUP_SLOT: &str = "extension-popup";
 pub const POPUP_MIN: (f32, f32) = (25.0, 25.0);
 pub const POPUP_MAX: (f32, f32) = (800.0, 600.0);
 pub const POPUP_EDGE: f32 = 8.0;
@@ -147,7 +148,7 @@ pub(crate) fn popup_body(
     window: &mut gpui::Window,
     cx: &mut gpui::App,
 ) -> Option<AnyElement> {
-    let slot = ardia_state::TabId::new("extension-popup");
+    let slot = ardia_state::TabId::new(POPUP_SLOT);
     let handle = popup.and_then(|popup| popup.view);
 
     natives

@@ -179,6 +179,7 @@ pub enum HostCall {
         pinned: bool,
     },
     CloseExtensionPopup(WindowId),
+    FocusPopup(WindowId, ardia_engine::ViewToken),
     RemoveExtension {
         window: WindowId,
         extension: String,
@@ -2105,6 +2106,7 @@ impl UiHost for MockUiHost {
                     self.signal.emit(HostTopics::EXTENSIONS);
                 }
             }
+            ExtensionCommand::FocusPopup(on, view) => self.record(HostCall::FocusPopup(on, view)),
             ExtensionCommand::Remove {
                 window,
                 extension_id,
