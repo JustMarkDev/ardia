@@ -875,11 +875,25 @@ jobs:
           if [ -n "${RUNNER_TEMP:-}" ] && [ -s "$RUNNER_TEMP/release-cargo.jsonl" ]; then
             python3 -I scripts/ci/gpui-tests.py prune-release "$RUNNER_TEMP/release-cargo.jsonl" "$GPUI_TARGET_DIR" "$METAL_PROFILE"
           fi
-          python3 -I scripts/ci/metal-inputs.py record "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"
+          python3 -I scripts/ci/metal-inputs.py record "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE" &
+          metal_pid=$!
+          rm -rf "$GPUI_TARGET_DIR/gpui-ubo/ubo"
           rm -f "$GPUI_TARGET_DIR/$METAL_PROFILE/ardia" "$GPUI_TARGET_DIR/$METAL_PROFILE/libardia_app.rlib"
-          find "$GPUI_TARGET_DIR" -type d \( -name incremental -o -name doc -o \( -name '*.dSYM' ! -name ardia.dSYM ! -name 'ardia-*.dSYM' \) \) -prune -exec rm -rf {} +
-          find "$GPUI_TARGET_DIR" -type f \( -name '*.d' -o -name '*.rcgu.o' \) -delete
-          wait "$times_pid"
+          find "$GPUI_TARGET_DIR" -maxdepth 6 -type d \( -name deps -o -name .fingerprint -o -name 'gpui-*' \) -prune -o -type d \( -name incremental -o -name doc -o \( -name '*.dSYM' ! -name ardia.dSYM ! -name 'ardia-*.dSYM' \) \) -prune -exec rm -rf {} +
+          find "$GPUI_TARGET_DIR" -type d \( -name .fingerprint -o -name 'gpui-*' \) -prune -o -type f \( -name '*.d' -o -name '*.rcgu.o' \) -exec rm -f {} +
+          status=0
+          wait "$metal_pid" || status=1
+          wait "$times_pid" || status=1
+          exit "$status"
+      - id: enable-fast-zstd
+        name: Compress macOS release Cargo cache with fast zstd
+        if: ${{ success() && steps.gpui-cache.outputs.cache-hit != 'true' }}
+        run: &release-fast-zstd |
+          bin="$RUNNER_TEMP/gpui-release-zstd"
+          mkdir -p "$bin"
+          printf '%s\n' '#!/bin/bash' 'exec zstd -T0 -1 "$@"' > "$bin/zstdmt"
+          chmod +x "$bin/zstdmt"
+          echo "$bin" >> "$GITHUB_PATH"
       - id: save-gpui-cache
         if: ${{ success() && steps.gpui-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -890,6 +904,11 @@ jobs:
             ~/.cargo/git/db
             .gpui-target
           key: *cargo-arm64
+      - &release-default-zstd
+        id: restore-default-zstd
+        name: Restore default compression after release Cargo cache save
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gpui-release-zstd/zstdmt"
       - &clean-checkout
         name: Checkout untouched
         run: |
@@ -1744,6 +1763,10 @@ jobs:
         if: ${{ success() && steps.engine.outputs.available == 'true' && steps.gpui-cache.outputs.cache-hit != 'true' }}
         env: *release-cache-env
         run: *prepare-release-cache
+      - id: enable-fast-zstd
+        name: Compress macOS release Cargo cache with fast zstd
+        if: ${{ success() && steps.engine.outputs.available == 'true' && steps.gpui-cache.outputs.cache-hit != 'true' }}
+        run: *release-fast-zstd
       - id: save-gpui-cache
         if: ${{ success() && steps.engine.outputs.available == 'true' && steps.gpui-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1754,6 +1777,7 @@ jobs:
             ~/.cargo/git/db
             .gpui-target
           key: *cargo-x86-64
+      - *release-default-zstd
       - *clean-checkout
       - *mac-wait-archive
       - *mac-upload

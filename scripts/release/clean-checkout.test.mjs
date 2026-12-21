@@ -87,12 +87,18 @@ for (const name of ["build", "intel-build"]) {
     const target = join(workspace, ".gpui-target");
     const profile = jobs[name].env.METAL_PROFILE;
     const drop = ["ardia", "libardia_app.rlib", "doc/index.html", "incremental/state", "deps/test.d", "build/helper/out/helper.dSYM/file", "test.rcgu.o"];
-    const keep = ["build/ardia-app/hash/out/ardia", "build/ardia-app/hash/out/libardia_app-hash.rlib", "build/ardia/hash/out/ardia.dSYM/file", ".fingerprint/hash/dep-bin-ardia", "deps/libtest.rlib"];
+    const keep = ["build/ardia-app/hash/out/ardia", "build/ardia-app/hash/out/libardia_app-hash.rlib", "build/ardia/hash/out/ardia.dSYM/file", ".fingerprint/hash/dep-bin-ardia", ".fingerprint/hash/keep.d", "deps/libtest.rlib"];
     for (const file of [...drop, ...keep]) {
       const path = join(target, profile, file);
       mkdirSync(join(path, ".."), { recursive: true });
       writeFileSync(path, "data");
     }
+    const uboSeed = join(target, "gpui-ubo/ubo/ext/manifest.json");
+    mkdirSync(join(uboSeed, ".."), { recursive: true });
+    writeFileSync(uboSeed, "{}");
+    const ubolKeep = join(target, "gpui-ubol-webkit/keep.d");
+    mkdirSync(join(ubolKeep, ".."), { recursive: true });
+    writeFileSync(ubolKeep, "data");
     const script = jobs[name].steps.find((step) => step.id === "prepare-cache").run;
     const result = spawnSync("bash", ["-ec", 'PORT_SHA=$(git -C "$GPUI_TREE" rev-parse HEAD)\n' + script], {
       env: { ...scrubbedGitEnv(), GPUI_TREE: tree, GPUI_TARGET_DIR: target, METAL_PROFILE: profile, GITHUB_WORKSPACE: process.cwd(), XCODE: "27A" },
@@ -101,6 +107,8 @@ for (const name of ["build", "intel-build"]) {
     assert.equal(result.status, 0, result.stderr);
     for (const file of drop) assert.ok(!existsSync(join(target, profile, file)), file);
     for (const file of keep) assert.ok(existsSync(join(target, profile, file)), file);
+    assert.ok(!existsSync(join(target, "gpui-ubo/ubo")));
+    assert.ok(existsSync(ubolKeep));
     assert.ok(existsSync(join(target, "gpui-source-times.json")));
     const clean = spawnSync("bash", ["-ec", checkFor(name)], { cwd: workspace, env: scrubbedGitEnv(), encoding: "utf8" });
     assert.equal(clean.status, 0, clean.stdout + clean.stderr);
