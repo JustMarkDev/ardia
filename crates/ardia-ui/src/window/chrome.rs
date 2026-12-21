@@ -480,6 +480,7 @@ impl TabHoverCard {
                             crate::primitives::a11y::Role::Group,
                             "Web content has been discarded",
                         )
+                        .debug_selector(|| "hover-card-reload-row".into())
                         .mt(px(SPACE_XS))
                         .flex()
                         .items_center()
@@ -498,8 +499,12 @@ impl TabHoverCard {
                         )
                         .child(
                             div()
+                                .debug_selector(|| "hover-card-reload".into())
+                                .flex_1()
+                                .min_w_0()
                                 .text_size(px(crate::primitives::tokens::type_size::caption()))
                                 .text_color(detail)
+                                .truncate()
                                 .child(crate::i18n::t("This tab needs to reload")),
                         ),
                 )
@@ -577,6 +582,51 @@ mod tests {
                 assert_eq!(read(&plain), read(&stock), "{url} from {home:?}");
             }
         }
+    }
+
+    struct SleepingCard(Palette);
+
+    impl gpui::Render for SleepingCard {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            TabHoverCard::of_page(
+                CardPage {
+                    url: "https://chatgpt.com/",
+                    title: "ChatGPT".into(),
+                    home_url: None,
+                    sleeping: true,
+                },
+                Favicon::NewTab,
+                16.0,
+                false,
+                &self.0,
+            )
+            .body()
+        }
+    }
+
+    #[gpui::test]
+    fn the_reload_line_fills_its_row_on_one_line(cx: &mut gpui::TestAppContext) {
+        crate::scale::for_each_test_scale(|scale| {
+            let p = palette();
+            let (_, v) = cx.add_window_view(|_, _| SleepingCard(p));
+            v.run_until_parked();
+            let row = v.debug_bounds("hover-card-reload-row").expect("reload row");
+            let line = v.debug_bounds("hover-card-reload").expect("reload line");
+            assert_eq!(
+                line.right(),
+                row.right(),
+                "the line ends with its row at {scale}"
+            );
+            assert!(
+                line.size.height < px(2.0 * crate::primitives::tokens::type_size::caption()),
+                "the line stays one line high at {scale}: {:?}",
+                line.size
+            );
+        });
     }
 }
 
