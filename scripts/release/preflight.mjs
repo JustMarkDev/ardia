@@ -40,7 +40,9 @@ network request (the published appcast):
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const DEFAULT_FEED = `https://github.com/${REPO}/releases/latest/download/appcast.xml`;
 const MODES = new Set(["release", "dry-run", "candidate"]);
-const FETCH_TIMEOUT_MS = 4_000;
+const FETCH_TIMEOUT_MS = 10_000;
+const FETCH_ATTEMPTS = 3;
+const FETCH_RETRY_DELAY_MS = 500;
 const PARSE_TIMEOUT_MS = 3_000;
 const MAX_FEED_BYTES = 8 * 1024 * 1024;
 
@@ -146,27 +148,40 @@ async function boundedText(response) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function readFeed(source, { fetchImpl, allowNoFeed }) {
+async function readFeed(source, { fetchImpl, allowNoFeed, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchAttempts = FETCH_ATTEMPTS, retryDelayMs = FETCH_RETRY_DELAY_MS }) {
   if (source === "none") return { xml: "", none: true, note: "no feed (--feed none): this release starts it" };
   if (!/^https?:\/\//.test(source)) {
     if (!existsSync(source)) return { error: `no feed file at ${source}` };
     if (statSync(source).size > MAX_FEED_BYTES) return { error: `${source} is over ${MAX_FEED_BYTES} bytes` };
     return { xml: readFileSync(source, "utf8") };
   }
-  try {
-    const response = await fetchImpl(source, { redirect: "follow", signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    if (response.status === 404 && allowNoFeed) return { xml: "", none: true, note: `${source} answers 404: no feed yet, this release starts it` };
-    if (!response.ok) return { error: `${source} answered HTTP ${response.status}` };
-    if (Number(response.headers?.get?.("content-length") ?? 0) > MAX_FEED_BYTES) return { error: `${source} is over ${MAX_FEED_BYTES} bytes` };
-    const text = await boundedText(response);
-    if (text === null) return { error: `${source} is over ${MAX_FEED_BYTES} bytes` };
-    return { xml: text };
-  } catch (error) {
-    return { error: `couldn't fetch ${source} within ${FETCH_TIMEOUT_MS / 1000} s: ${error?.message ?? error}` };
+  const wait = (ms) => ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+  for (let attempt = 1; attempt <= fetchAttempts; attempt++) {
+    try {
+      const response = await fetchImpl(source, { redirect: "follow", signal: AbortSignal.timeout(fetchTimeoutMs) });
+      if (response.status === 404 && allowNoFeed) return { xml: "", none: true, note: `${source} answers 404: no feed yet, this release starts it` };
+      if (!response.ok) {
+        if ((response.status === 429 || response.status >= 500) && attempt < fetchAttempts) {
+          await wait(retryDelayMs * attempt);
+          continue;
+        }
+        return { error: `${source} answered HTTP ${response.status}` };
+      }
+      if (Number(response.headers?.get?.("content-length") ?? 0) > MAX_FEED_BYTES) return { error: `${source} is over ${MAX_FEED_BYTES} bytes` };
+      const text = await boundedText(response);
+      if (text === null) return { error: `${source} is over ${MAX_FEED_BYTES} bytes` };
+      return { xml: text };
+    } catch (error) {
+      if (attempt < fetchAttempts) {
+        await wait(retryDelayMs * attempt);
+        continue;
+      }
+      return { error: `couldn't fetch ${source} within ${fetchTimeoutMs / 1000} s: ${error?.message ?? error}` };
+    }
   }
 }
 
-export async function preflight({ version, mode = "release", feed, feedOut, valuesOut, allowNoFeed = false, root = ROOT, fetchImpl = globalThis.fetch }) {
+export async function preflight({ version, mode = "release", feed, feedOut, valuesOut, allowNoFeed = false, root = ROOT, fetchImpl = globalThis.fetch, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchAttempts = FETCH_ATTEMPTS, retryDelayMs = FETCH_RETRY_DELAY_MS }) {
   const results = [];
   const soft = mode !== "release";
   const pass = (message) => results.push({ level: "pass", message });
@@ -247,7 +262,7 @@ export async function preflight({ version, mode = "release", feed, feedOut, valu
 
   let alreadyReleased = "none";
   const source = feed ?? process.env.APPCAST_BASE ?? DEFAULT_FEED;
-  const read = await readFeed(source, { fetchImpl, allowNoFeed });
+  const read = await readFeed(source, { fetchImpl, allowNoFeed, fetchTimeoutMs, fetchAttempts, retryDelayMs });
   let xml = "";
   if (read.error) {
     if (mode === "candidate") note(`${read.error}: the candidate's appcast starts from nothing`);

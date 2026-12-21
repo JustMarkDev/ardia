@@ -91,7 +91,7 @@ const FEED_URL = "https://example.invalid/appcast.xml";
 
 async function run(options) {
   const fetch = stubFetch(options.responses ?? [{ status: 200, body: LIVE }]);
-  const result = await preflight({ feed: FEED_URL, fetchImpl: fetch.impl, ...options });
+  const result = await preflight({ feed: FEED_URL, fetchImpl: fetch.impl, retryDelayMs: 0, ...options });
   const by = (level) => result.results.filter((r) => r.level === level).map((r) => r.message);
   return { ...result, fails: by("fail"), warns: by("warn"), notes: by("note"), passes: by("pass"), calls: fetch.calls };
 }
@@ -256,16 +256,40 @@ test("an unreadable feed stops a release and a dry run, while a candidate starts
   for (const mode of ["release", "dry-run"]) {
     const down = await run({ version: "1.2.3", root, mode, responses: [new Error("socket hang up")] });
     assert.match(down.fails.join("\n"), /couldn't fetch .*socket hang up/, mode);
-    assert.equal(down.calls.length, 1, "one request");
+    assert.equal(down.calls.length, 3, "retries transient feed errors");
     const html = await run({ version: "1.2.3", root, mode, responses: [{ status: 200, body: "<html></html>" }] });
     assert.match(html.fails.join("\n"), /isn't a whole Sparkle appcast/);
     const missing = await run({ version: "1.2.3", root, mode, responses: [{ status: 404 }] });
     assert.match(missing.fails.join("\n"), /answered HTTP 404/);
+    assert.equal(missing.calls.length, 1, "does not retry 404");
   }
   const feedOut = join(root, "base.xml");
   const candidate = await run({ version: "1.2.3", root, mode: "candidate", feedOut, responses: [{ status: 500 }] });
   assert.deepEqual(candidate.fails, []);
   assert.equal(readFileSync(feedOut, "utf8"), "");
+});
+
+test("transient feed timeouts and 5xx responses retry before failing", async () => {
+  const root = fixture();
+  const afterTimeout = await run({
+    version: "1.2.3",
+    root,
+    responses: [new Error("The operation was aborted due to timeout"), { status: 200, body: LIVE }],
+  });
+  assert.deepEqual(afterTimeout.fails, []);
+  assert.equal(afterTimeout.ok, true);
+  assert.equal(afterTimeout.calls.length, 2);
+  const after503 = await run({
+    version: "1.2.3",
+    root,
+    responses: [{ status: 503 }, { status: 502 }, { status: 200, body: LIVE }],
+  });
+  assert.deepEqual(after503.fails, []);
+  assert.equal(after503.ok, true);
+  assert.equal(after503.calls.length, 3);
+  const forbidden = await run({ version: "1.2.3", root, responses: [{ status: 403 }] });
+  assert.equal(forbidden.ok, false);
+  assert.equal(forbidden.calls.length, 1);
 });
 
 test("--allow-no-feed takes a 404 as the first release's missing feed, and --feed none or a file needs no network", async () => {
