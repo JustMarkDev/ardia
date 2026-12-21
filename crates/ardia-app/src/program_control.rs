@@ -100,6 +100,7 @@ pub struct ControlWrites {
     applied_on: Option<bool>,
     queue: VecDeque<Queued>,
     latest_request: u64,
+    slow_start_retries: u8,
 }
 
 impl ControlWrites {
@@ -108,6 +109,7 @@ impl ControlWrites {
             return false;
         }
         let first = self.applied_on.replace(on).is_none();
+        self.slow_start_retries = 0;
         self.latest_request += 1;
         self.queue.push_back(Queued {
             request: self.latest_request,
@@ -476,6 +478,9 @@ impl ProgramControlBook {
         if state != "off" {
             self.stop_reason = None;
         }
+        if on {
+            self.writes.lock().slow_start_retries = 0;
+        }
         let keeps_stop_reason = reason.is_none() && self.stop_reason.is_some();
         let kept_stop_reason = keeps_stop_reason && !self.stop_reason_kept;
         self.stop_reason_kept |= keeps_stop_reason;
@@ -731,32 +736,8 @@ impl AppCoordinator {
                 let consent = ardia_telemetry::counts::consent_in_scope();
                 self.bridge.lock().program_control.defer_stop(stop, consent);
             } else {
-                self.stop_itself(&stop);
+                self.stop_or_retry(&stop);
             }
-        }
-    }
-
-    fn stop_itself(&self, stop: &ControlStop) {
-        if !self.commit_app_off(stop.authorised_by) {
-            return;
-        }
-        log::warn!(
-            "control: turned off because the engine's control server failed: {}",
-            stop.reason
-        );
-        ardia_telemetry::counts::count("cli_control_failures");
-        ardia_telemetry::counts::count(stop.failure.counter());
-        ardia_telemetry::counts::count(ControlStopKind::of(&stop.reason).counter());
-        self.bridge.lock().program_control.stopping_for_failure();
-        self.sync_control_server();
-    }
-
-    pub(crate) fn control_quit_cancelled(&self) {
-        let deferred = self.bridge.lock().program_control.take_deferred_stop();
-        if let Some(stop) = deferred
-            && self.program_control_on()
-        {
-            ardia_telemetry::counts::counting_under(stop.consent, || self.stop_itself(&stop.stop));
         }
     }
 
@@ -839,6 +820,9 @@ impl AppCoordinator {
         self.sync_control_server();
     }
 }
+
+#[path = "program_control_stops.rs"]
+mod stops;
 
 #[cfg(test)]
 #[path = "program_control_recovery.rs"]

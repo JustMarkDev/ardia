@@ -285,6 +285,7 @@
     "usage_counts.cli_active_tab_reports": "Times the app told the engine which tab GET /ardia/active names (the selected tab of the last focused normal window while Program Control is on, or none), sent only when that tab changes",
     "usage_counts.cli_cdp_commands_refused": "DevTools commands, targets and frames the token connection kept from a client because they reach a private window or one of Ardia's own pages",
     "usage_counts.cli_cdp_sessions_closed": "DevTools token connections Ardia closed because the program approval their token was handed out under ended",
+    "usage_counts.cli_control_slow_start_retries": "Times the engine's control server missed its start deadline (a slow cold start) and the app asked it to start again instead of turning Program Control off",
     "usage_counts.cli_control_status_reconciled": "Times the app took the engine's control status (on or off, DevTools connection count) by asking for it after the engine's event queue dropped events, because no newer status had arrived",
     "usage_counts.cli_devtools_logpoints_ended": "Logpoints the ardia command set that ended because their tab closed or its inspection session ended",
     "usage_counts.cli_devtools_sessions_reconciled": "DevTools and inspection sessions of the ardia command the app found already ended, by asking the engine after its event queue dropped events",
