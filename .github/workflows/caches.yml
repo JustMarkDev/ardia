@@ -136,6 +136,7 @@ jobs:
           --newest-only gpui-release-target-x86_64-v3-
           --drop-prefix gpui-ubo-v1-
           --newest-only gpui-ubo-v2-
+          --newest-only gpui-ubo-win-v2-
           --newest-only gpui-smoke-zips-v1-
           --newest-only sparkle-sdk-v1-
           --drop-prefix gpui-linux-app-v2-

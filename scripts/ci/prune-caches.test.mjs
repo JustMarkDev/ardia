@@ -393,7 +393,7 @@ test("the Caches workflow drops Blacksmith-only mobile-core prefixes and keeps o
     "core-rs-macOS-",
     "core-rs-exports-v2-Linux-",
     "checks-turbo-", "checks-root-nm-", "checks-vault-nm-", "deploy-hexclave-nm-",
-    "gpui-ubo-v2-", "engine-linux-arm64-v3-", "engine-win-x64-v1-", "engine-win-arm64-v1-", "series-base-",
+    "gpui-ubo-v2-", "gpui-ubo-win-v2-", "engine-linux-arm64-v3-", "engine-win-x64-v1-", "engine-win-arm64-v1-", "series-base-",
     "gpui-smoke-zips-v1-", "sparkle-sdk-v1-", "ios-release-macos-v1-", "mobile-core-macos-v2-",
     "mobile-core-gradle-v3-", "mobile-core-spm-checkouts-v1-", "mobile-core-ardia-ui-v1-",
     "apt-v2-ubuntu-24.04-x86_64-linux-release-tar-", "apt-v2-ubuntu-24.04-x86_64-linux-release-deb-",

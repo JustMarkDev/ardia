@@ -5123,3 +5123,28 @@ test("Engine CI covers PGO inputs and training never writes the shipping tree or
   assert.match(runs("publish"), /pgo\.py verify[\s\S]+gh release upload/);
   assert.doesNotMatch(runs("publish"), /--clobber/);
 });
+
+test("Windows GPUI seeds and caches its own OS-native uBlock Origin seed", () => {
+  const ubo = YAML.parse(repoFile(".github/actions/ubo/action.yml"));
+  const seed = YAML.parse(repoFile(".github/actions/ubo-seed/action.yml"));
+  const restore = ubo.runs.steps.find((step) => step.uses?.startsWith("actions/cache/restore@"));
+  const save = seed.runs.steps.find((step) => step.uses?.startsWith("actions/cache/save@"));
+  assert.ok(restore && save);
+  assert.equal(restore.with.path, "${{ inputs.out_dir }}");
+  assert.equal(save.with.path, "${{ inputs.out_dir }}");
+  assert.equal(restore.with.key, save.with.key);
+  assert.equal(
+    restore.with.key,
+    "${{ runner.os == 'Windows' && 'gpui-ubo-win-v2-' || 'gpui-ubo-v2-' }}${{ hashFiles('crates/ardia-app/resources/ubo.sh', 'scripts/ubo/seed.mjs') }}",
+  );
+  const winText = workflow("windows.yml");
+  assert.ok(matched(triggerPaths(winText, "pull_request"), ".github/actions/ubo-seed/action.yml"));
+  const win = YAML.parse(winText);
+  const x64 = win.jobs["gpui-x64"].steps;
+  const seedIndex = x64.findIndex((step) => step.uses === "./.github/actions/ubo-seed");
+  const assembleIndex = x64.findIndex((step) => step.id === "assemble");
+  assert.ok(seedIndex > 0 && assembleIndex > seedIndex);
+  assert.equal(x64[seedIndex].with.out_dir, "${{ runner.temp }}/gpui-ubo");
+  assert.equal(x64[seedIndex].with.chrome, "${{ runner.temp }}/engine/chrome.exe");
+  assert.equal(x64[seedIndex].with.save, "${{ steps.ubo.outputs.cache_hit != 'true' }}");
+});

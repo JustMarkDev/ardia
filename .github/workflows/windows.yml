@@ -42,6 +42,7 @@ on:
       - ".github/actions/rust-cache-save/**"
       - ".github/actions/tune-runner/**"
       - ".github/actions/ubo/**"
+      - ".github/actions/ubo-seed/**"
       - "scripts/ubo/**"
   push:
     branches: [main]
@@ -806,6 +807,7 @@ jobs:
             /version.env
             /.github/actions/tune-runner/
             /.github/actions/ubo/
+            /.github/actions/ubo-seed/
             /scripts/ci/tune-runner.sh
             /scripts/lib/instance.mjs
             /scripts/lib/launchEnv.mjs
@@ -964,6 +966,13 @@ jobs:
             "ARDIA_INNO_DIR=$innoDir" >> $env:GITHUB_ENV
           }
           "engine_ok=$($engineOk.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - name: Precompile uBlock Origin
+        if: ${{ !cancelled() && steps.prep.outputs.engine_ok == 'true' }}
+        uses: ./.github/actions/ubo-seed
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+          chrome: ${{ runner.temp }}/engine/chrome.exe
+          save: ${{ steps.ubo.outputs.cache_hit != 'true' }}
       - name: Assemble the shippable GPUI Windows app
         id: assemble
         if: ${{ !cancelled() && steps.prep.outputs.engine_ok == 'true' }}
