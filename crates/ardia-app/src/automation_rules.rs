@@ -647,11 +647,17 @@ pub(crate) mod tests {
         let (dir, app) = coordinator_with_hooks(two_hooks());
         let keys = pending_keys(&app);
         assert_eq!(keys.len(), 2);
-        app.approve_rule(&keys[0]);
-        assert!(ardia_fs::durable::flush(Duration::from_secs(10)));
-        app.approve_rule(&keys[1]);
-        assert!(ardia_fs::durable::flush(Duration::from_secs(10)));
         let path = dir.path().join(APPROVALS_DOC);
+        app.approve_rule(&keys[0]);
+        assert!(ardia_fs::durable::flush_path(
+            &path,
+            Duration::from_secs(10)
+        ));
+        app.approve_rule(&keys[1]);
+        assert!(ardia_fs::durable::flush_path(
+            &path,
+            Duration::from_secs(10)
+        ));
         let saved = read_approvals(&path);
         assert!(keys.iter().all(|key| saved.is_approved(key)));
         let text = std::fs::read(&path).expect("saved");
@@ -683,8 +689,12 @@ pub(crate) mod tests {
                 });
             }
         });
-        assert!(ardia_fs::durable::flush(Duration::from_secs(10)));
-        let on_disk = read_approvals(&dir.path().join(APPROVALS_DOC));
+        let path = dir.path().join(APPROVALS_DOC);
+        assert!(ardia_fs::durable::flush_path(
+            &path,
+            Duration::from_secs(10)
+        ));
+        let on_disk = read_approvals(&path);
         for key in &keys {
             assert_eq!(
                 on_disk.is_approved(key),

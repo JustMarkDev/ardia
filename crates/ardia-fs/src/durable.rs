@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use plan::{Source, Step};
-pub use writer::{flush, is_pending, restore_later, save_later};
+pub use writer::{flush, flush_path, is_pending, restore_later, save_later};
 
 pub type Validate = fn(&[u8]) -> bool;
 

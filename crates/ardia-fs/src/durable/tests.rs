@@ -344,6 +344,27 @@ fn a_refused_save_is_tried_again_and_flush_waits_for_it() {
 }
 
 #[test]
+fn a_path_flush_never_waits_on_another_paths_refused_save() {
+    let dir = tempfile::tempdir().expect("dir");
+    let stuck = dir.path().join("stuck.json");
+    let mine = dir.path().join("mine.json");
+    let held = refuse_writes_to(&stuck);
+    let writer = Writer::new(replace_durably);
+    writer.submit(stuck.clone(), b"{stuck}".to_vec().into(), Options::PLAIN);
+    writer.submit(mine.clone(), b"{mine}".to_vec().into(), Options::PLAIN);
+    assert!(
+        writer.flush_path(&mine, Duration::from_secs(10)),
+        "another file's refused save held this file's flush"
+    );
+    assert_eq!(read(&mine), b"{mine}");
+    assert!(writer.is_pending(&stuck), "the refused save is still owed");
+    assert!(!writer.flush(Duration::from_millis(50)));
+    drop(held);
+    assert!(writer.flush_path(&stuck, Duration::from_secs(10)));
+    assert_eq!(read(&stuck), b"{stuck}");
+}
+
+#[test]
 fn saves_to_different_files_never_wait_on_each_other_and_all_land() {
     let dir = tempfile::tempdir().expect("dir");
     for n in 0..20u32 {
@@ -353,12 +374,10 @@ fn saves_to_different_files_never_wait_on_each_other_and_all_land() {
             Options::PLAIN,
         );
     }
-    assert!(flush(Duration::from_secs(10)));
     for n in 0..20u32 {
-        assert_eq!(
-            read(&dir.path().join(format!("{n}.json"))),
-            format!("{{{n}}}").as_bytes()
-        );
+        let path = dir.path().join(format!("{n}.json"));
+        assert!(flush_path(&path, Duration::from_secs(10)));
+        assert_eq!(read(&path), format!("{{{n}}}").as_bytes());
     }
 }
 

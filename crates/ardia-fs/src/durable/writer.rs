@@ -229,16 +229,30 @@ impl Writer {
     }
 
     pub(crate) fn flush(&self, timeout: Duration) -> bool {
+        self.flush_owed(timeout, None)
+    }
+
+    pub(crate) fn flush_path(&self, path: &Path, timeout: Duration) -> bool {
+        self.flush_owed(timeout, Some(path))
+    }
+
+    fn flush_owed(&self, timeout: Duration, only: Option<&Path>) -> bool {
         let deadline = Instant::now() + timeout;
         let mut queue = lock(&self.inner);
+        let owed = |queue: &Queue| match only {
+            Some(path) => queue.entries.contains_key(path),
+            None => !queue.entries.is_empty(),
+        };
         let retry_now = |queue: &mut Queue| {
-            for entry in queue.entries.values_mut() {
-                entry.retry_at = None;
+            for (path, entry) in &mut queue.entries {
+                if only.is_none_or(|only| only == path) {
+                    entry.retry_at = None;
+                }
             }
         };
         retry_now(&mut queue);
         loop {
-            if queue.entries.is_empty() {
+            if !owed(&queue) {
                 return true;
             }
             if Instant::now() >= deadline {
@@ -299,4 +313,8 @@ pub fn is_pending(path: &Path) -> bool {
 
 pub fn flush(timeout: Duration) -> bool {
     global().flush(timeout)
+}
+
+pub fn flush_path(path: &Path, timeout: Duration) -> bool {
+    global().flush_path(path, timeout)
 }

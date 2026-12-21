@@ -1,0 +1,21 @@
+id: global-durable-flush-in-test
+language: Rust
+severity: error
+message: "Wait for this test's own file with durable::flush_path, not the whole process-wide save queue."
+note: "durable::flush waits until every queued save in the process has landed. Other tests in the same binary queue saves that are refused or whose temp folder is already gone, and those retry forever, so a test that flushes the whole queue times out under the full parallel run (#12931, #12961). Only quit flushes everything."
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/ardia-fs/src/durable/**
+rule:
+  all:
+    - any:
+        - all:
+            - kind: call_expression
+            - has:
+                field: function
+                regex: ^(ardia_fs::)?durable::flush$
+        - all:
+            - kind: macro_invocation
+            - regex: (^|[^:\w])(ardia_fs::)?durable::flush\s*\(
+    - matches: in-test-code

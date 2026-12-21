@@ -91,7 +91,10 @@ mod tests {
         assert_eq!(read.bytes.as_deref(), Some(&br#"{"a": 1}"#[..]));
         drop(held);
         durable::save_later(path.clone(), br#"{"a": 3}"#.to_vec(), options);
-        assert!(durable::flush(std::time::Duration::from_secs(10)));
+        assert!(durable::flush_path(
+            &path,
+            std::time::Duration::from_secs(10)
+        ));
         assert_eq!(std::fs::read(&path).expect("read"), br#"{"a": 3}"#);
     }
 
@@ -103,8 +106,19 @@ mod tests {
         durable::replace(&path, br#"{"a": 1}"#, options).expect("first");
         durable::replace(&path, br#"{"a": 2}"#, options).expect("second");
         std::fs::write(&path, br#"{"a": "#).expect("truncate");
+        let other = dir.path().join("other.json");
+        let stuck = durable::refuse_writes_to(&other);
+        durable::save_later(other.clone(), br#"{"b": 1}"#.to_vec(), options);
         read_recovering(&path, 1024, json_object, Restore::Queued).expect("read");
-        assert!(durable::flush(std::time::Duration::from_secs(10)));
+        assert!(
+            durable::flush_path(&path, std::time::Duration::from_secs(10)),
+            "another file's refused save held this restore"
+        );
         assert_eq!(std::fs::read(&path).expect("read"), br#"{"a": 1}"#);
+        drop(stuck);
+        assert!(durable::flush_path(
+            &other,
+            std::time::Duration::from_secs(10)
+        ));
     }
 }

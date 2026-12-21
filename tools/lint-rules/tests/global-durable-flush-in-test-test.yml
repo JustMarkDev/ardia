@@ -1,0 +1,7 @@
+id: global-durable-flush-in-test
+valid:
+  - '#[test] fn saves() { assert!(durable::flush_path(&path, Duration::from_secs(10))); }'
+  - 'pub fn flush(&self) -> bool { ardia_fs::durable::flush(SHUTDOWN_FLUSH) }'
+invalid:
+  - '#[test] fn saves() { assert!(durable::flush(Duration::from_secs(10))); }'
+  - '#[cfg(test)] mod tests { fn saves() { assert!(ardia_fs::durable::flush(Duration::from_secs(10))); } }'
