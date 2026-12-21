@@ -12,8 +12,8 @@ pub fn new_file(path: &Path, private: bool) -> io::Result<File> {
         .open(path)
 }
 
-pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
-    std::fs::rename(from, to)
+pub fn replace(from: &Path, to: &Path) -> io::Result<super::Moved> {
+    std::fs::rename(from, to).map(|()| super::Moved::settled())
 }
 
 pub fn sync_folder(folder: &Path) -> io::Result<()> {

@@ -1,0 +1,22 @@
+id: windows-replace-blocked-by-readers
+language: rust
+severity: error
+message: "replaces a file with MoveFileExW(MOVEFILE_REPLACE_EXISTING), which fails while any reader holds the target open"
+note: "On Windows a classic replace cannot take the name of a file another handle still has open, so a test, an indexer or a virus scanner reading the file makes the write fail (ERROR_ACCESS_DENIED). That is how plugin storage dropped a set() under Windows CI load (#12888). Rename the staged file with SetFileInformationByHandle(FileRenameInfoEx) and FILE_RENAME_FLAG_POSIX_SEMANTICS | FILE_RENAME_FLAG_REPLACE_IF_EXISTS, as ardia_fs::durable::replace does, and keep MoveFileExW only as the move_over fallback for file systems without POSIX renames."
+ignores:
+  - crates/**/tests/**
+rule:
+  all:
+    - kind: identifier
+    - regex: ^MOVEFILE_REPLACE_EXISTING$
+    - not:
+        inside:
+          stopBy: end
+          kind: use_declaration
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            field: name
+            regex: ^move_over$

@@ -150,6 +150,17 @@ enum Refused {
     Writes,
     FolderSync,
     ParentSync,
+    SettleAfterPublishing,
+}
+
+struct Moved {
+    settled: io::Result<()>,
+}
+
+impl Moved {
+    fn settled() -> Moved {
+        Moved { settled: Ok(()) }
+    }
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -201,6 +212,11 @@ fn refuse_parent_sync_for(target: &Path) -> Refusal {
     refuse(target, Refused::ParentSync)
 }
 
+#[cfg(test)]
+fn refuse_settling_after_publishing(target: &Path) -> Refusal {
+    refuse(target, Refused::SettleAfterPublishing)
+}
+
 #[cfg(any(test, feature = "test-hooks"))]
 fn refused(target: &Path, kind: Refused) -> io::Result<()> {
     let refused = REFUSED
@@ -220,6 +236,17 @@ fn sync_folder(folder: &Path) -> io::Result<()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(folder.to_path_buf());
     platform::sync_folder(folder)
+}
+
+fn publish(from: &Path, to: &Path) -> io::Result<io::Result<()>> {
+    let moved = platform::replace(from, to)?;
+    #[cfg(any(test, feature = "test-hooks"))]
+    let moved = Moved {
+        settled: moved
+            .settled
+            .and_then(|()| refused(to, Refused::SettleAfterPublishing)),
+    };
+    Ok(moved.settled)
 }
 
 fn sync_folder_of(target: &Path, folder: &Path) -> io::Result<()> {
@@ -303,10 +330,16 @@ fn execute(
                 None => Ok(()),
             },
             Step::PublishBackup if backup_staged => {
-                platform::replace(&backup_temp, &backup).map(|()| backup_staged = false)
+                publish(&backup_temp, &backup).and_then(|settled| {
+                    backup_staged = false;
+                    settled
+                })
             }
             Step::PublishBackup => Ok(()),
-            Step::PublishNew => platform::replace(&new_temp, target).map(|()| published = true),
+            Step::PublishNew => publish(&new_temp, target).and_then(|settled| {
+                published = true;
+                settled
+            }),
             Step::SyncFolder => sync_folder_of(target, folder),
         };
         if outcome.is_err() {

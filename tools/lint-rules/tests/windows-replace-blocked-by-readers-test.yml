@@ -1,0 +1,22 @@
+id: windows-replace-blocked-by-readers
+valid:
+  - |
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MoveFileExW};
+  - |
+    fn move_over(from: &[u16], to: &[u16]) -> i32 {
+        unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) }
+    }
+  - |
+    fn rename_into(from: &[u16], to: &[u16]) -> i32 {
+        unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) }
+    }
+invalid:
+  - |
+    pub fn replace(from: &[u16], to: &[u16]) -> i32 {
+        unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) }
+    }
+  - |
+    fn save(from: &[u16], to: &[u16]) -> i32 {
+        let flags = fs::MOVEFILE_REPLACE_EXISTING;
+        unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) }
+    }

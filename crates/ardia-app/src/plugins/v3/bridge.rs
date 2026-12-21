@@ -111,23 +111,71 @@ struct Shared {
     handshakes: Mutex<usize>,
     handshake_freed: Condvar,
     clients: Mutex<BTreeMap<u64, Client>>,
-    waiting: Mutex<BTreeMap<u64, (Instant, TcpStream)>>,
+    waiting: Mutex<BTreeMap<u64, Waiting>>,
     events: Events,
 }
 
-struct HandshakeSlot(Arc<Shared>);
+impl Shared {
+    fn new(plugin_id: &str, port: u16, events: Events) -> Shared {
+        Shared {
+            plugin_id: plugin_id.to_owned(),
+            token: fresh_token(),
+            port,
+            closed: AtomicBool::new(false),
+            next: AtomicU64::new(1),
+            handshakes: Mutex::new(0),
+            handshake_freed: Condvar::new(),
+            clients: Mutex::new(BTreeMap::new()),
+            waiting: Mutex::new(BTreeMap::new()),
+            events,
+        }
+    }
+
+    fn release_handshake(&self, held: &AtomicBool) {
+        if held.swap(false, Ordering::AcqRel) {
+            let mut count = self.handshakes.lock();
+            *count = count.saturating_sub(1);
+            self.handshake_freed.notify_one();
+        }
+    }
+}
+
+struct Waiting {
+    deadline: Instant,
+    stream: TcpStream,
+    slot: Arc<AtomicBool>,
+}
+
+impl Waiting {
+    fn shut(self, shared: &Shared) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+        shared.release_handshake(&self.slot);
+    }
+}
+
+struct HandshakeSlot {
+    shared: Arc<Shared>,
+    held: Arc<AtomicBool>,
+}
 
 impl HandshakeSlot {
+    fn held_by(shared: &Arc<Shared>) -> Self {
+        Self {
+            shared: Arc::clone(shared),
+            held: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
     fn acquire(shared: &Arc<Shared>) -> Option<Self> {
         let mut count = shared.handshakes.lock();
         if *count < MAX_WAITING {
             *count += 1;
-            return Some(Self(Arc::clone(shared)));
+            return Some(Self::held_by(shared));
         }
         drop(count);
         {
             let mut waiting = shared.waiting.lock();
-            evict_oldest(&mut waiting);
+            evict_oldest(shared, &mut waiting);
         }
         let deadline = Instant::now() + EVICT_WAIT;
         let mut count = shared.handshakes.lock();
@@ -144,15 +192,13 @@ impl HandshakeSlot {
             }
         }
         *count += 1;
-        Some(Self(Arc::clone(shared)))
+        Some(Self::held_by(shared))
     }
 }
 
 impl Drop for HandshakeSlot {
     fn drop(&mut self) {
-        let mut count = self.0.handshakes.lock();
-        *count = count.saturating_sub(1);
-        self.0.handshake_freed.notify_one();
+        self.shared.release_handshake(&self.held);
     }
 }
 
@@ -170,18 +216,7 @@ impl Bridge {
             .local_addr()
             .map_err(|error| error.to_string())?
             .port();
-        let shared = Arc::new(Shared {
-            plugin_id: plugin_id.to_owned(),
-            token: fresh_token(),
-            port,
-            closed: AtomicBool::new(false),
-            next: AtomicU64::new(1),
-            handshakes: Mutex::new(0),
-            handshake_freed: Condvar::new(),
-            clients: Mutex::new(BTreeMap::new()),
-            waiting: Mutex::new(BTreeMap::new()),
-            events,
-        });
+        let shared = Arc::new(Shared::new(plugin_id, port, events));
         listener
             .set_nonblocking(true)
             .map_err(|error| error.to_string())?;
@@ -324,8 +359,8 @@ impl Bridge {
             client.outlet.shut();
         }
         let waiting = std::mem::take(&mut *self.shared.waiting.lock());
-        for (_, stream) in waiting.values() {
-            let _ = stream.shutdown(Shutdown::Both);
+        for entry in waiting.into_values() {
+            entry.shut(&self.shared);
         }
         self.shared.handshake_freed.notify_all();
         self.wait_idle()
@@ -363,19 +398,22 @@ fn workers(shared: &Arc<Shared>) -> usize {
 fn expire(shared: &Shared) -> Option<Instant> {
     let now = Instant::now();
     let mut waiting = shared.waiting.lock();
-    waiting.retain(|_, (deadline, stream)| {
-        let open = *deadline > now;
-        if !open {
-            let _ = stream.shutdown(Shutdown::Both);
+    let expired: Vec<u64> = waiting
+        .iter()
+        .filter(|(_, entry)| entry.deadline <= now)
+        .map(|(id, _)| *id)
+        .collect();
+    for id in expired {
+        if let Some(entry) = waiting.remove(&id) {
+            entry.shut(shared);
         }
-        open
-    });
-    waiting.values().map(|(deadline, _)| *deadline).min()
+    }
+    waiting.values().map(|entry| entry.deadline).min()
 }
 
-fn evict_oldest(waiting: &mut BTreeMap<u64, (Instant, TcpStream)>) {
-    if let Some((_, (_, oldest))) = waiting.pop_first() {
-        let _ = oldest.shutdown(Shutdown::Both);
+fn evict_oldest(shared: &Shared, waiting: &mut BTreeMap<u64, Waiting>) {
+    if let Some((_, oldest)) = waiting.pop_first() {
+        oldest.shut(shared);
         ardia_telemetry::counts::count("plugins_v3_bridge_crowded");
     }
 }
@@ -389,6 +427,10 @@ pub(super) fn accept_blocking(listener: &TcpListener) -> std::io::Result<(TcpStr
 #[cfg(unix)]
 #[path = "bridge_poll.rs"]
 mod readiness;
+
+#[cfg(test)]
+#[path = "bridge_slot_tests.rs"]
+mod slot_tests;
 
 fn accept_all(
     listener: &TcpListener,
@@ -445,9 +487,16 @@ fn accept_all(
                 return;
             }
             if waiting.len() >= MAX_WAITING {
-                evict_oldest(&mut waiting);
+                evict_oldest(shared, &mut waiting);
             }
-            waiting.insert(id, (Instant::now() + AUTH_WINDOW, control));
+            waiting.insert(
+                id,
+                Waiting {
+                    deadline: Instant::now() + AUTH_WINDOW,
+                    stream: control,
+                    slot: Arc::clone(&slot.held),
+                },
+            );
         }
         let serving = Arc::clone(shared);
         let started = crate::counted::thread_under(
