@@ -6177,7 +6177,7 @@ impl BrowserWindowView {
                         this.child(gpui::hot_call!(
                             crate::content::toolbar::toolbar,
                             &chrome,
-                            card,
+                            tab_strip::peeked_card(card, strip_cover),
                             Some(height),
                         ))
                     })

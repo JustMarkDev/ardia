@@ -412,3 +412,66 @@ fn the_floating_command_bar_leaves_a_scroll_compacted_toolbar_and_page_still(
         }
     }
 }
+
+#[gpui::test]
+fn the_collapsed_toolbar_slides_below_a_peeked_hidden_strip(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let tab = browser.active();
+    browser.host.set_native_views(
+        tab.clone(),
+        Some(ardia_engine::NativeViewHandle(
+            0x4200_0300 as *mut std::ffi::c_void,
+        )),
+        None,
+    );
+    browser.set_tab_layout(cx, TabLayout::Top);
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("autoHideTabs", true)
+            .set("hideToolbarWhileScrolling", true),
+    );
+    browser.update(cx, |view, _, _| view.snap_dock(0.0));
+    browser.redraw(cx);
+    browser.host.scroll_toolbar_down(&tab);
+    browser.redraw(cx);
+    motion_clock::advance(GLIDE);
+    browser.redraw(cx);
+    let resting = browser.drawn(cx, "toolbar-collapsed");
+    assert!(browser.bounds(cx, "strip-peek").is_none());
+
+    browser.visual(cx).simulate_mouse_move(
+        point(resting.center().x, px(2.0)),
+        None,
+        Modifiers::none(),
+    );
+    assert!(
+        crate::sidebar::tab_strip::with_peek(&browser.window, |peek| peek.out),
+        "hovering the top edge opens the auto-hidden strip over the collapsed toolbar"
+    );
+    motion_clock::advance(crate::sidebar::tab_strip::PEEK_IN);
+    browser.redraw(cx);
+
+    let card_top = px(ardia_theme::layout::tab_strip::CARD_TOP);
+    let peek = browser.drawn(cx, "strip-peek");
+    assert_eq!((peek.top(), peek.bottom()), (px(0.0), card_top));
+    let slid = browser.drawn(cx, "toolbar-collapsed");
+    assert_eq!(
+        slid.top(),
+        card_top,
+        "the collapsed toolbar slides down below the peeked strip, as the full toolbar does, instead of covering it under the traffic lights"
+    );
+    assert_eq!(slid.size.width, resting.size.width);
+    let lights = browser.view(cx, |view| {
+        let layout = view.layout.expect("a laid out window");
+        layout.shown_lights(layout.strip_cover(1.0))
+    });
+    if let Some([_, center]) = lights {
+        assert!(
+            px(center) < slid.top(),
+            "the traffic lights at y={center} sit in the strip band above the collapsed toolbar at {:?}",
+            slid.top()
+        );
+    }
+}

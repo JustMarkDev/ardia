@@ -229,6 +229,17 @@ test("every sidebar and bookmarks bar overlay that takes the keyboard gives it b
   }
 });
 
+test("the collapsed toolbar rides the hidden strip's peek like the card it replaces (#12742)", () => {
+  const view = production(read(`${ui}/window/browser_window.rs`));
+  const card = block(view, /(self\.card_pane\.place_card\([\s\S]*?card: [^\n]*)/, "the card pane's CardSpec");
+  assert.match(card, /card: tab_strip::peeked_card\(card, strip_cover\),$/);
+  const bars = [...view.matchAll(/crate::content::toolbar::toolbar,\s*&chrome,\s*([\s\S]*?),\s*Some\(/g)].map((match) => match[1].trim());
+  assert.ok(bars.length > 0, "BrowserWindowView::render draws the collapsed toolbar");
+  for (const placed of bars) {
+    assert.equal(placed, "tab_strip::peeked_card(card, strip_cover)", "a toolbar drawn over the page at the unpeeked card covers the peeked strip under the traffic lights");
+  }
+});
+
 test("Linux hands a window move to the window manager only after a held drag past the slop (#12709)", () => {
   const linux = "third_party/gpui/gpui_linux/src";
   const x11 = production(read(`${linux}/linux/x11/window.rs`));
