@@ -175,15 +175,24 @@ fn check_active_switcher_icon(
     room: f32,
 ) -> Result<(), String> {
     let icon_cell = crate::sidebar::footer::switcher_cell(true);
+    let icon_min = crate::sidebar::footer::SWITCHER_ICON_CELL_MIN;
     let dot_cell = crate::sidebar::footer::switcher_cell(false);
-    let total_needed = dot_cell * inactive_widths.len() as f32 + icon_cell;
-    if total_needed <= room + 0.5 && (active_width - icon_cell).abs() > 0.5 {
+    let total_needed = dot_cell * inactive_widths.len() as f32 + icon_min;
+    if total_needed <= room + 0.5 && !(icon_min - 0.5..=icon_cell + 0.5).contains(&active_width) {
         return Err(format!(
-            "active profile fell back to {active_width:.1}pt instead of icon cell {icon_cell:.1}pt (room={room:.1}pt, needed={total_needed:.1}pt)"
+            "active profile fell back to {active_width:.1}pt instead of an icon cell of {icon_min:.1}-{icon_cell:.1}pt (room={room:.1}pt, needed={total_needed:.1}pt)"
         ));
     }
-    let all_icons_needed = icon_cell * (inactive_widths.len() + 1) as f32;
-    if all_icons_needed > room + 0.5 {
+    let all_icons_needed = icon_min * (inactive_widths.len() + 1) as f32;
+    if all_icons_needed <= room + 0.5 {
+        for (idx, width) in inactive_widths.iter().enumerate() {
+            if !(icon_min - 0.5..=icon_cell + 0.5).contains(width) {
+                return Err(format!(
+                    "inactive profile {idx} drew {width:.1}pt instead of an icon cell of {icon_min:.1}-{icon_cell:.1}pt"
+                ));
+            }
+        }
+    } else {
         for (idx, width) in inactive_widths.iter().enumerate() {
             if (*width - dot_cell).abs() > 0.5 {
                 return Err(format!(
@@ -672,6 +681,26 @@ fn profile_icons_stay_put_when_only_one_profile_has_downloads(cx: &mut TestAppCo
         centered[0].left() + centered[5].right(),
         browser.drawn(cx, "sidebar").center().x * 2.0
     );
+}
+
+#[gpui::test]
+fn profile_icons_stay_icons_whichever_side_the_address_bar_is_on(cx: &mut TestAppContext) {
+    let browser = Browser::open_with(cx, |host| {
+        seed_downloads_for_all_profiles(host);
+        add_switcher_icons(host, &["Work", "Home", "Gym", "Music", "Travel"]);
+    });
+    let order = browser.state().profile_order.clone();
+    let dot_cell = crate::sidebar::footer::switcher_cell(false);
+    for address in ["toolbar", "sidebar"] {
+        browser.patch(cx, SettingsPatch::new().set("addressBar", address));
+        for id in order.iter() {
+            let width = f32::from(browser.drawn(cx, dot_selector(id)).size.width);
+            assert!(
+                width > dot_cell,
+                "{address}: profile {id} fell back to a {width}pt dot"
+            );
+        }
+    }
 }
 
 #[gpui::test]

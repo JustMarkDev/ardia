@@ -23,7 +23,12 @@ use crate::sidebar::pager::with_pager;
 use crate::sidebar::update_button;
 use crate::window::chrome::Chrome;
 
+mod row_fit;
+
+pub use row_fit::{fitted_cells, switcher_icons};
+
 pub const SWITCHER_ICON_CELL: f32 = 26.0;
+pub const SWITCHER_ICON_CELL_MIN: f32 = 22.0;
 pub const SWITCHER_ICON: f32 = 11.0;
 pub const FOOTER_BOTTOM_GAP: f32 = 3.0;
 pub const DOT_TOOLTIP_LIFT: f32 = 18.25;
@@ -31,7 +36,7 @@ pub const TOOLTIP_DEBOUNCE: Duration = Duration::from_millis(500);
 pub const DOT_DRAG_START: f32 = 4.0;
 pub const DOT_SETTLE: Duration = ardia_theme::motion::duration::BASE;
 pub const SQUEEZED_DOT_GAP: f32 = ardia_theme::tokens::space::XXS;
-pub const SQUEEZED_CELL_MIN: f32 = 4.0;
+const SQUEEZED_CELL_MIN: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SwitcherLevels {
@@ -79,36 +84,8 @@ pub fn switcher_band_top() -> f32 {
     (sidebar::FOOTER_HEIGHT - FOOTER_BOTTOM_GAP - sidebar::SWITCHER_BAND_HEIGHT) / 2.0
 }
 
-pub fn on_pixel_grid(width: f32, pixel: f32) -> f32 {
+fn on_pixel_grid(width: f32, pixel: f32) -> f32 {
     (width / pixel).ceil() * pixel
-}
-
-pub fn switcher_icons(
-    icons: Vec<Option<String>>,
-    active: Option<usize>,
-    room: f32,
-    pixel: f32,
-) -> Vec<Option<String>> {
-    let fits = |marks: &[Option<String>]| -> bool {
-        marks
-            .iter()
-            .map(|i| on_pixel_grid(switcher_cell(i.is_some()), pixel))
-            .sum::<f32>()
-            <= room
-    };
-    if fits(&icons) {
-        return icons;
-    }
-    let only_active: Vec<Option<String>> = icons
-        .into_iter()
-        .enumerate()
-        .map(|(index, icon)| if Some(index) == active { icon } else { None })
-        .collect();
-    if fits(&only_active) {
-        only_active
-    } else {
-        only_active.iter().map(|_| None).collect()
-    }
 }
 
 pub fn dots_row_room(width: f32, side_room: f32) -> f32 {
@@ -117,19 +94,6 @@ pub fn dots_row_room(width: f32, side_room: f32) -> f32 {
     } else {
         width - 2.0 * sidebar::INSET
     }
-}
-
-pub fn fitted_cells(icons: &[Option<String>], room: f32, pixel: f32) -> Option<Vec<f32>> {
-    let natural: Vec<f32> = icons
-        .iter()
-        .map(|i| on_pixel_grid(switcher_cell(i.is_some()), pixel))
-        .collect();
-    if natural.iter().sum::<f32>() <= room || icons.iter().any(Option::is_some) {
-        return Some(natural);
-    }
-    let share = room.max(0.0) / icons.len() as f32;
-    let cell = (share / pixel).floor() * pixel;
-    (cell >= SQUEEZED_CELL_MIN).then(|| vec![cell; icons.len()])
 }
 
 pub fn within_row(widths: &[f32], index: usize, offset: f32) -> f32 {
@@ -335,7 +299,7 @@ fn mark(
                 host,
                 name,
                 SWITCHER_ICON,
-                SWITCHER_ICON_CELL,
+                SWITCHER_ICON_CELL_MIN,
                 crate::icon_picker::symbols::SymbolWeight::Semibold,
                 color,
             ))
@@ -343,7 +307,7 @@ fn mark(
     }
     match icon {
         Some(text) => div()
-            .w(px(SWITCHER_ICON_CELL))
+            .w(px(cell.min(SWITCHER_ICON_CELL)))
             .flex()
             .justify_center()
             .text_size(px(SWITCHER_ICON))
@@ -890,7 +854,7 @@ mod tests {
             vec![None, None]
         );
         assert_eq!(
-            switcher_icons(icons, None, 38.0, 1.0 / 0.85),
+            switcher_icons(icons, None, 35.0, 1.0 / 0.85),
             vec![None, None]
         );
     }
@@ -904,6 +868,14 @@ mod tests {
         let many = vec![None; 25];
         assert_eq!(fitted_cells(&many, 300.0, 1.25), Some(vec![11.25; 25]));
         assert_eq!(fitted_cells(&dots, 50.0, 1.0), None);
+        assert_eq!(fitted_cells(&emoji(6), 149.0, 1.0), Some(vec![24.0; 6]));
+        let pixel = 1.0 / 0.67;
+        let icon_min = on_pixel_grid(SWITCHER_ICON_CELL_MIN, pixel);
+        let dots: f32 = (0..4)
+            .map(|_| on_pixel_grid(switcher_cell(false), pixel))
+            .sum();
+        let squeezed = fitted_cells(&only_icon_at(5, 0), icon_min + dots, pixel).unwrap();
+        assert_eq!(squeezed[0], icon_min);
         assert_eq!(within_row(&[6.0; 13], 12, -200.0), -72.0);
         assert_eq!(within_row(&[6.0; 13], 0, 200.0), 72.0);
         assert_eq!(dot_size(12.0), 6.0);
@@ -925,8 +897,8 @@ mod tests {
     fn the_active_profile_keeps_its_icon_when_the_others_fall_back_to_dots() {
         let default_room = ardia_theme::layout::DEFAULT_SIDEBAR_WIDTH - 2.0 * sidebar::INSET;
         assert_eq!(default_room, 172.0);
-        for count in [7, 11] {
-            let wide = SWITCHER_ICON_CELL * count as f32;
+        for count in [8, 11] {
+            let wide = SWITCHER_ICON_CELL_MIN * count as f32;
             assert!(
                 wide > default_room,
                 "{count} icons overflow the default footer"
@@ -949,14 +921,18 @@ mod tests {
         );
         assert_eq!(
             switcher_icons(emoji(6), Some(2), beside_downloads, 1.0),
-            only_icon_at(6, 2)
+            emoji(6)
+        );
+        assert_eq!(
+            switcher_icons(emoji(7), Some(2), beside_downloads, 1.0),
+            only_icon_at(7, 2)
         );
     }
 
     #[test]
     fn the_row_is_as_wide_as_dots_plus_one_icon_and_no_wider() {
         let n = 11;
-        let needed = switcher_cell(false) * (n - 1) as f32 + switcher_cell(true);
+        let needed = switcher_cell(false) * (n - 1) as f32 + SWITCHER_ICON_CELL_MIN;
         assert_eq!(
             switcher_icons(emoji(n), Some(4), needed, 1.0),
             only_icon_at(n, 4)

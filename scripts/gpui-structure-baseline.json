@@ -212,7 +212,7 @@
     "crates/ardia-ui/src/shell_widgets.rs": 1617,
     "crates/ardia-ui/src/sidebar/drag_motion.rs": 806,
     "crates/ardia-ui/src/sidebar/drag.rs": 4635,
-    "crates/ardia-ui/src/sidebar/footer.rs": 797,
+    "crates/ardia-ui/src/sidebar/footer.rs": 758,
     "crates/ardia-ui/src/sidebar/group_list.rs": 1584,
     "crates/ardia-ui/src/sidebar/header.rs": 974,
     "crates/ardia-ui/src/sidebar/hover_card.rs": 1296,
