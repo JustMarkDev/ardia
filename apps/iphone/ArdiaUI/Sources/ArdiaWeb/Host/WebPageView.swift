@@ -102,6 +102,12 @@ public final class PageContainerView: UIView {
     }
   }
 
+  override public func layoutSubviews() {
+    super.layoutSubviews()
+    guard let hosted, hosted.superview === self, tab?.pageContainer === self else { return }
+    tab?.safeAreaChanged()
+  }
+
   override public func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
     guard let hosted, hosted.superview === self, tab?.pageContainer === self else { return }

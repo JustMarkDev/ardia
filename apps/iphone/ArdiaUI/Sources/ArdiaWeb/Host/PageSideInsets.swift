@@ -19,11 +19,13 @@ nonisolated struct PageSideInsets: Equatable {
   var laysOutInsideSides: Bool { left > 0 || right > 0 }
 
   func contentTop(wanted: CGFloat) -> CGFloat {
-    laysOutInsideSides ? wanted - top : wanted
+    wanted - top
   }
 
-  var contentBottom: CGFloat {
-    laysOutInsideSides ? -bottom : 0
+  var contentBottom: CGFloat { 0 }
+
+  func indicatorTop(wanted: CGFloat) -> CGFloat {
+    max(contentTop(wanted: wanted), 0)
   }
 }
 
@@ -33,9 +35,7 @@ extension PageSideInsets {
     self.init(top: safeArea.top, left: safeArea.left, bottom: safeArea.bottom, right: safeArea.right)
   }
 
-  var adjustment: UIScrollView.ContentInsetAdjustmentBehavior {
-    laysOutInsideSides ? .always : .never
-  }
+  var adjustment: UIScrollView.ContentInsetAdjustmentBehavior { .always }
 
   func contentInset(top wanted: CGFloat) -> UIEdgeInsets {
     UIEdgeInsets(top: contentTop(wanted: wanted), left: 0, bottom: contentBottom, right: 0)

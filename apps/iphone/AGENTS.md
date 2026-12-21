@@ -171,10 +171,10 @@ Sync
 UI
 - WKWebView, one per tab, hosted through UIKit in `ArdiaWeb/Host`. Unloaded tabs keep their interaction state and a
   snapshot.
-- On any screen with a side safe area (the closed Duo's strip, and every iPhone on its side beside the camera) the
-  page lays out inside the safe area and draws its background and overflow into the margin, as Safari does (#4640).
-  `PageSideInsets` switches the scroll view to `.always` only there and takes the safe top and bottom back out of
-  `contentInset`, so the top and bottom stay where they were. Upright iPhones keep `.never`.
+- On every screen, `PageSideInsets` keeps the web view's scroll view on `.always` so UIKit folds both side safe
+  areas (#4640) and software keyboard overlap into `adjustedContentInset` alongside `obscuredContentInsets`.
+  `contentInset.top` subtracts `safeAreaInsets.top` from the wanted top clearance so the top clears the status bar
+  or Duo toolbar exactly once, and `contentInset.bottom` stays `0` so keyboard insets are never clipped or offset.
 - The search morph is the system Liquid Glass morph (`glassEffectID` in a `GlassEffectContainer`). The UIKit
   SearchStage animation was not ported.
 - Glass Clarity is a slider from Frosted (0) to Clear (1) in hundredths, like Expo, and the stored value is kept as is.

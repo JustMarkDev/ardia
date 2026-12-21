@@ -404,13 +404,17 @@ public final class WebTab: NSObject {
     let viewportInset = UIEdgeInsets(top: 0, left: 0, bottom: wanted.bottom, right: 0)
     if webView.minimumViewportInset != viewportInset { webView.setMinimumViewportInset(viewportInset, maximumViewportInset: viewportInset) }
     let scroll = webView.scrollView
-    let sides = PageSideInsets(safeArea: webView.safeAreaInsets)
+    let safeArea = (webView.superview === pageContainer ? pageContainer?.safeAreaInsets : nil) ?? webView.safeAreaInsets
+    let sides = PageSideInsets(safeArea: safeArea)
     if scroll.contentInsetAdjustmentBehavior != sides.adjustment { scroll.contentInsetAdjustmentBehavior = sides.adjustment }
     let contentInset = sides.contentInset(top: wanted.top)
+    let indicatorTop = sides.indicatorTop(wanted: wanted.top)
     let wasAtTop = scroll.contentOffset.y <= -previousTop + 1
     if scroll.contentInset != contentInset {
       scroll.contentInset = contentInset
-      scroll.verticalScrollIndicatorInsets.top = wanted.top
+    }
+    if scroll.verticalScrollIndicatorInsets.top != indicatorTop {
+      scroll.verticalScrollIndicatorInsets.top = indicatorTop
     }
     if wanted.top != previousTop, wasAtTop {
       scroll.contentOffset.y = -wanted.top
@@ -449,7 +453,7 @@ public final class WebTab: NSObject {
     view.allowsLinkPreview = true
     view.isFindInteractionEnabled = true
     view.scrollView.delegate = self
-    view.scrollView.contentInsetAdjustmentBehavior = .never
+    view.scrollView.contentInsetAdjustmentBehavior = .always
     view.scrollView.topEdgeEffect.isHidden = true
     view.scrollView.bottomEdgeEffect.isHidden = true
     view.backgroundColor = .systemBackground
