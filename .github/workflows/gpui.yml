@@ -1209,11 +1209,7 @@ jobs:
             xattr -d com.apple.quarantine Ardia-$HEAD_SHA.dmg
           EOF
           for attempt in 1 2 3; do
-            if [[ "$attempt" == 1 ]]; then
-              diskutil image create from --format ULFO --volumeName "$volume" "$stage" "$DMG" && break
-            else
-              hdiutil create -quiet -volname "$volume" -srcfolder "$stage/Ardia.app" -srcfolder "$readme" -ov -format ULFO "$DMG" && break
-            fi
+            hdiutil create -quiet -volname "$volume" -srcfolder "$stage/Ardia.app" -srcfolder "$readme" -ov -format UDZO -imagekey zlib-level=1 "$DMG" && break
             [ "$attempt" = 3 ] && { echo "::error::DMG creation failed 3 times"; exit 1; }
             echo "::warning::DMG creation failed on attempt $attempt, retrying"
             sleep $((attempt * 5))

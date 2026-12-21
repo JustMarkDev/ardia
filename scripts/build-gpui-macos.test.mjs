@@ -129,10 +129,11 @@ if [[ "$CARGO_RESULT" != 0 ]]; then exit "$CARGO_RESULT"; fi
 printf fresh > release/ardia
 printf popovers > release/libardia_popovers.dylib
 `);
-  const build = (code) => spawnSync("bash", [bundler, "--release", "--brand", "release", "--no-framework", "--out", out], {
-    cwd: root, encoding: "utf8", timeout: 30000,
-    env: { ...process.env, CI: "true", CARGO_TARGET_DIR: target, CARGO_RESULT: String(code), ARDIA_DEFER_SIGNING: "1", PATH: `${bin}:${process.env.PATH}` },
-  });
+  const build = (code, args = ["--release", "--brand", "release", "--no-framework", "--out", out], defer = "1") =>
+    spawnSync("bash", [bundler, ...args], {
+      cwd: root, encoding: "utf8", timeout: 30000,
+      env: { ...process.env, CI: "true", CARGO_TARGET_DIR: target, CARGO_RESULT: String(code), ARDIA_DEFER_SIGNING: defer, PATH: `${bin}:${process.env.PATH}` },
+    });
   const failed = build(42);
   assert.equal(failed.status, 42, failed.stderr);
   assert.deepEqual(readdirSync(out), []);
@@ -142,6 +143,24 @@ printf popovers > release/libardia_popovers.dylib
   assert.equal(readFileSync(join(contents, "MacOS/ardia"), "utf8"), "fresh");
   assert.equal(readFileSync(join(contents, "Frameworks/libardia_popovers.dylib"), "utf8"), "popovers");
   assert.equal(readFileSync(join(contents, "Resources/Assets.car"), "utf8"), "fake-car-AppIcon");
+  const devOut = swapOut(t, join(work, "dev-out"));
+  const devBinary = join(target, "debug/ardia");
+  mkdirSync(dirname(devBinary), { recursive: true });
+  writeFileSync(devBinary, "stale", { mode: 0o755 });
+  writeFileSync(join(bin, "cargo"), `#!/usr/bin/env bash
+set -eu
+cd "$CARGO_TARGET_DIR"
+read -r ready < icons
+if [[ "$CARGO_RESULT" != 0 ]]; then exit "$CARGO_RESULT"; fi
+printf fresh-dev > debug/ardia
+`);
+  const devFailed = build(42, ["--no-framework", "--out", devOut], "0");
+  assert.equal(devFailed.status, 42, devFailed.stderr);
+  assert.deepEqual(readdirSync(devOut), []);
+  const devBuilt = build(0, ["--no-framework", "--out", devOut], "0");
+  assert.equal(devBuilt.status, 0, devBuilt.stderr);
+  assert.equal(readFileSync(join(devOut, "Ardia.app/Contents/MacOS/ardia"), "utf8"), "fresh-dev");
+  assert.equal(readFileSync(join(devOut, "Ardia.app/Contents/Resources/Assets.car"), "utf8"), "fake-car-AppIcon-Dev");
 });
 
 function swapLockOf(out) {

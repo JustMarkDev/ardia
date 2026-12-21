@@ -530,6 +530,14 @@ build_icon() {
   rm -rf "$(dirname "$iconset")"
 }
 
+stop_cargo() {
+  if [[ -n "${cargo_pid:-}" ]]; then
+    kill -TERM "$cargo_pid" 2>/dev/null || true
+    wait "$cargo_pid" 2>/dev/null || true
+    cargo_pid=""
+  fi
+}
+
 cleanup() {
   [[ $dry -eq 1 ]] && return 0
   wait
@@ -538,6 +546,8 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+trap 'stop_cargo; exit 130' INT
+trap 'stop_cargo; exit 143' TERM
 
 ubol_command=(env UBOL_VENDOR_DIR="$ubol_vendor" bash "$crate/resources/ubol-webkit.sh")
 ubol_pid=""
@@ -608,7 +618,7 @@ if [[ $skip_build -eq 0 ]]; then
     fi
     run ${slot[@]+"${slot[@]}"} env ${empty_rustflags_unset[@]+"${empty_rustflags_unset[@]}"} CARGO_TARGET_DIR="$target_dir" ${release_rustflags[@]+"${release_rustflags[@]}"} ARDIA_LINK_CHROMIUM_FRAMEWORK="$link_fw" MACOSX_DEPLOYMENT_TARGET="$deployment_target" cargo "${cargo_flags[@]}" --manifest-path "$repo/Cargo.toml"
   )
-  if [[ $dry -eq 0 && $release -eq 1 && $brand == release && ${ARDIA_DEFER_SIGNING:-0} == 1 ]]; then
+  if [[ $dry -eq 0 && ( ( $release -eq 1 && $brand == release && ${ARDIA_DEFER_SIGNING:-0} == 1 ) || ( $release -eq 0 && -n "${CI:-}" && "${CI}" != false && "${CI}" != 0 ) ) ]]; then
     build_app &
     cargo_pid=$!
   else
@@ -803,6 +813,7 @@ fi
 
 if [[ -n "$cargo_pid" ]]; then
   wait "$cargo_pid"
+  cargo_pid=""
   stage_binary
 fi
 
