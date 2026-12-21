@@ -1,3 +1,4 @@
+import ArdiaShell
 import Foundation
 
 nonisolated public struct PictureInPictureReturn: Sendable {
@@ -30,5 +31,18 @@ nonisolated public struct PictureInPictureReturn: Sendable {
     }
     ended = (tabID, now)
     return nil
+  }
+}
+
+extension AppModel {
+  func returnFromPictureInPicture(to id: String) {
+    guard let tab = tabs.tabs.first(where: { $0.id == id }), tab.hasPage else { return }
+    if tabs.selectedId != id {
+      guard selectTab(id: id) else { return }
+    } else if shell.surface != .browsing || shell.search != nil {
+      send(.showSelectedTab(hasPage: true))
+    }
+    isIncognito = tab.isPrivate
+    revealSelectedPage()
   }
 }

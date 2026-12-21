@@ -13,6 +13,7 @@ public final class AppModel {
   public private(set) var tabs: CoreTabsSnapshot
   public private(set) var scenePhase: ScenePhase = .inactive
   public private(set) var memoryWarnings = 0
+  public private(set) var pageReveals = 0
   public private(set) var openedAsDefaultBrowser = false
   public private(set) var heldLink: ReceivedLink?
   public private(set) var lastRefusal: LinkRefusal?
@@ -43,6 +44,7 @@ public final class AppModel {
   @ObservationIgnored private var recentOpens = RecentOpens()
   @ObservationIgnored var pinnedTabs = PinnedTabs()
   @ObservationIgnored private var hydrationPending = true
+  @ObservationIgnored private var launchLinks: [ReceivedLink] = []
   @ObservationIgnored private var linkEpoch = 0
   @ObservationIgnored private var restoredSurface: Surface?
   @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
@@ -111,6 +113,10 @@ public final class AppModel {
     presentationOrigin?.presentation == presentation ? presentationOrigin?.source : nil
   }
 
+  public func revealSelectedPage() {
+    pageReveals += 1
+  }
+
   public func beginSearchClose() -> Int {
     isSearchClosing = true
     return searchEpoch
@@ -133,7 +139,8 @@ public final class AppModel {
     if event.endsPresentation, let origin = presentationOrigin, !origin.isShowing(in: shell) { presentationOrigin = nil }
     if wasOnboarding, !shell.isOnboarding, let held = heldLink {
       heldLink = nil
-      perform(held)
+      launchLinks.removeAll()
+      dispatch(held)
     }
   }
 
@@ -204,10 +211,18 @@ public final class AppModel {
       if shell.isOnboarding, !received.link.isInbox {
         heldLink = received
       } else {
-        perform(received)
+        dispatch(received)
       }
       return result
     }
+  }
+
+  private func dispatch(_ received: ReceivedLink) {
+    if !received.link.isInbox, !launchLinks.isEmpty || (received.needsOpenCore && core.isOpening) {
+      launchLinks.append(received)
+      return
+    }
+    perform(received)
   }
 
   private func perform(_ received: ReceivedLink) {
@@ -229,6 +244,7 @@ public final class AppModel {
       send(.dismissAll)
       openRouted(url)
     case .tab(let id):
+      if hydrationPending { refreshTabs() }
       openTab(id: id, origin: received.origin)
     case .macTabs:
       send(isSyncEnabled() ? .present(.spaces) : .present(.settings(page: "sync")))
@@ -369,6 +385,7 @@ public final class AppModel {
     case .tabsChanged(let revision):
       if hydrationPending || revision > tabs.revision { refreshTabs() }
     case .storageProblem(let code):
+      if !core.isOpening, !launchLinks.isEmpty { hydrate() }
       toasts.show(.storageProblem(code))
     case .outboxWaiting(let count):
       outboxWaiting = count
@@ -379,8 +396,17 @@ public final class AppModel {
 
   private func hydrate() {
     let opening = core.isOpening
-    defer { if !opening { stopAwaitingHydration() } }
     reloadTabs()
+    if !opening {
+      stopAwaitingHydration()
+      let links = launchLinks
+      launchLinks.removeAll()
+      if shell.isOnboarding {
+        heldLink = heldLink ?? links.last
+      } else {
+        links.forEach(perform)
+      }
+    }
     guard hydrationPending, tabs.revision > 0 || !tabs.tabs.isEmpty else { return }
     hydrationPending = false
     let wanted = restoredSurface ?? (tabs.selected?.hasPage == true ? .browsing : .start)

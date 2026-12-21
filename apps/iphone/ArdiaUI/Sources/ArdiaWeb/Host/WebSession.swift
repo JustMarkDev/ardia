@@ -179,7 +179,7 @@ public final class WebSession {
   }
 
   public func parkLive(owner: UUID? = nil) {
-    if let owner, liveOwnerID != owner { return }
+    guard liveOwnerID == owner else { return }
     liveTab?.park()
     liveOwnerID = nil
   }
@@ -267,11 +267,11 @@ public final class WebSession {
   }
 
   private func returnToTab(_ id: String) {
-    guard let model, let tab = tabs[id], model.selectedTab?.id != id || model.shell.surface != .browsing,
+    guard let model, let tab = tabs[id],
       tab.isPrivate == (model.shell.surface == .browsing ? model.selectedTab?.isPrivate ?? false : model.isIncognito),
       let core = model.tabs.tabs.first(where: { $0.id == id }), model.miniPlayerEverySpace || model.spaceScope.contains(core)
     else { return }
-    model.selectTab(id: id)
+    model.returnFromPictureInPicture(to: id)
   }
 
   public func sceneDidEnterBackground() {

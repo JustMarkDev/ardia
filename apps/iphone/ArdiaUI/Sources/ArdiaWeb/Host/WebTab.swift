@@ -114,6 +114,7 @@ public final class WebTab: NSObject {
   }
 
   public func park() {
+    finishElementZap()
     state.isLive = false
     lastShown = .now
     captureSnapshot()

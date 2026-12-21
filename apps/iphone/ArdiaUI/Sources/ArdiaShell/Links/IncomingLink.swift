@@ -44,6 +44,14 @@ nonisolated public struct ReceivedLink: Hashable, Sendable {
   public let link: IncomingLink
   public let origin: LinkOrigin
 
+  var needsOpenCore: Bool {
+    switch link {
+    case .open, .tab: true
+    case .search(let query): query != nil && origin.actsForThePerson
+    default: false
+    }
+  }
+
   public init(link: IncomingLink, origin: LinkOrigin) {
     self.link = link
     self.origin = origin

@@ -30,6 +30,27 @@ struct DeckModelTests {
     deck.enter(focusing: "t3")
   }
 
+  @Test func `a failed routed move leaves the original Space selected`() {
+    let controller = DeckController(app: app, source: source)
+    controller.installSpaceRouting()
+    #expect(!app.moveTabToSpace("missing", Self.work.id))
+    #expect(controller.deck.snapshot.currentSpace?.id == Self.home.id)
+    #expect(app.moveTabToSpace("t3", Self.work.id))
+    #expect(controller.deck.snapshot.currentSpace?.id == Self.work.id)
+    #expect(controller.deck.tabs.contains { $0.id == "t3" })
+  }
+
+  @Test func `the routing callback lets the deck go`() {
+    weak var released: DeckController?
+    do {
+      let controller = DeckController(app: app, source: source)
+      controller.installSpaceRouting()
+      released = controller
+    }
+    #expect(released == nil)
+    #expect(!app.moveTabToSpace("t3", Self.work.id))
+  }
+
   @Test func `leaving a tab opened from beside the focused card lands with that tab in focus`() {
     deck.enter(focusing: "t5")
     #expect(deck.focusedTab?.id == "t5")

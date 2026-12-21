@@ -71,14 +71,7 @@ struct ArdiaApp: App {
     }
     model.canSearchByVoice = { VoiceAvailability.isAvailable }
     model.airTraffic = AirTrafficStore(matcher: LiveAirTrafficMatcher())
-    model.moveTabToSpace = { tabID, spaceID in
-      deck.deck.refresh()
-      guard let space = deck.deck.snapshot.spaces.first(where: { $0.id == spaceID }) else { return false }
-      let moved = deck.source.perform(.moveToSpace(id: tabID, spaceId: spaceID))
-      deck.deck.selectSpace(space)
-      deck.deck.refresh()
-      return moved
-    }
+    deck.installSpaceRouting()
     live?.start()
     model.apply(launch)
     let integration = SystemIntegration.install(model: model, signer: signer, indexesSpotlight: !launch.demo) { ArdiaShortcuts.refresh() }

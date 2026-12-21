@@ -16,6 +16,7 @@ public struct BrowsingRoot: View {
   @Environment(\.deckTransition) private var deckTransition
 
   private let session: WebSession
+  @State private var liveOwner = UUID()
   @State private var pillTapped = false
   @State private var pager = BarPager()
   @State private var drag = BarDrag()
@@ -66,10 +67,7 @@ public struct BrowsingRoot: View {
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
       session.didReceiveMemoryWarning()
     }
-    .onDisappear {
-      if let id = model.selectedTab?.id { session.existingTab(id)?.finishElementZap() }
-      session.parkLive()
-    }
+    .onDisappear { session.parkLive(owner: liveOwner) }
     .onChange(of: model.shell.surface) { _, surface in
       if surface != .browsing {
         frozenOrder = nil
@@ -178,7 +176,7 @@ public struct BrowsingRoot: View {
         }
         drag.committedID = nil
       }
-      if !isDeckOpening, session.liveTabID != current || !page.isLive { session.show(core) }
+      if !isDeckOpening { session.show(core, owner: liveOwner) }
     }
     .onChange(of: PagerSpan(stride: PagerPhysics.stride(width: geometry.screen.width), before: index, after: line.count - 1 - index), initial: true) { _, span in
       pager.configure(stride: span.stride, before: span.before, after: span.after)
@@ -288,8 +286,7 @@ public struct BrowsingRoot: View {
 
   private func showSelectedWhenSettled() {
     guard !isDeckOpening, model.shell.surface == .browsing, let selected = model.selectedTab else { return }
-    guard session.liveTabID != selected.id || session.liveTab?.state.isLive != true else { return }
-    session.show(selected)
+    session.show(selected, owner: liveOwner)
   }
 
   private var isDeckLanding: Bool {

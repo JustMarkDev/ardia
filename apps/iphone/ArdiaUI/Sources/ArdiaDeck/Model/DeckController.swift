@@ -20,4 +20,15 @@ public final class DeckController {
     self.thumbnails = thumbnails
     if let look = source.snapshot.currentSpace?.look { app.syncedLook = look }
   }
+
+  public func installSpaceRouting() {
+    deck.app.moveTabToSpace = { [weak self] tabID, spaceID in
+      guard let self, let space = source.snapshot.spaces.first(where: { $0.id == spaceID }),
+        source.perform(.moveToSpace(id: tabID, spaceId: spaceID))
+      else { return false }
+      deck.refresh()
+      deck.selectSpace(space)
+      return true
+    }
+  }
 }

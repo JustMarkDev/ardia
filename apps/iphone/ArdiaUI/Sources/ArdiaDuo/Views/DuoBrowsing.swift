@@ -69,9 +69,6 @@ struct DuoBrowsing: View {
       arrive()
     }
     .onChange(of: model.tabs, initial: true) { _, tabs in session.sync(with: tabs) }
-    .onChange(of: model.selectedTab?.id) { previous, _ in
-      if let previous { session.existingTab(previous)?.finishElementZap() }
-    }
     .onChange(of: model.selectedTab?.id, initial: true) { _, _ in
       if let selected = model.selectedTab, selected.hasPage { _ = session.show(selected, owner: liveOwner) }
     }
@@ -82,16 +79,14 @@ struct DuoBrowsing: View {
       if searching { show(false) }
     }
     .onChange(of: layout.fold == nil) { _, _ in show(false) }
+    .onChange(of: model.pageReveals) { _, _ in show(false) }
     .onChange(of: scenePhase) { _, phase in
       if phase == .background { session.sceneDidEnterBackground() }
     }
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
       session.didReceiveMemoryWarning()
     }
-    .onDisappear {
-      shownPage?.finishElementZap()
-      session.parkLive(owner: liveOwner)
-    }
+    .onDisappear { session.parkLive(owner: liveOwner) }
   }
 
   private var incognito: Bool { model.selectedTab?.isPrivate ?? model.isIncognito }
