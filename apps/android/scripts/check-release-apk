@@ -20,6 +20,7 @@ update and keeps their data:
 - the package is com.ardia.browser.android, with the versionName and versionCode android-version.ts gives for
   --version, and minSdkVersion 29, the published app's;
 - no debuggable or testOnly flag, no profiling by the shell, the label Ardia, and POST_NOTIFICATIONS asked for;
+- CREDENTIAL_MANAGER_SET_ORIGIN so WebView can request passkeys on behalf of websites
 - one enabled launcher entry, named com.ardia.browser.android.MainActivity like every published Expo release's, so
   home screen icons and pinned shortcuts keep pointing at the app, and a browsable http and https link filter, so
   the default browser choice holds;
@@ -152,6 +153,7 @@ def manifest_checks(manifest, expected):
     check("the shell's profiling", profileable[0].get("shell", "false") if profileable else "false", "false")
     check("the label", application.get("label"), LABEL)
     check("POST_NOTIFICATIONS asked for", "android.permission.POST_NOTIFICATIONS" in permissions, True)
+    check("CREDENTIAL_MANAGER_SET_ORIGIN asked for", "android.permission.CREDENTIAL_MANAGER_SET_ORIGIN" in permissions, True)
     enabled_launchers = sorted(entry.get("name") for entry in launcher_entries(application) if is_enabled(entry))
     check("the enabled launcher entries", ", ".join(enabled_launchers) or "none", PUBLISHED_LAUNCHER)
     check("a browsable http and https link filter", opens_web_links(application), True)

@@ -54,9 +54,12 @@ def component(tag, name, filters=(), enabled=None, exported=True, target="com.ar
 
 
 NATIVE = [component("activity", "com.ardia.android.MainActivity", [WEB]), component("activity-alias", PUBLISHED_LAUNCHER, [LAUNCHER])]
+NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+PASSKEY_ORIGIN = "android.permission.CREDENTIAL_MANAGER_SET_ORIGIN"
+REQUIRED_PERMISSIONS = (NOTIFICATIONS, PASSKEY_ORIGIN)
 
 
-def dump(package="com.ardia.browser.android", name="1.1.0", code=101000999, min_sdk=29, label="Ardia", debuggable=None, test_only=None, shell=None, permissions=("android.permission.POST_NOTIFICATIONS",), components=None):
+def dump(package="com.ardia.browser.android", name="1.1.0", code=101000999, min_sdk=29, label="Ardia", debuggable=None, test_only=None, shell=None, permissions=REQUIRED_PERMISSIONS, components=None):
     lines = [
         f"N: android={NS} (line=1)",
         "  E: manifest (line=1)",
@@ -106,11 +109,14 @@ class ManifestRules(unittest.TestCase):
     def test_the_development_label_fails(self):
         self.assertEqual(failures(dump(label="Ardia Rust")), {"the label"})
 
+    def test_missing_passkey_origin_permission_fails(self):
+        self.assertEqual(failures(dump(permissions=(NOTIFICATIONS,))), {"CREDENTIAL_MANAGER_SET_ORIGIN asked for"})
+
     def test_missing_notifications_fails_and_the_updater_is_reported(self):
-        self.assertEqual(failures(dump(permissions=())), {"POST_NOTIFICATIONS asked for"})
+        self.assertEqual(failures(dump(permissions=(PASSKEY_ORIGIN,))), {"POST_NOTIFICATIONS asked for"})
         _, has_updater = checker.manifest_checks(checker.parse_xmltree(dump()), EXPECTED)
         self.assertFalse(has_updater)
-        _, has_updater = checker.manifest_checks(checker.parse_xmltree(dump(permissions=("android.permission.POST_NOTIFICATIONS", "android.permission.REQUEST_INSTALL_PACKAGES"))), EXPECTED)
+        _, has_updater = checker.manifest_checks(checker.parse_xmltree(dump(permissions=REQUIRED_PERMISSIONS + ("android.permission.REQUEST_INSTALL_PACKAGES",))), EXPECTED)
         self.assertTrue(has_updater)
 
     def test_the_launcher_keeps_the_published_component_name(self):
@@ -272,7 +278,8 @@ class PlayBundleRules(unittest.TestCase):
             encode_attr("versionCode", int_val=101000999),
         ), children=(
             encode_node("uses-sdk", (encode_attr("minSdkVersion", int_val=29),)),
-            encode_node("uses-permission", (encode_attr("name", "android.permission.POST_NOTIFICATIONS"),)),
+            encode_node("uses-permission", (encode_attr("name", NOTIFICATIONS),)),
+            encode_node("uses-permission", (encode_attr("name", PASSKEY_ORIGIN),)),
             encode_node("application", (encode_attr("label", "Ardia"), encode_attr("debuggable", bool_val=False)), (
                 encode_node("activity", (encode_attr("name", "com.ardia.android.MainActivity"), encode_attr("exported", bool_val=True)), (web_filter,)),
                 encode_node("activity-alias", (encode_attr("name", PUBLISHED_LAUNCHER), encode_attr("exported", bool_val=True)), (launcher_filter,)),
