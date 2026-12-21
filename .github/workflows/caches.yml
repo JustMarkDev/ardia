@@ -60,9 +60,14 @@ jobs:
           --newest-only core-rs-v2-Windows-
           --newest-only core-rs-v2-Linux-
           --newest-only core-rs-v2-macOS-
+          --newest-only core-rs-v3-Windows-
+          --newest-only core-rs-v3-Linux-
+          --newest-only core-rs-v3-macOS-
           --drop-prefix core-rs-exports-v1-
           --newest-only core-rs-exports-v2-Linux-
           --newest-only core-rs-exports-workspace-v2-Linux-
+          --newest-only core-rs-exports-v3-Linux-
+          --newest-only core-rs-exports-workspace-v3-Linux-
           --newest-only core-rs-rustup-v1-Linux-
           --newest-only core-rs-rustup-v1-Windows-
           --main-only core-rs-rustup-v1-macOS-
