@@ -137,6 +137,11 @@ impl Tabs {
             let mut c = Candidate::from_saved(&saved, 0, key);
             if let Some(name) = named {
                 c.title_lower = format!("{}\n{}", name.to_lowercase(), tab.title.to_lowercase());
+                if let Some(mark) = index.marks_at.get(with_root_slash(tab.url).as_str()) {
+                    c.title_lower.push('\n');
+                    c.title_lower
+                        .push_str(&clip(&mark.title, MAX_INDEXED_TITLE).to_lowercase());
+                }
                 c.title_words = words_of(&c.title_lower);
                 c.renamed = true;
                 out.renamed.insert(c.key.clone());

@@ -2584,6 +2584,106 @@ mod tests {
     }
 
     #[test]
+    fn a_visited_bookmark_is_found_by_its_own_name_and_the_pages_title() {
+        let url = "https://app.example.org/d/42";
+        let shown = |typed: &str, name: &'static str| {
+            let result = suggest_from(
+                typed,
+                vec![saved(url, "Builder Dashboard", None)],
+                vec![saved(url, name, None)],
+            );
+            result.items.iter().find_map(|row| match row {
+                Suggestion::Page {
+                    url: at,
+                    title,
+                    bookmarked: true,
+                    visited: true,
+                    ..
+                } if at == url => Some(title.clone()),
+                _ => None,
+            })
+        };
+        for typed in ["all embe", "embeddables", "builder"] {
+            assert_eq!(
+                shown(typed, "All Embeddables").as_deref(),
+                Some("All Embeddables"),
+                "{typed}"
+            );
+        }
+        assert_eq!(shown("builder", "").as_deref(), Some("Builder Dashboard"));
+    }
+
+    fn renamed_tab_found(
+        typed: &str,
+        tab_url: &str,
+        history: &[PageRow<'static>],
+        marks: &[PageRow<'static>],
+    ) -> bool {
+        let tab = TabId::new("renamed");
+        let open = [OpenTabRow {
+            id: &tab,
+            url: tab_url,
+            title: "Builder Dashboard",
+            custom_title: Some("Work board"),
+            favicon: None,
+        }];
+        let engines = built_in_engines();
+        let options = SuggestOptions::new(&engines[0], NOW);
+        let full = SuggestionIndex::build(history.iter().copied(), marks.iter().copied());
+        let incremental = IncrementalIndex::build(history.iter().copied(), marks.iter().copied());
+        let [found, incrementally] = [&full, &incremental.ranking].map(|index| {
+            build_suggestions(typed, index, &open, &options)
+                .items
+                .iter()
+                .any(|row| matches!(row, Suggestion::Page { url, title, tab_id: Some(id), .. } if url == tab_url && title == "Work board" && id == &tab))
+        });
+        assert_eq!(found, incrementally, "{typed} at {tab_url}");
+        found
+    }
+
+    #[test]
+    fn a_renamed_tab_is_found_by_the_name_of_the_bookmark_at_its_address() {
+        let url = "https://app.example.org/d/42";
+        let visited = [saved(url, "Builder Dashboard", None)];
+        let mark = [saved(url, "All Embeddables", None)];
+        for history in [&visited[..], &[]] {
+            for typed in ["all embe", "embeddables", "work board", "builder"] {
+                assert!(renamed_tab_found(typed, url, history, &mark), "{typed}");
+            }
+            assert!(!renamed_tab_found("embeddables", url, history, &[]));
+        }
+        let twice = [
+            saved(url, "All Embeddables", None),
+            saved(url, "Second Name", None),
+        ];
+        assert!(renamed_tab_found("embeddables", url, &visited, &twice));
+        let root = "https://app.example.org/";
+        let bare = [saved("https://app.example.org", "All Embeddables", None)];
+        assert!(renamed_tab_found("embeddables", root, &[], &bare));
+    }
+
+    #[test]
+    fn a_renamed_tab_never_takes_the_name_of_a_bookmark_at_another_address() {
+        let a = "https://app.example.org/#/a";
+        let b = "https://app.example.org/#/b";
+        let mark = [saved(b, "All Embeddables", None)];
+        for history in [
+            vec![],
+            vec![saved(a, "Dashboard", None)],
+            vec![saved(b, "Dashboard", None)],
+        ] {
+            assert!(!renamed_tab_found("embeddables", a, &history, &mark));
+            assert!(renamed_tab_found("embeddables", b, &history, &mark));
+        }
+        let both = [
+            saved(a, "First Place", None),
+            saved(b, "All Embeddables", None),
+        ];
+        assert!(renamed_tab_found("first place", a, &[], &both));
+        assert!(!renamed_tab_found("embeddables", a, &[], &both));
+    }
+
+    #[test]
     fn rows_say_why_they_were_offered_as_the_old_suggester_did() {
         let tab = TabId::new("tab-2");
         let tabs = [OpenTabRow {
