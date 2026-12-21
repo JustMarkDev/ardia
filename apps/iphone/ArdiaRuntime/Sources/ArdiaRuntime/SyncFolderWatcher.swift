@@ -3,6 +3,7 @@ import Synchronization
 
 nonisolated public final class SyncFolderWatcher: NSObject, NSFilePresenter, Sendable {
   public static let ownWriteEcho = Duration.seconds(5)
+  static let rememberedContent = 4096
 
   public let presentedItemURL: URL?
   public let presentedItemOperationQueue: OperationQueue
@@ -14,6 +15,40 @@ nonisolated public final class SyncFolderWatcher: NSObject, NSFilePresenter, Sen
     var onChange: (@Sendable () -> Void)?
     var ownWrites: [String: ContinuousClock.Instant] = [:]
     var lastOwnWrite: ContinuousClock.Instant?
+    var seenContent: [String: ContentIdentity] = [:]
+
+    mutating func remember(_ key: String, _ identity: ContentIdentity?) -> Bool {
+      guard let identity else {
+        seenContent.removeValue(forKey: key)
+        return false
+      }
+      if seenContent.count >= SyncFolderWatcher.rememberedContent, seenContent[key] == nil {
+        seenContent.removeAll()
+      }
+      return seenContent.updateValue(identity, forKey: key) == identity
+    }
+  }
+
+  struct ContentIdentity: Equatable, Sendable {
+    static func readable(_ status: URLUbiquitousItemDownloadingStatus?) -> Bool {
+      status == nil || status == .current || status == .downloaded
+    }
+
+    let directory: Bool
+    let size: Int?
+    let modified: Date?
+    let file: UInt64?
+    let downloaded: Bool
+
+    init?(of url: URL) {
+      let keys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .fileIdentifierKey, .ubiquitousItemDownloadingStatusKey]
+      guard let values = try? URL(filePath: url.path(percentEncoded: false)).resourceValues(forKeys: keys) else { return nil }
+      directory = values.isDirectory ?? false
+      size = values.fileSize
+      modified = values.contentModificationDate
+      file = values.fileIdentifier
+      downloaded = Self.readable(values.ubiquitousItemDownloadingStatus)
+    }
   }
 
   init(root: URL) {
@@ -69,11 +104,19 @@ nonisolated public final class SyncFolderWatcher: NSObject, NSFilePresenter, Sen
     return target.resolvingSymlinksInPath().standardizedFileURL.path
   }
 
-  private func changed(_ url: URL?) {
+  func noteWritten(_ url: URL) {
+    let identity = ContentIdentity(of: url)
+    _ = state.withLock { $0.remember(Self.key(url), identity) }
+  }
+
+  private func changed(_ url: URL?, ignoringUnchangedContent: Bool = false) {
     let key = url.map(Self.key)
+    let checked = ignoringUnchangedContent ? (url ?? presentedItemURL) : nil
+    let identity = checked.flatMap { ContentIdentity(of: $0) }
     let now = clock.now
     let callback = state.withLock { state -> (@Sendable () -> Void)? in
       guard state.watching else { return nil }
+      if let checked, state.remember(Self.key(checked), identity) { return nil }
       if let key {
         if let written = state.ownWrites[key], now - written < Self.ownWriteEcho { return nil }
       } else if let last = state.lastOwnWrite, now - last < Self.ownWriteEcho {
@@ -84,9 +127,9 @@ nonisolated public final class SyncFolderWatcher: NSObject, NSFilePresenter, Sen
     callback?()
   }
 
-  public func presentedItemDidChange() { changed(nil) }
+  public func presentedItemDidChange() { changed(nil, ignoringUnchangedContent: true) }
   public func presentedSubitemDidAppear(at url: URL) { changed(url) }
-  public func presentedSubitemDidChange(at url: URL) { changed(url) }
+  public func presentedSubitemDidChange(at url: URL) { changed(url, ignoringUnchangedContent: true) }
   public func presentedSubitem(at oldURL: URL, didMoveTo newURL: URL) { changed(newURL) }
   public func accommodatePresentedSubitemDeletion(at url: URL, completionHandler: @escaping @Sendable ((any Error)?) -> Void) {
     completionHandler(nil)
