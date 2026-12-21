@@ -8,10 +8,15 @@ internal class WebViewLifecyclePause<W>(
     private val resumeTimers: (W) -> Unit,
     private val timersHeld: () -> Boolean = { false },
     private val keepsRunning: (W) -> Boolean = { false },
+    private val heldBySoundOnly: () -> Boolean = { false },
+    private val scheduleRecheck: (Boolean) -> Unit = {},
 ) {
     private var paused = false
     private var timersPaused = false
+    private var recheckScheduled = false
     private val pausedViews = ArrayList<W>()
+
+    val needsRecheck: Boolean get() = recheckScheduled
 
     fun leaveFront() {
         if (paused) return
@@ -49,6 +54,7 @@ internal class WebViewLifecyclePause<W>(
         if (!paused) return
         paused = false
         pausedViews.clear()
+        updateRecheck()
         val views = live()
         if (views.isEmpty()) return
         if (timersPaused) {
@@ -75,8 +81,13 @@ internal class WebViewLifecyclePause<W>(
 
     fun beforeDestroy(view: W) {
         pausedViews.removeAll { it === view }
+        val last = live().none { it !== view }
+        if (last && recheckScheduled) {
+            recheckScheduled = false
+            scheduleRecheck(false)
+        }
         if (!timersPaused) return
-        if (live().none { it !== view }) {
+        if (last) {
             resumeTimers(view)
             timersPaused = false
         }
@@ -91,5 +102,17 @@ internal class WebViewLifecyclePause<W>(
             resumeTimers(view)
             timersPaused = false
         }
+        updateRecheck()
+    }
+
+    private fun updateRecheck() {
+        val wanted = paused && !timersPaused && live().isNotEmpty() && heldBySoundOnly()
+        if (wanted == recheckScheduled) return
+        recheckScheduled = wanted
+        scheduleRecheck(wanted)
+    }
+
+    companion object {
+        const val SOUND_RECHECK_MILLIS = 10_000L
     }
 }

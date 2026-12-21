@@ -177,14 +177,15 @@ object PhonePages {
     }
 
     fun detach(activity: Activity) {
-        if (host?.get() === activity) {
+        val wasHost = host?.get() === activity
+        if (wasHost) {
             host = null
             hostVisibility.watch(null)
             shared?.leaveFront()
         }
         if (drawWatched?.get() === activity.window.decorView) watchDraws(null)
         shared?.detach(activity)
-        PictureInPicture.detached(activity)
+        PictureInPicture.detached(activity, stillHosted = !wasHost && host?.get() != null)
     }
 
     fun hostActivity(): Activity? = host?.get()

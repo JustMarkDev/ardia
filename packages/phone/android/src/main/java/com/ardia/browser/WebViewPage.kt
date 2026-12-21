@@ -229,9 +229,15 @@ internal class WebViewPage(
         if (webView != null || released) return
         if (!processRecovery.loadsWhenMadeLive(isShownNow())) return
         val web = engine.createWebView(isPrivate)
-        configure(web)
-        sizeLikeShownPage(web)
+        try {
+            configure(web)
+            sizeLikeShownPage(web)
+        } catch (error: Throwable) {
+            runCatching { web.destroy() }
+            throw error
+        }
         webView = web
+        engine.webViewReady(web)
         mutableView.value = web
         viewMoved()
         val zoom = engine.sitePreferences.pageZoom(mutableState.value.host, isPrivate) ?: 1.0

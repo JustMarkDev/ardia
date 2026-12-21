@@ -1,6 +1,8 @@
 package com.ardia.browser
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebViewLifecyclePauseTest {
@@ -132,5 +134,60 @@ class WebViewLifecyclePauseTest {
         held = false
         lifecycle.holdsChanged()
         assertEquals("back in front nothing pauses the timers, whatever the holds do", listOf("resume:a"), events)
+    }
+
+    @Test
+    fun aSoundOnlyHoldSchedulesRecheckUntilSoundEndsOrAppReturnsOrLastViewCloses() {
+        val views = mutableListOf("a")
+        val events = mutableListOf<String>()
+        val rechecks = mutableListOf<Boolean>()
+        var soundHeld = true
+        var otherHeld = false
+        val lifecycle = WebViewLifecyclePause(
+            live = { views.toList() },
+            pauseView = { events += "pause:$it" },
+            resumeView = { events += "resume:$it" },
+            pauseTimers = { events += "pauseTimers:$it" },
+            resumeTimers = { events += "resumeTimers:$it" },
+            timersHeld = { otherHeld || soundHeld },
+            heldBySoundOnly = { !otherHeld && soundHeld },
+            scheduleRecheck = { rechecks += it },
+        )
+
+        lifecycle.leaveFront()
+        assertEquals(listOf("pause:a"), events)
+        assertEquals(listOf(true), rechecks)
+        assertTrue(lifecycle.needsRecheck)
+
+        soundHeld = false
+        lifecycle.holdsChanged()
+        assertEquals(listOf("pause:a", "pauseTimers:a"), events)
+        assertEquals(listOf(true, false), rechecks)
+        assertFalse(lifecycle.needsRecheck)
+
+        soundHeld = true
+        otherHeld = true
+        lifecycle.holdsChanged()
+        assertEquals(listOf("pause:a", "pauseTimers:a", "resumeTimers:a"), events)
+        assertEquals(listOf(true, false), rechecks)
+        assertFalse(lifecycle.needsRecheck)
+
+        otherHeld = false
+        lifecycle.holdsChanged()
+        assertEquals(listOf(true, false, true), rechecks)
+        assertTrue(lifecycle.needsRecheck)
+
+        lifecycle.enterFront()
+        assertEquals(listOf(true, false, true, false), rechecks)
+        assertFalse(lifecycle.needsRecheck)
+
+        lifecycle.leaveFront()
+        assertEquals(listOf(true, false, true, false, true), rechecks)
+        assertTrue(lifecycle.needsRecheck)
+
+        lifecycle.beforeDestroy("a")
+        views.remove("a")
+        assertEquals(listOf(true, false, true, false, true, false), rechecks)
+        assertFalse(lifecycle.needsRecheck)
     }
 }

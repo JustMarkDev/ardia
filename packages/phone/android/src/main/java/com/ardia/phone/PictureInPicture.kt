@@ -171,12 +171,14 @@ object PictureInPicture {
 
     internal fun settingsChanged() = rule.settingsChanged()
 
-    internal fun detached(activity: Activity) {
+    internal fun detached(activity: Activity, stillHosted: Boolean = false) {
         val host = fullscreen
         host?.leaveBehind(activity)
-        if ((listening != null && listening !== activity) || host?.isShowing == true) return
-        listening?.let { runCatching { it.unregisterReceiver(actions) } }
-        listening = null
+        if (listening === activity) {
+            runCatching { activity.unregisterReceiver(actions) }
+            listening = null
+        }
+        if (stillHosted || listening != null || host?.isShowing == true) return
         sentParams = null
         sentRect = null
         target.clear()
