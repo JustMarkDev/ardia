@@ -75,6 +75,83 @@ impl<A: Clone + Eq + Hash, B: Clone + Eq + Hash> BiMap<A, B> {
     }
 }
 
+pub struct MirroredBiMap<A, B> {
+    map: BiMap<A, B>,
+    rights: RightIndex<A, B>,
+}
+
+pub struct RightIndex<A, B>(std::sync::Arc<parking_lot::RwLock<HashMap<B, A>>>);
+
+impl<A, B> Clone for RightIndex<A, B> {
+    fn clone(&self) -> Self {
+        Self(std::sync::Arc::clone(&self.0))
+    }
+}
+
+impl<A: Clone, B: Eq + Hash> RightIndex<A, B> {
+    pub fn get(&self, b: &B) -> Option<A> {
+        self.0.read().get(b).cloned()
+    }
+}
+
+impl<A, B> Default for MirroredBiMap<A, B> {
+    fn default() -> Self {
+        Self {
+            map: BiMap::default(),
+            rights: RightIndex(std::sync::Arc::default()),
+        }
+    }
+}
+
+impl<A: Clone + Eq + Hash, B: Clone + Eq + Hash> MirroredBiMap<A, B> {
+    pub fn right_index(&self) -> RightIndex<A, B> {
+        self.rights.clone()
+    }
+
+    fn mirror(&self) {
+        let mut rights = self.rights.0.write();
+        rights.clear();
+        rights.extend(self.map.iter().map(|(a, b)| (b.clone(), a.clone())));
+    }
+
+    pub fn insert(&mut self, a: A, b: B) {
+        self.map.insert(a, b);
+        self.mirror();
+    }
+
+    pub fn by_left(&self, a: &A) -> Option<&B> {
+        self.map.by_left(a)
+    }
+
+    pub fn by_right(&self, b: &B) -> Option<&A> {
+        self.map.by_right(b)
+    }
+
+    pub fn remove_left(&mut self, a: &A) -> Option<B> {
+        let removed = self.map.remove_left(a);
+        self.mirror();
+        removed
+    }
+
+    pub fn remove_right(&mut self, b: &B) -> Option<A> {
+        let removed = self.map.remove_right(b);
+        self.mirror();
+        removed
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&A, &B)> {
+        self.map.iter()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProfileOwner {
     Regular(ProfileId),

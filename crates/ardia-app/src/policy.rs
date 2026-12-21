@@ -286,11 +286,7 @@ impl AppCoordinator {
         if self.backend() != EngineBackend::Mac || event.kind != KeyEventKind::Down {
             return false;
         }
-        let Some(window) = self
-            .bridge
-            .try_lock()
-            .and_then(|bridge| bridge.windows.by_right(&engine_window).cloned())
-        else {
+        let Some(window) = self.engine_windows.get(&engine_window) else {
             return false;
         };
         let state = self.store().snapshot();
@@ -330,11 +326,7 @@ impl AppCoordinator {
         if self.backend() != ardia_engine::EngineBackend::Mac || !is_mac_safe_mode_key(event) {
             return false;
         }
-        let Some(window) = self
-            .bridge
-            .try_lock()
-            .and_then(|bridge| bridge.windows.by_right(&engine_window).cloned())
-        else {
+        let Some(window) = self.engine_windows.get(&engine_window) else {
             return false;
         };
         ardia_telemetry::counts::count("mac_page_safe_mode_taken");
@@ -356,10 +348,8 @@ impl AppCoordinator {
             return false;
         }
         if event.kind == ardia_engine::KeyEventKind::Up {
-            if let Some(released) = crate::linux_page_keys::released_modifier(event.key_code)
-                && let Some(mut bridge) = self.bridge.try_lock()
-            {
-                bridge.linux_page_holds.release(released);
+            if let Some(released) = crate::linux_page_keys::released_modifier(event.key_code) {
+                self.linux_page_holds.lock().release(released);
             }
             return false;
         }
@@ -389,11 +379,7 @@ impl AppCoordinator {
         if keys.is_empty() {
             return false;
         }
-        let Some(window) = self
-            .bridge
-            .try_lock()
-            .and_then(|bridge| bridge.windows.by_right(&engine_window).cloned())
-        else {
+        let Some(window) = self.engine_windows.get(&engine_window) else {
             return false;
         };
         let state = self.store().snapshot();
@@ -434,11 +420,7 @@ impl AppCoordinator {
         {
             return false;
         }
-        let Some(mut bridge) = self.bridge.try_lock() else {
-            return false;
-        };
-        let hold = bridge.linux_page_holds.take(event.modifiers);
-        drop(bridge);
+        let hold = self.linux_page_holds.lock().take(event.modifiers);
         ardia_telemetry::counts::count(match reach {
             PageKeyReach::Reserved => "linux_page_shortcuts_taken",
             PageKeyReach::Unhandled => "linux_page_unhandled_shortcuts_taken",
@@ -452,17 +434,17 @@ impl AppCoordinator {
     }
 
     pub fn step_linux_page_hold(&self, hold: u64, step: crate::linux_page_keys::HoldStep) {
-        let mut bridge = self.bridge.lock();
+        let mut holds = self.linux_page_holds.lock();
         match step {
             crate::linux_page_keys::HoldStep::Activate { window_active } => {
-                bridge.linux_page_holds.activate(hold, window_active)
+                holds.activate(hold, window_active)
             }
-            crate::linux_page_keys::HoldStep::Finish => bridge.linux_page_holds.finish(hold),
+            crate::linux_page_keys::HoldStep::Finish => holds.finish(hold),
         }
     }
 
     pub fn linux_page_keys_held(&self, binding: ardia_state::shortcuts::Modifiers) -> Option<bool> {
-        let held = self.bridge.try_lock()?.linux_page_holds.active()?;
+        let held = self.linux_page_holds.lock().active()?;
         Some(crate::linux_page_keys::switcher_keys_held(binding, held))
     }
 

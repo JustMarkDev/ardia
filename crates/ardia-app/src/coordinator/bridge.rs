@@ -221,9 +221,8 @@ impl Bridge {
 
 #[derive(Default)]
 pub struct Bridge {
-    pub linux_page_holds: crate::linux_page_keys::PageHolds,
     pub path_pickers: crate::path_picker::PathPickers,
-    pub windows: BiMap<WindowId, EngineWindowId>,
+    pub windows: crate::maps::MirroredBiMap<WindowId, EngineWindowId>,
     pub tabs: BiMap<TabId, EngineTabId>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
     pub(crate) tab_runtime: HashMap<TabId, TabRuntime>,

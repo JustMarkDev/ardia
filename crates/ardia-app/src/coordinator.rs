@@ -146,6 +146,8 @@ pub struct AppCoordinator {
     pub(crate) web_notifier: OnceLock<Arc<dyn crate::notifications::Notifier>>,
     pub(crate) side: MainThread<RefCell<EngineSide>>,
     pub(crate) bridge: ardia_profile::strict::Mutex<Bridge>,
+    pub(crate) engine_windows: crate::maps::RightIndex<WindowId, EngineWindowId>,
+    pub(crate) linux_page_holds: Mutex<crate::linux_page_keys::PageHolds>,
     pub(crate) capture_possible: AtomicBool,
     pub(crate) platform: platform::State,
     effects: Mutex<Vec<ShellEffect>>,
@@ -229,6 +231,7 @@ impl AppCoordinator {
             .release_notes_launch
             .clone()
             .map(crate::counted::Counted::new);
+        let bridge = Bridge::default();
         let coordinator = Arc::new_cyclic(|me: &Weak<AppCoordinator>| AppCoordinator {
             icon_disk: config.favicon_dir.clone().and_then(|dir| {
                 let me = me.clone();
@@ -254,7 +257,9 @@ impl AppCoordinator {
                 spawner: None,
                 parked: Vec::new(),
             })),
-            bridge: ardia_profile::strict::Mutex::new(Bridge::default()),
+            engine_windows: bridge.windows.right_index(),
+            bridge: ardia_profile::strict::Mutex::new(bridge),
+            linux_page_holds: Mutex::default(),
             capture_possible: AtomicBool::new(false),
             platform: platform::State::default(),
             effects: Mutex::new(Vec::new()),
