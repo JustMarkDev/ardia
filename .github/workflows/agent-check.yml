@@ -104,7 +104,7 @@ jobs:
             ${{ steps.cargo-cache.outputs.legacy_main && format('{0}-', steps.cargo-cache.outputs.legacy_main) || '' }}
       - name: Exclude Rust and the workspace from Windows Defender
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: powershell
         run: |
           $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ } | Select-Object -Unique
           $processes = @("tar.exe", "zstd.exe", "cargo.exe", "rustc.exe", "rustup.exe", "rustdoc.exe", "clippy-driver.exe", "build-script-build.exe", "lld-link.exe", "link.exe", "cl.exe")

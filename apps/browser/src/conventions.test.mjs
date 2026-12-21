@@ -1395,6 +1395,13 @@ if (ARGS.includes("--expired")) {
     const handed = arm[1].split(" | ").filter((flag) => flag !== "--skill").sort();
     assert.deepEqual(handed, documented);
   });
+  test("every service image starts from the same pinned Node, so a security update can't miss one", () => {
+    const files = spawnSync("git", ["-C", REPO, "ls-files", "-z", "--", "*Dockerfile"], { encoding: "utf8" }).stdout.split("\0").filter(Boolean);
+    const nodes = files.flatMap((path) => [...readFileSync(REPO + path, "utf8").matchAll(/^FROM\s+(?:--\S+\s+)?(\S*\bnode:\S+)/gim)].map((match) => ({ path, image: match[1] })));
+    assert.ok(nodes.length > 5);
+    const [first] = nodes;
+    assert.deepEqual(nodes.filter(({ image }) => image !== first.image).map(({ path, image }) => `${path}: ${image}, not ${first.image}`), []);
+  });
   test("agent docs reference existing repository paths", () => {
     const dead = deadAgentDocPaths(REPO, agentDocFiles());
     assert.deepEqual(dead, [], `Dead repository paths in AGENTS.md / .agents/guides/*.md:\n${dead.join("\n")}`);

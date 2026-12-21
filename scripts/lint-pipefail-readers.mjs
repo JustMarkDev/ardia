@@ -13,7 +13,15 @@ teach the check to parse shell. When the reader exits
 first, the writer's next write fails with SIGPIPE (141), pipefail makes the whole pipeline fail, and a match
 reads as a miss (or set -e stops the script). It happens only when the writer is slow or writes in pieces, so
 it shows up as a flake under load. Read all input instead: \`grep PAT >/dev/null\`, \`awk 'NR == 1'\`,
-\`grep -q PAT <<<"$output"\`, or capture the output first. Exits 1 and lists each finding.`;
+\`grep -q PAT <<<"$output"\`, or capture the output first.
+
+It also finds a program run on the left of a bare \`&&\` under set -e with more script after it. set -e ignores a
+failure there, so \`lint-a && lint-b\` skips lint-b and carries on as if both had passed (#13072). Write two
+statements, or handle the failure with \`||\`.
+
+And two release mistakes (#10396): a background \`gh run download\` whose folder doesn't name its artifact, so two
+of them unpack over each other; and a script fed to \`node -\` that reads process.argv from 1, which is the - itself
+(arguments start at 2). Exits 1 and lists each finding.`;
 
 const SHELL_EXTENSIONS = /\.(sh|bash)$/;
 const WORKFLOW = /^\.github\/(workflows|actions)\/.*\.ya?ml$/;
@@ -132,7 +140,65 @@ export function findEarlyReaders(path, text) {
     const at = after + lead.length;
     const line = shell.slice(0, at).split("\n").length;
     const end = shell.indexOf("\n", at);
-    findings.push({ path, line, kind: reader[0], text: shell.slice(at, end === -1 ? undefined : end).trim() });
+    findings.push({ path, line, kind: `${reader[0]} under pipefail`, text: shell.slice(at, end === -1 ? undefined : end).trim() });
+  }
+  return findings;
+}
+
+const ERREXIT_SET = /^[ \t]*set\b[ \t]+(?:[^\n#]*[ \t])?(?:-[a-zA-Z]*e|-o[ \t]+errexit\b)/m;
+const CHECKED_COMMAND = /^(?:(?:env|exec|time|command)\s+)?(?:\w+=(?!\$\()\S*\s+)*(?:node|npm|npx|pnpm|cargo|python3?|bash|sh|swift|xcodebuild|go|make|"?(?:\.{0,2}\/|scripts\/|\$\{?\w+\}?"?\/)[\w.${}\/-]+"?)(?=\s|$)/;
+const RECORDS_A_PROBE = /&&\s*\w+=[^\s;]*\s*(?:;;?)?$/;
+const CASE_LABEL = /^(?:[\w.*|"' -]+\)\s+)/;
+
+export function findMaskedChecks(path, text) {
+  if (!isShellSource(path, text) || (!WORKFLOW.test(path) && !ERREXIT_SET.test(text))) return [];
+  const source = text.split("\n");
+  const lines = WORKFLOW.test(path) ? workflowShell(text).split("\n") : source;
+  const leavesStep = (line) => source[line].trim() !== "" && (lines[line].trim() === "" || /^\s*(?:-\s+)?run:/.test(source[line]));
+  const findings = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = index + 1;
+    let statement = lines[index].trim();
+    while (/(?:\\|&&|\|\||\|)$/.test(statement) && index + 1 < lines.length) statement = `${statement.replace(/\\$/, "")} ${lines[(index += 1)].trim()}`;
+    statement = statement.replace(CASE_LABEL, "");
+    if (!CHECKED_COMMAND.test(statement)) continue;
+    const plain = statement.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, (quoted) => "_".repeat(quoted.length));
+    if (!plain.includes("&&") || plain.includes("||") || RECORDS_A_PROBE.test(plain) || /\s&$/.test(plain)) continue;
+    let next = index + 1;
+    while (next < lines.length && lines[next].trim() === "" && !leavesStep(next)) next += 1;
+    const last = next >= lines.length || leavesStep(next) || /^\s*[)}]/.test(lines[next]);
+    if (!last) findings.push({ path, line, kind: "a program whose failure && hides from set -e", text: statement });
+  }
+  return findings;
+}
+
+const unquoted = (word = "") => word.replace(/["']/g, "").replace(/\$\{(\w+)\}/g, "$$$1");
+
+export function findSharedDownloads(path, text) {
+  if (!isShellSource(path, text)) return [];
+  const shell = (WORKFLOW.test(path) ? workflowShell(text) : text).replace(/\\\n/g, "  ");
+  const findings = [];
+  for (const match of shell.matchAll(/^[^#\n]*\bgh run download\b[^\n]*[^&>]&[ \t]*$/gm)) {
+    const [command] = match;
+    const name = unquoted(command.match(/\s(?:-n|--name)[ =]("[^"]*"|\S+)/)?.[1]);
+    let dir = unquoted(command.match(/\s(?:-D|--dir)[ =]("[^"]*"|\S+)/)?.[1]);
+    const before = shell.slice(0, match.index);
+    dir = dir.replace(/\$(\w+)/g, (whole, variable) => (whole === name ? whole : unquoted([...before.matchAll(new RegExp(`\\b${variable}=("[^"\\n]*"|\\S+)`, "g"))].at(-1)?.[1]) || whole));
+    if (name && dir.includes(name)) continue;
+    findings.push({ path, line: before.split("\n").length, kind: "a background download into a folder other downloads share", text: command.trim() });
+  }
+  return findings;
+}
+
+export function findStdinModuleArguments(path, text) {
+  if (!isShellSource(path, text)) return [];
+  const shell = WORKFLOW.test(path) ? workflowShell(text) : text;
+  const findings = [];
+  for (const match of shell.matchAll(/\bnode\b[^\n#|;]*\s-(?=\s)[^\n]*<<-?\s*["']?(\w+)["']?[^\n]*\n([\s\S]*?)\n[ \t]*\1\b/g)) {
+    const wrong = match[2].match(/process\.argv(?:\.slice\(1\)|\[1\])/);
+    if (!wrong) continue;
+    const line = shell.slice(0, match.index + match[0].indexOf(match[2]) + wrong.index).split("\n").length;
+    findings.push({ path, line, kind: "a script on node's stdin that reads - as its first argument", text: wrong[0] });
   }
   return findings;
 }
@@ -159,13 +225,13 @@ export function lintRepository(root) {
     } catch {
       continue;
     }
-    findings.push(...findEarlyReaders(path, text));
+    findings.push(...findEarlyReaders(path, text), ...findMaskedChecks(path, text), ...findSharedDownloads(path, text), ...findStdinModuleArguments(path, text));
   }
   return findings;
 }
 
 export function describe(finding) {
-  return `${finding.path}:${finding.line}: ${finding.kind} under pipefail: ${finding.text}`;
+  return `${finding.path}:${finding.line}: ${finding.kind}: ${finding.text}`;
 }
 
 if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
@@ -177,7 +243,7 @@ if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[
   const findings = lintRepository(root);
   for (const finding of findings) console.log(describe(finding));
   if (findings.length) {
-    console.error(`\n${findings.length} early-exit reader(s) under pipefail. ${USAGE.split("\n\n")[1].replace(/\n/g, " ")}`);
+    console.error(`\n${findings.length} finding(s). ${USAGE.split("\n\n").slice(1).join(" ").replace(/\n/g, " ")}`);
     process.exit(1);
   }
 }

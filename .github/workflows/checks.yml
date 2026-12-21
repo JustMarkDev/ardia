@@ -393,7 +393,7 @@ jobs:
       - if: steps.root-deps.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts --filter .
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.root-deps.outputs.cache-hit != 'true' }}
+        if: ${{ github.event_name == 'push' && steps.root-deps.outputs.cache-hit != 'true' }}
         with:
           path: node_modules
           key: checks-root-nm-${{ runner.os }}-node24-${{ hashFiles('pnpm-lock.yaml', 'package.json') }}
@@ -509,7 +509,7 @@ jobs:
         if: steps.vault-deps.outputs.cache-hit != 'true'
         run: pnpm -C apps/vault install --frozen-lockfile --ignore-workspace
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.vault-deps.outputs.cache-hit != 'true' }}
+        if: ${{ github.event_name == 'push' && steps.vault-deps.outputs.cache-hit != 'true' }}
         with:
           path: apps/vault/node_modules
           key: checks-vault-nm-${{ runner.os }}-node24-${{ hashFiles('apps/vault/pnpm-lock.yaml') }}

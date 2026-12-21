@@ -4946,7 +4946,7 @@ test("engine-series.yml uses blobless sparse checkout, main-only cache save, and
   assert.match(restore.uses, /^actions\/cache\/restore@/);
   const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@"));
   assert.ok(save, "engine-series.yml saves series-base cache separately");
-  assert.equal(save.if, "${{ !cancelled() && github.event_name == 'push' && steps.series-base-cache.outputs.cache-hit != 'true' }}");
+  assert.equal(save.if, "${{ github.event_name == 'push' && steps.series-base-cache.outputs.cache-hit != 'true' }}");
   assert.equal(save.with.key, restore.with.key);
   const checker = steps.find((step) => step.name === "Checker tests");
   assert.equal(checker.if, "steps.since.outputs.run_checker_tests == 'true'");

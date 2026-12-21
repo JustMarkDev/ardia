@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, findEarlyReaders, lintRepository } from "./lint-pipefail-readers.mjs";
+import { describe, findEarlyReaders, findMaskedChecks, findSharedDownloads, findStdinModuleArguments, lintRepository } from "./lint-pipefail-readers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -105,11 +105,80 @@ test("an early reader turns a match into a failure under pipefail, and reading e
   assert.equal(hits("printf 'first\\n%.0s' $(seq 1 3000) | grep '^first$' >/dev/null"), "20");
 });
 
-test("no shell script or workflow in the repository stops reading early under pipefail", () => {
+const masked = (body, path = "scripts/example.sh") => findMaskedChecks(path, strict + body).map((finding) => finding.text);
+const step = (run, after = "      - run: echo next\n") => `jobs:\n  a:\n    steps:\n${run}${after}`;
+
+test("a program on the left of && is found when set -e would carry on past its failure", () => {
+  const original = "case \"$check\" in\n  lint)\n    scripts/lint-patterns.sh --test && node scripts/lint-render-reach.mjs ;;\n  test) cargo test ;;\nesac\n";
+  assert.deepEqual(masked(original), ["scripts/lint-patterns.sh --test && node scripts/lint-render-reach.mjs ;;"]);
+  for (const body of [
+    "node a.mjs && node b.mjs\necho done\n",
+    "node a.mjs &&\n  node b.mjs\necho done\n",
+    "node a.mjs \\\n  --flag && echo ok\necho done\n",
+    "FOO=1 cargo test && echo ok\necho done\n",
+    '"$root/scripts/check.sh" && echo ok\necho done\n',
+    "if true; then\n  python3 a.py && echo ok\nfi\n",
+  ])
+    assert.equal(masked(body).length, 1, body);
+  assert.equal(findMaskedChecks(".github/workflows/a.yml", step("      - run: |\n          node a.mjs && node b.mjs\n          echo done\n")).length, 1);
+});
+
+test("a && whose failure is seen, handled or only recorded is left alone", () => {
+  for (const body of [
+    "node a.mjs\nnode b.mjs\n",
+    "node a.mjs && node b.mjs\n",
+    "node a.mjs && node b.mjs || exit 1\necho done\n",
+    "node a.mjs && ready=1\necho done\n",
+    "if node a.mjs && node b.mjs; then echo ok; fi\necho done\n",
+    "[ -f x ] && node a.mjs\necho done\n",
+    "root=$(cd \"$here/..\" && pwd)\necho done\n",
+    "run() {\n  node a.mjs && node b.mjs\n}\nrun\n",
+    "(\n  node a.mjs && node b.mjs\n)\necho done\n",
+    'node a.mjs "x && y"\necho done\n',
+    "# node a.mjs && node b.mjs\necho done\n",
+  ])
+    assert.deepEqual(masked(body), [], body);
+  assert.deepEqual(findMaskedChecks("scripts/example.sh", "#!/bin/bash\nnode a.mjs && node b.mjs\necho done\n"), []);
+  assert.deepEqual(findMaskedChecks(".github/workflows/a.yml", step("      - run: node a.mjs && node b.mjs\n")), []);
+  assert.deepEqual(findMaskedChecks(".github/workflows/a.yml", step("      - run: |\n          node a.mjs && node b.mjs\n")), []);
+});
+
+test("a background artifact download is found unless its folder names the artifact", () => {
+  const shared = (body) => findSharedDownloads("scripts/example.sh", strict + body).length;
+  assert.equal(shared('fetch() {\n  local name="$1" dest="$2"\n  gh run download "$RUN" -n "$name" -D "$dest" >"$name.log" 2>&1 &\n}\n'), 1);
+  assert.equal(shared("gh run download 1 -n linux &\n"), 1);
+  assert.equal(shared('gh run download 1 -n "$name" \\\n  -D dist &\n'), 1);
+  assert.equal(shared('fetch() {\n  local name="$1"\n  local stage="$dl/out/$name"\n  gh run download "$RUN" -n "$name" -D "$stage" >"$name.log" 2>&1 &\n}\n'), 0);
+  assert.equal(shared('gh run download 1 --name linux --dir "$tmp/linux" &\n'), 0);
+  assert.equal(shared('gh run download 1 -n "$name" -D "$dest" >"$name.log" 2>&1\n'), 0);
+  assert.equal(shared('gh run download 1 -n "$name" -D "$dest" && echo ok\n'), 0);
+});
+
+test("a script on node's stdin is found when it takes - for its first argument", () => {
+  const misread = (body) => findStdinModuleArguments("scripts/example.sh", strict + body).length;
+  assert.equal(misread("node --input-type=module - \"$dir\" <<'JS'\nconst [dir] = process.argv.slice(1);\nJS\n"), 1);
+  assert.equal(misread("node - \"$dir\" <<'JS'\nconst dir = process.argv[1];\nJS\n"), 1);
+  assert.equal(misread("node --input-type=module - \"$dir\" <<'JS'\nconst [dir] = process.argv.slice(2);\nJS\n"), 0);
+  assert.equal(misread("node -e 'console.log(process.argv.slice(1))' \"$dir\"\n"), 0);
+  const seen = spawnSync("node", ["-", "folder"], { input: "console.log(process.argv[1], process.argv[2])", encoding: "utf8" }).stdout.trim();
+  assert.equal(seen, "- folder");
+});
+
+test("bash carries on past the pattern the check finds and stops at the shapes it allows", () => {
+  const status = (body) => spawnSync("bash", ["-c", `${strict}${body}`], { encoding: "utf8" }).status;
+  assert.equal(status("case x in\n  x) false && true ;;\nesac\ntrue\n"), 0);
+  assert.equal(status("false && true\ntrue\n"), 0);
+  assert.notEqual(status("false\ntrue\n"), 0);
+  assert.notEqual(status("false && true\n"), 0);
+  assert.notEqual(status("run() {\n  false && true\n}\nrun\ntrue\n"), 0);
+  assert.notEqual(status("(\n  false && true\n)\ntrue\n"), 0);
+});
+
+test("no shell script or workflow in the repository stops reading early under pipefail or hides a failure behind &&", () => {
   const findings = lintRepository(root);
   assert.deepEqual(
     findings.map(describe),
     [],
-    "Rewrite these to read all of their input (grep PAT >/dev/null, awk 'NR == 1', grep -q PAT <<<\"$output\", or capture the output first); `node scripts/lint-pipefail-readers.mjs --help` says why.",
+    "Rewrite these to read all of their input (grep PAT >/dev/null, awk 'NR == 1', grep -q PAT <<<\"$output\", or capture the output first), and run a && b as two statements; `node scripts/lint-pipefail-readers.mjs --help` says why.",
   );
 });

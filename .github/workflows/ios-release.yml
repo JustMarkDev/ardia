@@ -560,7 +560,7 @@ jobs:
           export RELEASE_COMPILATION_CACHE_CAS_PATH="$GITHUB_WORKSPACE/.ci/cas"
           export RELEASE_SPM_CACHE_DIR="$GITHUB_WORKSPACE/.ci/spm"
           apps/iphone/scripts/release-ios "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
-      - if: ${{ !cancelled() && steps.prebuilt.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.prebuilt.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -568,17 +568,17 @@ jobs:
             packages/mobile-core/Sources/ArdiaMobile/ArdiaMobile.swift
             packages/mobile-core/.inputs-hash
           key: ${{ steps.prebuilt.outputs.cache-primary-key }}
-      - if: ${{ !cancelled() && steps.cas.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.cas.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/cas
           key: ${{ steps.cas.outputs.cache-primary-key }}
-      - if: ${{ !cancelled() && steps.spm.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.spm.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: .ci/spm
           key: ${{ steps.spm.outputs.cache-primary-key }}
-      - if: ${{ !cancelled() && inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true' }}
+      - if: ${{ inputs.app == 'native' && steps.prebuilt.outputs.cache-hit != 'true' }}
         uses: ./.github/actions/rust-cache-save
         with:
           key_prefix: ${{ steps.rust-env.outputs.key_prefix }}

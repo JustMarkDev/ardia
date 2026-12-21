@@ -121,7 +121,7 @@ jobs:
       - if: steps.hexclave-deps.outputs.cache-hit != 'true'
         run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
+        if: ${{ github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
         with:
           path: infra/hexclave-cli/node_modules
           key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
@@ -157,7 +157,7 @@ jobs:
       - if: steps.hexclave-deps.outputs.cache-hit != 'true'
         run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
+        if: ${{ github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
         with:
           path: infra/hexclave-cli/node_modules
           key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}
@@ -189,7 +189,7 @@ jobs:
       - if: steps.hexclave-deps.outputs.cache-hit != 'true'
         run: npm ci --prefix infra/hexclave-cli --ignore-scripts --no-audit --no-fund
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        if: ${{ !cancelled() && github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
+        if: ${{ github.event_name == 'push' && steps.hexclave-deps.outputs.cache-hit != 'true' }}
         with:
           path: infra/hexclave-cli/node_modules
           key: deploy-hexclave-nm-${{ runner.os }}-node24-${{ hashFiles('infra/hexclave-cli/package-lock.json') }}

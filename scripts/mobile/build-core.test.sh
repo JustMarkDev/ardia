@@ -41,12 +41,29 @@ else
   touch "$out/device-only"
 fi
 XCODE
+if ! command -v lockf >/dev/null; then
+  cat > "$root/bin/lockf" <<'LOCKF'
+#!/bin/bash
+[[ "$1 $2 $3" == "-s -k -t" ]] || exit 64
+exec flock -w "$4" "${@:5}"
+LOCKF
+  chmod +x "$root/bin/lockf"
+fi
+if ! stat -f %z /dev/null >/dev/null 2>&1; then
+  cat > "$root/bin/stat" <<'STAT'
+#!/bin/bash
+[[ "$1 $2" == "-f %z" ]] || exit 64
+wc -c < "$3"
+STAT
+  chmod +x "$root/bin/stat"
+fi
 chmod +x "$root/bin/rustc" "$CARGO_TARGET_DIR/debug/uniffi-bindgen-swift" "$root/bin/xcodebuild"
 "$build" --force
 failed=0
 FAIL_BUILD=1 "$build" --force --device-only && exit 1
 "$build" --check
 [[ -f "$framework/simulator" ]] || { echo "failed build replaced the cached simulator slice"; failed=1; }
+[[ "$("$build" --print-hash)" == "$(cat "$package/.inputs-hash")" ]] || { echo "--print-hash differs from the hash a build saves"; failed=1; }
 NESTED_BUILD="$build" "$build" --force
 "$build" --check
 [[ -f "$framework/simulator" && ! -f "$framework/device-only" ]] || { echo "overlapping builds mixed their slices"; failed=1; }
