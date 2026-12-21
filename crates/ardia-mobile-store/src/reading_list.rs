@@ -1,19 +1,9 @@
 use rusqlite::{Connection, Row, Transaction, params};
 
-use ardia_omnibox::safety::{UrlKind, UrlSource, clean_title, validate_external_url};
+pub use ardia_browsing_core::reading_list::{MOST_READING_ITEMS, ReadingItem};
+use ardia_browsing_core::reading_list::{clean_reading_title, normalize_reading_url};
 
 use crate::error::{StoreError, StoreResult};
-use crate::history::keeps_url;
-
-pub const MOST_READING_ITEMS: u32 = 5000;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReadingItem {
-    pub url: String,
-    pub title: String,
-    pub added_ms: i64,
-    pub read_ms: Option<i64>,
-}
 
 const COLUMNS: &str = "url, title, added_ms, read_ms";
 
@@ -26,21 +16,14 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<ReadingItem> {
     })
 }
 
-fn web_url(url: &str) -> Option<String> {
-    validate_external_url(url, UrlSource::Page)
-        .ok()
-        .filter(|validated| validated.kind == UrlKind::Web && keeps_url(&validated.url))
-        .map(|validated| validated.url)
-}
-
 fn checked_url(url: &str) -> StoreResult<String> {
-    web_url(url).ok_or(StoreError::Invalid("reading list url"))
+    normalize_reading_url(url).ok_or(StoreError::Invalid("reading list url"))
 }
 
 pub fn add(tx: &Transaction<'_>, url: &str, title: &str, now: i64) -> StoreResult<ReadingItem> {
     let item = ReadingItem {
         url: checked_url(url)?,
-        title: clean_title(title),
+        title: clean_reading_title(title),
         added_ms: now,
         read_ms: None,
     };
@@ -81,7 +64,7 @@ pub fn mark_read(tx: &Transaction<'_>, url: &str, read: bool, now: i64) -> Store
 
 pub fn remove(tx: &Transaction<'_>, urls: &[String]) -> StoreResult<u64> {
     let mut removed = 0u64;
-    for url in urls.iter().filter_map(|url| web_url(url)) {
+    for url in urls.iter().filter_map(|url| normalize_reading_url(url)) {
         let changed = tx
             .prepare_cached("DELETE FROM reading_list WHERE url = ?1")?
             .execute(params![url])?;

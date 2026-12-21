@@ -7,64 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 mod batch;
 
-pub const BAR_ROOT: &str = "bar";
-pub const OTHER_ROOT: &str = "other";
-pub const MAX_BOOKMARK_DEPTH: usize = 64;
-pub const UNTITLED_FOLDER: &str = "Untitled Folder";
+pub use ardia_browsing_core::bookmarks::{
+    BAR_ROOT, MAX_BOOKMARK_DEPTH, OTHER_ROOT, UNTITLED_FOLDER, bookmark_uuid_for, is_bookmark_uuid,
+};
 pub const LEGACY_BOOKMARK_SEED: &str = "netnyahoo-bookmark:";
-
-pub fn is_bookmark_uuid(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    if bytes.len() != 36 {
-        return false;
-    }
-    if bytes[8] != b'-' || bytes[13] != b'-' || bytes[18] != b'-' || bytes[23] != b'-' {
-        return false;
-    }
-    bytes.iter().enumerate().all(|(i, b)| {
-        matches!(i, 8 | 13 | 18 | 23) || b.is_ascii_digit() || (b'a'..=b'f').contains(b)
-    })
-}
-
-fn uuid_from(words: [u32; 4]) -> String {
-    let hex: String = words.iter().map(|w| format!("{w:08x}")).collect();
-    let nibble = u8::from_str_radix(&hex[16..17], 16).unwrap_or(0);
-    let v = format!("{:x}", (nibble & 0x3) | 0x8);
-    format!(
-        "{}-{}-4{}-{}{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[13..16],
-        v,
-        &hex[17..20],
-        &hex[20..32]
-    )
-}
-
-pub fn bookmark_uuid_for(id: &str) -> String {
-    if is_bookmark_uuid(id) {
-        return id.to_owned();
-    }
-    let text = format!("{LEGACY_BOOKMARK_SEED}{id}");
-    let (mut h1, mut h2, mut h3, mut h4): (u32, u32, u32, u32) =
-        (1779033703, 3144134277, 1013904242, 2773480762);
-    for k in text.encode_utf16() {
-        let k = u32::from(k);
-        h1 = h2 ^ (h1 ^ k).wrapping_mul(597399067);
-        h2 = h3 ^ (h2 ^ k).wrapping_mul(2869860233);
-        h3 = h4 ^ (h3 ^ k).wrapping_mul(951274213);
-        h4 = h1 ^ (h4 ^ k).wrapping_mul(2716044179);
-    }
-    h1 = (h3 ^ (h1 >> 18)).wrapping_mul(597399067);
-    h2 = (h4 ^ (h2 >> 22)).wrapping_mul(2869860233);
-    h3 = (h1 ^ (h3 >> 17)).wrapping_mul(951274213);
-    h4 = (h2 ^ (h4 >> 19)).wrapping_mul(2716044179);
-    h1 ^= h2 ^ h3 ^ h4;
-    h2 ^= h1;
-    h3 ^= h1;
-    h4 ^= h1;
-    uuid_from([h1, h2, h3, h4])
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]

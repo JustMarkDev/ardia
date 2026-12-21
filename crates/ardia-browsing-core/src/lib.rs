@@ -14,10 +14,12 @@
 pub mod adaptive_dark;
 pub mod air_traffic;
 pub mod archive;
+pub mod bookmarks;
 pub mod capabilities;
 pub mod duplicates;
 pub mod features;
 pub mod history;
+pub mod reading_list;
 pub mod settings;
 pub mod tab_groups;
 pub mod tab_lifecycle;

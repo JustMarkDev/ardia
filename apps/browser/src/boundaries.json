@@ -3975,7 +3975,7 @@
       "guard": "Reading list entries keep only clean http(s) URLs under the URL length cap with no control or bidi characters, titles pass through clean_title, and the list keeps the newest 5000 entries",
       "checks": [
         "crates/ardia-mobile-store/src/reading_list.rs#fn checked_url(",
-        "crates/ardia-mobile-store/src/reading_list.rs#pub const MOST_READING_ITEMS",
+        "crates/ardia-browsing-core/src/reading_list.rs#pub const MOST_READING_ITEMS",
         "crates/ardia-mobile-store/tests/integration/sites.rs#fn the_reading_list_adds_marks_and_removes_pages("
       ],
       "detected": false

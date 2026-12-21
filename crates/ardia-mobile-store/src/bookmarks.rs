@@ -1,40 +1,10 @@
 use rusqlite::{Connection, Row, Transaction, params};
 
-use ardia_omnibox::safety::{LONGEST_TITLE, clamp_text, is_clean_id};
+pub use ardia_browsing_core::bookmarks::{Bookmark, BookmarkError, BookmarkKind};
+use ardia_browsing_core::bookmarks::{MOST_BOOKMARKS_PER_SPACE, clean_bookmark};
 
 use crate::error::{StoreError, StoreResult};
-use crate::history::keeps_url;
 use crate::rows::like_pattern;
-
-const MOST_BOOKMARKS_PER_SPACE: usize = 50_000;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum BookmarkKind {
-    Folder,
-    Bookmark,
-}
-
-impl BookmarkKind {
-    #[must_use]
-    pub const fn key(self) -> &'static str {
-        match self {
-            Self::Folder => "folder",
-            Self::Bookmark => "bookmark",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Bookmark {
-    pub id: String,
-    pub parent_id: Option<String>,
-    pub space_id: Option<String>,
-    pub kind: BookmarkKind,
-    pub title: String,
-    pub url: Option<String>,
-    pub position: f64,
-    pub updated_ms: i64,
-}
 
 fn from_row(row: &Row<'_>) -> rusqlite::Result<Bookmark> {
     let kind: String = row.get(3)?;
@@ -57,31 +27,6 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Bookmark> {
 
 const COLUMNS: &str = "id, parent_id, space_id, kind, title, url, position, updated_ms";
 
-fn clean(bookmark: &Bookmark) -> Option<Bookmark> {
-    if !is_clean_id(&bookmark.id)
-        || bookmark
-            .parent_id
-            .as_deref()
-            .is_some_and(|p| !is_clean_id(p) || p == bookmark.id)
-    {
-        return None;
-    }
-    let url = match bookmark.kind {
-        BookmarkKind::Folder => None,
-        BookmarkKind::Bookmark => Some(bookmark.url.clone().filter(|url| keeps_url(url))?),
-    };
-    Some(Bookmark {
-        title: clamp_text(bookmark.title.trim(), LONGEST_TITLE),
-        url,
-        position: if bookmark.position.is_finite() {
-            bookmark.position
-        } else {
-            0.0
-        },
-        ..bookmark.clone()
-    })
-}
-
 pub fn replace_space(
     tx: &Transaction<'_>,
     space_id: Option<&str>,
@@ -101,7 +46,7 @@ pub fn replace_space(
     let ids: std::collections::HashSet<&str> = items.iter().map(|b| b.id.as_str()).collect();
     let mut stored = 0u64;
     for item in items {
-        let Some(mut bookmark) = clean(item) else {
+        let Ok(mut bookmark) = clean_bookmark(item) else {
             continue;
         };
         bookmark.space_id = space_id.map(str::to_owned);
