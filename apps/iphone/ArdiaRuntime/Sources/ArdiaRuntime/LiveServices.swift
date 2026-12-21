@@ -120,6 +120,9 @@ public final class LiveServices {
     web.configureWebView = { [weak nightShade] webView, isPrivate in
       nightShade?.install(in: webView, isPrivate: isPrivate)
     }
+    web.prepareNavigation = { [weak nightShade] webView, host, isPrivate in
+      nightShade?.prepare(webView, host: host, isPrivate: isPrivate)
+    }
     web.opensAppLinks = { [weak settings] in settings?.choice(.appLinks, as: AppLinks.self) == .app }
     web.summarizer = OnDeviceSummarizer(isEnabled: { [weak settings] in
       settings?.bool(.pageSummaries) ?? UserDefaults.standard.bool(forKey: OnDeviceSummarizer.enabledKey)

@@ -206,8 +206,8 @@ struct PageMenuGapTests {
     controller.installAll()
     let scripts = webView.configuration.userContentController.userScripts.filter { $0.source.contains("__ardiaNightShade") }
     #expect(scripts.count == 1)
-    #expect(NightShadeScript.source.contains("invert(0.87)"))
-    #expect(NightShadeScript.source.contains("if (wanted() && !knownDark)"))
+    #expect(NightShadeScript.source(nil).contains("invert(0.87)"))
+    #expect(NightShadeScript.source(nil).contains("if (wanted() && !knownDark)"))
     #expect(NightShadeScript.apply(.always) == "window.__ardiaNightShade && window.__ardiaNightShade(\"always\")")
     defaults.removePersistentDomain(forName: suite)
   }

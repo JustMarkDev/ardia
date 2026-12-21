@@ -776,6 +776,7 @@ extension WebTab: WKNavigationDelegate {
     case .web:
       if isMainFrame, let session {
         session.blocker.prepare(webView.configuration.userContentController, forHost: request.url?.host(), isPrivate: isPrivate)
+        session.prepareNavigation?(webView, request.url?.host(), isPrivate)
       }
       if isMainFrame {
         preferences.preferredContentMode = desktopSite(for: request.url) ? .desktop : .mobile

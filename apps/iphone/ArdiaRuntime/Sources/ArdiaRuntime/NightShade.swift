@@ -6,22 +6,43 @@ import Observation
 import UIKit
 import WebKit
 
+nonisolated struct NightShadeStart: Codable, Equatable, Sendable {
+  let host: String
+  let mode: SiteNightShade
+  let knownDark: Bool
+}
+
 nonisolated enum NightShadeScript {
   static let worldName = "ArdiaNightShade"
   static let handler = "ardiaNightShade"
   static let marker = "__ardiaNightShade"
+  static let startPlaceholder = "__ARDIA_NIGHT_SHADE_START__"
 
   static func apply(_ mode: SiteNightShade) -> String {
     "window.\(marker) && window.\(marker)(\"\(mode.rawValue)\")"
   }
 
-  static let source = #"""
+  static func source(_ start: NightShadeStart?) -> String {
+    template.replacingOccurrences(of: startPlaceholder, with: encoded(start))
+  }
+
+  static func encoded(_ start: NightShadeStart?) -> String {
+    guard let start else { return "null" }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    guard let data = try? encoder.encode(start) else { return "null" }
+    return String(decoding: data, as: UTF8.self)
+  }
+
+  static let template = #"""
   (() => {
     if (window.__ardiaNightShade) return;
     const STYLE_ID = "ardia-night-shade";
     const CSS = "html{filter:invert(0.87) hue-rotate(180deg) contrast(0.92)!important;background-color:#fff!important}" +
       "img,video,canvas,picture,iframe,embed,object,svg image,:not(html)[style*=\"background-image\"]{filter:invert(1) hue-rotate(180deg)!important}" +
       "picture img{filter:none!important}";
+    const start = __ARDIA_NIGHT_SHADE_START__;
+    const host = location.hostname.toLowerCase().replace(/\.$/, "").replace(/^(www\.)+/, "");
     let mode = "disabled";
     let knownDark = false;
     const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -95,18 +116,24 @@ nonisolated enum NightShadeScript {
         settle();
       }
     };
-    (async () => {
-      try {
-        const answer = await window.webkit.messageHandlers.ardiaNightShade.postMessage({ type: "nightShade" });
-        if (typeof answer === "string") {
-          if (answer === "automatic" || answer === "always") mode = answer;
-        } else if (answer && typeof answer === "object") {
-          if (answer.mode === "automatic" || answer.mode === "always") mode = answer.mode;
-          knownDark = answer.knownDark === true;
-        }
-      } catch (e) {}
+    if (start && start.host === host) {
+      if (start.mode === "automatic" || start.mode === "always") mode = start.mode;
+      knownDark = start.knownDark === true;
       whenReady();
-    })();
+    } else {
+      (async () => {
+        try {
+          const answer = await window.webkit.messageHandlers.ardiaNightShade.postMessage({ type: "nightShade" });
+          if (typeof answer === "string") {
+            if (answer === "automatic" || answer === "always") mode = answer;
+          } else if (answer && typeof answer === "object") {
+            if (answer.mode === "automatic" || answer.mode === "always") mode = answer.mode;
+            knownDark = answer.knownDark === true;
+          }
+        } catch (e) {}
+        whenReady();
+      })();
+    }
   })();
   """#
 }
@@ -270,6 +297,28 @@ public final class NightShadeController {
     }
   }
 
+  func prepare(_ webView: WKWebView, host: String?, isPrivate: Bool) {
+    install(in: webView, isPrivate: isPrivate)
+    bake(startState(for: host, isPrivate: isPrivate), into: webView.configuration.userContentController)
+  }
+
+  func startState(for host: String?, isPrivate: Bool) -> NightShadeStart {
+    let key = host.map(SiteStore.normalize) ?? ""
+    guard !key.isEmpty else { return NightShadeStart(host: "", mode: .disabled, knownDark: false) }
+    return NightShadeStart(host: key, mode: mode(for: key, isPrivate: isPrivate), knownDark: knownDark(for: key, isPrivate: isPrivate))
+  }
+
+  func bake(_ start: NightShadeStart, into controller: WKUserContentController) {
+    let source = NightShadeScript.source(start)
+    let scripts = controller.userScripts
+    guard !scripts.contains(where: { $0.source == source }) else { return }
+    let kept = scripts.filter { !$0.source.contains(NightShadeScript.marker) }
+    controller.removeAllUserScripts()
+    for script in kept { controller.addUserScript(script) }
+    let world = WKContentWorld.world(name: NightShadeScript.worldName)
+    controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+  }
+
   func install(in webView: WKWebView, isPrivate: Bool) {
     let controller = webView.configuration.userContentController
     guard !installed.contains(controller) else { return }
@@ -288,8 +337,9 @@ public final class NightShadeController {
       }
     )
     controller.addScriptMessageHandler(replies, contentWorld: world, name: NightShadeScript.handler)
-    controller.addUserScript(WKUserScript(source: NightShadeScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+    let start = startState(for: webView.url?.host(), isPrivate: isPrivate)
+    bake(start, into: controller)
     guard webView.url != nil else { return }
-    webView.evaluateJavaScript(NightShadeScript.source, in: nil, in: world, completionHandler: nil)
+    webView.evaluateJavaScript(NightShadeScript.source(start), in: nil, in: world, completionHandler: nil)
   }
 }
