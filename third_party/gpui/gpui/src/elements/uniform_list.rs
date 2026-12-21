@@ -54,6 +54,34 @@ enum RowStorage {
     StatefulDivs(PooledStatefulDivs),
 }
 
+impl crate::fast::layers::lists::RenderedRows for RowStorage {
+    fn len(&self) -> usize {
+        RowStorage::len(self)
+    }
+
+    fn root_view(&self, ix: usize) -> Option<crate::fast::layers::lists::RowView> {
+        match self {
+            Self::Any(items) => items
+                .get(ix)
+                .and_then(crate::fast::layers::lists::root_view),
+            Self::StatefulDivs(_) => None,
+        }
+    }
+
+    fn retain_rows(&mut self, keep: &mut dyn FnMut(usize) -> bool) {
+        let mut ix = 0;
+        let mut keep_next = || {
+            let kept = keep(ix);
+            ix += 1;
+            kept
+        };
+        match self {
+            Self::Any(items) => items.retain(|_| keep_next()),
+            Self::StatefulDivs(divs) => divs.retain(|_| keep_next()),
+        }
+    }
+}
+
 impl RowStorage {
     fn clear(&mut self) {
         match self {
@@ -1226,7 +1254,7 @@ impl Element for UniformList {
 
                     let visible_range = first_visible_element_ix
                         ..cmp::min(last_visible_element_ix, self.item_count);
-                    let fast_rows = crate::fast::layers::lists::begin_uniform_list(
+                    let mut fast_rows = crate::fast::layers::lists::begin_uniform_list(
                         window,
                         cx,
                         global_id,
@@ -1270,10 +1298,14 @@ impl Element for UniformList {
                             frame_state.items.reverse();
                         } else {
                             crate::fast::layers::lists::render_rows_into(
-                                &fast_rows,
+                                &mut fast_rows,
                                 visible_range.clone(),
                                 &mut frame_state.items,
-                                |range, out| self.render_items.call(range, window, cx, out),
+                                window,
+                                cx,
+                                |range, out, window, cx| {
+                                    self.render_items.call(range, window, cx, out)
+                                },
                             );
                         }
                     }

@@ -355,6 +355,15 @@ pub(crate) fn decide(
             rerendered = true;
             Decision::Composite
         }
+        Some(record)
+            if policy.painted_in.as_ref() == Some(&context)
+                && layer.rows.rows_are_views()
+                && invalidate::rows_handed_anew(window, cx, id, record) =>
+        {
+            rerendered = true;
+            changed = true;
+            Decision::Composite
+        }
         Some(_) => {
             changed = true;
             Decision::Repaint

@@ -53,6 +53,7 @@ pub(crate) struct LayerRecord {
     /// The views drawn inside the content, which render before it is
     /// recorded.
     pub(crate) views: Rc<[EntityId]>,
+    pub(crate) handing: RenderDependencies,
     /// Whether the content's overlay cannot be drawn over its tiles: a
     /// list row drew over the overlay of a row before it. Such content is
     /// drawn into the frame instead.

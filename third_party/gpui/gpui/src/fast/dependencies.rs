@@ -832,6 +832,12 @@ impl EntityAccessLog {
         self.update_generation
     }
 
+    pub(crate) fn changed_by(&self, entity: EntityId, generation: u64) -> bool {
+        self.changed_at
+            .get(&entity)
+            .is_some_and(|at| *at <= generation)
+    }
+
     /// How many accesses the log holds.
     fn len(&self) -> usize {
         self.access_log.borrow().len()

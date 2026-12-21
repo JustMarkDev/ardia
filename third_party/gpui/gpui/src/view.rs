@@ -336,6 +336,10 @@ impl<V: View> Element for ViewElement<V> {
         self.entity_id.map(ElementId::View)
     }
 
+    fn fast_cached_style(&self) -> Option<&StyleRefinement> {
+        self.cached_style.as_deref()
+    }
+
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
         #[cfg(debug_assertions)]
         return Some(self.source);

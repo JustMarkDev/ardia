@@ -767,6 +767,29 @@ pub(crate) fn changed(
     dependencies: &RenderDependencies,
     source: Option<&ScrollSource>,
 ) -> bool {
+    changed_but_for(window, cx, dependencies, source, |_| true)
+}
+
+pub(crate) fn row_changed(
+    window: &Window,
+    cx: &App,
+    dependencies: &RenderDependencies,
+    source: Option<&ScrollSource>,
+) -> bool {
+    let log = &cx.entities.access_log;
+    let read_at = dependencies.updates;
+    changed_but_for(window, cx, dependencies, source, |entity| {
+        !log.changed_by(entity, read_at)
+    })
+}
+
+fn changed_but_for(
+    window: &Window,
+    cx: &App,
+    dependencies: &RenderDependencies,
+    source: Option<&ScrollSource>,
+    counts: impl Fn(EntityId) -> bool,
+) -> bool {
     let trimmed = without_scroll_state(dependencies, source);
     let dependencies = trimmed.as_ref().unwrap_or(dependencies);
     let notified = &window.retained_state.notified_entities;
@@ -790,10 +813,9 @@ pub(crate) fn changed(
                     && scrolled.contains(&ScrollSource::of_state(version))
             }))
         || (!notified.is_empty()
-            && dependencies
-                .entities
-                .iter()
-                .any(|entity| Some(*entity) != owner && notified.contains(entity)))
+            && dependencies.entities.iter().any(|entity| {
+                Some(*entity) != owner && notified.contains(entity) && counts(*entity)
+            }))
 }
 
 /// `dependencies` without `entity`, if they name it.
@@ -1050,6 +1072,7 @@ pub(crate) fn scroll_only(
 ) -> bool {
     let source = window.fast_layers.scrolls.source(id);
     !changed(window, cx, &record.dependencies, source.as_ref())
+        && !changed(window, cx, &record.handing, source.as_ref())
         && window.hovers_unchanged(&record.hovers)
         && !nested_container_scrolled(window, id)
         && !content_view_notified(window, id, record)
@@ -1233,10 +1256,29 @@ pub(crate) fn owner_rerendered_only(
 ) -> bool {
     let source = window.fast_layers.scrolls.source(id);
     !changed(window, cx, &record.dependencies, source.as_ref())
+        && !changed(window, cx, &record.handing, source.as_ref())
         && window.hovers_unchanged(&record.hovers)
         && !nested_container_scrolled(window, id)
         && !content_view_notified(window, id, record)
         && owner_change(window, cx, id, source.as_ref()) == OwnerChange::Rerendered
+}
+
+pub(crate) fn rows_handed_anew(
+    window: &Window,
+    cx: &App,
+    id: &GlobalElementId,
+    record: &LayerRecord,
+) -> bool {
+    let source = window.fast_layers.scrolls.source(id);
+    !changed(window, cx, &record.dependencies, source.as_ref())
+        && window.hovers_unchanged(&record.hovers)
+        && !nested_container_scrolled(window, id)
+        && !content_view_notified(window, id, record)
+        && match owner_change(window, cx, id, source.as_ref()) {
+            OwnerChange::Rerendered => true,
+            OwnerChange::Scrolled => changed(window, cx, &record.handing, source.as_ref()),
+            OwnerChange::Changed => false,
+        }
 }
 
 /// Whether any view drawn inside the scroll container `id` last frame, as a

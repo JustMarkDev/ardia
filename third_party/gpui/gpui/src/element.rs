@@ -153,6 +153,12 @@ pub trait Element: 'static + Sized {
         true
     }
 
+    #[doc(hidden)]
+    #[inline(always)]
+    fn fast_cached_style(&self) -> Option<&crate::StyleRefinement> {
+        None
+    }
+
     /// Convert this element into a dynamically-typed [`AnyElement`].
     fn into_any(self) -> AnyElement {
         AnyElement::new_please_call_into_any_to_avoid_double_box(self)
@@ -373,6 +379,8 @@ pub(crate) trait ElementObject {
     fn inner_element(&mut self) -> &mut dyn Any;
 
     fn fast_element_id(&self) -> Option<ElementId>;
+
+    fn fast_cached_style(&self) -> Option<&crate::StyleRefinement>;
 
     fn request_layout(&mut self, window: &mut Window, cx: &mut App) -> LayoutId;
 
@@ -783,6 +791,10 @@ where
 
     fn fast_element_id(&self) -> Option<ElementId> {
         self.element.id()
+    }
+
+    fn fast_cached_style(&self) -> Option<&crate::StyleRefinement> {
+        self.element.fast_cached_style()
     }
 
     #[inline]

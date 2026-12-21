@@ -172,6 +172,9 @@ pub(crate) fn present_popups(window: &mut Window) -> Option<Vec<Range<usize>>> {
             },
             &moved,
         );
+        if !places {
+            stale_room |= host.popup_room(at) != Some(popup_room);
+        }
         moved.clear();
         popups.scene = moved;
         popups.shown.0.insert(
