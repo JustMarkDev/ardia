@@ -267,6 +267,16 @@ test("a pull request that changes a file gpui-invariants scans without naming ru
   assert.deepEqual(gaps, []);
 });
 
+test("a pull request that changes anything the privacy host scan reads runs it", () => {
+  const scan = readFileSync("scripts/privacy-endpoints.test.mjs", "utf8").match(/const SCANNED = \[([\s\S]*?)\];/)[1];
+  const roots = [...scan.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(roots.length > 5);
+  for (const file of ["spec/privacy.md", ...roots.map((root) => (root.endsWith(".json") ? root : `${root}/src/new.rs`))]) {
+    const { full, globs } = selectGlobs({ eventName: "pull_request", fullCi: "", allGlobs: readRootTestGlobs(), changedFiles: [file] });
+    assert.ok(full || globs.includes("scripts/privacy-endpoints.test.mjs"), file);
+  }
+});
+
 test("the named-path contract reads literal, relative and folder paths and flags each gap", () => {
   const testFile = "scripts/gpui-invariants.test.mjs";
   const tracked = ["assets/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg", "scripts/a-baseline.json", "spec/x/one.md", "spec/x/two.md", "spec/y.md", "notes/b.txt", "README.md"];
