@@ -1,0 +1,19 @@
+DevTools' device mode fits the page to the pane the first time it is turned on. With Zoom on "Fit to window" the
+frontend works the scale out once, from the first size DeviceModeView measures (DeviceModeModel's
+#autoFitScaleOnInitialize). Turned on in an open DevTools, that first measurement ran while the inspected page's
+placeholder was still a child of the view itself, sharing the column with the new content area, so the area was half
+its height and a phone came up at half its fit scale (Pixel 9 Pro at 41% where 84% fits) until another device was
+picked. contentAreaResized() now waits until the placeholder sits inside the content area; the layout that moves it
+there measures again.
+
+--- a/third_party/devtools-frontend/src/front_end/panels/emulation/DeviceModeView.ts
++++ b/third_party/devtools-frontend/src/front_end/panels/emulation/DeviceModeView.ts
+@@ -534,7 +534,7 @@
+ 
+   private contentAreaResized(): void {
+     const contentArea = this.contentElement.querySelector<HTMLElement>('.device-mode-content-area');
+-    if (!contentArea) {
++    if (!contentArea || !contentArea.contains(InspectedPagePlaceholder.instance().element)) {
+       return;
+     }
+     const rect = contentArea.getBoundingClientRect();

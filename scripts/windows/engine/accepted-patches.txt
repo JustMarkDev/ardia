@@ -24,6 +24,7 @@ chromium-capture-wake-lock-awake-only.patch
 chromium-fullscreen-ignores-own-capture.patch
 chromium-device-emulation-size-reset.patch
 chromium-devtools-find-detach-keeps-selection.patch
+chromium-devtools-device-mode-first-fit.patch
 chromium-extension-install-prompt-hook.patch
 chromium-action-popup-hook.patch
 chromium-linux-settings-overrides.patch
