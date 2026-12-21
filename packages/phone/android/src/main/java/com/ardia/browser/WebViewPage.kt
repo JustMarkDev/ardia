@@ -31,6 +31,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
@@ -86,7 +87,7 @@ internal class WebViewPage(
     private var filterHandler: ScriptHandler? = null
     private var desktopViewportHandler: ScriptHandler? = null
     private var nightShadeHandler: ScriptHandler? = null
-    private val scriptlets = PageScriptlets(register = { script -> webView?.let { registerScriptlets(it, script) } }, post = { engine.mainHandler.post(it) }, policyFor = ::scriptletsFor)
+    private val scriptlets = PageScriptlets<Navigation>(register = { script -> webView?.let { registerScriptlets(it, script) } }, post = { engine.mainHandler.post(it) }, policyFor = ::scriptletsFor)
     private var nightShadeSource: String? = null
     private var nightShadeUrl: String? = null
     private var desktopRewritesShown = 0
@@ -137,22 +138,34 @@ internal class WebViewPage(
         web === webView && coverNavigation.isPending
 
     @SuppressLint("RequiresFeature")
-    private fun observeCoverNavigation(web: WebView): Boolean {
+    private fun observeNavigation(web: WebView): Boolean {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.NAVIGATION_LISTENER)) return false
-        WebViewCompat.addNavigationListener(web, object : NavigationListener {
+        val mainInline = Executor { task ->
+            if (Looper.myLooper() == Looper.getMainLooper()) task.run() else engine.mainHandler.post(task)
+        }
+        WebViewCompat.addNavigationListener(web, mainInline, object : NavigationListener {
             override fun onNavigationStarted(navigation: Navigation) {
                 if (web !== webView) return
                 if (!navigation.isSameDocument) update(PageState::nextNavigation)
                 coverNavigation.navigationStarted(navigation, navigation.url, navigation.isSameDocument)
+                if (engine.supportsDocumentStartScripts) {
+                    scriptlets.navigationStarted(navigation, navigation.url, navigation.isSameDocument)
+                }
             }
 
             override fun onNavigationRedirected(navigation: Navigation) {
-                if (web === webView) coverNavigation.navigationRedirected(navigation, navigation.url)
+                if (web !== webView) return
+                coverNavigation.navigationRedirected(navigation, navigation.url)
+                if (engine.supportsDocumentStartScripts) {
+                    scriptlets.navigationRedirected(navigation, navigation.url)
+                }
             }
 
             override fun onNavigationCompleted(navigation: Navigation) {
-                if (web === webView) {
-                    coverNavigation.navigationCompleted(navigation, navigation.didCommit(), navigation.didCommitErrorPage(), navigation.page)
+                if (web !== webView) return
+                coverNavigation.navigationCompleted(navigation, navigation.didCommit(), navigation.didCommitErrorPage(), navigation.page)
+                if (engine.supportsDocumentStartScripts) {
+                    scriptlets.navigationCompleted(navigation, navigation.url, navigation.didCommit(), navigation.isSameDocument)
                 }
             }
 
@@ -700,7 +713,9 @@ internal class WebViewPage(
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
         web.webViewClient = WebViewPageClient(this)
         web.webChromeClient = WebViewPageChromeClient(this)
-        coverNavigation.listening(observeCoverNavigation(web))
+        val listens = observeNavigation(web)
+        coverNavigation.listening(listens)
+        scriptlets.listening(listens)
         web.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             if (web === webView) coverNavigation.legacyDownload(url)
             emitDownload(url, userAgent, contentDisposition, mimeType, contentLength)

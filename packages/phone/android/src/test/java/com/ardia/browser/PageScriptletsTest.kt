@@ -33,7 +33,7 @@ class PageScriptletsTest {
 
         var webView = 1
         val trusted = java.util.concurrent.CopyOnWriteArraySet(listOf("trusted"))
-        val scriptlets: PageScriptlets = PageScriptlets(
+        val scriptlets: PageScriptlets<Any> = PageScriptlets(
             register = { script ->
                 registered += script
                 ({ registered -= script })
@@ -176,5 +176,126 @@ class PageScriptletsTest {
             running.cancel(false)
             pump.shutdownNow()
         }
+    }
+
+    @Test
+    fun navigationListenerRegistersForPostAndRedirectsWithoutWaitingOnTheRequestThread() {
+        val page = Page()
+        page.scriptlets.listening(true)
+        val initial = Any()
+        page.scriptlets.navigationStarted(initial, "https://trusted.example/", isSameDocument = false)
+        page.scriptlets.navigationCompleted(initial, "https://trusted.example/", didCommit = true, isSameDocument = false)
+        assertEquals(emptyList<String>(), page.registered)
+
+        val post = Any()
+        page.scriptlets.navigationStarted(post, "https://posted.example/", isSameDocument = false)
+        assertEquals(listOf("scriptlets"), page.registered)
+        assertEquals(PageScriptlets.BeforeRequest.CURRENT, request(page, "https://posted.example/"))
+        assertTrue(page.main.queue.isEmpty())
+
+        page.scriptlets.navigationRedirected(post, "https://trusted.example/done")
+        assertEquals(emptyList<String>(), page.registered)
+        page.scriptlets.navigationRedirected(post, "https://ads.example/landing")
+        assertEquals(listOf("scriptlets"), page.registered)
+        page.scriptlets.navigationCompleted(post, "https://ads.example/landing", didCommit = true, isSameDocument = false)
+        assertEquals(listOf("scriptlets"), page.registered)
+    }
+
+    @Test
+    fun aSupersededNavigationCannotOverwriteANewerNavigationsScriptlets() {
+        val page = Page()
+        page.scriptlets.listening(true)
+        val older = Any()
+        val newer = Any()
+        page.scriptlets.navigationStarted(older, "https://posted.example/", isSameDocument = false)
+        assertEquals(listOf("scriptlets"), page.registered)
+
+        page.scriptlets.navigationStarted(newer, "https://trusted.example/", isSameDocument = false)
+        assertEquals(emptyList<String>(), page.registered)
+
+        assertEquals(PageScriptlets.BeforeRequest.CURRENT, request(page, "https://posted.example/"))
+        assertTrue(page.main.queue.isEmpty())
+        page.scriptlets.navigationRedirected(older, "https://ads.example/")
+        page.scriptlets.navigationCompleted(older, "https://ads.example/", didCommit = false, isSameDocument = false)
+        page.scriptlets.pageStarted("https://posted.example/")
+        assertEquals(emptyList<String>(), page.registered)
+
+        page.scriptlets.navigationCompleted(newer, "https://trusted.example/", didCommit = true, isSameDocument = false)
+        assertEquals(emptyList<String>(), page.registered)
+    }
+
+    @Test
+    fun anAbortedNavigationRestoresTheCommittedPagesScriptlets() {
+        val page = Page()
+        page.scriptlets.listening(true)
+        val firstAbort = Any()
+        page.scriptlets.navigationStarted(firstAbort, "https://ads.example/file.zip", isSameDocument = false)
+        assertEquals(listOf("scriptlets"), page.registered)
+        page.scriptlets.navigationCompleted(firstAbort, "https://ads.example/file.zip", didCommit = false, isSameDocument = false)
+        assertEquals(emptyList<String>(), page.registered)
+
+        val trusted = Any()
+        page.scriptlets.navigationStarted(trusted, "https://trusted.example/", isSameDocument = false)
+        page.scriptlets.navigationCompleted(trusted, "https://trusted.example/", didCommit = true, isSameDocument = false)
+        assertEquals(emptyList<String>(), page.registered)
+
+        val download = Any()
+        page.scriptlets.navigationStarted(download, "https://ads.example/report.pdf", isSameDocument = false)
+        assertEquals(listOf("scriptlets"), page.registered)
+        page.scriptlets.navigationCompleted(download, "https://ads.example/report.pdf", didCommit = false, isSameDocument = false)
+        assertEquals(emptyList<String>(), page.registered)
+
+        val ads = Any()
+        page.scriptlets.navigationStarted(ads, "https://ads.example/article", isSameDocument = false)
+        page.scriptlets.navigationCompleted(ads, "https://ads.example/article", didCommit = true, isSameDocument = false)
+        assertEquals(listOf("scriptlets"), page.registered)
+
+        val abortedTrusted = Any()
+        page.scriptlets.navigationStarted(abortedTrusted, "https://trusted.example/report.pdf", isSameDocument = false)
+        assertEquals(emptyList<String>(), page.registered)
+        page.scriptlets.navigationCompleted(abortedTrusted, "https://trusted.example/report.pdf", didCommit = false, isSameDocument = false)
+        assertEquals(listOf("scriptlets"), page.registered)
+    }
+
+    @Test
+    fun provisionalPageStartedDoesNotOverwriteCommittedUrlWhenListening() {
+        val page = Page()
+        page.scriptlets.listening(true)
+        val initial = Any()
+        page.scriptlets.navigationStarted(initial, "https://ads.example/article", isSameDocument = false)
+        page.scriptlets.navigationCompleted(initial, "https://ads.example/article", didCommit = true, isSameDocument = false)
+        assertEquals(listOf("scriptlets"), page.registered)
+
+        val exempt = Any()
+        page.scriptlets.navigationStarted(exempt, "https://trusted.example/start", isSameDocument = false)
+        page.scriptlets.pageStarted("https://trusted.example/start")
+        val replacement = Any()
+        page.scriptlets.navigationStarted(replacement, "https://ads.example/download.pdf", isSameDocument = false)
+        page.scriptlets.navigationCompleted(exempt, "https://trusted.example/start", didCommit = false, isSameDocument = false)
+        page.scriptlets.navigationCompleted(replacement, "https://ads.example/download.pdf", didCommit = false, isSameDocument = false)
+        assertEquals(listOf("scriptlets"), page.registered)
+    }
+
+    @Test
+    fun sameDocumentNavigationAndRedirectPreparationKeepTrackingTheActiveNavigation() {
+        val page = Page()
+        page.scriptlets.listening(true)
+        val initial = Any()
+        page.scriptlets.navigationStarted(initial, "https://ads.example/", isSameDocument = false)
+        page.scriptlets.navigationCompleted(initial, "https://ads.example/", didCommit = true, isSameDocument = false)
+
+        val nav = Any()
+        page.scriptlets.navigationStarted(nav, "https://trusted.example/start", isSameDocument = false)
+        assertEquals(emptyList<String>(), page.registered)
+
+        val hash = Any()
+        page.scriptlets.navigationStarted(hash, "https://ads.example/#section", isSameDocument = true)
+        page.scriptlets.navigationCompleted(hash, "https://ads.example/#section", didCommit = true, isSameDocument = true)
+        assertEquals(emptyList<String>(), page.registered)
+
+        page.scriptlets.navigate("https://trusted.example/hop1")
+        page.scriptlets.navigationRedirected(nav, "https://trusted.example/hop1")
+        page.scriptlets.navigationRedirected(nav, "https://ads.example/final")
+        assertEquals(listOf("scriptlets"), page.registered)
     }
 }

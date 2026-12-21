@@ -3,7 +3,7 @@ package com.ardia.browser
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-internal class PageScriptlets(
+internal class PageScriptlets<N : Any>(
     private val register: (String) -> (() -> Unit)?,
     private val post: (Runnable) -> Unit,
     private val policyFor: (String) -> String?,
@@ -13,6 +13,11 @@ internal class PageScriptlets(
 
     private var remove: (() -> Unit)? = null
     private var url: String? = null
+    private var committedUrl: String? = null
+    private var activeNavigation: N? = null
+
+    @Volatile
+    private var listensForNavigation = false
 
     @Volatile
     private var installed: String? = null
@@ -22,14 +27,56 @@ internal class PageScriptlets(
 
     val isInstalled: Boolean get() = installed != null
 
+    fun listening(enabled: Boolean) {
+        listensForNavigation = enabled
+        if (!enabled) activeNavigation = null
+    }
+
     fun navigate(url: String) {
         generation++
         show(url)
     }
 
-    fun pageStarted(url: String) {
+    fun navigationStarted(navigation: N, url: String, isSameDocument: Boolean) {
+        if (isSameDocument) return
+        generation++
+        activeNavigation = navigation
+        show(url)
+    }
+
+    fun navigationRedirected(navigation: N, url: String) {
+        if (navigation !== activeNavigation) return
         generation++
         show(url)
+    }
+
+    fun navigationCompleted(navigation: N, url: String, didCommit: Boolean, isSameDocument: Boolean) {
+        if (isSameDocument) return
+        if (didCommit) {
+            committedUrl = url
+            if (activeNavigation == null || navigation === activeNavigation) {
+                activeNavigation = null
+                generation++
+                show(url)
+            }
+            return
+        }
+        if (navigation !== activeNavigation) return
+        activeNavigation = null
+        generation++
+        val restored = committedUrl
+        if (restored != null) {
+            show(restored)
+        } else {
+            this.url = null
+            install(null)
+        }
+    }
+
+    fun pageStarted(url: String) {
+        generation++
+        if (!listensForNavigation) committedUrl = url
+        if (!listensForNavigation || activeNavigation == null) show(url)
     }
 
     private fun show(url: String) {
@@ -52,6 +99,7 @@ internal class PageScriptlets(
     }
 
     fun beforeRequest(url: String, isCurrent: () -> Boolean): BeforeRequest {
+        if (listensForNavigation) return BeforeRequest.CURRENT
         val asked = generation
         val current = policyFor(url) == installed
         val done = CountDownLatch(1)
@@ -69,6 +117,9 @@ internal class PageScriptlets(
     fun forget() {
         remove = null
         url = null
+        committedUrl = null
+        activeNavigation = null
+        listensForNavigation = false
         installed = null
         generation++
     }
