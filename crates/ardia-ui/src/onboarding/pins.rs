@@ -101,7 +101,7 @@ impl OnboardingWindowView {
                 t.pin_key() != exclude_key
                     && t.profile_id == *profile
                     && (t.pin.is_some() || in_pinned_group.contains(t.id.as_str()))
-                    && host_of(t.pinned_url.as_deref().unwrap_or(&t.url)) == host
+                    && host_of(t.pin_home()) == host
             })
             .map(|t| t.pin_key().to_owned())
     }
@@ -171,7 +171,7 @@ impl OnboardingWindowView {
                 && tab.pin.is_some()
             {
                 let pin_key = tab.pin_key().to_owned();
-                let landed_host = host_of(tab.pinned_url.as_deref().unwrap_or(&tab.url));
+                let landed_host = host_of(tab.pin_home());
                 let tracked_key = if let Some(existing_key) =
                     self.existing_pinned_key_for_host(&target.profile, &landed_host, &pin_key)
                 {

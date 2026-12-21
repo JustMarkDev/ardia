@@ -98,7 +98,7 @@ impl AppCoordinator {
         let home = listed
             .pinned_url
             .clone()
-            .filter(|home| !home.is_empty())
+            .filter(|home| !ardia_state::tabs::is_blank_address(home))
             .ok_or(ActionError::Invalid("this tab has no pinned address"))?;
         if !listed.url.is_empty() && !ardia_state::actions::left_pinned_page(&listed.url, &home) {
             return Err(ActionError::Invalid(

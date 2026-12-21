@@ -1,12 +1,14 @@
 id: pinned-home-blank-address
 language: rust
 severity: error
-message: "A pinned tab's home is filtered with is_empty(), which lets about:blank through; use crate::tabs::pins::pin_home_address or pin_address, or filter with crate::tabs::is_blank_address (Tab::pin_home never returns a blank address)"
+message: "A pinned tab's home is filtered with is_empty() or falls back to its url only when pinned_url is None, which lets about:blank through; use crate::tabs::pins::pin_home_address or pin_address, or filter with crate::tabs::is_blank_address (Tab::pin_home never returns a blank address)"
 note: "A pinned Top App that never finished loading had about:blank stored as its address and home, and reopened as an empty tab after an upgrade. Mirrors, tile folders, layout restore and split origins later seeded about:blank homes the same way."
 files:
   - crates/**/src/**/*.rs
 ignores:
   - third_party/**
+  - crates/**/*_tests.rs
+  - crates/**/tests/**
 utils:
   checks-is-empty:
     has:
@@ -65,5 +67,9 @@ rule:
                     - kind: field_identifier
                       regex: ^pinned_url$
                     - matches: names-pinned-url
+        - pattern: $T.pinned_url.as_deref().unwrap_or(&$U.url)
+        - pattern: $T.pinned_url.as_deref().unwrap_or($U.url.as_str())
+        - pattern: $T.pinned_url.clone().unwrap_or_else(|| $U.url.clone())
+        - pattern: $T.pinned_url.clone().unwrap_or($U.url.clone())
     - not:
         matches: in-test-code

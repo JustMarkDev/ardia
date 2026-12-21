@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use super::copy;
 use super::flow::{Context, Effect, Flow, QuestionId, SetupMode, Source, Step, layout_tag};
 use super::intro;
-use super::screens::{ctrl_tab_answer, ctrl_tab_patch, preselected_sites, tidy_label};
+use super::screens::{
+    ctrl_tab_answer, ctrl_tab_patch, pinned_hosts, preselected_sites, tidy_label,
+};
 
 mod pins;
 mod system_probe;
@@ -405,4 +407,13 @@ fn the_terminal_preview_shows_the_linked_command_once_installed() {
         ]
     );
     assert_eq!(terminal_lines(Some("ardia"), None)[1], "ardia");
+}
+
+#[test]
+fn onboarding_sees_a_pin_with_a_blank_home_by_its_page() {
+    let (state, window, _) =
+        crate::tests::blank_pin_home::pinned_at_blank_home("https://mail.google.com/");
+    let hosts = pinned_hosts(&state, &window);
+    assert!(hosts.contains("mail.google.com"), "{hosts:?}");
+    assert!(!hosts.contains(""), "{hosts:?}");
 }

@@ -7,6 +7,8 @@ valid:
   - "fn f(s: &Spec) -> Option<&str> { s.pin_key.as_deref().filter(|k| !k.is_empty()) }"
   - "fn f(s: &Spec) -> Tab { Tab { pinned_url: pin_address(&s.url), title: s.title.clone().filter(|t| !t.is_empty()) } }"
   - "fn f(t: &Tab) -> bool { t.pinned_url.as_deref().is_some_and(|home| !crate::tabs::is_blank_address(home) && !t.url.is_empty()) }"
+  - "fn f(t: &Tab) -> String { host_of(t.pin_home()) }"
+  - "fn f(t: &Tab) -> &str { t.pinned_url.as_deref().unwrap_or(\"\") }"
   - |
     #[cfg(test)]
     mod tests {
@@ -22,3 +24,6 @@ invalid:
   - "fn f(t: &Tab) -> bool { t.pinned_url.as_deref().is_some_and(|was| !was.is_empty()) }"
   - "fn f(s: &Spec, url: String) -> Option<String> { true.then(|| s.pinned_url.clone().unwrap_or(url)).filter(|h| !h.is_empty()) }"
   - "fn f(o: &Origin) { let pinned_url = o.home.clone().filter(|u| !u.is_empty()); }"
+  - "fn f(t: &Tab) -> String { host_of(t.pinned_url.as_deref().unwrap_or(&t.url)) }"
+  - "fn f(t: &Tab) -> bool { is_calendar_url(t.pinned_url.as_deref().unwrap_or(t.url.as_str())) }"
+  - "fn f(t: &Tab) -> String { t.pinned_url.clone().unwrap_or_else(|| t.url.clone()) }"

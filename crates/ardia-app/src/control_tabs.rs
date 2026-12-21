@@ -553,7 +553,10 @@ pub(crate) fn shared_link_refusal(
     let Some(t) = state.tab(tab.as_str()) else {
         return Ok(());
     };
-    if t.pinned_url.as_deref().is_some_and(|u| !u.is_empty()) {
+    if t.pinned_url
+        .as_deref()
+        .is_some_and(|u| !ardia_state::tabs::is_blank_address(u))
+    {
         return Ok(());
     }
     let Some(folders) = crate::sync_engine::ui_bridge::shared_folders(c) else {

@@ -219,7 +219,7 @@ pub fn pinned_hosts(state: &BrowserState, window: &WindowId) -> Vec<String> {
         .filter(|t| {
             t.profile_id == w.profile_id && (t.pin.is_some() || grouped.contains(&t.id.as_str()))
         })
-        .map(|t| host_of(t.pinned_url.as_deref().unwrap_or(&t.url)))
+        .map(|t| host_of(t.pin_home()))
         .filter(|h| !h.is_empty())
         .collect()
 }

@@ -964,6 +964,56 @@ mod tests {
     }
 
     #[test]
+    fn return_to_pinned_url_refuses_a_blank_home() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
+            ardia_state::ids::IdGen::with_launch("pin-blank-home"),
+        ));
+        let engine: std::sync::Arc<dyn ardia_engine::BrowserEngine> =
+            std::sync::Arc::new(ardia_engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+        app.set_waker(|| {});
+        app.start();
+        let window = app
+            .store()
+            .snapshot()
+            .window_order
+            .first()
+            .cloned()
+            .expect("window");
+        let page = "https://mail.example/inbox";
+        let pinned = app
+            .dispatch_action(ardia_state::Action::NewTab {
+                window,
+                tab: ardia_state::actions::NewTab {
+                    url: Some(page.into()),
+                    pin: Some(ardia_state::model::TabPin::TILE),
+                    ..ardia_state::actions::NewTab::default()
+                },
+            })
+            .unwrap()
+            .tab
+            .expect("pinned tab");
+        let mut state = (*app.store().snapshot()).clone();
+        std::sync::Arc::make_mut(
+            std::sync::Arc::make_mut(&mut state.tabs)
+                .get_mut(&pinned)
+                .unwrap(),
+        )
+        .pinned_url = Some(ardia_state::tabs::BLANK_ADDRESS.into());
+        app.store().replace(state);
+
+        assert!(
+            app.dispatch_action(ardia_state::Action::ReturnToPinnedUrl {
+                tab: pinned.clone()
+            })
+            .is_err()
+        );
+        let state = app.store().snapshot();
+        assert_eq!(state.tab(pinned.as_str()).unwrap().url, page);
+    }
+
+    #[test]
     fn return_to_pinned_url_menu_command_uses_alias_aware_same_page() {
         let store = std::sync::Arc::new(crate::test_fixtures::fresh_store(
             ardia_state::ids::IdGen::with_launch("pin-menu"),

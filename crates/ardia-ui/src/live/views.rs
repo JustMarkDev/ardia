@@ -433,7 +433,7 @@ pub fn calendar_preview(
 }
 
 pub fn calendar_tab(tab: &Tab) -> bool {
-    tab.pin.is_some() && is_calendar_url(tab.pinned_url.as_deref().unwrap_or(&tab.url))
+    tab.pin.is_some() && is_calendar_url(tab.pin_home())
 }
 
 pub fn next_meeting_text(

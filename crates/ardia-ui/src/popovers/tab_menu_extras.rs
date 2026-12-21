@@ -233,7 +233,7 @@ fn patch(update: CalendarPatch) -> Msg {
 }
 
 pub fn is_calendar_tab(tab: &Tab) -> bool {
-    tab.pin.is_some() && crate::live::is_calendar_url(tab.pinned_url.as_deref().unwrap_or(&tab.url))
+    tab.pin.is_some() && crate::live::is_calendar_url(tab.pin_home())
 }
 
 pub fn dismiss_now_entries(

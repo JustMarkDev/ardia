@@ -47,7 +47,10 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
     if !ardia_state::pin_share::is_top_app(tab) {
         return None;
     }
-    let pinned = tab.pinned_url.as_deref().filter(|url| !url.is_empty())?;
+    let pinned = tab
+        .pinned_url
+        .as_deref()
+        .filter(|url| !ardia_state::tabs::is_blank_address(url))?;
     let home = ardia_state::omnibox::url::host_of(pinned);
     if home.is_empty() || tab.url.is_empty() {
         return None;
