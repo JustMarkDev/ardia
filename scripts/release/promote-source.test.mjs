@@ -346,7 +346,7 @@ test("publish downloads the promoted run's artifacts and tags the commit the dry
   assert.equal(verify.env.TAG_SHA, "${{ needs.preflight.outputs.tag_sha }}");
   assert.match(verify.run, /grep -Fxq "commit \$TAG_SHA" "\$dist\/provenance\.txt"/);
   assert.match(verify.run, /notarized by Apple/);
-  const intel = publish.steps.find((step) => step.name === "Check Intel release artifacts");
+  const intel = publish.steps.find((step) => step.id === "linux-assets");
   assert.equal(intel.env.TAG_SHA, "${{ needs.preflight.outputs.tag_sha }}");
   assert.match(intel.run, /grep -Fxq "commit \$TAG_SHA"/);
   const tag = publish.steps.find((step) => step.name === "Tag");

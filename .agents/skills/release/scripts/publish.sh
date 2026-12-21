@@ -17,6 +17,12 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(git -C "$here" rev-parse --show-toplevel)"
 . "$root/scripts/lib/releases.sh"
 . "$root/scripts/release/windows-feeds.sh"
+. "$here/publish-lock.sh"
+work="$(mktemp -d "${TMPDIR:-/tmp}/ac-publish.XXXXXX")"
+trap 'trap "" INT TERM HUP; wait || true; release_lock; rm -rf "$work"' EXIT
+trap 'exit 130' INT TERM HUP
+
+publish_arch() {
 arch="$(mac_arch)" || exit 1
 export ARDIA_ARCH="$arch"
 stem="$(mac_asset_stem "$version" "$arch")"
@@ -68,19 +74,31 @@ echo "PASS  $deltas Sparkle delta(s) join the release"
 if [ "${PUBLISH_PACKAGES_CHECKED:-0}" != 1 ]; then
   "$root/scripts/release/check-packages.sh" "$dist" "$version" || die "the update zip or the DMG isn't laid out as installs expect (scripts/release/check-packages.sh)"
 fi
-new_repodata=()
-arm_repodata=()
-if [ "$arch" != arm64 ]; then
-  echo "note: the $arch publish adds the Mac app's assets alone; the Apple Silicon publish carries Linux and Windows"
-else
+if [ "$arch" = arm64 ]; then
+  if [ -d "$dist/linux" ]; then
+    "$root/scripts/linux/release-assets.sh" "$dist/linux" "$version" --cpu x64 > "$work/linux" &
+    x64_pid=$!
+  fi
+  if [ -d "$dist/linux-arm64" ]; then
+    "$root/scripts/linux/release-assets.sh" "$dist/linux-arm64" "$version" --cpu arm64 > "$work/linux-arm64" &
+    arm64_pid=$!
+  fi
+fi
+collect_linux_assets() {
+  new_repodata=()
+  arm_repodata=()
+  if [ "$arch" != arm64 ]; then
+    echo "note: the $arch publish adds the Mac app's assets alone; the Apple Silicon publish carries Linux and Windows"
+    return 0
+  fi
   combined_arch=0
   for cpu in x64 arm64; do
     suffix=""
     [ "$cpu" = x64 ] || suffix=-arm64
     linux="$dist/linux$suffix"
     [ -d "$linux" ] || continue
-    linux_assets="$("$root/scripts/linux/release-assets.sh" "$linux" "$version" --cpu "$cpu")" \
-      || die "the Linux build in $linux can't ship as $version (above)"
+    if [ "$cpu" = x64 ]; then pid=$x64_pid; else pid=$arm64_pid; fi
+    wait "$pid" || die "the Linux build in $linux can't ship as $version (above)"
     if [ "$cpu" = x64 ] && [ -d "$dist/linux-arm64" ] && tar -xOzf "$linux/ardia-bin-$version.src.tar.gz" ardia-bin/.SRCINFO | grep -Fx $'\tarch = aarch64' >/dev/null; then
       combined_arch=1
     fi
@@ -92,7 +110,7 @@ else
         ardia-bin-*-arm64.src.tar.gz*) [ "$combined_arch" = 0 ] || continue ;;
       esac
       assets+=("$asset")
-    done <<<"$linux_assets"
+    done < "$work/linux$suffix"
     echo "PASS  the Linux $cpu assets join the release"
     linux_update="$linux/Ardia-$version-linux$suffix-update.txt"
     if [ -f "$linux_update" ] && [ -f "$linux_update.sig" ]; then
@@ -102,7 +120,7 @@ else
       echo "note: no signed $(basename "$linux_update") in $linux: installed Linux apps won't update themselves to $version"
     fi
   done
-fi
+}
 windows="$dist/windows"
 if [ "$arch" != arm64 ]; then
   :
@@ -157,13 +175,11 @@ if ! git -C "$root" ls-remote --exit-code --tags origin "refs/tags/v$version" >/
   [ "$dry" = 1 ] && echo "note: v$version isn't on origin yet (git tag v$version && git push origin main v$version)" \
     || die "push the tag first: git tag v$version && git push origin main v$version"
 fi
-. "$here/publish-lock.sh"
-
-work="$(mktemp -d "${TMPDIR:-/tmp}/ac-publish.XXXXXX")"
-trap 'release_lock; rm -rf "$work"' EXIT
-trap 'exit 130' INT TERM HUP
-take_lock "$version" "$dry" "$break_lock"
+if [ -z "$lock_sha" ]; then
+  take_lock "$version" "$dry" "$break_lock"
+fi
 stable_tag="$(latest_stable_tag)"
+if [ "$channel" = stable ]; then collect_linux_assets; fi
 if [ "$channel" = stable ] && [ "$arch" = arm64 ]; then
   previous_repodata="$("$root/scripts/linux/rpm/previous-repodata.sh" --repo "$REPO" --tag "$stable_tag" --scratch "$work" ${new_repodata[@]+"${new_repodata[@]}"})" \
     || die "scripts/linux/rpm/previous-repodata.sh couldn't run (above)"
@@ -268,6 +284,7 @@ elif [ "$channel" = stable ]; then
 fi
 
 [ "$arch" != arm64 ] || plan_windows_feeds
+if [ "$channel" = nightly ]; then collect_linux_assets; fi
 
 if [ "$channel" = nightly ]; then
   release_flags=(--prerelease --latest=false)
@@ -369,6 +386,32 @@ else
     gh release edit "v$version" -R "$REPO" --draft=false "${release_flags[@]}"
   fi
 fi
+start_feed_checks() {
+  feed_urls=("$LATEST_DOWNLOAD_URL/$feed_name" "https://ardia.dev/$feed_name")
+  for idx in "${!feed_urls[@]}"; do
+    url="${feed_urls[$idx]}"
+    (
+      ok=0
+      for _ in $(seq 1 45); do
+        xml="$(curl -fsSL --max-time 20 "$url" 2>/dev/null || true)"
+        if grep -q "<sparkle:shortVersionString>$version<" <<<"$xml"; then
+          ok=1
+          break
+        fi
+        sleep 2
+      done
+      if [ "$ok" = 1 ]; then
+        echo "PASS  $url lists $version" > "$work/feed-check-$idx.out"
+        exit 0
+      else
+        echo "FAIL  $url lists $version" > "$work/feed-check-$idx.out"
+        exit 1
+      fi
+    ) &
+    feed_pids+=("$!")
+  done
+}
+feed_pids=()
 if [ "$channel" = nightly ] && [ "$arch" != arm64 ]; then
   if ! gh release view nightly -R "$REPO" >/dev/null 2>&1; then
     [ "$dry" = 1 ] || die "there's no nightly release to carry $nightly_dmg_name: publish the Apple Silicon nightly first"
@@ -380,13 +423,11 @@ if [ "$channel" = nightly ] && [ "$arch" != arm64 ]; then
     run gh release upload "$stable_tag" -R "$REPO" --clobber "$merged"
   else
     echo "+ gh release upload nightly -R $REPO --clobber $work/$nightly_dmg_name"
-    echo "+ gh release upload $stable_tag -R $REPO --clobber $merged"
     gh release upload nightly -R "$REPO" --clobber "$work/$nightly_dmg_name" &
-    p1=$!
-    gh release upload "$stable_tag" -R "$REPO" --clobber "$merged" &
-    p2=$!
-    wait "$p1"
-    wait "$p2"
+    dmg_pid=$!
+    run gh release upload "$stable_tag" -R "$REPO" --clobber "$merged"
+    start_feed_checks
+    wait "$dmg_pid"
   fi
 elif [ "$channel" = nightly ]; then
   nightly_notes="The newest nightly, always as Ardia-Nightly.dmg (https://ardia.dev/nightly). Now $version: its notes and source are at $REPO_URL/releases/tag/v$version. Every nightly's notes: $RELEASE_NOTES_URL"
@@ -410,19 +451,20 @@ elif [ "$channel" = nightly ]; then
     nightly_pids+=("$!")
     gh release edit nightly -R "$REPO" --notes "$nightly_notes" &
     nightly_pids+=("$!")
-    gh release upload "$stable_tag" -R "$REPO" --clobber "$merged" &
-    nightly_pids+=("$!")
     if [ ${#windows_nightly_feed[@]} -gt 0 ]; then
       echo "+ gh release upload $stable_tag -R $REPO --clobber ${windows_nightly_feed[*]}"
       upload_parallel "$stable_tag" 1 "${windows_nightly_feed[@]}" &
       nightly_pids+=("$!")
     fi
+    gh release upload "$stable_tag" -R "$REPO" --clobber "$merged" || die "uploading nightly release assets failed"
+    start_feed_checks
     nightly_failed=0
     for pid in "${nightly_pids[@]}"; do wait "$pid" || nightly_failed=1; done
     [ "$nightly_failed" = 0 ] || die "uploading nightly release assets failed"
   fi
 fi
 
+if [ "$dry" = 0 ] && [ "$channel" = stable ]; then start_feed_checks; fi
 windows_feeds_live=1
 [ "$dry" = 1 ] || [ "$arch" != arm64 ] || check_windows_feeds
 
@@ -431,30 +473,19 @@ tap() {
 [ "$dry" = 1 ] && { tap "$version" --dry-run || true; echo "dry run: nothing published"; exit 0; }
 status=0
 [ "$windows_feeds_live" = 1 ] || status=1
-feed_urls=("$LATEST_DOWNLOAD_URL/$feed_name" "https://ardia.dev/$feed_name")
-feed_pids=()
-for idx in "${!feed_urls[@]}"; do
-  url="${feed_urls[$idx]}"
+tap "$version" || { echo "FAIL  the Homebrew tap's cask is $version"; status=1; }
+intel_pid=""
+if [ "$status" = 0 ] && [ "$arch" = arm64 ] && [ -n "${PUBLISH_INTEL_DIST:-}" ]; then
   (
-    ok=0
-    for _ in $(seq 1 45); do
-      xml="$(curl -fsSL --max-time 20 "$url" 2>/dev/null || true)"
-      if grep -q "<sparkle:shortVersionString>$version<" <<<"$xml"; then
-        ok=1
-        break
-      fi
-      sleep 2
-    done
-    if [ "$ok" = 1 ]; then
-      echo "PASS  $url lists $version" > "$work/feed-check-$idx.out"
-      exit 0
-    else
-      echo "FAIL  $url lists $version" > "$work/feed-check-$idx.out"
-      exit 1
-    fi
+    trap 'wait || true' EXIT
+    trap 'exit 130' INT TERM HUP
+    work="$work/intel"
+    mkdir "$work"
+    export ARDIA_ARCH=x86_64 RELEASE_DIST="$PUBLISH_INTEL_DIST"
+    publish_arch
   ) &
-  feed_pids+=("$!")
-done
+  intel_pid=$!
+fi
 for idx in "${!feed_pids[@]}"; do
   wait "${feed_pids[$idx]}" || status=1
   cat "$work/feed-check-$idx.out"
@@ -478,5 +509,16 @@ elif [ "$channel" = nightly ]; then
   [ "$to" = "$NIGHTLY_DMG_URL" ] && echo "PASS  https://ardia.dev/nightly leads there" \
     || { echo "FAIL  https://ardia.dev/nightly leads there (goes to ${to:-nothing}: deploy the site, infra/site/nginx.conf)"; status=1; }
 fi
-tap "$version" || { echo "FAIL  the Homebrew tap's cask is $version"; status=1; }
+if [ -n "$intel_pid" ]; then
+  intel_outcome=success
+  wait "$intel_pid" || intel_outcome=failure
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    echo "intel_outcome=$intel_outcome" >> "$GITHUB_OUTPUT"
+  elif [ "$intel_outcome" != success ]; then
+    status=1
+  fi
+fi
 exit $status
+}
+
+publish_arch

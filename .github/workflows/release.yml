@@ -193,6 +193,23 @@ jobs:
           fail() { echo "::error::$*"; exit 1; }
           . scripts/lib/releases.sh
           channel=$(channel_of "$VERSION") || fail "$VERSION is neither <major>.<minor>.<patch> nor <next stable>-nightly.<n>"
+          pf=$(mktemp -d "$RUNNER_TEMP/preflight-api.XXXXXX")
+          trap 'wait || true; rm -rf "$pf"' EXIT
+          if [ "$DRY_RUN" = true ]; then mode=dry-run; else mode=release; fi
+          values="$RUNNER_TEMP/preflight-values"
+          (rc=0; node scripts/release/preflight.mjs "$VERSION" --mode "$mode" --allow-no-feed --github --values-out "$values" >"$pf/node.log" 2>&1 || rc=$?; echo "$rc" >"$pf/node.rc") &
+          p_node=$!
+          (rc=0; gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >"$pf/tag" 2>&1 || rc=$?; echo "$rc" >"$pf/tag.rc") &
+          p_tag=$!
+          p_latest=""
+          if [ "$channel" = stable ]; then
+            (rc=0; gh release view --json tagName -q .tagName -R "$GITHUB_REPOSITORY" >"$pf/latest" 2>&1 || rc=$?; echo "$rc" >"$pf/latest.rc") &
+            p_latest=$!
+          fi
+          (rc=0; engine/engine-key.sh --platform macos >"$pf/tree" 2>"$pf/tree.err" || rc=$?; echo "$rc" >"$pf/tree.rc") &
+          p_tree=$!
+          (rc=0; engine/engine-key.sh --platform linux >"$pf/linux_tree" 2>"$pf/linux_tree.err" || rc=$?; echo "$rc" >"$pf/linux_tree.rc") &
+          p_ltree=$!
           promotion="$RUNNER_TEMP/promotion"
           : > "$promotion"
           if [ -n "${FROM_RUN:-}" ]; then
@@ -204,10 +221,6 @@ jobs:
           source_run_id=$(sed -n 's/^source_run_id=//p' "$promotion")
           GPUI_REF="${GPUI_REF:-$tag_sha}"
           [[ "$GPUI_REF" =~ ^[0-9a-f]{40}$ ]] || fail "gpui_ref is '$GPUI_REF': give the port's full 40-character commit SHA, so the dry run and the release build the same code"
-          pf=$(mktemp -d "$RUNNER_TEMP/preflight-api.XXXXXX")
-          trap 'wait || true; rm -rf "$pf"' EXIT
-          if [ "$DRY_RUN" = true ]; then mode=dry-run; else mode=release; fi
-          values="$RUNNER_TEMP/preflight-values"
           (rc=0; gh api "repos/$GITHUB_REPOSITORY/actions/workflows/gpui.yml/runs?head_sha=$GPUI_REF&event=push&status=success&per_page=50" \
             --jq "[.workflow_runs[] | select(.head_sha == \"$GPUI_REF\" and .path == \".github/workflows/gpui.yml\" and .conclusion == \"success\" and .head_repository.full_name == \"$GITHUB_REPOSITORY\") | .id] | length" >"$pf/passed" 2>&1 || rc=$?; echo "$rc" >"$pf/passed.rc") &
           p_gpui=$!
@@ -230,19 +243,6 @@ jobs:
           }
           (rc=0; read_checks >"$pf/checks" 2>&1 || rc=$?; echo "$rc" >"$pf/checks.rc") &
           p_checks=$!
-          (rc=0; node scripts/release/preflight.mjs "$VERSION" --mode "$mode" --allow-no-feed --github --values-out "$values" >"$pf/node.log" 2>&1 || rc=$?; echo "$rc" >"$pf/node.rc") &
-          p_node=$!
-          (rc=0; gh release view "v$VERSION" -R "$GITHUB_REPOSITORY" >"$pf/tag" 2>&1 || rc=$?; echo "$rc" >"$pf/tag.rc") &
-          p_tag=$!
-          p_latest=""
-          if [ "$channel" = stable ]; then
-            (rc=0; gh release view --json tagName -q .tagName -R "$GITHUB_REPOSITORY" >"$pf/latest" 2>&1 || rc=$?; echo "$rc" >"$pf/latest.rc") &
-            p_latest=$!
-          fi
-          (rc=0; engine/engine-key.sh --platform macos >"$pf/tree" 2>"$pf/tree.err" || rc=$?; echo "$rc" >"$pf/tree.rc") &
-          p_tree=$!
-          (rc=0; engine/engine-key.sh --platform linux >"$pf/linux_tree" 2>"$pf/linux_tree.err" || rc=$?; echo "$rc" >"$pf/linux_tree.rc") &
-          p_ltree=$!
           wait "$p_gpui" || true
           passed=$(cat "$pf/passed")
           [ "$(cat "$pf/passed.rc")" = 0 ] || fail "couldn't read the gpui.yml runs of the port commit $GPUI_REF: $passed"
@@ -2178,10 +2178,11 @@ jobs:
       - id: download
         name: Download release artifacts in parallel
         env:
+          TAG_SHA: ${{ needs.preflight.outputs.tag_sha || github.sha }}
           SOURCE_RUN_ID: ${{ needs.preflight.outputs.source_run_id || github.run_id }}
           PROMOTED: ${{ needs.preflight.outputs.promoted }}
           HAS_SYMBOLS: ${{ needs.preflight.outputs.promoted != 'true' || needs.preflight.outputs.source_has_symbols == 'true' }}
-          HAS_INTEL: ${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true') }}
+          HAS_INTEL: &publish-intel ${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true') }}
           HAS_INTEL_ZIP: ${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel_zip == 'true') }}
           HAS_INTEL_SYMBOLS: ${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel_symbols == 'true') }}
           HAS_LINUX: ${{ needs.linux.result == 'success' || needs.preflight.outputs.source_has_linux == 'true' }}
@@ -2223,6 +2224,11 @@ jobs:
             done
           fi
           [ "$HAS_WINDOWS_UPDATE" != true ] || fetch windows-update "dist/$VERSION/windows" 1
+          tag_pid=""
+          if [ "$DRY_RUN" != true ] && [ "$TAG_SHA" != "$GITHUB_SHA" ]; then
+            git fetch --no-tags --filter=blob:none --depth 1 origin "$TAG_SHA" &
+            tag_pid=$!
+          fi
           failed=0
           rpm_status=skipped
           for entry in "${pids[@]}"; do
@@ -2244,6 +2250,7 @@ jobs:
               cp -alf "$dl/out/$name/." "$dest/" 2>/dev/null || cp -af "$dl/out/$name/." "$dest/"
             fi
           done
+          [ -z "$tag_pid" ] || wait "$tag_pid" || failed=1
           echo "linux_rpm_outcome=$rpm_status" >> "$GITHUB_OUTPUT"
           exit "$failed"
       - name: Verify promoted dry-run artifacts
@@ -2304,17 +2311,6 @@ jobs:
             echo "::warning::$reason, so v$VERSION ships without the .rpm rather than unsigned: sign it with scripts/linux/rpm/sign-release.sh and upload it, its .sha256 and, for a stable, its ardia-rpm-repodata-* files by hand"
             echo "- Linux: the .rpm is left out ($reason)" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Generate one Arch source package for both CPUs
-        if: (needs.linux.result == 'success' && needs.linux-arm64-sign.result == 'success') || (needs.preflight.outputs.source_has_linux == 'true' && needs.preflight.outputs.source_has_linux_arm64 == 'true')
-        run: |
-          set -euo pipefail
-          dir="dist/$VERSION/linux"
-          scripts/linux/arch/update-pkgbuild.sh "$VERSION" --package "$dir/Ardia-$VERSION-linux-x64.tar.xz" --arm64-package "dist/$VERSION/linux-arm64/Ardia-$VERSION-linux-arm64.tar.xz" --out "$RUNNER_TEMP/ardia-bin"
-          cd "$dir"
-          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -C "$RUNNER_TEMP" -cf - ardia-bin | gzip -n -9 > "ardia-bin-$VERSION.src.tar.gz"
-          sha256sum "ardia-bin-$VERSION.src.tar.gz" > "ardia-bin-$VERSION.src.tar.gz.sha256"
-          sed -i '/^arch /d' provenance.txt
-          sed 's/^/arch /' "ardia-bin-$VERSION.src.tar.gz.sha256" >> provenance.txt
       - name: gpg, to check a carried rpm repository's signature
         continue-on-error: true
         run: command -v gpg >/dev/null || { sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends gnupg; }
@@ -2340,58 +2336,43 @@ jobs:
             mv "$arm_dir/provenance.tmp" "$arm_dir/provenance.txt"
           fi
       - id: linux-assets
-        name: Validate Linux packages and export tarball checksums
+        name: Validate Linux, Windows and Intel release artifacts
         env:
+          COMBINE_ARCH: ${{ (needs.linux.result == 'success' && needs.linux-arm64-sign.result == 'success') || (needs.preflight.outputs.source_has_linux == 'true' && needs.preflight.outputs.source_has_linux_arm64 == 'true') }}
+          HAS_INTEL: *publish-intel
+          PROMOTED: ${{ needs.preflight.outputs.promoted }}
+          PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
+          TAG_SHA: ${{ needs.preflight.outputs.tag_sha }}
+          WINDOWS_REQUESTED: ${{ inputs.windows }}
+          WINDOWS_RESULT: ${{ needs.preflight.outputs.source_has_windows == 'true' && 'success' || needs.windows.result }}
+          WINDOWS_BUILT_HERE: ${{ needs.windows.result == 'success' }}
           HAS_X64: ${{ needs.linux.result == 'success' || needs.preflight.outputs.source_has_linux == 'true' }}
           HAS_ARM64: ${{ needs.linux-arm64-sign.result == 'success' || needs.preflight.outputs.source_has_linux_arm64 == 'true' }}
         run: |
           set -euo pipefail
-          validate() {
-            local cpu=$1 dir=$2 sha
-            scripts/linux/release-assets.sh "$dir" "$VERSION" --cpu "$cpu" >/dev/null
-            sha=$(cut -d' ' -f1 "$dir/Ardia-$VERSION-linux-$cpu.tar.xz.sha256")
-            [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
-            echo "linux_${cpu}_sha256=$sha" >> "$GITHUB_OUTPUT"
+          combine_arch() (
+            dir="dist/$VERSION/linux"
+            scripts/linux/arch/update-pkgbuild.sh "$VERSION" --package "$dir/Ardia-$VERSION-linux-x64.tar.xz" --arm64-package "dist/$VERSION/linux-arm64/Ardia-$VERSION-linux-arm64.tar.xz" --out "$RUNNER_TEMP/ardia-bin"
+            cd "$dir"
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -C "$RUNNER_TEMP" -cf - ardia-bin | gzip -n -9 > "ardia-bin-$VERSION.src.tar.gz"
+            sha256sum "ardia-bin-$VERSION.src.tar.gz" > "ardia-bin-$VERSION.src.tar.gz.sha256"
+            sed -i '/^arch /d' provenance.txt
+            sed 's/^/arch /' "ardia-bin-$VERSION.src.tar.gz.sha256" >> provenance.txt
+          )
+          validate_intel() {
+            dist="dist/$VERSION-x86_64"
+            if [ "$PROMOTED" = true ]; then
+              grep -Eq "^version $VERSION, " "$dist/provenance.txt" || { echo "::error::promoted Intel provenance.txt is not for version $VERSION"; exit 1; }
+              grep -Fxq "commit $TAG_SHA" "$dist/provenance.txt" || { echo "::error::promoted Intel provenance.txt does not match commit $TAG_SHA"; exit 1; }
+              grep -Fxq "gpui port $PORT_SHA" "$dist/provenance.txt" || { echo "::error::promoted Intel provenance.txt does not match gpui port $PORT_SHA"; exit 1; }
+              grep -Fq "Signed with Developer ID and notarized by Apple:" "$dist/release-notes.md" || { echo "::error::promoted Intel dry run was not notarized"; exit 1; }
+            fi
+            for file in "dist/$VERSION-x86_64/Ardia-$VERSION-x86_64-symbols.tar.xz" "dist/$VERSION-x86_64/Ardia-$VERSION-x86_64-uuids.txt"; do
+              [ -f "$file" ] && [ -s "$file" ] || { echo "::error::the intel-release artifact has no $(basename "$file"), so the Intel app would ship without its symbols"; exit 1; }
+            done
           }
-          pids=()
-          if [ "$HAS_X64" = true ]; then
-            validate x64 "dist/$VERSION/linux" &
-            pids+=("$!")
-          fi
-          if [ "$HAS_ARM64" = true ]; then
-            validate arm64 "dist/$VERSION/linux-arm64" &
-            pids+=("$!")
-          fi
-          failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
-          exit "$failed"
-      - name: Linux self-update manifest
-        if: needs.linux.result == 'success' && needs.linux-sign.result != 'success'
-        env:
-          SIGN_RESULT: ${{ needs.linux-sign.result }}
-        run: |
-          echo "::warning::the linux-sign job ended $SIGN_RESULT, so v$VERSION ships without Ardia-$VERSION-linux-update.txt and installed Linux apps can't update themselves to it: sign it with scripts/linux/sign-update.mjs and upload the manifest and its .sig by hand"
-          echo "- Linux: no self-update manifest (the linux-sign job ended $SIGN_RESULT)" >> "$GITHUB_STEP_SUMMARY"
-      - name: Windows update feed
-        if: needs.windows.result == 'success' && needs.windows-sign.result != 'success'
-        env:
-          SIGN_RESULT: ${{ needs.windows-sign.result }}
-        run: |
-          echo "::warning::the windows-sign job ended $SIGN_RESULT, so v$VERSION ships without a signed windows-update.feed and installed Windows apps keep offering the build before it: sign it with scripts/windows/sign-update.mjs --release-dir and upload it as the release skill's guide says"
-          echo "- Windows: no update feed (the windows-sign job ended $SIGN_RESULT)" >> "$GITHUB_STEP_SUMMARY"
-      - name: Windows assets
-        env:
-          WINDOWS_REQUESTED: ${{ inputs.windows }}
-          WINDOWS_RESULT: ${{ needs.preflight.outputs.source_has_windows == 'true' && 'success' || needs.windows.result }}
-          WINDOWS_BUILT_HERE: ${{ needs.windows.result == 'success' }}
-        run: |
-          windows="dist/$VERSION/windows"
-          if [ "$WINDOWS_REQUESTED" != "true" ]; then
-            echo "- Windows: not requested (dispatch with windows=true to ship the installers)" >> "$GITHUB_STEP_SUMMARY"
-          elif [ "$WINDOWS_RESULT" != "success" ]; then
-            echo "::warning::the Windows job ended $WINDOWS_RESULT, so v$VERSION ships without the Windows installers"
-            echo "- Windows: skipped (the windows job ended $WINDOWS_RESULT)" >> "$GITHUB_STEP_SUMMARY"
-          else
+          validate_windows() {
+            windows="dist/$VERSION/windows"
             for file in "Ardia-$VERSION-windows-x64-setup.exe" "Ardia-$VERSION-windows-arm64-setup.exe" "Ardia-$VERSION-windows-source.tar.xz"; do
               [ -f "$windows/$file" ] && [ -f "$windows/$file.sha256" ] || { echo "::error::$windows has no $file or its .sha256, so v$VERSION can't ship the Windows installers beside their engine's source"; exit 1; }
             done
@@ -2414,7 +2395,56 @@ jobs:
               fi
             done
             echo "- Windows: x64 and arm64 installers with the engine's source" >> "$GITHUB_STEP_SUMMARY"
+          }
+          validate() {
+            local cpu=$1 dir=$2 sha
+            if [ "$cpu" = x64 ] && [ "${COMBINE_ARCH:-}" = true ]; then combine_arch; fi
+            scripts/linux/release-assets.sh "$dir" "$VERSION" --cpu "$cpu" >/dev/null
+            sha=$(cut -d' ' -f1 "$dir/Ardia-$VERSION-linux-$cpu.tar.xz.sha256")
+            [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+            echo "linux_${cpu}_sha256=$sha" >> "$GITHUB_OUTPUT"
+          }
+          pids=()
+          if [ "$HAS_X64" = true ]; then
+            validate x64 "dist/$VERSION/linux" &
+            pids+=("$!")
           fi
+          if [ "$HAS_ARM64" = true ]; then
+            validate arm64 "dist/$VERSION/linux-arm64" &
+            pids+=("$!")
+          fi
+          if [ "${HAS_INTEL:-}" = true ]; then
+            validate_intel &
+            pids+=("$!")
+          fi
+          if [ "${WINDOWS_REQUESTED:-}" = true ]; then
+            if [ "$WINDOWS_RESULT" = success ]; then
+              validate_windows &
+              pids+=("$!")
+            else
+              echo "::warning::the Windows job ended $WINDOWS_RESULT, so v$VERSION ships without the Windows installers"
+              echo "- Windows: skipped (the windows job ended $WINDOWS_RESULT)" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [ "${WINDOWS_REQUESTED:-}" = false ]; then
+            echo "- Windows: not requested (dispatch with windows=true to ship the installers)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          exit "$failed"
+      - name: Linux self-update manifest
+        if: needs.linux.result == 'success' && needs.linux-sign.result != 'success'
+        env:
+          SIGN_RESULT: ${{ needs.linux-sign.result }}
+        run: |
+          echo "::warning::the linux-sign job ended $SIGN_RESULT, so v$VERSION ships without Ardia-$VERSION-linux-update.txt and installed Linux apps can't update themselves to it: sign it with scripts/linux/sign-update.mjs and upload the manifest and its .sig by hand"
+          echo "- Linux: no self-update manifest (the linux-sign job ended $SIGN_RESULT)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Windows update feed
+        if: needs.windows.result == 'success' && needs.windows-sign.result != 'success'
+        env:
+          SIGN_RESULT: ${{ needs.windows-sign.result }}
+        run: |
+          echo "::warning::the windows-sign job ended $SIGN_RESULT, so v$VERSION ships without a signed windows-update.feed and installed Windows apps keep offering the build before it: sign it with scripts/windows/sign-update.mjs --release-dir and upload it as the release skill's guide says"
+          echo "- Windows: no update feed (the windows-sign job ended $SIGN_RESULT)" >> "$GITHUB_STEP_SUMMARY"
       - name: The app's symbols
         run: |
           for file in "dist/$VERSION/Ardia-$VERSION-symbols.tar.xz" "dist/$VERSION/Ardia-$VERSION-uuids.txt"; do
@@ -2432,6 +2462,7 @@ jobs:
       - id: publish-arm64
         name: Publish
         env:
+          HAS_INTEL: *publish-intel
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           PUBLISH_PACKAGES_CHECKED: "1"
         run: |
@@ -2444,39 +2475,29 @@ jobs:
             export PUBLISH_TAP=0
           fi
           args=("$VERSION")
-          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
-          .claude/skills/release/scripts/publish.sh "${args[@]}"
-      - name: Check Intel release artifacts
-        if: ${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true') }}
-        env:
-          PROMOTED: ${{ needs.preflight.outputs.promoted }}
-          PORT_SHA: ${{ needs.preflight.outputs.port_sha }}
-          TAG_SHA: ${{ needs.preflight.outputs.tag_sha }}
-        run: |
-          set -euo pipefail
-          dist="dist/$VERSION-x86_64"
-          if [ "$PROMOTED" = true ]; then
-            grep -Eq "^version $VERSION, " "$dist/provenance.txt" || { echo "::error::promoted Intel provenance.txt is not for version $VERSION"; exit 1; }
-            grep -Fxq "commit $TAG_SHA" "$dist/provenance.txt" || { echo "::error::promoted Intel provenance.txt does not match commit $TAG_SHA"; exit 1; }
-            grep -Fxq "gpui port $PORT_SHA" "$dist/provenance.txt" || { echo "::error::promoted Intel provenance.txt does not match gpui port $PORT_SHA"; exit 1; }
-            grep -Fq "Signed with Developer ID and notarized by Apple:" "$dist/release-notes.md" || { echo "::error::promoted Intel dry run was not notarized"; exit 1; }
+          if [ "$DRY_RUN" = true ]; then
+            args+=(--dry-run)
+          elif [ "$HAS_INTEL" = true ]; then
+            export PUBLISH_INTEL_DIST="$RELEASE_DIST-x86_64"
           fi
-          for file in "dist/$VERSION-x86_64/Ardia-$VERSION-x86_64-symbols.tar.xz" "dist/$VERSION-x86_64/Ardia-$VERSION-x86_64-uuids.txt"; do
-            [ -f "$file" ] && [ -s "$file" ] || { echo "::error::the intel-release artifact has no $(basename "$file"), so the Intel app would ship without its symbols"; exit 1; }
-          done
+          .claude/skills/release/scripts/publish.sh "${args[@]}"
       - id: publish-intel
         name: Publish the Intel app
-        if: ${{ (needs.intel-sign-package.result == 'success' && needs.intel-appcast-deltas.result == 'success' && needs.intel-launch.result == 'success') || (needs.preflight.outputs.promoted == 'true' && needs.preflight.outputs.source_has_intel == 'true') }}
+        if: *publish-intel
         env:
+          INTEL_OUTCOME: ${{ steps.publish-arm64.outputs.intel_outcome }}
           ARDIA_ARCH: x86_64
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           PUBLISH_PACKAGES_CHECKED: "1"
         run: |
-          export RELEASE_DIST="$GITHUB_WORKSPACE/dist/$VERSION-x86_64"
-          if [ -z "$TAP_TOKEN" ]; then export PUBLISH_TAP=0; fi
-          args=("$VERSION")
-          if [ "$DRY_RUN" = true ]; then args+=(--dry-run); fi
-          .claude/skills/release/scripts/publish.sh "${args[@]}"
+          if [ "$DRY_RUN" = true ]; then
+            export RELEASE_DIST="$GITHUB_WORKSPACE/dist/$VERSION-x86_64"
+            if [ -z "$TAP_TOKEN" ]; then export PUBLISH_TAP=0; fi
+            .claude/skills/release/scripts/publish.sh "$VERSION" --dry-run
+          elif [ "$INTEL_OUTCOME" != success ]; then
+            echo "::error::Intel publication did not succeed"
+            exit 1
+          fi
           assets="Ardia-$VERSION-x86_64.dmg, appcast-x86_64.xml"
           if [[ "$VERSION" == *-nightly.* ]]; then assets+=" and Ardia-Nightly-x86_64.dmg (ardia.dev/nightly-intel)"; fi
           if [ "$DRY_RUN" = true ]; then

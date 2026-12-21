@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -349,4 +350,118 @@ test("an Intel publish takes the latest release's own appcast-x86_64.xml even wh
   assert.match(result.gh, /gh release download v0\.2\.50 -R ardia-browser\/ardia -p appcast-x86_64\.xml/);
   assert.doesNotMatch(result.gh, /release list|release download v0\.2\.49/);
   assert.match(result.out, /merged onto the published feed \(2 nightly\)/);
+});
+
+function publishBoth(t, failure = "") {
+  const arm = setup(t, {
+    arch: "arm64",
+    releasesWith: {
+      "v0.2.50": { "appcast.xml": armFeed, "appcast-x86_64.xml": feed([item("0.2.50", 28, null, "Ardia-0.2.50-x86_64.zip")]) },
+      [`v${version}`]: {},
+      nightly: {},
+    },
+  });
+  const intel = setup(t, { arch: "x86_64" });
+  const stub = (name, content) => writeFileSync(join(arm.state, "../bin", name), content);
+  const barrier = `
+arrive() { touch "$STUB_STATE/$1"; }
+await_marker() {
+  local deadline=$((SECONDS + 10))
+  until [ -f "$STUB_STATE/$1" ]; do
+    if [ "$SECONDS" -ge "$deadline" ]; then echo "missing $1" >&2; exit 1; fi
+    /bin/sleep 0.02
+  done
+}
+`;
+  stub("gh", gh.replace('  "release upload" |', `  "release upload")
+    ${barrier}
+    case "$tag/\${!#}" in
+      nightly/*/Ardia-Nightly.dmg)
+        arrive uploading
+        await_marker polling
+        [ "$FAIL" != upload ] || exit 1 ;;
+      v0.2.50/*/appcast.xml) await_marker uploading ;;
+      v0.2.50/*/appcast-x86_64.xml)
+        await_marker polling
+        arrive intel
+        [ "$FAIL" != intel-upload ] || exit 1 ;;
+    esac
+    ;;
+  `));
+  stub("curl", curl.replace("exit 22", `
+${barrier}
+case "$url" in
+  */appcast.xml)
+    arrive polling
+    if [ "$FAIL" != upload ]; then await_marker intel; fi ;;
+  */nightly-intel) echo "${releases}/nightly/Ardia-Nightly-x86_64.dmg"; exit ;;
+  */nightly) echo "${releases}/nightly/Ardia-Nightly.dmg"; exit ;;
+  *.dmg) echo "Content-Length: 1"; exit ;;
+esac
+if [ "$FAIL" = "$ARDIA_ARCH" ] && [[ "$url" = https://github.com/* ]]; then exit 22; fi
+echo "<sparkle:shortVersionString>${version}</sparkle:shortVersionString>"
+`));
+  stub("git", git.replace("push) exit 0", 'push) echo "${!#}" >> "$STUB_STATE/lock"; exit 0'));
+  const output = join(arm.state, "outputs");
+  writeFileSync(output, "");
+  const result = arm.run([], {
+    GITHUB_OUTPUT: output, PUBLISH_INTEL_DIST: intel.dist, STUB_TAG: "1", PUBLISH_LOCK: "", FAIL: failure,
+  });
+  const log = result.out + result.err;
+  assert.deepEqual(readFileSync(join(arm.state, "lock"), "utf8").trim().split("\n"), [
+    "0123456789abcdef0123456789abcdef01234567:refs/heads/release-lock", ":refs/heads/release-lock",
+  ], log);
+  assert.doesNotMatch(log, /missing (uploading|polling|intel)/);
+  return { ...result, log, output: readFileSync(output, "utf8"), calls: readFileSync(join(arm.state, "curl.log"), "utf8") };
+}
+
+for (const failure of ["", "arm64", "x86_64", "intel-upload", "upload"]) {
+  test(`one publish lock covers overlapping uploads and both CDN checks with ${failure || "no"} failure`, (t) => {
+    const result = publishBoth(t, failure);
+    assert.equal(result.status, ["arm64", "upload"].includes(failure) ? 1 : 0, result.log);
+    if (failure === "upload") {
+      assert.equal(result.output, "");
+      assert.doesNotMatch(result.gh, /x86_64/);
+      return;
+    }
+    const intelFailed = ["x86_64", "intel-upload"].includes(failure);
+    assert.equal(result.output, `intel_outcome=${intelFailed ? "failure" : "success"}\n`, result.log);
+    for (const arch of ["arm64", "x86_64"]) {
+      if (arch === "x86_64" && failure === "intel-upload") continue;
+      const name = `appcast${suffix(arch)}.xml`;
+      const url = `https://github.com/ardia-browser/ardia/releases/latest/download/${name}`;
+      assert.equal(result.calls.split(` ${url}\n`).length - 1, failure === arch ? 45 : 1, result.log);
+      assert.ok(result.log.includes(`PASS  https://ardia.dev/${name} lists ${version}`), result.log);
+      assert.ok(result.log.includes(`${failure === arch ? "FAIL" : "PASS"}  ${url} lists ${version}`), result.log);
+    }
+    assert.match(result.log, /released the publish lock .*\n$/);
+  });
+}
+
+test("both Linux asset lists reach the release only after each checksum passes", (t) => {
+  const { dist, run } = setup(t, { arch: "arm64", releasesWith: { "v0.2.50": { "appcast.xml": armFeed }, nightly: {} } });
+  const hash = createHash("sha256").update("x").digest("hex");
+  const tarballs = [];
+  for (const [cpu, suffix] of [["x64", ""], ["arm64", "-arm64"]]) {
+    const dir = join(dist, "linux" + suffix);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "provenance.txt"), `engine key ${"a".repeat(40)} (exact)\nrpm dropped\ndeb dropped\nflatpak dropped\n`);
+    const tarball = `Ardia-${version}-linux-${cpu}.tar.xz`;
+    tarballs.push(join(dir, tarball));
+    for (const name of [tarball, `Ardia-${version}-linux-${cpu}.AppImage`, `ardia-bin-${version}${suffix}.src.tar.gz`, `ardia-cli-${version}-linux-${cpu}.tar.gz`]) {
+      writeFileSync(join(dir, name), "x");
+      writeFileSync(join(dir, name + ".sha256"), hash + "  " + name + "\n");
+    }
+  }
+  const valid = run(["--dry-run"]);
+  assert.equal(valid.status, 0, valid.err);
+  for (const tarball of tarballs) {
+    assert.ok(valid.out.includes(tarball + ".sha256"));
+    writeFileSync(tarball, "bad");
+    const invalid = run([], { STUB_TAG: "1", PUBLISH_LOCK: "" });
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.err, /the Linux build .* can't ship/);
+    assert.doesNotMatch(invalid.gh, /release (create|upload|edit)/);
+    writeFileSync(tarball, "x");
+  }
 });
