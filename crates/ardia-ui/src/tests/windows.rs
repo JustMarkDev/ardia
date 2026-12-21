@@ -1448,7 +1448,7 @@ fn settings_no_results_wraps_inside_the_search_column(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn little_ardia_offers_keep_window_on_top_where_the_desktop_has_no_menu_bar(
+fn little_ardia_offers_keep_window_on_top_where_the_desktop_supports_it(
     cx: &mut TestAppContext,
 ) {
     let (mut w, little) = open_little(cx, |_| {});
