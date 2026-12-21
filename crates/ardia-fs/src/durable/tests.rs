@@ -690,6 +690,50 @@ fn a_reader_holding_the_file_never_fails_its_replacement() {
     }
 }
 
+#[cfg(windows)]
+thread_local! {
+    static SCANNER: std::cell::RefCell<(PathBuf, u32, Vec<File>)> = const {
+        std::cell::RefCell::new((PathBuf::new(), 0, Vec::new()))
+    };
+}
+
+#[cfg(windows)]
+fn scan_staged_files(_: &[u8]) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    SCANNER.with_borrow_mut(|(dir, share, held)| {
+        let staged = leftovers(dir);
+        assert_eq!(
+            staged.len(),
+            1,
+            "the new bytes are staged before publishing"
+        );
+        let mut options = std::fs::OpenOptions::new();
+        held.extend(
+            options
+                .read(true)
+                .share_mode(*share)
+                .open(dir.join(&staged[0])),
+        );
+    });
+    true
+}
+
+#[cfg(windows)]
+#[test]
+fn a_scanner_opening_the_staged_file_never_fails_its_replacement() {
+    for share in 0..8 {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("event-journal.jsonl");
+        replace(&target, b"old", Options::PLAIN).unwrap();
+        SCANNER.set((dir.path().to_path_buf(), share, Vec::new()));
+        let replaced = replace(&target, b"new", Options::keeping_backup(scan_staged_files));
+        SCANNER.take();
+        replaced.unwrap_or_else(|error| panic!("share mode {share}: {error}"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert!(leftovers(dir.path()).is_empty(), "share mode {share}");
+    }
+}
+
 #[test]
 fn a_flush_that_fails_after_the_rename_still_counts_as_published() {
     for options in [

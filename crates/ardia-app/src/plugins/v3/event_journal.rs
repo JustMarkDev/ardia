@@ -1110,6 +1110,7 @@ mod tests {
         assert_eq!(next, 2201);
         reopened.flush();
         assert!(std::fs::metadata(&path).unwrap().len() <= MAX_JOURNAL_FILE_BYTES);
+        drop(file);
     }
 
     #[test]

@@ -12,7 +12,7 @@ pub fn new_file(path: &Path, private: bool) -> io::Result<File> {
         .open(path)
 }
 
-pub fn replace(from: &Path, to: &Path) -> io::Result<super::Moved> {
+pub fn replace(_staged: File, from: &Path, to: &Path) -> io::Result<super::Moved> {
     std::fs::rename(from, to).map(|()| super::Moved::settled())
 }
 

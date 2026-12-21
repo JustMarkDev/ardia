@@ -15,7 +15,11 @@ const RENAME_REPLACE_IF_EXISTS: u32 = 0x1;
 const RENAME_POSIX_SEMANTICS: u32 = 0x2;
 
 pub fn new_file(path: &Path, _private: bool) -> io::Result<File> {
-    OpenOptions::new().write(true).create_new(true).open(path)
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .access_mode(fs::DELETE | fs::FILE_GENERIC_WRITE)
+        .open(path)
 }
 
 const VERBATIM: &[u16] = &[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
@@ -51,11 +55,7 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
     ))
 }
 
-pub fn replace(from: &Path, to: &Path) -> io::Result<super::Moved> {
-    let staged = OpenOptions::new()
-        .access_mode(fs::DELETE | fs::FILE_GENERIC_WRITE)
-        .share_mode(fs::FILE_SHARE_READ | fs::FILE_SHARE_WRITE | fs::FILE_SHARE_DELETE)
-        .open(from)?;
+pub fn replace(staged: File, from: &Path, to: &Path) -> io::Result<super::Moved> {
     match rename_over_readers(&staged, &wide(to)?) {
         Ok(()) => Ok(super::Moved {
             settled: staged.sync_all(),

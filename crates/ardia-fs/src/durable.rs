@@ -122,26 +122,23 @@ fn read_bounded(path: &Path, max_bytes: u64) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-fn stage_backup(target: &Path, temp: &Path, valid: Validate) -> io::Result<bool> {
+fn stage_backup(target: &Path, temp: &Path, valid: Validate) -> io::Result<Option<File>> {
     let current = match read_bounded(target, MAX_BACKUP_CHECK_BYTES) {
         Ok(Some(bytes)) => bytes,
-        Ok(None) | Err(_) => return Ok(false),
+        Ok(None) | Err(_) => return Ok(None),
     };
     if !valid(&current) {
-        return Ok(false);
+        return Ok(None);
     }
     let copied = (|| {
         let mut copy = platform::new_file(temp, true)?;
         copy.write_all(&current)?;
-        copy.sync_all()
+        copy.sync_all()?;
+        Ok(copy)
     })();
-    match copied {
-        Ok(()) => Ok(true),
-        Err(error) => {
-            let _ = std::fs::remove_file(temp);
-            Err(error)
-        }
-    }
+    copied.map(Some).inspect_err(|_| {
+        let _ = std::fs::remove_file(temp);
+    })
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -238,8 +235,10 @@ fn sync_folder(folder: &Path) -> io::Result<()> {
     platform::sync_folder(folder)
 }
 
-fn publish(from: &Path, to: &Path) -> io::Result<io::Result<()>> {
-    let moved = platform::replace(from, to)?;
+fn publish(staged: File, from: &Path, to: &Path) -> io::Result<io::Result<()>> {
+    let moved = platform::replace(staged, from, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(from);
+    })?;
     #[cfg(any(test, feature = "test-hooks"))]
     let moved = Moved {
         settled: moved
@@ -307,7 +306,7 @@ fn execute(
     let backup_temp = temp_path(target, "bak").ok_or_else(no_name)?;
     let backup = backup_path(target).ok_or_else(no_name)?;
     let mut staged: Option<File> = None;
-    let mut backup_staged = false;
+    let mut backup_staged: Option<File> = None;
     let mut published = false;
     let mut outcome = Ok(());
     for step in options.plan().iter().take(steps) {
@@ -319,27 +318,24 @@ fn execute(
                     Ok(())
                 })
             }
-            Step::SyncNew => match staged.take() {
-                Some(file) => file.sync_all(),
-                None => Ok(()),
-            },
+            Step::SyncNew => staged.as_ref().map_or(Ok(()), File::sync_all),
             Step::StageBackup => match options.backup {
                 Some(valid) => stage_backup(target, &backup_temp, valid).map(|kept| {
                     backup_staged = kept;
                 }),
                 None => Ok(()),
             },
-            Step::PublishBackup if backup_staged => {
-                publish(&backup_temp, &backup).and_then(|settled| {
-                    backup_staged = false;
+            Step::PublishBackup => match backup_staged.take() {
+                Some(copy) => publish(copy, &backup_temp, &backup).flatten(),
+                None => Ok(()),
+            },
+            Step::PublishNew => match staged.take() {
+                Some(file) => publish(file, &new_temp, target).and_then(|settled| {
+                    published = true;
                     settled
-                })
-            }
-            Step::PublishBackup => Ok(()),
-            Step::PublishNew => publish(&new_temp, target).and_then(|settled| {
-                published = true;
-                settled
-            }),
+                }),
+                None => Err(io::ErrorKind::NotFound.into()),
+            },
             Step::SyncFolder => sync_folder_of(target, folder),
         };
         if outcome.is_err() {
@@ -352,9 +348,6 @@ fn execute(
     drop(staged);
     if outcome.is_err() && !published {
         let _ = std::fs::remove_file(&new_temp);
-    }
-    if backup_staged {
-        let _ = std::fs::remove_file(&backup_temp);
     }
     match outcome {
         Err(_) if published && strictness == Strictness::UnchangedOnError => Ok(()),
