@@ -1573,6 +1573,249 @@ class RulesetHoldTests(unittest.TestCase):
                     self.assertNotIn(f'profile.{op}', unsupported[platform])
 
 
+WIN_QUIT_HARNESS = r'''#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "ardia/desktop/ac_desktop_quit_stall.h"
+
+#define FROM_HERE 0
+struct NullLog {
+  template <class T> NullLog& operator<<(const T&) { return *this; }
+};
+#define LOG(severity) NullLog()
+
+int64_t now_ms = 0;
+bool trying_to_quit = true;
+int exits_ignoring_unload = 0;
+int blocking_downloads = 0;
+bool dialog_waiting = false;
+uint64_t open_tabs = 3;
+uint64_t answered = 0;
+std::vector<bool> reads_asked;
+std::vector<std::string> emitted;
+
+namespace base {
+struct TimeDelta {
+  int64_t ms = 0;
+  int64_t InMilliseconds() const { return ms; }
+};
+constexpr TimeDelta Milliseconds(int64_t ms) { return {ms}; }
+struct TimeTicks {
+  int64_t ms = 0;
+  static TimeTicks Now() { return {now_ms}; }
+  TimeDelta operator-(const TimeTicks& other) const { return {ms - other.ms}; }
+};
+template <class T> struct NoDestructor {
+  static_assert(!std::is_trivially_destructible_v<T>,
+                "T is trivially destructible; please use a function-local static of type T directly instead");
+  T value{};
+  T& operator*() { return value; }
+};
+struct CallbackListSubscription {
+  CallbackListSubscription() = default;
+  CallbackListSubscription(CallbackListSubscription&&) = default;
+  CallbackListSubscription& operator=(CallbackListSubscription&&) = default;
+  ~CallbackListSubscription() {}
+};
+inline std::function<void()> BindRepeating(void (*fn)()) { return fn; }
+inline std::function<void(bool)> BindRepeating(void (*fn)(bool)) { return fn; }
+struct RepeatingTimer {
+  bool running = false;
+  int64_t every_ms = 0;
+  std::function<void()> task;
+  void Start(int, TimeDelta delay, std::function<void()> fired) {
+    running = true;
+    every_ms = delay.ms;
+    task = std::move(fired);
+  }
+  void Stop() { running = false; }
+  void Fire() { if (running) task(); }
+};
+struct DictValue {
+  std::string event;
+  void Set(std::string_view, std::string_view value) { event = std::string(value); }
+};
+}
+
+namespace browser_shutdown {
+bool IsTryingToQuit() { return trying_to_quit; }
+}
+std::function<void(bool)> closing_all_browsers;
+namespace chrome {
+void ExitIgnoreUnloadHandlers() { ++exits_ignoring_unload; }
+base::CallbackListSubscription AddClosingAllBrowsersCallback(std::function<void(bool)> fn) {
+  closing_all_browsers = std::move(fn);
+  return {};
+}
+}
+
+enum class KeepAliveOrigin { APP_CONTROLLER };
+enum class KeepAliveRestartOption { DISABLED };
+struct ScopedKeepAlive {
+  ScopedKeepAlive(KeepAliveOrigin, KeepAliveRestartOption) {}
+};
+std::unique_ptr<ScopedKeepAlive>& KeepAlive() {
+  static std::unique_ptr<ScopedKeepAlive> keep_alive;
+  return keep_alive;
+}
+void Emit(std::string_view, base::DictValue payload) { emitted.push_back(payload.event); }
+
+namespace ardia::desktop {
+struct CommittedQuitWatch {
+  CommittedQuitState Read(bool host_asks_about_downloads) const {
+    reads_asked.push_back(host_asks_about_downloads);
+    return {.dialog_waiting = dialog_waiting ||
+                              NativeDownloadsPromptMayWait(host_asks_about_downloads, blocking_downloads),
+            .open = open_tabs,
+            .answered = answered};
+  }
+};
+}
+
+namespace {
+WINDOWS_QUIT_WATCH
+}
+
+constexpr int kTicksToBound =
+    static_cast<int>(ardia::desktop::kCommittedQuitStallLimitMs / ardia::desktop::kCommittedQuitStallCheckMs);
+
+void Tick(int ticks) {
+  for (int tick = 0; tick < ticks; ++tick) {
+    now_ms += QuitStillGoingWatch().every_ms;
+    QuitStillGoingWatch().Fire();
+  }
+}
+
+int main() {
+  WatchQuitCancelled();
+  assert(QuitStillGoingWatch().running && QuitStillGoingWatch().every_ms == ardia::desktop::kCommittedQuitStallCheckMs);
+  Tick(kTicksToBound - 1);
+  assert(exits_ignoring_unload == 0);
+  Tick(1);
+  assert(exits_ignoring_unload == 1 && !QuitWatch());
+  Tick(kTicksToBound * 3);
+  assert(exits_ignoring_unload == 1);
+
+  blocking_downloads = 2;
+  WatchQuitCancelled();
+  Tick(60 * 60 * 4);
+  assert(exits_ignoring_unload == 1 && QuitWatch());
+  blocking_downloads = 0;
+  Tick(kTicksToBound - 1);
+  assert(exits_ignoring_unload == 1);
+  Tick(1);
+  assert(exits_ignoring_unload == 2);
+
+  WatchQuitCancelled();
+  for (int tab = 0; tab < 40; ++tab) {
+    Tick(2);
+    ++answered;
+  }
+  Tick(kTicksToBound);
+  assert(exits_ignoring_unload == 2);
+  Tick(1);
+  assert(exits_ignoring_unload == 3);
+
+  dialog_waiting = true;
+  WatchQuitCancelled();
+  Tick(kTicksToBound * 10);
+  assert(exits_ignoring_unload == 3);
+  trying_to_quit = false;
+  Tick(1);
+  assert(!QuitStillGoingWatch().running && !QuitWatch() && !QuitStall().counting());
+  assert(!emitted.empty() && emitted.back() == "quitCancelled" && KeepAlive());
+  assert(exits_ignoring_unload == 3);
+
+  for (bool asked : reads_asked) assert(!asked);
+  std::printf("windows quit watch passed\\n");
+  return 0;
+}
+'''
+
+
+class CommittedQuitStallTests(unittest.TestCase):
+    def build_and_run(self, scratch, name, extra):
+        compiler = os.environ.get('CXX', 'c++')
+        flags = ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wconversion']
+        if compiler_is_clang(compiler):
+            flags += ['-Wshorten-64-to-32']
+        binary = pathlib.Path(scratch, name)
+        built = subprocess.run([compiler, *flags, *extra, '-I', str(SOURCE), str(ROOT / 'tests/quit_stall_test.cc'),
+                                '-o', str(binary)], capture_output=True, text=True, timeout=300)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertRegex(ran.stdout, r'^8 tests, \d+ checks, 0 failures$')
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_a_stalled_committed_quit_ends_at_the_bound_and_never_while_a_dialog_waits(self):
+        with tempfile.TemporaryDirectory(prefix='ardia-desktop-quit-stall-') as scratch:
+            self.build_and_run(scratch, 'quit_stall_test', ['-O1'])
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_windows_waits_out_its_native_downloads_prompt_and_ends_a_stalled_quit(self):
+        win = (WIN / 'main.cc').read_text()
+        start = win.index('constexpr base::TimeDelta kQuitCheckEvery =')
+        end = win.index('\n}\n\nvoid QuitApp() {', start)
+        with tempfile.TemporaryDirectory(prefix='ardia-win-quit-stall-') as scratch:
+            unit = pathlib.Path(scratch, 'win_quit.cc')
+            unit.write_text(WIN_QUIT_HARNESS.replace('WINDOWS_QUIT_WATCH', win[start:end]))
+            binary = pathlib.Path(scratch, 'win_quit')
+            compiler = os.environ.get('CXX', 'c++')
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE), str(unit),
+                                    '-o', str(binary)], capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+            self.assertIn('windows quit watch passed', ran.stdout)
+
+    def test_both_hosts_bound_their_committed_quit_and_drop_it_when_the_quit_ends(self):
+        linux = (LINUX / 'ac_linux_app_host.cc').read_text()
+        win = (WIN / 'main.cc').read_text()
+        core = (DESKTOP / 'ac_desktop_host_core.cc').read_text()
+        self.assertIn('TabModalDialogManager::FromWebContents', core)
+        self.assertIn('HasDialogOrPendingDialog()', core)
+        self.assertRegex(core, r'AppModalDialogQueue::GetInstance\(\)\s*->HasActiveDialog\(\)')
+        self.assertRegex(core, r'NativeDownloadsPromptMayWait\(\s*host_asks_about_downloads,\s*'
+                               r'DownloadCoreService::BlockingShutdownCountAllProfiles\(\)\)')
+        self.assertIn('void BeforeUnloadFired(bool proceed) override { ++*answered_; }', core)
+        self.assertIn('state.answered = answered_;', core)
+        commit = linux[linux.index('  void CommitQuit(bool restart) {'):]
+        commit = commit[:commit.index('\n  }\n')]
+        self.assertIn('WatchCommittedQuit(restart);', commit)
+        check = linux[linux.index('  void CheckCommittedQuit() {'):]
+        check = check[:check.index('\n  }\n')]
+        self.assertRegex(check, r'committed_quit_stall_\.Advance\(\s*elapsed_ms,\s*'
+                                r'committed_quit_watch_->Read\(ardia::LinuxQuitAsksAboutDownloads\(\)\)\)')
+        self.assertIn('chrome::ExitIgnoreUnloadHandlers();', check)
+        self.assertIn('chrome::RelaunchIgnoreUnloadHandlers();', check)
+        for name in ('  void StopLibrary() {', '  void FailStart(const std::string& reason) {',
+                     '  void OnClosingAllBrowsers(bool closing) {'):
+            body = linux[linux.index(name):]
+            self.assertIn('StopWatchingCommittedQuit();', body[:body.index('\n  }\n')], name)
+        watch = win[win.index('void WatchQuitCancelled() {'):]
+        self.assertIn('QuitStall().Commit(QuitWatch()->Read(kWindowsAsksAboutDownloadsItself));', watch[:watch.index('\n}\n')])
+        self.assertIn('constexpr bool kWindowsAsksAboutDownloadsItself = false;', win)
+        still = win[win.index('void CheckQuitStillGoing() {'):]
+        still = still[:still.index('\n}\n')]
+        self.assertRegex(still, r'QuitStall\(\)\.Advance\(elapsed_ms,\s*QuitWatch\(\)->Read\(kWindowsAsksAboutDownloadsItself\)\)')
+        self.assertIn('chrome::ExitIgnoreUnloadHandlers();', still)
+        cancelled = win[win.index('void QuitWasCancelled() {'):]
+        self.assertIn('QuitStall().Stop();', cancelled[:cancelled.index('\n}\n')])
+        self.assertIn('QuitApp();', win[win.index('void QuitAppWithExitCode('):])
+        quit_app = win[win.index('void QuitApp() {'):]
+        quit_app = quit_app[:quit_app.index('\n}\n')]
+        self.assertLess(quit_app.index('WatchQuitCancelled();'), quit_app.index('chrome::CloseAllBrowsersAndQuit();'))
+
+
 class DesktopProfileOpsTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_profile_info_set_flag_warm_spare_load_and_fetch_icon_policy(self):

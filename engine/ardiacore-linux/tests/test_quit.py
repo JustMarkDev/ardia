@@ -55,6 +55,9 @@ struct AppQuitState {
   bool quit_committed_ = true;
   std::unique_ptr<ScopedKeepAlive> keep_alive_;
   int cancelled = 0;
+  int committed_quit_watch_stops = 0;
+
+  void StopWatchingCommittedQuit() { ++committed_quit_watch_stops; }
 
   void Emit(std::string_view topic, base::DictValue payload) {
     assert(!quit_committed_ && keep_alive_);
@@ -83,8 +86,10 @@ int main() {
   AppQuitState app_quit;
   app_quit.OnClosingAllBrowsers(true);
   assert(app_quit.quit_committed_ && !app_quit.keep_alive_ && app_quit.cancelled == 0);
+  assert(app_quit.committed_quit_watch_stops == 0);
   app_quit.OnClosingAllBrowsers(false);
   assert(!app_quit.quit_committed_ && app_quit.keep_alive_ && app_quit.cancelled == 1);
+  assert(app_quit.committed_quit_watch_stops == 1);
   app_quit.OnClosingAllBrowsers(false);
   assert(app_quit.cancelled == 1);
 
@@ -238,6 +243,9 @@ struct LinuxAppHost {
   std::vector<std::string> bridge_events;
 
   void CheckTerminateHeld(uint64_t) {}
+  bool committed_quit_watched = false;
+  void WatchCommittedQuit(bool) { committed_quit_watched = true; }
+  void StopWatchingCommittedQuit() { committed_quit_watched = false; }
   void Emit(std::string_view topic, base::DictValue payload) {
     assert(topic == "bridge");
     const std::string* command = payload.FindString("command");

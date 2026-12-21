@@ -12,7 +12,9 @@
 
 #include "ardia/core/ac_hooks.h"
 #include "ardia/core/ac_launch_switches.h"
+#include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_memory_policy.h"
+#include "ardia/desktop/ac_desktop_quit_stall.h"
 #include "chrome/browser/ardia/ac_cli_console_ring.h"
 #include "chrome/browser/ardia/ac_cli_lean_mode.h"
 #include "chrome/browser/ardia/ac_cli_tab_interceptors.h"
@@ -56,6 +58,7 @@
 #include "chrome/install_static/user_data_dir.h"
 #include "chrome/browser/chrome_browser_main.h"
 #include "chrome/browser/chrome_browser_main_extra_parts.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/application_lifetime_desktop.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -995,7 +998,8 @@ bool KeepAliveActive() {
 
 namespace {
 
-constexpr base::TimeDelta kQuitCheckEvery = base::Milliseconds(250);
+constexpr base::TimeDelta kQuitCheckEvery =
+    base::Milliseconds(ardia::desktop::kCommittedQuitStallCheckMs);
 
 base::CallbackListSubscription& ClosingAllBrowsersWatch() {
   static base::NoDestructor<base::CallbackListSubscription> watch;
@@ -1012,12 +1016,32 @@ bool& QuitPending() {
   return pending;
 }
 
+ardia::desktop::CommittedQuitStall& QuitStall() {
+  static ardia::desktop::CommittedQuitStall stall;
+  return stall;
+}
+
+std::unique_ptr<ardia::desktop::CommittedQuitWatch>& QuitWatch() {
+  static base::NoDestructor<std::unique_ptr<ardia::desktop::CommittedQuitWatch>>
+      watch;
+  return *watch;
+}
+
+constexpr bool kWindowsAsksAboutDownloadsItself = false;
+
+base::TimeTicks& QuitStallChecked() {
+  static base::TimeTicks checked;
+  return checked;
+}
+
 void QuitWasCancelled() {
   if (!QuitPending()) {
     return;
   }
   QuitPending() = false;
   QuitStillGoingWatch().Stop();
+  QuitStall().Stop();
+  QuitWatch().reset();
   if (!KeepAlive()) {
     KeepAlive() = std::make_unique<ScopedKeepAlive>(
         KeepAliveOrigin::APP_CONTROLLER, KeepAliveRestartOption::DISABLED);
@@ -1036,7 +1060,21 @@ void OnClosingAllBrowsersChanged(bool closing) {
 void CheckQuitStillGoing() {
   if (!browser_shutdown::IsTryingToQuit()) {
     QuitWasCancelled();
+    return;
   }
+  const base::TimeTicks now = base::TimeTicks::Now();
+  const int64_t elapsed_ms =
+      (now - std::exchange(QuitStallChecked(), now)).InMilliseconds();
+  if (!QuitWatch() ||
+      !QuitStall().Advance(elapsed_ms,
+                           QuitWatch()->Read(kWindowsAsksAboutDownloadsItself))) {
+    return;
+  }
+  QuitWatch().reset();
+  LOG(ERROR) << "Ardia: the committed quit made no progress for "
+             << ardia::desktop::kCommittedQuitStallLimitMs
+             << " ms with no dialog waiting; closing without unload handlers";
+  chrome::ExitIgnoreUnloadHandlers();
 }
 
 void WatchQuitCancelled() {
@@ -1047,6 +1085,9 @@ void WatchQuitCancelled() {
         base::BindRepeating(&OnClosingAllBrowsersChanged));
   }
   QuitPending() = true;
+  QuitStallChecked() = base::TimeTicks::Now();
+  QuitWatch() = std::make_unique<ardia::desktop::CommittedQuitWatch>();
+  QuitStall().Commit(QuitWatch()->Read(kWindowsAsksAboutDownloadsItself));
   QuitStillGoingWatch().Start(FROM_HERE, kQuitCheckEvery,
                               base::BindRepeating(&CheckQuitStillGoing));
 }

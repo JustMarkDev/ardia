@@ -3,12 +3,14 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "ardia/desktop/ac_desktop_quit_stall.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "base/auto_reset.h"
 #include "base/functional/callback.h"
@@ -40,6 +42,21 @@ class WebContents;
 namespace ardia::desktop {
 
 inline constexpr char kDesktopOfferedPrefix[] = "ardiacore:";
+
+class CommittedQuitWatch {
+ public:
+  CommittedQuitWatch();
+  CommittedQuitWatch(const CommittedQuitWatch&) = delete;
+  CommittedQuitWatch& operator=(const CommittedQuitWatch&) = delete;
+  ~CommittedQuitWatch();
+
+  CommittedQuitState Read(bool host_asks_about_downloads) const;
+
+ private:
+  class AnswerCounter;
+  uint64_t answered_ = 0;
+  std::vector<std::unique_ptr<AnswerCounter>> counters_;
+};
 
 struct DesktopOffer {
   base::WeakPtr<content::WebContents> contents;

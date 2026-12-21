@@ -12,6 +12,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/download/download_core_service.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -27,6 +28,8 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
 #include "chrome/browser/ui/unload_controller.h"
 #include "chrome/common/pref_names.h"
+#include "components/javascript_dialogs/app_modal_dialog_queue.h"
+#include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "components/performance_manager/public/decorators/page_live_state_decorator.h"
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
@@ -37,6 +40,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
@@ -45,6 +49,58 @@
 #include "url/gurl.h"
 
 namespace ardia::desktop {
+
+class CommittedQuitWatch::AnswerCounter : public content::WebContentsObserver {
+ public:
+  AnswerCounter(content::WebContents* contents, uint64_t* answered)
+      : content::WebContentsObserver(contents), answered_(answered) {}
+
+  void BeforeUnloadFired(bool proceed) override { ++*answered_; }
+
+ private:
+  raw_ptr<uint64_t> answered_;
+};
+
+CommittedQuitWatch::CommittedQuitWatch() {
+  GlobalBrowserCollection::GetInstance()->ForEach(
+      [this](BrowserWindowInterface* browser) {
+        TabStripModel* tabs = browser ? browser->GetTabStripModel() : nullptr;
+        for (int index = 0; tabs && index < tabs->count(); ++index) {
+          counters_.push_back(std::make_unique<AnswerCounter>(
+              tabs->GetWebContentsAt(index), &answered_));
+        }
+        return true;
+      });
+}
+
+CommittedQuitWatch::~CommittedQuitWatch() = default;
+
+CommittedQuitState CommittedQuitWatch::Read(
+    bool host_asks_about_downloads) const {
+  CommittedQuitState state;
+  state.answered = answered_;
+  state.dialog_waiting =
+      javascript_dialogs::AppModalDialogQueue::GetInstance()
+          ->HasActiveDialog() ||
+      NativeDownloadsPromptMayWait(
+          host_asks_about_downloads,
+          DownloadCoreService::BlockingShutdownCountAllProfiles());
+  GlobalBrowserCollection::GetInstance()->ForEach(
+      [&state](BrowserWindowInterface* browser) {
+        ++state.open;
+        TabStripModel* tabs = browser ? browser->GetTabStripModel() : nullptr;
+        for (int index = 0; tabs && index < tabs->count(); ++index) {
+          ++state.open;
+          javascript_dialogs::TabModalDialogManager* dialogs =
+              javascript_dialogs::TabModalDialogManager::FromWebContents(
+                  tabs->GetWebContentsAt(index));
+          state.dialog_waiting = state.dialog_waiting ||
+                                 (dialogs && dialogs->HasDialogOrPendingDialog());
+        }
+        return true;
+      });
+  return state;
+}
 
 DesktopHostCore::DesktopHostCore() = default;
 DesktopHostCore::~DesktopHostCore() = default;
