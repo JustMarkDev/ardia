@@ -850,6 +850,52 @@ fn the_strip_hover_card_shows_the_host_unless_the_full_url_is_chosen() {
 }
 
 #[gpui::test]
+fn the_strip_hover_card_cuts_its_hole_in_the_native_page_below_the_strip(cx: &mut TestAppContext) {
+    let b = H(Browser::open_with(cx, |host| host.enable_page_slots()));
+    let first = b.active();
+    let other = b.new_tab(cx, "https://other.test/");
+    b.activate(cx, &first);
+    b.keys(cx, "shift-cmd-s");
+    let chip = b.box_of(cx, "strip-tab", &other);
+    let mut v = b.visual(cx);
+    hover_wait(&mut v, chip.center(), 1., 1500);
+    let card = v.debug_bounds("strip-hover-card").expect("card");
+    let scale = v.update(|window, _| window.scale_factor()) as f64;
+    drop(v);
+    let (_, page) = b
+        .host
+        .measured_page_slots()
+        .into_iter()
+        .find(|(tab, _)| *tab == first)
+        .expect("the active page has a native slot");
+    let device = |value: Pixels| f64::from(value) * scale;
+    let (card_left, card_right) = (device(card.left()), device(card.right()));
+    let card_bottom = device(card.bottom());
+    assert!(
+        device(card.top()) < page.y + 1.0 && card_bottom > page.y + 10.0,
+        "the card reaches down over the page: {card:?} {page:?}"
+    );
+    let holes = b.host.measured_page_holes_for(&first);
+    let cut = |x: f64, y: f64| {
+        holes.iter().any(|hole| {
+            let f = hole.frame;
+            x >= f.x && x < f.x + f.width && y >= f.y && y < f.y + f.height
+        })
+    };
+    let middle = (card_left + card_right) / 2.0;
+    for y in [
+        page.y + 1.0,
+        (page.y + card_bottom) / 2.0,
+        card_bottom - 4.0,
+    ] {
+        assert!(
+            cut(middle, y),
+            "the page under the strip card at y {y} is cut away so the card shows over it: {holes:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn strip_hover_card_follows_setting_timing_switching_and_press(cx: &mut TestAppContext) {
     let (b, a, c) = strip_with_two_tabs(cx);
     let (chip_a, chip_b, strip) = (

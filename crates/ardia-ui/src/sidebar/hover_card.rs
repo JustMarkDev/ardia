@@ -778,7 +778,6 @@ fn card_container(
         .id(id)
         .debug_selector(move || selector.into())
         .occlude()
-        .child(crate::content::web_slot::page_hole(radius::card()))
         .on_hover(card_hover(key.to_owned(), generation))
         .when(independent, |this| {
             this.hover_listener_mode(gpui::HoverListenerMode::InputModalityIndependent)
@@ -1043,7 +1042,9 @@ fn card_for(c: &Chrome, tab: &Arc<Tab>) -> Option<AnyElement> {
         false,
     );
     let panel = match own_surface {
-        Some(body) => panel.child(body),
+        Some(body) => panel
+            .child(crate::content::web_slot::page_hole(radius::card()))
+            .child(body),
         None => {
             let measured = with_state(key, |s| s.card);
             let origin = [x / scale, y / scale];
@@ -1136,6 +1137,7 @@ fn card_shell(
         state.generation,
         true,
     )
+    .child(crate::content::web_slot::page_hole(radius::card()))
     .child(body());
     Some(present_card(window_key, x, y, panel))
 }
