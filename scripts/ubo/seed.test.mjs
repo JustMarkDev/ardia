@@ -28,11 +28,31 @@ function storage(overrides = {}) {
   return { ...base, ...overrides };
 }
 
-async function runLoader({ stored = {}, seed = { env: ENV, storage: storage() }, languages = ["en"], appVersion = VERSION, env = ENV, seedMissing = false } = {}) {
+function cachePatch(script) {
+  return script.match(/"""( +async seedFilteringEngines\(storage\) \{[\s\S]*?\n        \},)\n/)[1];
+}
+
+async function runLoader({ failure, stored = {}, seed = { env: ENV, storage: storage() }, languages = ["en"], appVersion = VERSION, env = ENV, seedMissing = false } = {}) {
   const loader = patchStart(START, UBO).split("µb.isReadyPromise")[0];
   const writes = [];
   const fetched = [];
-  const vAPI = { T0: 0, app: { version: appVersion }, webextFlavor: { get env() { return [...env]; } }, storage: { get: async () => stored, set: async (bin) => void writes.push(bin) } };
+  const cached = [];
+  const cache = new Function("extensionStorage", "decompress", "idbStorage", `return { ${cachePatch(UBO)} }`);
+  const cacheStorage = cache({
+    async set(bin) {
+      if (failure === "save") throw new Error("storage full");
+      writes.push(bin);
+    },
+  }, async (bin, key) => {
+    if (failure === key) throw new Error("decode failed");
+    bin[key] = bin[key] && { decoded: bin[key] };
+  }, {
+    async set(bin) {
+      if (failure === "cache") throw new Error("no IndexedDB");
+      cached.push(bin);
+    },
+  });
+  const vAPI = { T0: 0, app: { version: appVersion }, webextFlavor: { get env() { return [...env]; } }, storage: { get: async () => stored } };
   const µb = { listMatchesEnvironment: (list) => typeof list.lang === "string" && list.lang.split(/\s+/).some((lang) => languages.includes(lang)) };
   const fetch = async (path) => {
     fetched.push(path);
@@ -43,14 +63,15 @@ async function runLoader({ stored = {}, seed = { env: ENV, storage: storage() },
     if (path === "/assets/assets.json") return { ok: true, json: async () => ASSETS };
     throw new Error(`unexpected fetch ${path}`);
   };
-  const run = new Function("vAPI", "µb", "fetch", "ubolog", `${loader}\nreturn ardiaSeedFromPackage();`);
-  await run(vAPI, µb, fetch, () => {});
-  return { writes, fetched };
+  const run = new Function("vAPI", "µb", "fetch", "ubolog", "cacheStorage", `${loader}\nreturn ardiaSeedFromPackage();`);
+  await run(vAPI, µb, fetch, () => {}, cacheStorage);
+  return { writes, fetched, cached };
 }
 
 test("both ubo.sh copies patch the same seed loader into start.js, ahead of uBlock Origin's start sequence", () => {
   const [gpui, ardiacore] = UBO_SCRIPTS.map((path) => seedLoaderPatch(readFileSync(path, "utf8")));
   assert.deepEqual(ardiacore, gpui);
+  assert.equal(cachePatch(readFileSync(UBO_SCRIPTS[1], "utf8")), cachePatch(UBO));
   const patched = patchStart(START, UBO);
   assert.match(patched, /const ardiaSeedFromPackage = async/);
   assert.ok(patched.indexOf(SEED_LOADER_CALL) < patched.indexOf("await µb.restoreAdminSettings();"));
@@ -65,6 +86,24 @@ test("an empty profile in an English locale takes the seed", async () => {
   assert.equal(writes.length, 1);
   assert.equal(writes[0].version, VERSION);
   assert.equal(writes[0][SELFIE_KEYS[0]], `selfie ${SELFIE_KEYS[0]}`);
+});
+
+test("the package primes IndexedDB with only the decoded engines and keeps the serialized fallback", async () => {
+  const { writes, cached } = await runLoader();
+  assert.deepEqual(writes, [storage()]);
+  assert.deepEqual(cached, [Object.fromEntries(SELFIE_KEYS.map((key) => [key, { decoded: storage()[key] }]))]);
+});
+
+test("a failed save or incomplete decode never publishes a partial engine cache", async () => {
+  for (const failure of ["save", "cache", ...SELFIE_KEYS]) {
+    const { writes, cached } = await runLoader({ failure });
+    assert.deepEqual(cached, []);
+    assert.deepEqual(writes, failure === "save" ? [] : [storage()]);
+  }
+  for (const key of SELFIE_KEYS) {
+    const seed = { env: ENV, storage: storage({ [key]: undefined }) };
+    assert.deepEqual((await runLoader({ seed })).cached, []);
+  }
 });
 
 test("the seed applies whatever order the environment lists its tokens in", async () => {
