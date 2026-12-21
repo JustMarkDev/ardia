@@ -1522,7 +1522,6 @@ impl LittleArdiaWindowView {
                 crate::window::layout::Rect::new(card.x, card.y, card.w, card.h),
                 tab,
                 false,
-                is_new_tab_page(Some(tab)),
             )
         });
         self.prompts_drawn = prompt_layer.is_some();

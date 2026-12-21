@@ -21,15 +21,14 @@ use crate::window::layout::Rect;
 
 pub const HIDDEN_ELEMENTS_POPOVER: &str = "hiddenElements";
 
-pub fn page_anchor(c: &Chrome, sidebar_toggle: bool) -> PageAnchor {
+pub fn page_anchor(c: &Chrome, page: Rect, sidebar_toggle: bool) -> PageAnchor {
     let has_toolbar = c.layout.toolbar > 0.0 && !c.layout.sidebar_shows_address();
-    let page = c.layout.page();
+    let row = ardia_theme::layout::toolbar::row(c.state.settings.compact_toolbar);
+    let in_lower_row = page.y > c.layout.page().y + 0.5;
     PageAnchor {
-        url_left: has_toolbar.then(|| {
-            c.layout.card.x
-                + ardia_theme::layout::toolbar::row(c.state.settings.compact_toolbar)
-                    .field_left(sidebar_toggle)
-                - page.x
+        url_left: has_toolbar.then(|| match in_lower_row {
+            true => row.field_left(false),
+            false => c.layout.card.x + row.field_left(sidebar_toggle) - page.x,
         }),
         sidebar_right: c.layout.trailing,
     }
@@ -73,13 +72,12 @@ pub fn page_layer(
     page: Rect,
     tab: &Tab,
     sidebar_toggle: bool,
-    new_tab_shown: bool,
 ) -> Option<AnyElement> {
     let place = PromptPlace {
         page: popover_page(c, page),
-        anchor: page_anchor(c, sidebar_toggle),
+        anchor: page_anchor(c, page, sidebar_toggle),
         corner_plate: crate::window::caption_buttons::page_corner_plate(c.layout),
-        new_tab_shown,
+        new_tab_shown: crate::content::toolbar::is_new_tab_page(Some(tab)),
     };
     let panel_open = c.window.chrome.popover.as_ref().is_some_and(|popover| {
         *popover == Popover::SiteControls
@@ -142,7 +140,7 @@ fn popover_place(c: &Chrome, page: Rect, popover: &Popover, sidebar_toggle: bool
     }
     PromptPlace {
         page,
-        anchor: page_anchor(c, sidebar_toggle),
+        anchor: page_anchor(c, c.layout.page(), sidebar_toggle),
         corner_plate: crate::window::caption_buttons::page_corner_plate(c.layout),
         new_tab_shown: false,
     }

@@ -178,6 +178,7 @@ mod sleeping_titles;
 mod space_colour;
 mod space_swipe_top_apps;
 mod split_cases;
+mod split_page_prompts;
 mod split_pane_handle;
 mod split_pane_replace;
 mod split_toggle;

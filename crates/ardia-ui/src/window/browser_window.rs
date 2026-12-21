@@ -6472,16 +6472,16 @@ impl BrowserWindowView {
                 }),
             )
             .when_some(
-                active.as_ref().filter(|_| stock_shown).and_then(|tab| {
-                    crate::site::render::page_layer(
-                        &chrome,
-                        &self.site,
-                        page,
-                        tab,
-                        sidebar_toggle,
-                        is_new_tab_page(Some(tab)),
-                    )
-                }),
+                self.prompt_target(&chrome, page, active.as_deref(), stock_shown)
+                    .and_then(|(tab, at)| {
+                        crate::site::render::page_layer(
+                            &chrome,
+                            &self.site,
+                            at,
+                            tab,
+                            sidebar_toggle,
+                        )
+                    }),
                 |this, prompts| this.child(prompts),
             )
             .when_some(peek_tab.as_ref(), |this, tab| {

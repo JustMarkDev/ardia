@@ -2,6 +2,7 @@ use ardia_engine::Rect as EngineRect;
 use ardia_state::TabId;
 use ardia_state::model::{EffectiveLayout, Orientation};
 use ardia_state::splits::{SplitSlot, SplitView as Split};
+use ardia_state::tabs::Tab;
 use gpui::{AnyElement as El, Corners, IntoElement, ParentElement, Pixels, Styled, Window, div};
 
 use crate::content::split_view::{Divider, build_split_geometry, cut, pane_rects, split_geometry};
@@ -359,6 +360,25 @@ impl BrowserWindowView {
             }
         }
         page
+    }
+    pub(crate) fn prompt_target<'a>(
+        &'a self,
+        c: &Chrome,
+        page: Rect,
+        active: Option<&'a Tab>,
+        shown: bool,
+    ) -> Option<(&'a Tab, Rect)> {
+        let active = active.filter(|_| shown)?;
+        Some(match self.state.fullscreen_tab(self.window_id.as_str()) {
+            Some(full) => (full, page),
+            None => (active, self.prompt_page(c, page, active)),
+        })
+    }
+    pub(crate) fn prompt_page(&self, c: &Chrome, page: Rect, tab: &Tab) -> Rect {
+        let pane = self.active_pane(page, &tab.id);
+        let local = Rect::new(pane.x - page.x, pane.y - page.y, pane.w, pane.h);
+        let bar = crate::content::toolbar::lower_pane_bar(c, tab, local);
+        Rect::new(pane.x, pane.y + bar, pane.w, (pane.h - bar).max(0.0))
     }
 }
 
