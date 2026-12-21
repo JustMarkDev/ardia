@@ -3009,6 +3009,7 @@ function checkRustStructure(paths, ceilings, source = read) {
   const oversized = new Map();
   const productionLines = { ...ceilings.productionLines };
   const structBools = { ...ceilings.structBools };
+  const structs = new Set();
   function check(remaining, key, count, limit) {
     if (count <= limit) return;
     const allowed = remaining[key] ?? limit;
@@ -3024,6 +3025,7 @@ function checkRustStructure(paths, ceilings, source = read) {
       testRoots.push(...outOfLineTestRoots(path, uncommented, code));
     }
     for (const match of code.matchAll(/\bstruct\s+((?:r#)?\w+)/g)) {
+      structs.add(`${path}::${match[1]}`);
       const open = structBodyStart(code, match.index + match[0].length);
       if (open < 0) continue;
       const fields = topLevelArgs(code.slice(open, closingBrace(code, open) + 1));
@@ -3037,6 +3039,8 @@ function checkRustStructure(paths, ceilings, source = read) {
     }
   }
   assert.deepEqual(changes, [], "split growing files or structs so they stay within scripts/gpui-structure-baseline.json");
+  const gone = [...Object.keys(productionLines).filter((path) => !paths.includes(path)), ...Object.keys(structBools).filter((name) => !structs.has(name))];
+  assert.deepEqual(gone, [], "delete the scripts/gpui-structure-baseline.json entries of files and structs that no longer exist");
 }
 
 const crateRustPaths = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "crates/*.rs"], { cwd: root, encoding: "utf8" })
@@ -3081,7 +3085,9 @@ test("the Rust ratchet catches new and growing files and structs at their exact 
   assert.throws(() => check(large + "fn one_more() {}", ceilings), /602 exceeds 601/);
   assert.throws(() => check(large.replace("d: bool", "d: bool, e: bool"), ceilings), /5 exceeds 4/);
   check(large, { ...ceilings, productionLines: { [path]: 602 } });
-  check(lines, ceilings);
+  check(`${lines}struct Flags;`, ceilings);
+  assert.throws(() => check(lines, ceilings), /lib\.rs::Flags/);
+  assert.throws(() => check(flags + " }", { ...clean, productionLines: { "crates/demo/src/deleted.rs": 700 } }), /deleted\.rs/);
 });
 
 test("the Rust ratchet only exempts out-of-line modules that require test", () => {
