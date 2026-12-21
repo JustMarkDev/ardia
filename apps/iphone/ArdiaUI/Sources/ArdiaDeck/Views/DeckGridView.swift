@@ -13,6 +13,7 @@ struct DeckGridView: View {
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var position = ScrollPosition(idType: String.self)
+  @State private var slack: CGFloat = 0
 
   var body: some View {
     let layout = DeckGridLayout(geometry: geometry)
@@ -25,6 +26,7 @@ struct DeckGridView: View {
             layout: layout,
             isSelected: tab.id == deck.snapshot.selectedId,
             isHidden: tab.id == openingID || (tab.id == deck.draggingID && Self.tracksDragSessions),
+            isCovered: deck.menuCoveredID == tab.id,
             thumbnails: thumbnails,
             snapshot: deck.snapshot,
             morph: morph,
@@ -37,26 +39,28 @@ struct DeckGridView: View {
       }
       .padding(.horizontal, layout.side)
       .padding(.top, DeckGridLayout.topPadding)
+      .padding(.bottom, slack)
       .scrollTargetLayout()
     }
     .scrollPosition($position, anchor: .center)
     .contentMargins(.top, layout.top, for: .scrollContent)
     .contentMargins(.bottom, layout.bottom, for: .scrollContent)
-    .mask {
-      VStack(spacing: 0) {
-        Color.clear.frame(height: max(layout.top - DeckGridLayout.headerFade, 0))
-        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-          .frame(height: DeckGridLayout.headerFade)
-        Rectangle()
-      }
+    .onScrollGeometryChange(for: CGFloat.self) { scroll in
+      -scroll.contentOffset.y
+    } action: { _, top in
+      deck.gridContentTop = top
     }
+    .modifier(DeckGridFade(layout: layout))
     .scrollIndicators(.hidden)
     .scrollDismissesKeyboard(.immediately)
     .onAppear {
       if let selected = deck.snapshot.selectedId, deck.tabs.contains(where: { $0.id == selected }) {
         position.scrollTo(id: selected, anchor: .center)
+      } else if let last = deck.tabs.last {
+        position.scrollTo(id: last.id, anchor: .center)
       }
     }
+    .onChange(of: deck.tabs.count) { old, new in absorbLostRows(from: old, to: new, layout: layout) }
     .onChange(of: deck.query) { _, _ in
       if let last = deck.tabs.last { position.scrollTo(id: last.id) }
     }
@@ -64,11 +68,21 @@ struct DeckGridView: View {
 
   private var reflow: Animation { Motion.snap.animation(reduceMotion: reduceMotion) }
 
+  private func absorbLostRows(from old: Int, to new: Int, layout: DeckGridLayout) {
+    let lost = layout.rows(count: old) - layout.rows(count: new)
+    guard lost > 0 else { return }
+    var still = Transaction()
+    still.disablesAnimations = true
+    withTransaction(still) { slack += CGFloat(lost) * (layout.cellHeight + DeckGridLayout.rowSpacing) }
+    withAnimation(reflow) { slack = 0 }
+  }
+
   static var tracksDragSessions: Bool {
     if #available(iOS 27, *) { true } else { false }
   }
 
   private func drop(_ urls: [URL], on target: String) {
+    deck.beginArmedDrag()
     guard deck.draggingID != nil else {
       deck.openDropped(urls)
       return
@@ -86,6 +100,66 @@ struct DeckGridView: View {
     withAnimation(animation) { deck.close(tab.id) }
   }
 }
+struct DeckGridFade: ViewModifier {
+  let layout: DeckGridLayout
+
+  func body(content: Content) -> some View {
+    content.mask {
+      VStack(spacing: 0) {
+        Color.clear.frame(height: max(layout.top - DeckGridLayout.headerFade, 0))
+        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+          .frame(height: DeckGridLayout.headerFade)
+        Rectangle()
+      }
+    }
+  }
+}
+
+struct DeckGridPeek: View {
+  let tabs: [DeckTab]
+  let contentTop: CGFloat
+  let side: DeckSide
+  var hasGroups = false
+  let snapshot: DeckSnapshot
+  let geometry: DeckGeometry
+  let thumbnails: TabThumbnails
+
+  @State private var actions = DeckCardActions()
+
+  var body: some View {
+    let layout = DeckGridLayout(geometry: geometry)
+    ZStack(alignment: .topLeading) {
+      Color.clear
+      ForEach(layout.visibleSlots(count: tabs.count, contentTop: contentTop, height: geometry.height, width: geometry.width), id: \.index) { slot in
+        let tab = tabs[slot.index]
+        DeckGridTile(
+          tab: tab,
+          layout: layout,
+          isSelected: tab.id == snapshot.selectedId,
+          isHidden: false,
+          isInteractive: false,
+          thumbnails: thumbnails,
+          snapshot: snapshot,
+          morph: nil,
+          actions: actions,
+          onSwipeClose: { _, _ in }
+        )
+        .frame(width: layout.columnWidth, height: layout.cellHeight, alignment: .top)
+        .position(x: slot.center.x, y: slot.center.y)
+      }
+    }
+    .frame(width: geometry.width, height: geometry.height)
+    .modifier(DeckGridFade(layout: layout))
+    .overlay {
+      if tabs.isEmpty {
+        DeckEmptyState(side: side, query: "", hasGroups: hasGroups)
+          .position(x: geometry.width / 2, y: geometry.cardCenterY - 64)
+      }
+    }
+    .accessibilityHidden(true)
+  }
+}
+
 struct DeckDropHover: ViewModifier {
   let deck: DeckModel
   let target: String
@@ -94,7 +168,9 @@ struct DeckDropHover: ViewModifier {
   func body(content: Content) -> some View {
     if #available(iOS 27, *) {
       content.onDropSessionUpdated { session in
-        guard session.phase == .entering, deck.draggingID != nil else { return }
+        guard session.phase == .entering else { return }
+        deck.beginArmedDrag()
+        guard deck.draggingID != nil else { return }
         withAnimation(reflow) { _ = deck.dragOver(target) }
       }
     } else {

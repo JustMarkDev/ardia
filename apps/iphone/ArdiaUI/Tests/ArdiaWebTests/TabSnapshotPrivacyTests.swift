@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import ArdiaDesign
 import Foundation
 import Testing
 import UIKit
@@ -68,6 +69,20 @@ import UIKit
     #expect(store.snapshot(for: "kept") != nil)
     #expect(store.revision > before)
     #expect(store.snapshot(for: "never-saved") == nil)
+  }
+
+  @Test func `a page opened from its card shows the card's thumbnail until the full snapshot loads`() throws {
+    let store = TabSnapshotStore(directory: nil)
+    let card = try #require(image(width: 20, height: 40).cgImage)
+    store.thumbnails.provide(card, for: "opened")
+    #expect(store.image(for: "opened") == nil)
+    #expect(store.snapshot(for: "opened") != nil)
+    #expect(store.snapshot(for: "unknown") == nil)
+
+    store.store(image(), for: "private-tab", isPrivate: true)
+    store.thumbnails.provide(card, for: "private-tab")
+    store.forgetPrivate()
+    #expect(store.snapshot(for: "private-tab") == nil)
   }
 
   @Test func `memory holds snapshots up to a byte budget and lets the least recently shown go`() throws {

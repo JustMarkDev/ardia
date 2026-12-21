@@ -111,7 +111,7 @@ class CoreFlowTest {
 
         val second = Core.open(config(folder.root))
         val snapshot = second.tabs().snapshot()
-        assertEquals(listOf(b.id, a.id), second.tabs().deckOrder().map { it.id })
+        assertEquals(listOf(a.id, b.id), second.tabs().deckOrder().map { it.id })
         assertEquals(listOf(a.id, b.id), snapshot.open.sortedBy { it.position }.map { it.id })
         assertEquals(a.id, snapshot.selectedId)
         val restoredB = snapshot.open.first { it.id == b.id }

@@ -131,6 +131,24 @@ fn reopening_puts_the_tab_back_and_selects_it() {
 }
 
 #[test]
+fn selecting_keeps_the_deck_in_tab_order() {
+    let (mut data, a, b, c) = three();
+    let (private, _) = open(&mut data, "https://p.example/", 4, true, None);
+    let ids =
+        |data: &TabsData| -> Vec<String> { data.deck_order().into_iter().map(|t| t.id).collect() };
+    let before = ids(&data);
+    assert_eq!(
+        before,
+        vec![a.id.clone(), b.id.clone(), c.id, private.id.clone()]
+    );
+    select(&mut data, &a.id, 5);
+    select(&mut data, &b.id, 6);
+    select(&mut data, &private.id, 7);
+    select(&mut data, &a.id, 8);
+    assert_eq!(ids(&data), before);
+}
+
+#[test]
 fn reopening_after_close_all_restores_order_and_front_tab() {
     let (mut data, a, b, c) = three();
     select(&mut data, &c.id, 3);

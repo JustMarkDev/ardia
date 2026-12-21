@@ -1,9 +1,19 @@
 import ArdiaDesign
 import CoreGraphics
+import SwiftUI
 import Testing
 @testable import ArdiaDeck
 
 struct DeckLayoutTests {
+  @Test func `the grid counts a half filled last row as a row, so closing its only tile loses one`() {
+    let grid = DeckGridLayout(geometry: DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62))
+    #expect(grid.rows(count: 0) == 0)
+    #expect(grid.rows(count: 1) == 1)
+    #expect(grid.rows(count: 12) == 6)
+    #expect(grid.rows(count: 11) == 6)
+    #expect(grid.rows(count: 11) - grid.rows(count: 10) == 1)
+  }
+
   @Test func `the grid fits two 165 point columns on a 402 point phone`() {
     let grid = DeckGridLayout(geometry: DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62))
     #expect(grid.columns == 2)
@@ -20,14 +30,34 @@ struct DeckLayoutTests {
     #expect(grid.closeCenterInset == 18)
   }
 
+  @Test func `a sliding grid page builds only the tiles on screen, where the scrolled grid had them`() {
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    let grid = DeckGridLayout(geometry: geometry)
+    let row = grid.cellHeight + DeckGridLayout.rowSpacing
+    let top = grid.visibleSlots(count: 500, contentTop: grid.top, height: geometry.height, width: geometry.width)
+    #expect(top.first?.index == 0)
+    #expect(top.first?.center.x == DeckGridLayout.edge + grid.columnWidth / 2)
+    #expect(top.first?.center.y == grid.top + DeckGridLayout.topPadding + grid.cellHeight / 2)
+    let scrolled = grid.visibleSlots(count: 500, contentTop: grid.top - row * 100, height: geometry.height, width: geometry.width)
+    let landed = scrolled.first { $0.index == 200 }
+    #expect(landed?.center.y == top.first?.center.y)
+    #expect((scrolled.first?.index ?? 0) >= 190)
+    #expect(scrolled.count <= top.count + grid.columns)
+    #expect(scrolled.allSatisfy { $0.center.y + grid.cellHeight / 2 > 0 && $0.center.y - grid.cellHeight / 2 < geometry.height })
+    #expect(grid.visibleSlots(count: 0, contentTop: grid.top, height: geometry.height, width: geometry.width).isEmpty)
+  }
+
   @Test(arguments: [
     (CGFloat(10), CGFloat(600), true),
     (100, -300, false),
     (90, 0, true),
     (-90, 0, true),
     (40, 0, false),
+    (70, 0, true),
+    (55, 150, true),
+    (55, 0, false),
   ])
-  func `grid swipe closes on velocity or past half the tile`(dx: CGFloat, velocity: CGFloat, closes: Bool) {
+  func `grid swipe closes on velocity or when its momentum carries past two fifths of the tile`(dx: CGFloat, velocity: CGFloat, closes: Bool) {
     #expect(DeckGridLayout.swipeCloses(dx: dx, velocity: velocity, width: 165) == closes)
   }
 
@@ -40,25 +70,37 @@ struct DeckLayoutTests {
   }
 
   @Test(arguments: [
-    (CGFloat(90), CGFloat(0), true),
-    (89, 0, false),
-    (30, -1400, true),
-    (40, -100, false),
+    (CGFloat(96), CGFloat(0), true),
+    (95, 0, false),
+    (32, -1400, true),
+    (30, -3000, false),
+    (44, -100, false),
     (392, -1400, true),
     (300, 250, false),
     (200, 120, true),
-    (60, -500, false),
-    (15, -1400, false),
-    (16, -900, true),
+    (60, -240, true),
+    (60, -200, false),
+    (80, -200, true),
   ])
-  func `the pull lands past 90 points or on a 900 point flick, and a downward fling vetoes it`(travel: CGFloat, velocityY: CGFloat, lands: Bool) {
+  func `the pull lands where its momentum would carry it past 96 points, never on a twitch, and a downward fling vetoes it`(travel: CGFloat, velocityY: CGFloat, lands: Bool) {
     #expect(DeckPullDecision.lands(travel: travel, velocityY: velocityY) == lands)
   }
 
-  @Test func `pull travel starts once the finger clears the 22 point activation`() {
-    #expect(DeckPullDecision.travel(finger: 10) == 0)
-    #expect(DeckPullDecision.travel(finger: 22) == 0)
-    #expect(DeckPullDecision.travel(finger: 142) == 120)
+  @Test(arguments: [
+    (CGFloat(50), CGFloat(0), true, true),
+    (50, 119, true, true),
+    (50, 120, true, false),
+    (50, 0, false, false),
+    (120, 0, false, true),
+  ])
+  func `an armed pull lands unless the finger is heading back down`(travel: CGFloat, velocityY: CGFloat, armed: Bool, lands: Bool) {
+    #expect(DeckPullDecision.releaseLands(travel: travel, velocityY: velocityY, armed: armed) == lands)
+  }
+
+  @Test func `pull travel follows the finger from the first point with no dead zone`() {
+    #expect(DeckPullDecision.travel(finger: -4) == 0)
+    #expect(DeckPullDecision.travel(finger: 1) == 1)
+    #expect(DeckPullDecision.travel(finger: 120) == 120)
   }
 
   @Test func `the bar glyphs fade from 8 to 44 points of lift and the deck ghosts arrive from 36 to 66`() {
@@ -93,6 +135,46 @@ struct DeckLayoutTests {
     let out = DeckPull.tuck(behind: behind, slot: slot, slotScale: 0.9, reveal: 1)
     #expect(out.center == CGPoint(x: slot.midX, y: slot.midY))
     #expect(out.scale == 0.9)
+    let early = (1...6).map { DeckPull.staggered(0.5, distance: $0) }
+    #expect(early[0] < 0.5 && early[0] > 0.45)
+    #expect(zip(early, early.dropFirst(3)).allSatisfy { $0 > $1 + 0.1 })
+    #expect(early[3] == early[5])
+    #expect((1...8).allSatisfy { DeckPull.staggered(1, distance: $0) == 1 && DeckPull.staggered(0, distance: $0) == 0 })
+  }
+
+  @Test(arguments: [CGFloat(0), -1.4, 1, 2.3])
+  func `a card's title and close button stay on the card while the page slides, the card lifts or it fans out of the pull`(relative: CGFloat) {
+    let g = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    let resting = g.header(relative, isLast: false)
+    for slide in [CGFloat(0), -180, 402] {
+      for lift in [CGFloat(0), -90] {
+        for reveal in [nil, CGFloat(0), 0.35, 1] {
+          let tuck = reveal.map { DeckCardTuck(behind: relative - 1, reveal: $0) }
+          let pose = g.cardPose(relative, isLast: false, lift: lift, slide: slide, tuck: tuck)
+          #expect(abs(pose.header.left - DeckHeaderLayout.inset - pose.frame.minX) < 0.001)
+          #expect(abs(pose.header.available - resting.available) < 0.001)
+          #expect(abs(pose.frame.width - g.cardWidth * pose.scale) < 0.001)
+        }
+      }
+    }
+    let settled = g.cardPose(relative, isLast: false, tuck: DeckCardTuck(behind: relative - 1, reveal: 1))
+    let idle = g.cardPose(relative, isLast: false)
+    #expect(idle.frame == g.cardFrame(relative) && abs(idle.header.left - resting.left) < 0.001 && abs(idle.header.available - resting.available) < 0.001)
+    #expect(abs(settled.frame.minX - idle.frame.minX) < 0.001 && abs(settled.frame.minY - idle.frame.minY) < 0.001)
+    #expect(abs(settled.frame.width - idle.frame.width) < 0.001 && abs(settled.header.left - idle.header.left) < 0.001)
+  }
+
+  @Test func `a pressed card takes its title and close button in with it, keeping the same gap in proportion`() {
+    let g = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    for relative in [CGFloat(0), -1, 1] {
+      let rest = g.cardPose(relative, isLast: false)
+      let held = g.cardPose(relative, isLast: false, press: 0.97)
+      #expect(abs(held.frame.midX - rest.frame.midX) < 0.001 && abs(held.frame.midY - rest.frame.midY) < 0.001)
+      #expect(abs(held.frame.width - rest.frame.width * 0.97) < 0.001 && abs(held.scale - rest.scale * 0.97) < 0.001)
+      #expect(abs((held.header.left - held.frame.minX) - (rest.header.left - rest.frame.minX) * 0.97) < 0.001)
+      #expect(abs((held.frame.minY - held.headerBottom) - (rest.frame.minY - rest.headerBottom) * 0.97) < 0.001)
+      #expect(held.header.available == rest.header.available && held.headerScale == 0.97)
+    }
   }
 
   @Test func `the pull rubber bands past the card and a held pose maps back to its travel`() {
@@ -147,5 +229,40 @@ struct DeckLayoutTests {
     #expect(DeckOrder.moving(last.id, before: last.before, in: ["d", "a", "b", "c"]) == original)
     #expect(DeckOrder.restore("b", in: original, original: original) == nil)
     #expect(DeckOrder.move("b", over: "b", in: original) == nil)
+  }
+
+  @Test func `a pulled card's title arrives with the card, fully shown before the landing spring's tail`() {
+    #expect(DeckHeaderLayout.arrival(pull: 0) == 0)
+    #expect(DeckHeaderLayout.arrival(pull: 0.6) == 0)
+    #expect(DeckHeaderLayout.arrival(pull: 0.96) == 1)
+    #expect(DeckHeaderLayout.arrival(pull: 1) == 1)
+    let steps = stride(from: 0.0, through: 1.0, by: 0.05).map { DeckHeaderLayout.arrival(pull: CGFloat($0)) }
+    #expect(zip(steps, steps.dropFirst()).allSatisfy { $0 <= $1 })
+  }
+
+  @Test func `an opening card's title fades over a tenth of a second and is gone well before the page fills the screen`() {
+    let curve = SpringValue(from: 1, target: 0, velocity: -DeckPull.openLaunch, token: DeckPull.open)
+    let fades = (1...120).map { DeckHeaderLayout.departure(open: CGFloat(curve.value(at: Double($0) / 120))) }
+    #expect(zip(fades, fades.dropFirst()).allSatisfy { $0 >= $1 })
+    #expect(fades.filter { $0 > 0 && $0 < 1 }.count >= 12)
+    #expect(DeckHeaderLayout.departure(open: 0.3) == 0)
+  }
+
+  @Test func `opening a card closes the last pixels quickly without a visible overshoot`() {
+    let gap = 874.0
+    let curve = SpringValue(from: 1, target: 0, velocity: -DeckPull.openLaunch, token: DeckPull.open)
+    let positions = (1...240).map { curve.value(at: Double($0) / 240) * gap }
+    #expect(positions.allSatisfy { $0 > -0.5 })
+    #expect(abs(curve.value(at: 0.45)) * gap < 1)
+  }
+
+  @Test func `a card's visible slice ends where the next card covers it and keeps its pressed corners`() {
+    let bounds = CGRect(x: 0, y: 0, width: 300, height: 600)
+    let pressed = DeckCardOutline(size: bounds.size, scale: 0.9, corner: 40, visibleWidth: 200)
+    #expect(pressed.visible(in: bounds) == CGRect(x: 15, y: 30, width: 200, height: 540))
+    #expect(pressed.radius(width: 200) == 36)
+    #expect(DeckCardOutline(size: bounds.size, corner: 40).visible(in: bounds) == bounds)
+    #expect(DeckCardOutline(size: bounds.size, corner: 40, visibleWidth: 900).visible(in: bounds) == bounds)
+    #expect(DeckCardOutline(size: bounds.size, corner: 40, visibleWidth: 30).radius(width: 30) == 15)
   }
 }

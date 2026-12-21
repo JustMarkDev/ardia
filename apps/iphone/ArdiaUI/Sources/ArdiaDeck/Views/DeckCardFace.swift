@@ -9,7 +9,9 @@ struct DeckCardFace: View {
 
   @State private var snapshot: CGImage?
   @State private var shown: Bool
+  @State private var settled: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.deckFaceIsStill) private var isStill
 
   init(tab: DeckTab, thumbnails: TabThumbnails, pixelWidth: Int) {
     self.tab = tab
@@ -18,6 +20,7 @@ struct DeckCardFace: View {
     let cached = tab.isPrivate ? nil : thumbnails.latest(tab.id)
     _snapshot = State(initialValue: cached)
     _shown = State(initialValue: cached != nil)
+    _settled = State(initialValue: cached != nil || tab.isPrivate)
   }
 
   var body: some View {
@@ -25,7 +28,9 @@ struct DeckCardFace: View {
       if tab.isPrivate {
         IncognitoCardFace(tab: tab)
       } else {
+        PlainCardFace.fill
         PlainCardFace(tab: tab)
+          .opacity(settled || isStill ? 1 : 0)
       }
       if let snapshot {
         Image(decorative: snapshot, scale: 1)
@@ -43,12 +48,21 @@ struct DeckCardFace: View {
       let id = tab.id
       let width = pixelWidth
       let image = await thumbnails.load(id, maxPixel: width)
-      guard !Task.isCancelled, let image, image !== snapshot else { return }
+      guard !Task.isCancelled else { return }
+      guard let image else {
+        if !settled { withAnimation(reduceMotion ? nil : Motion.fade) { settled = true } }
+        return
+      }
+      guard image !== snapshot else { return }
       snapshot = image
       guard !shown else { return }
       withAnimation(reduceMotion ? nil : Motion.fade) { shown = true }
     }
   }
+}
+
+extension EnvironmentValues {
+  @Entry var deckFaceIsStill = false
 }
 
 struct PlainCardFace: View {

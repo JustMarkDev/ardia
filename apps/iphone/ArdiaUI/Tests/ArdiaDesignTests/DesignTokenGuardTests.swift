@@ -10,7 +10,6 @@ nonisolated struct DesignTokenGuardTests {
   static let legacyRawTypography: [String: Int] = [:]
 
   static let legacyHandBuiltControls: [String: Int] = [
-    "ArdiaDeck/Views/DeckSurface.swift": 1,
     "ArdiaSearch/Stage/SearchLeaves.swift": 1,
   ]
 

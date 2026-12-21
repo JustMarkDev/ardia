@@ -23,12 +23,15 @@ struct DeckSurface: View {
     ZStack {
       DeckShifted(deck: deck, geometry: geometry) { shift in
         DeckSurfaceBackdrop(deck: deck, geometry: geometry, shift: shift, incognito: incognito)
+          .environment(\.colorScheme, scheme)
       }
       DeckShifted(deck: deck, geometry: geometry) { shift in
         cards(shift: shift)
       }
       if let tab = openingTab, let pose = transition.pose {
         DeckOpeningCard(tab: tab, pose: pose, progress: transition.progress, thumbnails: thumbnails)
+          .frame(width: geometry.width, height: geometry.height)
+          .clipShape(DeckUncovered(covers: transition.covers))
       }
       DeckChromeLayer(deck: deck, transition: transition, geometry: geometry, onIncognito: onIncognito, onNewTab: onNewTab)
     }
@@ -36,10 +39,13 @@ struct DeckSurface: View {
     .frame(width: geometry.width, height: geometry.height)
     .dropDestination(for: URL.self) { urls, _ in
       deck.openDropped(urls)
+    } isTargeted: { targeted in
+      if targeted { deck.beginArmedDrag() }
     }
     .modifier(DeckDragSessionEnd(deck: deck))
     .modifier(DeckGroupEditorAlert(deck: deck))
   }
+
 
   private var hiddenID: String? {
     switch transition.phase {
@@ -51,6 +57,33 @@ struct DeckSurface: View {
   @ViewBuilder
   private func cards(shift: CGFloat) -> some View {
     ZStack {
+      currentPage(shift: shift)
+        .clipShape(DeckPageClip(dx: shift, bounded: DeckSurfaceBackdrop.hasPageBeside(deck: deck, shift: shift)))
+      if let leaving = deck.leaving {
+        DeckLeavingPeek(page: leaving, snapshot: deck.snapshot, layout: deck.layout, geometry: geometry, thumbnails: thumbnails)
+          .environment(\.colorScheme, leaving.isIncognito ? .dark : scheme)
+          .clipped()
+          .offset(x: shift + leaving.placement * geometry.width)
+          .allowsHitTesting(false)
+      } else if let neighbour = DeckSurfaceBackdrop.neighbourIndex(deck: deck, shift: shift) {
+        DeckNeighbourPeek(
+          tabs: deck.tabs(inSpaceAt: neighbour),
+          scroll: deck.restingScroll(inSpaceAt: neighbour),
+          snapshot: deck.snapshot,
+          geometry: geometry,
+          thumbnails: thumbnails,
+          offsets: deck.restingOffsets(inSpaceAt: neighbour)
+        )
+        .clipped()
+        .offset(x: shift + (shift < 0 ? geometry.width : -geometry.width))
+        .allowsHitTesting(false)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func currentPage(shift: CGFloat) -> some View {
+    ZStack {
       Group {
         switch deck.layout {
         case .stack:
@@ -61,18 +94,21 @@ struct DeckSurface: View {
             hiddenID: hiddenID,
             openingID: openingTab?.id,
             openingProgress: openingTab == nil ? 0 : transition.progress,
+            pullProgress: hiddenID == nil ? 1 : transition.progress,
+            pulledPose: hiddenID == nil || reduceMotion ? nil : transition.pose,
+            pulledUnderlay: DeckPull.underlay(covers: transition.covers),
             tuckReveal: transition.tuckReveal,
             shift: shift,
             morph: morph,
             actions: actions
           )
           .contentShape(.rect)
-          .onTapGesture(coordinateSpace: .local) { location in tap(at: location) }
           .gesture(
             DeckPanGesture(
-              shouldBegin: { point in driver.shouldBegin(at: point, deck: deck, geometry: geometry) },
-              onTouch: { point in driver.press(at: point, deck: deck, geometry: geometry) },
-              onEvent: { event in driver.handle(event, deck: deck, geometry: geometry, reduceMotion: reduceMotion) }
+              shouldBegin: { point in driver.shouldBegin(at: unshifted(point), deck: deck, geometry: geometry) },
+              onTouch: { point in driver.press(at: point.map(unshifted), deck: deck, geometry: geometry) },
+              onTap: { point in tap(at: unshifted(point)) },
+              onEvent: { event in driver.handle(unshifted(event), deck: deck, geometry: geometry, reduceMotion: reduceMotion) }
             )
           )
         case .grid:
@@ -84,6 +120,7 @@ struct DeckSurface: View {
             morph: morph,
             actions: actions
           )
+          .id(deck.pageKey)
           .offset(x: shift)
         }
       }
@@ -91,31 +128,36 @@ struct DeckSurface: View {
         DeckEmptyState(side: deck.side, query: deck.query, hasGroups: !deck.groups.isEmpty)
           .position(x: geometry.width / 2 + shift, y: geometry.cardCenterY - 64)
           .allowsHitTesting(false)
-      }
-      if let neighbour = DeckSurfaceBackdrop.neighbourIndex(deck: deck, shift: shift) {
-        DeckNeighbourPeek(
-          tabs: deck.tabs(inSpaceAt: neighbour),
-          scroll: deck.restingScroll(inSpaceAt: neighbour),
-          snapshot: deck.snapshot,
-          geometry: geometry,
-          thumbnails: thumbnails
-        )
-        .offset(x: shift + (shift < 0 ? geometry.width : -geometry.width))
-        .allowsHitTesting(false)
+          .transition(.opacity.animation(Motion.fade))
+          .zIndex(-1)
       }
     }
   }
 
+  private func unshifted(_ point: CGPoint) -> CGPoint {
+    guard deck.isPageMoving else { return point }
+    return CGPoint(x: point.x - CGFloat(deck.spaceShift.value), y: point.y)
+  }
+
+  private func unshifted(_ event: DeckPanEvent) -> DeckPanEvent {
+    guard event.phase == .began else { return event }
+    return DeckPanEvent(phase: event.phase, start: unshifted(event.start), translation: event.translation, velocity: event.velocity)
+  }
+
   private func tap(at location: CGPoint) {
     deck.press(nil)
+    deck.disarmDrag()
+    guard !driver.swallowsTap else { return }
     let scroll = CGFloat(deck.scroll.value)
     let tabs = deck.tabs
-    if let index = geometry.closeIndex(at: location, count: tabs.count, scroll: scroll) {
+    if let index = geometry.closeIndex(at: location, count: tabs.count, scroll: scroll, offset: deck.gapOffset(at:)) {
       actions.close(tabs[index])
       return
     }
-    guard let index = geometry.cardIndex(at: location, count: tabs.count, scroll: scroll) else { return }
-    actions.open(tabs[index], geometry.cardFrame(CGFloat(index) - scroll))
+    guard let index = geometry.cardIndex(at: location, count: tabs.count, scroll: scroll, offset: deck.gapOffset(at:)),
+          let frame = deck.cardFrame(of: tabs[index].id, geometry: geometry) else { return }
+    let shift = deck.isPageMoving ? CGFloat(deck.spaceShift.value) : 0
+    actions.open(tabs[index], frame.offsetBy(dx: shift, dy: 0))
   }
 }
 
@@ -127,9 +169,15 @@ private struct DeckDragSessionEnd: ViewModifier {
   func body(content: Content) -> some View {
     if #available(iOS 27, *) {
       content.onDragSessionUpdated { session in
-        guard case .ended(let operation) = session.phase else { return }
-        withAnimation(Motion.snap.animation(reduceMotion: reduceMotion)) {
-          deck.endDrag(landed: operation == .move || operation == .copy)
+        switch session.phase {
+        case .initial, .active:
+          deck.beginArmedDrag()
+        case .ended(let operation):
+          withAnimation(Motion.snap.animation(reduceMotion: reduceMotion)) {
+            deck.endDrag(landed: operation == .move || operation == .copy)
+          }
+        default:
+          break
         }
       }
     } else {
@@ -144,7 +192,7 @@ private struct DeckShifted<Content: View>: View {
   @ViewBuilder let content: (CGFloat) -> Content
 
   var body: some View {
-    content(deck.isSpacePaging ? CGFloat(deck.spaceShift.value) : 0)
+    content(deck.isPageMoving ? CGFloat(deck.spaceShift.value) : 0)
   }
 }
 
@@ -156,6 +204,10 @@ private struct DeckSurfaceBackdrop: View {
 
   @Environment(AppModel.self) private var app
 
+  static func hasPageBeside(deck: DeckModel, shift: CGFloat) -> Bool {
+    deck.leaving != nil || neighbourIndex(deck: deck, shift: shift) != nil
+  }
+
   static func neighbourIndex(deck: DeckModel, shift: CGFloat) -> Int? {
     guard deck.isSpacePaging, shift != 0 else { return nil }
     let index = deck.snapshot.currentSpaceIndex + (shift < 0 ? 1 : -1)
@@ -165,13 +217,13 @@ private struct DeckSurfaceBackdrop: View {
   var body: some View {
     let activeLook = deck.snapshot.currentSpace?.look ?? app.spaceLook
     ZStack {
-      DeckBackdrop(look: activeLook, incognito: false)
-      if let neighbour = Self.neighbourIndex(deck: deck, shift: shift) {
+      if let leaving = deck.leaving {
+        DeckBackdrop(look: leaving.look ?? activeLook, incognito: leaving.isIncognito)
+      } else if let neighbour = Self.neighbourIndex(deck: deck, shift: shift) {
         DeckBackdrop(look: deck.snapshot.spaces[neighbour].look, incognito: false)
-          .opacity(SpacePaging.revealed(shift: shift, width: geometry.width))
       }
-      DeckBackdrop(look: activeLook, incognito: true)
-        .opacity(incognito ? 1 : 0)
+      DeckBackdrop(look: activeLook, incognito: incognito)
+        .clipShape(DeckPageClip(dx: shift, bounded: Self.hasPageBeside(deck: deck, shift: shift)))
     }
   }
 }
@@ -211,6 +263,9 @@ struct DeckNeighbourPeek: View {
   let snapshot: DeckSnapshot
   let geometry: DeckGeometry
   let thumbnails: TabThumbnails
+  var side: DeckSide = .normal
+  var hasGroups = false
+  var offsets: [String: CGFloat] = [:]
 
   @State private var actions = DeckCardActions()
 
@@ -220,21 +275,23 @@ struct DeckNeighbourPeek: View {
       Color.clear
       ForEach(range, id: \.self) { index in
         let tab = tabs[index]
-        let relative = CGFloat(index) - scroll
+        let relative = CGFloat(index) - scroll + (offsets[tab.id] ?? 0)
+        let pose = geometry.cardPose(relative, isLast: index == tabs.count - 1)
         DeckCardView(
           tab: tab,
           placement: DeckCardPlacement(
-            frame: geometry.cardFrame(relative),
-            scale: geometry.pileScale(relative),
-            header: geometry.header(relative, isLast: index == tabs.count - 1),
+            frame: pose.frame,
+            scale: pose.scale,
+            header: pose.header,
             headerOpacity: 1,
-            zIndex: Double(index)
+            zIndex: Double(index),
+            dim: geometry.dim(relative),
+            headerBottom: pose.headerBottom
           ),
           size: CGSize(width: geometry.cardWidth, height: geometry.cardHeight),
           corner: geometry.cardCorner,
           isSelected: false,
           isHidden: false,
-          isPressed: false,
           thumbnails: thumbnails,
           snapshot: snapshot,
           morph: nil,
@@ -245,11 +302,59 @@ struct DeckNeighbourPeek: View {
     .frame(width: geometry.width, height: geometry.height)
     .overlay {
       if tabs.isEmpty {
-        DeckEmptyState(side: .normal, query: "")
+        DeckEmptyState(side: side, query: "", hasGroups: hasGroups)
           .position(x: geometry.width / 2, y: geometry.cardCenterY - 64)
       }
     }
     .accessibilityHidden(true)
+  }
+}
+
+nonisolated struct DeckPageClip: Shape {
+  var dx: CGFloat
+  var bounded = true
+
+  var animatableData: CGFloat {
+    get { dx }
+    set { dx = newValue }
+  }
+
+  func path(in rect: CGRect) -> Path {
+    guard bounded else { return Path(rect.insetBy(dx: -rect.width, dy: -rect.height)) }
+    return Path(rect.offsetBy(dx: dx, dy: 0))
+  }
+}
+
+struct DeckLeavingPeek: View {
+  let page: DeckLeavingPage
+  let snapshot: DeckSnapshot
+  let layout: DeckLayoutMode
+  let geometry: DeckGeometry
+  let thumbnails: TabThumbnails
+
+  var body: some View {
+    switch layout {
+    case .stack:
+      DeckNeighbourPeek(
+        tabs: page.tabs, scroll: page.scroll, snapshot: snapshot, geometry: geometry, thumbnails: thumbnails,
+        side: page.key.side, hasGroups: page.hasGroups, offsets: page.offsets
+      )
+    case .grid:
+      DeckGridPeek(
+        tabs: page.tabs, contentTop: page.gridContentTop, side: page.key.side, hasGroups: page.hasGroups,
+        snapshot: snapshot, geometry: geometry, thumbnails: thumbnails
+      )
+    }
+  }
+}
+
+nonisolated struct DeckUncovered: Shape {
+  let covers: [DeckTransitionCover]
+
+  func path(in rect: CGRect) -> Path {
+    covers.reduce(Path(rect)) { visible, cover in
+      visible.subtracting(Path(roundedRect: cover.frame, cornerRadius: cover.corner, style: .continuous))
+    }
   }
 }
 
@@ -258,6 +363,7 @@ struct DeckOpeningCard: View {
   let pose: DeckTransitionPose
   let progress: CGFloat
   let thumbnails: TabThumbnails
+  var shadowed = true
 
   @Environment(\.displayScale) private var displayScale
 
@@ -268,7 +374,7 @@ struct DeckOpeningCard: View {
       .frame(width: frame.width, height: frame.height)
       .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
       .background {
-        DeckCardShadow(corner: corner, opacity: DeckCardShadow.opacity * Float(progress))
+        DeckCardShadow(corner: corner, opacity: shadowed ? DeckCardShadow.opacity * Float(progress) : 0)
           .allowsHitTesting(false)
           .accessibilityHidden(true)
       }

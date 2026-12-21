@@ -46,6 +46,13 @@ public final class WebSession {
   @ObservationIgnored public var background: any BackgroundWork = ImmediateBackgroundWork()
   @ObservationIgnored private var keptTabIDs: Set<String>?
   @ObservationIgnored private var warmView: WKWebView?
+  @ObservationIgnored private lazy var preferences: WKPreferences = {
+    let preferences = WKPreferences()
+    preferences.isFraudulentWebsiteWarningEnabled = true
+    preferences.javaScriptCanOpenWindowsAutomatically = false
+    preferences.isElementFullscreenEnabled = true
+    return preferences
+  }()
   @ObservationIgnored public var pageStyle: UIUserInterfaceStyle = .unspecified {
     didSet { tabs.values.forEach { $0.webView?.overrideUserInterfaceStyle = pageStyle } }
   }
@@ -309,9 +316,7 @@ public final class WebSession {
     configuration.allowsAirPlayForMediaPlayback = true
     configuration.mediaTypesRequiringUserActionForPlayback = .audio
     configuration.upgradeKnownHostsToHTTPS = true
-    configuration.preferences.isFraudulentWebsiteWarningEnabled = true
-    configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-    configuration.preferences.isElementFullscreenEnabled = true
+    configuration.preferences = preferences
     configuration.dataDetectorTypes = [.phoneNumber, .address, .calendarEvent, .trackingNumber, .flightNumber]
     #if DEBUG
     if skipDataDetection { configuration.dataDetectorTypes = [] }

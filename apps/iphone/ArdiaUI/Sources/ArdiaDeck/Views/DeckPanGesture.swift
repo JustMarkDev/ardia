@@ -7,6 +7,7 @@ struct DeckPanGesture: UIGestureRecognizerRepresentable {
   var isEnabled = true
   var shouldBegin: (CGPoint) -> Bool = { _ in true }
   var onTouch: ((CGPoint?) -> Void)?
+  var onTap: ((CGPoint) -> Void)?
   var onEvent: (DeckPanEvent) -> Void
 
   final class Coordinator: NSObject, UIGestureRecognizerDelegate {
@@ -52,6 +53,12 @@ struct DeckPanGesture: UIGestureRecognizerRepresentable {
     } else {
       recognizer.onTouch = nil
     }
+    if let onTap {
+      let converter = context.converter
+      recognizer.onTap = { point in onTap(converter.convert(globalPoint: point)) }
+    } else {
+      recognizer.onTap = nil
+    }
   }
 
   func handleUIGestureRecognizerAction(_ recognizer: DeckPanRecognizer, context: Context) {
@@ -83,6 +90,7 @@ struct DeckPanGesture: UIGestureRecognizerRepresentable {
 
 final class DeckPanRecognizer: UIPanGestureRecognizer {
   var onTouch: ((CGPoint?) -> Void)?
+  var onTap: ((CGPoint) -> Void)?
 
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     super.touchesBegan(touches, with: event)
@@ -94,8 +102,12 @@ final class DeckPanRecognizer: UIPanGestureRecognizer {
   }
 
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+    let tapLocation = state == .possible && numberOfTouches <= 1 ? touches.first?.location(in: nil) : nil
     super.touchesEnded(touches, with: event)
     onTouch?(nil)
+    if let tapLocation {
+      onTap?(tapLocation)
+    }
   }
 
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {

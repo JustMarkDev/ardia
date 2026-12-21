@@ -8,6 +8,8 @@ struct DeckGridTile: View {
   let layout: DeckGridLayout
   let isSelected: Bool
   let isHidden: Bool
+  var isCovered = false
+  var isInteractive = true
   let thumbnails: TabThumbnails
   let snapshot: DeckSnapshot
   let morph: Namespace.ID?
@@ -34,54 +36,40 @@ struct DeckGridTile: View {
       }
       .frame(height: DeckGridLayout.headerRow, alignment: .bottom)
       .padding(.horizontal, Spacing.hairline)
+      .opacity(isHidden ? 0 : 1)
+      .animation(reduceMotion ? nil : Motion.fade, value: isHidden)
       Button {
         actions.open(tab, faceFrame)
       } label: {
-        DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(layout.columnWidth * displayScale))
-          .frame(width: layout.columnWidth, height: layout.faceHeight)
-          .clipShape(shape)
-          .overlay(
-            shape.strokeBorder(
-              isSelected ? AnyShapeStyle(accent) : AnyShapeStyle(SemanticColor.text.color.opacity(0.08)),
-              lineWidth: isSelected ? DeckGridLayout.selectedEdge : 0.5
-            )
-          )
-          .overlay(alignment: .bottomLeading) {
-            if let name = tab.groupName {
-              DeckGroupBadge(name: name)
-            }
-          }
+        face(accent: accent)
           .background {
             DeckCardShadow(corner: layout.corner, opacity: 0.12, radius: 14, offset: CGSize(width: 0, height: 4))
               .allowsHitTesting(false)
               .accessibilityHidden(true)
           }
           .modifier(DeckMorph(id: tab.id, namespace: morph))
-          .contentShape(.dragPreview, shape)
-          .contentShape(.contextMenuPreview, shape)
+          .opacity(isCovered ? 0 : 1)
+          .overlay {
+            if isInteractive {
+              DeckCardInteractions(
+                tab: tab,
+                snapshot: snapshot,
+                outline: DeckCardOutline(size: CGSize(width: layout.columnWidth, height: layout.faceHeight), corner: layout.corner),
+                drag: .tile,
+                actions: actions,
+                face: { face(accent: accent) }
+              )
+            }
+          }
           .contentShape(.interaction, shape)
       }
       .buttonStyle(.ardiaFilled)
       .overlay(alignment: .topTrailing) { closeButton }
-      .contextMenu {
-        DeckCardMenu(
-          tab: tab,
-          snapshot: snapshot,
-          onCopy: { actions.copy(tab) },
-          onPin: { actions.pin(tab) },
-          onMove: { space in actions.move(tab, space) },
-          onGroup: { command in actions.group(tab, command) },
-          onClose: { actions.close(tab) }
-        )
-      }
-      .onDrag {
-        actions.beginDrag(tab)
-        return Self.provider(for: tab)
-      }
+      .opacity(isHidden ? 0 : 1)
       .onGeometryChange(for: CGRect.self) { proxy in proxy.frame(in: .global) } action: { faceFrame = $0 }
     }
     .offset(x: swipe)
-    .opacity((isHidden ? 0 : 1) * DeckGridLayout.swipeOpacity(dx: swipe, width: layout.columnWidth))
+    .opacity(DeckGridLayout.swipeOpacity(dx: swipe, width: layout.columnWidth))
     .transition(.asymmetric(insertion: .opacity, removal: departure))
     .gesture(DeckPanGesture(rule: .horizontal(activation: DeckGridLayout.swipeActivation)) { event in handleSwipe(event) })
     .accessibilityElement(children: .ignore)
@@ -91,6 +79,24 @@ struct DeckGridTile: View {
     .accessibilityAction { actions.open(tab, faceFrame) }
     .accessibilityAction(named: "Close Tab") { actions.close(tab) }
     .modifier(DeckPinAction(tab: tab, snapshot: snapshot, actions: actions))
+  }
+
+  private func face(accent: Color) -> some View {
+    let shape = RoundedRectangle(cornerRadius: layout.corner, style: .continuous)
+    return DeckCardFace(tab: tab, thumbnails: thumbnails, pixelWidth: Int(layout.columnWidth * displayScale))
+      .frame(width: layout.columnWidth, height: layout.faceHeight)
+      .clipShape(shape)
+      .overlay(
+        shape.strokeBorder(
+          isSelected ? AnyShapeStyle(accent) : AnyShapeStyle(SemanticColor.text.color.opacity(0.08)),
+          lineWidth: isSelected ? DeckGridLayout.selectedEdge : 0.5
+        )
+      )
+      .overlay(alignment: .bottomLeading) {
+        if let name = tab.groupName {
+          DeckGroupBadge(name: name)
+        }
+      }
   }
 
   private var closeButton: some View {

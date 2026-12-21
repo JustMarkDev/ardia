@@ -35,7 +35,9 @@ public final class TabSnapshotStore: TabSnapshotProviding {
   public func snapshot(for tabID: String) -> Image? {
     let slot = slot(for: tabID)
     if memory.value(for: tabID) == nil { load(tabID) }
-    return slot.image
+    if let image = slot.image { return image }
+    guard !privateIDs.contains(tabID), let card = thumbnails.latest(tabID) else { return nil }
+    return Image(decorative: card, scale: 1)
   }
 
   public func image(for tabID: String) -> UIImage? {
@@ -87,7 +89,10 @@ public final class TabSnapshotStore: TabSnapshotProviding {
   }
 
   public func forgetPrivate() {
-    for id in privateIDs { forgetMemory(id) }
+    for id in privateIDs {
+      forgetMemory(id)
+      thumbnails.forget(id)
+    }
     privateIDs.removeAll()
     revision &+= 1
   }

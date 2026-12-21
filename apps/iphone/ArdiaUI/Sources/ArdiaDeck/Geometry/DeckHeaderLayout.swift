@@ -11,6 +11,14 @@ nonisolated public struct DeckHeaderLayout: Hashable, Sendable {
   public static let closeHit = HitTarget.minimum
   public static let closeGap: CGFloat = 6
   public static let closeShownFrom: CGFloat = 112
+
+  public static func arrival(pull progress: CGFloat) -> CGFloat {
+    min(max((progress - 0.6) / 0.35, 0), 1)
+  }
+
+  public static func departure(open progress: CGFloat) -> CGFloat {
+    min(max((progress - 0.3) / 0.65, 0), 1)
+  }
   public static let icon: CGFloat = 16
   public static let iconSpacing: CGFloat = 6
   public static let height: CGFloat = 20
@@ -56,10 +64,10 @@ extension DeckGeometry {
     return DeckHeaderLayout(cardLeft: frame.minX, visible: visibleWidth(relative, isLast: isLast))
   }
 
-  func closeIndex(at point: CGPoint, count: Int, scroll: CGFloat) -> Int? {
+  func closeIndex(at point: CGPoint, count: Int, scroll: CGFloat, offset: (Int) -> CGFloat = { _ in 0 }) -> Int? {
     guard count > 0 else { return nil }
     let index = Self.focusedIndex(scroll: scroll, count: count)
-    return closeHit(CGFloat(index) - scroll, isLast: index == count - 1, at: point) ? index : nil
+    return closeHit(CGFloat(index) - scroll + offset(index), isLast: index == count - 1, at: point) ? index : nil
   }
 
   public func closeHit(_ relative: CGFloat, isLast: Bool, at point: CGPoint, lift: CGFloat = 0) -> Bool {

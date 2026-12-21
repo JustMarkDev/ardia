@@ -66,6 +66,37 @@ struct MotionTests {
     #expect(abs(animator.velocity + 5) < 1e-9)
   }
 
+  @Test func `a spring whose first frame arrives late starts from that frame instead of skipping ahead`() {
+    var clock = 0.0
+    let animator = SpringAnimator(0, now: { clock })
+    let curve = SpringValue(from: 0, target: 1, velocity: 0, token: Motion.snap)
+    animator.animate(to: 1, velocity: 0, token: Motion.snap)
+    clock = 0.17
+    #expect(abs(animator.presented - curve.value(at: SpringAnimator.firstFrameLead)) < 1e-9)
+    animator.tick()
+    #expect(abs(animator.value - curve.value(at: SpringAnimator.firstFrameLead)) < 1e-9)
+    for frame in 1...240 where animator.isAnimating {
+      clock = 0.17 + Double(frame) / 120
+      animator.tick()
+    }
+    #expect(animator.value == 1 && !animator.isAnimating)
+  }
+
+  @Test func `a running spring keeps the wall clock on time and moves one long frame across a stall, even when caught between frames`() {
+    var clock = 0.0
+    let animator = SpringAnimator(0, now: { clock })
+    let curve = SpringValue(from: 0, target: 1, velocity: 0, token: Motion.snap)
+    animator.animate(to: 1, velocity: 0, token: Motion.snap)
+    clock = 0.008
+    animator.tick()
+    #expect(abs(animator.value - curve.value(at: 0.008)) < 1e-9)
+
+    clock = 0.2
+    let afterLongFrame = curve.value(at: 0.008 + SpringAnimator.longestFrame)
+    #expect(abs(animator.presented - afterLongFrame) < 1e-9)
+    #expect(abs(animator.stop() - afterLongFrame) < 1e-9)
+  }
+
   @Test func `stopping catches the spring where it is and a settled spring lands exactly`() {
     var clock = 0.0
     let animator = SpringAnimator(0, now: { clock })
@@ -77,8 +108,10 @@ struct MotionTests {
 
     var finished = false
     animator.animate(to: 0, velocity: -5, token: Motion.layout) { finished = true }
-    clock = 5
-    animator.tick()
+    for frame in 1...600 where animator.isAnimating {
+      clock = 0.1 + Double(frame) / 120
+      animator.tick()
+    }
     #expect(animator.value == 0 && !animator.isAnimating && finished)
   }
 
@@ -87,5 +120,46 @@ struct MotionTests {
     #expect(Motion.relativeVelocity(300, over: 0) == 0)
     #expect(Motion.relativeVelocity(9000, over: 10) == 30)
     #expect(Motion.relativeVelocity(-9000, over: 10) == -30)
+  }
+
+  @Test(arguments: [(12.0, 4.9), (3.6, 0.64), (20.0, 0.3), (6.0, 1.2)])
+  func `a fling keeps its release speed, never speeds up after the finger lifts and never overshoots`(speed: Double, distance: Double) {
+    let token = Motion.glide.momentum(-speed, from: distance, to: 0, restSpeed: 1)
+    let carried = token.landingVelocity(-speed, from: distance, to: 0)
+    #expect(abs(carried + speed) < 1e-9)
+    let curve = SpringValue(from: distance, target: 0, velocity: carried, token: token)
+    var previous = speed
+    for frame in 1...240 {
+      let time = Double(frame) / 120
+      let moving = -curve.velocity(at: time)
+      #expect(moving <= previous + 1e-9)
+      #expect(curve.value(at: time) >= -1e-9)
+      previous = moving
+    }
+    #expect(abs(curve.value(at: 2.5)) < 0.01)
+  }
+
+  @Test func `a release from rest or away from the target keeps the base spring`() {
+    #expect(Motion.glide.momentum(0, from: 0.4, to: 0, restSpeed: 1) == Motion.glide)
+    #expect(Motion.glide.momentum(3, from: 0.4, to: 0, restSpeed: 1) == Motion.glide)
+    #expect(Motion.glide.momentum(-5, from: 0, to: 0, restSpeed: 1) == Motion.glide)
+  }
+
+  @Test func `a spring launched from a gesture moves in the release frame itself and continues from the last finger move`() {
+    var clock = 0.0
+    let animator = SpringAnimator(0, now: { clock })
+    let curve = SpringValue(from: 0, target: 1, velocity: 6, token: Motion.glide)
+    clock = 0.016
+    animator.animate(to: 1, velocity: 6, token: Motion.glide, since: 0)
+    #expect(abs(animator.value - curve.value(at: 0.016)) < 1e-9)
+    animator.tick(at: 0.016 + 1.0 / 120)
+    #expect(abs(animator.value - curve.value(at: 0.016 + 1.0 / 120)) < 1e-9)
+    clock = 0.02
+    #expect(abs(animator.presented - animator.value) < 1e-9)
+
+    let late = SpringAnimator(0, now: { clock })
+    clock = 1
+    late.animate(to: 1, velocity: 6, token: Motion.glide, since: 0.2)
+    #expect(abs(late.value - curve.value(at: SpringAnimator.firstFrameLead)) < 1e-9)
   }
 }

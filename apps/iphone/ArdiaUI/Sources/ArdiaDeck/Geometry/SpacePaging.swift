@@ -31,8 +31,4 @@ nonisolated public enum SpacePaging {
   public static func aimed(dx: CGFloat, index: Int, count: Int, width: CGFloat) -> Int {
     target(dx: dx, velocity: 0, index: index, count: count, width: width)
   }
-
-  public static func revealed(shift: CGFloat, width: CGFloat) -> CGFloat {
-    min(abs(shift) / max(width, 1), 1)
-  }
 }

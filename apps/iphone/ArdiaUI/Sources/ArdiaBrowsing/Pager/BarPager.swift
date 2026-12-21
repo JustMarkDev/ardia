@@ -71,7 +71,7 @@ public final class BarPager {
       return steps
     }
     isMoving = true
-    offset.land(to: 0, velocity: Double(velocity), token: Motion.snap, reduceMotion: reduceMotion) { [weak self] in
+    offset.land(to: 0, velocity: Double(velocity), token: Motion.snap, reduceMotion: reduceMotion, since: SpringAnimator.releasedNow) { [weak self] in
       self?.settled()
     }
     return steps

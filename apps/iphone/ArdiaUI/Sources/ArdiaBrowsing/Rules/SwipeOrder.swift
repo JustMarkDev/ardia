@@ -1,15 +1,6 @@
 import ArdiaShell
 
 nonisolated enum SwipeOrder {
-  static func recency(_ tabs: [CoreTab], selectedId: String?) -> [CoreTab] {
-    tabs.enumerated().sorted { lhs, rhs in
-      if lhs.element.id == selectedId { return false }
-      if rhs.element.id == selectedId { return true }
-      if lhs.element.lastActiveMs != rhs.element.lastActiveMs { return lhs.element.lastActiveMs < rhs.element.lastActiveMs }
-      return lhs.offset < rhs.offset
-    }.map(\.element)
-  }
-
   static func scoped(_ tabs: [CoreTab], to scope: SpaceScope, keeping selectedId: String?) -> [CoreTab] {
     guard scope.isSplit else { return tabs }
     return tabs.filter { $0.id == selectedId || scope.contains($0) }

@@ -27,6 +27,16 @@ nonisolated public struct SpringToken: Hashable, Sendable {
 
   public var angularFrequency: Double { 2 * Double.pi / max(response, 0.001) }
 
+  public func momentum(_ velocity: Double, from: Double, to target: Double, restSpeed: Double) -> SpringToken {
+    let distance = abs(target - from)
+    let speed = velocity * (target - from >= 0 ? 1 : -1)
+    guard damping >= 1, velocity.isFinite, distance > 0, speed > 0 else { return self }
+    let decay = speed / distance
+    let omega = angularFrequency
+    let carried = decay >= omega ? decay : min(omega, max(2 * decay, omega / (1 + speed / max(restSpeed, 0.001))))
+    return SpringToken(response: 2 * Double.pi / carried, damping: damping)
+  }
+
   public func landingVelocity(_ velocity: Double, from: Double, to target: Double) -> Double {
     guard velocity.isFinite else { return 0 }
     let distance = target - from
@@ -63,8 +73,10 @@ nonisolated public enum Motion {
   public static let press = SpringToken(response: 0.1, damping: 1)
   public static let pressRelease = SpringToken(response: 0.18, damping: 1)
   public static let stage = SpringToken(response: 0.5, damping: 1)
+  public static let glide = SpringToken(response: 0.42, damping: 1)
 
   public static let pressMinimumHold: Duration = .milliseconds(70)
+  public static let pressDelayWhileScrolling: Duration = .milliseconds(150)
   public static let pressSlop: CGFloat = 10
 
   public static let fadeDuration = 0.15

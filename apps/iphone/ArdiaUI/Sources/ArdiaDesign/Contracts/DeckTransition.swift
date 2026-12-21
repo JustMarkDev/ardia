@@ -33,6 +33,16 @@ nonisolated public struct DeckTransitionPose: Hashable, Sendable {
   }
 }
 
+nonisolated public struct DeckTransitionCover: Hashable, Sendable {
+  public let frame: CGRect
+  public let corner: CGFloat
+
+  public init(frame: CGRect, corner: CGFloat) {
+    self.frame = frame
+    self.corner = corner
+  }
+}
+
 nonisolated public enum DeckTransitionPhase: Hashable, Sendable {
   case idle
   case pulling(tabID: String)
@@ -47,26 +57,45 @@ nonisolated public enum DeckTransitionOutcome: Hashable, Sendable {
 }
 
 nonisolated public enum DeckPullDecision {
-  public static let landTravel: CGFloat = 90
-  public static let activation: CGFloat = 22
+  public static let landTravel: CGFloat = 96
   public static let hysteresis: CGFloat = 12
   public static let downVeto: CGFloat = 250
-  public static let flick: CGFloat = 900
-  public static let flickTravel: CGFloat = 16
+  public static let flickTravel: CGFloat = 32
+  public static let projectionTime: CGFloat = 0.15
 
-  public static func travel(finger: CGFloat) -> CGFloat {
-    max(finger - activation, 0)
+  public static func projected(travel: CGFloat, velocityY: CGFloat) -> CGFloat {
+    travel - velocityY * projectionTime
   }
 
-  public static func isArmed(travel: CGFloat, wasArmed: Bool) -> Bool {
-    travel >= (wasArmed ? landTravel - hysteresis : landTravel)
+  public static func travel(finger: CGFloat) -> CGFloat {
+    max(finger, 0)
+  }
+
+  public static let pauseTravel: CGFloat = 40
+  public static let pauseSlop: CGFloat = 6
+  public static let pauseHold: Duration = .milliseconds(100)
+  public static let pausedDownVeto: CGFloat = 120
+
+  public static func isArmed(travel: CGFloat, wasArmed: Bool, paused: Bool = false) -> Bool {
+    if paused, travel >= pauseTravel - hysteresis { return true }
+    return travel >= (wasArmed ? landTravel - hysteresis : landTravel)
+  }
+
+  public static func pauseArms(travel: CGFloat) -> Bool {
+    travel >= pauseTravel
+  }
+
+  public static func releaseLands(travel: CGFloat, velocityY: CGFloat, armed: Bool) -> Bool {
+    let velocity = velocityY.isFinite ? velocityY : 0
+    if armed, velocity < pausedDownVeto { return true }
+    return lands(travel: travel, velocityY: velocity)
   }
 
   public static func lands(travel: CGFloat, velocityY: CGFloat) -> Bool {
     let velocity = velocityY.isFinite ? velocityY : 0
     if velocity >= downVeto { return false }
     if travel >= landTravel { return true }
-    return -velocity >= flick && travel >= flickTravel
+    return travel >= flickTravel && projected(travel: travel, velocityY: velocity) >= landTravel
   }
 }
 
@@ -115,10 +144,12 @@ public protocol DeckTransition: AnyObject, Observable {
   var pose: DeckTransitionPose? { get }
   var isArmed: Bool { get }
   var bar: DeckPullBarState? { get }
+  var covers: [DeckTransitionCover] { get }
   var reduceMotion: Bool { get set }
 
   func beginPull(tabID: String, pageFrame: CGRect, pageCorner: CGFloat)
   func updatePull(travel: CGFloat, velocity: CGFloat)
+  func updateDrift(_ dx: CGFloat, velocity: CGFloat)
   @discardableResult func endPull(travel: CGFloat, velocity: CGFloat) -> DeckTransitionOutcome
   func cancelPull()
   func openCard(tabID: String, cardFrame: CGRect, cardCorner: CGFloat)

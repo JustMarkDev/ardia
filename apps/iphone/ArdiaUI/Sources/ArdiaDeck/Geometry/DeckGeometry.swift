@@ -14,6 +14,8 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
     public static let nearShrink: CGFloat = 0.02
     public static let farShrink: CGFloat = 0.07
     public static let leastScale: CGFloat = 0.6
+    public static let dimStep: CGFloat = 0.07
+    public static let dimReach: CGFloat = 2
   }
 
   public enum Band {
@@ -25,12 +27,19 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
   }
 
   public enum Paging {
-    public static let projection: CGFloat = 0.48
-    public static let maxCards: CGFloat = 8
+    public static let projection: CGFloat = 0.4
+    public static let maxCards: CGFloat = 6
+    public static let releaseProjection: CGFloat = 0.1
     public static let mountReach = 9
+    public static let restSpeed: Double = 1
+    public static let rubber: CGFloat = 0.55
   }
 
   public static let liftResistance: CGFloat = 0.12
+  public static let throwLaunch: CGFloat = -900
+  public static let throwAcceleration: CGFloat = 16_000
+  public static let closeFlick: CGFloat = -380
+  public static let keepSpeed: CGFloat = 100
   public static let liftFade: CGFloat = 120
   public static let headerGap: CGFloat = 8
 
@@ -98,6 +107,11 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
     return max(1 - Arc.nearShrink * min(back, 1) - Arc.farShrink * max(back - 1, 0), Arc.leastScale)
   }
 
+  public func dim(_ relative: CGFloat) -> CGFloat {
+    guard relative < 0 else { return 0 }
+    return min(-relative, Arc.dimReach) * Arc.dimStep
+  }
+
   public func leading(_ relative: CGFloat) -> CGFloat {
     if relative < 0 {
       return focusLeading - leftReach * (1 - exp(relative * (spacing - tail) / leftReach)) + tail * relative
@@ -121,9 +135,33 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
 
   public static func rubberBand(_ scroll: CGFloat, count: Int) -> CGFloat {
     let upper = CGFloat(max(count - 1, 0))
-    if scroll < 0 { return -pow(-scroll, 0.7) * 0.35 }
-    if scroll > upper { return upper + pow(scroll - upper, 0.7) * 0.35 }
+    if scroll < 0 { return -resist(-scroll) }
+    if scroll > upper { return upper + resist(scroll - upper) }
     return scroll
+  }
+
+  private static func resist(_ overshoot: CGFloat) -> CGFloat {
+    1 - 1 / (overshoot * Paging.rubber + 1)
+  }
+
+  private static func overshoot(_ scroll: CGFloat, count: Int) -> CGFloat {
+    let upper = CGFloat(max(count - 1, 0))
+    if scroll < 0 { return min(-scroll, 0.999) }
+    if scroll > upper { return min(scroll - upper, 0.999) }
+    return 0
+  }
+
+  public static func unrubberBand(_ shown: CGFloat, count: Int) -> CGFloat {
+    let resisted = overshoot(shown, count: count)
+    guard resisted > 0 else { return shown }
+    let free = (1 / (1 - resisted) - 1) / Paging.rubber
+    return shown < 0 ? -free : CGFloat(max(count - 1, 0)) + free
+  }
+
+  public static func rubberSlope(_ shown: CGFloat, count: Int) -> CGFloat {
+    let resisted = overshoot(shown, count: count)
+    guard resisted > 0 else { return 1 }
+    return Paging.rubber * (1 - resisted) * (1 - resisted)
   }
 
   public func scrollDuringDrag(start: CGFloat, dx: CGFloat, count: Int) -> CGFloat {
@@ -138,8 +176,9 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
 
   public static func shouldClose(translation: CGFloat, velocity: CGFloat, cardHeight: CGFloat) -> Bool {
     guard translation < 0 else { return false }
-    if velocity < -500 { return true }
-    return -translation > cardHeight / 3 && velocity < 250
+    if velocity < closeFlick { return true }
+    if velocity > keepSpeed { return false }
+    return -(translation + velocity * Paging.releaseProjection) > cardHeight / 5
   }
 
   public static func lift(_ dy: CGFloat) -> CGFloat {
@@ -152,6 +191,15 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
 
   public var flyAway: CGFloat { -(cardCenterY + cardHeight) }
 
+  public var throwTarget: CGFloat { flyAway * 4 }
+
+  public func throwToken(from lift: CGFloat, velocity: CGFloat) -> SpringToken {
+    let distance = max(lift - throwTarget, 1)
+    let speed = max(-velocity, 0)
+    let omega = (speed + (speed * speed + distance * Self.throwAcceleration).squareRoot()) / distance
+    return SpringToken(response: Double(2 * .pi / omega), damping: 1)
+  }
+
   public static func focusedIndex(scroll: CGFloat, count: Int) -> Int {
     min(max(Int(scroll.rounded(.toNearestOrAwayFromZero)), 0), max(count - 1, 0))
   }
@@ -160,8 +208,9 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
     CGFloat(max(0, count - 2))
   }
 
-  public static func openingScroll(index: Int, count: Int) -> CGFloat {
-    CGFloat(min(max(index, 0), max(count - 1, 0)))
+  public static func returnScroll(index: Int, leftAt: CGFloat?) -> CGFloat {
+    guard let leftAt, Int(leftAt.rounded(.toNearestOrAwayFromZero)) == index else { return CGFloat(index) }
+    return leftAt
   }
 
   public static func scrollAfterChange(was: [String], next: [String], scroll: CGFloat) -> CGFloat {
@@ -181,10 +230,17 @@ nonisolated public struct DeckGeometry: Hashable, Sendable {
     return onlyTail ? min(position, initialScroll(count: next.count)) : position
   }
 
-  public func cardIndex(at point: CGPoint, count: Int, scroll: CGFloat, mountedAround: Int? = nil) -> Int? {
+  public func cardIndex(at point: CGPoint, count: Int, scroll: CGFloat, mountedAround: Int? = nil, offset: (Int) -> CGFloat = { _ in 0 }) -> Int? {
     let center = mountedAround.map { CGFloat($0) } ?? scroll
     return mountedRange(scroll: center, count: count).last { index in
-      cardFrame(CGFloat(index) - scroll).contains(point)
+      cardFrame(CGFloat(index) - scroll + offset(index)).contains(point)
+    }
+  }
+
+  public func coverIndices(over index: Int, count: Int, scroll: CGFloat, offset: (Int) -> CGFloat = { _ in 0 }) -> [Int] {
+    let covered = cardFrame(CGFloat(index) - scroll + offset(index))
+    return mountedRange(scroll: scroll, count: count).filter { later in
+      later > index && cardFrame(CGFloat(later) - scroll + offset(later)).intersects(covered)
     }
   }
 

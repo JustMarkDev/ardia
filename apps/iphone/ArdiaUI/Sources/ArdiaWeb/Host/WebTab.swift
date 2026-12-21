@@ -332,7 +332,7 @@ public final class WebTab: NSObject {
   func captureSnapshot() {
     snapshotTask?.cancel()
     snapshotTask = nil
-    guard !isPeek, let webView, webView.bounds.width > 0 else { return }
+    guard !isPeek, state.hasPainted, let webView, webView.bounds.width > 0 else { return }
     let configuration = WKSnapshotConfiguration()
     let scale = webView.traitCollection.displayScale > 0 ? webView.traitCollection.displayScale : 3
     configuration.snapshotWidth = NSNumber(value: Double(min(webView.bounds.width, CGFloat(TabSnapshotStore.pixelWidth) / scale)))
@@ -366,9 +366,9 @@ public final class WebTab: NSObject {
     guard screenProbe == nil, !state.isOnScreen, let webView, webView.window != nil, state.hasPainted else { return }
     screenProbe = Task { [weak self, weak webView] in
       guard !Task.isCancelled else { return }
-      if let id = self?.id, self?.session?.snapshots.image(for: id) != nil {
+      if let id = self?.id, self?.session?.snapshots.snapshot(for: id) != nil {
         await PageReveal.wait(forFrames: { ready in
-          webView?.callAsyncJavaScript(PageScripts.nextFrames, arguments: [:], in: nil, in: .defaultClient) { _ in ready() }
+          webView?.callAsyncJavaScript(PageScripts.paintedFrames, arguments: [:], in: nil, in: .defaultClient) { _ in ready() }
         })
       }
       guard let self, !Task.isCancelled else { return }

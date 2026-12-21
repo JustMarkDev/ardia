@@ -9,6 +9,13 @@ struct DeckCardPlacement: Hashable {
   let header: DeckHeaderLayout
   let headerOpacity: CGFloat
   let zIndex: Double
+  var visibleWidth: CGFloat?
+  var dim: CGFloat = 0
+  let headerBottom: CGFloat
+  var headerScale: CGFloat = 1
+  var pressFade: CGFloat = 1
+
+  static let reducedPressFade = 1 - PressKind.filled.visual(pressed: true, reduceMotion: true).opacity
 }
 
 struct DeckCardView: View {
@@ -18,48 +25,60 @@ struct DeckCardView: View {
   let corner: CGFloat
   let isSelected: Bool
   let isHidden: Bool
-  let isPressed: Bool
   let thumbnails: TabThumbnails
   let snapshot: DeckSnapshot
   let morph: Namespace.ID?
   let actions: DeckCardActions
+  var isInteractive = false
 
   var body: some View {
     ZStack(alignment: .topLeading) {
       DeckCardHeader(tab: tab, layout: placement.header) { actions.close(tab) }
+        .scaleEffect(placement.headerScale, anchor: .bottomLeading)
         .offset(
           x: placement.header.left - (placement.frame.midX - size.width / 2),
-          y: placement.frame.minY - (placement.frame.midY - size.height / 2) - DeckGeometry.headerGap - DeckHeaderLayout.height
+          y: placement.headerBottom - (placement.frame.midY - size.height / 2) - DeckHeaderLayout.height
         )
         .opacity(placement.headerOpacity)
       DeckCardContent(
         tab: tab,
         size: size,
         corner: corner,
-        isPressed: isPressed,
         thumbnails: thumbnails,
         snapshot: snapshot,
         morph: morph,
         actions: actions
       )
       .equatable()
+      .overlay {
+        if placement.dim > 0 {
+          RoundedRectangle(cornerRadius: corner, style: .continuous)
+            .fill(.black.opacity(placement.dim))
+            .allowsHitTesting(false)
+        }
+      }
       .scaleEffect(placement.scale, anchor: .center)
-      .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: corner, style: .continuous).scale(placement.scale))
-      .contextMenu {
-        DeckCardMenu(
+      .opacity(isHidden ? 0 : placement.pressFade)
+      if isInteractive {
+        DeckCardInteractions(
           tab: tab,
           snapshot: snapshot,
-          onCopy: { actions.copy(tab) },
-          onPin: { actions.pin(tab) },
-          onMove: { space in actions.move(tab, space) },
-          onGroup: { command in actions.group(tab, command) },
-          onClose: { actions.close(tab) }
+          outline: DeckCardOutline(
+            size: size,
+            scale: placement.scale,
+            corner: corner,
+            visibleWidth: placement.visibleWidth,
+            dim: placement.dim
+          ),
+          drag: .link,
+          actions: actions,
+          face: { DeckCardBody(tab: tab, size: size, corner: corner, thumbnails: thumbnails) }
         )
+        .frame(width: size.width, height: size.height)
       }
     }
     .frame(width: size.width, height: size.height, alignment: .topLeading)
     .position(x: placement.frame.midX, y: placement.frame.midY)
-    .opacity(isHidden ? 0 : 1)
     .zIndex(placement.zIndex)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(tab.isPrivate ? DeckCopy.incognitoTab : tab.displayTitle)
@@ -75,18 +94,34 @@ struct DeckCardContent: View, Equatable {
   let tab: DeckTab
   let size: CGSize
   let corner: CGFloat
-  let isPressed: Bool
   let thumbnails: TabThumbnails
   let snapshot: DeckSnapshot
   let morph: Namespace.ID?
   let actions: DeckCardActions
 
-  @Environment(\.displayScale) private var displayScale
-
   nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.tab == rhs.tab && lhs.size == rhs.size && lhs.corner == rhs.corner && lhs.isPressed == rhs.isPressed
+    lhs.tab == rhs.tab && lhs.size == rhs.size && lhs.corner == rhs.corner
       && lhs.thumbnails === rhs.thumbnails && lhs.snapshot == rhs.snapshot && lhs.morph == rhs.morph && lhs.actions === rhs.actions
   }
+
+  var body: some View {
+    DeckCardBody(tab: tab, size: size, corner: corner, thumbnails: thumbnails)
+      .background {
+        DeckCardShadow(corner: corner)
+          .allowsHitTesting(false)
+          .accessibilityHidden(true)
+      }
+      .modifier(DeckMorph(id: tab.id, namespace: morph))
+  }
+}
+
+struct DeckCardBody: View {
+  let tab: DeckTab
+  let size: CGSize
+  let corner: CGFloat
+  let thumbnails: TabThumbnails
+
+  @Environment(\.displayScale) private var displayScale
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -104,15 +139,6 @@ struct DeckCardContent: View, Equatable {
           DeckGroupBadge(name: name)
         }
       }
-      .background {
-        DeckCardShadow(corner: corner)
-          .allowsHitTesting(false)
-          .accessibilityHidden(true)
-      }
-      .modifier(DeckMorph(id: tab.id, namespace: morph))
-      .contentShape(.dragPreview, shape)
-      .modifier(DeckLinkDrag(tab: tab, actions: actions))
-      .pressEffect(.filled, isPressed: isPressed)
   }
 }
 
@@ -123,22 +149,6 @@ struct DeckMorph: ViewModifier {
   func body(content: Content) -> some View {
     if let namespace {
       content.matchedGeometryEffect(id: id, in: namespace)
-    } else {
-      content
-    }
-  }
-}
-
-struct DeckLinkDrag: ViewModifier {
-  let tab: DeckTab
-  let actions: DeckCardActions
-
-  func body(content: Content) -> some View {
-    if let url = tab.webURL, !tab.isPrivate {
-      content.onDrag {
-        actions.beginDrag(tab)
-        return NSItemProvider(object: url as NSURL)
-      }
     } else {
       content
     }
@@ -168,6 +178,38 @@ final class DeckCardActions {
   var move: (DeckTab, DeckSpace) -> Void = { _, _ in }
   var group: (DeckTab, DeckGroupCommand) -> Void = { _, _ in }
   var beginDrag: (DeckTab) -> Void = { _ in }
+  var dragStarted: () -> Void = {}
+  var dragEnded: (Bool) -> Void = { _ in }
+  var menu: (DeckTab, DeckCardMenuPhase) -> Void = { _, _ in }
+  private var menuTab: DeckTab?
+  private var menuEnding = false
+
+  var isMenuUp: Bool { menuTab != nil }
+
+  func menuShows(_ tab: DeckTab) {
+    if let shown = menuTab, shown.id != tab.id { menu(shown, .ended) }
+    menuTab = tab
+    menuEnding = false
+    menu(tab, .shown)
+  }
+
+  func menuLifted(_ tab: DeckTab) {
+    guard menuTab?.id == tab.id, !menuEnding else { return }
+    menu(tab, .lifted)
+  }
+
+  func menuEnds(_ tab: DeckTab) {
+    guard menuTab?.id == tab.id else { return }
+    menuEnding = true
+    menu(tab, .ending)
+  }
+
+  func menuEnded(_ tab: DeckTab) {
+    guard menuTab?.id == tab.id else { return }
+    menuTab = nil
+    menuEnding = false
+    menu(tab, .ended)
+  }
 }
 
 struct DeckGroupBadge: View {
