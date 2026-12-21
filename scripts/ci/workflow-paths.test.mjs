@@ -3007,10 +3007,16 @@ test("Windows Defender timeout only terminates the matching native worker tree",
 test("Windows package cache restores host and target fingerprints without rebuilding or hiding edits", (t) => {
   const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-x64-build"];
   const cache = windowsCacheScripts(steps);
+  const action = YAML.parse(repoFile(".github/actions/rust-env/action.yml"));
+  const tarOptions = "--blocking-factor=2048 --read-full-records";
+  for (const id of ["main-cache", "cache"]) {
+    assert.equal(action.runs.steps.find((step) => step.id === id).env.TAR_OPTIONS,
+      "${{ runner.os == 'Windows' && '" + tarOptions + "' || env.TAR_OPTIONS }}");
+  }
   const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
   const restore = steps.find((step) => step.run?.includes("gpui-cache-times.py restore")).run;
-  if (spawnSync("bash", ["-c", "command -v cargo && command -v rustc && command -v tar && command -v zstd && command -v python3"]).status !== 0) {
-    return t.skip("requires cargo, rustc, tar, zstd and python3");
+  if (spawnSync("bash", ["-c", "command -v git && command -v tar && command -v zstd && python3 --version && cargo --version && rustc --version"]).status !== 0) {
+    return t.skip("requires cargo, rustc, git, tar, zstd and python3");
   }
   const dir = mkdtempSync(join(tmpdir(), "windows package "));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -3055,17 +3061,31 @@ test("Windows package cache restores host and target fingerprints without rebuil
     out="target/debug/build/$(printf 'long%.0s' {1..40})/out"
     mkdir -p "$HOME/.cargo/git/db/repo" "$out"
     touch "$HOME/.cargo/git/db/repo/HEAD" "$out/generated.rs"
-    cp -R target original
-    export WINDOWS_CACHE_ZSTD="${save.env.WINDOWS_CACHE_ZSTD}"
+    metadata() {
+      python3 -I - <<'PYTHON'
+import hashlib, pathlib
+for root in ("target", "home dir/.cargo/git/db", "home dir/.cargo/registry/index"):
+    for path in sorted(pathlib.Path(root).rglob("*")):
+        if path.is_file():
+            info = path.stat()
+            print(path, info.st_mode, info.st_nlink, info.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
+PYTHON
+    }
+    metadata > before
+    export COPYFILE_DISABLE=1 WINDOWS_CACHE_ZSTD="${save.env.WINDOWS_CACHE_ZSTD}"
     ${cache.pack}
     test "$(find target -mindepth 1)" = target/cargo-cache.tar.zst
     zstd -tq target/cargo-cache.tar.zst
     test ! -e "$HOME/.cargo/registry/index"
     test ! -e "$HOME/.cargo/git/db"
     test -f "$HOME/.cargo/registry/cache/marker"
-    tar --format=pax -cf - target | zstd -T2 -q > cache.zst
+    tar --format=pax -cf - target | ZSTD_CLEVEL="${save.env.ZSTD_CLEVEL}" zstd -T2 -q > cache.zst
     mv target packed
-    zstd -dc cache.zst | tar -xf -
+    if tar --version | grep -q "GNU tar"; then
+      TAR_OPTIONS="${tarOptions}" tar -xf cache.zst -P -C "$PWD" --force-local --use-compress-program "zstd -d"
+    else
+      zstd -dc cache.zst | tar -xf -
+    fi
     mkdir -p "$HOME/.cargo/registry/index"
     echo 0 > sources.status
     touch sources.log lib.rs build.rs
@@ -3074,9 +3094,19 @@ test("Windows package cache restores host and target fingerprints without rebuil
     test -f "$HOME/.cargo/git/db/repo/HEAD"
     python() { test -f target/debug/.fingerprint/legacy/dep-lib-marker && python3 "$@"; }
     ${restore}
-    diff -qr original target
+    metadata > after
+    diff -u before after
+    mv target restored
+    cp -R packed target
+    mv System32/tar.exe System32/unavailable
+    ${cache.unpack}
+    metadata > fallback
+    diff -u before fallback
+    mv target fallback-target
+    mv restored target
   `);
   const warm = build();
+  t.diagnostic(`${readFileSync(join(dir, "before"), "utf8").trim().split("\n").length} files checked, ${warm.length} Cargo units, ${warm.filter((unit) => !unit.fresh).length} rebuilt`);
   assert.equal(warm.length, cold.length);
   assert.deepEqual(warm.filter((unit) => !unit.fresh), []);
   writeFileSync(join(dir, "lib.rs"), "pub fn probe() -> u32 { 120 }");
@@ -3105,6 +3135,7 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.equal(steps.find((step) => step.id === "env").with.cache_path, steps[save].with.cache_path);
     assert.doesNotMatch(JSON.stringify(steps.slice(save + 1)), /(?<!core-rs\/)\btarget\b/);
     assert.equal(steps[save].env.WINDOWS_CACHE_ZSTD, "1");
+    assert.equal(steps[save].env.ZSTD_CLEVEL, "1");
     const dll = steps[save - 1];
     assert.equal(dll.shell, "pwsh");
     assert.match(dll.if, /APP_PROFILE == 'ci-package'.*outputs.save == 'true'/);
@@ -3410,6 +3441,63 @@ test("Rust restores pinned nextest binaries and fills misses only on main pushes
     assert.match(save.uses, /^actions\/cache\/save@/);
     assert.equal(save.if, "${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.nextest-cache.outputs.cache-hit != 'true' }}");
     assert.deepEqual(save.with, { path: restore.with.path, key: "${{ steps.nextest-cache.outputs.cache-primary-key }}" });
+  }
+});
+
+test("Rust weekly archive restores stay within their package set and BoringSSL probes actual build tools", (t) => {
+  const { jobs } = YAML.parse(workflow("rust.yml"));
+  for (const job of Object.values(jobs)) {
+    for (const step of job.steps.filter((step) => step.with?.key?.startsWith("apt-v"))) {
+      assert.equal(step.with["restore-keys"], step.with.key.split("${{ steps.apt.outputs.week }}")[0]);
+    }
+  }
+  const helper = jobs["linux-update-helper"].steps.find((step) => step.id === "apt-cache");
+  assert.equal(helper.with["restore-keys"], "update-helper-debs-v1-");
+  const { steps, env } = jobs["core-linux-boringssl"];
+  const probe = steps.find((step) => step.id === "apt");
+  const setup = steps.find((step) => step.run?.includes("apt-install.sh"));
+  assert.ok(steps.indexOf(probe) > steps.findIndex((step) => step.id === "boringssl-cache"));
+  assert.equal(steps.find((step) => step.id === "apt-cache").if, "steps.apt.outputs.ready != 'true'");
+  assert.equal(setup.env.BUILD_DEPS_READY, "${{ steps.apt.outputs.ready }}");
+  assert.equal(steps.find((step) => step.run === "tests/boringssl/check.sh").if, undefined);
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "boringssl ")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cwd = join(dir, "packages/core-rs");
+  const stub = (name, body) => {
+    const path = join(dir, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "#!/bin/bash\n" + body + "\n", { mode: 0o755 });
+  };
+  stub("scripts/linux/apt-install.sh", 'echo "$*"');
+  stub(`.cache/ardia-bindgen-cli-${env.BINDGEN_CLI_VERSION}/bin/bindgen`, `
+    if [[ $1 == --version ]]; then echo "bindgen $BINDGEN_CLI_VERSION"; exit 0; fi
+    [[ $CASE != libclang && $* == "--formatter none /usr/include/stdint.h" ]]
+  `);
+  const build = join(cwd, "target/boringssl-build-clang");
+  mkdirSync(join(cwd, "target/boringssl-src"), { recursive: true });
+  writeFileSync(join(cwd, "target/boringssl-src/CMakeLists.txt"), "fixture");
+  for (const scenario of ["cold", "invalid", "libclang", "warm"]) {
+    if (scenario !== "cold") {
+      mkdirSync(build, { recursive: true });
+      writeFileSync(join(build, "CMakeCache.txt"), "CMAKE_CACHEFILE_DIR:INTERNAL=" + build + "\n");
+    }
+    const result = spawnSync("bash", ["-ec", `
+      ninja() { [[ "$CASE" != invalid ]]; }
+      cmake() { echo "cmake version 3.31.6"; }
+      clang() { :; }
+      clang++() { :; }
+      go() { :; }
+      rustup() { :; }
+      rustc() { :; }
+      cargo() { :; }
+      ( ${probe.run} )
+      BUILD_DEPS_READY=$(sed -n 's/^ready=//p' "$GITHUB_OUTPUT")
+      ${setup.run}
+    `], { cwd, encoding: "utf8", env: { ...process.env, ...env, HOME: dir, CHANNEL: "fixture", CASE: scenario,
+      GITHUB_OUTPUT: join(dir, scenario), GITHUB_ENV: join(dir, "env") } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), scenario === "warm" ? "" : "cmake ninja-build clang libclang-dev", scenario);
+    assert.equal(existsSync(build), ["libclang", "warm"].includes(scenario));
   }
 });
 

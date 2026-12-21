@@ -235,6 +235,8 @@ runs:
     - id: main-cache
       if: inputs.restore_cargo_cache == 'true' && github.event_name == 'pull_request'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      env:
+        TAR_OPTIONS: ${{ runner.os == 'Windows' && '--blocking-factor=2048 --read-full-records' || env.TAR_OPTIONS }}
       with:
         path: ${{ inputs.cache_path }}
         key: ${{ steps.key.outputs.base }}-main-${{ inputs.lock_hash }}-latest
@@ -242,6 +244,8 @@ runs:
     - id: cache
       if: inputs.restore_cargo_cache == 'true' && steps.main-cache.outputs.cache-matched-key == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      env:
+        TAR_OPTIONS: ${{ runner.os == 'Windows' && '--blocking-factor=2048 --read-full-records' || env.TAR_OPTIONS }}
       with:
         path: ${{ inputs.cache_path }}
         key: ${{ steps.key.outputs.base }}-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, inputs.lock_hash) || steps.key.outputs.main_scope }}

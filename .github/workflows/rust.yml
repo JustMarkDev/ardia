@@ -252,6 +252,7 @@ jobs:
         with: &mold-cache
           path: ~/.cache/ardia-apt
           key: apt-v1-ubuntu-24.04-x86_64-rust-mold-offline-${{ steps.apt.outputs.week }}
+          restore-keys: apt-v1-ubuntu-24.04-x86_64-rust-mold-offline-
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -550,16 +551,6 @@ jobs:
         with:
           path: ~/.cache/ardia-bindgen-cli-${{ env.BINDGEN_CLI_VERSION }}
           key: bindgen-cli-${{ env.BINDGEN_CLI_VERSION }}-${{ runner.os }}-${{ runner.arch }}
-      - id: apt
-        working-directory: .
-        run: |
-          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
-      - id: apt-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ~/.cache/ardia-apt
-          key: apt-v2-ubuntu-24.04-x86_64-rust-boringssl-${{ steps.apt.outputs.week }}
       - id: boringssl-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -569,8 +560,37 @@ jobs:
             packages/core-rs/target/boringssl-check
           key: boringssl-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml', 'packages/core-rs/tests/boringssl/check.sh', 'packages/core-rs/tests/boringssl/Cargo.lock') }}
           restore-keys: boringssl-build-v1-${{ runner.os }}-${{ runner.arch }}-
+      - id: apt
+        run: |
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
+          build=target/boringssl-build-clang
+          if [[ ! -s target/boringssl-src/CMakeLists.txt ]] ||
+             ! grep -Fqx "CMAKE_CACHEFILE_DIR:INTERNAL=$PWD/$build" "$build/CMakeCache.txt" 2>/dev/null ||
+             ! ninja -C "$build" -t query crypto ssl rust_wrapper bssl_sys >/dev/null 2>&1; then
+            rm -rf "$build"
+            exit 0
+          fi
+          for tool in cmake clang clang++ go; do
+            command -v "$tool" >/dev/null || exit 0
+          done
+          cmake_version=$(cmake --version | awk 'NR == 1 { print $3 }') || exit 0
+          printf '3.27\n%s\n' "$cmake_version" | sort -V -C || exit 0
+          bindgen="$HOME/.cache/ardia-bindgen-cli-$BINDGEN_CLI_VERSION/bin/bindgen"
+          if [[ "$("$bindgen" --version 2>/dev/null)" == "bindgen $BINDGEN_CLI_VERSION" ]] &&
+             "$bindgen" --formatter none /usr/include/stdint.h >/dev/null; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: apt-cache
+        if: steps.apt.outputs.ready != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/ardia-apt
+          key: apt-v2-ubuntu-24.04-x86_64-rust-boringssl-${{ steps.apt.outputs.week }}
+          restore-keys: apt-v2-ubuntu-24.04-x86_64-rust-boringssl-
       - name: Toolchain and BoringSSL dependencies
         env:
+          BUILD_DEPS_READY: ${{ steps.apt.outputs.ready }}
           CHANNEL: ${{ steps.rustup-key.outputs.channel }}
           ARDIA_APT_OFFLINE: "1"
           ARDIA_APT_LISTS_MAX_DAYS: "7"
@@ -579,8 +599,10 @@ jobs:
         run: |
           set -euo pipefail
           (
-            if ! (command -v cmake >/dev/null && command -v ninja >/dev/null && command -v clang >/dev/null && command -v clang++ >/dev/null && dpkg -s libclang-dev >/dev/null 2>&1); then
-              ../../scripts/linux/apt-install.sh cmake ninja-build clang libclang-dev
+            if [[ "$BUILD_DEPS_READY" != true ]]; then
+              extra=()
+              if ! command -v go >/dev/null; then extra+=(golang-go); fi
+              ../../scripts/linux/apt-install.sh cmake ninja-build clang libclang-dev ${extra[@]+"${extra[@]}"}
             fi
           ) &
           apt_pid=$!
@@ -598,7 +620,7 @@ jobs:
           echo "$bindgen_root/bin" >> "$GITHUB_PATH"
       - name: The crypto known answers and the update vectors through the BoringSSL backend
         run: tests/boringssl/check.sh
-      - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.apt-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.apt.outputs.ready != 'true' && steps.apt-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
@@ -898,6 +920,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/update-helper-debs
           key: ${{ steps.apt.outputs.key }}
+          restore-keys: update-helper-debs-v1-
       - name: Install, upgrade and refuse in fresh containers
         env:
           ARDIA_UPDATE_APT_CACHE: ${{ runner.temp }}/update-helper-debs

@@ -587,6 +587,7 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         env:
           WINDOWS_CACHE_ZSTD: "1"
+          ZSTD_CLEVEL: "1"
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}
@@ -1184,6 +1185,7 @@ jobs:
         if: env.PACKAGE_BUILD == 'true'
         env:
           WINDOWS_CACHE_ZSTD: "1"
+          ZSTD_CLEVEL: "1"
         with:
           key_prefix: ${{ steps.env.outputs.key_prefix }}
           lock: ${{ steps.env.outputs.lock }}

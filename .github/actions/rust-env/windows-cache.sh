@@ -21,17 +21,22 @@ if [[ $1 == unpack && ! -f $archive ]]; then
   exit 0
 fi
 
-stage=$(mktemp -d "$RUNNER_TEMP/cargo-cache.XXXXXXXX")
 if [[ $1 == unpack ]]; then
+  stage=$(mktemp -d ./.cargo-cache.XXXXXXXX)
+  trap 'rm -rf "$stage"' EXIT
   if [[ $archive == *.zst ]]; then
-    if [[ ! -x $native_tar ]] || ! (zstd.exe -dc "$archive" | "$native_tar" -xf - -C "$stage"); then
-      zstd.exe -dc "$archive" | tar -xf - -C "$stage"
+    if [[ ! -x $native_tar ]] || ! "$native_tar" -xf "$archive" -C "$stage"; then
+      zstd.exe -dq "$archive" -o "${archive%.zst}"
+      windows_tar -xf "${archive%.zst}" -C "$stage"
+      rm "${archive%.zst}"
     fi
   else
     windows_tar -xf "$archive" -C "$stage"
   fi
   rm "$archive"
   rmdir target 2>/dev/null || true
+else
+  stage=$(mktemp -d "$RUNNER_TEMP/cargo-cache.XXXXXXXX")
 fi
 
 while IFS= read -r path; do
