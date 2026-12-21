@@ -15,7 +15,8 @@ HOST_TOOLS = ('awk', 'bash', 'cat', 'chmod', 'dirname', 'find', 'mkdir', 'mktemp
 CONTAINER_ENGINE = '''#!{bash}
 set -u
 case "$1" in
-  pull|network|rm|logs) exit 0 ;;
+  pull|network|rm|logs|image) exit 0 ;;
+  commit) exit "${{COMMIT_RESULT:-0}}" ;;
   run) shift ;;
   *) exit 64 ;;
 esac
@@ -65,6 +66,7 @@ while [ $# -gt 0 ]; do
         fi
         exit 0
       fi
+      if [ "$2" = /install-check.sh ]; then echo "$image" > "$HOME/test-image"; fi
       host_script=${{mounts[$2]:-}}
       [ -n "$host_script" ] || exit 64
       bash -n "$host_script" || exit 2
@@ -85,7 +87,7 @@ SCRIPTS = {
 }
 
 
-def run_with_stub_engine(script, package, root, repo=False, **env):
+def run_with_stub_engine(script, package, root, repo=False, images=(), **env):
     tools = root / 'bin'
     tools.mkdir()
     for name in HOST_TOOLS:
@@ -105,7 +107,7 @@ def run_with_stub_engine(script, package, root, repo=False, **env):
     mounts = root / 'mounts'
     mounts.write_text('')
     result = subprocess.run(
-        ['/usr/bin/env', 'bash', str(script), str(root / package)],
+        ['/usr/bin/env', 'bash', str(script), str(root / package), *images],
         cwd=root,
         env={'PATH': str(tools), 'HOME': str(root), 'SCRIPTS_SEEN': str(seen), 'MOUNTS_SEEN': str(mounts), **env},
         capture_output=True,
@@ -216,6 +218,22 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
                     self.assertNotIn('/var/cache/apt/archives', mounts)
                 else:
                     self.assertIn('/install-test-deps.sh', mounts)
+
+    def test_rpm_preparation_reuses_tools_or_falls_back_to_the_same_image(self):
+        for status in ('0', '1'):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch)
+                result, seen, _ = run_with_stub_engine(
+                    HERE / 'rpm-install-test.sh', 'ardia.rpm', root, images=['fedora:43'],
+                    ARDIA_RPM_PREPARE_TOOLS='1', ARDIA_RPM_CACHE_MOUNT='cache:/var/cache/libdnf5', COMMIT_RESULT=status)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('bash /deps.sh', seen)
+                self.assertEqual(seen.count('bash /install-check.sh'), 1)
+                image = (root / 'test-image').read_text().strip()
+                if status == '0':
+                    self.assertRegex(image, r'^ardia-rpm-test-[0-9]+-tools$')
+                else:
+                    self.assertEqual(image, 'fedora:43')
 
     def test_deb_apt_archives_are_kept_separately_for_each_image(self):
         with tempfile.TemporaryDirectory() as scratch:

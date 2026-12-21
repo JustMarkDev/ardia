@@ -72,6 +72,12 @@ if [ "$1" = --version ]; then echo 'cargo-zigbuild 0.24.1'; exit 0; fi
 out="$CARGO_TARGET_DIR/$MACHINE-unknown-linux-gnu/release"
 mkdir -p "$out"
 touch "$out/libardia_app_host.so"
+if [ -n "${ARDIA_CARGO_MESSAGES:-}" ]; then
+  case "$*" in
+    *"--target $MACHINE-unknown-linux-gnu.2.28 "*"--message-format=json-render-diagnostics") echo receipt ;;
+    *) exit 2 ;;
+  esac
+fi
 """)
         archive = self.root / 'tool.tar.xz'
         with tarfile.open(archive, 'w:xz') as bundle:
@@ -80,8 +86,11 @@ touch "$out/libardia_app_host.so"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(os.access(self.binary, os.X_OK))
         archive.unlink()
-        result = self.build(cpu)
+        messages = self.root / 'app.jsonl'
+        result = self.build(cpu, ARDIA_CARGO_MESSAGES=str(messages))
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(messages.read_text(), 'receipt\n')
+        self.assertTrue(result.stdout.strip().endswith('/release/shipped/libardia_app_host.so'))
         self.assertEqual(self.downloads.read_text().splitlines(), [f'{RELEASE}/{package}.tar.xz'])
 
     def test_checksum_failure_stops_before_extraction(self):

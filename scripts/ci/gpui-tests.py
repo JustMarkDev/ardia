@@ -449,14 +449,14 @@ def workspace_executable_targets():
 
 def cargo_units(directory, active, *, test_cache=False):
     outputs = {path if path.name == "out" else path.parent for path in active}
-    promoted = {
-        "lib-" + path.stem.removeprefix("lib"): path for path in active
-        if path.parent == directory and path.suffix == ".rlib"
-    }
-    promoted.update({
-        "bin-" + path.stem: path for path in active
-        if path.parent == directory and path.suffix in ("", ".exe")
-    })
+    promoted = {}
+    for path in active:
+        if path.parent != directory:
+            continue
+        if path.suffix in (".rlib", ".so", ".dylib", ".dll", ".a", ".lib"):
+            promoted.setdefault("lib-" + path.stem.removeprefix("lib"), []).append(path)
+        elif path.suffix in ("", ".exe"):
+            promoted.setdefault("bin-" + path.stem, []).append(path)
     deps = {
         match[1] for path in active
         if path.parent == directory / "deps" and (match := LEGACY_ARTIFACT.search(path.name))
@@ -468,7 +468,7 @@ def cargo_units(directory, active, *, test_cache=False):
                 unit = folder.parent
                 package, digest = unit.parent.name, unit.name
                 selected = unit / "out" in outputs
-                if artifact := promoted.get(path.stem):
+                for artifact in promoted.get(path.stem, ()):
                     copy = unit / "out" / artifact.name.replace("-", "_")
                     if copy.is_file() and (
                         copy.samefile(artifact) or filecmp.cmp(copy, artifact, shallow=False)
@@ -484,6 +484,18 @@ def cargo_units(directory, active, *, test_cache=False):
                     or directory / "build" / folder.name in outputs
                     or directory / "build" / folder.name / "out" in outputs
                 )
+                if not selected:
+                    for artifact in promoted.get(path.stem, ()):
+                        candidates = (
+                            directory / "deps" / f"{artifact.stem.replace('-', '_')}-{digest}{artifact.suffix}",
+                            directory / "deps" / artifact.name.replace("-", "_"),
+                        )
+                        if any(
+                            copy.is_file() and (copy.samefile(artifact) or filecmp.cmp(copy, artifact, shallow=False))
+                            for copy in candidates
+                        ):
+                            selected = True
+                            break
             if not package or not re.fullmatch("[0-9a-f]{16}", digest):
                 continue
             if path.resolve() != path:
@@ -680,14 +692,14 @@ def sticky_children(directory):
 
 def prune_orphaned_build_units(profile, cutoff):
     fingerprints = profile / ".fingerprint"
-    if fingerprints.is_symlink() or not fingerprints.is_dir():
+    if fingerprints.is_symlink():
         return
     removed = 0
     for package in sticky_children(profile / "build"):
         if not package.is_dir() or os.path.lexists(fingerprints / package.name):
             continue
         units = [path for path in package.iterdir() if re.fullmatch("[0-9a-f]{16}", path.name)]
-        if not units and re.fullmatch(".+-[0-9a-f]{16}", package.name) and package.stat().st_mtime < cutoff:
+        if not units and fingerprints.is_dir() and re.fullmatch(".+-[0-9a-f]{16}", package.name) and package.stat().st_mtime < cutoff:
             shutil.rmtree(package)
             removed += 1
         for unit in units:
@@ -717,10 +729,12 @@ def report_build_sizes(build):
         print(f"==> {size / 1024:.1f} MiB in {build / name}", flush=True)
 
 
-def evict_sticky_entries(root, profiles, budget):
+def evict_sticky_entries(root, profiles, budget, protected=()):
     entries = {}
     for profile in profiles:
         for name in ("incremental", "deps", ".fingerprint", "build"):
+            if profile in protected and name != "incremental":
+                continue
             for path in sticky_children(profile / name):
                 match = LEGACY_ARTIFACT.search(path.name)
                 if name == "build" and not match and path.is_dir():
@@ -735,7 +749,8 @@ def evict_sticky_entries(root, profiles, budget):
 
     groups = sorted(entries.values(), key=priority)
     for profile in profiles:
-        groups.extend([path] for path in sticky_children(profile) if path.is_file() or path.name == "examples")
+        if profile not in protected:
+            groups.extend([path] for path in sticky_children(profile) if path.is_file() or path.name == "examples")
     for group in groups:
         if shutil.disk_usage(root).used <= budget:
             return
@@ -746,14 +761,39 @@ def evict_sticky_entries(root, profiles, budget):
                 path.unlink()
 
 
-def prune_sticky(root, *, budget=20 * 2**30):
+def sticky_package_graph(messages, target, artifact):
+    active = build_artifacts(messages)
+    directories = {
+        path.parent for path in active if path.name == artifact and path.is_file()
+        and path.parent.parent.parent == target and path.parent.name in ("release", "ci-package")
+        and path.resolve() == path
+    }
+    if len(directories) != 1:
+        raise ValueError(f"expected one built {artifact} under {target} in {messages}")
+    directory = directories.pop()
+    return active, (target / directory.name, directory)
+
+
+def prune_sticky(root, *, budget=20 * 2**30, package_messages=()):
     root = root.resolve()
+    protected = set()
+    if package_messages:
+        app, verifier = package_messages
+        graphs = (
+            sticky_package_graph(app, root / "target", "libardia_app_host.rlib"),
+            sticky_package_graph(verifier, root / "core-rs-target", "ardia-update-verify"),
+        )
+        for active, trees in graphs:
+            prune_package_profiles(active, trees, linux=True)
+            protected.update(trees)
+    package_bases = {profile.parent for profile in protected}
     cutoff = time.time() - 86400
     profiles = []
     for target in (root / "target", root / "core-rs-target"):
         if not target.is_dir() or target.is_symlink():
             continue
-        triples = [path for path in sticky_children(target) if "-unknown-linux-" in path.name or "-pc-windows-" in path.name]
+        triples = [path for path in sticky_children(target)
+                   if path in package_bases or "-unknown-linux-" in path.name or "-pc-windows-" in path.name]
         for base in [target, *triples]:
             if not base.is_dir():
                 continue
@@ -771,17 +811,21 @@ def prune_sticky(root, *, budget=20 * 2**30):
                 for path in profile.glob("*.dSYM"):
                     if path.is_dir() and not path.is_symlink():
                         shutil.rmtree(path)
-    if profiles:
-        prune_stale_artifacts(set(), profiles, cutoff=cutoff)
+    inactive = [profile for profile in profiles if profile not in protected]
+    if inactive:
+        prune_stale_artifacts(set(), inactive, cutoff=cutoff)
+    for profile in protected:
+        prune_orphaned_build_units(profile, cutoff)
     if root.is_mount() and shutil.disk_usage(root).used > budget:
         print(f"==> trimming sticky disk to {budget / 2**30:.1f} GiB", flush=True)
-        evict_sticky_entries(root, profiles, budget)
+        evict_sticky_entries(root, profiles, budget, protected)
         if shutil.disk_usage(root).used > budget:
             print("::warning::Sticky disk exceeds budget after Cargo eviction", flush=True)
     subprocess.run(["df", "-h", root], check=True, timeout=60)
     if profiles:
         subprocess.run(["du", "-h", "-d", "1", *profiles], check=True, timeout=bounded(COMMAND_TIMEOUT, "du"))
-        report_build_sizes(root / "target/debug/build")
+        for profile in profiles:
+            report_build_sizes(profile / "build")
 
 
 def orphan_executable(path, directory, live_hashes):
@@ -799,16 +843,16 @@ def orphan_executable(path, directory, live_hashes):
     return not os.path.lexists(fingerprint) or (fingerprint.is_dir() and not any(fingerprint.iterdir()))
 
 
-def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=None, macos=False):
+def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=None, macos=False, linux=False):
     if macos and not test_artifacts:
         return
-    platform = "macOS" if macos else "Windows"
-    executable = "executables" if macos else ".exe"
+    platform = "macOS" if macos else "Linux" if linux else "Windows"
+    executable = "executables" if macos or linux else ".exe"
     promoted = {
         path.name: path for path in package_artifacts or ()
         if path.parent == directory and path.suffix in {".dll", ".lib", ".rlib", ".so", ".dylib"}
     }
-    sizes = {suffix: 0 for suffix in (executable, ".dylib" if macos else ".dll", ".rlib", ".rmeta", "other")}
+    sizes = {suffix: 0 for suffix in (executable, ".dylib" if macos else ".so" if linux else ".dll", ".rlib", ".rmeta", "other")}
     reclaimed = 0
     folders = [directory / "deps", *directory.glob("build/*/*/out")]
     other = Counter()
@@ -866,7 +910,7 @@ def prune_compiler_outputs(directory, package_artifacts=None, *, test_artifacts=
                 suffix = os.path.splitext(entry.name)[1]
                 stat = entry.stat()
                 size = stat.st_size
-                if macos and not suffix and stat.st_mode & 0o111:
+                if (macos or linux) and not suffix and stat.st_mode & 0o111:
                     suffix = executable
                 if test_artifacts and suffix == executable:
                     path = Path(entry.path)
@@ -961,11 +1005,13 @@ def prune_bundle(messages):
 
 def prune_package(messages, target, profile):
     root = target_root()
-    directory = root / target / profile
-    active = build_artifacts(messages)
-    prune_stale_artifacts(active, [root / profile, directory])
-    for tree in (root / profile, directory):
-        prune_compiler_outputs(tree, active)
+    prune_package_profiles(build_artifacts(messages), (root / profile, root / target / profile))
+
+
+def prune_package_profiles(active, trees, *, linux=False):
+    prune_stale_artifacts(active, trees, complete_graph=linux)
+    for tree in trees:
+        prune_compiler_outputs(tree, active, linux=linux)
 
 
 def cargo_test_command(flags, *options, focused_macos=False):
@@ -3665,6 +3711,7 @@ def main():
     subparsers.add_parser("prune-lint")
     sticky_cmd = subparsers.add_parser("prune-sticky")
     sticky_cmd.add_argument("root", type=Path)
+    sticky_cmd.add_argument("--package-messages", type=Path, nargs=2, default=(), metavar=("APP", "VERIFY"))
 
     subparsers.add_parser("prune-bundle").add_argument("messages", type=Path)
     package_cmd = subparsers.add_parser("prune-package")
@@ -3740,7 +3787,7 @@ def dispatch(args):
     if args.command == "prune-lint":
         prune_stale_artifacts(set(), cutoff=time.time() - 86400)
     elif args.command == "prune-sticky":
-        prune_sticky(args.root)
+        prune_sticky(args.root, package_messages=args.package_messages)
     elif args.command == "prune-bundle":
         prune_bundle(args.messages)
     elif args.command == "prune-package":

@@ -113,12 +113,27 @@ cleanup() {
     "$engine" rm -f "$tag-server-$index" "$tag-check-$index" >/dev/null 2>&1 || true
     "$engine" network rm "$tag-$index" >/dev/null 2>&1 || true
   done
+  if [ -n "${prepare_pid:-}" ]; then
+    "$engine" rm -f "$tag-tools" >/dev/null 2>&1 || true
+    "$engine" image rm "$tag-tools" >/dev/null 2>&1 || true
+  fi
   [ "$signed_in_container" = 0 ] || "$engine" run --rm -v "$work:/work" "$signer" rm -rf /work/served >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 chmod 0755 "$work"
+
+if [[ ${ARDIA_RPM_PREPARE_TOOLS:-} == 1 && ${#images[@]} == 1 ]]; then
+  (
+    pull "${images[0]}"
+    "$engine" run --name "$tag-tools" -e ARDIA_DNF_CACHE_HIT -v "$ARDIA_RPM_CACHE_MOUNT" \
+      -v "$here/install-test-deps.sh:/deps.sh:ro" "${images[0]}" bash /deps.sh rpm
+    "$engine" commit --change 'ENV ARDIA_TOOLS_READY=1' "$tag-tools" "$tag-tools"
+  ) &
+  prepare_pid=$!
+  pids+=("$prepare_pid")
+fi
 
 generated_older=0
 if [ -z "$older" ]; then
@@ -242,6 +257,15 @@ check() {
 
 if [ "${#images[@]}" = 1 ]; then
   echo "== ${images[0]}"
+  if [ -n "${prepare_pid:-}" ]; then
+    if wait "$prepare_pid"; then
+      images[0]="$tag-tools"
+      ARDIA_PREFETCHED_IMAGES="${ARDIA_PREFETCHED_IMAGES:-} $tag-tools"
+    else
+      echo "Preparing tools failed, installing in the test container"
+    fi
+    pids=()
+  fi
   check 0 "${images[0]}"
   exit $?
 fi

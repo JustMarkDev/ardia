@@ -78,22 +78,26 @@ export "CARGO_PROFILE_${profile_env}_STRIP=none"
 split_symbols() {
   python3 -I "$root/scripts/linux/app_symbols.py" split "$1" "$(dirname "$1")/shipped" || die "couldn't split the symbols out of $1"
 }
+build_app() {
+  local profile_args=(--profile "$profile")
+  if [ "$profile" = release ]; then
+    profile_args=(--release)
+  fi
+  local build=("$@" --locked "${profile_args[@]}" -p ardia-app-host --target "$build_target" --target-dir "$target_dir")
+  if [[ -n ${ARDIA_CARGO_MESSAGES:-} ]]; then
+    (cd "$root" && "${build[@]}" --message-format=json-render-diagnostics) >"$ARDIA_CARGO_MESSAGES"
+  else
+    (cd "$root" && "${build[@]}") >&2
+  fi
+}
 if [ "$native" = 1 ]; then
   rustup target add "$target" >/dev/null 2>&1 || true
   current_flags=${!rustflags_var:-}
   if command -v mold >/dev/null && [[ "$current_flags" != *"-fuse-ld="* ]]; then
     export "$rustflags_var=${current_flags:+$current_flags }-C link-arg=-fuse-ld=mold"
   fi
-  profile_args=(--profile "$profile")
-  if [ "$profile" = release ]; then
-    profile_args=(--release)
-  fi
-  build=(cargo build --locked "${profile_args[@]}" -p ardia-app-host --target "$target" --target-dir "$target_dir")
-  if [[ -n ${ARDIA_CARGO_MESSAGES:-} ]]; then
-    (cd "$root" && "${build[@]}" --message-format=json-render-diagnostics) >"$ARDIA_CARGO_MESSAGES"
-  else
-    (cd "$root" && "${build[@]}") >&2
-  fi
+  build_target=$target
+  build_app cargo build
   built="$target_dir/$target/$profile_dir/libardia_app_host.so"
   [ -f "$built" ] || die "cargo built no $built"
   split_symbols "$built"
@@ -140,11 +144,8 @@ export CARGO_ZIGBUILD_ZIG_COMMAND="$zig_bin"
 export CARGO_ZIGBUILD_ZIG_COMMAND_ARGS=""
 export CARGO_ZIGBUILD_ZIG_PATH="$zig_bin"
 rustup target add "$target" >/dev/null 2>&1 || true
-profile_args=(--profile "$profile")
-if [ "$profile" = release ]; then
-  profile_args=(--release)
-fi
-(cd "$root" && "$zigbuild_bin" zigbuild --locked "${profile_args[@]}" -p ardia-app-host --target "$target.$glibc" --target-dir "$target_dir") >&2
+build_target="$target.$glibc"
+build_app "$zigbuild_bin" zigbuild
 built="$target_dir/$target/$profile_dir/libardia_app_host.so"
 [ -f "$built" ] || die "cargo-zigbuild built no $built"
 python3 -I "$root/scripts/linux/glibc_baseline.py" "$built"

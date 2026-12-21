@@ -116,7 +116,7 @@ class LinuxWorkflowPathTests(unittest.TestCase):
         workflow = (REPO / '.github/workflows/linux.yml').read_text()
         self.assertIn("needs.gpui-scripts.result == 'success'", workflow)
         self.assertIn('extra+=(flatpak)', workflow)
-        start = workflow.split('name: Start tar and deb compression', 1)[1].split('run: |\n', 1)[1]
+        start = workflow.split('name: Start tar, deb and AppImage compression', 1)[1].split('run: |\n', 1)[1]
         start = textwrap.dedent(start.split('      - name: Wait for release tools', 1)[0])
         verify = workflow.split('name: Package and verify Linux GPUI release', 1)[1].split('run: |\n', 1)[1]
         verify = textwrap.dedent(verify.split('\n      - ', 1)[0]).replace('${{ steps.ubo.outputs.ext_dir }}', 'ubo')
@@ -149,7 +149,7 @@ exit "$RESULT"
                 self.assertTrue(calls[0].endswith('--skip-smoke --external-flatpak --ci-lane deb'))
                 self.assertEqual((root / 'linux/deb-provenance.txt').exists(), rc == 0)
 
-    def test_release_apt_installs_required_tools_before_optional_tools(self):
+    def test_release_apt_installs_only_each_formats_tools(self):
         workflow = (REPO / '.github/workflows/linux.yml').read_text()
 
         def step(name):
@@ -171,11 +171,13 @@ exit "$RESULT"
             ('deb', 'x64', '', 0),
             ('deb', 'arm64', '', 0),
             ('deb', 'arm64', 'dpkg', 42),
-            ('rpm-appimage', 'x64', '', 0),
-            ('rpm-appimage', 'x64', 'createrepo-c', 0),
-            ('rpm-appimage', 'x64', 'gnupg', 0),
-            ('rpm-appimage', 'x64', 'rpm', 42),
-            ('rpm-appimage', 'arm64', 'gnupg', 0),
+            ('appimage', 'x64', 'rpm', 0),
+            ('appimage', 'arm64', 'xvfb', 0),
+            ('rpm', 'x64', '', 0),
+            ('rpm', 'x64', 'createrepo-c', 0),
+            ('rpm', 'x64', 'gnupg', 0),
+            ('rpm', 'x64', 'rpm', 42),
+            ('rpm', 'arm64', 'gnupg', 0),
             ('flatpak', 'x64', '', 0),
             ('flatpak', 'arm64', 'flatpak', 0),
         ):
@@ -210,9 +212,8 @@ case " $* " in *" $MISSING "*) exit 42 ;; esac
                     for tool in ('sway', 'grim', 'wtype', 'wf-recorder'):
                         self.assertEqual(tool in required, lane == 'tar')
                     for tool in ('rpm', 'cpio'):
-                        self.assertEqual(tool in required, lane == 'rpm-appimage')
-                    optional = ['createrepo-c gnupg'] if lane == 'rpm-appimage' and cpu == 'x64' else []
-                    self.assertEqual(calls[1:], [] if expected else optional)
+                        self.assertEqual(tool in required, lane == 'rpm')
+                    self.assertEqual(len(calls), 1)
                 else:
                     self.assertIn('finished=true', outputs)
                     self.assertEqual(len(calls), 1)
@@ -246,7 +247,7 @@ case " $* " in *" $MISSING "*) exit 42 ;; esac
 
     def test_native_lanes_partition_the_default_release_formats_and_provenance(self):
         script = (REPO / 'scripts/linux/release.sh').read_text()
-        select = script[script.index('builds_lane()'):script.index('start_bg "$out/package-build.log"')]
+        select = script[script.index('builds_lane()'):script.index('pkg_pid=""')]
         provenance = script[script.index('write_provenance()'):script.index('\nif [ "$skip_smoke" = 0 ]')]
         fixture = """
             out=. version=1.0.0 channel=stable cpu=x64 dirty= exact=1 head_key=k engine=/engine app_lib=app
@@ -260,12 +261,13 @@ case " $* " in *" $MISSING "*) exit 42 ;; esac
         for lane, flags, rows in (
             ('tar', ['--destination', './tar.xz'], ['package', 'flatpak', 'arch', 'symbols']),
             ('deb', ['--deb', './deb'], ['deb']),
-            ('rpm-appimage', ['--appimage', './AppImage'], ['rpm', 'appimage']),
+            ('rpm', [], ['rpm']),
+            ('appimage', ['--appimage', './AppImage'], ['appimage']),
             ('all', ['--destination', './tar.xz', '--deb', './deb', '--appimage', './AppImage'],
              ['package', 'deb', 'rpm', 'appimage', 'flatpak', 'arch', 'symbols']),
         ):
             with self.subTest(lane=lane), tempfile.TemporaryDirectory() as scratch:
-                command = fixture + select + 'echo "${formats[@]}"\n' + provenance
+                command = fixture + select + 'echo "${formats[@]:-}"\n' + provenance
                 result = subprocess.run(['bash', '-euc', command], cwd=scratch, env=dict(os.environ, lane=lane),
                                         capture_output=True, text=True, check=True, timeout=5)
                 self.assertEqual(result.stdout.split(), flags)

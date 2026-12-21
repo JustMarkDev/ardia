@@ -35,7 +35,7 @@ manifest Ardia-<version>-linux-update.txt (scripts/linux/sign-update.mjs).
                        running flatpak build-bundle synchronously
   --flatpak-only DIR   stage the same release inputs and export only the Flatpak repository
   --external-flatpak   package the other formats while a separate job builds the Flatpak
-  --ci-lane tar|deb|rpm-appimage
+  --ci-lane tar|deb|rpm|appimage
                        build one native lane for external verification and assembly
   --allow-dirty        build with uncommitted changes (a test build, never a release)
   --skip-smoke         skip scripts/linux/smoke-gpui.mjs
@@ -121,7 +121,7 @@ while [ $# -gt 0 ]; do
       fi
       ;;
     --ci-lane)
-      case ${2:-} in tar|deb|rpm-appimage) lane=$2 ;; *) die "invalid --ci-lane" ;; esac
+      case ${2:-} in tar|deb|rpm|appimage) lane=$2 ;; *) die "invalid --ci-lane" ;; esac
       shift 2 ;;
     --allow-dirty) allow_dirty=1; shift ;;
     --skip-smoke) skip_smoke=1; shift ;;
@@ -321,12 +321,15 @@ if builds_lane deb; then
   formats+=(--deb "$out/$deb_name")
   built_names+=("$deb_name")
 fi
-if builds_lane rpm-appimage; then
+if builds_lane appimage; then
   formats+=(--appimage "$out/$appimage_name")
   built_names+=("$appimage_name")
 fi
-start_bg "$out/package-build.log" "${pack[@]}" "${formats[@]}"
-pkg_pid="$bg_pid"
+pkg_pid=""
+if [ "${#formats[@]}" -gt 0 ]; then
+  start_bg "$out/package-build.log" "${pack[@]}" "${formats[@]}"
+  pkg_pid="$bg_pid"
+fi
 rpm_dropped=""
 drop_rpm() {
   rpm_dropped=$1
@@ -338,9 +341,9 @@ for tool in rpmbuild rpm rpm2cpio cpio; do
   command -v "$tool" >/dev/null || missing_rpm_tools+=" $tool"
 done
 rpm_pid=""
-if [ -n "$missing_rpm_tools" ] && builds_lane rpm-appimage; then
+if [ -n "$missing_rpm_tools" ] && builds_lane rpm; then
   drop_rpm "building it needs${missing_rpm_tools}"
-elif builds_lane rpm-appimage; then
+elif builds_lane rpm; then
   start_bg "$out/rpm-build.log" timeout -k 1m 10m "${pack[@]}" --rpm "$out/$rpm_name"
   rpm_pid="$bg_pid"
 fi
@@ -368,8 +371,10 @@ else
   warn "flatpak or flatpak-builder is not installed: the release goes without the Flatpak"
 fi
 pkg_rc=0
-wait "$pkg_pid" || pkg_rc=$?
-clear_bg "$pkg_pid"
+if [ -n "$pkg_pid" ]; then
+  wait "$pkg_pid" || pkg_rc=$?
+  clear_bg "$pkg_pid"
+fi
 if [ "$pkg_rc" != 0 ]; then
   cat "$out/package-build.log" >&2
   die "packaging ${built_names[*]} failed ($out/package-build.log)"
@@ -424,7 +429,7 @@ if builds_lane tar; then
     warn "$symbols_name is left out: $symbols_dropped"
   fi
 fi
-if builds_lane rpm-appimage && [ -z "$rpm_dropped" ]; then built_names+=("$rpm_name"); fi
+if builds_lane rpm && [ -z "$rpm_dropped" ]; then built_names+=("$rpm_name"); fi
 [ "$flatpak_built" = 0 ] || [ -n "$defer_flatpak_repo" ] || built_names+=("$flatpak_name")
 for built in "${built_names[@]}"; do
   (cd "$out" && sha256sum "$built" > "$built.sha256")
@@ -444,12 +449,14 @@ write_provenance() {
     if builds_lane deb; then
       echo "deb $(cut -d' ' -f1 "$out/$deb_name.sha256")  $deb_name"
     fi
-    if builds_lane rpm-appimage; then
+    if builds_lane rpm; then
       if [ -z "$rpm_dropped" ]; then
         echo "rpm $(cut -d' ' -f1 "$out/$rpm_name.sha256")  $rpm_name"
       else
         echo "rpm dropped: $rpm_dropped"
       fi
+    fi
+    if builds_lane appimage; then
       echo "appimage $(cut -d' ' -f1 "$out/$appimage_name.sha256")  $appimage_name"
     fi
     if builds_lane tar; then
@@ -510,6 +517,7 @@ fi
 
 release_build=1
 [ "$exact" = 1 ] && [ -z "$dirty" ] || release_build=0
+if [ "$lane" = rpm ]; then exit 0; fi
 echo "==> Update manifest"
 if [ -n "$update_key" ] && [ "$release_build" = 0 ]; then
   echo "    not signing $update_name: a test build (inexact engine or uncommitted changes) never gets a release signature"

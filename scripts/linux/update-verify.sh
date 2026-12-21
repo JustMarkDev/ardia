@@ -48,8 +48,13 @@ done
 cd "$core"
 rustup target add "$target" >/dev/null 2>&1 || rustup target add "$target" >&2
 ardia_use_rustup_toolchain || exit 1
-env "$linker_env=rust-lld" "$rustflags_env=${!rustflags_env:+${!rustflags_env} }-C link-arg=--build-id=sha1" CARGO_PROFILE_RELEASE_STRIP=symbols \
-  cargo build --locked --release --quiet -p ardia-update-verify --target "$target" >&2
+build=(env "$linker_env=rust-lld" "$rustflags_env=${!rustflags_env:+${!rustflags_env} }-C link-arg=--build-id=sha1" CARGO_PROFILE_RELEASE_STRIP=symbols \
+  cargo build --locked --release --quiet -p ardia-update-verify --target "$target")
+if [[ -n ${ARDIA_VERIFY_MESSAGES:-} ]]; then
+  "${build[@]}" --message-format=json-render-diagnostics >"$ARDIA_VERIFY_MESSAGES"
+else
+  "${build[@]}" >&2
+fi
 target_dir=${CARGO_TARGET_DIR:-target}
 [[ "$target_dir" == /* ]] || target_dir="$core/$target_dir"
 binary="$target_dir/$target/release/ardia-update-verify"
