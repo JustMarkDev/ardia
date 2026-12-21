@@ -11,6 +11,8 @@ pub mod provider_queries;
 pub mod pulse;
 mod selection;
 mod start_rows;
+#[cfg(test)]
+mod switch_to_tab_tests;
 pub mod view;
 
 use std::collections::HashMap;
@@ -1049,17 +1051,17 @@ impl CommandPanel {
         let bangs = Bangs::bundled_for(&self.typed)
             .map(|bangs| bangs.with_custom(&state.settings.custom_search_engines));
         let active = state.shown_page(window.as_str());
-        let current_tab: Option<&TabId> = active.map(|t| &t.id).filter(|_| self.new_tab.is_none());
+        let current_page = active.filter(|_| self.new_tab.is_none());
         let mut options = SuggestOptions::new(&default_engine, now);
         options.limit = SUGGESTION_LIMIT;
         options.prepared_actions = &self.actions;
         let groups = organize::groups::actions(state, window.as_str(), &self.typed);
         groups.apply_to(&mut options);
-        options.current_tab = current_tab;
-        options.current_url = current_tab.and(active.map(|t| t.url.as_str()));
+        options.current_tab = Self::shown_tab(state, window);
+        options.current_url = current_page.map(|t| t.url.as_str());
         options.prevent_inline = prevent_inline;
         options.bangs = bangs.as_ref();
-        options.switch_to_open_tab = true;
+        options.switch_to_open_tab = state.settings.command_bar_switch_to_tab;
         options.scope = self.scope.as_ref();
         let sections = self.provider_sections();
         options.providers = &sections;

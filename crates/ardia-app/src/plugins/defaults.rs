@@ -11,6 +11,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "searchEngine",
     "searchSuggestions",
     "commandBarHistory",
+    "commandBarSwitchToTab",
     "showSelectionSearch",
     "blockNotificationRequests",
     "tabLayout",

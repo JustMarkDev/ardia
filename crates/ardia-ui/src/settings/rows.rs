@@ -687,6 +687,9 @@ pub const ROWS: &[Row] = &[
     row("general.suggestWhileTyping", General, "Search", "Suggest while typing", Checklist(SUGGEST))
         .says("Searches and pages from your history.")
         .keys("autocomplete show search suggestions history visited pages browsing history command bar omnibox search suggestions history suggestions"),
+    row("general.commandBarSwitchToTab", General, "Search", "Switch to open tabs first", Toggle("commandBarSwitchToTab"))
+        .says("Return goes to a tab you already have open when it matches what you type. Off, Return opens the page and the open tab is listed below it.")
+        .keys("switch to tab open tabs pinned tabs new tab cmd t command bar omnibox duplicate tab prioritize url address existing tab jump"),
     row("general.showSelectionSearch", General, "Search", "Search button on selected text", Toggle("showSelectionSearch"))
         .says("Shows a Search button over text you select.")
         .keys("selection selected text popover popup highlight show search button when selecting text"),

@@ -3,7 +3,7 @@ use super::{OpenTabRow, PanelKey};
 use ardia_profile::expect::{self, Kind};
 use ardia_profile::gate::{Gate, Held, hold};
 use ardia_state::history::History;
-use ardia_state::{BrowserState, WindowId};
+use ardia_state::{BrowserState, TabId, WindowId};
 use std::sync::{Arc, OnceLock};
 
 pub(crate) struct IndexReady;
@@ -115,6 +115,10 @@ impl CommandPanel {
             .unwrap_or_else(|| state.last_active_profile())
     }
 
+    pub(super) fn shown_tab<'a>(state: &'a BrowserState, window: &WindowId) -> Option<&'a TabId> {
+        state.shown_page(window.as_str()).map(|t| &t.id)
+    }
+
     pub(super) fn tab_hosts(
         &mut self,
         state: &BrowserState,
@@ -201,15 +205,11 @@ impl CommandPanel {
             && self.open
         {
             let profile = Self::profile_of(state, window);
-            let current = state
-                .shown_page(window.as_str())
-                .map(|t| &t.id)
-                .filter(|_| self.new_tab.is_none());
             self.session.prepare(
                 &indexed.index,
                 &state.tabs,
                 tab_rows(state, &profile),
-                current,
+                Self::shown_tab(state, window),
             );
         }
     }

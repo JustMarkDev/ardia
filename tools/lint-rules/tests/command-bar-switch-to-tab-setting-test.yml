@@ -1,0 +1,35 @@
+id: command-bar-switch-to-tab-setting
+valid:
+  - |
+    fn suggest(&mut self, state: &BrowserState, now: i64) -> SuggestionResult {
+        let mut options = SuggestOptions::new(&engine, now);
+        options.limit = SUGGESTION_LIMIT;
+        options.switch_to_open_tab = state.settings.command_bar_switch_to_tab;
+        self.session.suggest(&self.typed, &options)
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn ranks(engine: &SearchEngine) {
+            let mut options = SuggestOptions::new(engine, 1);
+            options.switch_to_open_tab = false;
+        }
+    }
+invalid:
+  - |
+    fn suggest(&mut self, state: &BrowserState, now: i64) -> SuggestionResult {
+        let mut options = SuggestOptions::new(&engine, now);
+        options.switch_to_open_tab = true;
+        self.session.suggest(&self.typed, &options)
+    }
+  - |
+    fn suggest(&mut self, state: &BrowserState, now: i64) -> SuggestionResult {
+        let options = SuggestOptions::new(&engine, now);
+        self.session.suggest(&self.typed, &options)
+    }
+  - |
+    fn hero_rows(state: &BrowserState, now: i64) -> SuggestionResult {
+        let mut options = SuggestOptions::new(&engine, now);
+        options.switch_to_open_tab = state.settings.search_suggestions;
+        build(&options)
+    }

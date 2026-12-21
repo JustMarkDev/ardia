@@ -364,6 +364,11 @@
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
+    "commandBarSwitchToTab": {
+      "desktop": "implemented",
+      "iphone": "tracked:#12925",
+      "android": "tracked:#12925"
+    },
     "commandScrollZoom": {
       "desktop": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",

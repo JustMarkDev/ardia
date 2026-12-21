@@ -201,6 +201,15 @@
   "synced": true
  },
  {
+  "key": "commandBarSwitchToTab",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "showSelectionSearch",
   "schema": {
    "type": "boolean"

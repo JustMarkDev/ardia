@@ -731,6 +731,7 @@
   "closedTopAppTiles": true,
   "cmdClickCreatesTabGroup": false,
   "commandBarHistory": true,
+  "commandBarSwitchToTab": true,
   "commandBarPlacement": "field",
   "commandBarShowPinned": null,
   "commandBarStart": {},

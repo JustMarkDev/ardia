@@ -28,6 +28,7 @@
   "extensionSearchEngines": [],
   "searchSuggestions": true,
   "commandBarHistory": true,
+  "commandBarSwitchToTab": true,
   "showSelectionSearch": true,
   "tabLayout": "sidebar",
   "sidebarSide": "left",

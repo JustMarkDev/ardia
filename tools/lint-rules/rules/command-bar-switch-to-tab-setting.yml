@@ -1,0 +1,42 @@
+id: command-bar-switch-to-tab-setting
+language: rust
+severity: error
+message: "the desktop command bar must take switch_to_open_tab from the commandBarSwitchToTab setting"
+note: "SuggestOptions::new turns switch_to_open_tab on, so an open or pinned tab takes the default row even when Settings › General › Search › Switch to open tabs first is off (#12651). Set options.switch_to_open_tab = state.settings.command_bar_switch_to_tab in the same function, never a literal."
+files:
+  - crates/ardia-ui/src/**
+  - crates/ardia-app/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - third_party/**
+rule:
+  all:
+    - any:
+        - all:
+            - pattern: SuggestOptions::new($$$ARGS)
+            - not:
+                inside:
+                  kind: function_item
+                  stopBy: end
+                  has:
+                    stopBy: end
+                    kind: assignment_expression
+                    all:
+                      - has:
+                          field: left
+                          regex: 'switch_to_open_tab$'
+                      - has:
+                          field: right
+                          regex: 'command_bar_switch_to_tab$'
+        - all:
+            - kind: assignment_expression
+            - has:
+                field: left
+                regex: 'switch_to_open_tab$'
+            - has:
+                field: right
+                kind: boolean_literal
+    - not:
+        matches: in-test-code

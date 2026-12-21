@@ -27,6 +27,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("searchEngine", "must be a string"),
     ("searchSuggestions", "must be true or false"),
     ("commandBarHistory", "must be true or false"),
+    ("commandBarSwitchToTab", "must be true or false"),
     ("showSelectionSearch", "must be true or false"),
     ("blockNotificationRequests", "must be true or false"),
     ("tabLayout", "must be sidebar or top"),

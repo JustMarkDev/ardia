@@ -35,6 +35,7 @@
   "general.siteSearch": ["site search", "tab to search", "shortcut", "custom site", "keyword", "host", "brand color"],
   "general.otherEngines": ["custom search", "site search", "keyword"],
   "general.suggestWhileTyping": ["autocomplete", "show search suggestions", "history", "visited pages", "browsing history", "hide history", "autofill", "inline completion", "recent pages", "command bar", "omnibox", "suggest pages from history", "search suggestions", "history suggestions"],
+  "general.commandBarSwitchToTab": ["switch to tab", "open tabs", "pinned tabs", "new tab", "cmd t", "command bar", "omnibox", "duplicate tab", "prioritize", "url", "address", "existing tab", "jump to tab"],
   "general.showSelectionSearch": ["selection", "selected text", "popover", "popup", "highlight", "show search button when selecting text"],
   "profiles.passwordManager": ["password manager", "passwords app", "passkeys", "verification codes", "2fa", "one time code", "autofill passwords", "password manager plugin", "extension", "logins", "none"],
   "profiles.offerToSavePasswords": ["password manager", "logins", "credentials", "keychain", "offer to save and fill passwords"],
