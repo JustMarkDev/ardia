@@ -1,6 +1,11 @@
 package com.ardia.android.browse
 
 import com.ardia.android.ui.DownloadWords
+import com.ardia.browser.DownloadCall
+import com.ardia.browser.DownloadFailure
+import com.ardia.browser.DownloadRefused
+import com.ardia.browser.DownloadResponse
+import com.ardia.browser.DownloadSource
 import com.ardia.browser.PageDownload
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -76,6 +81,87 @@ class DownloadConfirmationTest {
         queue.dropWhere { it.isPrivate }
         assertEquals("https://public.example/b", queue.head.value?.url)
         assertEquals(1, queue.size)
+    }
+
+    private class CountingSource : DownloadSource {
+        var released = 0
+
+        override fun open(call: DownloadCall): DownloadResponse = throw DownloadRefused(DownloadFailure.Server)
+
+        override fun release() {
+            released += 1
+        }
+    }
+
+    private fun held(url: String, source: DownloadSource, isPrivate: Boolean = false) = download(url, isPrivate = isPrivate).copy(source = source)
+
+    @Test
+    fun decliningTheShownDownloadReleasesItsSourceOnce() {
+        val queue = PendingDownloads()
+        val source = CountingSource()
+        val shown = held("blob:https://a.example/1", source)
+        val next = CountingSource()
+        queue.offer(shown)
+        queue.offer(held("blob:https://a.example/2", next))
+        assertTrue(queue.decline(shown))
+        assertFalse(queue.decline(shown))
+        assertEquals(1, source.released)
+        assertEquals(0, next.released)
+        assertEquals("blob:https://a.example/2", queue.head.value?.url)
+    }
+
+    @Test
+    fun aStaleDeclineReleasesNothing() {
+        val queue = PendingDownloads()
+        val first = CountingSource()
+        val second = CountingSource()
+        val shown = held("blob:https://a.example/1", first)
+        val behind = held("blob:https://a.example/2", second)
+        queue.offer(shown)
+        queue.offer(behind)
+        assertFalse(queue.decline(behind))
+        assertFalse(queue.decline(shown.copy()))
+        assertEquals(0, first.released)
+        assertEquals(0, second.released)
+        assertEquals(2, queue.size)
+    }
+
+    @Test
+    fun aConfirmedDownloadKeepsItsSourceForTheDownloaderToRelease() {
+        val queue = PendingDownloads()
+        val source = CountingSource()
+        val shown = held("blob:https://a.example/1", source)
+        queue.offer(shown)
+        assertEquals(shown, queue.takeIfHead(shown))
+        assertEquals(0, source.released)
+    }
+
+    @Test
+    fun leavingIncognitoReleasesTheSourcesOfItsWaitingDownloads() {
+        val queue = PendingDownloads()
+        val privately = CountingSource()
+        val publicly = CountingSource()
+        queue.offer(held("blob:https://private.example/a", privately, isPrivate = true))
+        queue.offer(held("blob:https://public.example/b", publicly))
+        queue.dropWhere { it.isPrivate }
+        assertEquals(1, privately.released)
+        assertEquals(0, publicly.released)
+        assertEquals(1, queue.size)
+    }
+
+    @Test
+    fun refusedOffersReleaseTheirOwnSourceAndNotTheAcceptedOnes() {
+        val queue = PendingDownloads(most = 2)
+        val accepted = CountingSource()
+        val repeated = CountingSource()
+        val excess = CountingSource()
+        assertTrue(queue.offer(held("blob:https://a.example/1", accepted)))
+        assertFalse(queue.offer(held("blob:https://a.example/1", repeated)))
+        assertTrue(queue.offer(held("blob:https://a.example/2", CountingSource())))
+        assertFalse(queue.offer(held("blob:https://a.example/3", excess)))
+        assertEquals(0, accepted.released)
+        assertEquals(1, repeated.released)
+        assertEquals(1, excess.released)
     }
 
     @Test

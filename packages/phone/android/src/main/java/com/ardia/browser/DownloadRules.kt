@@ -88,6 +88,8 @@ fun interface DownloadTransport {
 
 fun interface DownloadSource {
     fun open(call: DownloadCall): DownloadResponse
+
+    fun release() = Unit
 }
 
 class DownloadRefused(val failure: DownloadFailure) : Exception(failure.name)

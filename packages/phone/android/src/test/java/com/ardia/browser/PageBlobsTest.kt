@@ -260,6 +260,78 @@ class PageBlobsTest {
     }
 
     @Test
+    fun aSourceAsksTheFramesOfTheBlobsOriginToKeepItAndLetsItGoOnceWhenReleased() {
+        val url = "blob:https://a.example/1"
+        val owner = Frame("https://a.example", answers = false).also { it.hello() }
+        val second = Frame("https://a.example", answers = false).also { it.hello() }
+        val stranger = Frame("https://ads.example", answers = false).also { it.hello() }
+        val source = blobs.sourceFor(url) ?: error("no source")
+        val kept = owner.next("keep")
+        assertEquals(url, kept[2])
+        assertEquals(kept, second.next("keep"))
+        assertTrue(stranger.heard.isEmpty())
+        assertFalse(owner.heard.any { it.startsWith("${prefix}let ") })
+        source.release()
+        source.release()
+        assertEquals(kept[1], owner.next("let")[1])
+        assertEquals(kept[1], second.next("let")[1])
+        assertEquals(0, owner.heard.count { it.startsWith("${prefix}let ") })
+        assertTrue(stranger.heard.isEmpty())
+    }
+
+    @Test
+    fun aSourceLetsItsPinGoOnceThePageHasAnsweredAndOnlyOnce() {
+        val url = "blob:https://a.example/1"
+        val frame = Frame("https://a.example", mapOf(url to ByteArray(5))).also { it.hello() }
+        val source = blobs.sourceFor(url) ?: error("no source")
+        val token = frame.next("keep")[1]
+        assertFalse(frame.heard.any { it.startsWith("${prefix}let ") })
+        val response = CompletableFuture.supplyAsync { source.open(DownloadCall()) }.get(10, TimeUnit.SECONDS)
+        assertEquals(token, frame.next("let")[1])
+        response.use { assertEquals(5, it.body.readBytes().size) }
+        source.release()
+        assertEquals(0, frame.heard.count { it.startsWith("${prefix}let ") })
+    }
+
+    @Test
+    fun aSourceLetsItsPinGoWhenThePageSaysTheBlobIsMissing() {
+        val url = "blob:https://a.example/1"
+        val frame = Frame("https://a.example").also { it.hello() }
+        val source = blobs.sourceFor(url) ?: error("no source")
+        val token = frame.next("keep")[1]
+        val failure = CompletableFuture.supplyAsync { source.open(DownloadCall()) }.cause()
+        assertTrue(failure is DownloadRefused)
+        assertEquals(token, frame.next("let")[1])
+    }
+
+    @Test
+    fun eachSourceOfTheSameBlobHoldsItsOwnPin() {
+        val url = "blob:https://a.example/1"
+        val frame = Frame("https://a.example", answers = false).also { it.hello() }
+        val first = blobs.sourceFor(url) ?: error("no source")
+        val second = blobs.sourceFor(url) ?: error("no source")
+        val firstToken = frame.next("keep")[1]
+        val secondToken = frame.next("keep")[1]
+        assertTrue(firstToken != secondToken)
+        second.release()
+        assertEquals(secondToken, frame.next("let")[1])
+        assertFalse(frame.heard.any { it.startsWith("${prefix}let ") })
+        first.release()
+        assertEquals(firstToken, frame.next("let")[1])
+    }
+
+    @Test
+    fun aReleasedSourceStillLetsItsFramesGoAfterTheyLeaveTheFrameList() {
+        val url = "blob:https://a.example/1"
+        val frame = Frame("https://a.example", answers = false).also { it.hello() }
+        val source = blobs.sourceFor(url) ?: error("no source")
+        val token = frame.next("keep")[1]
+        blobs.reset()
+        source.release()
+        assertEquals(token, frame.next("let")[1])
+    }
+
+    @Test
     fun withoutAFrameOfThatOriginThereIsNoSource() {
         assertNull(blobs.sourceFor("blob:https://a.example/1"))
         Frame("null").hello()

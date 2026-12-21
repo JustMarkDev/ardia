@@ -195,6 +195,20 @@ class SystemDownloadsTest {
     }
 
     @Test
+    fun aPageSourceIsReleasedOnceItsDownloadHasEndedOrWasRefused() {
+        val downloads = SystemDownloads(harness.context, harness.engine)
+        val ended = CountDownLatch(1)
+        val failing = object : DownloadSource {
+            override fun open(call: DownloadCall): DownloadResponse = throw DownloadRefused(DownloadFailure.Server)
+
+            override fun release() = ended.countDown()
+        }
+        val outcome = DownloadHarness.run(downloads, download("blob:https://a.example/gone", "gone.bin").copy(source = failing))
+        assertEquals(DownloadOutcome.Failed("gone.bin", DownloadFailure.Server), outcome)
+        assertTrue(ended.await(10, TimeUnit.SECONDS))
+    }
+
+    @Test
     fun onlyThreeRunAtOnceAndTheRestWaitTheirTurn() {
         val release = CountDownLatch(1)
         for (index in 1..4) {

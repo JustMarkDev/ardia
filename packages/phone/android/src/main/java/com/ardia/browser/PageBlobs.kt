@@ -16,6 +16,10 @@ class PageBlobs(
 
     private class Named(val name: String, val at: Long)
 
+    private class Pin(val token: String, val frames: Map<Any, Frame>) {
+        var released = false
+    }
+
     private sealed interface Piece {
         data class Start(val message: BlobMessage.Start) : Piece
 
@@ -132,9 +136,25 @@ class PageBlobs(
 
     fun sourceFor(url: String): DownloadSource? {
         val origin = PageMadeDownloads.blobOrigin(url) ?: return null
-        val known = synchronized(lock) { frames.values.any { it.origin == origin } }
-        if (!known) return null
-        return DownloadSource { call -> open(url, origin, call) }
+        val pin = synchronized(lock) {
+            val targets = frames.filterValues { it.origin == origin }
+            if (targets.isEmpty()) null else Pin(PageMadeDownloads.newToken(), targets)
+        } ?: return null
+        onMain(Runnable { for (frame in pin.frames.values) runCatching { frame.send("${PageMadeDownloads.PREFIX}keep ${pin.token} $url") } })
+        return object : DownloadSource {
+            override fun open(call: DownloadCall): DownloadResponse = try {
+                this@PageBlobs.open(url, origin, call)
+            } finally {
+                unpin(pin)
+            }
+
+            override fun release() = unpin(pin)
+        }
+    }
+
+    private fun unpin(pin: Pin) {
+        val first = synchronized(lock) { if (pin.released) false else { pin.released = true; true } }
+        if (first) onMain(Runnable { for (frame in pin.frames.values) runCatching { frame.send("${PageMadeDownloads.PREFIX}let ${pin.token}") } })
     }
 
     fun reset() {
@@ -279,6 +299,7 @@ class PageBlobs(
         private const val KEEP_AFTER_REVOKE_MILLIS = 60_000
         private const val KEPT_AFTER_REVOKE_BYTES = 64L * 1024 * 1024
         private const val KEPT_AFTER_REVOKE_COUNT = 16
+        private const val MOST_PINNED = 16
         private const val SENDING_IDLE_MILLIS = 60_000
 
         val script: String = """
@@ -292,11 +313,13 @@ class PageBlobs(
   const keepAfterRevoke = $KEEP_AFTER_REVOKE_MILLIS;
   const keptBytesCap = $KEPT_AFTER_REVOKE_BYTES;
   const keptCountCap = $KEPT_AFTER_REVOKE_COUNT;
+  const pinCap = $MOST_PINNED;
   const sendingIdle = $SENDING_IDLE_MILLIS;
   const nameChars = ${PageMadeDownloads.MAX_NAME_CHARS};
   const nameEncoded = ${PageMadeDownloads.MAX_NAME_FIELD_CHARS};
   const made = new Map();
   const kept = [];
+  const pins = new Map();
   let keptBytes = 0;
   const named = new Map();
   const sending = new Map();
@@ -304,15 +327,37 @@ class PageBlobs(
   const say = (text) => { try { bridge.postMessage(prefix + text); } catch (error) {} };
   const create = URL.createObjectURL;
   const revoke = URL.revokeObjectURL;
-  const forget = (key, entry) => {
+  const unkeep = (entry) => {
     const at = kept.indexOf(entry);
     if (at >= 0) { kept.splice(at, 1); keptBytes -= entry.size; }
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = 0;
+  };
+  const forget = (key, entry) => {
+    unkeep(entry);
     entry.blob = null;
     if (made.get(key) === entry) made.delete(key);
   };
-  const expire = (key) => { const entry = made.get(key); if (entry && entry.revoked) forget(key, entry); };
+  const expire = (key) => { const entry = made.get(key); if (entry && entry.revoked && !entry.pins) forget(key, entry); };
+  const retire = (entry) => {
+    kept.push(entry);
+    keptBytes += entry.size;
+    while (kept.length > 1 && (keptBytes > keptBytesCap || kept.length > keptCountCap)) forget(kept[0].key, kept[0]);
+    entry.timer = setTimeout(() => expire(entry.key), keepAfterRevoke);
+  };
+  const pin = (token, url) => {
+    const entry = made.get(url);
+    if (!token || !entry || !entry.blob || pins.has(token) || pins.size >= pinCap) return;
+    pins.set(token, entry);
+    entry.pins++;
+    if (entry.revoked) unkeep(entry);
+  };
+  const unpin = (token) => {
+    const entry = pins.get(token);
+    if (!entry) return;
+    pins.delete(token);
+    if (--entry.pins === 0 && entry.revoked && made.get(entry.key) === entry) retire(entry);
+  };
   const encodedLength = (text) => { try { return encodeURIComponent(text).length; } catch (error) { return -1; } };
   const fit = (raw) => {
     const whole = String(raw || "");
@@ -336,8 +381,8 @@ class PageBlobs(
     const url = create.call(URL, object);
     try {
       if (object instanceof Blob) {
-        made.set(url, { key: url, blob: object, size: object.size, revoked: false });
-        if (made.size > 256) for (const [key, entry] of made) { if (made.size <= 256) break; if (entry.revoked) forget(key, entry); }
+        made.set(url, { key: url, blob: object, size: object.size, revoked: false, pins: 0 });
+        if (made.size > 256) for (const [key, entry] of made) { if (made.size <= 256) break; if (entry.revoked && !entry.pins) forget(key, entry); }
       }
     } catch (error) {}
     return url;
@@ -348,10 +393,7 @@ class PageBlobs(
       const entry = made.get(key);
       if (entry && !entry.revoked) {
         entry.revoked = true;
-        kept.push(entry);
-        keptBytes += entry.size;
-        while (kept.length > 1 && (keptBytes > keptBytesCap || kept.length > keptCountCap)) forget(kept[0].key, kept[0]);
-        entry.timer = setTimeout(() => expire(key), keepAfterRevoke);
+        if (!entry.pins) retire(entry);
       }
     } catch (error) {}
     return revoke.call(URL, url);
@@ -426,12 +468,16 @@ class PageBlobs(
     const verb = parts[0];
     const token = parts[1];
     if (verb === "fetch") answer(token, parts.slice(2).join(" "));
+    else if (verb === "keep") pin(token, parts.slice(2).join(" "));
+    else if (verb === "let") unpin(token);
     else if (verb === "next") send(token, Number(parts[2]));
     else if (verb === "done" || verb === "cancel") sending.delete(token);
   });
   addEventListener("pagehide", () => {
     for (const token of sending.keys()) say("fail " + token);
     sending.clear();
+    for (const entry of new Set(pins.values())) { entry.pins = 0; if (entry.revoked && made.get(entry.key) === entry) retire(entry); }
+    pins.clear();
     say("bye");
   });
   addEventListener("pageshow", (event) => { if (event.persisted) say("hello"); });

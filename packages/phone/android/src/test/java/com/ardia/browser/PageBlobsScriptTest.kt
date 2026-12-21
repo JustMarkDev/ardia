@@ -142,6 +142,84 @@ const said = (start) => posted.filter((text) => text.startsWith("ardiaBlob:" + s
   seen.keptAlive = refs.slice(12).filter((ref) => ref.deref() !== undefined).length;
   windowListeners.pageshow({ persisted: true });
   seen.helloAfterRestore = said("hello").length;
+  const waiting = context.URL.createObjectURL(new File(5, "text/plain", "slow.txt"));
+  context.URL.revokeObjectURL(waiting);
+  tell("keep pin1 " + waiting);
+  advance(90000);
+  tell("fetch slow1 " + waiting);
+  await settle();
+  seen.pinnedBlobAnswersAfterTheRetention = said("start slow1 5 text%2Fplain slow.txt").length;
+  tell("let pin1");
+  advance(59000);
+  tell("fetch slow2 " + waiting);
+  await settle();
+  seen.letGoBlobIsRetainedAgain = said("start slow2 ").length;
+  advance(2000);
+  tell("fetch slow3 " + waiting);
+  await settle();
+  seen.letGoBlobExpires = said("missing slow3").length;
+  const early = context.URL.createObjectURL(new Blob(4, "text/plain"));
+  tell("keep pin2 " + early);
+  context.URL.revokeObjectURL(early);
+  advance(90000);
+  tell("fetch early1 " + early);
+  await settle();
+  seen.pinnedBeforeTheRevokeSurvives = said("start early1 4 ").length;
+  tell("let pin2");
+  advance(61000);
+  tell("fetch early2 " + early);
+  await settle();
+  seen.pinnedBeforeTheRevokeExpiresAfterLetting = said("missing early2").length;
+  const shared = context.URL.createObjectURL(new Blob(6, "text/plain"));
+  context.URL.revokeObjectURL(shared);
+  tell("keep pinA " + shared);
+  tell("keep pinB " + shared);
+  tell("keep pinA " + shared);
+  advance(90000);
+  tell("let pinA");
+  advance(90000);
+  tell("fetch shared1 " + shared);
+  await settle();
+  seen.blobStaysWhileAnotherPinHoldsIt = said("start shared1 6 ").length;
+  tell("let pinA");
+  tell("let pinB");
+  advance(61000);
+  tell("fetch shared2 " + shared);
+  await settle();
+  seen.blobGoesWhenTheLastPinIsLet = said("missing shared2").length;
+  const crowd = [];
+  for (let index = 0; index < 20; index++) crowd.push(context.URL.createObjectURL(new Blob(8 * 1024 * 1024, "image/jpeg")));
+  tell("keep pinC " + crowd[0]);
+  for (const url of crowd) context.URL.revokeObjectURL(url);
+  tell("fetch crowd1 " + crowd[0]);
+  tell("fetch crowd2 " + crowd[1]);
+  await settle();
+  seen.pinnedBlobIgnoresTheCaps = said("start crowd1 ").length;
+  seen.unpinnedOldBlobStillDroppedByTheCaps = said("missing crowd2").length;
+  tell("let pinC");
+  const many = [];
+  for (let index = 0; index < 18; index++) {
+    const url = context.URL.createObjectURL(new Blob(3, "text/plain"));
+    many.push(url);
+    context.URL.revokeObjectURL(url);
+    tell("keep many" + index + " " + url);
+  }
+  advance(90000);
+  for (let index = 0; index < 18; index++) tell("fetch ask" + index + " " + many[index]);
+  await settle();
+  seen.pinsAreCapped = said("start ask").length;
+  for (let index = 0; index < 18; index++) tell("let many" + index);
+  const leaving = context.URL.createObjectURL(new Blob(7, "text/plain"));
+  context.URL.revokeObjectURL(leaving);
+  tell("keep pinD " + leaving);
+  windowListeners.pagehide();
+  advance(61000);
+  tell("fetch leaving1 " + leaving);
+  await settle();
+  seen.leavingThePageLetsPinsGo = said("missing leaving1").length;
+  tell("keep pinE ardia-unknown");
+  tell("let pinE");
+  tell("let neverKept");
   console.log(JSON.stringify(seen));
 })();
 """.trimIndent()
@@ -216,6 +294,37 @@ const said = (start) => posted.filter((text) => text.startsWith("ardiaBlob:" + s
         assertTrue(seen.getBoolean("fittedNameWholeEmoji"))
         assertEquals(PageMadeDownloads.MAX_NAME_CHARS, seen.getInt("fittedFileNameLength"))
         assertTrue(seen.getBoolean("fittedFileNameKeepsExtension"))
+    }
+
+    @Test
+    fun aRevokedBlobWhoseDownloadIsWaitingForTheAnswerOutlivesTheRetentionUntilItIsLetGo() {
+        assertEquals(1, seen.getInt("pinnedBlobAnswersAfterTheRetention"))
+        assertEquals(1, seen.getInt("letGoBlobIsRetainedAgain"))
+        assertEquals(1, seen.getInt("letGoBlobExpires"))
+    }
+
+    @Test
+    fun aBlobPinnedBeforeItsRevokeIsKeptAndRetiredOnceLetGo() {
+        assertEquals(1, seen.getInt("pinnedBeforeTheRevokeSurvives"))
+        assertEquals(1, seen.getInt("pinnedBeforeTheRevokeExpiresAfterLetting"))
+    }
+
+    @Test
+    fun aBlobStaysUntilTheLastPinHoldingItIsLetGo() {
+        assertEquals(1, seen.getInt("blobStaysWhileAnotherPinHoldsIt"))
+        assertEquals(1, seen.getInt("blobGoesWhenTheLastPinIsLet"))
+    }
+
+    @Test
+    fun aPinnedBlobIsExemptFromTheCapsThatDropOtherRevokedBlobs() {
+        assertEquals(1, seen.getInt("pinnedBlobIgnoresTheCaps"))
+        assertEquals(1, seen.getInt("unpinnedOldBlobStillDroppedByTheCaps"))
+    }
+
+    @Test
+    fun pinsAreCappedAndLeavingThePageLetsThemGo() {
+        assertEquals(16, seen.getInt("pinsAreCapped"))
+        assertEquals(1, seen.getInt("leavingThePageLetsPinsGo"))
     }
 
     @Test
