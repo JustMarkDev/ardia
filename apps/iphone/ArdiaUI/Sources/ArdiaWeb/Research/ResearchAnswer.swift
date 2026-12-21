@@ -33,8 +33,12 @@ nonisolated public enum ResearchAnswer {
   }
 
   public static func citations(in text: String) -> [Int] {
+    citations(in: text, matching: citationPattern)
+  }
+
+  static func citations(in text: String, matching pattern: Regex<(Substring, Substring)>) -> [Int] {
     var found: [Int] = []
-    for match in text.matches(of: citationPattern) {
+    for match in text.matches(of: pattern) {
       for number in match.output.1.split(separator: ",").compactMap({ Int($0.trimmingCharacters(in: .whitespaces)) })
       where !found.contains(number) {
         found.append(number)
@@ -60,14 +64,15 @@ nonisolated public enum ResearchAnswer {
   static let bulletPrefixes = ["- ", "* ", "• ", "– "]
 
   public static func citationRuns(in text: String) -> [(range: Range<String.Index>, numbers: [Int])] {
-    text.matches(of: citationRunPattern).map { match in
-      (match.range, citations(in: String(match.output.1)))
+    let pattern = citationPattern
+    return text.matches(of: citationRunPattern).map { match in
+      (match.range, citations(in: String(match.output.1), matching: pattern))
     }
   }
 
-  nonisolated(unsafe) static let citationRunPattern = /\s*((?:\[\d{1,2}(?:\s*,\s*\d{1,2})*\])+)/
-  nonisolated(unsafe) static let citationPattern = /\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/
-  nonisolated(unsafe) static let spacedCitationPattern = /\s*\[\d{1,2}(?:\s*,\s*\d{1,2})*\]/
+  nonisolated static var citationRunPattern: Regex<(Substring, Substring)> { /\s*((?:\[\d{1,2}(?:\s*,\s*\d{1,2})*\])+)/ }
+  nonisolated static var citationPattern: Regex<(Substring, Substring)> { /\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/ }
+  nonisolated static var spacedCitationPattern: Regex<Substring> { /\s*\[\d{1,2}(?:\s*,\s*\d{1,2})*\]/ }
 
   static func stripping(_ line: String, prefixes: [String]) -> String? {
     for prefix in prefixes where line.hasPrefix(prefix) {

@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 
 nonisolated public struct ResearchPage: Sendable, Equatable {
   public var url: URL
@@ -306,37 +307,40 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
   }
 }
 
-nonisolated private final class HTTPReadState: @unchecked Sendable {
-  private let lock = NSLock()
-  private var continuation: CheckedContinuation<ResearchPageFetcher.RawResponse?, Never>?
-  private var data = Data()
-  private var finished = false
-
-  init(continuation: CheckedContinuation<ResearchPageFetcher.RawResponse?, Never>) {
-    self.continuation = continuation
+nonisolated private final class HTTPReadState: Sendable {
+  private struct State {
+    var continuation: CheckedContinuation<ResearchPageFetcher.RawResponse?, Never>?
+    var data = Data()
+    var finished = false
   }
 
-  var buffer: Data { lock.withLock { data } }
+  private let state: Mutex<State>
+
+  init(continuation: CheckedContinuation<ResearchPageFetcher.RawResponse?, Never>) {
+    state = Mutex(State(continuation: continuation))
+  }
+
+  var buffer: Data { state.withLock { $0.data } }
 
   var done: Bool {
-    lock.withLock { data.count >= ResearchPageFetcher.maximumBytes + ResearchProxy.headLimit }
+    state.withLock { $0.data.count >= ResearchPageFetcher.maximumBytes + ResearchProxy.headLimit }
   }
 
   func append(_ chunk: Data) {
-    lock.withLock {
+    state.withLock { state in
       let cap = ResearchPageFetcher.maximumBytes + ResearchProxy.headLimit
-      if data.count < cap {
-        data.append(chunk.prefix(cap - data.count))
+      if state.data.count < cap {
+        state.data.append(chunk.prefix(cap - state.data.count))
       }
     }
   }
 
   func finish(_ response: ResearchPageFetcher.RawResponse?, connection: NWConnection) {
-    let continuation: CheckedContinuation<ResearchPageFetcher.RawResponse?, Never>? = lock.withLock {
-      guard !finished else { return nil }
-      finished = true
-      defer { self.continuation = nil }
-      return self.continuation
+    let continuation: CheckedContinuation<ResearchPageFetcher.RawResponse?, Never>? = state.withLock { state in
+      guard !state.finished else { return nil }
+      state.finished = true
+      defer { state.continuation = nil }
+      return state.continuation
     }
     if let continuation {
       connection.cancel()

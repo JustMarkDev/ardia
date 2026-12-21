@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Synchronization
 
 nonisolated public final class ResearchProxy: @unchecked Sendable {
   public typealias Resolve = @Sendable (String) -> [[UInt8]]
@@ -347,14 +348,13 @@ nonisolated struct ProxyRequest {
   }
 }
 
-nonisolated private final class Once: @unchecked Sendable {
-  private let lock = NSLock()
-  private var taken = false
+nonisolated private final class Once: Sendable {
+  private let taken = Mutex(false)
 
-  var isTaken: Bool { lock.withLock { taken } }
+  var isTaken: Bool { taken.withLock { $0 } }
 
   func take() -> Bool {
-    lock.withLock {
+    taken.withLock { taken in
       if taken { return false }
       taken = true
       return true

@@ -161,9 +161,14 @@ public final class LivePageMenuSource: PageMenuSource {
       guard let tab = model.selectedTab, !tab.isPrivate else { return }
       let profile = currentSpace() ?? sync.view?.profiles.first(where: \.isDefault)?.syncId ?? ""
       let sync = sync
-      Task {
+      Task { [weak model] in
         let sent = await sync.send(url: tab.url, title: tab.title, to: deviceID, profile: profile)
-        if !sent { model.toasts.show(Toast(key: "send-failed", title: "Ardia couldn’t send this page.", tone: .warning, outcome: .error)) }
+        guard let model else { return }
+        if sent {
+          model.toasts.show(Toast(key: "sent", title: String(localized: "Sent"), systemImage: "paperplane", outcome: .success))
+        } else {
+          model.toasts.show(Toast(key: "send-failed", title: "Ardia couldn’t send this page.", tone: .warning, outcome: .error))
+        }
       }
     case .setBlockers(let on):
       guard let page = model.pageMenuContext, !page.tab.isPrivate, !page.display.host.isEmpty, let client = runtime.client else { return }

@@ -66,17 +66,19 @@ nonisolated public enum ResearchSearch {
 
   public static func links(fromHTML html: String, limit: Int = candidateLimit) -> [ResearchLink] {
     var raw: [RawResult] = []
+    let hrefs = hrefPattern
+    let tags = tagPattern
     for match in html.matches(of: anchorPattern) {
       let tag = String(match.output.1)
-      guard tag.contains("result__a"), let href = tag.firstMatch(of: hrefPattern)?.output.1 else { continue }
-      raw.append(RawResult(href: decodingEntities(String(href)), title: decodingEntities(String(match.output.2).replacing(tagPattern, with: ""))))
+      guard tag.contains("result__a"), let href = tag.firstMatch(of: hrefs)?.output.1 else { continue }
+      raw.append(RawResult(href: decodingEntities(String(href)), title: decodingEntities(String(match.output.2).replacing(tags, with: ""))))
     }
     return links(from: raw, limit: limit)
   }
 
-  nonisolated(unsafe) static let anchorPattern = /(?s)<a(\s[^>]*)>(.*?)<\/a>/
-  nonisolated(unsafe) static let hrefPattern = /href="([^"]*)"/
-  nonisolated(unsafe) static let tagPattern = /<[^>]*>/
+  nonisolated static var anchorPattern: Regex<(Substring, Substring, Substring)> { /(?s)<a(\s[^>]*)>(.*?)<\/a>/ }
+  nonisolated static var hrefPattern: Regex<(Substring, Substring)> { /href="([^"]*)"/ }
+  nonisolated static var tagPattern: Regex<Substring> { /<[^>]*>/ }
 
   static func decodingEntities(_ text: String) -> String {
     var result = text

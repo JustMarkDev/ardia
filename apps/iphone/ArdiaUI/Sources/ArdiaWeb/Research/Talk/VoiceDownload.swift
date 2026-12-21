@@ -2,6 +2,7 @@
 import AppleArchive
 import CryptoKit
 import Foundation
+import Synchronization
 import System
 
 nonisolated enum VoiceDownload {
@@ -128,13 +129,16 @@ nonisolated enum VoiceDownload {
   }
 }
 
-nonisolated final class VoiceTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+nonisolated final class VoiceTransfer: NSObject, URLSessionDownloadDelegate, Sendable {
+  private struct State {
+    var continuation: CheckedContinuation<Void, any Error>?
+    var moved: Result<Void, any Error>?
+    var reported = -1.0
+  }
+
   private let destination: URL
   private let progress: @Sendable (Double) -> Void
-  private let lock = NSLock()
-  private var continuation: CheckedContinuation<Void, any Error>?
-  private var moved: Result<Void, any Error>?
-  private var reported = -1.0
+  private let state = Mutex(State())
 
   init(destination: URL, progress: @escaping @Sendable (Double) -> Void) {
     self.destination = destination
@@ -149,7 +153,7 @@ nonisolated final class VoiceTransfer: NSObject, URLSessionDownloadDelegate, @un
     let task = session.downloadTask(with: url)
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-        lock.withLock { self.continuation = continuation }
+        state.withLock { $0.continuation = continuation }
         task.resume()
         if Task.isCancelled { task.cancel() }
       }
@@ -161,9 +165,9 @@ nonisolated final class VoiceTransfer: NSObject, URLSessionDownloadDelegate, @un
   func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
     let total = totalBytesExpectedToWrite > 0 ? Double(totalBytesExpectedToWrite) : Double(VoiceDownload.bytes)
     let fraction = min(1, Double(totalBytesWritten) / total)
-    let report = lock.withLock {
-      guard fraction - reported >= 0.005 || fraction == 1 else { return false }
-      reported = fraction
+    let report = state.withLock { state in
+      guard fraction - state.reported >= 0.005 || fraction == 1 else { return false }
+      state.reported = fraction
       return true
     }
     if report { progress(fraction) }
@@ -175,14 +179,14 @@ nonisolated final class VoiceTransfer: NSObject, URLSessionDownloadDelegate, @un
       try? FileManager.default.removeItem(at: destination)
       try FileManager.default.moveItem(at: location, to: destination)
     }
-    lock.withLock { moved = result }
+    state.withLock { $0.moved = result }
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
     session.finishTasksAndInvalidate()
-    let (continuation, moved) = lock.withLock {
-      defer { self.continuation = nil }
-      return (self.continuation, self.moved)
+    let (continuation, moved) = state.withLock { state in
+      defer { state.continuation = nil }
+      return (state.continuation, state.moved)
     }
     if let error {
       continuation?.resume(throwing: error)

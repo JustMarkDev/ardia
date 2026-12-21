@@ -124,3 +124,53 @@ import Testing
     #expect(PageApp(meta: "app-id=", page: page) == nil)
   }
 }
+
+@Suite struct AppLinkMissesTests {
+  @Test func `a host without an app is skipped until the answer goes stale`() {
+    let start = ContinuousClock.now
+    var misses = AppLinkMisses()
+    misses.insert("example.com", at: start)
+    #expect(misses.contains("example.com", at: start + .seconds(599)))
+    #expect(!misses.contains("example.com", at: start + AppLinkMisses.lifetime))
+    #expect(!misses.contains("other.com", at: start))
+  }
+
+  @Test func `a full list forgets the oldest host first`() {
+    let start = ContinuousClock.now
+    var misses = AppLinkMisses()
+    for index in 0..<AppLinkMisses.limit {
+      misses.insert("host\(index).com", at: start + .milliseconds(index))
+    }
+    misses.insert("new.com", at: start + .seconds(1))
+    #expect(!misses.contains("host0.com", at: start + .seconds(1)))
+    #expect(misses.contains("host1.com", at: start + .seconds(1)))
+    #expect(misses.contains("new.com", at: start + .seconds(1)))
+  }
+
+  @Test(arguments: [
+    ("https://amazon.com/gp/help/customer", true),
+    ("https://amazon.com/gp/help/customer#section", true),
+    ("https://amazon.com/gp/help/returns", false),
+    ("https://amazon.com/gp/product/B000123", false),
+    ("https://amazon.com/dp/B000123", false),
+    ("https://amazon.com/", false),
+  ])
+  func `a miss only skips the same URL`(address: String, skipped: Bool) throws {
+    let missedURL = try #require(URL(string: "https://Amazon.com/gp/help/customer"))
+    let missed = try #require(AppLinkMisses.key(for: missedURL))
+    let url = try #require(URL(string: address))
+    let key = try #require(AppLinkMisses.key(for: url))
+    let start = ContinuousClock.now
+    var misses = AppLinkMisses()
+    misses.insert(missed, at: start)
+    #expect(misses.contains(key, at: start) == skipped)
+  }
+
+  @Test func `encoded slashes stay distinct from path separators`() throws {
+    let encodedURL = try #require(URL(string: "https://example.com/a%2Fb"))
+    let plainURL = try #require(URL(string: "https://example.com/a/b"))
+    let encoded = try #require(AppLinkMisses.key(for: encodedURL))
+    let plain = try #require(AppLinkMisses.key(for: plainURL))
+    #expect(encoded != plain)
+  }
+}

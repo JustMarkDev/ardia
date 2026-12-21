@@ -72,7 +72,7 @@ nonisolated public enum SpokenAnswer {
 
   static let spelledLetters = CharacterSet.letters.subtracting(.nonBaseCharacters)
   static let closers: Set<Character> = ["\"", "'", "”", "’", ")", "]"]
-  nonisolated(unsafe) static let listNumberPattern = /\d{1,3}[.)]\s+/
-  nonisolated(unsafe) static let linkPattern = /\[([^\]\[]+)\]\([^)\s]*\)/
-  nonisolated(unsafe) static let spacesPattern = /[ \t]{2,}/
+  nonisolated static var listNumberPattern: Regex<Substring> { /\d{1,3}[.)]\s+/ }
+  nonisolated static var linkPattern: Regex<(Substring, Substring)> { /\[([^\]\[]+)\]\([^)\s]*\)/ }
+  nonisolated static var spacesPattern: Regex<Substring> { /[ \t]{2,}/ }
 }
