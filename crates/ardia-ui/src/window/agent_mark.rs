@@ -26,13 +26,18 @@ fn full_color(mark: &LazyLock<Arc<Image>>) -> AnyElement {
 }
 
 pub(super) fn agent_mark(agent: &str, tint: Hsla) -> Option<AnyElement> {
-    let tinted: &'static [u8] = match agent {
-        "Claude Code" => return Some(full_color(&CLAUDE)),
-        "Gemini CLI" => return Some(full_color(&GEMINI)),
-        "Codex" => include_bytes!("../../assets/agent-marks/openai.svg"),
-        "Cursor Agent" => include_bytes!("../../assets/agent-marks/cursor.svg"),
-        "OpenCode" => include_bytes!("../../assets/agent-marks/opencode.svg"),
-        "Copilot CLI" => include_bytes!("../../assets/agent-marks/copilot.svg"),
+    let key = agent.trim().to_ascii_lowercase();
+    let tinted: &'static [u8] = match key.as_str() {
+        "claude code" | "claude-code" | "claude" => return Some(full_color(&CLAUDE)),
+        "gemini cli" | "gemini-cli" | "gemini" => return Some(full_color(&GEMINI)),
+        "codex" => include_bytes!("../../assets/agent-marks/openai.svg"),
+        "cursor agent" | "cursor-agent" | "cursor" => {
+            include_bytes!("../../assets/agent-marks/cursor.svg")
+        }
+        "opencode" | "open-code" => include_bytes!("../../assets/agent-marks/opencode.svg"),
+        "copilot cli" | "copilot-cli" | "copilot" => {
+            include_bytes!("../../assets/agent-marks/copilot.svg")
+        }
         _ => return None,
     };
     Some(

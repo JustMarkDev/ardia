@@ -112,6 +112,7 @@ const AREAS: &[&[SocketMethod]] = &[
     super::favicons::METHODS,
     super::air_traffic::METHODS,
     super::files::METHODS,
+    super::focus::METHODS,
     super::handoff::METHODS,
     super::challenge::METHODS,
     super::page_window_drag::METHODS,
@@ -181,7 +182,7 @@ mod tests {
         catalog.sort_all_objects();
         assert_eq!(
             format!("{:x}", Sha256::digest(catalog.to_string())),
-            "6a2c0575efee8542f3540f072ea27d88860db5eaf419a6768d3c24af224c7eaf",
+            "bcb12a16e5a7e77769649742156172993080a4e25a3f340d76236e394fc79ecf",
             "review changes to the ordered socket catalog and its schemas before updating the digest"
         );
     }

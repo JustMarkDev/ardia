@@ -1191,4 +1191,37 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn caller_rpc_updates_title_and_validates_params() {
+        use std::sync::Arc;
+
+        use ardia_engine::{BrowserEngine, MockBrowserEngine};
+        use ardia_state::ids::IdGen;
+
+        use crate::coordinator::CoordinatorConfig;
+
+        let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+            "ctrl-caller-rpc",
+        )));
+        let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+        let visible = AppCoordinator::new(store, engine, CoordinatorConfig::default());
+        visible.start();
+        visible.pump();
+
+        visible
+            .answer_control(
+                "hello",
+                &json!({ "caller": { "agent": "claude-code", "title": "Inspect tabs" } }),
+            )
+            .expect("hello");
+        let updated = visible
+            .answer_control("caller", &json!({ "title": "Settings QA" }))
+            .expect("caller update");
+        assert_eq!(updated["ok"], json!(true));
+        let bad = visible
+            .answer_control("caller", &json!({ "title": 123 }))
+            .expect_err("bad title");
+        assert_eq!(bad.code, "bad_request");
+    }
 }

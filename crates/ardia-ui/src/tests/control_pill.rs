@@ -31,6 +31,7 @@ fn control_pill_renders_app_icon_and_handles_stop_and_hide(cx: &mut TestAppConte
                 caller: Some(ControlCaller {
                     name: "Claude Code".into(),
                     app: Some("/Applications/Claude.app".into()),
+                    title: None,
                 }),
                 hidden: false,
             });
@@ -92,6 +93,7 @@ fn control_pill_is_only_an_icon_stop_and_hide_whatever_the_caller_name(cx: &mut 
                     name: "Very Long Autonomous Browser Automation Agent Name That Exceeds Width"
                         .into(),
                     app: None,
+                    title: Some("Verify checkout totals across staging tabs".into()),
                 }),
                 hidden: false,
             });
@@ -137,6 +139,7 @@ fn control_pill_disables_hide_button_while_fading_out(cx: &mut TestAppContext) {
                 caller: Some(ControlCaller {
                     name: "Codex".into(),
                     app: None,
+                    title: None,
                 }),
                 hidden: false,
             });
@@ -165,6 +168,7 @@ fn control_pill_disables_hide_button_while_fading_out(cx: &mut TestAppContext) {
             caller: Some(ControlCaller {
                 name: "Codex".into(),
                 app: None,
+                title: None,
             }),
             hidden: true,
         });
@@ -194,6 +198,7 @@ fn control_pill_stays_visible_during_disconnect_hold(cx: &mut TestAppContext) {
                 caller: Some(ControlCaller {
                     name: "Codex".into(),
                     app: None,
+                    title: None,
                 }),
                 hidden: false,
             });
@@ -209,6 +214,7 @@ fn control_pill_stays_visible_during_disconnect_hold(cx: &mut TestAppContext) {
             caller: Some(ControlCaller {
                 name: "Codex".into(),
                 app: None,
+                title: None,
             }),
             hidden: false,
         });
@@ -228,6 +234,7 @@ fn the_hide_button_slides_out_past_stop_while_the_pointer_is_on_the_pill(cx: &mu
                 caller: Some(ControlCaller {
                     name: "Codex".into(),
                     app: None,
+                    title: None,
                 }),
                 hidden: false,
             });

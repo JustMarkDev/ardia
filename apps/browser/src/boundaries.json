@@ -2377,9 +2377,10 @@
         "crates/ardia-engine/src/bridge_event.rs#pub fn valid_token",
         "crates/ardia-app/src/instance/mod.rs#a_token_crosses_the_socket_once_without_changing_legacy_params",
         "crates/ardia-app/src/launch_open.rs#a_launch_batch_counts_only_the_links_it_opens_and_rejects_bad_lists",
-        "crates/ardia-app/src/control_ops/handoff.rs#fn one_line"
+        "crates/ardia-app/src/control_ops/handoff.rs#fn one_line",
+        "crates/ardia-app/src/control_ops/focus.rs#fn focus"
       ],
-      "count": 38
+      "count": 39
     },
     {
       "id": "rust-socket-area:test",

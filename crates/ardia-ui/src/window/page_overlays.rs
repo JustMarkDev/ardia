@@ -68,6 +68,7 @@ pub const AGENT_EDGE: f32 = 2.0;
 pub struct ControlCaller {
     pub name: String,
     pub app: Option<String>,
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -85,11 +86,13 @@ pub fn control_line(caller: Option<&ControlCaller>) -> (String, String, String) 
             String::new(),
             " is controlling Ardia".to_owned(),
         ),
-        Some(caller) => (
-            String::new(),
-            caller.name.clone(),
-            " is controlling Ardia".to_owned(),
-        ),
+        Some(caller) => {
+            let suffix = match caller.title.as_deref() {
+                Some(title) if !title.is_empty() => format!(" is controlling Ardia — {title}"),
+                _ => " is controlling Ardia".to_owned(),
+            };
+            (String::new(), caller.name.clone(), suffix)
+        }
     }
 }
 
@@ -2381,9 +2384,30 @@ mod tests {
             caller: Some(ControlCaller {
                 name: "Agent".into(),
                 app: None,
+                title: Some("Settings QA".into()),
             }),
             hidden: false,
         };
+        assert_eq!(
+            control_line(on.caller.as_ref()),
+            (
+                String::new(),
+                "Agent".to_owned(),
+                " is controlling Ardia — Settings QA".to_owned()
+            )
+        );
+        assert_eq!(
+            control_line(Some(&ControlCaller {
+                name: "Agent".into(),
+                app: None,
+                title: None,
+            })),
+            (
+                String::new(),
+                "Agent".to_owned(),
+                " is controlling Ardia".to_owned()
+            )
+        );
         pill.sync(&on, false, start);
         assert!(pill.live);
         assert_eq!(pill.shown.as_ref().map(|s| s.connected), Some(true));

@@ -318,6 +318,7 @@ fn the_agent_pill_centres_on_the_window_beside_an_open_sidebar(cx: &mut TestAppC
                 caller: Some(ControlCaller {
                     name: "Claude Code".into(),
                     app: None,
+                    title: None,
                 }),
                 hidden: false,
             });

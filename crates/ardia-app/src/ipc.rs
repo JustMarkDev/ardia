@@ -99,7 +99,41 @@ impl AppCoordinator {
                 Ok(crate::control_protocol::hello(&version))
             }
             "caller" => {
-                let known = self.with_program_control(|book| book.note_caller(connection));
+                if let Some(problem) =
+                    crate::control_methods::params_problem("caller", params, &["caller", "title"])
+                {
+                    return Err(problem);
+                }
+                let caller = match params.get("caller") {
+                    None | Some(Value::Null) => None,
+                    Some(raw @ Value::Object(_)) => {
+                        crate::program_control::parse_control_caller(raw)
+                    }
+                    Some(_) => {
+                        return Err(ControlError::new(
+                            "bad_request",
+                            "caller: caller must be an object.",
+                        ));
+                    }
+                };
+                let title = match params.get("title") {
+                    None => crate::program_control::TitleUpdate::Keep,
+                    Some(Value::Null) => crate::program_control::TitleUpdate::Clear,
+                    Some(Value::String(text)) => {
+                        match crate::program_control::clean_control_title(text) {
+                            Some(cleaned) => crate::program_control::TitleUpdate::Set(cleaned),
+                            None => crate::program_control::TitleUpdate::Clear,
+                        }
+                    }
+                    Some(_) => {
+                        return Err(ControlError::new(
+                            "bad_request",
+                            "caller: title must be a string or null.",
+                        ));
+                    }
+                };
+                let known =
+                    self.with_program_control(|book| book.update_caller(connection, caller, title));
                 Ok(json!({ "ok": known }))
             }
             "run" => {

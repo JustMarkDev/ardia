@@ -24,9 +24,19 @@ impl AppCoordinator {
                 hub.note_focus();
             }
             self.sync_extension_windows_now();
+            for waiter in self.platform_focus_waiters.lock().drain(..) {
+                let _ = waiter.send(());
+            }
         }
     }
 
+    pub(crate) fn wait_platform_focus(&self) -> futures::channel::oneshot::Receiver<()> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let mut waiters = self.platform_focus_waiters.lock();
+        waiters.retain(|sender| !sender.is_canceled());
+        waiters.push(tx);
+        rx
+    }
     pub(crate) fn platform_focus_window(&self) -> Option<WindowId> {
         self.platform_focus.lock().clone()
     }

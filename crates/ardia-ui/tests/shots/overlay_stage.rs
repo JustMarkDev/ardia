@@ -25,6 +25,7 @@ fn agent_control(host: &MockUiHost) {
             caller: Some(ControlCaller {
                 name: "Claude Code".into(),
                 app: None,
+                title: None,
             }),
             hidden: false,
         });

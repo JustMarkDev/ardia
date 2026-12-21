@@ -158,20 +158,15 @@ pub const CATALOG: &[MethodSpec] = &[
         area: "control",
         mutates: false,
         description: "Say which control protocol the client speaks and who it is; answers Ardia's version and protocol.",
-        params: || {
-            json!({ "type": "object", "properties": {
-                "protocol": { "type": "integer", "minimum": 1 },
-                "caller": { "type": "object", "properties": { "name": { "type": "string" }, "app": { "type": "string" } } }
-            }, "additionalProperties": false })
-        },
+        params: crate::program_control_caller::hello_params,
         result: "{ app, version, protocol, minClientProtocol }",
     },
     MethodSpec {
         name: "caller",
         area: "control",
         mutates: false,
-        description: "Show this connection's caller in the control pill.",
-        params: none,
+        description: "Show or update this connection's caller and task title in the control pill.",
+        params: crate::program_control_caller::caller_params,
         result: "{ ok }",
     },
     MethodSpec {
