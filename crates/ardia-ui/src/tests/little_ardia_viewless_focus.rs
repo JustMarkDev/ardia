@@ -132,19 +132,11 @@ fn a_little_ardia_page_with_a_native_view_is_focused_through_it(cx: &mut TestApp
 #[gpui::test]
 fn opening_find_takes_the_keyboard_from_a_viewless_page(cx: &mut TestAppContext) {
     let (host, handle, _) = viewless_little_ardia(cx);
-    let gpui_window = handle.window_id();
-    let took = |host: &Arc<MockUiHost>| {
-        host.calls()
-            .iter()
-            .filter(|call| **call == crate::mock::HostCall::TakeKeyboardFromPage(gpui_window))
-            .count()
-    };
-    let before = took(&host);
+    host.give_keyboard_to(crate::mock::keyboard::KeyboardHolder::Page);
     cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-f"));
     frames(handle, cx, 2);
-    assert_eq!(
-        took(&host),
-        before + 1,
+    assert!(
+        !host.page_has_keyboard(),
         "the find bar takes the keyboard from a page that holds it, as the browser window's does"
     );
 }

@@ -120,22 +120,6 @@ fn focused_side_page(
 }
 
 #[gpui::test]
-fn windows_find_takes_the_keyboard_from_the_page_before_typing(cx: &mut TestAppContext) {
-    cx.update(|cx| crate::platform::set(crate::platform::Platform::Windows, cx));
-    let (browser, tab, _) = two_pages(cx);
-    browser.host.take_calls();
-    browser.keys(cx, "ctrl-f");
-    assert!(browser.state().tab(tab.as_str()).unwrap().live.find.open);
-    let handoff = crate::mock::HostCall::TakeKeyboardFromPage(browser.handle.window_id());
-    assert!(browser.host.take_calls().contains(&handoff));
-    browser.typed(cx, "needle");
-    assert_eq!(
-        browser.state().tab(tab.as_str()).unwrap().live.find.query,
-        "needle"
-    );
-}
-
-#[gpui::test]
 fn find_searches_the_focused_side_page_without_activating_it(cx: &mut TestAppContext) {
     let (browser, first, second, shown, slot) = focused_side_page(cx);
     let find = |tab: &TabId| browser.state().tab(tab.as_str()).unwrap().live.find.clone();

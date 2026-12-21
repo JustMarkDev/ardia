@@ -117,6 +117,7 @@ pub struct LittleArdiaWindowView {
     removed: bool,
     page_focus_parked: bool,
     viewless: page_focus::ViewlessPageAsk,
+    keyboard: crate::window::keyboard_claim::KeyboardClaim,
     gpui_window: gpui::WindowId,
     last_bar: Option<CommandBarState>,
     copied: Option<gpui::Task<()>>,
@@ -233,6 +234,7 @@ impl LittleArdiaWindowView {
             removed: false,
             page_focus_parked: false,
             viewless: page_focus::ViewlessPageAsk::default(),
+            keyboard: Default::default(),
             gpui_window: window.window_handle().window_id(),
             last_bar: None,
             copied: None,
@@ -1197,6 +1199,7 @@ impl LittleArdiaWindowView {
 impl Render for LittleArdiaWindowView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::sidebar::motion_clock::note_still(cx.reduce_motion());
+        self.keyboard.follow(&self.focus, &self.host, window, cx);
         crate::profiled::profiled_root(
             ardia_profile::FrameSlot::Little,
             self.render_root(window, cx),
