@@ -3813,14 +3813,15 @@ class ScopeTest(unittest.TestCase):
                     scope = self.plan(path)
                     self.assertEqual({flag for flag in flags if scope[f"run_{flag}"]}, expected - {"macos_bundle"})
                     self.assertFalse(scope["full"])
-                    self.assertEqual(scope["windows_tests"], "all" if "windows_tests" in expected and "linux_portable" not in expected else "focused" if "windows_tests" in expected else "none")
+                    self.assertEqual(scope["windows_tests"], "focused" if "windows_tests" in expected else "none")
                     win_crates = set(scope["windows_test_crates_csv"].split(",")) if scope["windows_test_crates_csv"] else set()
                     expected_win_shards = (
-                        self.planner.shard_list(win_crates, self.planner.WINDOWS_SHARDS)
-                        if scope["windows_tests"] == "all"
+                        [1, 2]
+                        if scope["windows_tests"] == "focused" and {"ardia-app", "gpui_windows"} <= win_crates
                         else [1]
                     )
                     self.assertEqual(scope["windows_shards"], expected_win_shards)
+                    self.assertEqual(scope["windows_portable_crates_csv"], "")
                     self.assertFalse(scope["macos_all_tests"])
                     land_scope = self.planner.plan(self.packages, [path], land=True)
                     self.assertEqual({flag for flag in flags if land_scope[f"run_{flag}"]}, expected)
@@ -3922,7 +3923,7 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(small["windows_tests"], "focused")
         self.assertEqual(small["windows_shards"], [1])
 
-    def test_windows_mixed_engine_scope_runs_portable_tests_only_outside_linux(self):
+    def test_windows_only_and_mixed_scopes_stay_focused_while_keeping_native_conformance(self):
         packages = self.planner.cargo_packages()
         paths = [
             "engine/ardiacore-linux/src/ardia/linux/ac_linux_page_status.cc",
@@ -3935,33 +3936,68 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(scope["linux_crates_csv"], "ardia-app,ardia-app-host,ardia-engine,ardia-sync,ardia-ui,ardia-webkit")
         self.assertEqual(scope["windows_test_crates_csv"],
                          "ardia-app,ardia-app-host,ardia-shell,ardia-ui,gpui,gpui_platform,gpui_windows")
-        self.assertEqual(scope["windows_tests"], "mixed")
-        self.assertEqual(scope["windows_portable_crates_csv"], "ardia-shell,gpui,gpui_platform")
+        self.assertEqual(scope["windows_tests"], "focused")
+        self.assertEqual(scope["windows_portable_crates_csv"], "")
         self.assertEqual(scope["windows_shards"], [1, 2])
         windows = scope["windows_test_crates_csv"].split(",")
-        portable = scope["windows_portable_crates_csv"].split(",")
         self.assertEqual(gpui.windows_harnesses(scope["windows_tests"], windows), list(gpui.WINDOWS_HARNESSES))
-        binaries = [(pkg, pkg.replace("-", "_"), ("lib",), Path(pkg), Path(".")) for pkg in windows]
+        binaries = [(pkg, pkg.replace("-", "_"), ("lib",), Path(pkg), Path(".")) for pkg in (*windows, "ardia-platform")]
         selectors = {target: ({"native::"}, set()) for _, target, *_ in binaries}
         def listing(exe, folder, *, ignored=False):
             return ["native::ignored", "ignored"] if ignored else ["native::test", "portable", "native::ignored", "ignored"]
         with patch.object(gpui, "discover_selectors", return_value=selectors), patch.object(gpui, "list_libtests", side_effect=listing):
-            jobs, expected, ignored = gpui.windows_libtest_jobs(binaries, windows, focused=True, portable_packages=portable)
+            jobs, expected, ignored = gpui.windows_libtest_jobs(binaries, [*windows, "ardia-platform"], focused=True)
         self.assertCountEqual([job.identity(name) for job in jobs for name in job.names], expected)
         for pkg, target, *_ in binaries:
             prefix = f"{pkg}/{target}/"
             self.assertIn(prefix + "native::test", expected)
             self.assertIn(prefix + "native::ignored", ignored)
+            native_only = pkg in gpui.WINDOWS_ONLY_TEST_CRATES
+            self.assertEqual(prefix + "portable" in expected, native_only)
+            self.assertEqual(prefix + "ignored" in ignored, native_only)
+        with patch.object(gpui, "discover_selectors", return_value=selectors), patch.object(gpui, "list_libtests", side_effect=listing):
+            mixed_jobs, mixed_expected, mixed_ignored = gpui.windows_libtest_jobs(
+                binaries, windows, focused=True, portable_packages=["ardia-shell", "gpui", "gpui_platform"],
+            )
+        self.assertCountEqual([job.identity(name) for job in mixed_jobs for name in job.names], mixed_expected)
+        for pkg, target, *_ in binaries:
+            if pkg not in windows:
+                continue
+            prefix = f"{pkg}/{target}/"
             uncovered = pkg not in ("ardia-app", "ardia-app-host", "ardia-ui")
-            self.assertEqual(prefix + "portable" in expected, uncovered)
-            self.assertEqual(prefix + "ignored" in ignored, uncovered)
+            self.assertEqual(prefix + "portable" in mixed_expected, uncovered)
+            self.assertEqual(prefix + "ignored" in mixed_ignored, uncovered)
         windows_only = self.planner.plan(packages, paths[-2:])
-        self.assertEqual(windows_only["windows_tests"], "all")
-        self.assertEqual(windows_only["windows_shards"], [1, 2, 3, 4, 5])
+        self.assertEqual(windows_only["windows_tests"], "focused")
+        self.assertEqual(windows_only["windows_portable_crates_csv"], "")
+        self.assertEqual(windows_only["windows_shards"], [1, 2])
+        gpui_win = self.planner.plan(packages, ["third_party/gpui/gpui_windows/src/window.rs"])
+        self.assertEqual(gpui_win["windows_tests"], "focused")
+        self.assertEqual(gpui_win["windows_portable_crates_csv"], "")
+        self.assertEqual(gpui_win["windows_shards"], [1, 2])
         rust = self.planner.plan(packages, ["crates/ardia-app/src/lib.rs", "crates/ardia-ui/src/platform_windows.rs"])
-        self.assertEqual(rust["windows_tests"], "mixed")
-        self.assertEqual(rust["windows_portable_crates_csv"], "ardia-ui")
-        self.assertEqual(rust["windows_shards"], [1, 2, 3, 4, 5])
+        self.assertEqual(rust["windows_tests"], "focused")
+        self.assertEqual(rust["windows_portable_crates_csv"], "")
+        self.assertEqual(rust["windows_shards"], [1, 2])
+        app_selectors = gpui.discover_selectors("ardia-app", platform="windows")
+        self.assertTrue(gpui.is_selected(
+            app_selectors, "ardia_app", "host_window::conformance::native_bridge_conforms_for_absent_windows_and_current_capabilities",
+        ))
+        self.assertTrue(gpui.is_selected(
+            app_selectors, "ardia_app", "popup_host::conformance::native_host_matches_the_current_desktop",
+        ))
+        fs_selectors = gpui.discover_selectors("ardia-fs", platform="windows")
+        for test_name in ("atomic::tests::replaces", "beneath::tests::stays_inside", "opened_file::tests::writes", "durable::tests::replaces"):
+            self.assertTrue(gpui.is_selected(fs_selectors, "ardia_fs", test_name), test_name)
+        shell_selectors = gpui.discover_selectors("ardia-shell", platform="windows")
+        self.assertTrue(gpui.is_selected(
+            shell_selectors, "ardia_shell", "loader::tests::directory_source_reads_real_files_under_the_root",
+        ))
+        state_selectors = gpui.discover_selectors("ardia-state", platform="windows")
+        self.assertTrue(gpui.is_selected(state_selectors, "ardia_state", "downloads::tests::tracks_entries"))
+        self.assertTrue(gpui.is_selected(state_selectors, "ardia_state", "persistence::tests::flushes"))
+        sync_selectors = gpui.discover_selectors("ardia-sync", platform="windows")
+        self.assertTrue(gpui.is_selected(sync_selectors, "ardia_sync", "store::durable::tests::writes"))
 
     def test_reverse_closure_does_not_make_a_leaf_edit_a_ui_or_workspace_edit(self):
         self.packages["crates/ardia-import-readers"] = {"name": "ardia-import-readers", "dependencies": []}
@@ -4006,7 +4042,8 @@ class ScopeTest(unittest.TestCase):
         self.packages["crates/ardia-fs"] = {"name": "ardia-fs", "dependencies": []}
         mixed_uncovered = self.plan("crates/ardia-app/src/lib.rs", "crates/ardia-fs/src/beneath_windows.rs")
         self.assertTrue(mixed_uncovered["run_linux_portable"])
-        self.assertEqual(mixed_uncovered["windows_tests"], "all")
+        self.assertEqual(mixed_uncovered["windows_tests"], "focused")
+        self.assertEqual(mixed_uncovered["windows_portable_crates_csv"], "")
 
     def test_mobile_only_crates_are_excluded_from_desktop_gpui_plans(self):
         self.packages["crates/ardia-mobile"] = {"name": "ardia-mobile", "dependencies": []}
@@ -4589,7 +4626,7 @@ class ScopeTest(unittest.TestCase):
         flags = ("linux_portable", "linux_os", "macos", "macos_bundle", "windows_lint", "windows_tests")
         cases = (
             ("crates/ardia-platform/src/macos/mod.rs", {"macos"}, "none"),
-            ("crates/ardia-platform/src/windows/mod.rs", {"windows_lint", "windows_tests"}, "all"),
+            ("crates/ardia-platform/src/windows/mod.rs", {"windows_lint", "windows_tests"}, "focused"),
             ("crates/ardia-platform/src/linux/mod.rs", {"linux_portable", "linux_os"}, "none"),
             ("crates/ardia-platform/src/lib.rs", {"linux_portable"}, "none"),
         )
