@@ -356,6 +356,8 @@ public final class WebSession {
 
   func allowCertificate(_ site: UntrustedSite, isPrivate: Bool) {
     certificateExceptions.allow(site, isPrivate: isPrivate)
+    for tab in tabs.values where tab.isPrivate == isPrivate { tab.refreshPendingSecurity() }
+    if let peek, peek.isPrivate == isPrivate { peek.tab.refreshPendingSecurity() }
   }
 
   func pageMoved(_ tab: WebTab) {

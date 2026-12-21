@@ -53,13 +53,22 @@ import Testing
 }
 
 @Suite struct PageSecurityTests {
-  @Test func `http, mixed content and certificate exceptions are all Not Secure`() {
-    #expect(PageSecurity.of(url: URL(string: "http://a.test"), hasOnlySecureContent: false, hasCertificateException: false) == .notSecure)
-    #expect(PageSecurity.of(url: URL(string: "https://a.test"), hasOnlySecureContent: false, hasCertificateException: false) == .notSecure)
-    #expect(PageSecurity.of(url: URL(string: "https://a.test"), hasOnlySecureContent: true, hasCertificateException: true) == .notSecure)
-    #expect(PageSecurity.of(url: URL(string: "https://a.test"), hasOnlySecureContent: true, hasCertificateException: false) == .secure)
-    #expect(PageSecurity.of(url: URL(string: "about:blank"), hasOnlySecureContent: false, hasCertificateException: false) == .none)
-    #expect(PageSecurity.of(url: nil, hasOnlySecureContent: false, hasCertificateException: false) == .none)
+  @Test func `before the first commit HTTPS is neutral but HTTP and certificate exceptions warn`() {
+    let https = URL(string: "https://a.test")
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: true) == .none)
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: true, hasCertificateException: false, beforeFirstCommit: true) == .none)
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: false, hasCertificateException: true, beforeFirstCommit: true) == .notSecure)
+    #expect(PageSecurity.of(url: URL(string: "http://a.test"), hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: true) == .notSecure)
+  }
+
+  @Test func `after commit HTTP, mixed content and certificate exceptions are Not Secure`() {
+    let https = URL(string: "https://a.test")
+    #expect(PageSecurity.of(url: URL(string: "http://a.test"), hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: false) == .notSecure)
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: false) == .notSecure)
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: true, hasCertificateException: true, beforeFirstCommit: false) == .notSecure)
+    #expect(PageSecurity.of(url: https, hasOnlySecureContent: true, hasCertificateException: false, beforeFirstCommit: false) == .secure)
+    #expect(PageSecurity.of(url: URL(string: "about:blank"), hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: false) == .none)
+    #expect(PageSecurity.of(url: nil, hasOnlySecureContent: false, hasCertificateException: false, beforeFirstCommit: false) == .none)
   }
 
   @Test func `page tone splits at the luminance where black and white text read equally`() {
