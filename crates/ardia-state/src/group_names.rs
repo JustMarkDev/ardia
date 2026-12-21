@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use ardia_browsing_core::tab_groups::{self, FALLBACK_GROUP_NAME, host_label, site_label_key};
+
 use crate::omnibox::url::host_of;
 
 const SEPARATORS: [&str; 8] = [" / ", " | ", " - ", " — ", " – ", " · ", " • ", " :: "];
@@ -16,48 +18,15 @@ fn squash(text: &str) -> String {
         .collect()
 }
 
-fn is_ipv4(host: &str) -> bool {
-    let parts: Vec<&str> = host.split('.').collect();
-    parts.len() == 4
-        && parts
-            .iter()
-            .all(|p| (1..=3).contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit()))
-}
-
-fn is_ip_address(host: &str) -> bool {
-    host.starts_with('[') || (host.starts_with(|c: char| c.is_ascii_digit()) && is_ipv4(host))
-}
-
-fn host_label(host: &str) -> String {
-    if is_ip_address(host) {
-        return host.to_owned();
-    }
-    let parts: Vec<&str> = host.split('.').filter(|p| !p.is_empty()).collect();
-    match parts.len() {
-        0 => String::new(),
-        1 => parts[0].to_owned(),
-        n => {
-            let second = parts[n - 2];
-            if n > 2 && second.chars().count() <= 3 && parts[n - 1].chars().count() <= 2 {
-                parts[n - 3].to_owned()
-            } else {
-                second.to_owned()
-            }
-        }
-    }
-}
-
 pub fn site_key(url: &str) -> String {
-    host_label(&host_of(url)).to_lowercase()
+    site_label_key(url)
 }
 
 fn tidy_host(host: &str) -> String {
-    let label = host_label(host);
-    let mut chars = label.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
+    if host_label(host).is_empty() {
+        return String::new();
     }
+    tab_groups::site_name(host)
 }
 
 fn ends(title: &str) -> Vec<(String, String)> {
@@ -229,7 +198,7 @@ pub fn group_label_or_fallback(name: &str, members: &[Member]) -> Option<String>
 }
 
 pub fn group_label(name: &str, members: &[Member]) -> String {
-    group_label_or_fallback(name, members).unwrap_or_else(|| "New Group".to_owned())
+    group_label_or_fallback(name, members).unwrap_or_else(|| format!("New {FALLBACK_GROUP_NAME}"))
 }
 
 #[cfg(test)]
