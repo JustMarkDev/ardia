@@ -297,16 +297,12 @@ struct SearchFieldContent: View {
         SearchScopeOffer(scope: offered, incognito: query.incognito) { _ = controls.field.acceptScope() }
       }
       if !query.text.isEmpty {
-        Button(action: controls.clear) {
-          Label("Clear Text", systemImage: "xmark.circle.fill")
-            .font(.system(size: SearchGeometry.accessoryGlyph))
-            .frame(width: HitTarget.minimum, height: HitTarget.minimum)
-            .contentShape(.rect)
-        }
-        .padding(.trailing, SearchGeometry.clearGap)
-        .labelStyle(.iconOnly)
-        .foregroundStyle(accessoryInk)
-        .buttonStyle(.ardiaGlyphOnGlass)
+        SearchFieldAccessoryButton(
+          title: "Clear Text",
+          systemImage: "xmark.circle.fill",
+          ink: accessoryInk,
+          action: controls.clear
+        )
       }
       IncognitoToggle(
         isOn: query.incognito,

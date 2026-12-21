@@ -11,8 +11,9 @@ nonisolated enum SearchGeometry {
   static let fieldTrailing: CGFloat = Spacing.tight
   static let accessorySpacing: CGFloat = Spacing.tight
   static let accessoryGlyph: CGFloat = 20 * SymbolSlot.pointsPerSide
-  static let clearGap: CGFloat = Spacing.tight
-  static let voiceLead: CGFloat = Spacing.small
+  static let accessorySlot: CGFloat = HitTarget.minimum
+  static let accessoryLead: CGFloat = Spacing.small
+  static let accessoryCenterDistance: CGFloat = accessorySlot - accessoryLead / 2
   static let phoneResultsTop: CGFloat = Spacing.small
   static let phoneFadeHeight: CGFloat = Spacing.large
   static let phoneTopMargin: CGFloat = 88

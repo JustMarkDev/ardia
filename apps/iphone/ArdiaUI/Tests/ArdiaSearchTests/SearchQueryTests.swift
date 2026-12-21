@@ -1,3 +1,4 @@
+import ArdiaDesign
 import ArdiaShell
 import CoreGraphics
 import Foundation
@@ -602,5 +603,30 @@ struct SearchGeometryTests {
     let frame = SearchGeometry.morphFrame(from: field, to: lead, progress: 1.2)
     #expect(frame.width >= 0)
     #expect(frame.height >= 0)
+  }
+
+  @Test func `clear and voice accessories share one slot width and center distance to incognito`() throws {
+    #expect(SearchGeometry.accessorySlot == HitTarget.minimum)
+    #expect(SearchGeometry.accessoryLead == Spacing.small)
+    #expect(SearchGeometry.accessoryCenterDistance == 38)
+    let sources = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .deletingLastPathComponent()
+      .appendingPathComponent("Sources/ArdiaSearch")
+    let leaves = try String(contentsOf: sources.appendingPathComponent("Stage/SearchLeaves.swift"), encoding: .utf8)
+    let toggle = try String(contentsOf: sources.appendingPathComponent("Field/IncognitoToggle.swift"), encoding: .utf8)
+    let accessoriesStart = try #require(leaves.range(of: "private var accessories: some View")?.lowerBound)
+    let accessoriesEnd = try #require(leaves.range(of: "IncognitoToggle(", range: accessoriesStart..<leaves.endIndex)?.upperBound)
+    let accessoriesBlock = String(leaves[accessoriesStart..<accessoriesEnd])
+    let helperEnd = try #require(toggle.range(of: "struct IncognitoToggle:")?.lowerBound)
+    let helperBlock = String(toggle[..<helperEnd])
+    #expect(helperBlock.contains(".padding(.leading, SearchGeometry.accessoryLead)"))
+    #expect(helperBlock.contains(".frame(width: SearchGeometry.accessorySlot, height: SearchGeometry.accessorySlot)"))
+    #expect(accessoriesBlock.contains("SearchFieldAccessoryButton("))
+    #expect(accessoriesBlock.contains(#"title: "Clear Text""#))
+    #expect(!accessoriesBlock.contains(".padding(.trailing,"))
+    #expect(toggle.contains("SearchFieldAccessoryButton("))
+    #expect(toggle.contains(#"title: "Voice Search""#))
   }
 }

@@ -1,6 +1,26 @@
 import ArdiaDesign
 import SwiftUI
 
+struct SearchFieldAccessoryButton: View {
+  let title: LocalizedStringKey
+  let systemImage: String
+  let ink: Color
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Label(title, systemImage: systemImage)
+        .labelStyle(.iconOnly)
+        .font(.system(size: SearchGeometry.accessoryGlyph))
+        .foregroundStyle(ink)
+        .padding(.leading, SearchGeometry.accessoryLead)
+        .frame(width: SearchGeometry.accessorySlot, height: SearchGeometry.accessorySlot)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.ardiaGlyphOnGlass)
+  }
+}
+
 struct IncognitoToggle: View {
   let isOn: Bool
   let showsAccessory: Bool
@@ -18,7 +38,7 @@ struct IncognitoToggle: View {
       Button(action: flip) {
         IncognitoEyes(isOpen: !isOn, size: IncognitoEyes.Size.searchToggle)
           .foregroundStyle(SearchInk.color(isOn ? SearchInk.primary : SearchInk.tertiary, scheme: scheme, incognito: isOn))
-          .frame(width: HitTarget.minimum, height: HitTarget.minimum)
+          .frame(width: SearchGeometry.accessorySlot, height: SearchGeometry.accessorySlot)
           .contentShape(.rect)
       }
       .accessibilityLabel("Incognito")
@@ -37,7 +57,7 @@ struct IncognitoToggle: View {
           .foregroundStyle(IncognitoColors.toggleWord.color)
           .lineLimit(1)
           .padding(.trailing, Spacing.scale[2])
-          .frame(minWidth: HitTarget.minimum, minHeight: HitTarget.minimum)
+          .frame(minWidth: SearchGeometry.accessorySlot, minHeight: SearchGeometry.accessorySlot)
           .contentShape(.rect)
       }
       .fixedSize()
@@ -45,19 +65,16 @@ struct IncognitoToggle: View {
       .animation(isOn ? fadeIn : fadeOut, value: isOn)
       .allowsHitTesting(isOn)
       .accessibilityHidden(true)
-      Color.clear.frame(width: HitTarget.minimum, height: HitTarget.minimum)
+      Color.clear.frame(width: SearchGeometry.accessorySlot, height: SearchGeometry.accessorySlot)
     }
     .overlay(alignment: .trailing) {
       if !isOn, VoiceAvailability.isAvailable {
-        Button(action: voice) {
-          Label("Voice Search", systemImage: "mic")
-            .labelStyle(.iconOnly)
-            .font(.system(size: SearchGeometry.accessoryGlyph))
-            .foregroundStyle(SearchInk.color(SearchInk.tertiary, scheme: scheme, incognito: false))
-            .padding(.leading, SearchGeometry.voiceLead)
-            .frame(width: HitTarget.minimum, height: HitTarget.minimum)
-            .contentShape(.rect)
-        }
+        SearchFieldAccessoryButton(
+          title: "Voice Search",
+          systemImage: "mic",
+          ink: SearchInk.color(SearchInk.tertiary, scheme: scheme, incognito: false),
+          action: voice
+        )
         .presentationSource(.voice)
         .transition(.asymmetric(insertion: .opacity.animation(fadeIn), removal: .opacity.animation(fadeOut)))
       }
