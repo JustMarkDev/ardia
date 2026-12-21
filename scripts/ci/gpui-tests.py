@@ -242,9 +242,9 @@ WINDOWS_HARNESS_WEIGHTS = {
     ("ardia-app-host", "fake_engine"): 120,
 }
 WINDOWS_CHECKS_WEIGHT = 360
-WINDOWS_TWO_SHARD_TESTS_PER_SECOND = 18
+WINDOWS_TWO_SHARD_TESTS_PER_SECOND = 12
 WINDOWS_TWO_SHARD_HARNESS_SECONDS = {
-    ("gpui_platform", "attached_windows"): 23,
+    ("gpui_platform", "attached_windows"): 50,
     ("ardia-app", "refusal_dialog_attached"): 5,
     ("ardia-app-host", "fake_engine"): 5,
 }
@@ -261,8 +261,11 @@ MACOS_APP_HARNESS = ("ardia-app", "macos_harnesses")
 MACOS_ATTACHED_HARNESSES = frozenset({("gpui_platform", "attached_macos")})
 MACOS_RENDERER_FREE_SCALE = ("ardia-ui", "scale")
 MACOS_ATTACHED_COMPATIBLE_TARGETS = frozenset({
+    ("ardia-fs", "ardia_fs"),
     ("ardia-hotpatch", "ardia-hotpatch"),
     ("ardia-import-readers", "ardia_import_readers"),
+    ("ardia-platform", "ardia_platform"),
+    ("ardia-profile", "ardia_profile"),
     ("ardia-sync", "ardia_sync"),
     ("gpui", "gpui"),
 })
@@ -694,6 +697,7 @@ def stage_clippy_incremental():
     root = target_root()
     entries = list(sticky_children(root / "debug" / "incremental"))
     saved = root / "clippy-incremental"
+    shutil.rmtree(saved, ignore_errors=True)
     for prefix, count in (("ardia_app-", 2), ("ardia_ui-", 1)):
         candidates = [path for path in entries if path.name.startswith(prefix) and path.is_dir()]
         for path in sorted(candidates, key=lambda path: path.stat().st_mtime_ns, reverse=True)[:count]:
@@ -2280,6 +2284,21 @@ def macos_libtest_jobs(standard, packages, *, focused=False, selectors=None, can
     return jobs, expected, ignored
 
 
+def list_binaries_parallel(binaries, *, cancelled=None):
+    options = {"cancelled": cancelled} if cancelled is not None else {}
+
+    def list_one(entry):
+        exe, manifest_dir = entry
+        skipped = set(list_libtests(exe, manifest_dir, ignored=True, **options))
+        names = [name for name in list_libtests(exe, manifest_dir, **options) if name not in skipped]
+        return skipped, names
+
+    if len(binaries) <= 1:
+        return [list_one(entry) for entry in binaries]
+    with ThreadPoolExecutor(max_workers=min(len(binaries), os.cpu_count() or 4)) as pool:
+        return list(pool.map(list_one, binaries))
+
+
 def unix_libtest_jobs(standard, packages, *, macos, selectors=None, cancelled=None):
     serial_patterns = nextest_serial_groups(serial_bundle_script=macos).values()
     chunk_size = LIBTEST_MACOS_CHUNK_TESTS if macos else LIBTEST_CHUNK_TESTS
@@ -2287,18 +2306,18 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None, cancelled=No
     integrations = {pkg for pkg, _, kinds, *_ in standard if "test" in kinds and pkg in allowed}
     custom = {(pkg, target) for pkg in integrations for target in manifest_custom_harnesses(pkg)}
     jobs, expected, ignored = [], set(), set()
-    runnable = 0
     binaries_by_name = sorted(standard, key=lambda entry: (entry[0], entry[1], entry[2], entry[3].name))
+    selected = []
     for pkg, target, kinds, exe, manifest_dir in binaries_by_name:
         if pkg not in allowed or ("test" in kinds and (pkg, target) in custom):
             continue
         selection = selectors[pkg] if selectors is not None else None
         if not focused_target(selection, target):
             continue
-        runnable += 1
-        options = {"cancelled": cancelled} if cancelled is not None else {}
-        skipped = set(list_libtests(exe, manifest_dir, ignored=True, **options))
-        names = [name for name in list_libtests(exe, manifest_dir, **options) if name not in skipped]
+        selected.append((pkg, target, kinds, exe, manifest_dir, selection))
+    runnable = len(selected)
+    listings = list_binaries_parallel([(exe, manifest_dir) for _, _, _, exe, manifest_dir, _ in selected], cancelled=cancelled)
+    for (pkg, target, kinds, exe, manifest_dir, selection), (skipped, names) in zip(selected, listings):
         ignored |= {f"{pkg}/{target}/{name}" for name in skipped}
         expected |= {f"{pkg}/{target}/{name}" for name in names}
         if selection is not None:
@@ -2335,14 +2354,15 @@ def windows_libtest_jobs(standard, packages, *, focused=False, portable_packages
     allowed = set(packages)
     custom = {(pkg, target) for pkg in packages for target in manifest_custom_harnesses(pkg)}
     jobs, expected, ignored = [], set(), set()
-    runnable = 0
     binaries_by_name = sorted(standard, key=lambda entry: (entry[0], entry[1], entry[2], entry[3].name))
-    for pkg, target, kinds, exe, manifest_dir in binaries_by_name:
-        if pkg not in allowed or ("test" in kinds and (pkg, target) in custom):
-            continue
-        runnable += 1
-        skipped = set(list_libtests(exe, manifest_dir, ignored=True))
-        names = [name for name in list_libtests(exe, manifest_dir) if name not in skipped]
+    selected = [
+        (pkg, target, kinds, exe, manifest_dir)
+        for pkg, target, kinds, exe, manifest_dir in binaries_by_name
+        if pkg in allowed and not ("test" in kinds and (pkg, target) in custom)
+    ]
+    runnable = len(selected)
+    listings = list_binaries_parallel([(exe, manifest_dir) for _, _, _, exe, manifest_dir in selected])
+    for (pkg, target, kinds, exe, manifest_dir), (skipped, names) in zip(selected, listings):
         if pkg in selectors:
             names = [name for name in names if is_selected(selectors[pkg], target, name)]
             skipped = {name for name in skipped if is_selected(selectors[pkg], target, name)}
@@ -2802,7 +2822,7 @@ def linux_staging(out_dir, target_base, allowed):
     if not strip_bin:
         yield None, pack_linux_tests
         return
-    with tempfile.TemporaryDirectory(prefix="gpui-stage-", dir=out_dir) as tmp, ThreadPoolExecutor(max_workers=2) as pool:
+    with tempfile.TemporaryDirectory(prefix="gpui-stage-", dir=out_dir) as tmp, ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
         stage = Path(tmp)
         pending = {}
 

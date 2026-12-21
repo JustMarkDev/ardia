@@ -94,7 +94,7 @@ offline_dpkg_install() {
       [ "$(dpkg-query -W -f='${db:Status-Status}' liboss4-salsa-asound2 2>/dev/null)" = installed ]; then
     sudo dpkg --purge --force-depends liboss4-salsa-asound2 || return 1
   fi
-  { "${package_command[@]}" dpkg "${dpkg_options[@]}" --auto-deconfigure --refuse-downgrade -i "$cache/debs/"*.deb; } >"$log" 2>&1 || status=$?
+  { "${package_command[@]}" dpkg "${dpkg_options[@]}" --auto-deconfigure --refuse-downgrade --skip-same-version -i "$cache/debs/"*.deb; } >"$log" 2>&1 || status=$?
   echo "  dpkg offline: $((SECONDS - started)) s (exit $status)"
   [ "$status" = 0 ] || return 1
   for package in "$@"; do

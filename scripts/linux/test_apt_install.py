@@ -99,7 +99,7 @@ esac
         self.assertNotIn("--refuse-downgrade", cold)
         calls = self.install("tool", DPKG_RC="0", ARDIA_APT_NO_DOCS="1")
         self.assertIn("dpkg --force-unsafe-io --path-exclude=/usr/share/doc/*", calls)
-        self.assertIn(f"--auto-deconfigure --refuse-downgrade -i {self.cache}/debs/lib.deb {self.cache}/debs/tool.deb", calls)
+        self.assertIn(f"--auto-deconfigure --refuse-downgrade --skip-same-version -i {self.cache}/debs/lib.deb {self.cache}/debs/tool.deb", calls)
         self.assertNotIn("apt-get", calls)
         missing = self.install("tool", DPKG_RC="0", PACKAGE_STATUS="unpacked")
         self.assertLess(missing.index(" dpkg "), missing.index("--with-source"))

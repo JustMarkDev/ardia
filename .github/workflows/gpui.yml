@@ -20,9 +20,13 @@ on:
       - "scripts/ci/gpui-cache-times.py"
       - "scripts/ci/gpui-linux-*"
       - "scripts/ci/linux-*"
-      - "scripts/linux/**"
-      - "scripts/windows/**"
-      - "scripts/release/windows-*"
+      - "scripts/linux/apt-install.sh"
+      - "scripts/linux/install.sh"
+      - "scripts/linux/package.py"
+      - "scripts/linux/linux_formats.py"
+      - "scripts/linux/rpm/*.repo"
+      - "scripts/windows/sign-update.mjs"
+      - "scripts/release/windows-feeds.sh"
       - "scripts/ci/gpui-plan.py"
       - "scripts/ci/gpui-plan.test.py"
       - "crates/**/resources/**"
@@ -151,6 +155,8 @@ jobs:
       macos_unify_crates_csv: ${{ steps.scope.outputs.macos_unify_crates_csv }}
       full: ${{ steps.scope.outputs.full }}
       run_planner_tests: ${{ steps.scope.outputs.run_planner_tests }}
+      run_lint: ${{ steps.scope.outputs.run_lint }}
+      run_linux_clippy: ${{ steps.scope.outputs.run_linux_clippy }}
       run_linux_portable: ${{ steps.scope.outputs.run_linux_portable }}
       run_linux_os: ${{ steps.scope.outputs.run_linux_os }}
       run_macos: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_macos == 'true' }}
@@ -233,7 +239,7 @@ jobs:
                   "$BEFORE" =~ ^[0-9a-f]{40}$ && ! "$BEFORE" =~ ^0+$ ]] &&
                (git cat-file -e "$BEFORE^{commit}" 2>/dev/null ||
                 GIT_TERMINAL_PROMPT=0 timeout 45 git fetch --no-tags --depth=1 origin "$BEFORE"); then
-            python3 -I scripts/ci/gpui-plan.py --base "$BEFORE" --land
+            python3 -I scripts/ci/gpui-plan.py --base "$BEFORE" --land --push
           else
             python3 -I scripts/ci/gpui-plan.py --full
           fi
@@ -277,7 +283,7 @@ jobs:
   lint:
     name: GPUI lint (Linux)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.plan.outputs.run_linux_portable == 'true' || needs.plan.outputs.run_windows_lint == 'true' || needs.plan.outputs.run_macos == 'true') }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_lint == 'true' }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     env:
@@ -418,7 +424,7 @@ jobs:
         env:
           GPUI_CRATES: &warm-lint-crates ${{ github.event_name == 'pull_request' && needs.plan.outputs.full != 'true' && steps.env.outputs.main_lock_hit == 'true' && env.WARM_LINT_CRATES || env.GPUI_CRATES }}
           FULL: ${{ needs.plan.outputs.full }}
-          RUN_CLIPPY: ${{ needs.plan.outputs.run_linux_portable }}
+          RUN_CLIPPY: ${{ needs.plan.outputs.run_linux_clippy }}
           ARDIA_DESIGN_BASE: HEAD^1
         run: |
           set -euo pipefail
@@ -467,7 +473,7 @@ jobs:
           rm -rf "$logs"
           [ "$fmt_rc" = 0 ] && [ "$lint_rc" = 0 ] && [ "$clippy_rc" = 0 ]
       - name: Record lint sticky disk timestamps and lock
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.run_linux_portable == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.run_linux_clippy == 'true'
         env: &sticky-lock
           LOCK: ${{ steps.env.outputs.lock }}
         run: &record-sticky-cache |
@@ -518,7 +524,7 @@ jobs:
           rm -f "$RUNNER_TEMP/sticky-ready" "$RUNNER_TEMP/sources.status"
           nohup bash -s >"$RUNNER_TEMP/source-pack.log" 2>&1 <<'BASH' &
           if [[ $(git config --get remote.origin.promisor) == true ]]; then
-            until [[ -f "$RUNNER_TEMP/sticky-ready" || $SECONDS -ge 3 ]]; do sleep 0.05; done
+            until [[ -f "$RUNNER_TEMP/sticky-ready" || $SECONDS -ge 12 ]]; do sleep 0.05; done
             pack="${CARGO_TARGET_DIR%/target}/sources.pack"
             if [[ -f "$RUNNER_TEMP/sticky-ready" && -s "$pack" ]]; then
               timeout 10 git index-pack --stdin <"$pack" || echo "Source pack unavailable, fetching from origin"
@@ -678,12 +684,11 @@ jobs:
         env:
           LINUX_OS: ${{ needs.plan.outputs.run_linux_os }}
         run: |
-          packages="xvfb xauth libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 libvulkan1 mesa-vulkan-drivers libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd"
-          hash=$(tr ' ' '\n' <<<"$packages" | sort -u | sha256sum | cut -c1-16)
-          if [[ "$LINUX_OS" != true && ",$GPUI_CRATES," != *,gpui_linux,* ]]; then
-            packages=${packages/ mesa-vulkan-drivers/}
-            echo "ARDIA_APT_CACHE_EXTRA=mesa-vulkan-drivers" >> "$GITHUB_ENV"
+          packages="libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 libvulkan1 libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd"
+          if [[ "$LINUX_OS" == true || ",$GPUI_CRATES," == *,gpui_linux,* ]]; then
+            packages="xvfb xauth $packages mesa-vulkan-drivers"
           fi
+          hash=$(tr ' ' '\n' <<<"$packages" | sort -u | sha256sum | cut -c1-16)
           {
             echo "packages=$packages"
             echo "hash=$hash"
@@ -1116,7 +1121,7 @@ jobs:
           GPUI_MACOS_CLIPPY_INCREMENTAL: "1"
         run: |
           if [[ -d target/clippy-incremental ]]; then
-            mv target/clippy-incremental target/debug/incremental
+            rm -rf target/debug/incremental && mkdir -p target/debug && mv target/clippy-incremental target/debug/incremental
           fi
           . scripts/lib/releases.sh
           MACOSX_DEPLOYMENT_TARGET="$(app_version_setting ARDIA_MIN_MACOS)"
@@ -1445,6 +1450,7 @@ jobs:
     steps:
       - &start-defender
         name: Start Windows Defender exclusions
+        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           trap 'echo "::warning::Could not start Defender setup"; exit 0' ERR
@@ -1555,6 +1561,7 @@ jobs:
         run: *expand-sources
       - &join-defender
         name: Wait for Windows Defender exclusions
+        if: runner.environment == 'github-hosted'
         shell: bash
         run: |
           trap 'echo "::warning::Defender setup unavailable"; exit 0' ERR
@@ -1803,6 +1810,7 @@ jobs:
           WINDOWS_LINT_RESULT: ${{ needs.windows-lint.result }}
           WINDOWS_SHARDS_RESULT: ${{ needs.windows-shards.result }}
           NEED_PLANNER_TESTS: ${{ needs.plan.outputs.run_planner_tests }}
+          NEED_LINT: ${{ needs.plan.outputs.run_lint }}
           NEED_LINUX: ${{ needs.plan.outputs.run_linux_portable }}
           NEED_MACOS: ${{ needs.plan.outputs.run_macos }}
           NEED_MACOS_LINT: ${{ needs.plan.outputs.run_macos_lint }}
@@ -1820,7 +1828,7 @@ jobs:
             fi
           }
           need_lint=false
-          if [ "$NEED_LINUX" = true ] || [ "$NEED_WINDOWS_LINT" = true ] || [ "$NEED_MACOS" = true ]; then
+          if [ "${NEED_LINT:-false}" = true ] || [ "$NEED_LINUX" = true ] || [ "$NEED_WINDOWS_LINT" = true ] || [ "$NEED_MACOS" = true ]; then
             need_lint=true
           fi
           check_job "GPUI planner tests" "$NEED_PLANNER_TESTS" "$PLANNER_TESTS_RESULT"

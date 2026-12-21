@@ -17,9 +17,16 @@ if [[ $1 == unpack && -f $archive.zst ]]; then
   archive+=.zst
 fi
 
-if [[ $1 == unpack && -d $RUNNER_TEMP/cargo-cache-restore/ready ]]; then
-  stage="$RUNNER_TEMP/cargo-cache-restore/ready"
-  trap 'rm -rf "$stage"' EXIT
+ready=""
+if [[ $1 == unpack && -d .cargo-cache-restore/ready ]]; then
+  ready=".cargo-cache-restore/ready"
+elif [[ $1 == unpack && -n ${GITHUB_WORKSPACE:-} && -d $GITHUB_WORKSPACE/.cargo-cache-restore/ready ]]; then
+  ready="$GITHUB_WORKSPACE/.cargo-cache-restore/ready"
+fi
+
+if [[ -n $ready ]]; then
+  stage="$ready"
+  trap 'rm -rf "$stage"; rmdir "$(dirname "$stage")" 2>/dev/null || true' EXIT
 elif [[ $1 == unpack && ! -f $archive ]]; then
   if [[ -f target/fingerprints.tar ]]; then
     windows_tar -xf target/fingerprints.tar
