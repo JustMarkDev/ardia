@@ -31,13 +31,14 @@ public final class LiveLoginVault: LoginVault {
   public private(set) var offerToSave = true
   public private(set) var needsPasscode = false
   public private(set) var saveFailed = false
+  public private(set) var keyProblem: VaultKeyProblem?
 
   @ObservationIgnored private let sync: SyncCoordinator
   @ObservationIgnored private let currentSpace: () -> String?
   @ObservationIgnored private let readState: () throws(KeychainProblem) -> Data
   @ObservationIgnored private let writeState: (Data) throws(KeychainProblem) -> Void
   @ObservationIgnored private(set) var stateKnown = false
-  @ObservationIgnored private var unlockObserver: (any NSObjectProtocol)?
+  @ObservationIgnored private var observers: [any NSObjectProtocol] = []
   @ObservationIgnored private var sealed: [String: (owner: String, origin: String, username: String, sealed: String)] = [:]
 
   public convenience init(sync: SyncCoordinator, currentSpace: @escaping () -> String?) {
@@ -49,10 +50,14 @@ public final class LiveLoginVault: LoginVault {
           expo: { () throws(KeychainProblem) -> Data in try KeychainItem.expoLoginsState.read() })
       },
       writeState: { data throws(KeychainProblem) in try KeychainItem.loginsState.write(data) })
-    unlockObserver = NotificationCenter.default.addObserver(
-      forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
-    ) { [weak self] _ in
-      MainActor.assumeIsolated { _ = self?.loadState() }
+    let center = NotificationCenter.default
+    observers.append(
+      center.addObserver(forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { _ = self?.loadState() }
+      })
+    let secrets = sync.secrets
+    for name in [UIApplication.didEnterBackgroundNotification, UIApplication.protectedDataWillBecomeUnavailableNotification] {
+      observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in Task { await secrets.lock() } })
     }
   }
 
@@ -137,56 +142,61 @@ public final class LiveLoginVault: LoginVault {
     return existing ? .update : .save
   }
 
-  public func save(origin: LoginOrigin, username: String, password: String) async -> Bool {
-    guard offersToSave, let session = sync.session, let profile = profile() else { return false }
+  public func save(origin: LoginOrigin, username: String, password: String) async -> SaveOutcome {
+    guard offersToSave, let session = sync.session, let profile = profile(), let deviceId = sync.pairing?.deviceId else { return .failed }
+    let entropy: Data
     do {
-      let sealed = try await session.session.sealPassword(password: password, origin: origin.value, username: username)
+      entropy = try await sync.secrets.entropy(deviceId: deviceId, reason: String(localized: "Save your password"))
+    } catch .cancelled {
+      return .cancelled
+    } catch {
+      keyProblem = error
+      return .failed
+    }
+    keyProblem = nil
+    do {
+      let sealed = try await session.session.sealPassword(password: password, origin: origin.value, username: username, entropy: entropy)
       try await session.session.saveLogin(owner: profile.loginsOwner, origin: origin.value, username: username, sealed: sealed, profileSyncId: profile.syncId)
       saveFailed = false
       Task { await sync.cycleNow() }
-      return true
+      return .saved
     } catch {
       saveFailed = true
-      return false
+      return .failed
     }
   }
 
   public func password(for login: SavedLogin, origin: LoginOrigin) async -> String? {
-    guard enabled, let entry = sealed[login.id], entry.origin == origin.value, let session = sync.session else { return nil }
-    guard await authenticate() else { return nil }
-    return try? await session.session.openPassword(sealed: entry.sealed, origin: entry.origin, username: entry.username)
-  }
-
-  private func authenticate() async -> Bool {
-    let context = LAContext()
-    context.localizedFallbackTitle = ""
+    guard enabled, let entry = sealed[login.id], entry.origin == origin.value, let session = sync.session,
+      let deviceId = sync.pairing?.deviceId
+    else { return nil }
+    let entropy: Data
     do {
-      guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: String(localized: "Fill your saved password")) else { return false }
-      _ = try KeychainItem.loginsKey.read(context: context)
-      return true
-    } catch KeychainProblem.missing {
-      return (try? KeychainItem.loginsKey.write(Self.randomKey())) != nil
+      entropy = try await sync.secrets.entropy(deviceId: deviceId, reason: String(localized: "Fill your saved password"))
+    } catch .cancelled {
+      return nil
     } catch {
-      return false
+      keyProblem = error
+      return nil
     }
-  }
-
-  static func randomKey() -> Data {
-    var bytes = [UInt8](repeating: 0, count: 32)
-    _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-    return Data(bytes)
+    keyProblem = nil
+    return try? await session.session.openPassword(sealed: entry.sealed, origin: entry.origin, username: entry.username, entropy: entropy)
   }
 
   public func setEnabled(_ on: Bool) -> Bool {
     guard loadState() else { return false }
     if on {
-      do {
-        try KeychainItem.loginsKey.write(Self.randomKey())
-        needsPasscode = false
-      } catch {
+      var problem: NSError?
+      guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &problem)
+        || problem?.domain != LAErrorDomain || problem?.code != LAError.Code.passcodeNotSet.rawValue
+      else {
         needsPasscode = true
         return false
       }
+      needsPasscode = false
+      KeychainItem.loginsKey.delete()
+      let secrets = sync.secrets
+      Task { try? await secrets.prepare() }
     }
     enabled = on
     return persist()
@@ -203,6 +213,8 @@ public final class LiveLoginVault: LoginVault {
     enabled = false
     stateKnown = true
     KeychainItem.loginsKey.delete()
+    let secrets = sync.secrets
+    Task { await secrets.lock() }
     return persist()
   }
 

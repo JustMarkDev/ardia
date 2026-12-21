@@ -148,13 +148,14 @@ App identity
   `crates/ardia-mobile-store/src/legacy.rs` tests and `ArdiaRuntimeTests/LegacyImportTests.swift` hold a live WAL
   connection open, import twice, reset a damaged native store, and compare bytes, inode, mtime and the folder listing.
 - The Expo pairing in `Sync/sync.json` is only read (`LegacySyncPairing.swift`). The device id, folder bookmark,
-  subfolder and `chainSeen` carry over, and the existing sync key is reused. The SHA-256 of the handled bytes goes to
+  subfolder and `chainSeen` carry over, and the existing sync key is reused until the next sync start seals it behind
+  Face ID and deletes Expo's readable copy, so a reinstalled Expo build has to pair again. The SHA-256 of the handled bytes goes to
   `sync.expo-handled`, so the same file is never carried over twice. If the key or folder is gone, the old device id
   goes on a retire list and Settings asks the user to connect again. `LegacySyncPairingTests` proves `sync.json`
   keeps its bytes, inode and mtime through every outcome.
 - Saved passwords use their own Keychain accounts (`native-state`, `native-key`). The Expo `state` item is read only
   until the native app first writes its own, and nothing writes or deletes the Expo accounts.
-- Reinstalling the Expo build has to bring the user's data back. Keep that true.
+- Reinstalling the Expo build has to bring the user's data back, except the sync pairing (see above). Keep that true.
 
 Sync
 - The wire format matches the Mac exactly, including the iPhone's `pws:` writes. `ardia-mobile-sync` tests run every

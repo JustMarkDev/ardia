@@ -7,12 +7,18 @@ final class FakeKeychain: KeychainOperations {
   var stored: Data?
   var addStatus: OSStatus = errSecSuccess
   var updateStatus: OSStatus?
+  var matchingStatus: OSStatus = errSecItemNotFound
+  var matchingResult: Any?
   private(set) var calls: [String] = []
-  private(set) var deletedAccounts: [String] = []
   private(set) var accessible: String?
 
   init(stored: Data? = nil) {
     self.stored = stored
+  }
+
+  func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: Any?) {
+    calls.append("copyMatching")
+    return (matchingStatus, matchingResult)
   }
 
   func update(_ query: [String: Any], _ changes: [String: Any]) -> OSStatus {
@@ -37,9 +43,6 @@ final class FakeKeychain: KeychainOperations {
 
   func delete(_ query: [String: Any]) -> OSStatus {
     calls.append("delete")
-    if let account = query[kSecAttrAccount as String] as? String {
-      deletedAccounts.append(account)
-    }
     stored = nil
     return errSecSuccess
   }
@@ -80,6 +83,7 @@ struct KeychainItemTests {
     final class Racing: KeychainOperations {
       let inner = FakeKeychain()
       var raced = false
+      func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: Any?) { inner.copyMatching(query) }
       func update(_ query: [String: Any], _ changes: [String: Any]) -> OSStatus { inner.update(query, changes) }
       func add(_ attributes: [String: Any]) -> OSStatus {
         if !raced {
@@ -103,32 +107,33 @@ struct KeychainItemTests {
     #expect(keychain.stored == Data([5]))
   }
 
-  @Test("Sync entropy uses a native account and falls back to Expo's key on read")
-  func syncEntropyReadsNativeThenExpo() throws {
+  @Test("Sync entropy keeps the native and Expo account names")
+  func syncEntropyAccounts() {
     #expect(KeychainItem.syncEntropy(deviceId: "dev1").account == "native:dev1")
     #expect(KeychainItem.expoSyncEntropy(deviceId: "dev1").account == "dev1")
-    let fromNative = try KeychainItem.readSyncEntropy(
-      native: { Data([1]) },
-      expo: { Data([2]) })
-    #expect(fromNative == Data([1]))
-    let fromExpo = try KeychainItem.readSyncEntropy(
-      native: { () throws(KeychainProblem) -> Data in throw .missing },
-      expo: { Data([2]) })
-    #expect(fromExpo == Data([2]))
-    #expect(throws: KeychainProblem.unavailable) {
-      try KeychainItem.readSyncEntropy(
-        native: { () throws(KeychainProblem) -> Data in throw .unavailable },
-        expo: { Data([2]) })
-    }
+    #expect(KeychainItem.isExpoSyncAccount("dev1"))
+    #expect(!KeychainItem.isExpoSyncAccount("native:dev1"))
+    #expect(!KeychainItem.isExpoSyncAccount("material.dev1"))
+    #expect(!KeychainItem.isExpoSyncAccount("sealed.dev1"))
+    #expect(!KeychainItem.isExpoSyncAccount(""))
   }
 
-  @Test("Deleting sync entropy preserves Expo's shared key when requested")
-  func deleteSyncEntropyPreservesExpo() {
-    let keepingExpo = FakeKeychain()
-    KeychainItem.deleteSyncEntropy(deviceId: "dev1", preservingExpo: true, using: keepingExpo)
-    #expect(keepingExpo.deletedAccounts == ["native:dev1"])
-    let cleaningBoth = FakeKeychain()
-    KeychainItem.deleteSyncEntropy(deviceId: "dev1", preservingExpo: false, using: cleaningBoth)
-    #expect(cleaningBoth.deletedAccounts == ["native:dev1", "dev1"])
+  @Test("Listing accounts returns deduplicated sorted account names and maps missing to empty")
+  func listsServiceAccounts() throws {
+    let keychain = FakeKeychain()
+    #expect(try KeychainItem.accounts(in: KeychainItem.syncService, using: keychain) == [])
+
+    keychain.matchingStatus = errSecSuccess
+    keychain.matchingResult = [
+      [kSecAttrAccount as String: "old-device"],
+      [kSecAttrAccount as String: "native:new-device"],
+      [kSecAttrAccount as String: "old-device"],
+    ]
+    #expect(try KeychainItem.accounts(in: KeychainItem.syncService, using: keychain) == ["native:new-device", "old-device"])
+
+    keychain.matchingStatus = errSecInteractionNotAllowed
+    #expect(throws: KeychainProblem.unavailable) {
+      try KeychainItem.accounts(in: KeychainItem.syncService, using: keychain)
+    }
   }
 }

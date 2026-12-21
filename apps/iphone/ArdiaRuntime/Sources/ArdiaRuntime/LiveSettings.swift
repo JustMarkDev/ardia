@@ -182,7 +182,8 @@ public final class LiveSettings: SettingsServices {
   public var passwords: PasswordsState {
     PasswordsState(
       supported: true, enabled: vault.enabled, count: vault.count, offerToSave: vault.offerToSave, neverSaved: hooks.neverSavedCount(),
-      needsPasscode: vault.needsPasscode, lockUnavailable: false, saveFailed: vault.saveFailed, leftOnPhone: false)
+      needsPasscode: vault.needsPasscode || vault.keyProblem == .passcodeRequired, lockUnavailable: vault.keyProblem == .unavailable,
+      saveFailed: vault.saveFailed, leftOnPhone: false, needsPairing: vault.keyProblem == .keyLost)
   }
 
   private var selectedLists: [String] {

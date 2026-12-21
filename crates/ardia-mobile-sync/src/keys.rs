@@ -2,7 +2,7 @@ use crate::error::{PhraseProblem, SyncError};
 use ardia_sync_core::phrase::{self, ENTROPY_BYTES};
 use zeroize::Zeroizing;
 
-pub use ardia_sync_core::{LOCAL_SCOPE_TAG, TAG_LENGTH, is_tag};
+pub use ardia_sync_core::{LOCAL_SCOPE_TAG, MATERIAL_BYTES, TAG_LENGTH, is_tag};
 
 pub type Entropy = Zeroizing<[u8; ENTROPY_BYTES]>;
 
@@ -43,6 +43,26 @@ impl SyncKeys {
         Ok(SyncKeys {
             inner: ardia_sync_core::SyncKeys::new(entropy),
         })
+    }
+
+    pub fn from_material(material: &[u8]) -> Result<SyncKeys, SyncError> {
+        let material: &[u8; MATERIAL_BYTES] = material.try_into().map_err(|_| SyncError::Keys)?;
+        Ok(SyncKeys {
+            inner: ardia_sync_core::SyncKeys::from_material(material),
+        })
+    }
+
+    pub fn from_secret(secret: &[u8]) -> Result<SyncKeys, SyncError> {
+        match secret.len() {
+            ENTROPY_BYTES => SyncKeys::from_entropy(secret),
+            MATERIAL_BYTES => SyncKeys::from_material(secret),
+            _ => Err(SyncError::Keys),
+        }
+    }
+
+    #[must_use]
+    pub fn material(&self) -> Zeroizing<[u8; MATERIAL_BYTES]> {
+        self.inner.material()
     }
 
     pub fn from_phrase(text: &str) -> Result<SyncKeys, SyncError> {

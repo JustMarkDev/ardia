@@ -16,6 +16,7 @@ pub const PASSWORD_VERSION: u8 = 1;
 pub const NONCE_BYTES: usize = ardia_crypto::NONCE_BYTES;
 pub const TAG_BYTES: usize = ardia_crypto::TAG_BYTES;
 pub const LOCAL_SCOPE_TAG: &str = "local";
+pub const MATERIAL_BYTES: usize = 2 * KEY_BYTES;
 
 const LENGTH_BYTES: usize = 4;
 
@@ -25,12 +26,17 @@ const BYTE_ORDER_MARK: &str = "\u{feff}";
 pub struct SyncKeysWith<C: Crypto> {
     file_key: [u8; KEY_BYTES],
     name_key: [u8; KEY_BYTES],
-    password_key: [u8; KEY_BYTES],
-    password_nonce_key: [u8; KEY_BYTES],
+    passwords: Option<PasswordKeys>,
     #[zeroize(skip)]
     chain_tag: String,
     #[zeroize(skip)]
     crypto: PhantomData<fn() -> C>,
+}
+
+#[derive(Zeroize, ZeroizeOnDrop)]
+struct PasswordKeys {
+    key: [u8; KEY_BYTES],
+    nonce_key: [u8; KEY_BYTES],
 }
 
 pub type SyncKeys = SyncKeysWith<Backend>;
@@ -86,11 +92,42 @@ impl<C: Crypto> SyncKeysWith<C> {
         SyncKeysWith {
             file_key: derive::<C>(entropy, "file-key"),
             name_key,
-            password_key: derive::<C>(entropy, "password-key"),
-            password_nonce_key: derive::<C>(entropy, "password-nonce-key"),
+            passwords: Some(PasswordKeys {
+                key: derive::<C>(entropy, "password-key"),
+                nonce_key: derive::<C>(entropy, "password-nonce-key"),
+            }),
             chain_tag,
             crypto: PhantomData,
         }
+    }
+
+    #[must_use]
+    pub fn from_material(material: &[u8; MATERIAL_BYTES]) -> Self {
+        let mut file_key = [0u8; KEY_BYTES];
+        let mut name_key = [0u8; KEY_BYTES];
+        file_key.copy_from_slice(&material[..KEY_BYTES]);
+        name_key.copy_from_slice(&material[KEY_BYTES..]);
+        let chain_tag = Self::tag_with(&name_key, "chain");
+        SyncKeysWith {
+            file_key,
+            name_key,
+            passwords: None,
+            chain_tag,
+            crypto: PhantomData,
+        }
+    }
+
+    #[must_use]
+    pub fn material(&self) -> Zeroizing<[u8; MATERIAL_BYTES]> {
+        let mut material = Zeroizing::new([0u8; MATERIAL_BYTES]);
+        material[..KEY_BYTES].copy_from_slice(&self.file_key);
+        material[KEY_BYTES..].copy_from_slice(&self.name_key);
+        material
+    }
+
+    #[must_use]
+    pub fn opens_passwords(&self) -> bool {
+        self.passwords.is_some()
     }
 
     fn tag_with(name_key: &[u8; KEY_BYTES], label: &str) -> String {
@@ -186,13 +223,14 @@ impl<C: Crypto> SyncKeysWith<C> {
     }
 
     pub fn seal_password(&self, password: &str, origin: &str, username: &str) -> Result<String, Error> {
+        let keys = self.passwords.as_ref().ok_or(Error::Authentication)?;
         let plain = framed(password.as_bytes(), PASSWORD_PADDING)?;
         let aad = Self::password_associated_data(origin, username)?;
         let aad_length = length_prefix(aad.len())?;
-        let synthetic = C::hmac_sha256(&self.password_nonce_key, &[&aad_length, &aad, &plain]);
+        let synthetic = C::hmac_sha256(&keys.nonce_key, &[&aad_length, &aad, &plain]);
         let mut nonce = [0u8; NONCE_BYTES];
         nonce.copy_from_slice(&synthetic[..NONCE_BYTES]);
-        let sealed = C::aes256gcm_seal(&self.password_key, &nonce, &aad, &plain).map_err(|_| Error::Format)?;
+        let sealed = C::aes256gcm_seal(&keys.key, &nonce, &aad, &plain).map_err(|_| Error::Format)?;
         let mut data = Zeroizing::new(Vec::with_capacity(1 + NONCE_BYTES + sealed.len()));
         data.push(PASSWORD_VERSION);
         data.extend_from_slice(&nonce);
@@ -201,13 +239,14 @@ impl<C: Crypto> SyncKeysWith<C> {
     }
 
     pub fn open_password(&self, sealed: &str, origin: &str, username: &str) -> Result<Zeroizing<String>, Error> {
+        let keys = self.passwords.as_ref().ok_or(Error::Authentication)?;
         let data = Zeroizing::new(crate::foundation_base64::decode(sealed).ok_or(Error::Format)?);
         if data.len() < 1 + NONCE_BYTES + TAG_BYTES + LENGTH_BYTES || data[0] != PASSWORD_VERSION {
             return Err(Error::Format);
         }
         let (nonce, body) = split_box(&data[1..]);
         let aad = Self::password_associated_data(origin, username)?;
-        let plain = C::aes256gcm_open(&self.password_key, &nonce, &aad, body).map_err(|_| Error::Authentication)?;
+        let plain = C::aes256gcm_open(&keys.key, &nonce, &aad, body).map_err(|_| Error::Authentication)?;
         let password = std::str::from_utf8(unframed(&plain)?).map_err(|_| Error::Format)?;
         Ok(Zeroizing::new(
             password.strip_prefix(BYTE_ORDER_MARK).unwrap_or(password).to_owned(),

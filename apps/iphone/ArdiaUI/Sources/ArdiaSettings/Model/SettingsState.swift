@@ -103,8 +103,9 @@ nonisolated public struct PasswordsState: Hashable, Sendable {
   public var lockUnavailable: Bool
   public var saveFailed: Bool
   public var leftOnPhone: Bool
+  public var needsPairing: Bool
 
-  public init(supported: Bool = true, enabled: Bool = false, count: Int = 0, offerToSave: Bool = true, neverSaved: Int = 0, needsPasscode: Bool = false, lockUnavailable: Bool = false, saveFailed: Bool = false, leftOnPhone: Bool = false) {
+  public init(supported: Bool = true, enabled: Bool = false, count: Int = 0, offerToSave: Bool = true, neverSaved: Int = 0, needsPasscode: Bool = false, lockUnavailable: Bool = false, saveFailed: Bool = false, leftOnPhone: Bool = false, needsPairing: Bool = false) {
     self.supported = supported
     self.enabled = enabled
     self.count = count
@@ -114,6 +115,7 @@ nonisolated public struct PasswordsState: Hashable, Sendable {
     self.lockUnavailable = lockUnavailable
     self.saveFailed = saveFailed
     self.leftOnPhone = leftOnPhone
+    self.needsPairing = needsPairing
   }
 }
 

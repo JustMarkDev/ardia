@@ -4,6 +4,7 @@ use crate::companion::{
     SendInput, SendState,
 };
 use crate::error::SyncError;
+use crate::keys::SyncKeys;
 use ardia_sync_merge::Millis;
 use zeroize::Zeroizing;
 
@@ -169,9 +170,11 @@ impl SyncEngine {
         password: &str,
         origin: &str,
         username: &str,
+        entropy: &[u8],
     ) -> Result<String, SyncError> {
         self.check_live()?;
-        self.keys.seal_password(password, origin, username)
+        self.password_keys(entropy)?
+            .seal_password(password, origin, username)
     }
 
     pub fn open_password(
@@ -179,8 +182,19 @@ impl SyncEngine {
         sealed: &str,
         origin: &str,
         username: &str,
+        entropy: &[u8],
     ) -> Result<Zeroizing<String>, SyncError> {
         self.check_live()?;
-        self.keys.open_password(sealed, origin, username)
+        self.password_keys(entropy)?
+            .open_password(sealed, origin, username)
+    }
+
+    fn password_keys(&self, entropy: &[u8]) -> Result<SyncKeys, SyncError> {
+        let keys = SyncKeys::from_entropy(entropy)?;
+        if keys.chain_tag() == self.keys.chain_tag() {
+            Ok(keys)
+        } else {
+            Err(SyncError::Keys)
+        }
     }
 }

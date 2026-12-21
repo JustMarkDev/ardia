@@ -58,7 +58,7 @@ impl Rig {
             .start_sync(
                 SyncStart {
                     device_id: self.device.clone(),
-                    entropy: self.entropy.clone(),
+                    secret: self.entropy.clone(),
                     folder_identity: "file:///shared/".to_owned(),
                     chain_seen: false,
                 },

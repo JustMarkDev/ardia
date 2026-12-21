@@ -36,6 +36,7 @@ nonisolated public enum SettingsCopy {
     if state.saveFailed { return String(localized: "Ardia couldn’t save this setting, so filling is still off. Try again.") }
     if state.needsPasscode { return String(localized: "Set a passcode on this iPhone to fill passwords.") }
     if state.lockUnavailable { return String(localized: "Face ID and your passcode can’t be checked right now. Try again later.") }
+    if state.needsPairing { return String(localized: "To fill passwords again, turn off sync and connect with the code from your Mac.") }
     return ""
   }
 

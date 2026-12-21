@@ -112,13 +112,6 @@ nonisolated public enum LegacySyncPairing {
     return now != seen
   }
 
-  public static func expoReferences(_ deviceId: String, directory: URL) -> Bool {
-    let source = directory.appending(path: expoFile)
-    guard FileManager.default.fileExists(atPath: source.path(percentEncoded: false)) else { return false }
-    guard let data = readCapped(source), let meta = try? JSONDecoder().decode(ExpoMeta.self, from: data) else { return true }
-    return meta.deviceId == deviceId || meta.retiringDeviceId == deviceId
-  }
-
   public static func expoIdentity(scope: URL, subfolder: String?) -> String {
     let folder = subfolder.map { scope.appending(path: $0, directoryHint: .isDirectory) } ?? scope
     return folder.resolvingSymlinksInPath().standardizedFileURL.absoluteString

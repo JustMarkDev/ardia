@@ -106,7 +106,7 @@ struct LiveLoginVaultTests {
 
   @Test("The native app's Keychain items never share an account with the Expo app's")
   func itemsAreSeparate() {
-    for item in [KeychainItem.loginsState, .loginsKey] {
+    for item in [KeychainItem.loginsState, .loginsKey, .presencePublicKey, .presenceEnclaveKey, .presenceSoftwareKey] {
       #expect(item.service == KeychainItem.loginsService)
       #expect(!KeychainItem.expoAccounts.contains(item.account))
     }

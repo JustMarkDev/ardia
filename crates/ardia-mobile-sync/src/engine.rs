@@ -194,13 +194,13 @@ fn float(ms: i64) -> f64 {
 impl SyncEngine {
     pub fn new(
         device_id: &str,
-        entropy: &[u8],
+        secret: &[u8],
         folder: Arc<dyn SyncFolder>,
         folder_identity: &str,
         store: Arc<dyn LocalStore>,
         options: EngineOptions,
     ) -> Result<SyncEngine, SyncError> {
-        let keys = SyncKeys::from_entropy(entropy)?;
+        let keys = SyncKeys::from_secret(secret)?;
         let token = TOKENS.fetch_add(1, Ordering::Relaxed);
         {
             let mut live = LIVE.lock();
@@ -239,8 +239,8 @@ impl SyncEngine {
         Ok(store.write(LocalFile::Fresh, &bytes)?)
     }
 
-    pub fn check(entropy: &[u8], folder: &dyn SyncFolder) -> FolderCheck {
-        let Ok(keys) = SyncKeys::from_entropy(entropy) else {
+    pub fn check(secret: &[u8], folder: &dyn SyncFolder) -> FolderCheck {
+        let Ok(keys) = SyncKeys::from_secret(secret) else {
             return FolderCheck::Unavailable;
         };
         let Ok(entries) = folder.list("") else {

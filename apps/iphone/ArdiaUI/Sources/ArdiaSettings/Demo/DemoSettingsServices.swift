@@ -130,9 +130,10 @@ public final class DemoSettingsServices: SettingsServices {
     let mac = SyncDeviceRow(id: "mac", name: "MacBook Pro", kind: .laptop, lastSeen: String(localized: "Just Now"))
     let studio = SyncDeviceRow(id: "studio", name: "Mac Studio", kind: .desktop, lastSeen: String(localized: "3 hr. ago"))
     switch name {
-    case "connected", "passwords":
+    case "connected", "passwords", "passwordsLost", "passwordsLocked":
       services.sync = SyncSummary(isEnabled: true, statusText: String(localized: "Synced Just Now"), deviceName: "Luke’s iPhone", folderName: "Ardia Sync", devices: [mac, studio])
-      services.passwords = PasswordsState(enabled: name == "passwords", count: 214, neverSaved: 3)
+      services.passwords = PasswordsState(
+        enabled: name != "connected", count: 214, neverSaved: 3, lockUnavailable: name == "passwordsLocked", needsPairing: name == "passwordsLost")
       services.syncedEngine = nil
     case "folder":
       services.sync = SyncSummary(isEnabled: true, attention: .folder, deviceName: "iPhone", folderName: "Ardia Sync")

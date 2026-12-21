@@ -38,33 +38,23 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
     KeychainItem(service: syncService, account: deviceId, access: .afterFirstUnlock)
   }
 
-  public static func readSyncEntropy(deviceId: String) throws(KeychainProblem) -> Data {
-    try readSyncEntropy(
-      native: { () throws(KeychainProblem) -> Data in try syncEntropy(deviceId: deviceId).read() },
-      expo: { () throws(KeychainProblem) -> Data in try expoSyncEntropy(deviceId: deviceId).read() })
+  public static func syncMaterial(deviceId: String) -> KeychainItem {
+    KeychainItem(service: syncService, account: "material." + deviceId, access: .afterFirstUnlock)
   }
 
-  static func readSyncEntropy(
-    native: () throws(KeychainProblem) -> Data, expo: () throws(KeychainProblem) -> Data
-  ) throws(KeychainProblem) -> Data {
-    do {
-      return try native()
-    } catch .missing {
-      return try expo()
-    }
+  public static func sealedSyncEntropy(deviceId: String) -> KeychainItem {
+    KeychainItem(service: syncService, account: "sealed." + deviceId, access: .passcodeSet)
   }
 
-  public static func deleteSyncEntropy(deviceId: String, preservingExpo: Bool) {
-    deleteSyncEntropy(deviceId: deviceId, preservingExpo: preservingExpo, using: SystemKeychain())
+  private static let nativeSyncPrefixes = ["native:", "material.", "sealed."]
+
+  public static func isExpoSyncAccount(_ account: String) -> Bool {
+    !account.isEmpty && !nativeSyncPrefixes.contains { account.hasPrefix($0) }
   }
 
-  static func deleteSyncEntropy(deviceId: String, preservingExpo: Bool, using keychain: some KeychainOperations) {
-    syncEntropy(deviceId: deviceId).delete(using: keychain)
-    if !preservingExpo {
-      expoSyncEntropy(deviceId: deviceId).delete(using: keychain)
-    }
-  }
-
+  public static let presencePublicKey = KeychainItem(service: loginsService, account: "presence-public", access: .passcodeSet)
+  public static let presenceEnclaveKey = KeychainItem(service: loginsService, account: "presence-enclave", access: .passcodeSet)
+  public static let presenceSoftwareKey = KeychainItem(service: loginsService, account: "presence-software", access: .passcodeSetWithPresence)
   public static let loginsState = KeychainItem(service: loginsService, account: "native-state", access: .passcodeSet)
   public static let loginsKey = KeychainItem(service: loginsService, account: "native-key", access: .passcodeSetWithPresence)
   public static let expoLoginsState = KeychainItem(service: loginsService, account: "state", access: .passcodeSet)
@@ -140,25 +130,63 @@ nonisolated public struct KeychainItem: Hashable, Sendable {
     }
   }
 
-  @discardableResult
-  public func delete() -> Bool {
-    delete(using: SystemKeychain())
+  public static func accounts(in service: String) throws(KeychainProblem) -> [String] {
+    try accounts(in: service, using: SystemKeychain())
+  }
+
+  static func accounts(in service: String, using keychain: some KeychainOperations) throws(KeychainProblem) -> [String] {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: service,
+      kSecUseDataProtectionKeychain as String: true,
+      kSecAttrSynchronizable as String: false,
+      kSecReturnAttributes as String: true,
+      kSecMatchLimit as String: kSecMatchLimitAll,
+    ]
+    let (status, result) = keychain.copyMatching(query)
+    switch status {
+    case errSecSuccess:
+      let entries: [[String: Any]]
+      if let list = result as? [[String: Any]] {
+        entries = list
+      } else if let single = result as? [String: Any] {
+        entries = [single]
+      } else {
+        throw .failed(status)
+      }
+      return Array(Set(entries.compactMap { $0[kSecAttrAccount as String] as? String })).sorted()
+    case errSecItemNotFound:
+      return []
+    case errSecUserCanceled, errSecAuthFailed:
+      throw .denied
+    case errSecInteractionNotAllowed:
+      throw .unavailable
+    default:
+      throw .failed(status)
+    }
   }
 
   @discardableResult
-  func delete(using keychain: some KeychainOperations) -> Bool {
-    let status = keychain.delete(query)
+  public func delete() -> Bool {
+    let status = SystemKeychain().delete(query)
     return status == errSecSuccess || status == errSecItemNotFound
   }
 }
 
 nonisolated protocol KeychainOperations {
+  func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: Any?)
   func update(_ query: [String: Any], _ changes: [String: Any]) -> OSStatus
   func add(_ attributes: [String: Any]) -> OSStatus
   func delete(_ query: [String: Any]) -> OSStatus
 }
 
 nonisolated struct SystemKeychain: KeychainOperations {
+  func copyMatching(_ query: [String: Any]) -> (status: OSStatus, result: Any?) {
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    return (status, result)
+  }
+
   func update(_ query: [String: Any], _ changes: [String: Any]) -> OSStatus {
     SecItemUpdate(query as CFDictionary, changes as CFDictionary)
   }

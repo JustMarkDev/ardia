@@ -99,6 +99,7 @@ fn phone_browsing() -> LocalBrowsing {
 
 struct Phone {
     engine: PhoneEngine,
+    entropy: Vec<u8>,
 }
 
 impl Phone {
@@ -117,7 +118,10 @@ impl Phone {
             EngineOptions::default(),
         )
         .unwrap();
-        Phone { engine }
+        Phone {
+            engine,
+            entropy: entropy.to_vec(),
+        }
     }
 
     fn cycle(&mut self) -> CycleOutcome {
@@ -222,7 +226,7 @@ fn the_phone_reads_what_the_macs_rust_sync_wrote() {
     assert_eq!(
         phone
             .engine
-            .open_password(&login.sealed, origin, user)
+            .open_password(&login.sealed, origin, user, &phone.entropy)
             .unwrap()
             .as_str(),
         password
@@ -261,7 +265,10 @@ fn the_macs_rust_sync_applies_what_the_phone_wrote() {
             .unwrap()
     );
     let (origin, user, password) = PHONE_LOGIN;
-    let sealed = phone.engine.seal_password(password, origin, user).unwrap();
+    let sealed = phone
+        .engine
+        .seal_password(password, origin, user, &phone.entropy)
+        .unwrap();
     phone
         .engine
         .save_login(
