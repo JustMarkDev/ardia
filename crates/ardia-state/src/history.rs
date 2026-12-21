@@ -8,7 +8,6 @@ use std::collections::BinaryHeap;
 
 mod rows;
 
-use ardia_browsing_core::history::DAY_MS;
 pub use ardia_browsing_core::history::MAX_VISIT_TIMES;
 
 pub const MAX_ENTRIES: usize = 100_000;
@@ -144,30 +143,12 @@ pub struct HistoryEntry {
 
 impl HistoryEntry {
     pub fn frecency(&self, now: Millis) -> f64 {
-        let weight = |at: Millis| {
-            let diff = now.saturating_sub(at);
-            if diff <= -DAY_MS {
-                10.0
-            } else if diff < 4 * DAY_MS {
-                100.0
-            } else if diff < 14 * DAY_MS {
-                70.0
-            } else if diff < 31 * DAY_MS {
-                50.0
-            } else if diff < 90 * DAY_MS {
-                30.0
-            } else {
-                10.0
-            }
-        };
-        let fallback = [self.last_visit];
-        let samples = if self.visit_times.is_empty() {
-            fallback.as_slice()
-        } else {
-            self.visit_times.as_slice()
-        };
-        let mean = samples.iter().map(|&at| weight(at)).sum::<f64>() / samples.len() as f64;
-        mean * f64::from(self.visits.max(1))
+        ardia_browsing_core::history::frecency_score(
+            self.visits,
+            self.last_visit,
+            &self.visit_times,
+            now,
+        )
     }
 
     pub fn row(&self) -> PageRow<'_> {
@@ -457,6 +438,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardia_browsing_core::history::DAY_MS;
 
     const NOW: Millis = 1_795_656_501_578;
 
