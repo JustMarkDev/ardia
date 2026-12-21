@@ -473,7 +473,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 let seq = 0;
 let clicks = 0;
 const field = document.getElementById("field");
-const report = (params) => fetch("/event?" + new URLSearchParams({ ...params, seq: String(seq++) }), { cache: "no-store" }).catch(() => {});
+const report = (params) => fetch("/event?" + new URLSearchParams({ ...params, seq: String(seq++), t: String(Math.round(performance.now())) }), { cache: "no-store" }).catch(() => {});
 document.addEventListener("click", () => report({ type: "click", count: String(++clicks) }));
 field.addEventListener("focus", () => report({ type: "focus" }));
 field.addEventListener("input", () => report({ type: "input", value: field.value }));
@@ -1144,6 +1144,27 @@ export function focusedSwayView(tree) {
   return null;
 }
 
+export function swayViewState(tree, appId = "ardia") {
+  const pending = tree && typeof tree === "object" ? [tree] : [];
+  while (pending.length) {
+    const node = pending.pop();
+    if (SWAY_VIEW_TYPES.has(node.type) && (node.app_id ?? node.window_properties?.class) === appId) {
+      return { fullscreen: node.fullscreen_mode ?? null, focused: node.focused === true, width: node.rect?.width ?? null, height: node.rect?.height ?? null };
+    }
+    for (const child of [...(node.nodes ?? []), ...(node.floating_nodes ?? [])]) if (child && typeof child === "object") pending.push(child);
+  }
+  return null;
+}
+
+export function fullScreenTrail(fullscreen, ready) {
+  const at = (event) => (Number.isFinite(Number(event.t)) && event.t !== undefined ? `@${event.t}ms` : "");
+  const steps = [
+    ...fullscreen.map((event) => ({ seq: event.seq, text: `fullscreen ${event.on}${event.reason ? ` (${event.reason})` : ""}${at(event)}` })),
+    ...ready.map((event) => ({ seq: event.seq, text: `viewport ${event.width}x${event.height}${at(event)}` })),
+  ].sort((a, b) => a.seq - b.seq);
+  return steps.length ? steps.map((step) => step.text).join(" -> ") : "no page events";
+}
+
 function describeSwayFocus(tree) {
   const pending = tree && typeof tree === "object" ? [tree] : [];
   while (pending.length) {
@@ -1314,25 +1335,35 @@ export async function verifyWaylandPage({ sway, server, outRoot, runtime, pids, 
 
     const windowed = latestViewport(server.events("ready"));
     const fullScreen = () => server.events("fullscreen").at(-1);
-    const settled = (finished) => waitUntil(() => finished() || fullScreen(), tools.stageTimeoutMs ?? 10_000, "the page's requestFullscreen() after Enter in its field to settle", exited, clock).catch((error) => {
-      throw new Error(`full screen: ${error.message}: no fullscreenchange and no refusal, so the hosted page never took Chromium's full screen`);
+    const fullScreenEvidence = async () => {
+      let window = "sway listed no Ardia window";
+      try {
+        const view = swayViewState(JSON.parse(await swaymsg("-t", "get_tree", "-r")));
+        if (view) window = `sway holds Ardia's window ${view.fullscreen ? "in" : "out of"} full screen (fullscreen_mode ${view.fullscreen}) at ${view.width}x${view.height}${view.focused ? ", focused" : ", unfocused"}`;
+      } catch (error) {
+        window = `swaymsg get_tree failed: ${error.message.slice(0, 200)}`;
+      }
+      return `${window}; page events: ${fullScreenTrail(server.events("fullscreen"), server.events("ready"))}`;
+    };
+    const settled = (finished) => waitUntil(() => finished() || fullScreen(), tools.stageTimeoutMs ?? 10_000, "the page's requestFullscreen() after Enter in its field to settle", exited, clock).catch(async (error) => {
+      throw new Error(`full screen: ${error.message}: no fullscreenchange and no refusal, so the hosted page never took Chromium's full screen (${await fullScreenEvidence()})`);
     });
     await runTool(tools.wtype ?? "wtype", FULL_SCREEN_KEYS, env, "wtype", 30_000, settled);
     const result = fullScreen();
     if (!result) throw new Error("full screen: wtype exited before the page acknowledged Enter");
-    if (result.on === "false") throw new Error(`full screen: Enter in the page's field called requestFullscreen(), and the page left full screen at once`);
-    if (result.on !== "true") throw new Error(`full screen: Enter in the page's field called requestFullscreen(), which was refused (${result.reason ?? result.on}, user activation=${result.active}, focus=${result.focused})`);
+    if (result.on === "false") throw new Error(`full screen: Enter in the page's field called requestFullscreen(), and the page left full screen at once (${await fullScreenEvidence()})`);
+    if (result.on !== "true") throw new Error(`full screen: Enter in the page's field called requestFullscreen(), which was refused (${result.reason ?? result.on}, user activation=${result.active}, focus=${result.focused}) (${await fullScreenEvidence()})`);
     const output = sway.output;
-    await waitUntil(() => fullScreen().on === "true" && fillsOutput(latestViewport(server.events("ready")), output), tools.stageTimeoutMs ?? 10_000, `the full-screen page to fill the ${output.width}x${output.height} output`, exited, clock).catch((error) => {
+    await waitUntil(() => fullScreen().on === "true" && fillsOutput(latestViewport(server.events("ready")), output), tools.stageTimeoutMs ?? 10_000, `the full-screen page to fill the ${output.width}x${output.height} output`, exited, clock).catch(async (error) => {
       const now = latestViewport(server.events("ready"));
-      throw new Error(`full screen: ${error.message}: the page is ${fullScreen().on === "true" ? "in" : "out of"} full screen and its viewport is ${now ? `${now.width}x${now.height}` : "unknown"}`);
+      throw new Error(`full screen: ${error.message}: the page is ${fullScreen().on === "true" ? "in" : "out of"} full screen and its viewport is ${now ? `${now.width}x${now.height}` : "unknown"} (${await fullScreenEvidence()})`);
     });
     if (fullScreen().on !== "true") throw new Error(`full screen: the page left full screen before Escape`);
     results.push(`PASS  full screen: Enter in the page's field called requestFullscreen(), the page went full screen and fills the ${output.width}x${output.height} output`);
     await runTool(tools.wtype ?? "wtype", ESCAPE_KEYS, env, "wtype");
-    await waitUntil(() => fullScreen().on === "false" && sameViewport(latestViewport(server.events("ready")), windowed), tools.stageTimeoutMs ?? 10_000, `Escape to leave full screen with the page back at its ${windowed.width}x${windowed.height} viewport`, exited, clock).catch((error) => {
+    await waitUntil(() => fullScreen().on === "false" && sameViewport(latestViewport(server.events("ready")), windowed), tools.stageTimeoutMs ?? 10_000, `Escape to leave full screen with the page back at its ${windowed.width}x${windowed.height} viewport`, exited, clock).catch(async (error) => {
       const now = latestViewport(server.events("ready"));
-      throw new Error(`full screen: ${error.message}: the page is ${fullScreen().on === "false" ? "out of" : "still in"} full screen at ${now ? `${now.width}x${now.height}` : "an unknown size"}`);
+      throw new Error(`full screen: ${error.message}: the page is ${fullScreen().on === "false" ? "out of" : "still in"} full screen at ${now ? `${now.width}x${now.height}` : "an unknown size"} (${await fullScreenEvidence()})`);
     });
     const shoot = async () => {
       rmSync(capture.path, { force: true });

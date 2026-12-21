@@ -302,7 +302,9 @@ if (args.includes("get_tree")) {
   appendFileSync(polls, JSON.stringify({ args, swaysock: process.env.SWAYSOCK, wayland: process.env.WAYLAND_DISPLAY }) + "\\n");
   const mapped = seen >= ${mapAfter};
   if (mapped) writeFileSync(${JSON.stringify(join(dir, "window-mapped"))}, "mapped");
-  console.log(JSON.stringify(mapped ? ${JSON.stringify(swayTree({ mapped: true, appId }))} : ${JSON.stringify(swayTree({ mapped: false }))}));
+  const tree = mapped ? ${JSON.stringify(swayTree({ mapped: true, appId }))} : ${JSON.stringify(swayTree({ mapped: false }))};
+  for (const view of tree.nodes[1].nodes[0].nodes) view.fullscreen_mode = existsSync(${JSON.stringify(join(dir, "full-screen"))}) ? 1 : 0;
+  console.log(JSON.stringify(tree));
   process.exit(0);
 }
 const fullScreen = ${fullScreenOnScreen(dir)};
@@ -384,7 +386,8 @@ function wtypeKeycodes(args) {
 }
 
 function fakeWtype(dir, { times = 1, dropTail = 0, coalesce = 1, echoAt = -1, lateClick = false, deafChrome = false, fullScreen = "fills", stuckFullScreen = false, screenLagFrames = 0, slowStartMs = 0, stallTyping = false } = {}) {
-  return script(join(dir, "wtype"), `import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+  return script(join(dir, "wtype"), `import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 ${toolIdleMark(dir)}
 const args = process.argv.slice(2);
 ${slowStart(slowStartMs, 'args.at(-1) === "-"')}
@@ -411,6 +414,13 @@ if (args.includes("Return")) {
   if (mode === "dropped") {
     await pageEvent("type=fullscreen&on=true&seq=500");
     await pageEvent("type=fullscreen&on=false&seq=502");
+  }
+  if (mode === "bounced") {
+    writeFileSync(fullScreenMark, "on");
+    await pageEvent("type=fullscreen&on=true&seq=500&t=1200");
+    const origin = readFileSync(${JSON.stringify(join(dir, "page-origin"))}, "utf8");
+    const mark = JSON.stringify(fullScreenMark);
+    spawn(process.execPath, ["-e", "setTimeout(async () => { require('node:fs').rmSync(" + mark + ", { force: true }); await fetch(" + JSON.stringify(origin) + " + '/event?type=fullscreen&on=false&seq=502&t=1450'); }, 300)"], { detached: true, stdio: "ignore" }).unref();
   }
   if (mode === "fills" || mode === "windowed") {
     rmSync(${JSON.stringify(join(dir, "full-screen-left"))}, { force: true });
