@@ -1125,13 +1125,21 @@ test("Mac release shards run sync once and every release and Darwin root test ex
   const root = job.steps.find((step) => step.name === "Mac root tests");
   assert.equal(root.if, "matrix.suite != 'sync'");
   assert.equal(root.env.SUITE, "${{ matrix.suite }}");
+  const invariantsCheckout = jobs["gpui-invariants"].steps.find((step) => step.uses?.startsWith("actions/checkout@"));
+  assert.equal(invariantsCheckout?.with?.filter, "blob:none");
+  assert.match(invariantsCheckout?.with?.["sparse-checkout"] ?? "", /\/scripts\/gpui-ux-invariants\.mjs/);
+  assert.match(invariantsCheckout?.with?.["sparse-checkout"] ?? "", /\/scripts\/release\/launch-check\.sh/);
+  assert.match(invariantsCheckout?.with?.["sparse-checkout"] ?? "", /\/scripts\/verify-packaged-features\.mjs/);
+  assert.match(invariantsCheckout?.with?.["sparse-checkout"] ?? "", /\/scripts\/verify-packaged-features-client\.c/);
+  assert.match(invariantsCheckout?.with?.["sparse-checkout"] ?? "", /\/scripts\/lib\//);
+  assert.match(invariantsCheckout?.with?.["sparse-checkout"] ?? "", /\/version\.env/);
   const files = suites.slice(1).flatMap((SUITE) => {
     const result = spawnSync("bash", ["-ec", 'node() { printf "%s\\n" "$@"; }\n' + root.run], {
       cwd: REPO, encoding: "utf8", env: { ...process.env, SUITE },
     });
     assert.equal(result.status, 0, result.stderr);
     const args = result.stdout.trim().split("\n");
-    assert.deepEqual(args.slice(0, 3), ["--no-warnings", "--test", "--test-concurrency=2"]);
+    assert.deepEqual(args.slice(0, 3), ["--no-warnings", "--test", "--test-concurrency=4"]);
     assert.ok(args.length > 3, SUITE);
     return args.slice(3);
   });

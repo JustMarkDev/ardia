@@ -537,7 +537,7 @@ jobs:
                 packages/ardiacore/tests/{engine-match,invisible-window-pin,video-upscaling}.test.mjs ;;
             *) exit 1 ;;
           esac
-          node --no-warnings --test --test-concurrency=2 "$@"
+          node --no-warnings --test --test-concurrency=4 "$@"
 
   checks-macos:
     needs: [preflight, macos-tests]
@@ -1319,6 +1319,18 @@ jobs:
         timeout-minutes: 6
         with:
           persist-credentials: false
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/gpui-ux-invariants.mjs
+            /scripts/verify-packaged-features.mjs
+            /scripts/verify-packaged-features-client.c
+            /scripts/lib/
+            /scripts/release/launch-check.sh
+            /scripts/release/lib.sh
+            /scripts/release/gpui-premain-dylibs.mjs
+            /version.env
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
