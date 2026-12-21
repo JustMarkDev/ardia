@@ -30,8 +30,15 @@ internal object ArdiaProgramBridge {
         val startCondition: Int,
     )
 
-    fun program(pattern: Pattern): Program {
-        val prog = pattern.re2().prog
+    fun compile(root: Regexp, maxProgramSize: Int): Program? {
+        val prog = Compiler.compileRegexp(Simplify.simplify(root))
+        if (prog.numInst() > maxProgramSize) return null
+        return program(prog)
+    }
+
+    fun program(pattern: Pattern): Program = program(pattern.re2().prog)
+
+    private fun program(prog: Prog): Program {
         val count = prog.numInst()
         val ops = IntArray(count)
         val outs = IntArray(count)

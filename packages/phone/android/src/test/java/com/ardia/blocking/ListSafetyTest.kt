@@ -3,7 +3,6 @@ package com.ardia.blocking
 import java.io.File
 import java.util.zip.CRC32
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -61,8 +60,58 @@ class ListSafetyTest {
     }
 
     @Test
+    fun classHeavyRulesAreRefusedBeforeRe2jParsesThem() {
+        val classHeavy = listOf(
+            "[" + "\\pL".repeat(2_730) + "]",
+            "[" + "\\PL".repeat(2_730) + "]",
+            "[" + "\\pL".repeat(2_730),
+            "(?:" + "\\pL|".repeat(2_000) + "a)",
+            "\\w|".repeat(2_500) + "a",
+            "[a-z]|".repeat(1_300) + "a",
+            "[" + "a".repeat(8_190) + "]",
+            "[" + "[:alpha:]".repeat(700) + "]",
+            "[a-z0-9]".repeat(400),
+        )
+        val threadId = Thread.currentThread().id
+        for (rule in classHeavy) {
+            val allocatedBefore = ThreadMeter.getThreadAllocatedBytes(threadId)
+            val started = System.nanoTime()
+            assertEquals(rule.take(40), ListRegex.Checked.OverBudget, ListRegex.check(rule, false))
+            val allocated = ThreadMeter.getThreadAllocatedBytes(threadId) - allocatedBefore
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue("refusing ${rule.take(40)} allocated $allocated bytes", allocated < 1_000_000L)
+            assertTrue("refusing ${rule.take(40)} took $elapsedMs ms", elapsedMs < 200L)
+        }
+        assertTrue("at the unicode escape cap a class still compiles", ListRegex.check("[" + "\\pL".repeat(ListRegex.MAX_UNICODE_ESCAPES) + "]", false) is ListRegex.Checked.Ready)
+        assertTrue("escaped backslashes before pL stay cheap", ListRegex.check("\\\\pL".repeat(100), false) is ListRegex.Checked.Ready)
+        assertEquals("a small unclosed class is still unsupported", ListRegex.Checked.Unsupported, ListRegex.check("[abc", false))
+    }
+
+    @Test
+    fun checkedProgramMatchesRe2jPatternWithoutDoubleParsing() {
+        val cases = listOf(
+            Triple("^https?:\\/\\/ads\\.example\\/[a-z0-9]+$", false, listOf("https://ADS.example/Ab9", "https://other.example/ab9")),
+            Triple("KISS", true, listOf("https://x.test/KISS", "https://x.test/kiss")),
+            Triple("(?i)KISS", true, listOf("https://x.test/KISS", "https://x.test/ki\u017f\u017f")),
+        )
+        val scratch = RegexScratch()
+        for ((source, matchCase, inputs) in cases) {
+            val ready = ListRegex.check(source, matchCase) as ListRegex.Checked.Ready
+            val fromCheck = MeteredRegex(ready.program)
+            val reference = ListRegex.compile(source, matchCase)!!
+            val fromPattern = MeteredRegex(reference)
+            assertEquals(source, fromPattern.size, fromCheck.size)
+            for (input in inputs) {
+                scratch.steps = ListRegex.stepsFor(input.length)
+                val chars = input.toCharArray()
+                assertEquals("$source on $input", reference.matcher(input).find(), fromCheck.find(chars, chars.size, scratch) == MeteredRegex.MATCH)
+            }
+        }
+    }
+
+    @Test
     fun theBlockingWorkerHasTheStackTheDeepestRuleInBudgetNeeds() {
-        val onWorker = runBlocking { withContext(BlockingWorker.dispatcher) { ListRegex.check(nestedOptionals, false) } }
+        val onWorker = onBlockingWorker { ListRegex.check(nestedOptionals, false) }
         assertTrue("a rule at the depth budget compiles on the blocking worker", onWorker is ListRegex.Checked.Ready)
         assertEquals("on a 128 KB thread the same rule overflows and is caught", ListRegex.Checked.OverBudget, onThread(128L shl 10) { ListRegex.check(nestedOptionals, false) })
     }

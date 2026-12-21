@@ -1,8 +1,6 @@
 package com.ardia.blocking
 
 import java.util.Random
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -70,7 +68,7 @@ class RegexEquivalenceTest {
     @Test
     fun everyDefaultListRegexRuleIsInBudgetAndCompilesOnTheBlockingWorker() {
         val (honoured, _) = defaultListRules()
-        val outcomes = runBlocking { withContext(BlockingWorker.dispatcher) { honoured.map { it.line to ListRegex.check(it.source, it.matchCase) } } }
+        val outcomes = onBlockingWorker { honoured.map { it.line to ListRegex.check(it.source, it.matchCase) } }
         assertEquals(emptyList<String>(), outcomes.filter { it.second !is ListRegex.Checked.Ready }.map { it.first })
     }
 

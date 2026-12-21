@@ -26,8 +26,22 @@ internal object ListRegex {
     fun stepsFor(length: Int): Int = BASE_STEPS + STEPS_PER_CHARACTER * minOf(length, MAX_INPUT_LENGTH)
     const val MAX_TREE_DEPTH = 1_536L
     const val MAX_EXPANSION = 16_384L
-    private const val CHECK_VERSION = 2L
-    val POLICY: Int = listOf(CHECK_VERSION, MAX_SOURCE_LENGTH.toLong(), MAX_PROGRAM_SIZE.toLong(), MAX_TREE_DEPTH, MAX_EXPANSION).hashCode()
+    const val MAX_UNICODE_ESCAPES = 16
+    const val MAX_CHAR_CLASSES = 256
+    const val MAX_CLASS_ITEMS_PER_CLASS = 128
+    const val MAX_CLASS_ITEMS_TOTAL = 2_048
+    private const val CHECK_VERSION = 3L
+    val POLICY: Int = listOf(
+        CHECK_VERSION,
+        MAX_SOURCE_LENGTH.toLong(),
+        MAX_PROGRAM_SIZE.toLong(),
+        MAX_TREE_DEPTH,
+        MAX_EXPANSION,
+        MAX_UNICODE_ESCAPES.toLong(),
+        MAX_CHAR_CLASSES.toLong(),
+        MAX_CLASS_ITEMS_PER_CLASS.toLong(),
+        MAX_CLASS_ITEMS_TOTAL.toLong(),
+    ).hashCode()
     private val budgetSkips = java.util.concurrent.atomic.AtomicLong()
 
     val rulesSkippedForBudget: Long get() = budgetSkips.get()
@@ -37,23 +51,29 @@ internal object ListRegex {
     }
 
     sealed interface Checked {
-        class Ready(val pattern: com.google.re2j.Pattern) : Checked
+        class Ready(val program: com.google.re2j.ArdiaProgramBridge.Program) : Checked
 
         data object Unsupported : Checked
 
         data object OverBudget : Checked
     }
 
-    fun compile(source: String, matchCase: Boolean): com.google.re2j.Pattern? = (check(source, matchCase) as? Checked.Ready)?.pattern
+    fun compile(source: String, matchCase: Boolean): com.google.re2j.Pattern? {
+        if (check(source, matchCase) !is Checked.Ready) return null
+        val expression = withoutCaptures(source)
+        return com.google.re2j.Pattern.compile(expression, if (matchCase) 0 else com.google.re2j.Pattern.CASE_INSENSITIVE)
+    }
 
     fun check(source: String, matchCase: Boolean): Checked {
         if (source.isEmpty() || source.length > MAX_SOURCE_LENGTH || usesQuoting(source)) return Checked.Unsupported
+        if (exceedsParseBudget(source)) return Checked.OverBudget
         val expression = withoutCaptures(source)
         return try {
-            val cost = com.google.re2j.ArdiaRegexCosts.of(if (matchCase) expression else "(?i)$expression") ?: return Checked.Unsupported
+            val parsed = com.google.re2j.ArdiaRegexCosts.parse(if (matchCase) expression else "(?i)$expression") ?: return Checked.Unsupported
+            val cost = com.google.re2j.ArdiaRegexCosts.of(parsed)
             if (cost.depth > MAX_TREE_DEPTH || cost.expansion > MAX_EXPANSION) return Checked.OverBudget
-            val pattern = com.google.re2j.Pattern.compile(expression, if (matchCase) 0 else com.google.re2j.Pattern.CASE_INSENSITIVE)
-            if (pattern.programSize() <= MAX_PROGRAM_SIZE) Checked.Ready(pattern) else Checked.Unsupported
+            val program = com.google.re2j.ArdiaProgramBridge.compile(parsed, MAX_PROGRAM_SIZE) ?: return Checked.Unsupported
+            Checked.Ready(program)
         } catch (error: com.google.re2j.PatternSyntaxException) {
             Checked.Unsupported
         } catch (error: RuntimeException) {
@@ -61,6 +81,81 @@ internal object ListRegex {
         } catch (overflow: StackOverflowError) {
             Checked.OverBudget
         }
+    }
+
+    internal fun exceedsParseBudget(source: String): Boolean {
+        var unicodeEscapes = 0
+        var charClasses = 0
+        var totalClassItems = 0
+        var index = 0
+        while (index < source.length) {
+            when (source[index]) {
+                '\\' -> {
+                    if (index + 1 < source.length) {
+                        when (source[index + 1]) {
+                            'p', 'P' -> {
+                                if (++unicodeEscapes > MAX_UNICODE_ESCAPES) return true
+                                if (++charClasses > MAX_CHAR_CLASSES) return true
+                            }
+                            'd', 'D', 'w', 'W', 's', 'S' -> {
+                                if (++charClasses > MAX_CHAR_CLASSES) return true
+                            }
+                        }
+                        index += 2
+                    } else {
+                        index++
+                    }
+                }
+                '[' -> {
+                    if (++charClasses > MAX_CHAR_CLASSES) return true
+                    val end = classEnd(source, index).let { if (it < 0) source.length else it }
+                    var cursor = index + 1
+                    if (cursor < end && source[cursor] == '^') cursor++
+                    var items = 0
+                    if (cursor < end && source[cursor] == ']') {
+                        cursor++
+                        items++
+                    }
+                    while (cursor < end) {
+                        when {
+                            source[cursor] == '\\' && cursor + 1 < end -> {
+                                val next = source[cursor + 1]
+                                if (next == 'p' || next == 'P') {
+                                    if (++unicodeEscapes > MAX_UNICODE_ESCAPES) return true
+                                    cursor += 2
+                                    if (cursor < end && source[cursor] == '{') {
+                                        val close = source.indexOf('}', cursor + 1)
+                                        if (close in 0 until end) cursor = close + 1
+                                    } else if (cursor < end) {
+                                        cursor++
+                                    }
+                                } else if (next == 'x' && cursor + 2 < end && source[cursor + 2] == '{') {
+                                    val close = source.indexOf('}', cursor + 3)
+                                    cursor = if (close in 0 until end) close + 1 else cursor + 2
+                                } else {
+                                    cursor += 2
+                                }
+                                items++
+                            }
+                            source.startsWith("[:", cursor) -> {
+                                val close = source.indexOf(":]", cursor + 2)
+                                cursor = if (close in 0 until end) close + 2 else cursor + 1
+                                items++
+                            }
+                            else -> {
+                                cursor++
+                                items++
+                            }
+                        }
+                        if (items > MAX_CLASS_ITEMS_PER_CLASS || totalClassItems + items > MAX_CLASS_ITEMS_TOTAL) return true
+                    }
+                    totalClassItems += items
+                    index = end + 1
+                }
+                else -> index++
+            }
+        }
+        return false
     }
 
     internal fun usesQuoting(source: String): Boolean {

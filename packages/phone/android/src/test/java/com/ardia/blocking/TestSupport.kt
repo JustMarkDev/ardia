@@ -2,7 +2,11 @@ package com.ardia.blocking
 
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -107,6 +111,22 @@ internal class Fixture(val catalog: FilterListCatalog = FilterListCatalog("test"
     companion object {
         fun entry(id: String, off: Boolean = false, group: String = "ads", group2: String? = null, updateAfter: Int = 5) =
             FilterListCatalog.Entry(id = id, title = id, group = group, group2 = group2, off = off, updateAfter = updateAfter, urls = listOf("https://lists.test/$id.txt"))
+    }
+}
+
+internal fun <T> onBlockingWorker(timeoutMillis: Long = 30_000, work: () -> T): T {
+    val result = CompletableFuture<T>()
+    BlockingWorker.dispatcher.dispatch(EmptyCoroutineContext, Runnable {
+        try {
+            result.complete(work())
+        } catch (error: Throwable) {
+            result.completeExceptionally(error)
+        }
+    })
+    return try {
+        result.get(timeoutMillis, TimeUnit.MILLISECONDS)
+    } catch (error: ExecutionException) {
+        throw error.cause ?: error
     }
 }
 

@@ -286,7 +286,7 @@ internal class RuleIndex private constructor(
         fun add(filter: NetworkFilter, categoryBit: Int) {
             val regex = if (filter.isRegex) {
                 when (val checked = ListRegex.check(filter.pattern, filter.matchCase)) {
-                    is ListRegex.Checked.Ready -> MeteredRegex(checked.pattern)
+                    is ListRegex.Checked.Ready -> MeteredRegex(checked.program)
                     ListRegex.Checked.Unsupported -> return
                     ListRegex.Checked.OverBudget -> {
                         regexOverBudget += filter.key

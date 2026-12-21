@@ -2,8 +2,9 @@ package com.ardia.blocking
 
 import com.google.re2j.ArdiaProgramBridge as Bridge
 
-internal class MeteredRegex(pattern: com.google.re2j.Pattern) {
-    private val program = Bridge.program(pattern)
+internal class MeteredRegex(private val program: Bridge.Program) {
+    constructor(pattern: com.google.re2j.Pattern) : this(Bridge.program(pattern))
+
     private val ops = program.ops
     private val outs = program.outs
     private val args = program.args
