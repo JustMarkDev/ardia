@@ -162,3 +162,78 @@ fn logs_converge_across_deletes_resurrections_and_duplicate_delivery() {
         }
     }
 }
+
+fn write(seq: u64, value: Value) -> LogFile {
+    LogFile {
+        v: 1,
+        kind: "log".into(),
+        device: "a".into(),
+        seq,
+        at: 1,
+        ops: vec![Op {
+            k: "bm:k".into(),
+            h: crate::format_hlc(1, 0, "a"),
+            v: value,
+        }],
+    }
+}
+
+#[test]
+fn reused_stamps_converge_on_deletion_then_origin_in_every_delivery_order() {
+    for mask in 0..8 {
+        let logs = [1, 2, 3].map(|seq| {
+            write(
+                seq,
+                if mask & (1 << (seq - 1)) == 0 {
+                    json!(seq)
+                } else {
+                    Value::Null
+                },
+            )
+        });
+        for code in 0..3usize.pow(4) {
+            let mut state = ScopeState::default();
+            let mut clock = Clock::with_now("peer", None, || 1);
+            let mut expected = (false, 0);
+            for step in 0..4 {
+                let log = &logs[code / 3usize.pow(step) % 3];
+                expected = expected.max((log.ops[0].v.is_null(), log.seq));
+                ingest_log(&mut state, log, &mut clock, &mut IndexSet::new());
+                let record = &state.records["bm:k"];
+                assert_eq!((record.v.is_null(), record.o.1), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn journal_recovery_keeps_the_winning_record_and_base_together() {
+    let mut state = ScopeState::default();
+    let mut clock = Clock::with_now("a", None, || 1);
+    restore_journal(
+        &mut state,
+        &[write(1, Value::Null), write(2, json!("stale"))],
+        &mut clock,
+        2,
+    );
+    assert!(state.records["bm:k"].v.is_null());
+    assert!(!state.base.contains_key("bm:k"));
+    assert!(clock.tick() > state.records["bm:k"].h);
+}
+
+#[test]
+fn journal_recovery_observes_even_an_already_staged_stamp() {
+    let mut state = ScopeState::default();
+    let mut clock = Clock::with_now("a", None, || 1);
+    let log = write(1, json!("before crash"));
+    state.put_record(
+        "bm:k",
+        SyncRecord {
+            h: log.ops[0].h.clone(),
+            v: log.ops[0].v.clone(),
+            o: ("a".into(), 1),
+        },
+    );
+    restore_journal(&mut state, &[log], &mut clock, 0);
+    assert!(clock.tick() > state.records["bm:k"].h);
+}

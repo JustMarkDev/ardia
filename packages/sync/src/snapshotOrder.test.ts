@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { markApplied } from "./applied.ts";
+import { pullSettled } from "./fileHealth.ts";
 import { Clock } from "./hlc.ts";
-import { ingestSnapshot, pull } from "./scope.ts";
+import { ingestSnapshot, pull, restoreJournal } from "./scope.ts";
 import { emptyScope, type SnapshotFile, type SyncRecord, type Transport } from "./scopeState.ts";
 
 const NOW = 1_790_000_010_000;
@@ -57,4 +58,59 @@ test("version-vector totals past 2^53 still order snapshots exactly, like the Ru
     const state = await pulledIn(files);
     assert.equal(state.records["kv:k"], undefined, files.map(([id]) => id).join(","));
   }
+});
+
+test("colliding stamps prefer a deletion then a stable origin independent of delivery", () => {
+  const h = stamp(NOW, "A");
+  for (const values of [[null, "late"], ["early", "late"]]) {
+    const files = values.map((v, index) => snapshot("A", NOW, {}, { "bm:k": { h, v, o: ["A", index + 1] } }));
+    for (const order of [files, files.slice().reverse()]) {
+      const state = emptyScope();
+      for (const file of order) ingestSnapshot(state, file, new Clock("D", null, () => NOW), new Set());
+      assert.deepEqual(state.records["bm:k"], files[values[0] === null ? 0 : 1]!.records["bm:k"]);
+    }
+  }
+});
+
+test("a future write leaves the vector open and is retried after the clock recovers", async () => {
+  const wall = NOW + 30 * 86_400_000 + 1;
+  const h = stamp(wall, "A");
+  for (const file of [
+    snapshot("A", NOW, { A: 2 }, { "bm:k": { h, v: "late", o: ["A", 2] } }),
+    { v: 1, kind: "log", device: "A", at: NOW, seq: 1, ops: [{ k: "bm:k", h, v: "late" }] },
+  ]) {
+    let reads = 0;
+    const transport: Transport = {
+      ...listed([]),
+      read: async (_, known) => {
+        const files = known.includes("f") ? [] : [{ id: "f", payload: JSON.stringify(file) }];
+        reads += files.length;
+        return { files, pending: [], damaged: [], present: ["f"] };
+      },
+    };
+    const state = emptyScope();
+    for (const offset of [0, 0, 1, 2]) {
+      const clock = new Clock("D", null, () => NOW + offset);
+      const changed = await pull(state, transport, "s", clock, NOW + offset);
+      assert.equal(changed.has("bm:k"), offset === 1);
+      assert.equal(pullSettled(state), offset > 0);
+      assert.equal(pullSettled(structuredClone(state)), offset > 0);
+      assert.equal(reads, offset ? 2 : 1);
+      assert.equal(state.records["bm:k"]?.v, offset ? "late" : undefined);
+      assert.equal(state.vv.A ?? 0, (file.kind === "snapshot" ? 1 : 0) + Number(offset > 0));
+    }
+  }
+});
+
+test("journal replay observes a staged deletion and ignores a colliding live value", () => {
+  const state = emptyScope();
+  const clock = new Clock("A", null, () => NOW);
+  const h = stamp(NOW, "A");
+  state.records["bm:k"] = { h, v: null, o: ["A", 1] };
+  restoreJournal(state, [null, "late"].map((v, index) => ({
+    v: 1, kind: "log", device: "A", seq: index + 1, at: NOW, ops: [{ k: "bm:k", h, v }],
+  })), clock, 2);
+  assert.equal(state.records["bm:k"].v, null);
+  assert.equal(state.base["bm:k"], undefined);
+  assert.ok(clock.tick() > h);
 });

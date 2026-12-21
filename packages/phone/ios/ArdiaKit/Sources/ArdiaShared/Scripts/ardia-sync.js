@@ -68,10 +68,12 @@ function write(value         )                     {
 
 });
 __define("packages/sync/src/hlc.ts", function (exports, __require) {
+  __export(exports, "MOST_CLOCK_LEAD", () => MOST_CLOCK_LEAD);
   __export(exports, "hlcWall", () => hlcWall);
   __export(exports, "Clock", () => Clock);
                          
 
+const MOST_CLOCK_LEAD = 30 * 86_400_000;
 const WALL_DIGITS = 9;
 const WALL_MAX = 36 ** WALL_DIGITS - 1;
 const COUNTER_DIGITS = 4;
@@ -127,9 +129,16 @@ class Clock {
     return formatHLC(Number.isNaN(time) ? now : Math.min(time, now), 0, this.device);
   }
 
+  retryAt(h     ) {
+    const parsed = parseHLC(h);
+    if (!parsed) return Infinity;
+    const at = parsed.wall - MOST_CLOCK_LEAD;
+    return at > Math.max(0, this.now()) ? at : undefined;
+  }
+
   observe(h     ) {
     const parsed = parseHLC(h);
-    if (!parsed) return;
+    if (!parsed || parsed.wall > Math.max(0, this.now()) + MOST_CLOCK_LEAD) return;
     let { wall, counter } = parsed;
     if (counter > COUNTER_MAX) [wall, counter] = wall >= WALL_MAX ? [WALL_MAX, COUNTER_MAX] : [wall + 1, 0];
     if (wall > this.wall || (wall === this.wall && counter > this.counter)) {
@@ -229,8 +238,8 @@ __define("packages/sync/src/scope.ts", function (exports, __require) {
   __export(exports, "flush", () => __require("packages/sync/src/outgoing.ts")["flush"]);
   __export(exports, "parseSyncFile", () => __require("packages/sync/src/syncFile.ts")["parseSyncFile"]);
 const { canonical } = __require("packages/sync/src/canon.ts");
-const { hlcWall } = __require("packages/sync/src/hlc.ts");
-const { holdsBack, noteFileHealth } = __require("packages/sync/src/fileHealth.ts");
+const { hlcWall, MOST_CLOCK_LEAD } = __require("packages/sync/src/hlc.ts");
+const { deferredFiles, holdsBack, noteFileHealth } = __require("packages/sync/src/fileHealth.ts");
 const { baseKeysWith, baseWritesUnder, dropBase, dropRecord, putBase, putRecord, visible } = __require("packages/sync/src/scopeKeys.ts");
 
 const { covered, isApplied, markApplied, raiseApplied } = __require("packages/sync/src/applied.ts");
@@ -242,32 +251,43 @@ const { DEFAULTS, newestSnapshot, prune, retiredBy, compactionDue } = __require(
 
 
 
-const { has, own, putOwn, see } = __require("packages/sync/src/scopeState.ts");
+const { has, own, putOwn, recordOrder, see } = __require("packages/sync/src/scopeState.ts");
 
 
 function mergeRecord(state            , key        , record            , clock       )          {
   clock.observe(record.h);
   const current = own(state.records, key);
-  if (current && current.h >= record.h) return false;
+  if (current && recordOrder(current, record) >= 0) return false;
   putRecord(state, key, record);
   return true;
 }
 
 function ingestLog(state            , file         , clock       , changed             ) {
   see(state, file.device, file.at);
-  if (isApplied(state, [file.device, file.seq])) return;
+  if (isApplied(state, [file.device, file.seq])) return undefined;
+  let retry                    ;
   for (const op of file.ops) {
-    if (mergeRecord(state, op.k, { h: op.h, v: op.v, o: [file.device, file.seq] }, clock)) changed.add(op.k);
+    const at = clock.retryAt(op.h);
+    if (at !== undefined) retry = Math.min(retry ?? Infinity, at);
+    else if (mergeRecord(state, op.k, { h: op.h, v: op.v, o: [file.device, file.seq] }, clock)) changed.add(op.k);
   }
-  markApplied(state, file.device, file.seq);
+  if (retry === undefined) markApplied(state, file.device, file.seq);
+  return retry;
 }
 
 function ingestSnapshot(state            , file              , clock       , changed             ) {
   for (const [device, at] of Object.entries(file.seen)) see(state, device, at);
   see(state, file.device, file.at);
+  const caps = new Map                ();
+  let retry                    ;
   for (const [key, record] of Object.entries(file.records)) {
     if (isApplied(state, record.o)) continue;
-    if (mergeRecord(state, key, record, clock)) changed.add(key);
+    const at = clock.retryAt(record.h);
+    if (at !== undefined) {
+      retry = Math.min(retry ?? Infinity, at);
+      const [device, seq] = record.o;
+      caps.set(device, Math.min(caps.get(device) ?? Infinity, seq - 1));
+    } else if (mergeRecord(state, key, record, clock)) changed.add(key);
   }
   const unsent = new Map(state.outbox.map((op) => [op.k, op.h]));
   for (const key in state.records) {
@@ -277,7 +297,8 @@ function ingestSnapshot(state            , file              , clock       , cha
       changed.add(key);
     }
   }
-  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, seq);
+  for (const [device, seq] of Object.entries(file.vv)) raiseApplied(state, device, Math.min(seq, caps.get(device) ?? Infinity));
+  return retry;
 }
 
 const parseBase = (json                    ) => (json === undefined ? undefined : (JSON.parse(json)           ));
@@ -388,8 +409,9 @@ async function publishAdapter(state            , adapter         , clock       ,
     const candidate = stamps?.get(key);
     const h = candidate?.json === json ? candidate.h : stampOf(state, adapter, clock, change);
     const known = own(state.records, key);
-    if (known && known.h >= h) continue;
-    putRecord(state, key, { h, v: value, o: [device, state.seq + 1] });
+    const record             = { h, v: value, o: [device, state.seq + 1] };
+    if (known && recordOrder(known, record) >= 0) continue;
+    putRecord(state, key, record);
     state.outbox.push({ k: key, h, v: value });
     published.add(key);
   }
@@ -423,9 +445,10 @@ function restoreJournal(state            , batches           , clock       , wri
     }
     for (const op of file.ops) {
       const restored             = { h: op.h, v: op.v, o: [file.device, file.seq] };
-      if (own(state.records, op.k)?.h === op.h) putRecord(state, op.k, restored);
-      else mergeRecord(state, op.k, restored, clock);
-      if (own(state.records, op.k) .h > op.h) continue;
+      clock.observe(restored.h);
+      const known = own(state.records, op.k);
+      if (known && recordOrder(known, restored) > 0) continue;
+      putRecord(state, op.k, restored);
       if (op.v === null) dropBase(state, op.k);
       else putBase(state, op.k, canonical(op.v));
     }
@@ -442,7 +465,8 @@ async function pull(state            , transport           , scope        , cloc
   const { damagedGiveUp } = { ...DEFAULTS, ...options };
   const bounded = options.maxPayloadBytes !== undefined;
   const known = Object.entries(state.files).filter(([, file]) => file.k !== "bad" || bounded && now >= file.at && now - file.at < 300_000);
-  const listing = await transport.read(scope, known.map(([id]) => id));
+  const deferred = deferredFiles(state, now);
+  const listing = await transport.read(scope, [...known.map(([id]) => id), ...deferred.keys()]);
   const changed = new Set        ();
   const parsed                                              = [];
   const unreadable = listing.damaged.map(({ id }) => id);
@@ -453,17 +477,16 @@ async function pull(state            , transport           , scope        , cloc
   }
   parsed.sort(ingestOrder);
   for (const { id, file, b } of parsed) {
-    if (file.kind === "snapshot") {
-      ingestSnapshot(state, file, clock, changed);
-      state.files[id] = { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b };
-    } else {
-      ingestLog(state, file, clock, changed);
-      state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b };
-    }
+    const retry = file.kind === "snapshot" ? ingestSnapshot(state, file, clock, changed) : ingestLog(state, file, clock, changed);
+    if (retry !== undefined) deferred.set(id, retry);
+    else if (file.kind === "snapshot") state.files[id] = { d: file.device, k: "snapshot", vv: file.vv, at: file.at, b };
+    else state.files[id] = { d: file.device, k: "log", s: file.seq, at: file.at, b };
   }
   const present = new Set(listing.present);
   for (const id of Object.keys(state.files)) if (!present.has(id)) delete state.files[id];
+  for (const id of deferred.keys()) if (!present.has(id)) deferred.delete(id);
   noteFileHealth(state, { read: parsed.map(({ id }) => id), unreadable, pending: listing.pending, present }, now, damagedGiveUp);
+  for (const at of deferred.values()) if (Number.isFinite(at)) state.pending++;
   if (bounded) for (const id of unreadable) {
     const file = state.files[id];
     if (file?.k === "bad") file.at = now;
@@ -526,7 +549,7 @@ async function compact(state            , transport           , scope        , d
   const dropped                          = [];
   const tombstoneTTL = Object.keys(state.extra).length ? 2 * o.tombstoneTTL : o.tombstoneTTL;
   for (const [key, record] of Object.entries(state.records)) {
-    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL : o.expired(key, record.v, now) || (o.writeDeadline?.(key, record.v) ?? Infinity) <= now;
+    const drop = record.v === null ? now - hlcWall(record.h) > tombstoneTTL || hlcWall(record.h) - now > MOST_CLOCK_LEAD : o.expired(key, record.v, now) || (o.writeDeadline?.(key, record.v) ?? Infinity) <= now;
     if (drop) dropped.push([key, record.h]);
     else putOwn(records, key, record);
   }
@@ -740,6 +763,13 @@ function dropBase(state            , key        ) {
 
 });
 __define("packages/sync/src/scopeState.ts", function (exports, __require) {
+  __export(exports, "recordOrder", () => recordOrder);
+function recordOrder(a            , b            ) {
+  if (a.h !== b.h) return a.h < b.h ? -1 : 1;
+  if ((a.v === null) !== (b.v === null)) return a.v === null ? 1 : -1;
+  if (a.o[0] !== b.o[0]) return a.o[0] < b.o[0] ? -1 : 1;
+  return a.o[1] - b.o[1];
+}
   __export(exports, "own", () => own);
   __export(exports, "has", () => has);
   __export(exports, "putOwn", () => putOwn);
@@ -1330,6 +1360,15 @@ function ingestOrder(a                                , b                       
 
 });
 __define("packages/sync/src/fileHealth.ts", function (exports, __require) {
+  __export(exports, "deferredFiles", () => deferredFiles);
+const deferred = new WeakMap                                 ();
+
+function deferredFiles(state            , now        ) {
+  let files = deferred.get(state);
+  if (!files) deferred.set(state, files = new Map());
+  for (const [id, at] of files) if (now >= at) files.delete(id);
+  return files;
+}
   __export(exports, "noteFileHealth", () => noteFileHealth);
   __export(exports, "holdsBack", () => holdsBack);
   __export(exports, "pullSettled", () => pullSettled);

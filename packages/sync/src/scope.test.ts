@@ -684,7 +684,7 @@ test("Macs compacting and pruning at the same moment never empty the folder, wit
 
 test("a cycle whose apply is held keeps 200,000 pulled keys for later, where a call with one argument per key would overflow", async () => {
   const count = 200_000;
-  const ops = Array.from({ length: count }, (_, i) => ({ k: `h:${i}`, h: "000000000001000.0000.devB", v: i }));
+  const ops = Array.from({ length: count }, (_, i) => ({ k: `h:${i}`, h: "000001000.0000.devB", v: i }));
   const remote: LogFile = { v: 1, kind: "log", device: "devB", seq: 1, at: 1000, ops };
   const transport: Transport = {
     write: async () => "own",

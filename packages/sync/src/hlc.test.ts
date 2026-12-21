@@ -64,9 +64,9 @@ test("a stamp that isn't one is ignored, like hlc.rs", () => {
 
 test("a counter past the last digit reads as the next wall, like hlc.rs", () => {
   const wall = 1_790_000_000_000;
-  assert.equal(new Clock("a", stamp(wall, 36 ** 4 + 5, "b"), () => 0).last, stamp(wall + 1, 0, "a"));
+  assert.equal(new Clock("a", stamp(wall, 36 ** 4 + 5, "b"), () => wall).last, stamp(wall + 1, 0, "a"));
   const last = 36 ** 9 - 1;
-  assert.equal(new Clock("a", stamp(last, 36 ** 4 + 5, "b"), () => 0).last, stamp(last, 36 ** 4 - 1, "a"));
+  assert.equal(new Clock("a", stamp(last, 36 ** 4 + 5, "b"), () => last).last, stamp(last, 36 ** 4 - 1, "a"));
 });
 
 test("an edit time that isn't a finite wall still stamps a readable HLC", () => {
@@ -74,4 +74,13 @@ test("an edit time that isn't a finite wall still stamps a readable HLC", () => 
   for (const time of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 36 ** 9 + 5, 1_000.7]) assert.match(clock.at(time), shaped, String(time));
   assert.equal(clock.at(1_000.7), stamp(1_000, 0, "a"));
   assert.equal(new Clock("a", null, () => 36 ** 9 + 5).at(36 ** 9 + 5), stamp(36 ** 9 - 1, 0, "a"));
+});
+
+test("a stamp beyond the lead cannot pin a restored clock", () => {
+  const now = 1_790_000_000_000;
+  const edge = now + 30 * 86_400_000;
+  const clock = new Clock("A", stamp(edge + 1, 0, "B"), () => now);
+  assert.equal(clock.tick(), stamp(now, 0, "A"));
+  clock.observe(stamp(edge, 0, "B"));
+  assert.equal(clock.tick(), stamp(edge, 1, "A"));
 });

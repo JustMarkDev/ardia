@@ -1032,20 +1032,13 @@ fn arrange(
     now: i64,
 ) {
     let members = pinned_members(s);
-    let chain_of = |group: Option<&String>| -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut at = group.cloned();
-        while let Some(g) = at {
-            if !group_values.contains_key(&g) || !seen.insert(g.clone()) {
-                break;
-            }
-            at = group_values[&g].p.clone();
-            out.push(g);
-        }
-        out.reverse();
-        out.truncate(ardia_state::groups::MAX_GROUP_DEPTH + 1);
-        out
+    let chain_of = |group| {
+        ardia_state::sync_engine::order::group_chain(
+            group_values,
+            group,
+            |value| value.p.as_deref(),
+            groups::MAX_GROUP_DEPTH,
+        )
     };
     let before: Groups = (*s.groups).clone();
     let mut all: Groups = (*s.groups).clone();
@@ -1099,8 +1092,13 @@ fn arrange(
             .map(|g| (g.pin_key().to_owned(), g.id.clone()))
             .collect();
         let mut wanted: IndexMap<String, Vec<TabId>> = IndexMap::new();
+        let mut roots = HashSet::new();
         for id in &sorted {
-            for key in chain_of(value_of(id).g.as_ref()) {
+            let chain = chain_of(value_of(id).g.as_deref());
+            if let Some(root) = chain.first() {
+                roots.insert(root.clone());
+            }
+            for key in chain {
                 wanted.entry(key).or_default().push(id.clone());
             }
         }
@@ -1166,7 +1164,7 @@ fn arrange(
             let parent = group_values[key]
                 .p
                 .as_ref()
-                .filter(|p| wanted.contains_key(*p))
+                .filter(|p| !roots.contains(key) && wanted.contains_key(*p))
                 .map(|p| id_of_key[p].clone());
             if let Some(g) = all.get_mut(&id)
                 && g.parent_id != parent

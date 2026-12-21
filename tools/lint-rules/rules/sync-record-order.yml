@@ -1,0 +1,15 @@
+id: sync-record-order
+language: rust
+severity: error
+message: "Use record_order for sync conflicts so a reused stamp cannot make the first delivery win."
+files:
+  - crates/ardia-sync-merge/src/scope.rs
+  - crates/ardia-sync-merge/src/scope/**/*.rs
+rule:
+  any:
+    - pattern: $RECORD.h >= $STAMP
+    - pattern: $RECORD.h.as_str() >= $STAMP
+    - pattern: $RECORD.h > $INCOMING.h
+    - pattern: $RECORD.h <= $STAMP
+    - pattern: $RECORD.h.as_str() <= $STAMP
+    - pattern: $RECORD.h < $INCOMING.h

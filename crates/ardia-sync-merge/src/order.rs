@@ -1,4 +1,4 @@
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use std::collections::HashSet;
 
 const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -113,6 +113,31 @@ pub fn assign_positions(existing: &[Option<&str>]) -> Vec<String> {
     out
 }
 
+pub fn group_chain<'a, T>(
+    groups: &'a IndexMap<String, T>,
+    mut at: Option<&'a str>,
+    parent: impl Fn(&T) -> Option<&str>,
+    max_depth: usize,
+) -> Vec<String> {
+    let mut chain = IndexSet::new();
+    while let Some(key) = at
+        && let Some(group) = groups.get(key)
+    {
+        let (index, inserted) = chain.insert_full(key);
+        if !inserted {
+            chain.truncate(index + 1);
+            break;
+        }
+        at = parent(group);
+    }
+    chain
+        .into_iter()
+        .rev()
+        .take(max_depth.saturating_add(1))
+        .map(str::to_owned)
+        .collect()
+}
+
 fn reaches_root(
     parent_of: &IndexMap<String, String>,
     rooted: &HashSet<String>,
@@ -178,6 +203,27 @@ mod tests {
 
     fn assign(list: &[Option<&str>]) -> Vec<String> {
         assign_positions(list)
+    }
+
+    #[test]
+    fn concurrent_group_moves_keep_consistent_roots_and_descendants() {
+        let groups = IndexMap::from([
+            ("a".to_owned(), "b"),
+            ("b".to_owned(), "a"),
+            ("child".to_owned(), "a"),
+            ("leaf".to_owned(), "child"),
+            ("orphan".to_owned(), "gone"),
+            ("self".to_owned(), "self"),
+        ]);
+        let path = |key, limit| group_chain(&groups, Some(key), |parent| Some(*parent), limit);
+        assert_eq!(path("a", 32), ["a"]);
+        assert_eq!(path("b", 32), ["b"]);
+        assert_eq!(path("child", 32), ["a", "child"]);
+        assert_eq!(path("leaf", 32), ["a", "child", "leaf"]);
+        assert_eq!(path("leaf", 1), ["a", "child"]);
+        assert_eq!(path("orphan", 32), ["orphan"]);
+        assert_eq!(path("self", 32), ["self"]);
+        assert!(path("gone", 32).is_empty());
     }
 
     #[test]

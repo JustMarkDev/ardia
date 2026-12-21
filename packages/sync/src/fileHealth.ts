@@ -27,3 +27,12 @@ export const holdsBack = (state: ScopeState, now: number, window: number) =>
 
 export const pullSettled = (state: ScopeState) =>
   state.pending === 0 && Object.keys(state.damaged).length === 0 && !Object.values(state.files).some((f) => f.k === "bad");
+
+const deferred = new WeakMap<ScopeState, Map<string, number>>();
+
+export function deferredFiles(state: ScopeState, now: number) {
+  let files = deferred.get(state);
+  if (!files) deferred.set(state, files = new Map());
+  for (const [id, at] of files) if (now >= at) files.delete(id);
+  return files;
+}

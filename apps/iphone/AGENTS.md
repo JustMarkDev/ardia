@@ -160,9 +160,10 @@ Sync
 - The wire format matches the Mac exactly, including the iPhone's `pws:` writes. `ardia-mobile-sync` tests run every
   vector in both directions against the Mac's Rust engine and the TypeScript folder.
 - The clock lead rule is shared by Rust (`ardia-sync-merge/src/hlc.rs`, `scope.rs`) and TypeScript
-  (`packages/sync/src/hlc.ts`, `ingest.ts`). A stamp more than `MOST_CLOCK_LEAD` (30 days) ahead of the local clock
-  is refused like a malformed stamp. Its record stays unapplied and is retried each cycle. The clock never observes
-  it, and compaction drops tombstones stamped beyond the lead. Change both sides together.
+  (`packages/sync/src/hlc.ts`, `scope.ts`). A stamp more than `MOST_CLOCK_LEAD` (30 days) ahead of the local clock
+  stays unapplied. The file becomes eligible for retry when the stamp enters range or the replica reloads.
+  Malformed stamps wait until reload. The clock ignores both, and compaction drops tombstones stamped beyond
+  the lead. Change both sides together.
 - Spaces belong to the Mac and are read-only on the phone. Bookmarks are add-only: the phone queues a SaveBookmark
   outbox item and never edits, moves or deletes.
 - Not in this pass: Google Drive transport and compaction on the phone.

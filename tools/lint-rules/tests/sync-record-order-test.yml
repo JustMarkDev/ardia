@@ -1,0 +1,15 @@
+id: sync-record-order
+valid:
+  - |
+    fn keeps_record(known: &SyncRecord, incoming: &SyncRecord) -> bool {
+        record_order(known, incoming).is_ge()
+    }
+invalid:
+  - |
+    fn keeps_record(known: &SyncRecord, stamp: &str) -> bool {
+        known.h.as_str() >= stamp
+    }
+  - |
+    fn restore(known: &SyncRecord, op: &Op) -> bool {
+        known.h > op.h
+    }

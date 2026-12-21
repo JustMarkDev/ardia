@@ -1,5 +1,6 @@
 export type HLC = string;
 
+export const MOST_CLOCK_LEAD = 30 * 86_400_000;
 const WALL_DIGITS = 9;
 const WALL_MAX = 36 ** WALL_DIGITS - 1;
 const COUNTER_DIGITS = 4;
@@ -55,9 +56,16 @@ export class Clock {
     return formatHLC(Number.isNaN(time) ? now : Math.min(time, now), 0, this.device);
   }
 
+  retryAt(h: HLC) {
+    const parsed = parseHLC(h);
+    if (!parsed) return Infinity;
+    const at = parsed.wall - MOST_CLOCK_LEAD;
+    return at > Math.max(0, this.now()) ? at : undefined;
+  }
+
   observe(h: HLC) {
     const parsed = parseHLC(h);
-    if (!parsed) return;
+    if (!parsed || parsed.wall > Math.max(0, this.now()) + MOST_CLOCK_LEAD) return;
     let { wall, counter } = parsed;
     if (counter > COUNTER_MAX) [wall, counter] = wall >= WALL_MAX ? [WALL_MAX, COUNTER_MAX] : [wall + 1, 0];
     if (wall > this.wall || (wall === this.wall && counter > this.counter)) {

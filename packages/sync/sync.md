@@ -261,11 +261,17 @@ Each scope holds a replica: `key → { h: HLC, v: value | null, o: [device, seq]
 
 - **Last writer wins per record** by hybrid logical clock. The HLC is
   `wall(ms, base 36, 9 digits).counter(4).device`, fixed width, so string comparison is clock
-  comparison and the device id breaks ties.
+  comparison and the device id breaks ties. If an entire stamp repeats, a deletion wins over
+  a live record, then the greater origin device id and sequence number win. Device ids compare
+  in UTF-16 order. Each device and sequence pair identifies one immutable log.
 - A deletion is a record with `v: null`, a tombstone.
 - Merging is a join: commutative, associative and idempotent. Devices converge whatever order
   files arrive in, and a file read twice changes nothing.
-- **Clock skew.** A clock never goes below the newest timestamp it has seen, so an edit made
+- **Clock skew.** A replica defers a stamp more than 30 days ahead. It merges valid neighbors,
+  keeps the vector below the deferred write, and retries the file when its earliest deferred stamp
+  enters range. A deferred file counts as pending so missing spaces cannot be treated as deleted
+  while a valid write waits. The retry cache lasts one process session. Malformed stamps leave the same gap
+  and wait until restart. A clock never goes below the newest timestamp it has accepted, so an edit made
   after seeing another device's edit is newer even if this Mac's clock is behind. Only truly
   concurrent edits are ordered by the (possibly skewed) wall clocks. A Mac whose clock is days
   ahead wins edits concurrent with it, but the next edit anywhere after it syncs wins again (tested).

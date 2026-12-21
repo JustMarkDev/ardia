@@ -2,6 +2,13 @@ import type { HLC } from "./hlc.ts";
 
 export type Origin = [device: string, seq: number];
 export type SyncRecord = { h: HLC; v: unknown; o: Origin };
+export function recordOrder(a: SyncRecord, b: SyncRecord) {
+  if (a.h !== b.h) return a.h < b.h ? -1 : 1;
+  if ((a.v === null) !== (b.v === null)) return a.v === null ? 1 : -1;
+  if (a.o[0] !== b.o[0]) return a.o[0] < b.o[0] ? -1 : 1;
+  return a.o[1] - b.o[1];
+}
+
 type Op = { k: string; h: HLC; v: unknown };
 
 export type LogFile = { v: 1; kind: "log"; device: string; seq: number; at: number; ops: Op[] };
