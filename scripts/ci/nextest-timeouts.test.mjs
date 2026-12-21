@@ -251,3 +251,18 @@ test("rust.yml disables dev and test debuginfo and incremental bloat and prunes 
     }
   }
 });
+
+test("rust.yml checks the Windows workspace without linking unused test binaries and probes Node 24 on macOS", () => {
+  const { jobs } = YAML.parse(read(".github/workflows/rust.yml"));
+  const winRun = jobs["core-windows"].steps.find((item) => item.name === "Test and release static libraries")?.run ?? "";
+  assert.match(winRun, /cargo check --locked --workspace --all-targets --all-features/);
+  assert.doesNotMatch(winRun, /cargo nextest run[^\n]*--no-run/);
+  assert.match(winRun, /cargo nextest run --locked --all-features -p ardia-shell-migration -p ardia-update-verify --config-file \.\.\/\.\.\/\.config\/nextest\.toml --profile ci/);
+  const macSteps = jobs["core-macos"].steps;
+  const probeIndex = macSteps.findIndex((item) => item.id === "node");
+  const setupIndex = macSteps.findIndex((item) => item.uses?.startsWith("actions/setup-node@"));
+  assert.ok(probeIndex >= 0 && setupIndex === probeIndex + 1, "core-macos probes preinstalled Node 24 before setup-node");
+  assert.match(macSteps[probeIndex].run, /v24\.\*/);
+  assert.equal(macSteps[setupIndex].if, "steps.node.outputs.ready != 'true'");
+  assert.equal(macSteps[setupIndex].with["package-manager-cache"], false);
+});

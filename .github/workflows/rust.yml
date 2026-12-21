@@ -727,9 +727,21 @@ jobs:
           key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
       - name: Apple and import static libraries
         run: cargo build --locked --release -p ardia-import-ffi -p ardia-apple-ffi
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      - id: node
+        name: Probe preinstalled Node 24
+        run: |
+          for node in "$(command -v node || true)" "${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}"/node/24.*/arm64/bin/node "${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}"/node/24.*/x64/bin/node; do
+            if [[ -x "$node" && $("$node" -v) == v24.* ]]; then
+              echo "${node%/*}" >> "$GITHUB_PATH"
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - if: steps.node.outputs.ready != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Apple smoke and Chromium/Netscape import cross-checks
         run: bash ../../scripts/ci/core-smoke.sh macos
       - name: Record cached source timestamps
@@ -875,8 +887,8 @@ jobs:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         run: |
-          cargo nextest run --locked --all-features --no-run --config-file ../../.config/nextest.toml --profile ci
-          cargo nextest run --locked -p ardia-shell-migration -p ardia-update-verify --config-file ../../.config/nextest.toml --profile ci
+          cargo check --locked --workspace --all-targets --all-features
+          cargo nextest run --locked --all-features -p ardia-shell-migration -p ardia-update-verify --config-file ../../.config/nextest.toml --profile ci
           cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
       - name: Record cached source timestamps
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
