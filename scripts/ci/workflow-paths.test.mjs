@@ -2861,6 +2861,93 @@ test("native macOS saves long-distance zstd frames readable by plain unzstd and 
   assert.ok(!existsSync(join(bin, "zstdmt")));
 });
 
+test("rust-cache-save skips Windows-only target prune walk on macOS and overlaps metadata recording", (t) => {
+  const { steps } = YAML.parse(repoFile(".github/actions/rust-cache-save/action.yml")).runs;
+  const prune = steps.find((step) => step.name === "Prune transient Cargo artifacts");
+  assert.ok(prune);
+  assert.equal(steps.some((step) => step.name === "Record GPUI Metal inputs"), false);
+  assert.equal(steps.some((step) => step.name === "Record cached source timestamps"), false);
+  assert.equal(prune.env.METAL_STAMP, "${{ inputs.metal_stamp }}");
+  assert.equal(prune.env.RECORD_TIMES, "${{ inputs.record_times }}");
+  assert.equal(prune.env.TIMES_FILE, "${{ inputs.times_file }}");
+
+  const temp = mkdtempSync(join(tmpdir(), "rust-cache-save-prune-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const macDir = join(temp, "mac");
+  mkdirSync(join(macDir, "target/debug/incremental/a"), { recursive: true });
+  mkdirSync(join(macDir, "target/debug/build/x/out/foo.dSYM"), { recursive: true });
+  mkdirSync(join(macDir, "target/doc"), { recursive: true });
+  mkdirSync(join(macDir, "scripts/ci"), { recursive: true });
+  writeFileSync(join(macDir, "target/debug/keep.pdb"), "untouched-on-macos");
+  writeFileSync(join(macDir, "scripts/ci/metal-inputs.py"), "import sys, pathlib\npathlib.Path(sys.argv[2]).write_text('metal-ok')\n");
+  writeFileSync(join(macDir, "scripts/ci/gpui-cache-times.py"), "import sys, pathlib\npathlib.Path(sys.argv[3]).write_text('times-ok')\n");
+  const macRes = spawnSync("bash", ["--norc", "-c", prune.run], {
+    cwd: macDir,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      RUNNER_OS: "macOS",
+      XCODE: "27A9275",
+      METAL_STAMP: "target/gpui-metal-inputs.sha256",
+      RECORD_TIMES: "true",
+      GITHUB_SHA: "deadbeef",
+      TIMES_FILE: "target/gpui-source-times.json",
+      SCOPED_CRATES: "ardia-app",
+    },
+  });
+  assert.equal(macRes.status, 0, macRes.stderr);
+  assert.ok(!existsSync(join(macDir, "target/debug/incremental")));
+  assert.ok(!existsSync(join(macDir, "target/debug/build/x/out/foo.dSYM")));
+  assert.ok(!existsSync(join(macDir, "target/doc")));
+  assert.ok(existsSync(join(macDir, "target/debug/keep.pdb")));
+  assert.equal(readFileSync(join(macDir, "target/gpui-metal-inputs.sha256"), "utf8"), "metal-ok");
+  assert.equal(readFileSync(join(macDir, "target/gpui-source-times.json"), "utf8"), "times-ok");
+
+  const failRes = spawnSync("bash", ["--norc", "-c", prune.run], {
+    cwd: macDir,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      RUNNER_OS: "macOS",
+      METAL_STAMP: "target/gpui-metal-inputs.sha256",
+      RECORD_TIMES: "false",
+    },
+  });
+  assert.equal(failRes.status, 0, failRes.stderr);
+  writeFileSync(join(macDir, "scripts/ci/metal-inputs.py"), "import sys\nsys.exit(1)\n");
+  const errRes = spawnSync("bash", ["--norc", "-c", prune.run], {
+    cwd: macDir,
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH,
+      RUNNER_OS: "macOS",
+      METAL_STAMP: "target/gpui-metal-inputs.sha256",
+      RECORD_TIMES: "false",
+    },
+  });
+  assert.notEqual(errRes.status, 0);
+
+  const winDir = join(temp, "win");
+  mkdirSync(join(winDir, "target/debug"), { recursive: true });
+  mkdirSync(join(winDir, "target/x86_64-pc-windows-msvc/ci-package"), { recursive: true });
+  writeFileSync(join(winDir, "target/debug/drop.pdb"), "x");
+  writeFileSync(join(winDir, "target/debug/drop.ilk"), "x");
+  writeFileSync(join(winDir, "target/debug/drop.exp"), "x");
+  writeFileSync(join(winDir, "target/debug/drop.d"), "x");
+  writeFileSync(join(winDir, "target/debug/drop.rcgu.obj"), "x");
+  writeFileSync(join(winDir, "target/x86_64-pc-windows-msvc/ci-package/ardia_app_host.pdb"), "keep");
+  const winRes = spawnSync("bash", ["--norc", "-c", prune.run], {
+    cwd: winDir,
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, RUNNER_OS: "Windows", RECORD_TIMES: "false" },
+  });
+  assert.equal(winRes.status, 0, winRes.stderr);
+  for (const dropped of ["drop.pdb", "drop.ilk", "drop.exp", "drop.d", "drop.rcgu.obj"]) {
+    assert.ok(!existsSync(join(winDir, "target/debug", dropped)), dropped);
+  }
+  assert.ok(existsSync(join(winDir, "target/x86_64-pc-windows-msvc/ci-package/ardia_app_host.pdb")));
+});
+
 function windowsCacheScripts(steps) {
   const action = (name) => YAML.parse(repoFile(`.github/actions/${name}/action.yml`));
   const restore = action("rust-env");
@@ -2873,7 +2960,9 @@ function windowsCacheScripts(steps) {
   assert.equal(unpack.if, "runner.os == 'Windows' && inputs.restore_cargo_cache == 'true'");
   assert.equal(pack.if, "runner.os == 'Windows' && inputs.save == 'true'");
   assert.equal(restore.runs.steps[restore.runs.steps.indexOf(unpack) - 1].id, "cache");
-  assert.equal(save.runs.steps[save.runs.steps.indexOf(pack) - 1].name, "Record cached source timestamps");
+  const prep = save.runs.steps[save.runs.steps.indexOf(pack) - 1];
+  assert.equal(prep.name, "Prune transient Cargo artifacts");
+  assert.match(prep.run, /gpui-cache-times\.py record/);
   assert.ok(save.runs.steps.indexOf(pack) < save.runs.steps.findIndex((step) => step.uses?.startsWith("actions/cache/save@")));
   for (const step of [pack, unpack]) assert.equal(step.env.CACHE_PATHS, "${{ inputs.cache_path }}");
   for (const action of [restore, save]) assert.equal(action.inputs.windows_cache_zstd.default, "true");
@@ -2984,10 +3073,10 @@ for (const os of ["macOS", "Windows"]) test(`${os} cache saves prune transient a
   const prune = steps.find((step) => step.name === "Prune transient Cargo artifacts");
   assert.equal(prune.if, "inputs.save == 'true'");
   const keep = ["deps/host.dll", "deps/test.exe", "deps/libcore.rlib", ".fingerprint/lib", "build/native/out/generated.d"];
-  const drop = ["deps/test.pdb", "deps/test.ilk", "deps/test.exp", "incremental/state", "doc/index.html", "app.dSYM/symbols"];
-  if (os === "Windows") drop.push("ardia.d", "ardia.rcgu.o", "ardia.rcgu.obj");
+  const drop = ["incremental/state", "doc/index.html", "app.dSYM/symbols"];
+  if (os === "Windows") drop.push("deps/test.pdb", "deps/test.ilk", "deps/test.exp", "ardia.d", "ardia.rcgu.o", "ardia.rcgu.obj");
   else {
-    keep.push("build/demo/123/out/demo-123", "build/demo/123/out/libdemo.dylib", "build/demo/123/fingerprint/test-lib-demo");
+    keep.push("deps/test.pdb", "deps/test.ilk", "deps/test.exp", "build/demo/123/out/demo-123", "build/demo/123/out/libdemo.dylib", "build/demo/123/fingerprint/test-lib-demo");
     drop.push("build/demo/123/out/demo.dSYM/symbols");
   }
   for (const file of [...keep, ...drop]) {

@@ -33,36 +33,46 @@ runs:
     - name: Prune transient Cargo artifacts
       if: inputs.save == 'true'
       shell: bash
-      run: |
-        if [ -d target ]; then
-          find target -maxdepth 4 -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
-          find target -type f \( \( -name '*.pdb' ! -name 'ardia_app_host.pdb' \) -o -name '*.ilk' -o -name '*.exp' \) -delete 2>/dev/null || true
-        fi
-        if [ "$RUNNER_OS" = macOS ]; then
-          find target/debug/build -type d -path '*/out/*.dSYM' -prune -exec rm -rf {} + 2>/dev/null || true
-        elif [ "$RUNNER_OS" = Windows ]; then
-          rm -f target/debug/*.d target/debug/*.rcgu.o target/debug/*.rcgu.obj || true
-        fi
-    - name: Record GPUI Metal inputs
-      if: runner.os == 'macOS' && inputs.save == 'true' && inputs.metal_stamp != ''
-      shell: bash
       env:
         XCODE: ${{ inputs.xcode_build }}
         METAL_STAMP: ${{ inputs.metal_stamp }}
-      run: |
-        if [[ -d target ]]; then
-          python3 -I scripts/ci/metal-inputs.py record "$METAL_STAMP"
-        fi
-    - name: Record cached source timestamps
-      if: inputs.save == 'true' && inputs.record_times == 'true'
-      shell: bash
-      env:
+        RECORD_TIMES: ${{ inputs.record_times }}
         TIMES_FILE: ${{ inputs.times_file }}
         SCOPED_CRATES: ${{ inputs.crates }}
       run: |
-        python_cmd=python3
-        if [ "$RUNNER_OS" = Windows ]; then python_cmd=python; fi
-        "$python_cmd" -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$TIMES_FILE" --crates "$SCOPED_CRATES"
+        set -euo pipefail
+        pids=()
+        (
+          if [ -d target ]; then
+            find target -maxdepth 4 -type d \( -name incremental -o -name doc -o -name '*.dSYM' \) -prune -exec rm -rf {} + 2>/dev/null || true
+          fi
+          if [ "${RUNNER_OS:-}" = macOS ]; then
+            if [ -d target/debug/build ]; then
+              find target/debug/build -type d -path '*/out/*.dSYM' -prune -exec rm -rf {} + 2>/dev/null || true
+            fi
+          elif [ "${RUNNER_OS:-}" = Windows ]; then
+            if [ -d target ]; then
+              find target -type f \( \( -name '*.pdb' ! -name 'ardia_app_host.pdb' \) -o -name '*.ilk' -o -name '*.exp' \) -delete 2>/dev/null || true
+            fi
+            rm -f target/debug/*.d target/debug/*.rcgu.o target/debug/*.rcgu.obj || true
+          fi
+        ) &
+        pids+=($!)
+        if [ "${RUNNER_OS:-}" = macOS ] && [ -n "${METAL_STAMP:-}" ] && [ -d target ]; then
+          python3 -I scripts/ci/metal-inputs.py record "$METAL_STAMP" &
+          pids+=($!)
+        fi
+        if [ "${RECORD_TIMES:-false}" = true ]; then
+          python_cmd=python3
+          if [ "${RUNNER_OS:-}" = Windows ]; then python_cmd=python; fi
+          "$python_cmd" -I scripts/ci/gpui-cache-times.py record "$GITHUB_SHA" "$TIMES_FILE" --crates "${SCOPED_CRATES:-}" &
+          pids+=($!)
+        fi
+        failed=0
+        for pid in "${pids[@]}"; do
+          wait "$pid" || failed=1
+        done
+        [ "$failed" -eq 0 ]
     - name: Pack Windows Cargo cache
       if: runner.os == 'Windows' && inputs.save == 'true'
       shell: bash
