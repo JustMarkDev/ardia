@@ -121,11 +121,11 @@ scripts/ui-goldens.mjs accept ~/scratch/ui-goldens-linux
 ```
 
 - A change writes `<name>.before.png`, `.after.png`, `.diff.png` and an `index.html` to `target/ui-goldens`. Look at them before running `update`, and commit the new references with the change that caused them.
-- CI uploads the same images as `ui-goldens-macos` and `ui-goldens-linux`. For an OS you can't run, download that artifact into a folder of that name and `accept` it.
+- CI uploads the same images as `ui-goldens-macos` and `ui-goldens-linux`. For an OS you can't run, download that artifact into a folder of that name and `accept` it. When a surface or look was renamed or removed, the artifact's `obsolete.txt` names the references nothing draws any more, and `accept` deletes those and prints them.
 - An image fails when 8 pixels in any 8 by 8 patch, or 0.2 % of all pixels, change visibly. Never raise those limits to get a run through: find what isn't deterministic.
 - Linux draws them on every shared UI change, with Mesa's software Vulkan. macOS draws them when the macOS job runs `--visual`.
 - **Not covered:** Windows, where GPUI has no offscreen renderer yet, so nothing is compared. Glass itself, blur behind windows and web pages, which the OS or Chromium composites: a glass image shows what Ardia draws around the glass. Motion, which still needs a recording.
-- In CI a harness that prints that it skipped or rendered nothing fails (`DID_NOTHING` in `scripts/ci/gpui-tests.py`).
+- In CI a harness that prints that it skipped or rendered nothing fails (`DID_NOTHING` in `scripts/ci/gpui-tests.py`). The one exception is `framework_load`, which only warns, because the job has no Chromium framework for it to load (#13277). It is listed in `IDLE_HARNESSES`, and that list only shrinks.
 
 ## Frame Analysis
 

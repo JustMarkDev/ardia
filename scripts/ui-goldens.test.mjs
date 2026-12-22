@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -27,7 +27,7 @@ test("the review page shows before, after and diff, and marks a new image", (t) 
 
 test("accepting an artifact replaces only that OS's references", (t) => {
   const root = scratch(t, "ui-goldens-linux", ["a.after.png", "a.before.png", "a.diff.png"]);
-  assert.deepEqual(acceptFrom(join(root, "ui-goldens-linux"), root), ["crates/ardia-ui/tests/shots/goldens/linux/a.png"]);
+  assert.deepEqual(acceptFrom(join(root, "ui-goldens-linux"), root), { accepted: ["crates/ardia-ui/tests/shots/goldens/linux/a.png"], removed: [] });
   assert.equal(readFileSync(join(root, "crates/ardia-ui/tests/shots/goldens/linux/a.png"), "utf8"), "a.after.png");
   assert.ok(!existsSync(join(root, "crates/ardia-ui/tests/shots/goldens/macos")));
 });
@@ -61,4 +61,47 @@ test("accept refuses a linked folder, a linked image and an odd name", (t) => {
   const source = scratch(t, "ui-goldens-linux", []);
   symlinkSync("/etc/hosts", join(source, "ui-goldens-linux/a.after.png"));
   assert.throws(() => acceptFrom(join(source, "ui-goldens-linux"), source), /isn't a regular file/);
+});
+
+function withReferences(t, names, files, obsolete) {
+  const root = scratch(t, "ui-goldens-linux", files);
+  const references = join(root, "crates/ardia-ui/tests/shots/goldens/linux");
+  mkdirSync(references, { recursive: true });
+  for (const name of names) writeFileSync(join(references, `${name}.png`), "old");
+  if (obsolete !== undefined) writeFileSync(join(root, "ui-goldens-linux/obsolete.txt"), obsolete);
+  return { root, artifact: join(root, "ui-goldens-linux"), left: () => readdirSync(references).sort() };
+}
+
+test("a rename removes the old reference and leaves unchanged ones alone", (t) => {
+  const { root, artifact, left } = withReferences(t, ["old-name", "older-name", "unchanged"], ["new-name.after.png"], "old-name\nolder-name");
+  const folder = "crates/ardia-ui/tests/shots/goldens/linux";
+  assert.deepEqual(acceptFrom(artifact, root), {
+    accepted: [`${folder}/new-name.png`],
+    removed: [`${folder}/old-name.png`, `${folder}/older-name.png`],
+  });
+  assert.deepEqual(left(), ["new-name.png", "unchanged.png"]);
+  assert.deepEqual(acceptFrom(artifact, root).removed, [], "accepting twice removes nothing more");
+});
+
+test("without a list of obsolete names nothing is removed", (t) => {
+  const { root, artifact, left } = withReferences(t, ["unchanged"], ["a.after.png"]);
+  assert.deepEqual(acceptFrom(artifact, root).removed, []);
+  assert.deepEqual(left(), ["a.png", "unchanged.png"]);
+});
+
+test("a removed surface can be accepted without any new image", (t) => {
+  const { root, artifact, left } = withReferences(t, ["gone", "unchanged"], [], "gone");
+  assert.equal(acceptFrom(artifact, root).removed.length, 1);
+  assert.deepEqual(left(), ["unchanged.png"]);
+});
+
+test("an obsolete list that names a path, a new image or a link is refused before anything changes", (t) => {
+  for (const [obsolete, message] of [["../../../victim", /isn't a reference image name/], ["a", /both a new image and an obsolete one/]]) {
+    const { root, artifact, left } = withReferences(t, ["kept"], ["a.after.png"], obsolete);
+    assert.throws(() => acceptFrom(artifact, root), message);
+    assert.deepEqual(left(), ["kept.png"]);
+  }
+  const { root, artifact } = withReferences(t, ["kept"], ["a.after.png"]);
+  symlinkSync("/etc/hosts", join(artifact, "obsolete.txt"));
+  assert.throws(() => acceptFrom(artifact, root), /obsolete.txt isn't a regular file/);
 });

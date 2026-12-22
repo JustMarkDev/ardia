@@ -400,6 +400,7 @@ pub(super) fn run(mode: &str) {
         "ARDIA_GOLDENS_ONLY={only:?} matches no image"
     );
     if only.is_empty() {
+        let mut obsolete = Vec::new();
         for entry in std::fs::read_dir(&references)
             .into_iter()
             .flatten()
@@ -412,8 +413,15 @@ pub(super) fn run(mode: &str) {
             if mode == "update" {
                 std::fs::remove_file(entry.path()).expect("the stale reference is removed");
             } else {
+                obsolete.extend(name.strip_suffix(".png").map(str::to_owned));
                 problems.push(format!("{name} is a reference nothing draws"));
             }
+        }
+        if !obsolete.is_empty() {
+            obsolete.sort();
+            std::fs::create_dir_all(&out).expect("the output folder");
+            std::fs::write(out.join("obsolete.txt"), obsolete.join("\n"))
+                .expect("the obsolete names are written");
         }
     }
     assert!(
