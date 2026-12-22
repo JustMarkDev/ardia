@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import pathlib
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HELP = """Films a Windows change before and after on GitHub's windows-latest, with no Windows machine here. Each side runs the
+x64 app that windows.yml already built, with the engine its commit pins, on the runner's own desktop and with real mouse
+and keyboard input. The two recordings come back and are stitched side by side, before on the left, after on the right.
+
+  scripts/agent/film-windows --scenario FILE --out VIDEO.mp4 [--before REF] [--after REF] [--dry-run]
+
+--after is a commit on GitHub whose Windows workflow uploaded windows-x64-bins (default: HEAD). --before defaults to the
+newest main commit at or before the merge base that has one, else the newest on main. A strip along the bottom of the
+picture names the side and its commit and shows what each step answered. Each side starts from a fresh profile.
+The workflow and its driver always come from main, never from the checkout, so filming a pull request runs none of its
+workflow code. Takes about 10 minutes and two runners. Needs ffmpeg here to stitch.
+
+A scenario is a text file with one step per line:
+  setting KEY JSON     set a setting before Ardia starts, such as: setting peekModifier "alt"
+  open URL             open a web address in a new tab
+  key CHORD            press keys, such as ctrl+l, escape or f11
+  type TEXT            type into whatever has the keyboard
+  click X,Y [BUTTON]   click a point of the 1024x768 screen with the left, right or middle button
+  control METHOD JSON  ask the control socket and show its answer
+  note TEXT            show a line of text; state TEXT also says whether Ardia is still running
+  wait SECONDS         hold still
+  shot NAME            save a screenshot beside the video
+
+--dry-run checks the scenario and names the two builds without starting anything."""
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+REPO = "ardia-browser/ardia"
+BINS = "windows-x64-bins"
+JSON = r"\S+ +(?P<json>\S.*)"
+VALUES = {
+    "setting": JSON, "control": JSON, "open": r"https?://\S+", "key": r"[A-Za-z0-9]+(\+[A-Za-z0-9]+)*", "type": r".+",
+    "click": r"\d+,\d+( +(left|right|middle))?", "note": r".+", "state": r".+", "wait": r"\d+(\.\d+)?", "shot": r"[a-z0-9-]+",
+}
+LONGEST_FILM = 180
+WORKFLOW = ".github/workflows/film-windows.yml"
+
+
+def fail(message):
+    sys.exit(f"film-windows: {message}")
+
+
+def parse_scenario(text):
+    steps, held = [], 0.0
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        verb, _, value = line.strip().partition(" ")
+        value = value.strip()
+        if verb not in VALUES:
+            raise ValueError(f"line {number}: no step called {verb}")
+        match = re.fullmatch(VALUES[verb], value)
+        if not match:
+            raise ValueError(f"line {number}: {verb} can't take {value!r}")
+        if "json" in match.groupdict():
+            try:
+                json.loads(match["json"])
+            except ValueError as problem:
+                raise ValueError(f"line {number}: {verb} needs JSON after the name ({problem})") from None
+        held += float(value) if verb == "wait" else 0
+        steps.append((verb, value))
+    if all(verb == "setting" for verb, _ in steps):
+        raise ValueError("the scenario has no steps to film")
+    if held > LONGEST_FILM:
+        raise ValueError(f"the scenario waits {held:g} s; keep it under {LONGEST_FILM} s")
+    return steps
+
+
+def out(*command, cwd=ROOT, **options):
+    done = subprocess.run(command, cwd=cwd, text=True, capture_output=True, **options)
+    if done.returncode:
+        fail(f"{' '.join(command[:3])} failed: {(done.stderr or done.stdout).strip()[-400:]}")
+    return done.stdout.strip()
+
+
+def api(path):
+    return json.loads(out("gh", "api", f"repos/{REPO}/{path}"))
+
+
+def built(sha=None, branch=None):
+    query = f"head_sha={sha}" if sha else f"branch={branch}&status=success"
+    for run in api(f"actions/workflows/windows.yml/runs?{query}&per_page=20")["workflow_runs"]:
+        found = api(f"actions/runs/{run['id']}/artifacts?name={BINS}")["artifacts"]
+        if any(not artifact["expired"] for artifact in found):
+            yield {"run": run["id"], "sha": run["head_sha"]}
+
+
+def pick(after, before):
+    chosen = next(built(sha=after), None)
+    if not chosen:
+        fail(f"no Windows run of {after[:10]} has {BINS}; wait for windows.yml to build it")
+    if before:
+        base = next(built(sha=before), None)
+        if not base:
+            fail(f"no Windows run of {before[:10]} has {BINS}")
+        return base, chosen
+    candidates = list(built(branch="main"))
+    if not candidates:
+        fail(f"no recent main build has {BINS}; name one with --before")
+    fork = out("git", "merge-base", after, "origin/main")
+    older = (one for one in candidates if subprocess.run(["git", "merge-base", "--is-ancestor", one["sha"], fork], cwd=ROOT, capture_output=True).returncode == 0)
+    return next(older, candidates[0]), chosen
+
+
+def trusted_main():
+    out("git", "fetch", "-q", "origin", "main")
+    commit = out("git", "rev-parse", "FETCH_HEAD")
+    if subprocess.run(["git", "cat-file", "-e", f"{commit}:{WORKFLOW}"], cwd=ROOT, capture_output=True).returncode:
+        fail(f"main has no {WORKFLOW} yet, and this never runs another branch's copy")
+    return commit
+
+
+def scratch_commit(scenario, plan):
+    main_commit = trusted_main()
+    with tempfile.TemporaryDirectory() as folder:
+        index = {"GIT_INDEX_FILE": str(pathlib.Path(folder) / "index")}
+        env = {**os.environ, **index}
+        out("git", "read-tree", main_commit, env=env)
+        for name, text in (("scenario.txt", scenario), ("plan.json", json.dumps(plan) + "\n")):
+            blob = out("git", "hash-object", "-w", "--stdin", input=text)
+            out("git", "update-index", "--add", "--cacheinfo", f"100644,{blob},film-windows/{name}", env=env)
+        return out("git", "commit-tree", out("git", "write-tree", env=env), "-p", main_commit, "-m", "Film Windows")
+
+
+def wait_for(branch, seconds=1800):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        time.sleep(60)
+        runs = api(f"actions/runs?branch={branch}&per_page=1")["workflow_runs"]
+        if runs and runs[0]["status"] == "completed":
+            return runs[0]
+    fail(f"the film run on {branch} didn't finish in {seconds // 60} minutes")
+
+
+def stitch(folder, target):
+    sides = [folder / f"film-{side}" / f"{side}.mp4" for side in ("before", "after")]
+    for film in sides:
+        if not film.is_file():
+            fail(f"no {film.name}; see {film.parent}/steps.txt")
+    joined = "[0:v]tpad=stop_mode=clone:stop_duration=60[a];[1:v]tpad=stop_mode=clone:stop_duration=60[b];[a][b]hstack=inputs=2[v]"
+    lengths = [float(out("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(film))) for film in sides]
+    out("ffmpeg", "-v", "error", "-y", "-i", str(sides[0]), "-i", str(sides[1]), "-filter_complex", joined, "-map", "[v]",
+        "-t", f"{max(lengths):.2f}", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(target))
+
+
+def main():
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        print(HELP)
+        return
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--scenario", type=pathlib.Path, required=True)
+    parser.add_argument("--out", type=pathlib.Path, required=True)
+    parser.add_argument("--before")
+    parser.add_argument("--after", default="HEAD")
+    parser.add_argument("--dry-run", action="store_true")
+    asked = parser.parse_args()
+    scenario = asked.scenario.read_text()
+    try:
+        steps = parse_scenario(scenario)
+    except ValueError as problem:
+        fail(f"{asked.scenario}: {problem}")
+    if not asked.dry_run and not shutil.which("ffmpeg"):
+        fail("ffmpeg isn't installed (brew install ffmpeg)")
+    after = out("git", "rev-parse", f"{asked.after}^{{commit}}")
+    before = asked.before and out("git", "rev-parse", f"{asked.before}^{{commit}}")
+    plan = dict(zip(("before", "after"), pick(after, before)))
+    print(f"{len(steps)} steps; before {plan['before']['sha'][:10]}, after {plan['after']['sha'][:10]}", flush=True)
+    if asked.dry_run:
+        return
+    branch = f"film-windows/{after[:10]}-{secrets.token_hex(3)}"
+    out("git", "push", "origin", f"{scratch_commit(scenario, plan)}:refs/heads/{branch}")
+    try:
+        run = wait_for(branch)
+        folder = asked.out.resolve().with_suffix("")
+        shutil.rmtree(folder / "film-before", ignore_errors=True)
+        shutil.rmtree(folder / "film-after", ignore_errors=True)
+        folder.mkdir(parents=True, exist_ok=True)
+        out("gh", "run", "download", str(run["id"]), "-R", REPO, "--dir", str(folder))
+    finally:
+        subprocess.run(["git", "push", "-q", "origin", "--delete", branch], cwd=ROOT)
+    stitch(folder, asked.out.resolve())
+    print(f"{asked.out} (each side, its steps and logs are in {folder})")
+    if run["conclusion"] != "success":
+        fail(f"a side stopped early: {run['html_url']}")
+
+
+if __name__ == "__main__":
+    main()
