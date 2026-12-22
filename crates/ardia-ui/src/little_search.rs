@@ -420,7 +420,7 @@ impl LittleSearchView {
         };
         let reply = self
             .host
-            .search_suggestions(ask.profile.clone(), ask.url.clone());
+            .search_suggestions(ask.profile.clone(), ask.request.clone());
         cx.spawn_in(window, async move |view, cx| {
             let body = reply.await.ok().flatten();
             let _ = view.update_in(cx, |this, _, cx| {

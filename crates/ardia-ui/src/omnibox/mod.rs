@@ -21,13 +21,11 @@ use std::sync::{Arc, OnceLock, Weak};
 use ardia_state::bookmarks::BookmarkTree;
 use ardia_state::commands::{COMMANDS, Command};
 use ardia_state::history::History;
-use ardia_state::omnibox::Bangs;
 use ardia_state::omnibox::bar_keywords::keyword_strings;
 use ardia_state::omnibox::engines::SearchEngine;
 use ardia_state::omnibox::providers::{
     ExtensionCandidate, ExtensionOpen, PluginProvider, ProviderConfig, ProviderRow,
-    ProviderSection, QUERY_SLOT, ROWS_PER_PROVIDER, fill_provider_template, match_provider_rows,
-    provider_configs, remote_request_allowed,
+    ProviderSection, QUERY_SLOT, ROWS_PER_PROVIDER, match_provider_rows, provider_configs,
 };
 use ardia_state::omnibox::site_search::{
     KeyModifiers, KeywordProvider, ScopeKey, ScopeSources, SearchScope, SiteSearchKey,
@@ -40,6 +38,7 @@ use ardia_state::omnibox::suggest::{
 };
 use ardia_state::omnibox::typed_redirects::TypedRedirects;
 use ardia_state::omnibox::url::{preserve_chrome_scheme, resolve_input};
+use ardia_state::omnibox::{Bangs, SuggestRequest};
 use ardia_state::settings::{NewTabCommandBar, Settings};
 use ardia_state::windows::{CommandBarPlacementState, NewTabTarget};
 use ardia_state::{BrowserState, TabId, WindowId};
@@ -1546,17 +1545,15 @@ impl CommandPanel {
                     if query.is_empty() || (config.global && looks_like_address(query)) {
                         return None;
                     }
-                    let url = fill_provider_template(config.suggest.as_deref()?, query)?;
-                    remote_request_allowed(&url).then(|| {
-                        (
-                            p.id.clone(),
-                            query.to_owned(),
-                            ProviderQuery::Remote {
-                                url,
-                                template: config.url.clone(),
-                            },
-                        )
-                    })
+                    let request = config.suggest_request(query)?;
+                    Some((
+                        p.id.clone(),
+                        query.to_owned(),
+                        ProviderQuery::Remote {
+                            request,
+                            template: config.url.clone(),
+                        },
+                    ))
                 }
                 ProviderSource::Config { .. } => None,
             })
@@ -1660,7 +1657,7 @@ impl CommandPanel {
         &self,
         state: &BrowserState,
         window: &WindowId,
-    ) -> Option<(ardia_state::ProfileId, String, String)> {
+    ) -> Option<(ardia_state::ProfileId, SuggestRequest, String)> {
         let query = self.typed.trim();
         let profile = Self::profile_of(state, window);
         let blocked_scope = matches!(
@@ -1694,16 +1691,16 @@ impl CommandPanel {
             .and_then(|s| s.engine_id.as_ref())
             .and_then(|id| state.search_engines().into_iter().find(|e| &e.id == id))
             .unwrap_or_else(|| state.default_search_engine());
-        let url = engine.suggest_request(query)?;
-        Some((profile, url, self.remote_key()))
+        let request = engine.suggest_request(query)?;
+        Some((profile, request, self.remote_key()))
     }
 
     pub fn begin_remote(&mut self, state: &BrowserState, window: &WindowId) -> Option<RemoteAsk> {
         self.remote_round = self.remote_round.wrapping_add(1);
-        let (profile, url, key) = self.remote_request(state, window)?;
+        let (profile, request, key) = self.remote_request(state, window)?;
         Some(RemoteAsk {
             profile,
-            url,
+            request,
             key,
             round: self.remote_round,
         })
@@ -1784,7 +1781,7 @@ impl CommandPanel {
 
 pub struct RemoteAsk {
     pub profile: ardia_state::ProfileId,
-    pub url: String,
+    pub request: SuggestRequest,
     pub key: String,
     pub round: u64,
 }
@@ -1828,7 +1825,7 @@ struct ProviderEnter {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProviderQuery {
     Remote {
-        url: String,
+        request: SuggestRequest,
         template: Option<String>,
     },
     Plugin,

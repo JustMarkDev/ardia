@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use ardia_state::ntp_extras::{self, NtpExtras, NtpExtrasChange};
+use ardia_state::omnibox::SuggestRequest;
 use ardia_state::persistence::DataDir;
 use ardia_state::store::now_ms;
 use ardia_state::{ProfileId, ntp_extras::TelemetryChoice};
@@ -15,7 +16,6 @@ use crate::coordinator::AppCoordinator;
 
 const SESSION_DOC: &str = "session.json";
 const BLOCKED_STATUS: [u64; 2] = [403, 429];
-const MAX_SUGGEST_URL: usize = 2048;
 
 struct Store {
     dir: PathBuf,
@@ -196,21 +196,13 @@ pub fn suggestion_body(reply: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub fn suggest_url_allowed(url: &str) -> bool {
-    url.len() <= MAX_SUGGEST_URL && (url.starts_with("https://") || url.starts_with("http://"))
-}
-
 impl AppCoordinator {
     pub fn fetch_search_suggestions(
         &self,
         profile: &ProfileId,
-        url: String,
+        request: SuggestRequest,
     ) -> futures::channel::oneshot::Receiver<Option<String>> {
         let (mut answer, reply) = futures::channel::oneshot::channel();
-        if !suggest_url_allowed(&url) {
-            let _ = answer.send(None);
-            return reply;
-        }
         let Some(engine) = self.engine() else {
             let _ = answer.send(None);
             return reply;
@@ -227,7 +219,7 @@ impl AppCoordinator {
         let call = engine.call_service(
             "ac_search_suggest",
             &folder,
-            &json!({ "url": url, "id": id }).to_string(),
+            &json!({ "url": request.url(), "id": id }).to_string(),
         );
         let consent = crate::counted::token();
         self.spawn(async move {
@@ -306,8 +298,6 @@ mod tests {
             suggestion_body(&json!({ "status": 200, "body": "x", "stopped": true })),
             None
         );
-        assert!(suggest_url_allowed("https://suggest.example/?q=a"));
-        assert!(!suggest_url_allowed("file:///etc/passwd"));
     }
 
     #[test]
@@ -430,9 +420,12 @@ mod tests {
                 Err(EngineError::failed("suggestion service not loaded"))
             });
 
-        let reply = world
-            .app
-            .fetch_search_suggestions(&profile, "https://suggest.example/?q=ardia".into());
+        let reply = world.app.fetch_search_suggestions(
+            &profile,
+            ardia_state::omnibox::built_in_engines()[0]
+                .suggest_request("ardia")
+                .expect("a request"),
+        );
         world.pump();
         let answer = futures::executor::block_on(reply);
 

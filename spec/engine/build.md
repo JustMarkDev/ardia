@@ -1211,7 +1211,8 @@ In the app:
   script asks for desktop audio when the answer says so.
 - What audio the picker offers follows Chrome's picker: tab audio (checked by default), system audio for a
   screen, and for a window system audio, or the app's own audio when the page asks `windowAudio: "window"`
-  (both unchecked by default). `systemAudio: "exclude"` and `windowAudio: "exclude"` hide the checkbox. System
+  (both unchecked by default). `systemAudio: "exclude"` hides a screen's checkbox and `windowAudio: "exclude"` a window's; neither
+  touches the other, as in the spec and Chromium, so a window can offer system audio while `systemAudio` is "exclude". System
   audio needs Core Audio taps (macOS 14.2+, `DesktopMediaPickerController::IsSystemAudioCaptureSupported`), app
   audio also `kApplicationAudioCaptureMac` (`media::IsApplicationLoopbackCaptureSupported`); the engine reports
   both (`ArdiaCoreEngine.desktopCaptureAudio`). macOS asks for System Audio Recording the first time

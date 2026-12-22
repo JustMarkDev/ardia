@@ -2175,13 +2175,13 @@ impl UiHost for MockUiHost {
     fn search_suggestions(
         &self,
         _profile_id: ardia_state::ProfileId,
-        url: String,
+        request: ardia_state::omnibox::SuggestRequest,
     ) -> futures::channel::oneshot::Receiver<Option<String>> {
         let (answer, reply) = futures::channel::oneshot::channel();
-        self.recorded
-            .lock()
-            .suggestion_asks
-            .push(SuggestionAsk { url, answer });
+        self.recorded.lock().suggestion_asks.push(SuggestionAsk {
+            url: request.into_url(),
+            answer,
+        });
         reply
     }
 

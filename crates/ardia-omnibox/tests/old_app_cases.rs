@@ -359,7 +359,7 @@ fn run(f: &str, a: &[Value]) -> Option<Value> {
         "searchTemplateError" => json!(engines::search_template_error(a[0].as_str()?)),
         "engineHost" => json!(engine(&a[0]).host()),
         "searchUrl" => json!(engine(&a[0]).search_url(&a1())),
-        "suggestRequestUrl" => json!(engine(&a[0]).suggest_request(&a1())),
+        "suggestRequestUrl" => json!(engine(&a[0]).suggest_request(&a1()).map(ardia_omnibox::SuggestRequest::into_url)),
         "parseRemoteSuggestions" => { let r = engines::parse_remote_suggestions(&a[0].to_string()); json!({"queries": r.queries, "sites": r.sites.iter().map(|(u, t)| json!({"url":u,"title":t})).collect::<Vec<_>>()}) }
         "customEnginesFrom" => { let l: Vec<CustomSearchEngine> = a[0].as_array()?.iter().map(|v| serde_json::from_value(v.clone()).ok()).collect::<Option<_>>()?; serde_json::to_value(engines::custom_engines_from(&l)).ok()? }
         "findScope" => scope_out(ss::find_scope(&a0(), &Src::of(&a[1]).get())),

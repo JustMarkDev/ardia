@@ -998,6 +998,18 @@ mod tests {
     }
 
     #[test]
+    fn window_and_screen_audio_start_unchecked_and_only_tab_audio_starts_checked() {
+        let state = PickerState::fresh("request", &TabId::new("tab"));
+        for (kind, checked) in [
+            (SourceKind::Tab, true),
+            (SourceKind::Screen, false),
+            (SourceKind::Window, false),
+        ] {
+            assert_eq!(state.audio.get(&kind), Some(&checked), "{kind:?}");
+        }
+    }
+
+    #[test]
     fn share_glyphs_draw_without_sf_symbols() {
         for name in [
             "display",

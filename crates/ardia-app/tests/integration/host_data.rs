@@ -1695,12 +1695,10 @@ fn dropped_suggestions_stop_and_devtools_notifies_page_layout() {
     });
     let started = h.attach_queue();
     let profile = h.app.store().snapshot().last_active_profile();
-    let kept = h
-        .app
-        .search_suggestions(profile.clone(), "https://suggest.example/?q=a".into());
-    let dropped = h
-        .app
-        .search_suggestions(profile, "https://suggest.example/?q=ab".into());
+    let google = &ardia_state::omnibox::built_in_engines()[0];
+    let request = |typed| google.suggest_request(typed).expect("a request");
+    let kept = h.app.search_suggestions(profile.clone(), request("a"));
+    let dropped = h.app.search_suggestions(profile, request("ab"));
     drop(dropped);
     poll_queue(&started, None, 1);
     let stops = h.service_calls("ac_search_suggest_stop");

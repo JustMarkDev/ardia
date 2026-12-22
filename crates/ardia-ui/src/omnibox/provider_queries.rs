@@ -51,7 +51,7 @@ pub fn query_providers<V: 'static>(
                 .map(Result::ok)
                 .boxed_local(),
             ProviderQuery::Plugin => continue,
-            ProviderQuery::Remote { url, template } => {
+            ProviderQuery::Remote { request, template } => {
                 let host = Arc::clone(host);
                 let profile = profile.clone();
                 let executor = cx.background_executor().clone();
@@ -59,7 +59,11 @@ pub fn query_providers<V: 'static>(
                     executor
                         .timer(std::time::Duration::from_millis(REMOTE_DEBOUNCE_MS))
                         .await;
-                    let Some(body) = host.search_suggestions(profile, url).await.ok().flatten()
+                    let Some(body) = host
+                        .search_suggestions(profile, request)
+                        .await
+                        .ok()
+                        .flatten()
                     else {
                         return Some(Vec::new());
                     };

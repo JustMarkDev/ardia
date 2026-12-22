@@ -488,11 +488,6 @@ impl<E: BrowserEngine + ?Sized> Search<'_, E> {
     pub fn engines(&self) -> Reply<Value> {
         self.0.call("ac_search_engines_list", json!({}))
     }
-
-    pub fn suggest(&self, url: &str, id: u32) -> Reply<Value> {
-        self.0
-            .call("ac_search_suggest", json!({ "url": url, "id": id }))
-    }
 }
 
 impl<E: BrowserEngine + ?Sized> Permissions<'_, E> {

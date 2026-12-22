@@ -515,9 +515,9 @@ impl UiHost for AppCoordinator {
     fn search_suggestions(
         &self,
         profile_id: ProfileId,
-        url: String,
+        request: ardia_state::omnibox::SuggestRequest,
     ) -> futures::channel::oneshot::Receiver<Option<String>> {
-        self.fetch_search_suggestions(&profile_id, url)
+        self.fetch_search_suggestions(&profile_id, request)
     }
 
     fn ntp_extras(&self) -> ardia_state::ntp_extras::NtpExtras {

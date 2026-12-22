@@ -687,9 +687,9 @@ pub trait UiHost: Send + Sync + 'static {
     fn search_suggestions(
         &self,
         profile_id: ProfileId,
-        url: String,
+        request: ardia_state::omnibox::SuggestRequest,
     ) -> futures::channel::oneshot::Receiver<Option<String>> {
-        let _ = (profile_id, url);
+        let _ = (profile_id, request);
         let (answer, reply) = futures::channel::oneshot::channel();
         let _ = answer.send(None);
         reply

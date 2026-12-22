@@ -12,7 +12,7 @@ use ardia_omnibox::suggest::{
     Suggestion as InnerSuggestion, build_suggestions,
 };
 use ardia_omnibox::url::{InputKind as InnerKind, classify, resolve_input};
-use ardia_omnibox::{Millis, TabId};
+use ardia_omnibox::{Millis, SuggestRequest, TabId};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::cancel::CancelToken;
@@ -500,6 +500,7 @@ impl Omnibox {
             .read()
             .engine
             .suggest_request(&query)
+            .map(SuggestRequest::into_url)
     }
 
     #[must_use]

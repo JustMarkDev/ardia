@@ -659,9 +659,10 @@
     {
       "id": "search-engine:customEngineFrom",
       "source": "sync",
-      "guard": "A custom search template must be http(s), hold %s and keep it out of the site's address, so the typed text can never pick the host",
+      "guard": "A custom search template must be http(s), hold %s and keep it out of the site's address, so the typed text can never pick the host. The desktop app can send only a SuggestRequest, which an engine or an approved provider builds from its own template with a host the typed text can't change",
       "checks": [
-        "crates/ardia-omnibox/src/engines.rs#pub fn search_template_error"
+        "crates/ardia-omnibox/src/engines.rs#pub fn search_template_error",
+        "crates/ardia-omnibox/src/suggest_request.rs#fn host_is_fixed"
       ],
       "findings": [
         "C2",

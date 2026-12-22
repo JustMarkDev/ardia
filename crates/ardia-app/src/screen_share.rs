@@ -749,6 +749,80 @@ mod tests {
         assert_eq!(native_pick("screen:1:0"), None);
     }
 
+    fn offer_for(
+        system_audio: bool,
+        window_audio: &str,
+        captures_system: bool,
+        captures_app: bool,
+    ) -> AudioOffer {
+        audio_offer(
+            &json!({ "audio": true, "systemAudio": system_audio, "windowAudio": window_audio }),
+            &json!({ "system": captures_system, "application": captures_app }),
+        )
+        .expect("the page asked for audio")
+    }
+
+    #[test]
+    fn system_audio_governs_screens_and_window_audio_governs_windows_as_in_the_spec_and_chromium() {
+        const APP: Option<&str> = Some("application");
+        const SYSTEM: Option<&str> = Some("system");
+        let window_rows = [
+            ("exclude", false, false, None),
+            ("exclude", false, true, None),
+            ("exclude", true, false, None),
+            ("exclude", true, true, None),
+            ("window", false, false, None),
+            ("window", false, true, APP),
+            ("window", true, false, SYSTEM),
+            ("window", true, true, APP),
+            ("system", false, false, None),
+            ("system", false, true, None),
+            ("system", true, false, SYSTEM),
+            ("system", true, true, SYSTEM),
+        ];
+        let screen_rows = [
+            (false, false, None),
+            (false, true, None),
+            (true, false, None),
+            (true, true, SYSTEM),
+        ];
+        for (window_audio, captures_system, captures_app, on_window) in window_rows {
+            for (system_audio, screen_support, on_screen) in screen_rows {
+                if screen_support != captures_system {
+                    continue;
+                }
+                let offer = offer_for(system_audio, window_audio, captures_system, captures_app);
+                let case = format!(
+                    "systemAudio {system_audio}, windowAudio {window_audio}, captures system {captures_system}, app {captures_app}"
+                );
+                let granted = |source| audio_for(Some(&offer), source);
+                assert_eq!(offer.window.as_deref(), on_window, "{case}");
+                assert_eq!(granted("window:7:0:s").as_deref(), on_window, "{case}");
+                assert_eq!(offer.screen, on_screen.is_some(), "{case}");
+                assert_eq!(granted("screen:1:0").as_deref(), on_screen, "{case}");
+                assert_eq!(
+                    granted("web-contents-media-stream://1:2").as_deref(),
+                    Some("tab"),
+                    "{case}"
+                );
+                assert_eq!(granted("other:1"), None, "{case}");
+                for audio in [json!(false), Value::Null] {
+                    let silent = json!({ "audio": audio, "systemAudio": system_audio, "windowAudio": window_audio });
+                    let support = json!({ "system": captures_system, "application": captures_app });
+                    assert_eq!(audio_offer(&silent, &support), None, "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn window_audio_window_falls_back_to_system_audio_without_app_capture_even_with_system_audio_excluded()
+     {
+        let offer = offer_for(false, "window", true, false);
+        assert_eq!(offer.window.as_deref(), Some("system"));
+        assert!(!offer.screen);
+    }
+
     fn share_test_app() -> (
         crate::control_scope::Entered,
         std::sync::Arc<AppCoordinator>,
