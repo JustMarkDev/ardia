@@ -540,6 +540,7 @@ class Browser(
 
     private fun clearPrivateSession() {
         clearPrivateSessionState(downloads.prompts, NightShadeController.of(store))
+        com.ardia.android.ui.FaviconCache.privateBrowsingEnded()
         reading.privateBrowsingEnded()
     }
 
