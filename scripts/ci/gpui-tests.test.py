@@ -1534,6 +1534,7 @@ class RunnerTest(unittest.TestCase):
         ]
         titlebar = "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms"
         folds = "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar"
+        keys = "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar"
         displays = "tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays"
         placement = "groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks"
         cold_init = "race_lab::cold_init::class3_sync_cold_init"
@@ -1542,7 +1543,7 @@ class RunnerTest(unittest.TestCase):
             "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_above",
             "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_below",
             "tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale",
-            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar",
+            keys,
             "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_top_strip",
             *(f"tests::nested_fold::nested_folds_of_400_tabs_with_the_active_tab_{active}_stay_inside_the_frame_budget"
               for active in ("inner", "outer", "outside")),
@@ -1573,7 +1574,7 @@ class RunnerTest(unittest.TestCase):
         self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
         weights = [sum(j.weight for j in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 4)
-        leaders = {*sweeps, titlebar, folds, cold_init, gpui.CONTROL_WRITE_ORDERINGS}
+        leaders = {*sweeps, titlebar, folds, keys, cold_init, gpui.CONTROL_WRITE_ORDERINGS}
         for count in (8, 12):
             partitions = [gpui.shard_libtest_jobs(jobs, i, count) for i in range(1, count + 1)]
             self.assertCountEqual((j.identity(n) for shard in partitions for j in shard for n in j.names), expected)
@@ -1582,6 +1583,8 @@ class RunnerTest(unittest.TestCase):
             if count == 12:
                 slow = leaders | {placement, displays}
                 self.assertEqual(sum(any(j.names[0] in slow for j in shard) for shard in partitions), len(slow))
+        self.assertEqual(gpui.libtest_test_weight(keys), 1550)
+        self.assertEqual(gpui.libtest_test_weight("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write"), 600)
         outliers = set(ui + state)
         for shard in shards:
             started = []
