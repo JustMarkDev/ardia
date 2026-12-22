@@ -586,13 +586,19 @@ jobs:
         run: *prepare_binary_tools
       - id: apt-meta
         run: |
-          echo "key=apt-v2-ubuntu-24.04-${{ env.MACHINE }}-linux-release-${{ matrix.lane == 'appimage' && 'deb' || matrix.lane }}-$(( $(date +%s) / (6 * 86400) ))" >> "$GITHUB_OUTPUT"
+          epoch=$(( $(date +%s) / (6 * 86400) ))
+          echo "key=apt-v2-ubuntu-24.04-${{ env.MACHINE }}-linux-release-${{ matrix.lane == 'appimage' && 'deb' || matrix.lane }}-$epoch" >> "$GITHUB_OUTPUT"
+          echo "verify_key=apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-debs-$epoch" >> "$GITHUB_OUTPUT"
+          echo "prev_prefix=apt-v2-ubuntu-24.04-${{ env.MACHINE }}-linux-release-${{ matrix.lane == 'appimage' && 'deb' || matrix.lane }}-" >> "$GITHUB_OUTPUT"
           echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
       - id: apt-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
+          restore-keys: |
+            ${{ steps.apt-meta.outputs.verify_key }}
+            ${{ steps.apt-meta.outputs.prev_prefix }}
       - &release_tune
         uses: ./.github/actions/tune-runner
         with:
@@ -602,6 +608,7 @@ jobs:
           LANE: ${{ matrix.lane }}
           ARDIA_APT_OFFLINE: "1"
           ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
+          ARDIA_APT_REFRESH_CACHE: ${{ steps.apt-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}
         run: |
           echo "LD_PRELOAD=" >> "$GITHUB_ENV"
           rm -f "$RUNNER_TEMP/apt-release.status"
@@ -1300,6 +1307,7 @@ jobs:
         with:
           path: ~/.cache/ardia-apt
           key: ${{ steps.apt-meta.outputs.key }}
+          restore-keys: apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-debs-
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -1309,6 +1317,7 @@ jobs:
           ARDIA_APT_EATMYDATA: "1"
           ARDIA_APT_NO_DOCS: "1"
           ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
+          ARDIA_APT_REFRESH_CACHE: ${{ steps.apt-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}
         id: runtime-start
         run: |
           set -euo pipefail

@@ -5206,3 +5206,28 @@ test("Windows GPUI seeds and caches its own OS-native uBlock Origin seed", () =>
   assert.equal(x64[seedIndex].with.chrome, "${{ runner.temp }}/engine/chrome.exe");
   assert.equal(x64[seedIndex].with.save, "${{ steps.ubo.outputs.cache_hit != 'true' }}");
 });
+
+test("Linux release and verify apt caches fall back to warm verify and prior-epoch caches", () => {
+  const { jobs } = YAML.parse(workflow("linux.yml"));
+  const relMeta = jobs["release-packages-x64"].steps.find((step) => step.id === "apt-meta");
+  const relCache = jobs["release-packages-x64"].steps.find((step) => step.id === "apt-cache");
+  assert.match(relMeta.run, /verify_key=apt-v3-ubuntu-24\.04-\$\{\{ env\.MACHINE \}\}-linux-verify-debs-\$epoch/);
+  assert.match(relMeta.run, /prev_prefix=apt-v2-ubuntu-24\.04-\$\{\{ env\.MACHINE \}\}-linux-release-\$\{\{ matrix\.lane == 'appimage' && 'deb' \|\| matrix\.lane \}\}-/);
+  assert.equal(
+    relCache.with["restore-keys"].trim(),
+    "${{ steps.apt-meta.outputs.verify_key }}\n${{ steps.apt-meta.outputs.prev_prefix }}",
+  );
+  const verifyCache = jobs["gpui-verify"].steps.find((step) => step.id === "apt-cache");
+  assert.equal(
+    verifyCache.with["restore-keys"],
+    "apt-v3-ubuntu-24.04-${{ env.MACHINE }}-linux-verify-debs-",
+  );
+  const relInstall = jobs["release-packages-x64"].steps.find((step) => step.name === "Runtime and packaging tools (release)");
+  const verifyInstall = jobs["gpui-verify"].steps.find((step) => step.id === "runtime-start");
+  for (const step of [relInstall, verifyInstall]) {
+    assert.equal(
+      step.env.ARDIA_APT_REFRESH_CACHE,
+      "${{ steps.apt-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}",
+    );
+  }
+});

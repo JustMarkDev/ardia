@@ -13,7 +13,8 @@ usage="usage: apt-install.sh <package>...
 [ "$#" -gt 0 ] || { echo "$usage" >&2; exit 2; }
 cache="${ARDIA_APT_CACHE:-}"
 log="$(mktemp "${RUNNER_TEMP:-/tmp}/apt-install.XXXXXX")"
-trap 'rm -f "$log"' EXIT
+prev_debs=""
+trap 'rm -rf "$log" ${prev_debs:+"$prev_debs"}' EXIT
 archives=/var/cache/apt/archives
 lists=/var/lib/apt/lists
 apt_options=(
@@ -109,12 +110,32 @@ archive_manifest() (
   sha256sum ./*.deb
 )
 
+cache_archives_valid() {
+  [ -d "$cache/debs" ] && [ -s "$cache/manifest" ] && archive_manifest | cmp -s - "$cache/manifest"
+}
+
 cache_matches() {
   local now
   now=$(date +%s)
   [[ "$fetched_at" =~ ^[1-9][0-9]{0,10}$ ]] && (( fetched_at <= now && now - fetched_at <= max_age )) || return 1
   [ -f "$cache/packages" ] && [ "$requested" = "$(cat "$cache/packages")" ] || return 1
-  [ -s "$cache/manifest" ] && archive_manifest | cmp -s - "$cache/manifest"
+  cache_archives_valid
+}
+
+seed_needed_archives() {
+  local src_dir=$1 dst_dir=$2 use_sudo=$3 name="" needed=""
+  shift 3
+  command -v apt-get >/dev/null || return 0
+  needed=$(apt-get "${apt_options[@]}" --print-uris -qq install -y --no-install-recommends "$@" 2>/dev/null | awk '{ print $2 }') || true
+  [ -n "$needed" ] || return 0
+  while IFS= read -r name; do
+    [ -n "$name" ] && [[ "$name" != */* ]] && [ -f "$src_dir/$name" ] || continue
+    if [ "$use_sudo" = 1 ]; then
+      sudo cp -n "$src_dir/$name" "$dst_dir/" || true
+    else
+      mv "$src_dir/$name" "$dst_dir/$name" || true
+    fi
+  done <<< "$needed"
 }
 
 offline_dpkg_install() {
@@ -146,7 +167,7 @@ offline_install() {
 if [ "$offline" = 1 ]; then
   read -ra cache_extra <<<"${ARDIA_APT_CACHE_EXTRA:-}"
   requested=$(printf '%s\n' "$@" ${cache_extra[@]+"${cache_extra[@]}"} | LC_ALL=C sort -u)
-  if cache_matches; then
+  if [ "${ARDIA_APT_REFRESH_CACHE:-false}" != true ] && cache_matches; then
     if offline_install "$@"; then
       exit 0
     fi
@@ -156,14 +177,32 @@ if [ "$offline" = 1 ]; then
     set -- --fix-broken --no-remove "$@"
   fi
   echo "apt: offline cache unavailable or incomplete, refreshing from the mirror"
+  prev_valid=0
+  if cache_archives_valid; then
+    prev_valid=1
+  fi
   fetched_at=0
   update
   if [ "${ARDIA_APT_CACHE_READ_ONLY:-false}" = true ] || [ -n "${ARDIA_APT_CACHE_EXTRA:-}" ]; then
+    if [ "$prev_valid" = 1 ]; then
+      seed_needed_archives "$cache/debs" "$archives" 1 "$@"
+    fi
     install "$@"
     exit 0
   fi
-  mkdir -p "$cache/debs"
-  rm -f "$cache/manifest" "$cache/debs/"*.deb
+  rm -f "$cache/manifest"
+  if [ "$prev_valid" = 1 ]; then
+    prev_debs="$cache/debs.prev.$$"
+    rm -rf "$prev_debs"
+    mv "$cache/debs" "$prev_debs"
+    mkdir -p "$cache/debs"
+    seed_needed_archives "$prev_debs" "$cache/debs" 0 "$@"
+    rm -rf "$prev_debs"
+    prev_debs=""
+  else
+    mkdir -p "$cache/debs"
+    rm -f "$cache/debs/"*.deb
+  fi
   install -o "Dir::Cache::archives=$cache/debs" "$@"
   sudo chown -R "$(id -u):$(id -g)" "$cache/debs"
   printf '%s\n' "$fetched_at" > "$cache/lists-fetched"
