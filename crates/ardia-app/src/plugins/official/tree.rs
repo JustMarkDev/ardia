@@ -60,29 +60,35 @@ pub fn tree_stamp(root: &Path) -> Option<TreeStamp> {
 }
 
 #[cfg(test)]
-static TREE_HASHES: std::sync::Mutex<BTreeMap<std::path::PathBuf, usize>> =
-    std::sync::Mutex::new(BTreeMap::new());
+static TREE_HASHES: std::sync::Mutex<Vec<(std::path::PathBuf, std::thread::ThreadId)>> =
+    std::sync::Mutex::new(Vec::new());
 
 #[cfg(test)]
-pub fn tree_hashes_beneath(root: &Path) -> usize {
+pub fn tree_hashes_so_far() -> usize {
+    TREE_HASHES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len()
+}
+
+#[cfg(test)]
+pub fn threads_that_hashed(root: &Path, since: usize) -> Vec<std::thread::ThreadId> {
     TREE_HASHES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
+        .skip(since)
         .filter(|(hashed, _)| hashed.starts_with(root))
-        .map(|(_, passes)| passes)
-        .sum()
+        .map(|(_, thread)| *thread)
+        .collect()
 }
 
 pub fn tree_pinned(root: &Path) -> Option<Pinned> {
     #[cfg(test)]
-    {
-        *TREE_HASHES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(root.to_path_buf())
-            .or_default() += 1;
-    }
+    TREE_HASHES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((root.to_path_buf(), std::thread::current().id()));
     tree_pinned_as(root, KEEPS_EXECUTE_BITS)
 }
 

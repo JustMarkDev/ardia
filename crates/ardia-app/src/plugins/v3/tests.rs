@@ -311,6 +311,26 @@ fn v3_discovery_skips_a_manifest_2_folder_in_the_user_folder() {
 }
 
 #[test]
+fn settings_hears_about_official_plugins_only_when_the_answer_changed() {
+    let world = World::new();
+    let told = || {
+        world.manager.settle_shown();
+        world.env.changed.load(Ordering::Acquire)
+    };
+    assert_eq!(told(), 0);
+    let receipts = super::official::receipts_path(world.data.path());
+    std::fs::create_dir_all(receipts.parent().unwrap()).unwrap();
+    let kit = json!({ "sha256": "a".repeat(64), "version": "1.0.0", "digest": "" });
+    std::fs::write(
+        &receipts,
+        json!({ "version": 1, "plugins": { "kit": kit } }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(told(), 1);
+    assert_eq!(told(), 1);
+}
+
+#[test]
 fn a_reload_tells_settings_once_the_plugin_is_back() {
     let world = World::new();
     world.plugin(

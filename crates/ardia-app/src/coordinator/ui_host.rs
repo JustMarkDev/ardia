@@ -1793,8 +1793,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn settings_pane_shown(&self, pane: Option<&'static str>) {
-        crate::webui_pages::settings_shown(pane);
-        platform::settings_pane_shown(pane);
+        self.note_settings_pane(pane);
     }
 
     fn unregister_gpui_window(&self, window_id: WindowId) {

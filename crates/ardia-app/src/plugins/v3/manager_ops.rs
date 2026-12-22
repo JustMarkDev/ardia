@@ -98,6 +98,7 @@ impl Manager {
                 {
                     telemetry.run(|| {
                         manager.rediscover();
+                        manager.recheck_officials();
                         manager.env.changed();
                         let current = manager.folder_watch.lock().clone();
                         if let Some(watcher) = current {

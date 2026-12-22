@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use super::{AppCoordinator, PLUGIN_START_MS, ShellEffect};
+use super::{AppCoordinator, PLUGIN_START_MS, ShellEffect, platform};
 use crate::plugins::v3::Launch;
 
 impl AppCoordinator {
@@ -73,6 +73,16 @@ impl AppCoordinator {
 
     pub fn plugins_v3(&self) -> Option<Arc<crate::plugins::v3::Manager>> {
         self.plugins_v3.lock().clone()
+    }
+
+    pub(super) fn note_settings_pane(&self, pane: Option<&'static str>) {
+        crate::webui_pages::settings_shown(pane);
+        platform::settings_pane_shown(pane);
+        if pane.is_some()
+            && let Some(manager) = self.plugins_v3()
+        {
+            manager.recheck_officials();
+        }
     }
 
     pub(crate) fn retire_plugins_v3(&self) {

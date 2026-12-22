@@ -51,6 +51,8 @@ pub fn receipts_path(data_dir: &Path) -> PathBuf {
 }
 
 fn load_receipts(data_dir: &Path) -> Result<BTreeMap<String, Receipt>, String> {
+    #[cfg(test)]
+    held_reads::pass(data_dir);
     let text = match crate::plugins::folders::read_regular_capped(
         &receipts_path(data_dir),
         MAX_RECEIPTS_BYTES,
@@ -370,6 +372,39 @@ pub fn download(package: &Package<'_>, transport: &dyn Download) -> Result<Downl
     package.go_on()?;
     fetched.map_err(|failure| failure.detail)?;
     Ok(downloaded)
+}
+
+#[cfg(test)]
+pub(super) mod held_reads {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use parking_lot::Mutex;
+
+    type Gate = Arc<dyn Fn() + Send + Sync>;
+
+    static GATES: Mutex<BTreeMap<PathBuf, Gate>> = Mutex::new(BTreeMap::new());
+
+    pub struct Held(PathBuf);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            GATES.lock().remove(&self.0);
+        }
+    }
+
+    pub fn hold(data_dir: &Path, gate: impl Fn() + Send + Sync + 'static) -> Held {
+        GATES.lock().insert(data_dir.to_owned(), Arc::new(gate));
+        Held(data_dir.to_owned())
+    }
+
+    pub fn pass(data_dir: &Path) {
+        let gate = GATES.lock().get(data_dir).cloned();
+        if let Some(gate) = gate {
+            gate();
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

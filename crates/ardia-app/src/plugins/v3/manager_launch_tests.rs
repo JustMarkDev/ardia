@@ -8,9 +8,23 @@ impl Manager {
         manager
     }
 
+    fn threads_that_hashed(&self) -> Vec<std::thread::ThreadId> {
+        crate::plugins::official::threads_that_hashed(
+            &self.official_root(),
+            self.tree_hashes_before.load(Ordering::Acquire),
+        )
+    }
+
     pub fn intact_hash_passes(&self) -> usize {
-        crate::plugins::official::tree_hashes_beneath(&self.official_root())
-            - self.tree_hashes_before.load(Ordering::Acquire)
+        let here = std::thread::current().id();
+        self.threads_that_hashed()
+            .into_iter()
+            .filter(|thread| *thread == here)
+            .count()
+    }
+
+    pub fn intact_hash_passes_on_any_thread(&self) -> usize {
+        self.threads_that_hashed().len()
     }
 
     pub fn intact_hash_passes_during_discovery(&self) -> usize {
@@ -19,7 +33,7 @@ impl Manager {
 
     pub fn reset_intact_hash_passes(&self) {
         self.tree_hashes_before.store(
-            crate::plugins::official::tree_hashes_beneath(&self.official_root()),
+            crate::plugins::official::tree_hashes_so_far(),
             Ordering::Release,
         );
     }

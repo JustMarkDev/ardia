@@ -84,7 +84,7 @@ impl Manager {
         let catalog = self.official_catalog();
         let entry = official::entry(&catalog, name).ok_or(NOT_IN_CATALOG)?;
         let root = self.official_root();
-        let _serial = self.lifecycle.lock();
+        let serial = self.lifecycle.lock();
         if cancel.load(Ordering::Acquire) {
             return Err(CANCELLED.to_owned());
         }
@@ -128,6 +128,8 @@ impl Manager {
         {
             self.restore_approved_control(&ctx.manifest, true);
         }
+        drop(serial);
+        self.look_at_officials();
         self.env.changed();
         installed
     }
@@ -391,9 +393,11 @@ impl Manager {
         if let Err(problem) = std::fs::remove_dir_all(&folder)
             && problem.kind() != std::io::ErrorKind::NotFound
         {
+            self.recheck_officials();
             return Err(format!("couldn't remove {}: {problem}", folder.display()));
         }
-        official::forget_receipt(&self.config.data_dir, name)?;
+        official::forget_receipt(&self.config.data_dir, name)
+            .inspect_err(|_| self.recheck_officials())?;
         if let Err(problem) = self.write_book(|book| book.forget(name)) {
             log::warn!(target: "ardia_app::plugins::v3", "{name}'s access couldn't be forgotten: {problem}");
         }
@@ -423,6 +427,7 @@ impl Manager {
         }
         self.plugins.lock().remove(name);
         self.discover_locked();
+        self.shown.forget(name);
         self.env.changed();
         Ok((!warnings.is_empty()).then(|| warnings.join(" ")))
     }

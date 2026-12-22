@@ -41,9 +41,9 @@ pub use metadata::{
     read_manifest_text, refusal, sha_of_folder_id,
 };
 use platform::remove_sealed_file;
-#[cfg(test)]
-pub use tree::tree_hashes_beneath;
 pub use tree::{TreeStamp, discard, is_sealed, seal, tree_pinned, tree_stamp};
+#[cfg(test)]
+pub use tree::{threads_that_hashed, tree_hashes_so_far};
 
 pub const ACTIVE: &str = "active";
 pub const ARCHIVE_SUFFIX: &str = ".tar.gz";

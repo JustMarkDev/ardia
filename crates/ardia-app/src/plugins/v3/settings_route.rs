@@ -12,16 +12,11 @@ pub struct Route<'a> {
 
 impl Route<'_> {
     fn owner(&self, name: &str) -> Option<&Arc<Manager>> {
-        self.v3.filter(|manager| manager.owns_official(name))
+        self.v3.filter(|manager| manager.shows_official(name))
     }
 
     pub fn detail(&self, name: &str) -> Option<PluginDetail> {
-        let manager = self.v3?;
-        if manager.owns_official(name) {
-            manager.official_detail(name)
-        } else {
-            manager.user_detail(name)
-        }
+        self.v3?.shown_detail(name)
     }
 
     pub fn user_plugins(&self) -> Vec<String> {

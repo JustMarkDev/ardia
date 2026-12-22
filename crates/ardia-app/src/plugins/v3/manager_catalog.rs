@@ -228,6 +228,7 @@ impl Manager {
     }
 
     pub fn notify_changed(&self) {
+        self.recheck_officials();
         self.env.changed();
     }
 
@@ -251,19 +252,6 @@ impl Manager {
                 verified_at: std::time::Instant::now(),
             },
         );
-    }
-
-    pub(super) fn warm_intact_cache(&self) {
-        self.warm_intact_cache_except(&BTreeSet::new());
-    }
-
-    pub(super) fn warm_intact_cache_except(&self, verified_by_launch: &BTreeSet<String>) {
-        let receipts = official::read_receipts(&self.config.data_dir);
-        for (name, receipt) in &receipts {
-            if !verified_by_launch.contains(name) {
-                let _ = self.intact_cached(name, receipt);
-            }
-        }
     }
 
     pub(super) fn intact_verified(&self, name: &str, receipt: &Receipt) -> bool {
@@ -352,27 +340,22 @@ impl Manager {
     }
 
     fn show_officials_with_catalog(&self, catalog: &[PinEntry], shown: &mut [OfficialPlugin]) {
-        let receipts = official::read_receipts(&self.config.data_dir);
+        let seen = self.shown.seen();
         for plugin in shown {
-            let entry = official::entry(catalog, &plugin.name);
-            let newest = entry.map(|entry| entry.version.clone());
-            match receipts.get(&plugin.name) {
-                Some(receipt) if self.intact_cached(&plugin.name, receipt) => {
+            let newest = official::entry(catalog, &plugin.name).map(|entry| entry.version.clone());
+            match seen.receipts.get(&plugin.name) {
+                Some(receipt) if !seen.damaged.contains(&plugin.name) => {
                     plugin.state = OfficialPluginState::Installed;
                     plugin.version = Some(receipt.version.clone()).filter(|v| !v.is_empty());
-                    plugin.update =
-                        newest.filter(|_| !official::up_to_date(catalog, &receipts, &plugin.name));
+                    plugin.update = newest
+                        .filter(|_| !official::up_to_date(catalog, &seen.receipts, &plugin.name));
                 }
                 Some(_) => {
                     plugin.state = OfficialPluginState::Available;
                     plugin.version = None;
                     plugin.update = None;
                 }
-                None if entry.is_some_and(|entry| entry.v3)
-                    && migrate::legacy_installed(&self.config.data_dir, &plugin.name) =>
-                {
-                    plugin.update = newest;
-                }
+                None if seen.legacy.contains(&plugin.name) => plugin.update = newest,
                 None => {}
             }
         }
@@ -400,6 +383,23 @@ impl Manager {
 
     pub fn official_detail(&self, name: &str) -> Option<PluginDetail> {
         let receipt = self.official_receipt(name)?;
+        Some(self.official_page(name, self.intact_cached(name, &receipt)))
+    }
+
+    pub fn shows_official(&self, name: &str) -> bool {
+        self.shown.seen().receipts.contains_key(name)
+    }
+
+    pub fn shown_detail(&self, name: &str) -> Option<PluginDetail> {
+        let seen = self.shown.seen();
+        if seen.receipts.contains_key(name) {
+            Some(self.official_page(name, !seen.damaged.contains(name)))
+        } else {
+            self.user_page(name)
+        }
+    }
+
+    fn official_page(&self, name: &str, intact: bool) -> PluginDetail {
         let manifest = self.manifest(name);
         let running = self.is_running(name);
         let enabled = self
@@ -411,7 +411,7 @@ impl Manager {
             .get(name)
             .map(super::Entry::problems)
             .unwrap_or_default();
-        if !self.intact_cached(name, &receipt) && !problems.iter().any(|p| p == TAMPERED_OFFICIAL) {
+        if !intact && !problems.iter().any(|p| p == TAMPERED_OFFICIAL) {
             problems.push(TAMPERED_OFFICIAL.to_owned());
         }
         if !running
@@ -420,7 +420,7 @@ impl Manager {
         {
             problems.insert(0, reason.to_owned());
         }
-        Some(PluginDetail {
+        PluginDetail {
             name: name.to_owned(),
             title: manifest
                 .as_ref()
@@ -469,13 +469,14 @@ impl Manager {
                 .as_ref()
                 .map(|m| m.capability_hash())
                 .unwrap_or_default(),
-        })
+        }
     }
 
     pub fn user_plugin_ids(&self) -> Vec<String> {
+        let seen = self.shown.seen();
         self.ids()
             .into_iter()
-            .filter(|id| !self.owns_official(id))
+            .filter(|id| !seen.receipts.contains_key(id))
             .collect()
     }
 
@@ -483,6 +484,10 @@ impl Manager {
         if self.owns_official(id) {
             return None;
         }
+        self.user_page(id)
+    }
+
+    fn user_page(&self, id: &str) -> Option<PluginDetail> {
         let (found, running, problems) = {
             let plugins = self.plugins.lock();
             let entry = plugins.get(id)?;
@@ -602,6 +607,7 @@ impl Manager {
         };
         if let Some(reason) = reason {
             log::warn!(target: "ardia_app::plugins::v3", "{name} didn't turn on: {reason}");
+            self.recheck_officials();
             return false;
         }
         self.turn_on_with_access(name, reviewed)
