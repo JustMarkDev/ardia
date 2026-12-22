@@ -197,6 +197,19 @@ check_iso() {
   esac
 }
 
+put_key_on_disc() {
+  cp "$key.pub" "$dir/unattend/authorized_keys"
+  cp "$test_lab_dir/win11/lab-ssh-key.ps1" "$dir/unattend/lab-ssh-key.ps1"
+}
+
+refresh_key() {
+  [ -f "$key.pub" ] && [ -d "$dir/unattend" ] || return 0
+  [ -f "$dir/unattend.iso" ] && cmp -s "$key.pub" "$dir/unattend/authorized_keys" && cmp -s "$test_lab_dir/win11/lab-ssh-key.ps1" "$dir/unattend/lab-ssh-key.ps1" && return 0
+  put_key_on_disc
+  make_unattend_iso
+  note "the unattend disc now holds $key.pub; if ssh is refused, run lab-ssh-key.ps1 from it inside Windows (.agents/guides/test-lab.md)"
+}
+
 prepare() {
   local share
   command -v qemu-system-aarch64 >/dev/null || die "qemu isn't installed (brew install qemu)"
@@ -210,7 +223,7 @@ prepare() {
   [ -f "$key" ] || ssh-keygen -q -t ed25519 -N "" -C ardia-test-lab-vm -f "$key"
   [ -s "$dir/password.txt" ] || { (umask 077; python3 -I -c 'import secrets; print("Lab" + secrets.token_hex(10))' >"$dir/password.txt"); }
   cp "$test_lab_dir/win11/lab-firstlogon.ps1" "$dir/unattend/lab-firstlogon.ps1"
-  cp "$key.pub" "$dir/unattend/authorized_keys"
+  put_key_on_disc
   rm -f "$dir/unattend/"Ardia*Setup*arm64*.exe
   [ -z "${ARDIA_SETUP:-}" ] || cp "$ARDIA_SETUP" "$dir/unattend/Ardia-Setup-arm64.exe"
   render "$(cat "$dir/password.txt")" "$([ "$(cat "$dir/tpm-mode" 2>/dev/null || echo tpm)" = tpm ] && echo 0 || echo 1)" >"$dir/unattend/autounattend.xml"
@@ -260,6 +273,7 @@ case "$cmd" in
   run)
     running && { echo "$vm already running"; exit 0; }
     [ -f "$dir/disk.qcow2" ] || die "no VM yet: $0 create /path/to/Win11_ARM64.iso"
+    refresh_key
     iso=""
     [ ! -e "$dir/windows.iso" ] || iso="$dir/windows.iso"
     boot_with_fallback "$iso"

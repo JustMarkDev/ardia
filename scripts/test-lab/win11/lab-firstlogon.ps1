@@ -31,13 +31,7 @@ try {
     New-NetFirewallRule -Name 'ArdiaLabSSH' -DisplayName 'Ardia test lab SSH' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
   }
   New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -PropertyType String -Force | Out-Null
-  $keys = Join-Path $root 'authorized_keys'
-  if (-not (Test-Path $keys)) { throw "no authorized_keys on the unattend disc at $keys" }
-  $target = 'C:\ProgramData\ssh\administrators_authorized_keys'
-  Copy-Item $keys $target -Force
-  icacls.exe $target /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw "icacls couldn't restrict $target" }
-  if ((Get-Content $target -Raw).Trim() -ne (Get-Content $keys -Raw).Trim()) { throw "$target doesn't hold the lab key" }
+  & (Join-Path $root 'lab-ssh-key.ps1')
   $setup = Get-ChildItem -Path $root -Filter 'Ardia*Setup*arm64*.exe' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
   if ($setup) {
     $install = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER' -Wait -PassThru
