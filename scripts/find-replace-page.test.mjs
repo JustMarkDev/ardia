@@ -138,6 +138,41 @@ const ALONE = {
     },
     gives: [{ field: false, count: 0 }, TEXT],
   },
+  "a field in a group that became disabled is left alone": {
+    html: `<fieldset id="group"><textarea id="a">${TEXT}</textarea></fieldset>`,
+    run({ call, blur }) {
+      const a = document.getElementById("a");
+      a.focus();
+      call("remember");
+      blur();
+      document.getElementById("group").disabled = true;
+      return [call("replace", "away", "here", true), a.value];
+    },
+    gives: [{ field: false, count: 0 }, TEXT],
+  },
+  "a focused form with a field named matches doesn't stop the replacement": {
+    html: `<form id="form" tabindex="0"><textarea id="a">${TEXT}</textarea><input name="matches"></form>`,
+    run({ call, blur }) {
+      const a = document.getElementById("a");
+      a.focus();
+      call("remember");
+      blur();
+      document.getElementById("form").focus();
+      return [call("replace", "away", "here", true), a.value];
+    },
+    gives: [{ field: true, count: 2 }, HERE],
+  },
+  "a field in the legend of a disabled group still works": {
+    html: `<fieldset disabled><legend><input id="a" value="${TEXT}"></legend></fieldset>`,
+    run({ call, blur }) {
+      const a = document.getElementById("a");
+      a.focus();
+      call("remember");
+      blur();
+      return [call("replace", "away", "here", true), a.value];
+    },
+    gives: [{ field: true, count: 2 }, HERE],
+  },
   "an email field, which has no text selection, is replaced too": {
     html: `<input id="a" type="email" value="away@away.example">`,
     run({ call, blur }) {

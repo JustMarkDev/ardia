@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use ardia_engine::EngineTabId;
 use ardia_state::{Action, TabId};
 use ardia_telemetry::counts::counting_in;
 use ardia_ui::host::ReplaceNote;
@@ -33,7 +34,7 @@ enum FindWork {
 
 #[derive(Default)]
 pub(crate) struct FindField {
-    world: Option<i64>,
+    world: Option<(EngineTabId, i64)>,
     work: VecDeque<crate::counted::Counted<FindWork>>,
     working: bool,
 }
@@ -120,7 +121,13 @@ impl AppCoordinator {
         let (Some(engine), Some(engine_tab)) = (self.engine(), self.engine_tab(tab)) else {
             return futures::future::ready(None).boxed_local();
         };
-        let known = self.bridge.lock().runtime(tab).find_field.world;
+        let known = self
+            .bridge
+            .lock()
+            .runtime(tab)
+            .find_field
+            .world
+            .and_then(|(owner, world)| (owner == engine_tab).then_some(world));
         let world = PageWorld {
             name: WORLD,
             deadline,
@@ -134,7 +141,8 @@ impl AppCoordinator {
             if let Some(me) = me.upgrade()
                 && me.engine_tab(&tab) == Some(engine_tab)
             {
-                me.bridge.lock().runtime_mut(&tab).find_field.world = used;
+                me.bridge.lock().runtime_mut(&tab).find_field.world =
+                    used.map(|world| (engine_tab, world));
             }
             used
         }
@@ -162,10 +170,25 @@ impl AppCoordinator {
             })
     }
 
+    fn find_on_the_page_asked(
+        &self,
+        tab: &TabId,
+        asked: Option<EngineTabId>,
+        query: &str,
+        forward: bool,
+    ) {
+        if self.engine_tab(tab) != asked {
+            log::debug!("{tab} moved to another page before the search");
+            return;
+        }
+        self.with_engine_tab(tab, "find", |engine, id| engine.find(id, query, forward));
+    }
+
     fn run_search(&self, tab: &TabId, query: String, forward: bool) -> LocalBoxFuture<'static, ()> {
         if !self.search_wanted(tab, &query) {
             return futures::future::ready(()).boxed_local();
         }
+        let asked = self.engine_tab(tab);
         let remembered = self.call_find_page(tab, "remember", REMEMBER_DEADLINE);
         let me = self.weak();
         let tab = tab.clone();
@@ -174,7 +197,7 @@ impl AppCoordinator {
             if let Some(me) = me.upgrade()
                 && me.search_wanted(&tab, &query)
             {
-                me.with_engine_tab(&tab, "find", |engine, id| engine.find(id, &query, forward));
+                me.find_on_the_page_asked(&tab, asked, &query, forward);
             }
         }
         .boxed_local()
@@ -219,7 +242,7 @@ impl AppCoordinator {
             let note = ReplaceNote::of(field, count, all, ardia_state::store::now_ms());
             me.bridge.lock().runtime_mut(&tab).replace_note = note;
             me.signal.emit(HostTopics::PAGE);
-            me.with_engine_tab(&tab, "find", |engine, id| engine.find(id, &query, true));
+            me.find_on_the_page_asked(&tab, Some(engine_tab), &query, true);
         }
         .boxed_local()
     }

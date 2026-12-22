@@ -10,8 +10,9 @@
       } else return el;
     }
   };
-  const isTextField = (el) => !el.readOnly && !el.disabled &&
-    (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|url|email|tel|)$/i.test(el.getAttribute("type") || "")));
+  const isTextField = (el) =>
+    (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search|url|email|tel|)$/i.test(el.getAttribute("type") || ""))) &&
+    !el.readOnly && !el.matches(":disabled");
   const editable = (el) => (el && (isTextField(el) || el.isContentEditable) ? el : null);
   const kept = () => {
     const el = globalThis[KEPT];
