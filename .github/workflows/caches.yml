@@ -144,6 +144,7 @@ jobs:
           --newest-only rust-toolchain-v2-Linux-X64-host-
           --newest-only rust-toolchain-v2-Linux-X64-aarch64-linux-android-
           --newest-only rust-toolchain-v2-Linux-X64-x86_64-pc-windows-msvc-
+          --newest-only rust-toolchain-v2-Linux-X64-verus-
           --newest-only rust-toolchain-v2-macOS-ARM64-host-
           --newest-only rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-
           --newest-only rust-toolchain-v2-macOS-ARM64-aarch64-apple-ios-sim-
@@ -154,6 +155,8 @@ jobs:
           --newest-only nextest-v1-Windows-X64-
           --newest-only kani-tool-v1-
           --newest-only kani-cargo-v1-
+          --newest-only pdd-kit-verus-v1-Linux-X64-
+          --newest-only verus-cargo-v1-Linux-X64-
           --drop-prefix linux-tools-v1-
           --main-only linux-tools-v2-main-full-
           --newest-only linux-tools-v2-main-full-

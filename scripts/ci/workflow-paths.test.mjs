@@ -5608,3 +5608,63 @@ test("rust.yml parallelizes checkouts, overlaps fmt with clippy, and narrows cor
     assert.equal(macMatch(miss), false, `core_macos should skip ${miss}`);
   }
 });
+
+
+test("Verus and Kani use parallel checkouts and Verus caches tools with blobless sparse checkout", (t) => {
+  const kani = YAML.parse(workflow("kani.yml"));
+  assert.match(kani.jobs.plan.steps[0].run ?? "", /checkout\.workers 0/);
+  const verus = YAML.parse(workflow("verus.yml"));
+  const { steps } = verus.jobs["trust-gate"];
+  assert.match(steps[0].run ?? "", /checkout\.workers 0/);
+  const checkout = steps.find((s) => s.uses?.startsWith("actions/checkout@"));
+  assert.equal(checkout.with.filter, "blob:none");
+  assert.equal(checkout.with["fetch-depth"], 1);
+  assert.equal(checkout.with["sparse-checkout-cone-mode"], false);
+  const selected = sparseSelection(t, () => checkout.with);
+  const required = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    ".cargo/config.toml",
+    "crates/ardia-sync-merge/Cargo.toml",
+    "crates/ardia-sync-merge/src/lib.rs",
+    "packages/core-rs/.cargo/config.toml",
+    "packages/core-rs/Cargo.toml",
+    "packages/core-rs/crates/ardia-sync-core/Cargo.toml",
+    "third_party/gpui/gpui/Cargo.toml",
+    ".github/pdd-kit/trust-gate.mjs",
+    "scripts/ci/linux-node24.sh",
+    "scripts/ci/rustup.sh",
+  ];
+  const excluded = [
+    "apps/videos/probe.mp4",
+    "apps/iphone/probe.yml",
+    "engine/probe.cc",
+    "extras/plugins/pdf-viewer/engine/Cargo.toml",
+    "packages/core-rs/scripts/build-xcframework.sh",
+    "spec/probe.md",
+  ];
+  assert.deepEqual(selected("verus", [...required, ...excluded]), required);
+  const probe = steps.findIndex((s) => s.id === "node");
+  const setup = steps.findIndex((s) => s.uses?.startsWith("actions/setup-node@"));
+  assert.ok(probe >= 0 && setup === probe + 1);
+  assert.equal(steps[setup].if, "steps.node.outputs.ready != 'true'");
+  assert.equal(steps[setup].with["package-manager-cache"], false);
+  for (const id of ["pdd-cache", "rustup-cache", "cargo-cache"]) {
+    const restore = steps.find((s) => s.id === id);
+    assert.ok(restore?.uses?.startsWith("actions/cache/restore@"), `verus restores ${id}`);
+    const save = steps.find((s) => s.uses?.startsWith("actions/cache/save@") && s.with?.key === restore.with.key);
+    assert.ok(save, `verus saves ${id}`);
+    assert.match(save.if, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
+  }
+  const install = steps.find((s) => s.name === "Install PDD Kit and its pinned Verus");
+  const rustupStart = install.run.indexOf('scripts/ci/rustup.sh toolchain install "$VERUS_RUST_TOOLCHAIN"');
+  const pddInstall = install.run.indexOf('"$HOME/.local/bin/pdd-kit" tool verus install');
+  const rustupWait = install.run.lastIndexOf('wait "$rustup_pid"');
+  const rustupExit = install.run.indexOf('exit "$rustup_rc"', rustupWait);
+  assert.ok(rustupStart >= 0 && pddInstall >= 0 && rustupWait >= 0 && rustupExit > rustupWait);
+  assert.ok(rustupStart < pddInstall && pddInstall < rustupWait);
+  const verify = steps.find((s) => s.name === "Verify every Verus crate and require a justified trust account");
+  assert.match(verify.run, /manifests="\$\(git grep --cached -l '\^\\\[package\\\.metadata\\\.verus\\\]'/);
+  assert.match(verify.run, /\[ ! -f "\$manifest" \]/);
+});

@@ -53,17 +53,82 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cargo.toml
+            /Cargo.lock
+            /rust-toolchain.toml
+            /.cargo/
+            /crates/
+            /packages/core-rs/.cargo/
+            /packages/core-rs/Cargo.toml
+            /packages/core-rs/crates/
+            /third_party/gpui/
+            /.github/pdd-kit/
+            /scripts/ci/linux-node24.sh
+            /scripts/ci/rustup.sh
+      - id: node
+        name: Probe preinstalled Node 24
+        run: bash scripts/ci/linux-node24.sh
+      - if: steps.node.outputs.ready != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
+          package-manager-cache: false
+      - id: pdd-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.local/bin/pdd-kit
+            ~/.local/share/pdd-kit
+            ~/.pdd-kit/tools
+          key: pdd-kit-verus-v1-Linux-X64-${{ env.PDD_KIT_VERSION }}
+      - id: rustup-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.rustup/toolchains/${{ env.VERUS_RUST_TOOLCHAIN }}-*
+          key: rust-toolchain-v2-Linux-X64-verus-${{ env.VERUS_RUST_TOOLCHAIN }}
+      - id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: verus-cargo-v1-Linux-X64-${{ hashFiles('Cargo.lock') }}
+          restore-keys: verus-cargo-v1-Linux-X64-
       - name: Install PDD Kit and its pinned Verus
         run: |
-          curl -fsSL --retry 3 "https://raw.githubusercontent.com/githubnext/pdd-kit/$PDD_KIT_VERSION/scripts/install.sh" | bash -s -- --version "$PDD_KIT_VERSION" --minimal
-          "$HOME/.local/bin/pdd-kit" tool verus install
-          scripts/ci/rustup.sh toolchain install "$VERUS_RUST_TOOLCHAIN" --profile minimal --component rust-src
+          set -euo pipefail
+          rustup_log="$RUNNER_TEMP/verus-rustup.log"
+          rustup_pid=""
+          trap 'if [ -n "$rustup_pid" ]; then kill "$rustup_pid" 2>/dev/null || true; wait "$rustup_pid" 2>/dev/null || true; fi' EXIT
+          installed_components="$(RUSTUP_AUTO_INSTALL=0 rustup component list --installed --toolchain "$VERUS_RUST_TOOLCHAIN" 2>/dev/null || true)"
+          if ! grep -Fx "rust-src" >/dev/null <<<"$installed_components"; then
+            scripts/ci/rustup.sh toolchain install "$VERUS_RUST_TOOLCHAIN" --profile minimal --component rust-src >"$rustup_log" 2>&1 &
+            rustup_pid=$!
+          fi
+          if [ ! -x "$HOME/.local/bin/pdd-kit" ]; then
+            curl -fsSL --retry 3 "https://raw.githubusercontent.com/githubnext/pdd-kit/$PDD_KIT_VERSION/scripts/install.sh" | bash -s -- --version "$PDD_KIT_VERSION" --minimal
+          fi
+          if ! "$HOME/.local/bin/pdd-kit" tool verus ready >/dev/null 2>&1; then
+            "$HOME/.local/bin/pdd-kit" tool verus install
+          fi
+          if [ -n "$rustup_pid" ]; then
+            rustup_rc=0
+            wait "$rustup_pid" || rustup_rc=$?
+            rustup_pid=""
+            [ ! -s "$rustup_log" ] || cat "$rustup_log"
+            [ "$rustup_rc" = 0 ] || exit "$rustup_rc"
+          fi
       - name: Check the committed trust gate matches the pinned PDD Kit
         run: |
           "$HOME/.local/bin/pdd-kit" tool verus trust-gate --check --dir .github/pdd-kit
@@ -73,11 +138,40 @@ jobs:
           [ -n "$env_lines" ]
           eval "$env_lines"
           found=0
+          manifests="$(git grep --cached -l '^\[package\.metadata\.verus\]' -- 'Cargo.toml' '*/Cargo.toml')"
           while IFS= read -r manifest; do
-            grep -q '^\[package\.metadata\.verus\]' "$manifest" || continue
+            [ -n "$manifest" ] || continue
+            if [ ! -f "$manifest" ]; then
+              echo "::error::$manifest declares [package.metadata.verus] but is not in verus.yml sparse-checkout"
+              exit 1
+            fi
             found=1
             crate="$(dirname "$manifest")"
             echo "== $crate"
             (cd "$crate" && node "$GITHUB_WORKSPACE/.github/pdd-kit/trust-gate.mjs" verus --crate .)
-          done < <(git ls-files 'Cargo.toml' '*/Cargo.toml')
+          done <<<"$manifests"
           [ "$found" = 1 ]
+      - if: ${{ success() && steps.pdd-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.local/bin/pdd-kit
+            ~/.local/share/pdd-kit
+            ~/.pdd-kit/tools
+          key: pdd-kit-verus-v1-Linux-X64-${{ env.PDD_KIT_VERSION }}
+      - if: ${{ success() && steps.rustup-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.rustup/toolchains/${{ env.VERUS_RUST_TOOLCHAIN }}-*
+          key: rust-toolchain-v2-Linux-X64-verus-${{ env.VERUS_RUST_TOOLCHAIN }}
+      - if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: verus-cargo-v1-Linux-X64-${{ hashFiles('Cargo.lock') }}
