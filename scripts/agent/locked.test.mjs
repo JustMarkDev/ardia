@@ -170,7 +170,7 @@ async function holdCargoSlot({ root, env, cleanup }, name, args = []) {
 
 function cargoEnv(env) {
   const out = { ...env, AC_CARGO_BUILD_SLOTS: "2", AC_CARGO_CHECK_SLOTS: "1", RUSTC_WRAPPER: "", ARDIA_WARM_SEED: "0", AC_OWNER_MAC_MARKER: join(tmpdir(), "no-owner-mac-marker-here") };
-  for (const name of ["AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY"]) delete out[name];
+  for (const name of ["AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY", "AC_CARGO_FLOOR_GB", "ARDIA_DISK_GUARDED", "CI"]) delete out[name];
   return out;
 }
 
@@ -536,4 +536,43 @@ test("a holder's cleanup leaves alone the lock dir and record of a caller that t
   assert.equal(await release(), 0);
   assert.equal(existsSync(dir), true, "the successor's lock dir is kept");
   assert.equal(readFileSync(holderFile, "utf8"), successor, "the successor's record is kept");
+});
+
+test("cargo slots: a build below the disk floor isn't started, and the message says how to get space back", { skip: !canLock && "needs lockf or flock" }, (t) => {
+  const { env } = lockRoot(t);
+  const at = (floor, extra = {}) => spawnSync(locked, ["cargo", "--", "bash", "-c", 'echo "RAN guarded=${ARDIA_DISK_GUARDED:-no}"; exit 7'], { env: { ...cargoEnv(env), AC_CARGO_FLOOR_GB: floor, ...extra }, encoding: "utf8", timeout: 20_000 });
+  const low = at("99999999");
+  assert.equal(low.status, 113, low.stderr);
+  assert.equal(low.stdout, "");
+  assert.match(low.stderr, /didn't start bash .+ GiB free .+ must leave 99999999\.0 GiB\. scripts\/agent\/build-folders shows/);
+  const outcome = ({ status, stdout }) => [status, stdout.trim()];
+  assert.deepEqual(outcome(at("1")), [7, "RAN guarded=1"]);
+  assert.deepEqual(outcome(at("0")), [7, "RAN guarded=no"]);
+  assert.deepEqual(outcome(at("99999999", { CI: "true" })), [7, "RAN guarded=no"]);
+  assert.deepEqual(outcome(at("99999999", { ARDIA_DISK_GUARDED: "1" })), [7, "RAN guarded=1"], "the warm sync's own guard isn't doubled");
+  assert.equal(at("some").status, 64);
+});
+
+test("cargo slots: a build ends with its caller, whether the public pid alone or the whole group is signalled", { skip: !canLock && "needs lockf or flock" }, async (t) => {
+  const cases = [
+    ["TERM to the public pid", "1", (pid) => process.kill(pid, "SIGTERM"), 143],
+    ["INT to the public pid", "1", (pid) => process.kill(pid, "SIGINT"), 130],
+    ["TERM to the public pid with no disk floor", "0", (pid) => process.kill(pid, "SIGTERM"), 143],
+    ["KILL to the whole group", "1", (pid) => process.kill(-pid, "SIGKILL"), null],
+  ];
+  await Promise.all(cases.map(async ([how, floor, kill, status]) => {
+    const { root, env } = lockRoot(t);
+    const pidFile = join(root, "build.pid");
+    const caller = spawn(locked, ["cargo", "--", "bash", "-c", 'echo $$ >"$0"; while :; do sleep 0.2; done', pidFile], { env: { ...cargoEnv(env), AC_CARGO_FLOOR_GB: floor }, stdio: "ignore", detached: true });
+    const ended = new Promise((done) => caller.on("exit", (code) => done(code)));
+    t.after(() => signalGroup(caller.pid, "SIGKILL"));
+    const holderFile = join(root, "ac-cargo-build-1.holder");
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() && existsSync(holderFile) && /^keeper/m.test(readFileSync(holderFile, "utf8")), 15_000, "the build to start");
+    const build = readFileSync(pidFile, "utf8").trim();
+    assert.match(readFileSync(holderFile, "utf8"), /: bash -c echo/, "the holder names the build, not the guard");
+    kill(caller.pid);
+    assert.equal(await ended, status, how);
+    await until(() => !/^[^Z]/.test(spawnSync("ps", ["-o", "stat=", "-p", build], { encoding: "utf8" }).stdout.trim()), 15_000, `the build to end after ${how}`);
+    if (status !== null) assert.equal(existsSync(holderFile), false, `the slot is free when the call returns after ${how}`);
+  }));
 });

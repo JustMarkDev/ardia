@@ -23,8 +23,11 @@
 #     make it redundant and local sccache servers have stalled builds for 20+ minutes. Test threads are left alone: the GPUI tests mostly wait, an ardia-ui run used
 #     0.6 cores uncapped and took 3x as long at two threads (#5517). On the owner's working Mac (the
 #     file ~/.config/ardia/owner-mac exists; AC_OWNER_MAC_MARKER moves it) every slot gets half its usual jobs, so
-#     agents' Rust work stays under half its cores. A command already inside a cargo slot runs straight through. Measured on mini
-#     (#5293): two builds and two test runs took 644 s in two half-core slots, 646 s unlimited (four at all cores,
+#     agents' Rust work stays under half its cores. A command already inside a cargo slot runs straight through.
+#     Outside CI the command runs under scripts/agent/disk-guard.mjs: when the volume of
+#     CARGO_TARGET_DIR falls below AC_CARGO_FLOOR_GB GiB (default 15, 0 turns it off) it stops the command and
+#     everything it started, says so and exits 113. INT, TERM or HUP to this script stops it all too.
+#     Measured on mini (#5293): two builds and two test runs took 644 s in two half-core slots, 646 s unlimited (four at all cores,
 #     18.4 GB peak against 14.0 GB) and 769 s in one all-core slot. To fall back to CI instead of waiting, use
 #     scripts/agent/run.
 #   - xcodebuild is one lock per derived data: builds with different -derivedDataPath run in parallel (the Podfile and
@@ -248,6 +251,11 @@ write_held() {
 
 run() {
   held=$(held_file "$kernel")
+  local guard=()
+  if [[ -n "${AC_LOCKED_FLOOR_GB:-}" ]]; then
+    guard=(node "$(dirname "$0")/disk-guard.mjs" --floor-gb "$AC_LOCKED_FLOOR_GB" --volume "${CARGO_TARGET_DIR:-$PWD}" --owner "$$"
+      --advice "scripts/agent/build-folders shows what deleting each build folder would free; AC_CARGO_FLOOR_GB moves the floor, 0 turns it off." --)
+  fi
   nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   local held_list=${AC_LOCKED_HELD:-}
   if write_held 2>/dev/null; then
@@ -256,7 +264,7 @@ run() {
   fi
   [[ -n "${AC_LOCKED_STARTED:-}" ]] && : >"$AC_LOCKED_STARTED"
   [[ -n "${AC_LOCKED_RAN:-}" ]] && : >"$AC_LOCKED_RAN"
-  AC_LOCKED_HELD="$held_list" AC_LOCKED_AS="$as" AC_LOCKED_STARTED="" AC_LOCKED_RAN="" AC_LOCKED_QUIET_BUSY="" "$@" &
+  AC_LOCKED_HELD="$held_list" AC_LOCKED_AS="$as" AC_LOCKED_STARTED="" AC_LOCKED_RAN="" AC_LOCKED_QUIET_BUSY="" AC_LOCKED_FLOOR_GB="" ${guard[@]+"${guard[@]}"} "$@" &
   child=$!
   trap 'kill -INT "$child" 2>/dev/null; wait "$child"; release_held; exit 130' INT
   trap 'kill -TERM "$child" 2>/dev/null; wait "$child"; release_held; exit 143' TERM
@@ -347,6 +355,9 @@ if [[ $name == cargo ]]; then
     printf 'load %s on %s cores%s\n' "$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || cut -d' ' -f1 /proc/loadavg)" "$(cpu_count)" "$owner_note"
     exit 0
   fi
+  floor=${AC_CARGO_FLOOR_GB:-15}
+  [[ "$floor" =~ ^[0-9]+$ ]] || { echo "locked: AC_CARGO_FLOOR_GB takes whole GiB, 0 turns the disk floor off" >&2; exit 64; }
+  if [[ "$floor" == 0 || -n "${CI:-}${ARDIA_DISK_GUARDED:-}" || ! -f "$(dirname "$0")/disk-guard.mjs" ]] || ! command -v node >/dev/null 2>&1; then floor=""; fi
   caller_started=${AC_LOCKED_STARTED:-}
   if [[ -n "${AC_LOCKED_CARGO_SLOT:-}" ]] && held_by_caller "$root/ac-$AC_LOCKED_CARGO_SLOT.lockf" >/dev/null; then
     [[ -n "$caller_started" ]] && : >"$caller_started"
@@ -360,6 +371,26 @@ if [[ $name == cargo ]]; then
     wrapper=$(PATH="$PATH:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin"; command -v sccache 2>/dev/null || true)
     [[ -n "$wrapper" ]] && export RUSTC_WRAPPER=$wrapper AC_LOCKED_WRAPPER_AUTO=1
   fi
+  slot_call=""
+  slot=""
+  stop_slot_call() {
+    local keeper inner
+    trap '' INT TERM HUP
+    for _ in {1..100}; do
+      [[ -n "$slot_call" ]] && kill -0 "$slot_call" 2>/dev/null || break
+      read -r inner keeper < <(awk '$1 == "keeper" { print $3, $4; exit }' "$root/ac-$slot.holder" 2>/dev/null)
+      if [[ "$inner" =~ ^[1-9][0-9]*$ && "$keeper" =~ ^[1-9][0-9]*$ && "$(ps -o ppid= -p "$keeper" 2>/dev/null | tr -d ' ')" == "$slot_call" ]]; then
+        kill -TERM "$inner" 2>/dev/null
+        wait "$slot_call"
+        break
+      fi
+      sleep 0.1
+    done
+    exit "$1"
+  }
+  trap 'stop_slot_call 130' INT
+  trap 'stop_slot_call 143' TERM
+  trap 'stop_slot_call 129' HUP
   marks=$(mktemp -d "${TMPDIR:-/tmp}/locked-cargo.XXXXXX") || exit 1
   trap 'rm -rf "$marks"' EXIT
   start=$(now)
@@ -379,9 +410,12 @@ if [[ $name == cargo ]]; then
         seen="$seen $slot:$recorded"
       fi
       rm -f "$marks/started"
-      AC_LOCKED_STARTED="$marks/started" AC_LOCKED_QUIET_BUSY=1 AC_LOCKED_CARGO_SLOT="$slot" \
-        CARGO_BUILD_JOBS="${entry#* }" "$0" "$slot" --wait 0 ${as:+--as "$as"} -- "$@"
+      AC_LOCKED_STARTED="$marks/started" AC_LOCKED_QUIET_BUSY=1 AC_LOCKED_CARGO_SLOT="$slot" AC_LOCKED_FLOOR_GB="$floor" \
+        CARGO_BUILD_JOBS="${entry#* }" "$0" "$slot" --wait 0 ${as:+--as "$as"} -- "$@" &
+      slot_call=$!
+      wait "$slot_call"
       status=$?
+      slot_call=""
       if [[ -e "$marks/started" ]]; then
         [[ -n "$caller_started" ]] && : >"$caller_started"
         exit $status

@@ -46,7 +46,7 @@ const base = { volume: root, intervalMs: 10, graceMs: 300, signals: new EventEmi
 test("the build and its children stop as soon as free space drops below the floor, even when they ignore TERM", { skip }, async () => {
   const job = growing();
   const result = await guardCommand({ ...base, command: job.command, floorBytes: 20, cleanup: [job.dir], freeBytes: () => (job.ready() ? 19 : 20) });
-  assert.deepEqual(result, { status: LOW_DISK_STATUS, reason: "low-disk" });
+  assert.deepEqual(result, { status: LOW_DISK_STATUS, reason: "low-disk", started: true });
   assert.deepEqual(job.alive(), []);
 });
 
@@ -117,4 +117,41 @@ test("a guard whose sync died before it started builds nothing and removes that 
   assert.deepEqual(result, { status: 143, reason: "orphaned" });
   assert.equal(job.ready(), false);
   assert.equal(existsSync(staging), false);
+});
+
+test("without a group of its own the build still stops with everything it started, and stays in the caller's group until then", { skip }, async () => {
+  const job = growing();
+  let group = null;
+  const freeBytes = () => {
+    if (!job.ready()) return 20;
+    group ??= spawnSync("ps", ["-o", "pgid=", "-p", readFileSync(join(job.dir, "pids"), "utf8").trim().replace(" ", ",")], { encoding: "utf8" }).stdout.trim().split(/\s+/);
+    return 19;
+  };
+  const own = spawnSync("ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8" }).stdout.trim();
+  const result = await guardCommand({ ...base, command: job.command, floorBytes: 20, freeBytes, ownGroup: false });
+  assert.deepEqual(result, { status: LOW_DISK_STATUS, reason: "low-disk", started: true });
+  assert.deepEqual(group, [own, own]);
+  await until(() => job.alive().length === 0);
+});
+
+test("a build without a group of its own leaves the servers it started running when it ends", { skip }, async () => {
+  const pidFile = join(root, "server.pid");
+  const { status } = await guardCommand({ ...base, command: ["bash", "-c", 'sleep 30 & echo $! >"$0"', pidFile], ownGroup: false });
+  assert.equal(status, 0);
+  const server = Number(readFileSync(pidFile, "utf8"));
+  assert.equal(process.kill(server, 0), true);
+  process.kill(server, "SIGKILL");
+});
+
+test("a command that answers the stop with exit 0 still counts as stopped; only one already done keeps its 0", { skip }, async () => {
+  for (const ownGroup of [true, false]) {
+    const ready = join(root, `polite-${ownGroup}`);
+    const command = ["bash", "-c", 'trap "exit 0" TERM; : >"$0"; while :; do sleep 0.05; done', ready];
+    const stopped = await guardCommand({ ...base, command, floorBytes: 20, freeBytes: () => (existsSync(ready) ? 19 : 20), ownGroup });
+    assert.deepEqual(stopped, { status: LOW_DISK_STATUS, reason: "low-disk", started: true }, `ownGroup ${ownGroup}`);
+
+    let reads = 0;
+    const done = await guardCommand({ ...base, command: ["true"], floorBytes: 20, intervalMs: 5_000, freeBytes: () => (reads++ === 0 ? 20 : 19), ownGroup });
+    assert.deepEqual([done.status, done.reason, reads], [0, null, 2], "it had finished before the disk was read again");
+  }
 });
