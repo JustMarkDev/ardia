@@ -6,13 +6,10 @@
 #   --touched        test only the crates changed since origin/main (all of them when Cargo.toml, Cargo.lock or gpui changed),
 #                    or since the stacked base `git config branch.<branch>.ardiaBase <base>` names
 #   --crates a,b     test only these crates (`all` for every crate, `none` for none)
-#   --record         after your own `cargo clippy ... -D warnings`: run fmt and the touched crates' tests, then record
-#   --inputs         print the paths the push guard treats as Rust
 #   --print-touched  print the touched crates as a --crates value
-#   --print-scope    print the base the touched crates are measured against, then the --print-touched line
 #
 # On a Mac outside CI the run goes through scripts/agent/run: a free cargo slot here (the check lane, or the build lane
-# when bundle is a step), else the Agent check workflow on CI, whose passing run the push guard accepts. With
+# when bundle is a step), else the Agent check workflow on CI. With
 # GPUI_CHECKS_OUT set it stays local. GPUI_CHECKS_CI=1 sends it straight to CI (a test that fails only because of this
 # Mac, such as FSEvents under load). GPUI_CHECKS_HERE=1 runs it in this shell without a slot; scripts/agent/run --local
 # sets it, so `scripts/agent/run --local -- scripts/gpui-checks.sh` checks in the slot --local took.
@@ -25,8 +22,6 @@
 # clippy, test, attached and dialogs pass `--features <dep>/runtime_shaders` for the selected crates that build GPUI's
 # Metal shaders, so they compile at run time instead. GPUI_CHECKS_RUNTIME_SHADERS=1 or 0 forces it on or off.
 # CARGO_TARGET_DIR is honoured; bundle writes Ardia.app to $GPUI_CHECKS_OUT (default: a temporary folder).
-# A run whose steps include fmt and clippy and all pass records, in $(git rev-parse --git-dir)/gpui-checks-ok, the Rust
-# changes it checked against that base and the crates it tested.
 set -euo pipefail
 case "${1:-}" in -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;; esac
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
@@ -45,10 +40,7 @@ package_flags() {
 
 empty_tree=4b825dc642cb6eb9a060e54bf8d69288fbee4904
 
-resolved_base=""
-
 change_base() {
-  if [ -n "$resolved_base" ]; then echo "$resolved_base"; return; fi
   local branch stacked="" base=""
   branch="$(git symbolic-ref -q HEAD)" || branch=""
   branch="${branch#refs/heads/}"
@@ -141,14 +133,6 @@ require_crates_arg() {
   printf '%s' "${parts[*]}"
 }
 
-checked_inputs() {
-  local base tree
-  base="$(change_base)"
-  tree="$(working_tree)" || return 1
-  echo "base $base"
-  own_changes "$base" "$tree"
-}
-
 known_steps=(fmt lint check clippy test bundle attached dialogs apphost)
 
 refuse_unknown_steps() {
@@ -170,11 +154,11 @@ refuse_unknown_steps "$@"
 
 if [ -z "${GPUI_CHECKS_HERE:-}${CI:-}" ] && { [ "$(uname -s)" = Darwin ] || [ -n "${GPUI_CHECKS_CI:-}" ]; } && [ -x "$repo/scripts/agent/run" ]; then
   case " $* " in
-    *" --inputs "* | *" --print-touched "* | *" --print-scope "*) ;;
+    *" --print-touched "*) ;;
     *)
       lane=(--check)
       case " $* " in
-        *" bundle "* | *" --record "*) ;;
+        *" bundle "*) ;;
         *)
           named=0
           for arg in "$@"; do case "$arg" in fmt | lint | check | clippy | test) named=1 ;; esac; done
@@ -190,19 +174,14 @@ if [ -z "${GPUI_CHECKS_HERE:-}${CI:-}" ] && { [ "$(uname -s)" = Darwin ] || [ -n
   esac
 fi
 
-record=0
 scope=all
 while [ $# -gt 0 ]; do
   case "$1" in
-    --inputs) printf '%s\n' "${rust_inputs[@]}"; exit 0 ;;
-    --print-touched | --print-scope)
-      resolved_base="$(change_base)"
-      if [ "$1" = --print-scope ]; then echo "$resolved_base"; fi
+    --print-touched)
       touched="$(touched_crates | paste -sd, -)"
       if [ "$touched" = all ]; then echo all; elif [ -z "$touched" ]; then echo none; else echo "$touched"; fi
       exit 0
       ;;
-    --record) record=1; shift ;;
     --touched) scope=touched; shift ;;
     --crates)
       [ $# -ge 2 ] || { echo "gpui-checks: --crates needs a list" >&2; exit 64; }
@@ -214,17 +193,9 @@ while [ $# -gt 0 ]; do
 done
 
 steps=("$@")
-if [ "$record" = 1 ]; then
-  [ ${#steps[@]} -eq 0 ] || { echo "gpui-checks: --record runs fmt and test itself; give it no steps" >&2; exit 64; }
-  [ "$scope" != all ] || scope=touched
-  steps=(fmt test)
-fi
 [ ${#steps[@]} -gt 0 ] || steps=(fmt lint clippy test bundle)
 
 has_step() { [[ " ${steps[*]} " == *" $1 "* ]]; }
-if [ "$scope" = touched ] || [ "$record" = 1 ] || { has_step fmt && has_step clippy; }; then
-  resolved_base="$(change_base)"
-fi
 if [ "$scope" = touched ]; then
   scope="$(touched_crates | tr '\n' ' ')"
   scope="${scope% }"
@@ -232,18 +203,6 @@ if [ "$scope" = touched ]; then
 fi
 if [ "$scope" = none ]; then scope=""; fi
 if [ "$scope" = all ]; then tested=("${all_crates[@]}"); else read -r -a tested <<<"$scope" || true; fi
-
-marker=""
-before=""
-if git rev-parse --git-dir >/dev/null 2>&1; then
-  marker="$(git rev-parse --path-format=absolute --git-dir)/gpui-checks-ok"
-fi
-records=0
-if [ "$record" = 1 ] || { has_step fmt && has_step clippy; }; then records=1; fi
-if [ -n "$marker" ] && { has_step fmt || has_step clippy || has_step test; }; then rm -f "$marker"; fi
-if [ -n "$marker" ] && [ "$records" = 1 ]; then
-  before="$(checked_inputs)" || { echo "gpui-checks: could not read the Rust changes to record" >&2; exit 1; }
-fi
 
 for step in check clippy test attached dialogs; do
   if has_step "$step"; then runtime_shaders_needed || true; break; fi
@@ -424,23 +383,3 @@ PY
     *) echo "gpui-checks: no step '$step' (${known_steps[*]})" >&2; exit 64 ;;
   esac
 done
-
-if [ -n "$before" ]; then
-  after="$(checked_inputs)" || after=""
-  if [ "$after" = "$before" ]; then
-    tested_line=""
-    if has_step test; then
-      if [ "$scope" = all ]; then tested_line=all; else tested_line="${tested[*]-}"; fi
-    fi
-    {
-      echo "head $(git rev-parse HEAD 2>/dev/null || echo none)"
-      echo "steps ${steps[*]}"
-      echo "tested $tested_line"
-      echo "$before"
-    } >"$marker"
-    echo "==> recorded the checked Rust changes for the push guard (tested: ${tested_line:-none})"
-  else
-    echo "gpui-checks: Rust files changed while the checks ran; nothing recorded, run it again before pushing" >&2
-    exit 1
-  fi
-fi

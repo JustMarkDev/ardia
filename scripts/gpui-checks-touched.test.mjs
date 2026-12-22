@@ -16,7 +16,7 @@ test.after(() => rmSync(root, { recursive: true, force: true }));
 const author = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false"];
 const fakeBin = join(root, "bin");
 mkdirSync(fakeBin);
-writeFileSync(join(fakeBin, "cargo"), '#!/bin/sh\necho "cargo $*" >> "${FAKE_CARGO_LOG:-/dev/null}"\n[ -z "$FAKE_CARGO_FAILS" ]\n');
+writeFileSync(join(fakeBin, "cargo"), '#!/bin/sh\necho "cargo $*" >> "${FAKE_CARGO_LOG:-/dev/null}"\n');
 chmodSync(join(fakeBin, "cargo"), 0o755);
 let fixtures = 0;
 
@@ -69,27 +69,17 @@ function rustFixture() {
   return { base, tree, origin };
 }
 
-function checks(directory, args, { failing = false, log } = {}) {
+function checks(directory, args, { log } = {}) {
   const extra = { PATH: `${fakeBin}:${process.env.PATH}`, GPUI_CHECKS_HERE: "1" };
-  if (failing) extra.FAKE_CARGO_FAILS = "1";
   if (log) extra.FAKE_CARGO_LOG = log;
   return spawnSync(join(directory, "scripts", "gpui-checks.sh"), args, { cwd: directory, encoding: "utf8", env: quietEnv(extra) });
 }
 
-function passingChecks(directory, args = ["--touched", "fmt", "clippy", "test"]) {
-  const result = checks(directory, args);
-  assert.equal(result.status, 0, result.stderr);
-  return result;
-}
-
 function scopeOf(directory) {
-  const result = checks(directory, ["--print-scope"]);
+  const result = checks(directory, ["--print-touched"]);
   assert.equal(result.status, 0, result.stderr);
-  const [base, crates] = result.stdout.trim().split("\n");
-  return { base, crates: crates.split(",").sort(), said: result.stderr };
+  return { crates: result.stdout.trim().split(",").sort(), said: result.stderr };
 }
-
-const markerOf = (directory) => join(rustGit(directory, "rev-parse", "--path-format=absolute", "--git-dir"), "gpui-checks-ok");
 
 function fixtureWithNewerChecksOnMain() {
   const fixture = rustFixture();
@@ -112,22 +102,18 @@ test("a stacked branch tests only its own crates, and says when it can't find it
   rustGit(tree, "push", "-q", "origin", "stack-base");
   rustGit(tree, "switch", "-q", "-c", "layer");
   commitFile(tree, "crates/ardia-ui/src/lib.rs", "pub fn layer_change() {}\n");
-  const main = rustGit(tree, "rev-parse", "origin/main");
   const unstacked = scopeOf(tree);
-  assert.equal(unstacked.base, main);
   assert.deepEqual(unstacked.crates, ["ardia-state", "ardia-ui"]);
 
   rustGit(tree, "config", "branch.layer.ardiaBase", "stack-base");
   const stacked = scopeOf(tree);
-  assert.equal(stacked.base, rustGit(tree, "rev-parse", "stack-base"));
   assert.deepEqual(stacked.crates, ["ardia-ui"]);
-  assert.match(stacked.said, /measuring against origin\/stack-base at [0-9a-f]{10}/);
+  assert.match(stacked.said, new RegExp(`measuring against origin/stack-base at ${rustGit(tree, "rev-parse", "--short=10", "stack-base")}`));
   rustGit(tree, "tag", "layer");
   assert.deepEqual(scopeOf(tree), stacked);
 
   rustGit(tree, "config", "branch.layer.ardiaBase", "gone");
   const missing = scopeOf(tree);
-  assert.equal(missing.base, main);
   assert.deepEqual(missing.crates, ["ardia-state", "ardia-ui"]);
   assert.match(missing.said, /measuring against origin\/main: branch\.layer\.ardiaBase names gone, but origin\/gone isn't here/);
 });
@@ -216,34 +202,10 @@ test("a manifest change among thousands of crate changes still tests every crate
   assert.deepEqual(scopeOf(tree).crates, ["all"]);
 });
 
-test("a failing run removes the record", () => {
-  const { tree } = rustFixture();
-  commitFile(tree, "crates/ardia-ui/src/lib.rs", "pub fn more() {}\n");
-  passingChecks(tree);
-  assert.notEqual(checks(tree, ["--touched", "fmt", "clippy", "test"], { failing: true }).status, 0);
-  assert.equal(existsSync(markerOf(tree)), false);
-});
-
-test("--record runs fmt and the touched crates' tests after a per-crate clippy", () => {
-  const { base, tree } = rustFixture();
-  commitFile(tree, "crates/ardia-ui/src/lib.rs", "pub fn more() {}\n");
-  const log = join(base, "record.log");
-  const result = checks(tree, ["--record"], { log });
-  assert.equal(result.status, 0, result.stderr);
-  const ran = readFileSync(log, "utf8");
-  assert.match(ran, /cargo fmt --check/);
-  assert.match(ran, /cargo test --locked --no-run -p ardia-ui\n/);
-  for (const selection of ["--lib race_lab::", "--lib -- --skip race_lab::", "--bins", "--doc"]) {
-    assert.match(ran, new RegExp(`cargo test --locked --no-fail-fast -p ardia-ui ${selection}\\n`), `the touched crate's ${selection} tests run`);
-  }
-  assert.doesNotMatch(ran, /cargo clippy/);
-  assert.ok(existsSync(markerOf(tree)));
-});
-
 test("an old copy refuses to run by itself, outside CI", () => {
   const { tree, old } = fixtureWithNewerChecksOnMain();
   const run = (directory, extra = {}) =>
-    spawnSync(join(directory, "scripts", "gpui-checks.sh"), ["--inputs"], { cwd: directory, encoding: "utf8", env: quietEnv(extra) });
+    spawnSync(join(directory, "scripts", "gpui-checks.sh"), ["--print-touched"], { cwd: directory, encoding: "utf8", env: quietEnv(extra) });
   const refused = run(old);
   assert.equal(refused.status, 65);
   assert.match(refused.stderr, /scripts\/gpui-checks\.sh: this is an old copy; origin\/main has a newer one/);
@@ -268,7 +230,7 @@ test("an old copy is still recognised when a merge took another branch's version
   rustGit(tree, "checkout", "side", "--", "scripts/gpui-checks.sh");
   rustGit(tree, "commit", "-q", "-am", "merge side, keeping C");
   rustGit(tree, "push", "-q", "origin", "main");
-  const refused = spawnSync(join(onB, "scripts", "gpui-checks.sh"), ["--inputs"], { cwd: onB, encoding: "utf8", env: quietEnv() });
+  const refused = spawnSync(join(onB, "scripts", "gpui-checks.sh"), ["--print-touched"], { cwd: onB, encoding: "utf8", env: quietEnv() });
   assert.equal(refused.status, 65, refused.stderr);
 });
 
@@ -297,6 +259,6 @@ test("an old copy is recognised when its version only ever existed as a merge re
   rustGit(tree, "checkout", "replacement", "--", "scripts/gpui-checks.sh");
   rustGit(tree, "commit", "-q", "-am", "merge the replacement, keeping F");
   rustGit(tree, "push", "-q", "origin", "main");
-  const refused = spawnSync(join(onResolution, "scripts", "gpui-checks.sh"), ["--inputs"], { cwd: onResolution, encoding: "utf8", env: quietEnv() });
+  const refused = spawnSync(join(onResolution, "scripts", "gpui-checks.sh"), ["--print-touched"], { cwd: onResolution, encoding: "utf8", env: quietEnv() });
   assert.equal(refused.status, 65, refused.stderr);
 });

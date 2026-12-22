@@ -11,8 +11,7 @@
 # (default 30) free beside the checkout. Otherwise a macos run first tries the least loaded other Mac that
 # scripts/agent/pick-host finds (from AC_RUN_HOSTS, default PICK_HOSTS or mbp1 mini2 mini, this Mac left out; set it
 # empty to skip), exactly as --host does with the same --wait, and goes to CI when no Mac qualifies, the one picked is
-# unreachable, or its slots stay busy. With the opt-in push guard on, a gpui-checks.sh run skips the other Macs, whose
-# runs it can't record. With --local, on another Mac, or when it waits here because gh isn't signed in, the command runs
+# unreachable, or its slots stay busy. With --local, on another Mac, or when it waits here because gh isn't signed in, the command runs
 # with GPUI_CHECKS_HERE=1, so a gpui-checks.sh in it checks in that slot instead of handing itself back to
 # scripts/agent/run. For another Mac or CI the working tree (tracked changes and new files that aren't ignored,
 # secrets-like names and files over 5 MB left out) is committed as a snapshot. For CI it is pushed to
@@ -36,7 +35,6 @@
 #                    ~/ardia/target/agent-run-<slot>, seeded from that Mac's warm origin/main snapshot when it is
 #                    still empty (scripts/agent/warm-main --seed). Its stdout and stderr stream back, and the worktree and ref are
 #                    removed when it ends; a run left behind by a dropped connection keeps going and is swept after a day.
-#                    Its gpui-checks.sh runs aren't recorded for the push guard.
 #   --artifact PATH  a repository-relative file or folder the command makes; a CI run sends it back to the same path
 #                    when it passes, a --host run (rsync) whatever its status if the command made or changed it;
 #                    target/… is read from that slot's CARGO_TARGET_DIR only when the command passes and wrote it.
@@ -47,10 +45,8 @@
 # The wait reads this Mac's shared CI status cache (scripts/agent/ci-status), so it costs no GitHub calls of its own;
 # only when the cache can't answer does it ask GitHub, after 60 s and then every 30 s (AC_RUN_FIRST_POLL, AC_RUN_POLL):
 # every agent shares one GitHub API budget of 5,000 calls an hour.
-# A passing `scripts/gpui-checks.sh` run on a macos or ubuntu CI runner that includes fmt and clippy is recorded in the git dir's
-# gpui-checks-ci with the base its Rust changes were measured against; scripts/agent/guard-git checks that record against
-# GitHub (the run, its workflow, its commit's Rust files) before it lets a Rust push through. `--touched` is resolved
-# here into the crate list, so the record names the crates it tested. Exits with the command's status; 75 when neither a slot, another Mac nor CI could take it.
+# `--touched` is resolved here into the crate list, so CI tests the crates this branch changed. Exits with the
+# command's status; 75 when neither a slot, another Mac nor CI could take it.
 set -uo pipefail
 
 help() {
@@ -156,10 +152,9 @@ fi
 
 start_dir=$PWD
 original_args=("$@")
-guards_on() { [[ "${ARDIA_AGENT_GUARDS:-}" == 1 || "$(git config --bool --get ardia.agentGuards 2>/dev/null)" == true ]]; }
 try_macs=0
 if [[ $mode == auto && $runner == macos && -n "${AC_RUN_HOSTS-${PICK_HOSTS:-mbp1 mini2 mini}}" && -x "$here/pick-host" ]]; then
-  if [[ "$(basename "$1")" != gpui-checks.sh ]] || ! guards_on; then try_macs=1; fi
+  try_macs=1
 fi
 ci_or_wait_here() {
   gh auth status >/dev/null 2>&1 && return 0
@@ -200,14 +195,7 @@ validate_crates_list() {
 }
 
 [[ "$1" == "$top/"* ]] && set -- "${1#"$top/"}" "${@:2}"
-measured_base=""
 if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
-  scope_touched=""
-  scope_pattern=$'^([0-9a-f]{40}|[0-9a-f]{64})\n([A-Za-z0-9_,-]+)$'
-  if scope=$(GPUI_CHECKS_HERE=1 "$top/scripts/gpui-checks.sh" --print-scope) && [[ "$scope" =~ $scope_pattern ]]; then
-    measured_base=${BASH_REMATCH[1]}
-    scope_touched=${BASH_REMATCH[2]}
-  fi
   args=()
   skip_next=0
   for ((i = 1; i <= $#; i++)); do
@@ -217,18 +205,14 @@ if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
       continue
     fi
     if [[ "$arg" == --touched ]]; then
-      if [[ -n "$scope_touched" ]]; then
-        touched=$scope_touched
-      else
-        touched_status=0
-        touched_raw=$(GPUI_CHECKS_HERE=1 "$top/scripts/gpui-checks.sh" --print-touched; rc=$?; printf x; exit "$rc") || touched_status=$?
-        if ((touched_status != 0)); then
-          say "couldn't resolve --touched crates via scripts/gpui-checks.sh --print-touched"
-          exit 1
-        fi
-        touched="${touched_raw%x}"
-        touched="${touched%$'\n'}"
+      touched_status=0
+      touched_raw=$(GPUI_CHECKS_HERE=1 "$top/scripts/gpui-checks.sh" --print-touched; rc=$?; printf x; exit "$rc") || touched_status=$?
+      if ((touched_status != 0)); then
+        say "couldn't resolve --touched crates via scripts/gpui-checks.sh --print-touched"
+        exit 1
       fi
+      touched="${touched_raw%x}"
+      touched="${touched%$'\n'}"
       if ! validate_crates_list "$touched"; then
         say "scripts/gpui-checks.sh --print-touched returned an invalid crate list: '$touched'"
         exit 1
@@ -636,7 +620,6 @@ run_on_host() {
   elif ((keep == 1)); then
     say "the connection to $target dropped before all of its output came back; it is in $target:$remote_run/out and err"
   fi
-  [[ "$(basename "${2:-}")" == gpui-checks.sh ]] && say "a run on another Mac isn't recorded for the push guard"
   exit "$code"
 }
 if [[ $mode == host ]]; then
@@ -744,15 +727,4 @@ if [[ -n "$artifact" ]]; then
   rm -rf "$fetched"
 fi
 
-if [[ "$(basename "$1")" == gpui-checks.sh ]]; then
-  steps=" $* "
-  named=0
-  for arg in "$@"; do case "$arg" in fmt | check | lint | clippy | test | bundle) named=1 ;; esac; done
-  if [[ $runner == windows* ]]; then
-    say "a --runner $runner run isn't recorded for the push guard, which takes a macos or ubuntu run"
-  elif [[ "$steps" == *" fmt "* && "$steps" == *" clippy "* ]] || [[ $named == 0 ]]; then
-    echo "run $run_id${measured_base:+ base $measured_base}" >>"$(git rev-parse --path-format=absolute --git-dir)/gpui-checks-ci"
-    say "recorded CI run $run_id for the push guard"
-  fi
-fi
 say "CI run passed: $url"
