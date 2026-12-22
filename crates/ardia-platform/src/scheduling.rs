@@ -21,6 +21,10 @@ pub fn background<T>(work: impl FnOnce() -> T) -> impl FnOnce() -> T {
     }
 }
 
+pub fn drained<T>(work: impl FnOnce() -> T) -> T {
+    crate::native::drained(work)
+}
+
 pub fn sample_interactively<T>(sample: impl FnOnce() -> T) -> Option<T> {
     with_sample_priority(ThreadRole::apply, sample)
 }

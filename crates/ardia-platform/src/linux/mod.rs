@@ -23,6 +23,10 @@ pub(crate) fn set_thread_role(role: crate::scheduling::ThreadRole) -> std::io::R
     }
 }
 
+pub(crate) fn drained<T>(work: impl FnOnce() -> T) -> T {
+    work()
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{HostCapabilities, NativePlatformCapabilities, OsKind, conformance};

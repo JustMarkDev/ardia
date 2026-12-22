@@ -660,6 +660,7 @@ name = "ardia-platform"
 version = "0.3.0"
 dependencies = [
  "libc",
+ "objc2 0.6.5",
  "windows-sys 0.61.2",
 ]
 

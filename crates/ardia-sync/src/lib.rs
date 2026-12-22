@@ -2996,7 +2996,7 @@ fn run_loop(
             schedule.next_wake = NextWake::None;
             (me, force)
         };
-        me.cycle(false, job);
+        ardia_platform::scheduling::drained(|| me.cycle(false, job));
         let mut schedule = schedule_lock.lock();
         let enabled = me.inner.try_lock().is_none_or(|i| i.doc.lock().enabled);
         schedule.finish_run(enabled, Instant::now(), true);

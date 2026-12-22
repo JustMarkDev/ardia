@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::msg_send;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::{NSError, NSString, NSURL};
 
@@ -57,19 +57,21 @@ fn watch() {
     loop {
         let mut pending = PENDING.lock();
         let now = std::time::Instant::now();
-        let mut i = 0;
-        while i < pending.len() {
-            let entry = &pending[i];
-            if entry.started.load(Ordering::Acquire) {
-                pending.swap_remove(i);
-            } else if entry.deadline <= now {
-                let entry = pending.swap_remove(i);
-                entry.expired.store(true, Ordering::Release);
-                let _: () = unsafe { msg_send![&*entry.coordinator.0, cancel] };
-            } else {
-                i += 1;
+        autoreleasepool(|_| {
+            let mut i = 0;
+            while i < pending.len() {
+                let entry = &pending[i];
+                if entry.started.load(Ordering::Acquire) {
+                    pending.swap_remove(i);
+                } else if entry.deadline <= now {
+                    let entry = pending.swap_remove(i);
+                    entry.expired.store(true, Ordering::Release);
+                    let _: () = unsafe { msg_send![&*entry.coordinator.0, cancel] };
+                } else {
+                    i += 1;
+                }
             }
-        }
+        });
         match pending.iter().map(|p| p.deadline).min() {
             Some(next) => {
                 WAKE.wait_until(&mut pending, next.min(now + Duration::from_secs(1)));
@@ -145,21 +147,23 @@ fn coordinated<T>(
 }
 
 pub fn read<T>(path: &Path, body: impl FnOnce() -> T) -> Result<T, CoordinationError> {
-    let Some(target) = url(path) else {
-        return Ok(body());
-    };
-    with_deadline(|coordinator, started| {
-        coordinated(body, |invoke, error| {
-            let invoke: &'static dyn Fn() =
-                unsafe { std::mem::transmute::<&dyn Fn(), &'static dyn Fn()>(invoke) };
-            let started = started.clone();
-            let accessor = RcBlock::new(move |_url: *mut NSURL| {
-                started.store(true, Ordering::Release);
-                invoke();
-            });
-            let _: () = unsafe {
-                msg_send![coordinator, coordinateReadingItemAtURL: &*target, options: READING_WITHOUT_CHANGES, error: error, byAccessor: &*accessor]
-            };
+    autoreleasepool(|_| {
+        let Some(target) = url(path) else {
+            return Ok(body());
+        };
+        with_deadline(|coordinator, started| {
+            coordinated(body, |invoke, error| {
+                let invoke: &'static dyn Fn() =
+                    unsafe { std::mem::transmute::<&dyn Fn(), &'static dyn Fn()>(invoke) };
+                let started = started.clone();
+                let accessor = RcBlock::new(move |_url: *mut NSURL| {
+                    started.store(true, Ordering::Release);
+                    invoke();
+                });
+                let _: () = unsafe {
+                    msg_send![coordinator, coordinateReadingItemAtURL: &*target, options: READING_WITHOUT_CHANGES, error: error, byAccessor: &*accessor]
+                };
+            })
         })
     })
 }
@@ -169,41 +173,117 @@ pub fn write<T>(
     writing: Writing,
     body: impl FnOnce() -> T,
 ) -> Result<T, CoordinationError> {
-    let Some(target) = url(path) else {
-        return Ok(body());
-    };
-    with_deadline(|coordinator, started| {
-        coordinated(body, |invoke, error| {
-            let invoke: &'static dyn Fn() =
-                unsafe { std::mem::transmute::<&dyn Fn(), &'static dyn Fn()>(invoke) };
-            let started = started.clone();
-            let accessor = RcBlock::new(move |_url: *mut NSURL| {
-                started.store(true, Ordering::Release);
-                invoke();
-            });
-            let _: () = unsafe {
-                msg_send![coordinator, coordinateWritingItemAtURL: &*target, options: writing.option(), error: error, byAccessor: &*accessor]
-            };
+    autoreleasepool(|_| {
+        let Some(target) = url(path) else {
+            return Ok(body());
+        };
+        with_deadline(|coordinator, started| {
+            coordinated(body, |invoke, error| {
+                let invoke: &'static dyn Fn() =
+                    unsafe { std::mem::transmute::<&dyn Fn(), &'static dyn Fn()>(invoke) };
+                let started = started.clone();
+                let accessor = RcBlock::new(move |_url: *mut NSURL| {
+                    started.store(true, Ordering::Release);
+                    invoke();
+                });
+                let _: () = unsafe {
+                    msg_send![coordinator, coordinateWritingItemAtURL: &*target, options: writing.option(), error: error, byAccessor: &*accessor]
+                };
+            })
         })
     })
 }
 
 pub fn moving<T>(from: &Path, to: &Path, body: impl FnOnce() -> T) -> Result<T, CoordinationError> {
-    let (Some(source), Some(destination)) = (url(from), url(to)) else {
-        return Ok(body());
-    };
-    with_deadline(|coordinator, started| {
-        coordinated(body, |invoke, error| {
-            let invoke: &'static dyn Fn() =
-                unsafe { std::mem::transmute::<&dyn Fn(), &'static dyn Fn()>(invoke) };
-            let started = started.clone();
-            let accessor = RcBlock::new(move |_a: *mut NSURL, _b: *mut NSURL| {
-                started.store(true, Ordering::Release);
-                invoke();
-            });
-            let _: () = unsafe {
-                msg_send![coordinator, coordinateWritingItemAtURL: &*source, options: Writing::Moving.option(), writingItemAtURL: &*destination, options: Writing::Replacing.option(), error: error, byAccessor: &*accessor]
-            };
+    autoreleasepool(|_| {
+        let (Some(source), Some(destination)) = (url(from), url(to)) else {
+            return Ok(body());
+        };
+        with_deadline(|coordinator, started| {
+            coordinated(body, |invoke, error| {
+                let invoke: &'static dyn Fn() =
+                    unsafe { std::mem::transmute::<&dyn Fn(), &'static dyn Fn()>(invoke) };
+                let started = started.clone();
+                let accessor = RcBlock::new(move |_a: *mut NSURL, _b: *mut NSURL| {
+                    started.store(true, Ordering::Release);
+                    invoke();
+                });
+                let _: () = unsafe {
+                    msg_send![coordinator, coordinateWritingItemAtURL: &*source, options: Writing::Moving.option(), writingItemAtURL: &*destination, options: Writing::Replacing.option(), error: error, byAccessor: &*accessor]
+                };
+            })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use objc2::rc::Retained;
+    use objc2::runtime::NSObject;
+    use objc2::{AnyThread, define_class, msg_send};
+
+    use super::{Writing, moving, read, write};
+    use crate::file_coordination::CoordinationError;
+
+    struct Freed(Arc<AtomicBool>);
+
+    impl Drop for Freed {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "ArdiaCoordinationLeftover"]
+        #[ivars = Freed]
+        struct Leftover;
+    );
+
+    fn leave_behind(freed: &Arc<AtomicBool>) {
+        let object = Leftover::alloc().set_ivars(Freed(freed.clone()));
+        let object: Retained<Leftover> = unsafe { msg_send![super(object), init] };
+        let _ = Retained::autorelease_ptr(object);
+    }
+
+    #[test]
+    fn a_thread_without_a_pool_keeps_nothing_from_coordinated_access() {
+        type Access = fn(&Path, &Arc<AtomicBool>) -> Result<bool, CoordinationError>;
+        for (name, access) in [
+            (
+                "read",
+                (|path, freed| read(path, || used_in(freed))) as Access,
+            ),
+            ("write", |path, freed| {
+                write(path, Writing::Replacing, || used_in(freed))
+            }),
+            ("moving", |path, freed| {
+                moving(path, &path.with_extension("moved"), || used_in(freed))
+            }),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let file = folder.path().join("file");
+            std::fs::write(&file, "x").unwrap();
+            let freed = Arc::new(AtomicBool::new(false));
+            let thread = std::thread::spawn(move || {
+                let during = access(&file, &freed).expect("coordinated");
+                (during, freed.load(Ordering::Acquire))
+            });
+            let (freed_during, freed_on_return) = thread.join().unwrap();
+            assert!(!freed_during, "{name}");
+            assert!(
+                freed_on_return,
+                "{name} left an object on a thread without a pool"
+            );
+        }
+    }
+
+    fn used_in(freed: &Arc<AtomicBool>) -> bool {
+        leave_behind(freed);
+        freed.load(Ordering::Acquire)
+    }
 }

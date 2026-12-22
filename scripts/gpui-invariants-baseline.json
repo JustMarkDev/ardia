@@ -180,6 +180,7 @@
     "crates/ardia-hotpatch/src/main.rs": 1,
     "crates/ardia-import-readers/Cargo.toml": 2,
     "crates/ardia-import-readers/src/lib.rs": 1,
+    "crates/ardia-platform/Cargo.toml": 1,
     "crates/ardia-platform/src/lib.rs": 2,
     "crates/ardia-profile/Cargo.toml": 1,
     "crates/ardia-profile/src/lib.rs": 1,

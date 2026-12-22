@@ -1,6 +1,6 @@
 use super::Ubiquity;
 use objc2::msg_send;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 pub(super) fn replacement_folder(text: &str) -> Option<PathBuf> {
     const ITEM_REPLACEMENT_DIRECTORY: usize = 99;
     const USER_DOMAIN_MASK: usize = 1;
-    objc2::rc::autoreleasepool(|_| {
+    autoreleasepool(|_| {
         let url = NSURL::fileURLWithPath(&NSString::from_str(text));
         let manager = NSFileManager::defaultManager();
         let mut problem: *mut objc2_foundation::NSError = std::ptr::null_mut();
@@ -25,30 +25,34 @@ pub struct ICloudFolders;
 
 impl Ubiquity for ICloudFolders {
     fn downloading(&self, path: &Path) -> bool {
-        let Some(text) = path.to_str() else {
-            return false;
-        };
-        let url = NSURL::fileURLWithPath(&NSString::from_str(text));
-        let ubiquitous = resource(&url, "NSURLIsUbiquitousItemKey")
-            .and_then(|v| v.downcast::<objc2_foundation::NSNumber>().ok())
-            .is_some_and(|n| n.boolValue());
-        if !ubiquitous {
-            return false;
-        }
-        let status = resource(&url, "NSURLUbiquitousItemDownloadingStatusKey")
-            .and_then(|v| v.downcast::<NSString>().ok())
-            .map(|s| s.to_string());
-        status.is_some_and(|s| s != "NSURLUbiquitousItemDownloadingStatusCurrent")
+        autoreleasepool(|_| {
+            let Some(text) = path.to_str() else {
+                return false;
+            };
+            let url = NSURL::fileURLWithPath(&NSString::from_str(text));
+            let ubiquitous = resource(&url, "NSURLIsUbiquitousItemKey")
+                .and_then(|v| v.downcast::<objc2_foundation::NSNumber>().ok())
+                .is_some_and(|n| n.boolValue());
+            if !ubiquitous {
+                return false;
+            }
+            let status = resource(&url, "NSURLUbiquitousItemDownloadingStatusKey")
+                .and_then(|v| v.downcast::<NSString>().ok())
+                .map(|s| s.to_string());
+            status.is_some_and(|s| s != "NSURLUbiquitousItemDownloadingStatusCurrent")
+        })
     }
 
     fn start_download(&self, path: &Path) {
-        let Some(text) = path.to_str() else { return };
-        let url = NSURL::fileURLWithPath(&NSString::from_str(text));
-        let manager = NSFileManager::defaultManager();
-        let mut problem: *mut objc2_foundation::NSError = std::ptr::null_mut();
-        let _: bool = unsafe {
-            msg_send![&*manager, startDownloadingUbiquitousItemAtURL: &*url, error: &mut problem]
-        };
+        autoreleasepool(|_| {
+            let Some(text) = path.to_str() else { return };
+            let url = NSURL::fileURLWithPath(&NSString::from_str(text));
+            let manager = NSFileManager::defaultManager();
+            let mut problem: *mut objc2_foundation::NSError = std::ptr::null_mut();
+            let _: bool = unsafe {
+                msg_send![&*manager, startDownloadingUbiquitousItemAtURL: &*url, error: &mut problem]
+            };
+        })
     }
 }
 

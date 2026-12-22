@@ -1,0 +1,87 @@
+id: cocoa-call-without-autorelease-pool
+valid:
+  - |
+    pub fn read(path: &Path) -> bool {
+        autoreleasepool(|_| {
+            let target = url(path);
+            unsafe { msg_send![&*target, isFileURL] }
+        })
+    }
+  - |
+    fn url(path: &str) -> Retained<NSURL> {
+        NSURL::fileURLWithPath(&NSString::from_str(path))
+    }
+  - |
+    fn watch() {
+        loop {
+            autoreleasepool(|_| {
+                let _: () = unsafe { msg_send![&*COORDINATOR, cancel] };
+            });
+        }
+    }
+  - |
+    pub fn os_label() -> Option<String> {
+        sysctl("kern.osproductversion")
+    }
+  - |
+    pub fn read(path: &Path) {
+        ardia_platform::scheduling::drained(|| {
+            url(path);
+        })
+    }
+  - |
+    fn watch() {
+        loop {
+            drained(|| url(path));
+        }
+    }
+  - |
+    #[test]
+    fn a_thread_without_a_pool() {
+        loop {
+            let _: () = unsafe { msg_send![&*COORDINATOR, cancel] };
+        }
+    }
+  - |
+    #[cfg(test)]
+    pub fn leftover(path: &Path) -> bool {
+        unsafe { msg_send![&*url(path), isFileURL] }
+    }
+invalid:
+  - |
+    pub fn read(path: &Path) -> bool {
+        let target = url(path);
+        unsafe { msg_send![&*target, isFileURL] }
+    }
+  - |
+    impl Ubiquity for ICloudFolders {
+        fn downloading(&self, path: &Path) -> bool {
+            let url = NSURL::fileURLWithPath(&NSString::from_str("x"));
+            resource(&url, "NSURLIsUbiquitousItemKey").is_some()
+        }
+    }
+  - |
+    fn watch() {
+        loop {
+            let _: () = unsafe { msg_send![&*COORDINATOR, cancel] };
+        }
+    }
+  - |
+    fn watch() {
+        autoreleasepool(|_| {
+            loop {
+                let _: () = unsafe { msg_send![&*COORDINATOR, cancel] };
+            }
+        })
+    }
+  - |
+    pub fn watch() {
+        drained(|| loop {
+            url(path);
+        })
+    }
+  - |
+    pub fn read(path: &Path) -> bool {
+        autoreleasepool(|_| url(path));
+        unsafe { msg_send![&*COORDINATOR, isFileURL] }
+    }

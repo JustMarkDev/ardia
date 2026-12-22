@@ -2,6 +2,10 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 pub(crate) fn evaluate(reason: &str) -> bool {
+    objc2::rc::autoreleasepool(|_| ask(reason))
+}
+
+fn ask(reason: &str) -> bool {
     use block2::RcBlock;
     use objc2::msg_send;
     use objc2::rc::Retained;

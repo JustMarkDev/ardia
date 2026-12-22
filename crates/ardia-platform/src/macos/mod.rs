@@ -20,6 +20,10 @@ pub(crate) fn set_thread_role(role: crate::scheduling::ThreadRole) -> std::io::R
     }
 }
 
+pub(crate) fn drained<T>(work: impl FnOnce() -> T) -> T {
+    objc2::rc::autoreleasepool(|_| work())
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{HostCapabilities, NativePlatformCapabilities, OsKind, conformance};
@@ -45,6 +49,43 @@ mod tests {
             ));
             assert!(matches!(current(), QOS_CLASS_UTILITY));
         }))
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn drained_work_leaves_nothing_on_a_thread_without_a_pool() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        use objc2::rc::Retained;
+        use objc2::runtime::NSObject;
+        use objc2::{AnyThread, define_class, msg_send};
+
+        struct Freed(Rc<Cell<bool>>);
+        impl Drop for Freed {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+        define_class!(
+            #[unsafe(super(NSObject))]
+            #[name = "ArdiaDrainedLeftover"]
+            #[ivars = Freed]
+            struct Leftover;
+        );
+
+        std::thread::spawn(|| {
+            let freed = Rc::new(Cell::new(false));
+            let during = crate::scheduling::drained(|| {
+                let object = Leftover::alloc().set_ivars(Freed(freed.clone()));
+                let object: Retained<Leftover> = unsafe { msg_send![super(object), init] };
+                let _ = Retained::autorelease_ptr(object);
+                freed.get()
+            });
+            assert!(!during);
+            assert!(freed.get());
+        })
         .join()
         .unwrap();
     }
