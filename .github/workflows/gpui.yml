@@ -828,7 +828,7 @@ jobs:
   linux-shards:
     name: GPUI Linux shards
     needs: [plan, linux, linux-test]
-    if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run_linux_portable == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -838,10 +838,7 @@ jobs:
           LINUX_RESULT: ${{ needs.linux-test.result }}
           NEED_LINUX: ${{ needs.plan.outputs.run_linux_portable }}
         run: |
-          if [ "$NEED_LINUX" = false ]; then
-            echo "::notice::No portable or Linux crates changed. Skipping Linux tests and report download."
-            exit 0
-          fi
+          [ "$NEED_LINUX" = true ] || { echo "::error::GPUI Linux shards ran unexpectedly with NEED_LINUX=$NEED_LINUX"; exit 1; }
           [ "$BUILD_RESULT" = success ] || { echo "::error::GPUI Linux (x64) build ended $BUILD_RESULT"; exit 1; }
           [ "$LINUX_RESULT" = success ] || { echo "::error::GPUI Linux shards ended $LINUX_RESULT"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -1836,7 +1833,7 @@ jobs:
   windows-shards:
     name: GPUI Windows shards
     needs: [plan, windows-build, windows]
-    if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.windows_tests != 'none' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -1846,10 +1843,7 @@ jobs:
           WINDOWS_RESULT: ${{ needs.windows.result }}
           WINDOWS_TESTS: ${{ needs.plan.outputs.windows_tests }}
         run: |
-          if [ "$WINDOWS_TESTS" = none ]; then
-            echo "::notice::No Windows code or platform inputs changed. Skipping Windows tests and report download."
-            exit 0
-          fi
+          [ "$WINDOWS_TESTS" != none ] || { echo "::error::GPUI Windows shards ran unexpectedly with WINDOWS_TESTS=$WINDOWS_TESTS"; exit 1; }
           [ "$BUILD_RESULT" = success ] || { echo "::error::GPUI Windows (x64) build ended $BUILD_RESULT"; exit 1; }
           [ "$WINDOWS_RESULT" = success ] || { echo "::error::GPUI Windows shards ended $WINDOWS_RESULT"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -1894,6 +1888,7 @@ jobs:
           NEED_MACOS_LINT: ${{ needs.plan.outputs.run_macos_lint }}
           NEED_BUNDLE: ${{ needs.plan.outputs.run_macos_bundle == 'true' && (github.event_name != 'push' || github.ref_type == 'tag') }}
           NEED_WINDOWS_LINT: ${{ needs.plan.outputs.run_windows_lint }}
+          NEED_WINDOWS: ${{ needs.plan.outputs.windows_tests != 'none' }}
         run: |
           set -euo pipefail
           failed=0
@@ -1912,12 +1907,12 @@ jobs:
           check_job "GPUI planner tests" "$NEED_PLANNER_TESTS" "$PLANNER_TESTS_RESULT"
           check_job "GPUI lint (Linux)" "$need_lint" "$LINT_RESULT"
           check_job "GPUI Linux (x64)" "$NEED_LINUX" "$LINUX_RESULT"
-          check_job "GPUI Linux shards" true "$LINUX_SHARDS_RESULT"
+          check_job "GPUI Linux shards" "$NEED_LINUX" "$LINUX_SHARDS_RESULT"
           check_job "GPUI macOS (native)" "$NEED_MACOS" "$MACOS_RESULT"
           check_job "GPUI lint (macOS)" "$NEED_MACOS_LINT" "$MACOS_LINT_RESULT"
           check_job "GPUI macOS bundle" "$NEED_BUNDLE" "$BUNDLE_RESULT"
           check_job "GPUI lint (Windows)" "$NEED_WINDOWS_LINT" "$WINDOWS_LINT_RESULT"
-          check_job "GPUI Windows shards" true "$WINDOWS_SHARDS_RESULT"
+          check_job "GPUI Windows shards" "$NEED_WINDOWS" "$WINDOWS_SHARDS_RESULT"
           exit "$failed"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6

@@ -727,14 +727,52 @@ if [[ -n "$engine_match" ]]; then
   run plutil -replace ArdiaEngineMatch -string "$engine_match" "$contents/Info.plist"
 fi
 styled_icon_dir="$repo/crates/ardia-app/resources"
+styled_icon_stamp() {
+  local name=$1 src="$styled_icon_dir/$1.icon" sdk_ver="" actool_ver="" dev_dir file_hashes
+  dev_dir="$(xcode-select -p 2>/dev/null || true)"
+  if [[ -n "$dev_dir" && -f "$dev_dir/../version.plist" ]]; then
+    sdk_ver="$(plutil -extract ProductBuildVersion raw "$dev_dir/../version.plist" 2>/dev/null || true)"
+  fi
+  if [[ -z "$sdk_ver" ]]; then
+    actool_ver="$(xcrun actool --version 2>/dev/null || true)"
+    if [[ -n "$actool_ver" ]]; then
+      sdk_ver="$(printf '%s\n' "$actool_ver" | shasum -a 256 | awk '{ print $1 }')"
+    fi
+  fi
+  [[ -n "$sdk_ver" ]] || return 1
+  file_hashes="$(cd "$src" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256)" || return 1
+  [[ -n "$file_hashes" ]] || return 1
+  printf 'xcode=%s\n%s\n' "$sdk_ver" "$file_hashes" | shasum -a 256 | awk '{ print $1 }'
+}
 compile_styled_icon() {
-  local name=$1 into
+  local name=$1 cache_root cache_dir cache_stage stale stamp into
+  cache_root="$target_dir/gpui-app-icon/styled/$name"
+  stamp="$(styled_icon_stamp "$name" 2>/dev/null || true)"
+  cache_dir="$cache_root/$stamp"
+  if [[ -n "$stamp" && -f "$cache_dir/Assets.car" && -f "$cache_dir/$name.icns" ]]; then
+    if cp "$cache_dir/Assets.car" "$cache_dir/$name.icns" "$contents/Resources/"; then
+      return 0
+    fi
+  fi
   into="$(mktemp -d "${TMPDIR:-/tmp}/ardia-styled-icon.XXXXXX")" || return 1
   if xcrun actool --compile "$into" --app-icon "$name" --platform macosx \
     --minimum-deployment-target 12.0 --output-partial-info-plist "$into/partial.plist" \
     "$styled_icon_dir/$name.icon" >/dev/null 2>&1 &&
     [[ -f "$into/Assets.car" && -f "$into/$name.icns" ]] &&
     cp "$into/Assets.car" "$into/$name.icns" "$contents/Resources/"; then
+    if [[ -n "$stamp" ]]; then
+      mkdir -p "$cache_root"
+      cache_stage="$(mktemp -d "$cache_root/.stage.XXXXXX" 2>/dev/null || true)"
+      if [[ -n "$cache_stage" ]]; then
+        if [[ ! -e "$cache_dir" ]] && cp "$into/Assets.car" "$into/$name.icns" "$cache_stage/" && mv -n "$cache_stage" "$cache_dir" 2>/dev/null && [[ ! -d "$cache_stage" ]]; then
+          for stale in "$cache_root"/*; do
+            if [[ -d "$stale" && "$stale" != "$cache_dir" ]]; then rm -rf "$stale"; fi
+          done
+        else
+          rm -rf "$cache_stage"
+        fi
+      fi
+    fi
     rm -rf "$into"
     return 0
   fi

@@ -47,10 +47,14 @@ function makeFakeTools(binDir, { failActool = false, build = false, failClone = 
   done
   printf fake-car-%s "$app_icon" > "$out_dir/Assets.car"
   printf fake-icns-%s "$app_icon" > "$out_dir/$app_icon.icns"
-  if [[ -p "$CARGO_TARGET_DIR/icons" ]]; then echo ready > "$CARGO_TARGET_DIR/icons"; fi
   exit 0
 fi
 exit 1`,
+  );
+  writeTool(
+    "xmllint",
+    `if [[ -p "$CARGO_TARGET_DIR/icons" ]]; then echo ready > "$CARGO_TARGET_DIR/icons"; fi
+exec /usr/bin/xmllint "$@"`,
   );
   writeTool("iconutil", `out=""\nwhile [[ $# -gt 0 ]]; do [[ "$1" == -o ]] && { out="$2"; shift 2; } || shift; done\nprintf flat-icns > "$out"`);
   writeTool("otool", `echo "@executable_path/../Frameworks"`);
@@ -877,4 +881,68 @@ test("ARDIACORE_ENGINE_TABLE serves --engine-commit's key, as the Release workfl
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, new RegExp(`download engine ${key.slice(0, 12)} \\(engine-pinned-port, ArdiaCore-${key.slice(0, 12)}-mac-x64\\.tar\\.xz\\)`));
+});
+
+test("compile_styled_icon caches compiled Assets.car and icns under CARGO_TARGET_DIR and invalidates on stamp mismatch", onMac, (t) => {
+  const work = mkdtempSync(join(tmpdir(), "gpui-styled-icon-cache-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const targetDir = join(work, "target");
+  const binDir = join(work, "bin");
+  const actoolLog = join(work, "actool.log");
+  mkdirSync(join(targetDir, "debug"), { recursive: true });
+  mkdirSync(binDir, { recursive: true });
+  writeFileSync(join(targetDir, "debug", "ardia"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  makeFakeTools(binDir);
+  writeFileSync(
+    join(binDir, "xcrun"),
+    `#!/usr/bin/env bash
+if [ "$1" = "actool" ]; then
+  out=""
+  name=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --compile) out="$2"; shift 2 ;;
+      --app-icon) name="$2"; shift 2 ;;
+      --version) echo "actool-fake-1"; exit 0 ;;
+      *) shift ;;
+    esac
+  done
+  echo "compile:$name" >> "${actoolLog}"
+  printf 'car-bytes' > "$out/Assets.car"
+  printf 'icns-bytes' > "$out/$name.icns"
+  exit 0
+fi
+exec /usr/bin/xcrun "$@"
+`,
+    { mode: 0o755 },
+  );
+  const pack = (outName) =>
+    spawnSync("bash", [bundler, "--no-framework", "--skip-build", "--out", swapOut(t, join(work, outName))], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, CARGO_TARGET_DIR: targetDir, PATH: `${binDir}:${process.env.PATH}` },
+    });
+  const first = pack("out-1");
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(readFileSync(actoolLog, "utf8").trim().split("\n").length, 1);
+  const iconRoot = join(targetDir, "gpui-app-icon", "styled", "AppIcon-Dev");
+  const generations = () => readdirSync(iconRoot).filter((entry) => !entry.startsWith("."));
+  assert.equal(generations().length, 1);
+  const cacheDir = join(iconRoot, generations()[0]);
+  assert.equal(readFileSync(join(cacheDir, "Assets.car"), "utf8"), "car-bytes");
+  assert.equal(readFileSync(join(cacheDir, "AppIcon-Dev.icns"), "utf8"), "icns-bytes");
+  const second = pack("out-2");
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(readFileSync(actoolLog, "utf8").trim().split("\n").length, 1);
+  assert.equal(readFileSync(join(work, "out-2", "Ardia.app", "Contents", "Resources", "Assets.car"), "utf8"), "car-bytes");
+  rmSync(cacheDir, { recursive: true, force: true });
+  mkdirSync(join(iconRoot, "stale"), { recursive: true });
+  const siblingRelease = join(targetDir, "gpui-app-icon", "styled", "AppIcon", "keep");
+  mkdirSync(siblingRelease, { recursive: true });
+  const third = pack("out-3");
+  assert.equal(third.status, 0, third.stderr);
+  assert.equal(readFileSync(actoolLog, "utf8").trim().split("\n").length, 2);
+  assert.equal(existsSync(join(iconRoot, "stale")), false);
+  assert.equal(existsSync(siblingRelease), true);
+  assert.equal(generations().length, 1);
 });

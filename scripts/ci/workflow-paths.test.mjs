@@ -901,7 +901,7 @@ test("gpui.yml builds the Windows tests once, runs them in shards by the plan's 
   );
   const shards = text.match(/^  windows-shards:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
   assert.match(shards, /^    needs: \[plan, windows-build, windows\]$/m);
-  assert.match(shards, /if \[ "\$WINDOWS_TESTS" = none \]; then\n[^\n]*\n {12}exit 0\n/);
+  assert.match(shards, /^    if: \$\{\{ always\(\) && !cancelled\(\) && needs\.plan\.result == 'success' && needs\.plan\.outputs\.windows_tests != 'none' \}\}$/m);
   assert.match(shards, /\[ "\$BUILD_RESULT" = success \] \|\| \{ echo "::error::GPUI Windows \(x64\) build ended \$BUILD_RESULT"; exit 1; \}/, "a failed build fails the shard check, not just skips the shards");
   assert.equal(shards.match(/^        if: needs\.plan\.outputs\.windows_tests != 'none'$/gm)?.length, 3);
   const plan = text.match(/^  plan:\n((?: {4}[^\n]*\n|\n)+)/m)?.[1];
@@ -1116,29 +1116,47 @@ test("GPUI aggregators allow planned skips and reject missing jobs and failed re
     assert.equal(result.status, success ? 0 : 1, result.stdout + result.stderr);
     return result.stdout;
   };
-  for (const [job, flags] of [["linux-shards", { NEED_LINUX: "false", LINUX_RESULT: "skipped" }], ["windows-shards", { WINDOWS_TESTS: "none", WINDOWS_RESULT: "skipped" }]]) {
+  for (const [job, cond, okEnv, badEnv] of [
+    [
+      "linux-shards",
+      /if: \$\{\{ always\(\) && !cancelled\(\) && needs\.plan\.result == 'success' && needs\.plan\.outputs\.run_linux_portable == 'true' \}\}/,
+      { NEED_LINUX: "true", BUILD_RESULT: "success", LINUX_RESULT: "success" },
+      { NEED_LINUX: "true", BUILD_RESULT: "success", LINUX_RESULT: "skipped" },
+    ],
+    [
+      "windows-shards",
+      /if: \$\{\{ always\(\) && !cancelled\(\) && needs\.plan\.result == 'success' && needs\.plan\.outputs\.windows_tests != 'none' \}\}/,
+      { WINDOWS_TESTS: "focused", BUILD_RESULT: "success", WINDOWS_RESULT: "success" },
+      { WINDOWS_TESTS: "focused", BUILD_RESULT: "success", WINDOWS_RESULT: "failure" },
+    ],
+  ]) {
     const block = text.split("\n  " + job + ":\n")[1].split("\n\n")[0];
-    assert.match(block, /if: \$\{\{ always\(\) && !cancelled\(\) && needs.plan.result == 'success' \}\}/);
-    assert.match(check(job, flags, true), /::notice::/);
-    check(job, { NEED_LINUX: "true", WINDOWS_TESTS: "focused", LINUX_RESULT: "skipped", WINDOWS_RESULT: "failure" }, false);
+    assert.match(block, cond);
+    check(job, okEnv, true);
+    check(job, badEnv, false);
   }
   const env = {
     NEED_PLANNER_TESTS: "true", PLANNER_TESTS_RESULT: "success",
     NEED_LINUX: "true", LINT_RESULT: "success", LINUX_RESULT: "success", LINUX_SHARDS_RESULT: "success",
     NEED_MACOS_LINT: "false", MACOS_LINT_RESULT: "skipped",
     NEED_MACOS: "false", MACOS_RESULT: "skipped", NEED_BUNDLE: "false", BUNDLE_RESULT: "skipped",
-    NEED_WINDOWS_LINT: "false", WINDOWS_LINT_RESULT: "skipped", WINDOWS_SHARDS_RESULT: "success",
+    NEED_WINDOWS_LINT: "false", WINDOWS_LINT_RESULT: "skipped",
+    NEED_WINDOWS: "false", WINDOWS_SHARDS_RESULT: "skipped",
   };
   assert.match(check("coverage", env, true), /::notice::/);
   check("coverage", { ...env, NEED_PLANNER_TESTS: "false", PLANNER_TESTS_RESULT: "skipped" }, true);
+  check("coverage", { ...env, NEED_LINUX: "false", LINUX_RESULT: "skipped", LINUX_SHARDS_RESULT: "skipped" }, true);
   for (const result of ["skipped", "failure", "cancelled"]) check("coverage", { ...env, PLANNER_TESTS_RESULT: result }, false);
+  for (const result of ["skipped", "failure", "cancelled"]) check("coverage", { ...env, NEED_LINUX: "true", LINUX_SHARDS_RESULT: result }, false);
+  for (const result of ["skipped", "failure", "cancelled"]) check("coverage", { ...env, NEED_WINDOWS: "true", WINDOWS_SHARDS_RESULT: result }, false);
+  check("coverage", { ...env, NEED_WINDOWS: "true", WINDOWS_SHARDS_RESULT: "success" }, true);
   check("coverage", { ...env, NEED_MACOS: "true", MACOS_RESULT: "success" }, true);
   const mac = { ...env, NEED_MACOS: "true", MACOS_RESULT: "success", NEED_MACOS_LINT: "true" };
   check("coverage", { ...mac, MACOS_LINT_RESULT: "success" }, true);
   for (const result of ["skipped", "failure", "cancelled"]) check("coverage", { ...mac, MACOS_LINT_RESULT: result }, false);
   check("coverage", { ...env, NEED_BUNDLE: "true", BUNDLE_RESULT: "success" }, true);
   for (const name of ["NEED_MACOS", "NEED_BUNDLE", "NEED_WINDOWS_LINT"]) check("coverage", { ...env, [name]: "true" }, false);
-  for (const name of ["LINUX_SHARDS_RESULT", "WINDOWS_SHARDS_RESULT", "LINT_RESULT", "LINUX_RESULT"]) check("coverage", { ...env, [name]: "failure" }, false);
+  for (const name of ["LINUX_SHARDS_RESULT", "LINT_RESULT", "LINUX_RESULT"]) check("coverage", { ...env, [name]: "failure" }, false);
 });
 
 test("Linux GPUI consumers wait only for their own architecture's build", () => {
