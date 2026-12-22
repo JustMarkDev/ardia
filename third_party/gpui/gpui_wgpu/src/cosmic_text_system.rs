@@ -191,8 +191,10 @@ impl CosmicTextSystem {
     }
 
     pub fn new(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new();
+        Self::with_font_system(FontSystem::new(), system_font_fallback)
+    }
 
+    pub fn with_font_system(font_system: FontSystem, system_font_fallback: &str) -> Self {
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
             scratch: ShapeBuffer::default(),
@@ -215,22 +217,7 @@ impl CosmicTextSystem {
             "en-US".to_string(),
             cosmic_text::fontdb::Database::new(),
         );
-
-        Self(RwLock::new(CosmicTextSystemState {
-            font_system,
-            scratch: ShapeBuffer::default(),
-            swash_scale_context: ScaleContext::new(),
-            pending_glyph_image: None,
-            loaded_fonts: Vec::new(),
-            loaded_font_ids_by_key: HashMap::default(),
-            variable_fonts: HashMap::default(),
-            fallback_faces: HashMap::default(),
-            synthetic_italic: crate::fast::synthetic_italic::Twins::default(),
-            font_ids_by_family_cache: HashMap::default(),
-            system_font_fallback: system_font_fallback.to_string(),
-            missing_glyph_sink: None,
-            color_emoji_font: None,
-        }))
+        Self::with_font_system(font_system, system_font_fallback)
     }
 }
 

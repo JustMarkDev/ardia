@@ -2,6 +2,8 @@
 mod desktop_font;
 mod dispatcher;
 mod display_connection;
+#[cfg(any(feature = "wayland", feature = "x11"))]
+mod font_index;
 mod headless;
 mod host_loop;
 mod keyboard;
