@@ -499,7 +499,7 @@ impl FolderWatcher {
         release
     }
 
-    pub(super) fn on_its_queue(&self, job: impl FnOnce() + Send + 'static) {
+    pub(crate) fn on_its_queue(&self, job: impl FnOnce() + Send + 'static) {
         self.post(false, move |_| job());
     }
 

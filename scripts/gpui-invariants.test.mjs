@@ -5113,6 +5113,21 @@ test("sidebar docking uses the resting viewport so hover-expanded footer slots c
   assert.deepEqual(rawViewportDockCalls("fn page() { let resting = resting_list_viewport(span.viewport, slot_expansion(w, p)); dock_during(was_docked, resting - measured_room, height, folding); }"), []);
 });
 
+test("only a worker asks a folder watcher whether it is live, because the answer waits for the watcher's own queue", () => {
+  const askers = rust(app).filter((path) => !/\/(?:folder_watch|round_tests)\//.test(path) && /\.watching\(\)/.test(production(read(path))));
+  assert.deepEqual(
+    askers.sort(),
+    [`${app}/plugins/v3/host/fs.rs`, `${app}/sync_engine/folder_watch.rs`, `${app}/user_scripts/worker.rs`],
+    "move the question to the worker that owns the watcher, and let the main thread only leave a request, as sync_engine/folder_watch.rs does",
+  );
+  const sync = production(read(`${app}/sync_engine/folder_watch.rs`));
+  for (const name of ["follow_folder", "sync_coordinator", "stop"]) {
+    const body = functionBody(sync, name);
+    assert.ok(body, `SyncFolderWatch::${name} exists`);
+    assert.doesNotMatch(body, /watcher|\.follow\(|\.watch\(|\.stop\(/, `SyncFolderWatch::${name} runs on the main thread, so it only leaves a request`);
+  }
+});
+
 test("folder_watch only attaches RecursiveMode::Recursive through streams::watches on existing roots", () => {
   const recursiveSites = rust(app).filter((path) => /\bRecursiveMode::Recursive\b/.test(production(read(path))));
   assert.deepEqual(

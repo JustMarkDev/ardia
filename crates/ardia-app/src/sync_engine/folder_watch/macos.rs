@@ -1,5 +1,6 @@
 use super::tests::enabled_engine;
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[test]
 fn cold_registration_rebuilds_a_failed_watcher_once_without_a_status_change() {
@@ -7,19 +8,57 @@ fn cold_registration_rebuilds_a_failed_watcher_once_without_a_status_change() {
     let folder = tempfile::tempdir().unwrap();
     let (_store, engine) = enabled_engine(data.path(), folder.path());
     let watch = SyncFolderWatch::default();
-    let mut attempts = Vec::new();
-    watch.register(&engine, || {
-        let watcher = SyncFolderWatch::watcher(&engine);
-        watcher.refuse_streams(attempts.is_empty());
-        attempts.push(watcher.clone());
+    let attempts = Arc::new(Mutex::new(Vec::new()));
+    let made = Arc::clone(&attempts);
+    let weak = Arc::downgrade(&engine);
+    watch.start_with(&engine, move || {
+        let watcher = SyncFolderWatch::watcher(&weak);
+        let mut made = made.lock();
+        watcher.refuse_streams(made.is_empty());
+        made.push(watcher.clone());
         watcher
     });
+    watch.settle();
+    let attempts = attempts.lock().clone();
     assert_eq!(attempts.len(), 2);
     assert!(!attempts[0].watching());
     assert!(attempts[1].watching());
-    assert_eq!(watch.watched().as_deref(), folder.path().to_str());
     SyncFolderWatch::stop(watch.stop_handle());
+    watch.wait_for_end();
     assert!(!attempts[1].watching());
+}
+
+#[test]
+fn a_sync_toggle_and_a_quit_return_while_the_watchers_queue_is_stuck() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let (_store, engine) = enabled_engine(data.path(), folder.path());
+    let watch = SyncFolderWatch::default();
+    let watcher = SyncFolderWatch::watcher(&Arc::downgrade(&engine));
+    let kept = watcher.clone();
+    watch.start_with(&engine, move || kept.clone());
+    watch.settle();
+    assert!(watcher.watching());
+
+    let gave_up = Arc::new(AtomicBool::new(false));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let late = Arc::clone(&gave_up);
+    watcher.on_its_queue(move || {
+        if held.recv_timeout(Duration::from_secs(5)).is_err() {
+            late.store(true, Ordering::SeqCst);
+        }
+    });
+    let toggled = watch.clone();
+    engine.set_sink(Arc::new(move |_| toggled.follow_folder()));
+    engine.queue_type_synced("bookmarks", false);
+    SyncFolderWatch::stop(watch.stop_handle());
+    assert!(
+        !gave_up.load(Ordering::SeqCst),
+        "the caller waited for the watcher's queue"
+    );
+    release.send(()).unwrap();
+    watch.wait_for_end();
+    assert!(!watcher.watching());
 }
 
 #[test]
@@ -32,29 +71,25 @@ fn failed_switch_to_a_new_folder_drops_the_old_stream_and_retries() {
         Duration::from_millis(25),
         Box::new(|_| {}),
     ));
-    let watch = SyncFolderWatch::default();
-    watch.inner.lock().watcher = Some(watcher.clone());
+    let mut follower = Follower::new(watcher.clone());
 
-    SyncFolderWatch::watch_target(&mut watch.inner.lock(), Some(old_folder.clone()));
-    assert_eq!(watch.watched().as_deref(), Some(old_folder.as_str()));
-    assert!(watcher.watching());
+    assert_eq!(follower.follow(Some(old_folder.clone())), Followed::Started);
+    assert_eq!(
+        follower.follow(Some(old_folder.clone())),
+        Followed::Unchanged
+    );
 
     watcher.refuse_streams(true);
-    SyncFolderWatch::watch_target(&mut watch.inner.lock(), Some(new_folder.clone()));
-    assert!(watch.watched().is_none());
+    assert_eq!(follower.follow(Some(new_folder.clone())), Followed::Failed);
     assert!(!watcher.watching());
 
     watcher.refuse_streams(false);
-    SyncFolderWatch::watch_target(&mut watch.inner.lock(), Some(new_folder.clone()));
-    assert_eq!(watch.watched().as_deref(), Some(new_folder.as_str()));
-    assert!(watcher.watching());
+    assert_eq!(follower.follow(Some(new_folder)), Followed::Started);
 
     watcher.refuse_streams(true);
-    SyncFolderWatch::watch_target(&mut watch.inner.lock(), Some(old_folder));
-    assert!(watch.watched().is_none());
+    assert_eq!(follower.follow(Some(old_folder.clone())), Followed::Failed);
     watcher.refuse_streams(false);
-    watcher.watch(vec![new_folder]);
-    assert!(watcher.watching());
-    SyncFolderWatch::watch_target(&mut watch.inner.lock(), None);
+    assert_eq!(follower.follow(Some(old_folder)), Followed::Started);
+    assert_eq!(follower.follow(None), Followed::Idle);
     assert!(!watcher.watching());
 }

@@ -359,9 +359,9 @@ fn install(
         return;
     }
     let me = coordinator.weak();
-    engine.set_sink(Arc::new(move |engine| {
+    engine.set_sink(Arc::new(move |_| {
         if let Some(coordinator) = me.upgrade() {
-            super::folder_watch::SyncFolderWatch::sync_coordinator(&coordinator, engine);
+            super::folder_watch::SyncFolderWatch::sync_coordinator(&coordinator);
             coordinator.signal.emit(HostTopics::SYNC);
         }
     }));
@@ -742,6 +742,7 @@ mod deferred_choice_tests {
         assert!(cold.wait_by(deadline));
         assert!(running(&app).is_none());
         let watch = app.bridge.lock().sync_init.folder_watch.clone();
+        watch.settle();
         assert_eq!(watch.watched().as_deref(), folder.path().to_str());
         let (saved, receipt) = std::sync::mpsc::channel();
         let during_save = watch.clone();
@@ -756,6 +757,7 @@ mod deferred_choice_tests {
         let (landed, watched) = receipt.try_recv().unwrap();
         assert!(landed);
         assert_eq!(watched.as_deref(), folder.path().to_str());
+        watch.wait_for_end();
         assert!(watch.watched().is_none());
     }
 
