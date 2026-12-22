@@ -169,6 +169,13 @@ class DesktopHostParityTests(unittest.TestCase):
         in_profile = body(self.win_host, r'void Host::CreateTabInProfile\(')
         self.assertIn('core_.OpenNewTab(\n      browser, key, url, container,', in_profile)
 
+    def test_the_host_says_crashes_stay_in_their_profile_only_with_the_patch_that_keeps_them_there(self):
+        info = body(self.win_host, r'base::DictValue Host::Info\(\)')
+        self.assertEqual(info.count('return'), 1)
+        self.assertRegex(info, r'result\.Set\("crashesStayInProfile", true\);\s*return result;')
+        self.assertIn('chromium-win-data-dir-picks-profile.patch', (HERE / 'accepted-patches.txt').read_text().split())
+        self.assertNotIn('crashesStayInProfile', self.host_core)
+
     def test_every_global_the_shared_layer_touches_is_built_on_windows(self):
         windows_patches = set((HERE / 'accepted-patches.txt').read_text().split())
         windows_layer = set((HERE / 'accepted-layer-sources.txt').read_text().split())

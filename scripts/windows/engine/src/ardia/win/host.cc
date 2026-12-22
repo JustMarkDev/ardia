@@ -1193,6 +1193,7 @@ base::DictValue Host::Info() {
   base::DictValue result = core_.BuildHostInfo(params);
   result.Set("chromiumVersion", std::string(version_info::GetVersionNumber()));
   result.Set("keepAlive", KeepAliveActive());
+  result.Set("crashesStayInProfile", true);
   return result;
 }
 

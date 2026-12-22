@@ -133,7 +133,7 @@ test("both ways a session ends mark the run as still alive, since a helper start
     assert.ok(start >= 0, name);
     return text.slice(start, text.indexOf("\n}", start));
   };
-  assert.match(body("crates/ardia-app/src/telemetry_events.rs", "session_ending"), /\{\s*note_still_running\(\);/);
+  assert.match(body("crates/ardia-app/src/telemetry_events.rs", "session_ending"), /^pub fn session_ending\(\) \{\s*note_still_running\(\);/);
   for (const name of ["session_ending_captures", "quit"]) assert.match(body("crates/ardia-app/src/telemetry/mod.rs", name), /telemetry_events::session_ending\(\);/);
 });
 

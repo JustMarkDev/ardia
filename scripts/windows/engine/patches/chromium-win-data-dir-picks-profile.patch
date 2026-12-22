@@ -1,0 +1,214 @@
+--- a/chrome/install_static/user_data_dir.cc
++++ b/chrome/install_static/user_data_dir.cc
+@@ -354,6 +354,51 @@ bool IsHeadlessMode(const std::wstring& command_line) {
+   return ParseLaunchSwitches(command_line).headless;
+ }
+ 
++std::wstring WithoutTrailingSlashes(std::wstring path) {
++  while (!path.empty() && (path.back() == L'\\' || path.back() == L'/'))
++    path.pop_back();
++  return path;
++}
++
++std::wstring ResolvedForComparison(std::wstring path) {
++  for (wchar_t& c : path) {
++    if (c == L'/')
++      c = L'\\';
++  }
++  const std::wstring trimmed = WithoutTrailingSlashes(path);
++  const bool drive = trimmed.size() == 2 && trimmed[1] == L':';
++  return ResolvedFolder(drive ? trimmed + L"\\" : trimmed);
++}
++
++bool SameFolder(const std::wstring& a, const std::wstring& b) {
++  const std::wstring first = ResolvedForComparison(a);
++  const std::wstring second = ResolvedForComparison(b);
++  return first.size() == second.size() && WithinOrSameFolder(first, second);
++}
++
++bool HostsReactNativeApp(const std::wstring& command_line) {
++  const LaunchSwitches switches = ParseLaunchSwitches(command_line);
++  return switches.process_type.empty() && !switches.headless &&
++         switches.shell != L"webui" && ReactNativeAppLibraryBesideExe();
++}
++
++struct ProfileChoice {
++  std::wstring folder;
++  bool end_launch = false;
++};
++
++ProfileChoice ChooseProfile(const std::wstring& named,
++                            bool set_by_policy,
++                            const std::wstring& data_dir,
++                            bool hosts_app) {
++  if (data_dir.empty())
++    return {named};
++  const std::wstring own = WithoutTrailingSlashes(data_dir) + L"\\Chromium";
++  if (named.empty() || (hosts_app && !set_by_policy))
++    return {own};
++  return {named, hosts_app && !SameFolder(named, own)};
++}
++
+ bool VanishedWhileListing(DWORD error) {
+   return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ||
+          error == ERROR_ACCESS_DENIED;
+@@ -515,19 +560,15 @@ bool GetUserDataDirectoryImpl(const std::wstring& command_line,
+ 
+   // Ardia: a launch with its own data directory (ARDIA_DATA_DIR, a test
+   // instance) keeps Chromium's data inside it, as on the Mac.
+-  if (user_data_dir.empty()) {
+-    wchar_t data_dir[MAX_PATH];
+-    DWORD length =
+-        ::GetEnvironmentVariableW(L"ARDIA_DATA_DIR", data_dir, MAX_PATH);
+-    if (length > 0 && length < MAX_PATH) {
+-      user_data_dir.assign(data_dir, length);
+-      while (!user_data_dir.empty() &&
+-             (user_data_dir.back() == '\\' || user_data_dir.back() == '/')) {
+-        user_data_dir.pop_back();
+-      }
+-      user_data_dir.append(L"\\Chromium");
+-    }
++  const std::wstring data_dir = GetEnvironmentString(L"ARDIA_DATA_DIR");
++  const bool hosts_app = HostsReactNativeApp(command_line);
++  const ProfileChoice choice =
++      ChooseProfile(user_data_dir, set_by_policy, data_dir, hosts_app);
++  if (choice.end_launch) {
++    ::TerminateProcess(::GetCurrentProcess(), 1);
++    return false;
+   }
++  user_data_dir = choice.folder;
+ 
+   const bool webui = IsWebUIShellCommandLine(command_line);
+   g_webui_shell_selected_for_user_data_dir = webui;
+@@ -575,6 +616,10 @@ bool GetUserDataDirectoryImpl(const std::wstring& command_line,
+     RefuseWebUIShell();
+     return false;
+   }
++  if (!got_valid_directory && hosts_app && !data_dir.empty()) {
++    ::TerminateProcess(::GetCurrentProcess(), 1);
++    return false;
++  }
+   if (!got_valid_directory) {
+     set_by_policy = false;
+     *invalid_supplied_directory = user_data_dir;
+@@ -600,6 +645,10 @@ bool GetUserDataDirectoryImpl(const std::wstring& command_line,
+   }
+ 
+   *result = MakeAbsoluteFilePath(user_data_dir);
++  if (result->empty() && hosts_app) {
++    ::TerminateProcess(::GetCurrentProcess(), 1);
++    return false;
++  }
+   if (policy_set) {
+     *policy_set = set_by_policy;
+   }
+--- a/chrome/install_static/user_data_dir_win_unittest.cc
++++ b/chrome/install_static/user_data_dir_win_unittest.cc
+@@ -553,6 +553,69 @@ TEST_F(UserDataDir, ArdiaShellPicksTheProfileForEachLaunch) {
+                      false);
+ }
+ 
++TEST_F(UserDataDir, TheDataFolderPicksTheProfileOverTheSwitchForTheApp) {
++  base::ScopedTempDir temp;
++  ASSERT_TRUE(temp.CreateUniqueTempDir());
++  const std::wstring root = temp.GetPath().value();
++  const std::wstring scratch = root + L"\\Scratch";
++  const std::wstring named = root + L"\\Named";
++  const std::wstring own = scratch + L"\\Chromium";
++  const std::wstring naming = L" --user-data-dir=\"" + named + L"\"";
++  const struct {
++    std::wstring command_line;
++    bool app_beside_exe;
++    std::wstring data_dir;
++    std::wstring profile;
++  } cases[] = {
++      {L"m.exe", true, scratch, own},
++      {L"m.exe" + naming, true, scratch, own},
++      {L"m.exe" + naming, true, scratch + L"\\", own},
++      {L"m.exe" + naming, true, L"", named},
++      {L"m.exe --headless" + naming, true, scratch, named},
++      {L"m.exe --type=renderer" + naming, true, scratch, named},
++      {L"m.exe --ardia-shell=rnw" + naming, false, scratch, named},
++  };
++  for (const auto& launch : cases) {
++    SCOPED_TRACE(base::WideToUTF8(launch.command_line));
++    SCOPED_TRACE(base::WideToUTF8(launch.data_dir));
++    base::ScopedEnvironmentVariableOverride data_dir(
++        "ARDIA_DATA_DIR", base::WideToUTF8(launch.data_dir));
++    SetReactNativeAppLibraryPresentForTesting(launch.app_beside_exe);
++    std::wstring result, invalid;
++    ASSERT_TRUE(GetUserDataDirectoryImpl(launch.command_line,
++                                         kFakeInstallConstants, &result,
++                                         &invalid, nullptr));
++    EXPECT_EQ(launch.profile, result);
++    EXPECT_EQ(std::wstring(), invalid);
++  }
++}
++
++TEST_F(UserDataDir, APolicyThatNamesTheDataFoldersOwnProfileStillLaunches) {
++  for (const wchar_t* ending : {L"", L"\\"}) {
++    SCOPED_TRACE(base::WideToUTF8(ending));
++    base::ScopedTempDir temp;
++    ASSERT_TRUE(temp.CreateUniqueTempDir());
++    const std::wstring root = temp.GetPath().value();
++    const std::wstring own = root + L"\\Chromium";
++    base::ScopedEnvironmentVariableOverride data_dir("ARDIA_DATA_DIR",
++                                                     base::WideToUTF8(root));
++    registry_util::RegistryOverrideManager override_manager;
++    std::wstring temp_path;
++    ASSERT_NO_FATAL_FAILURE(
++        override_manager.OverrideRegistry(HKEY_LOCAL_MACHINE, &temp_path));
++    ScopedNTRegistryTestingOverride nt_override(nt::HKLM, temp_path);
++    base::win::RegKey key(HKEY_LOCAL_MACHINE, kPolicyRegistryKey, KEY_WRITE);
++    ASSERT_EQ(ERROR_SUCCESS, key.WriteValue(kUserDataDirRegistryKey,
++                                            (own + ending).c_str()));
++    std::wstring result, invalid;
++    bool policy_set = false;
++    ASSERT_TRUE(GetUserDataDirectoryImpl(L"m.exe", kFakeInstallConstants,
++                                         &result, &invalid, &policy_set));
++    EXPECT_EQ(own, result);
++    EXPECT_TRUE(policy_set);
++  }
++}
++
+ TEST_F(UserDataDir, ArdiaShellTokensMatchCommandLineToArgvW) {
+   for (const ShellSwitchCase& c : kShellSwitchCases) {
+     SCOPED_TRACE(base::WideToUTF8(c.command_line));
+--- a/chrome/app/chrome_crash_reporter_client_win.cc
++++ b/chrome/app/chrome_crash_reporter_client_win.cc
+@@ -134,33 +134,34 @@ bool ChromeCrashReporterClient::ReportingIsEnforcedByPolicy(
+   // Determine whether configuration management allows loading the crash
+   // reporter.
+   // Since the configuration management infrastructure is not initialized at
+   // this point, we read the corresponding registry key directly. The return
+   // status indicates whether policy data was successfully read. If it is true,
+   // |breakpad_enabled| contains the value set by policy.
+   return install_static::ReportingIsEnforcedByPolicy(crashpad_enabled);
+ }
+ 
+ bool ChromeCrashReporterClient::GetCrashDumpLocation(std::wstring* crash_dir) {
+   // By setting the BREAKPAD_DUMP_LOCATION environment variable, an alternate
+   // location to write breakpad crash dumps can be set.
+   // If this environment variable exists, then for the time being,
+   // short-circuit how it's handled on Windows. Honoring this
+   // variable is required in order to symbolize stack traces in
+   // Telemetry based tests: http://crbug.com/40446521.
+-  if (GetAlternativeCrashDumpLocation(crash_dir)) {
++  if (!install_static::ReactNativeAppLibraryBesideExe() &&
++      GetAlternativeCrashDumpLocation(crash_dir)) {
+     return true;
+   }
+ 
+   *crash_dir = install_static::GetCrashDumpLocation();
+   return !crash_dir->empty();
+ }
+ 
+ bool ChromeCrashReporterClient::GetCrashMetricsLocation(
+     std::wstring* metrics_dir) {
+   if (!GetCollectStatsConsent()) {
+     return false;
+   }
+   install_static::GetUserDataDirectory(metrics_dir,
+                                        /*invalid_user_data_directory=*/nullptr,
+                                        /*policy_set=*/nullptr);
+   return !metrics_dir->empty();

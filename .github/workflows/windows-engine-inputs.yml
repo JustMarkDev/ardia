@@ -149,6 +149,7 @@ jobs:
           launch startup-background-test python3 -m unittest discover -s scripts/windows/engine -p startup_background_test.py
           launch launch-switches-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_launch_switches.py
           launch profile-path-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_profile_path_normalization.py
+          launch crash-folder-test python3 -m unittest discover -s scripts/windows/engine/tests -p test_crash_folder.py
           launch_cc profile-op-policy-cc scripts/windows/engine/tests/profile_op_policy_test.cc "$RUNNER_TEMP/profile_op_policy_test"
           launch_cc region-shape-cc scripts/windows/engine/tests/region_shape_test.cc "$RUNNER_TEMP/region_shape_test"
           launch_cc extension-view-policy-cc scripts/windows/engine/tests/extension_view_policy_test.cc "$RUNNER_TEMP/extension_view_policy_test"
