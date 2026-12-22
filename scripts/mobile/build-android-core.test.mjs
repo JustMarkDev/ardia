@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,7 +10,7 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = "scripts/mobile/build-android-core.sh";
 const COPIED = [SCRIPT, "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "packages/mobile-core/android/core.properties", "packages/mobile-core/android/uniffi.toml"];
 const HOST_RUST_ENV = new Set(["CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTC", "RUSTC_WRAPPER", "CARGO", "HOMEBREW_PREFIX"]);
-const onUnix = { skip: process.platform === "win32" && "the Android core builds only on macOS and Linux" };
+const onUnix = { skip: process.platform === "win32" && "the lock tests spawn POSIX shell fixtures" };
 
 const FAKE_CARGO = String.raw`#!/bin/bash
 step="$1"
@@ -254,6 +254,43 @@ test("parallel builds of one checkout never overlap (#12208)", onUnix, async (t)
   const builds = labels.map((label) => box.build(label));
   for (const handle of builds) await finishes(handle, 30000);
   assert.deepEqual(contiguous(box.labels()).sort(), labels);
+});
+
+test("the Windows branch keeps Git Bash path mapping, NDK wrappers, dep-info parsing and host artifact naming", () => {
+  const script = readFileSync(join(repo, SCRIPT), "utf8");
+  assert.match(script, /MINGW\*\|MSYS\*\|CYGWIN\*\) host_tag=windows-x86_64; windows=1/);
+  assert.match(script, /cygpath -m "\$1"/);
+  assert.match(script, /linker="\$toolchain\/bin\/\$\(clang_for "\$triple"\)\.cmd"/);
+  assert.match(script, /cc="\$toolchain\/bin\/clang\$exe"/);
+  assert.match(script, /cxx="\$toolchain\/bin\/clang\+\+\$exe"/);
+  assert.match(script, /ar="\$toolchain\/bin\/llvm-ar\$exe"/);
+  assert.match(script, /ranlib="\$toolchain\/bin\/llvm-ranlib\$exe"/);
+  assert.match(script, /cflags="--target=\$\{triple\}\$\{min_sdk\}/);
+  assert.match(script, /host_lib=ardia_mobile\.dll/);
+  assert.match(script, /tr '\\\\' '\/' \| sed -n "s\|\.\*\(/);
+  assert.match(script, /sed -E 's\|\^\(\[A-Za-z\]:\/\)\?\[\^:\]\*: \*\|\|'/);
+  const strip = script.indexOf('host_artifact="${host_artifact%$\'\\r\'}"');
+  const convert = script.indexOf('host_artifact="$(native_path "$host_artifact")"');
+  assert.ok(strip > 0, "the host artifact strips a trailing CR from python3 on Windows");
+  assert.ok(convert > strip, "the host artifact is stripped before native_path conversion");
+  assert.match(script, /bindgen_config="\$\(native_path "\$module\/uniffi\.toml"\)"/);
+  assert.match(script, /bindgen_lib="\$\(native_path "\$source_lib"\)"/);
+});
+
+test("the Windows Android build inputs check out with LF line endings", () => {
+  const files = [
+    "apps/android/gradlew",
+    "packages/mobile-core/android/core.properties",
+    "packages/mobile-core/android/uniffi.toml",
+    "scripts/ci/rustup.sh",
+    "scripts/lib/cargo-path.sh",
+    "scripts/mobile/build-android-core.sh",
+  ];
+  for (const file of files) {
+    const result = spawnSync("git", ["check-attr", "eol", "--", file], { cwd: repo, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), `${file}: eol: lf`);
+  }
 });
 
 test("every long cargo or rustup step closes the lock fd so an orphan never holds the lock", () => {

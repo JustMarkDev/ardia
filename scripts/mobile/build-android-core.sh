@@ -366,6 +366,7 @@ if len(paths) != 1:
     sys.exit(f"error: expected one host {sys.argv[1]} from Cargo, got {paths}")
 print(paths[0])
 ' "$host_lib")"
+  host_artifact="${host_artifact%$'\r'}"
   host_artifact="$(native_path "$host_artifact")"
   mkdir -p "$out/host"
   cp "$host_artifact" "$out/host/$host_lib.tmp"

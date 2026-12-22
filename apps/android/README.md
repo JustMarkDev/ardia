@@ -11,7 +11,7 @@ Use `-Pardia.core.abis=arm64-v8a` for a phone or `-Pardia.core.abis=x86_64` for 
 `-PardiaBuildRoot=<absolute-directory>` redirects Gradle output.
 On Windows, run the Gradle command from Git Bash with the pinned NDK installed. Gradle finds
 `Git\bin\bash.exe` in the usual Program Files locations or uses `ARDIA_BASH`, and the core build uses the
-NDK's `windows-x86_64` toolchain.
+NDK's `windows-x86_64` toolchain. `.gitattributes` pins the build scripts, `gradlew` and `core.properties` to LF.
 
 The engine and app share Kotlin sources, the design module (`ardia-design`), the launcher, system and shortcut
 resources (`res-launcher`, `res-system`, `res-shortcuts`) and the development key from `packages/phone/android`.

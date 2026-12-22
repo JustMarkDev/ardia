@@ -85,6 +85,34 @@ test("a cargo already on PATH keeps winning when only rustup comes from a fallba
   assert.deepEqual(result.stdout.trim().split("\n"), [path.join(custom, "cargo"), path.join(rust, "rustup")]);
 });
 
+test("ardia_use_rustup_toolchain converts the Windows path printed by rustup which cargo", () => {
+  const { env, rust } = sandbox("windows-rustup", {
+    overrides: {
+      cygpath: String.raw`[[ "$1" == -u && "$2" == 'C:\Fake\toolchain\bin\cargo.exe' ]] || exit 64
+printf '%s\n' "$FAKE_WINDOWS_CARGO"`,
+    },
+  });
+  fs.writeFileSync(
+    path.join(rust, "rustup"),
+    String.raw`#!/bin/bash
+[[ "$1" == which ]] || exit 64
+printf '%s\n' 'C:\Fake\toolchain\bin\'"$2"'.exe'
+exit 0
+`,
+    { mode: 0o755 },
+  );
+  const probe = String.raw`. "$1" && ardia_use_rustup_toolchain . && command -v cargo && printf '%s\n' "$PATH"`;
+  const result = spawnSync("/bin/bash", ["-c", probe, "bash", lib], {
+    cwd: repo,
+    encoding: "utf8",
+    env: { ...env, FAKE_WINDOWS_CARGO: path.join(rust, "cargo") },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const [cargo, pathValue] = result.stdout.trim().split("\n");
+  assert.equal(cargo, path.join(rust, "cargo"));
+  assert.ok(pathValue.startsWith(`${rust}:`), pathValue);
+});
+
 test("ardia_cargo_on_path takes cargo from a custom CARGO_HOME before Homebrew", () => {
   const { env, rust } = sandbox("custom", { rustIn: "cargo-home" });
   fakeRust(path.join(env.HOMEBREW_PREFIX, "opt", "rustup", "bin"));
