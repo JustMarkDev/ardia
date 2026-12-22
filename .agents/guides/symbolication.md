@@ -83,6 +83,21 @@ because the other choice is sending a crash twice or sending one that belongs to
 The engine's dSYMs carry function names only (`symbol_level=0`, no line tables), so names have no file and line.
 For file and line in the app's own code, use `scripts/symbolicate-crash.sh` (atos) on a Mac.
 
+## Ranking causes
+
+`node scripts/telemetry-causes.mjs` ranks what froze, crashed or stopped a page by the people it reached, for the newest
+nightly against the one before it (`--build`, `--against`), as people per 1,000 on that build. It says what share of the
+events has a cause someone can act on. An exception is named by the system calls nearest our code, not by the exception
+machinery above them. An offset means something else in every build, so it is never compared; `--names` turns offsets
+into function names from the published symbols (slow the first time, then cached in `dist/frame-symbols`).
+
+`scripts/queries/` holds saved queries; run one with `node scripts/telemetry-sql.mjs < scripts/queries/<name>.sql`.
+`linux-long-freezes.sql` lists Linux freezes of 5 seconds or more over 7 days, one row per `wait`. Its columns are: wait,
+people, ended, still frozen at 10 s, median seconds, longest seconds, median minutes since the same session's last one,
+main thread and machine processor share, commonest activities, commonest last actions, builds. A freeze over 10 seconds
+can count in both `ended` and `still frozen`. A session sends at most 5 freezes, so a repeating one is undercounted.
+Builds up to 0.2.53-nightly.4 send no `wait`.
+
 ## Builds without a dSYM
 
 0.2.47 and 0.2.48 were built and published on a Mac before #2396 landed, and the build artifacts that held their

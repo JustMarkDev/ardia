@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+const CONNECT_ATTEMPT_MS = 5000;
 const FILE = join(homedir(), ".config/ardia/telemetry.env");
 
 export function telemetryEnv() {
@@ -17,6 +19,7 @@ export function telemetryEnv() {
 export const hasTelemetryEnv = () => existsSync(FILE);
 
 export async function clickhouse(query) {
+  setDefaultAutoSelectFamilyAttemptTimeout(CONNECT_ATTEMPT_MS);
   const env = telemetryEnv();
   const res = await fetch(env.CLICKHOUSE_URL, {
     method: "POST",
