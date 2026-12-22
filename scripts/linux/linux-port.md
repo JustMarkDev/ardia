@@ -3226,11 +3226,6 @@ These were open at the time of the PR.
     modification date), and the downloads list keeps the entry;
   - the `extensions.installFailed` event. The Mac sends it when a `.crx` dropped on the window fails to install
     (`ArdiaHostEngineDelegate.mm`); Linux has no dropped-`.crx` install to fail, so it needs that install path first;
-  - performance recording (`engine.beginTracing`, `endTracing`, `isTracing`). It isn't a shared service: the Mac's is
-    Objective-C in its own layer (`engine/ardiacore/src/ardia/core/ardiacore_engine_tracing.mm`, about 150 lines over
-    `content::TracingController`, which Linux has too). Its only caller is the problem report sheet's slow-page
-    recording, which Linux never opens (see Report a Problem), so a port would advertise a call nothing uses. Port it
-    with the report sheet.
 - **Profiles.** Deleting the data of an engine profile that was loaded in this run waits for the next launch
   (Profiles and private windows › Deleting a profile's data). In a window that shows several engine profiles:
   - a page's own fullscreen in a companion's tab makes only its viewport fullscreen, not the window;

@@ -965,12 +965,19 @@ mod tests {
             }
         }
 
-        fn engine_call(&self, name: &ServiceName, profile: &str, _: ServiceArgs) -> Reply<Value> {
+        fn engine_call(
+            &self,
+            name: &ServiceName,
+            profile: &str,
+            args: ServiceArgs,
+        ) -> Reply<Value> {
             self.0
                 .calls
                 .lock()
                 .push((name.as_str().into(), json!({ "profile": profile }), 0));
-            Reply::ok(json!({ "ok": true }))
+            let call = format!("{} {}", name.as_str(), args.as_str());
+            let answer = self.0.answers.lock().get(&call).cloned();
+            Reply::ok(answer.unwrap_or_else(|| json!({ "ok": true })))
         }
 
         fn engine_call_secret(
@@ -1848,11 +1855,36 @@ mod tests {
     }
 
     #[test]
+    fn tracing_is_one_engine_service_on_every_backend() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let s = setup_backend(backend, true);
+            answer(&s.host, "ac_tracing_begin {}", json!({ "started": true }));
+            answer(
+                &s.host,
+                r#"ac_tracing_end {"keep":true}"#,
+                json!({ "path": "/trace.json" }),
+            );
+            answer(
+                &s.host,
+                r#"ac_tracing_end {"keep":false}"#,
+                json!({ "path": null }),
+            );
+            assert_eq!(s.engine.begin_tracing().block(), Ok(true));
+            assert_eq!(
+                s.engine.end_tracing(true).block(),
+                Ok(Some("/trace.json".to_owned()))
+            );
+            assert_eq!(s.engine.end_tracing(false).block(), Ok(None));
+            assert_eq!(s.engine.unsupported_ops(), 0);
+        }
+    }
+
+    #[test]
     fn unsupported_ops_are_counted_once_per_hit_on_v1_and_v2() {
         let v1 = setup(false);
         assert_eq!(v1.engine.unsupported_ops(), 0);
         assert!(matches!(
-            v1.engine.query(EngineQuery::IsTracing),
+            v1.engine.query(EngineQuery::PictureInPictureCloses),
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(v1.engine.unsupported_ops(), 1);
@@ -1919,14 +1951,18 @@ mod tests {
 
         let v2 = setup(true);
         let unsupported = json!({ "error": "unsupported" });
-        answer(&v2.host, "engine.op isTracing", unsupported.clone());
+        answer(
+            &v2.host,
+            "engine.op pictureInPictureCloses",
+            unsupported.clone(),
+        );
         answer(&v2.host, "profile.op info", unsupported.clone());
         answer(&v2.host, "profile.op fetchIcon", unsupported.clone());
         answer(&v2.host, "tab.op askBeforeLeaving", unsupported.clone());
         answer(&v2.host, "tab.call ", unsupported);
 
         assert!(matches!(
-            v2.engine.query(EngineQuery::IsTracing),
+            v2.engine.query(EngineQuery::PictureInPictureCloses),
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(v2.engine.unsupported_ops(), 1);

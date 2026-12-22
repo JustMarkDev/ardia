@@ -11,11 +11,6 @@
       "status": "macOS-only",
       "reason": "macOS NSApplicationDelegate::applicationShouldTerminate hook; desktop hosts run quit confirmation via app.quit"
     },
-    "engine.beginTracing": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Engine tracing start op is not wired in LinuxAppHost::DispatchEngineOp"
-    },
     "engine.closeCastDialog": {
       "status": "tracked",
       "issue": 13141,
@@ -34,20 +29,10 @@
       "issue": 13139,
       "reason": "WebUSB/Bluetooth/HID device chooser action op is not wired in LinuxAppHost::DispatchEngineOp"
     },
-    "engine.endTracing": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Engine tracing stop op is not wired in LinuxAppHost::DispatchEngineOp"
-    },
     "engine.holdTabsForCli": {
       "status": "tracked",
       "issue": 5077,
       "reason": "CLI tab sleep hold op is not wired in LinuxAppHost::DispatchEngineOp"
-    },
-    "engine.isTracing": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Engine tracing state query is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.nativeDisplayPicker": {
       "status": "macOS-only",
@@ -299,11 +284,6 @@
       "status": "macOS-only",
       "reason": "macOS NSApplicationDelegate::applicationShouldTerminate hook; desktop hosts run quit confirmation via app.quit"
     },
-    "engine.beginTracing": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Engine tracing start op is not wired in Windows Host::DispatchEngineOp"
-    },
     "engine.closeCastDialog": {
       "status": "tracked",
       "issue": 13141,
@@ -322,20 +302,10 @@
       "issue": 13139,
       "reason": "WebUSB/Bluetooth/HID device chooser action op is not wired in Windows Host::DispatchEngineOp"
     },
-    "engine.endTracing": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Engine tracing stop op is not wired in Windows Host::DispatchEngineOp"
-    },
     "engine.holdTabsForCli": {
       "status": "tracked",
       "issue": 5077,
       "reason": "CLI tab sleep hold op is not wired in Windows Host::DispatchEngineOp"
-    },
-    "engine.isTracing": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Engine tracing state query is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.nativeDisplayPicker": {
       "status": "macOS-only",

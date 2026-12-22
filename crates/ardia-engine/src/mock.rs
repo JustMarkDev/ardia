@@ -579,6 +579,10 @@ impl MockBrowserEngine {
         std::mem::take(&mut self.state.lock().calls)
     }
 
+    pub fn is_tracing(&self) -> bool {
+        self.state.lock().tracing
+    }
+
     pub fn page_script(&self) -> Option<String> {
         self.state.lock().page_script.clone()
     }
@@ -1231,7 +1235,6 @@ impl BrowserEngine for MockBrowserEngine {
             EngineQuery::DesktopCaptureAudio => json!({ "system": false, "application": false }),
             EngineQuery::PagesPickDisplayMedia => json!(state.pages_pick_display_media),
             EngineQuery::NativeDisplayPicker => json!(state.native_display_picker),
-            EngineQuery::IsTracing => json!(state.tracing),
             EngineQuery::TestExternalLaunches | EngineQuery::TestChooserEvents => json!([]),
         })
     }

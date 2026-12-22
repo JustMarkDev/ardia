@@ -122,12 +122,6 @@ ARDIACORE_EXPORT
                      marked:(NSMutableIndexSet*)marked;
 @end
 
-@interface ArdiaCoreEngine (Tracing)
-+ (void)beginTracing:(void (^)(BOOL started))completion;
-+ (void)endTracing:(BOOL)keep completion:(void (^)(NSString* _Nullable path))completion;
-@property(class, readonly) BOOL isTracing;
-@end
-
 ARDIACORE_EXPORT
 @interface ArdiaCoreProfile : NSObject
 @property(readonly) NSString* name;

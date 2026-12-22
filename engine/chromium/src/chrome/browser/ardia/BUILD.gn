@@ -144,6 +144,7 @@ ardia_sources = [
   "ac_tab_restore_history.cc",
   "ac_tab_restore_internal.h",
   "ac_tabs.cc",
+  "ac_tracing.cc",
   "ac_zoom.cc",
   "pip/ac_pip_controls.cc",
   "pip/ac_pip_controls.h",

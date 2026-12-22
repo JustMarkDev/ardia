@@ -4,7 +4,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use ardia_engine::{BrowserEngine, EngineQuery, Reply as EngineReply};
 use ardia_state::windows::WindowKind;
 use ardia_state::{Action, BrowserStore, NewTab, WindowId};
 use ardia_ui::report::identity::anonymous_identity;
@@ -315,13 +314,6 @@ pub trait EngineTracer: Send + Sync {
     fn end(&self, keep: bool, done: TraceEnded);
 }
 
-pub fn begin_reply(engine: &dyn BrowserEngine) -> Option<EngineReply<bool>> {
-    let busy = engine
-        .query(EngineQuery::IsTracing)
-        .map_or(true, |v| v.as_bool().unwrap_or(false));
-    (!busy).then(|| engine.begin_tracing())
-}
-
 pub struct MainThreadTracer {
     pub coordinator: std::sync::Weak<crate::coordinator::AppCoordinator>,
 }
@@ -331,12 +323,13 @@ impl EngineTracer for MainThreadTracer {
         let Some(coordinator) = self.coordinator.upgrade() else {
             return done(false);
         };
-        coordinator.post(
-            move |c| match c.engine().and_then(|e| begin_reply(e.as_ref())) {
-                None => done(false),
-                Some(reply) => c.spawn(async move { done(reply.await.unwrap_or(false)) }),
-            },
-        );
+        coordinator.post(move |c| match c.engine() {
+            None => done(false),
+            Some(engine) => {
+                let reply = engine.begin_tracing();
+                c.spawn(async move { done(reply.await.unwrap_or(false)) });
+            }
+        });
     }
 
     fn end(&self, keep: bool, done: TraceEnded) {
@@ -1417,6 +1410,7 @@ impl crate::coordinator::AppCoordinator {
 mod tests {
     use super::*;
     use crate::net::stub::{StubTransport, json as reply};
+    use ardia_engine::BrowserEngine;
     use ardia_ui::report::state::ReportSource;
     use std::cell::RefCell;
 
@@ -1538,10 +1532,7 @@ mod tests {
 
     impl EngineTracer for DirectTracer {
         fn begin(&self, done: TraceBegun) {
-            let started = begin_reply(self.0.as_ref())
-                .and_then(|reply| futures::executor::block_on(reply).ok())
-                .unwrap_or(false);
-            done(started);
+            done(futures::executor::block_on(self.0.begin_tracing()).unwrap_or(false));
         }
 
         fn end(&self, keep: bool, done: TraceEnded) {
@@ -1684,14 +1675,7 @@ mod tests {
         assert!(hub.view().draft.trace);
         hub.plan_recording().expect("plan");
         assert_eq!(hub.view().trace, TraceState::Tracing);
-        let tracing = || {
-            engine
-                .query(EngineQuery::IsTracing)
-                .ok()
-                .and_then(|v| v.as_bool())
-                == Some(true)
-        };
-        assert!(tracing(), "tracing began");
+        assert!(engine.is_tracing(), "tracing began");
         let backend = MockBackend::new();
         hub.recording_started(false, backend);
         hub.recording_tick(5.0);
@@ -1699,7 +1683,7 @@ mod tests {
         hub.recording_tick(f64::from(TRACE_MAX_SECONDS));
         hub.settle();
         assert_eq!(hub.view().trace, TraceState::Failed);
-        assert!(!tracing());
+        assert!(!engine.is_tracing());
         hub.command(ReportCommand::DiscardRecording);
         let _ = futures::executor::block_on(engine.begin_tracing());
         hub.plan_recording().expect("plan while busy");
@@ -1708,6 +1692,8 @@ mod tests {
             TraceState::Failed,
             "a busy engine fails the trace"
         );
+        hub.command(ReportCommand::DiscardRecording);
+        assert!(engine.is_tracing(), "the other trace keeps running");
     }
 
     #[test]

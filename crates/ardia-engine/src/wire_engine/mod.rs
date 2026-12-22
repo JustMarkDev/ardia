@@ -206,18 +206,12 @@ macro_rules! delegate_wire_engine_methods {
         }
 
         fn begin_tracing(&self) -> Reply<bool> {
-            use crate::wire_engine::{WireTarget::Engine, WireTransport};
-            self.wire_async_field(Engine, "beginTracing", "started", serde_json::json!({ "op": "beginTracing" }))
+            self.call_service("ac_tracing_begin", "", "{}").field("started")
         }
 
         fn end_tracing(&self, keep: bool) -> Reply<Option<String>> {
-            use crate::wire_engine::{WireTarget::Engine, WireTransport};
-            self.wire_async_field(
-                Engine,
-                "endTracing",
-                "path",
-                serde_json::json!({ "op": "endTracing", "keep": keep }),
-            )
+            self.call_service("ac_tracing_end", "", &serde_json::json!({ "keep": keep }).to_string())
+                .field("path")
         }
 
         fn delete_profile(&self, profile: EngineProfileId) -> Reply<bool> {
