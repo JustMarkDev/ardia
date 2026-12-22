@@ -477,6 +477,20 @@ fn popping_out_a_shared_top_app_keeps_the_tile_and_page_independent() {
 }
 
 #[test]
+fn popping_out_a_top_app_keeps_the_tabs_it_opened_on_its_page() {
+    let mut w = World::new();
+    let current = "https://app.example.com/settings";
+    let (window, live) = pinned_at(&mut w, HOME, current);
+    let child = w.open_child(&window, &live, "https://child.example.com/", true);
+    assert_eq!(w.state.tabs[&child].opener_id.as_ref(), Some(&live));
+    w.act(Action::PopOutTopApp { tab: live.clone() });
+    assert_ne!(copy_in(&w, &window, HOME), Some(live.clone()));
+    assert_eq!(w.state.tabs[&live].url, current);
+    assert_eq!(w.state.tabs[&child].opener_id, Some(live));
+    check_invariants(&w.state);
+}
+
+#[test]
 fn a_shared_list_copy_keeps_the_tabs_own_reopen_choice() {
     let mut w = World::new();
     let (_, p) = pinned_at(&mut w, HOME, AWAY);

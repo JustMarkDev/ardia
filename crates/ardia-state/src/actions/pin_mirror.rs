@@ -305,7 +305,7 @@ fn split_sig(v: &SplitView) -> String {
     )
 }
 
-fn pinned_section(s: &BrowserState, w: &BrowserWindow, profile: &ProfileId) -> Section {
+pub(super) fn pinned_section(s: &BrowserState, w: &BrowserWindow, profile: &ProfileId) -> Section {
     with_splits(s, w, section_of(s, w, profile))
 }
 

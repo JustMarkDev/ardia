@@ -1128,7 +1128,7 @@ impl Tx<'_> {
         Ok(())
     }
 
-    fn mirrored_copy(&self, window: &WindowId, tab: &Tab) -> Option<TabId> {
+    pub(super) fn mirrored_copy(&self, window: &WindowId, tab: &Tab) -> Option<TabId> {
         self.s
             .windows
             .get(window)?

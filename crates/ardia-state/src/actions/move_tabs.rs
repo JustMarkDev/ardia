@@ -1,5 +1,8 @@
+use super::pin_mirror::is_regular;
 use super::*;
 use crate::group_carry::{Carry, carry_plan, held_by};
+
+mod pins;
 
 impl Tx<'_> {
     pub(super) fn move_tabs(
@@ -95,10 +98,23 @@ impl Tx<'_> {
         index: usize,
     ) -> Result<(), ActionError> {
         let carried = self.groups_held_by(tabs);
-        for (i, tab) in tabs.iter().enumerate() {
-            self.move_tab(tab, window, index.saturating_add(i))?;
+        let before = self.landing_before(tabs, window, index);
+        let emptied = self.moves_whole_window(tabs);
+        let mut pins = Vec::new();
+        for tab in tabs {
+            if let Some(landed) = self.move_pin(tab, window)? {
+                pins.push(landed);
+                continue;
+            }
+            let at = before.as_ref().and_then(|b| {
+                let w = self.s.windows.get(window)?;
+                w.tab_ids.iter().position(|t| t == b)
+            });
+            self.move_tab(tab, window, at.unwrap_or(usize::MAX))?;
         }
+        self.place_pins(&pins, window, before.as_ref())?;
         self.land_carried_groups(window, &carried);
+        self.close_emptied(emptied);
         Ok(())
     }
 
@@ -120,6 +136,12 @@ impl Tx<'_> {
     }
 
     pub(super) fn land_carried_groups(&mut self, window: &WindowId, carried: &[Arc<TabGroup>]) {
+        let mirrored = is_regular(self.s.windows.get(window));
+        let carried: Vec<Arc<TabGroup>> = carried
+            .iter()
+            .filter(|g| !(g.pinned && mirrored))
+            .cloned()
+            .collect();
         if carried.is_empty() {
             return;
         }

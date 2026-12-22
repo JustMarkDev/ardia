@@ -177,14 +177,16 @@ fn cross_message(state: &ardia_state::BrowserState, release: Release, tabs: Vec<
                     .window(landing.window.as_str())
                     .and_then(|w| w.tab_ids.get(i).cloned())
             });
-            Msg::Stores(vec![
-                Action::MoveTabs {
-                    tabs,
-                    window: landing.window,
-                    before,
-                },
-                Action::ActivateTab { tab: last },
-            ])
+            let stays = state
+                .tab(last.as_str())
+                .is_some_and(|t| t.window_id == landing.window);
+            let moved = Action::MoveTabs {
+                tabs,
+                window: landing.window,
+                before,
+            };
+            let shown = stays.then_some(Action::ActivateTab { tab: last });
+            Msg::Stores(std::iter::once(moved).chain(shown).collect())
         }
         Release::Outside { at, .. } => Msg::TearOff { tabs, at },
     }
@@ -233,6 +235,29 @@ mod tests {
                 release,
             );
             assert_eq!(message.is_some(), index == 2);
+        }
+    }
+
+    #[gpui::test]
+    fn only_a_drop_in_its_own_window_asks_to_show_the_tab(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::Browser;
+        use ardia_state::windows::WindowKind;
+
+        let source = Browser::open(cx);
+        let tab = source.active();
+        let other = source.host.open_window(WindowKind::Main, None).unwrap();
+        for (window, asks) in [(source.window.clone(), true), (other, false)] {
+            let release = Release::Across(Landing {
+                window,
+                tab: tab.clone(),
+                index: None,
+            });
+            let Msg::Stores(actions) = cross_message(&source.state(), release, vec![tab.clone()])
+            else {
+                panic!("the drop moved nothing")
+            };
+            let shows = |a: &Action| matches!(a, Action::ActivateTab { .. });
+            assert_eq!(actions.iter().any(shows), asks);
         }
     }
 

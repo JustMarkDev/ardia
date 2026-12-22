@@ -2,16 +2,14 @@ use crate::common::{World, check_invariants, reloaded};
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::arrangement::Arrangement;
 use ardia_state::ids::IdGen;
-use ardia_state::model::{Orientation, TabPin};
+use ardia_state::model::{Orientation, PageKind, TabPin};
 use ardia_state::state::BrowserState;
 use ardia_state::windows::WindowKind;
 use ardia_state::{GroupId, TabId, WindowId};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 type Row = (String, Vec<String>);
-
-const PAGE_LOST: &str = "a page was lost";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Layout {
@@ -44,15 +42,13 @@ fn rows(s: &BrowserState, window: &WindowId) -> Vec<Row> {
         .collect()
 }
 
-fn pinned_urls(s: &BrowserState, window: &WindowId) -> Vec<String> {
-    let mut urls: Vec<String> = s.windows[window]
+fn pins(s: &BrowserState, window: &WindowId) -> Vec<(Row, Option<TabPin>)> {
+    s.windows[window]
         .tab_ids
         .iter()
         .filter(|id| s.in_pinned_container(id.as_str()))
-        .map(|id| s.tabs[id].url.clone())
-        .collect();
-    urls.sort();
-    urls
+        .map(|id| (row(s, id), s.tabs[id].pin.clone()))
+        .collect()
 }
 
 fn pages(s: &BrowserState) -> Vec<(TabId, String)> {
@@ -61,6 +57,13 @@ fn pages(s: &BrowserState) -> Vec<(TabId, String)> {
         .filter(|t| t.page.has_page() && !t.url.is_empty())
         .map(|t| (t.id.clone(), t.url.clone()))
         .collect()
+}
+
+struct Want {
+    here: Vec<Row>,
+    elsewhere: BTreeMap<WindowId, Vec<Row>>,
+    pins: Vec<(Row, Option<TabPin>)>,
+    shown: String,
 }
 
 fn dropped_rows(
@@ -84,55 +87,141 @@ fn dropped_rows(
         .collect()
 }
 
+fn dropped_pins(
+    before: &BrowserState,
+    action: &Action,
+    moved: &[TabId],
+    to: &WindowId,
+) -> Vec<(Row, Option<TabPin>)> {
+    let order = &before.windows[to].tab_ids;
+    let copies: Vec<TabId> = moved
+        .iter()
+        .filter(|t| before.in_pinned_container(t.as_str()))
+        .map(|t| {
+            let same = |c: &&TabId| before.tabs[*c].url == before.tabs[t].url;
+            order.iter().find(same).expect("a copy of the pin").clone()
+        })
+        .collect();
+    let at = match action {
+        Action::MoveTab { index, .. } => *index,
+        Action::MoveTabs {
+            before: Some(before),
+            ..
+        } => order.iter().position(|t| t == before).expect("an anchor"),
+        _ => usize::MAX,
+    };
+    let anchor = order.iter().skip(at).find(|t| !copies.contains(t));
+    if copies.is_empty() {
+        return pins(before, to);
+    }
+    let mut inside = before.clone();
+    let action = Action::MoveTabs {
+        tabs: copies,
+        window: to.clone(),
+        before: anchor.cloned(),
+    };
+    inside
+        .apply(action, 1, &IdGen::with_launch("inside"))
+        .expect("a move inside one window");
+    pins(&inside, to)
+}
+
+fn wanted(
+    before: &BrowserState,
+    action: &Action,
+    moved: &[TabId],
+    (from, to): (&WindowId, &WindowId),
+) -> Want {
+    let here = dropped_rows(before, action, moved, to);
+    let shared = before.settings.share_tabs_across_windows;
+    let elsewhere = before
+        .windows
+        .keys()
+        .filter(|w| *w != to)
+        .map(|w| {
+            let mut left = rows(before, w);
+            if w == from {
+                left.retain(|(url, _)| !moved.iter().any(|t| before.tabs[t].url == *url));
+            }
+            (w.clone(), if shared { here.clone() } else { left })
+        })
+        .collect();
+    Want {
+        here,
+        elsewhere,
+        pins: dropped_pins(before, action, moved, to),
+        shown: before.tabs[moved.last().expect("a moved tab")].url.clone(),
+    }
+}
+
 fn problems(
     before: &BrowserState,
     after: &BrowserState,
-    want: &[Row],
-    shown: &str,
+    want: &Want,
     to: &WindowId,
 ) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     let got = rows(after, to);
-    if got != want {
+    if got != want.here {
         out.push((
             "the receiving window lists it elsewhere",
-            format!("{got:?}, not {want:?}"),
+            format!("{got:?}, not {:?}", want.here),
         ));
     }
-    for window in after.windows.keys().filter(|w| *w != to) {
+    for window in after.windows.keys() {
         let other = rows(after, window);
-        if other != got {
-            out.push(("the windows disagree", format!("{window} lists {other:?}")));
+        if window != to && other != want.elsewhere[window] {
+            out.push((
+                "another window's list is wrong",
+                format!("{window} lists {other:?}"),
+            ));
         }
-        let pins = pinned_urls(after, window);
-        if pins != pinned_urls(before, window) {
-            out.push(("the pins changed", format!("{window} pins {pins:?}")));
+        let kept = pins(after, window);
+        if kept != want.pins {
+            out.push((
+                "the pins are wrong",
+                format!("{window} pins {kept:?}, not {:?}", want.pins),
+            ));
+        }
+        let mut seen = HashSet::new();
+        let pinned = kept.iter().map(|((url, _), _)| url);
+        for url in other.iter().map(|(url, _)| url).chain(pinned) {
+            if !seen.insert(url) {
+                out.push((
+                    "a tab is listed twice",
+                    format!("{window} lists {url} twice"),
+                ));
+            }
         }
     }
     let live = pages(after);
     for (id, url) in pages(before) {
         let kept = live.iter().any(|(page, _)| *page == id);
         if !kept {
-            out.push((PAGE_LOST, format!("{url} on {id}")));
+            out.push(("a page was lost", format!("{url} on {id}")));
         }
         if live.iter().filter(|(_, u)| *u == url).count() > 1 {
             out.push(("a page opened twice", url));
         }
     }
     let active = after.active_tab(to.as_str()).map(|t| t.url.clone());
-    if active.as_deref() != Some(shown) {
+    if active.as_deref() != Some(want.shown.as_str()) {
         out.push((
             "the receiving window shows another tab",
-            format!("{active:?}, not {shown}"),
+            format!("{active:?}, not {}", want.shown),
         ));
     }
     out
 }
 
 fn world(count: usize, layout: Layout) -> (World, Vec<WindowId>) {
+    world_sharing(count, layout, true)
+}
+
+fn world_sharing(count: usize, layout: Layout, shared: bool) -> (World, Vec<WindowId>) {
     let mut w = World::new();
     let ids: Vec<WindowId> = (0..count).map(|_| w.open()).collect();
-    w.set_setting("shareTabsAcrossWindows", true);
+    w.set_setting("shareTabsAcrossWindows", shared);
     w.open_tab(&ids[0], "one.com");
     w.open_tab(&ids[1], "two.com");
     w.open_tab(&ids[2 % count], "three.com");
@@ -153,20 +242,27 @@ fn world(count: usize, layout: Layout) -> (World, Vec<WindowId>) {
         w.open_tab(&ids[0], "last.com");
     }
     if layout == Layout::Pinned {
-        let line = w.open_tab(&ids[0], "row.com");
-        w.set_pin(&line, Some(TabPin::Row));
-        let tile = w.open_tab(&ids[1], "tile.com");
-        w.set_pin(&tile, Some(TabPin::TILE));
-        let kept = w.open_tab(&ids[0], "kept.com");
+        for (url, at, pin) in [
+            ("row.com", 0, TabPin::Row),
+            ("line.com", 1, TabPin::Row),
+            ("tile.com", 1, TabPin::TILE),
+            ("app.com", 0, TabPin::TILE),
+        ] {
+            let tab = w.open_tab(&ids[at], url);
+            w.set_pin(&tab, Some(pin));
+        }
+        let kept = ["kept.com", "held.com"].map(|url| w.open_tab(&ids[0], url));
         w.act(Action::GroupTabs {
-            tabs: vec![kept],
+            tabs: kept.to_vec(),
             name: "Kept".into(),
             pinned: true,
         });
     }
     for id in &ids {
-        assert_eq!(rows(&w.state, id), rows(&w.state, &ids[0]));
-        assert_eq!(pinned_urls(&w.state, id), pinned_urls(&w.state, &ids[0]));
+        if shared {
+            assert_eq!(rows(&w.state, id), rows(&w.state, &ids[0]));
+        }
+        assert_eq!(pins(&w.state, id), pins(&w.state, &ids[0]));
     }
     (w, ids)
 }
@@ -216,10 +312,7 @@ fn moves(
             out.push((action, vec![tab.clone()]));
         }
     }
-    let folders = s
-        .groups
-        .values()
-        .filter(|g| g.window_id == *from && !g.pinned);
+    let folders = s.groups.values().filter(|g| g.window_id == *from);
     for g in folders {
         out.extend(together(s, to, &g.tab_ids));
         let action = Action::MoveGroupToWindow {
@@ -232,7 +325,11 @@ fn moves(
 }
 
 fn walk(count: usize, layout: Layout, restored: bool, pairs: bool) {
-    let (mut w, ids) = world(count, layout);
+    walk_sharing(count, layout, restored, pairs, true);
+}
+
+fn walk_sharing(count: usize, layout: Layout, restored: bool, pairs: bool, shared: bool) {
+    let (mut w, ids) = world_sharing(count, layout, shared);
     if restored {
         w = World::from_state(reloaded(&w.state, w.now));
         w.ids = IdGen::with_launch("restored");
@@ -262,13 +359,8 @@ fn walk(count: usize, layout: Layout, restored: bool, pairs: bool) {
                     .apply(action.clone(), w.now + 1, &w.ids)
                     .unwrap_or_else(|e| panic!("{action:?} failed: {e}"));
                 check_invariants(&after);
-                let want = dropped_rows(&start, &action, &moved, to);
-                let shown = start.tabs[moved.last().expect("a moved tab")].url.clone();
-                let pinned = moved.iter().any(|t| start.in_pinned_container(t.as_str()));
-                let checked = problems(&start, &after, &want, &shown, to)
-                    .into_iter()
-                    .filter(|(what, _)| !pinned || *what == PAGE_LOST);
-                for (what, detail) in checked {
+                let want = wanted(&start, &action, &moved, (from, to));
+                for (what, detail) in problems(&start, &after, &want, to) {
                     let seen = found.entry(what).or_insert_with(|| {
                         let had = rows(&start, to);
                         (
@@ -286,7 +378,7 @@ fn walk(count: usize, layout: Layout, restored: bool, pairs: bool) {
     assert!(tried > 0);
     assert!(
         found.is_empty(),
-        "{layout:?}, {count} windows, {tried} moves: {found:#?}"
+        "{layout:?}, {count} windows, shared {shared}, {tried} moves: {found:#?}"
     );
 }
 
@@ -304,8 +396,10 @@ fn every_move_with_folders_keeps_the_tabs_where_they_were_dropped() {
 
 #[test]
 fn every_move_with_pinned_tabs_keeps_the_tabs_where_they_were_dropped() {
-    walk(2, Layout::Pinned, false, true);
-    walk(3, Layout::Pinned, false, false);
+    for shared in [true, false] {
+        walk_sharing(2, Layout::Pinned, false, true, shared);
+        walk_sharing(3, Layout::Pinned, false, false, shared);
+    }
 }
 
 #[test]
@@ -314,13 +408,20 @@ fn every_move_after_a_relaunch_keeps_the_tabs_where_they_were_dropped() {
         walk(2, layout, true, false);
         walk(3, layout, true, false);
     }
+    walk_sharing(2, Layout::Pinned, true, false, false);
+    walk_sharing(3, Layout::Pinned, true, false, false);
 }
 
 fn tab_at(w: &World, window: &WindowId, url: &str) -> TabId {
-    w.order(window)
-        .into_iter()
-        .find(|id| w.state.tabs[id].url == url)
+    tab_at_in(&w.state, window, url)
+}
+
+fn tab_at_in(s: &BrowserState, window: &WindowId, url: &str) -> TabId {
+    let mut order = s.windows[window].tab_ids.iter();
+    let found = order.find(|id| s.tabs[*id].url == url);
+    found
         .unwrap_or_else(|| panic!("{window} lists no {url}"))
+        .clone()
 }
 
 fn urls(w: &World, window: &WindowId) -> Vec<String> {
@@ -581,17 +682,16 @@ fn a_move_to_another_window_is_never_undone_from_a_stale_arrangement() {
 }
 
 #[test]
-fn merging_shared_windows_keeps_every_tab_once() {
+fn merging_windows_keeps_every_tab_and_pin_once() {
     for count in [2, 3] {
         for layout in [Layout::Loose, Layout::Folders, Layout::Pinned] {
-            for focused in 0..count {
-                let (mut w, ids) = world(count, layout);
+            for (focused, shared) in (0..count).flat_map(|f| [(f, true), (f, false)]) {
+                let (mut w, ids) = world_sharing(count, layout, shared);
                 w.act(Action::FocusWindow {
                     window: ids[focused].clone(),
                 });
                 let before = w.state.clone();
-                let mut had = urls(&w, &ids[0]);
-                had.sort();
+                let had: BTreeSet<String> = ids.iter().flat_map(|id| urls(&w, id)).collect();
                 for from in &ids[1..] {
                     w.act(Action::MoveTabs {
                         tabs: w.order(from),
@@ -599,13 +699,13 @@ fn merging_shared_windows_keeps_every_tab_once() {
                         before: None,
                     });
                 }
-                let why = format!("{count} windows, {layout:?}, {focused} focused");
-                let merged = w.state.windows.keys().filter(|_| layout != Layout::Pinned);
-                for window in merged {
-                    let mut lists = urls(&w, window);
-                    lists.sort();
-                    assert_eq!(lists, had, "{why}: {window}");
-                }
+                let why =
+                    format!("{count} windows, {layout:?}, {focused} focused, shared {shared}");
+                assert_eq!(w.state.windows.len(), 1, "{why}");
+                let mut lists = urls(&w, &ids[0]);
+                lists.sort();
+                assert_eq!(lists, Vec::from_iter(had), "{why}");
+                assert_eq!(pins(&w.state, &ids[0]), pins(&before, &ids[0]), "{why}");
                 assert_pages_kept(&before, &w, &why);
             }
         }
@@ -613,8 +713,201 @@ fn merging_shared_windows_keeps_every_tab_once() {
 }
 
 #[test]
+fn a_pin_moved_into_a_window_showing_another_profile_stays_in_every_window() {
+    for shared in [true, false] {
+        for url in ["row.com", "tile.com", "kept.com"].map(|u| format!("https://{u}")) {
+            for source in 0..2 {
+                let (mut w, ids) = world_sharing(2, Layout::Pinned, shared);
+                let work = w.create_profile("Work");
+                let other = w
+                    .act(Action::OpenWindow {
+                        kind: WindowKind::Main,
+                        profile: Some(work),
+                        url: None,
+                        frame: None,
+                    })
+                    .window
+                    .expect("a window");
+                let before = w.state.clone();
+                w.act(Action::MoveTabs {
+                    tabs: vec![tab_at(&w, &ids[source], &url)],
+                    window: other.clone(),
+                    before: None,
+                });
+                let why = format!("{url} from {source}, shared {shared}");
+                for window in ids.iter().chain([&other]) {
+                    assert_eq!(pins(&w.state, window), pins(&before, &ids[0]), "{why}");
+                    assert!(!urls(&w, window).contains(&url), "{why}: {window}");
+                }
+                assert_eq!(w.active_url(&other), url, "{why}");
+                assert_pages_kept(&before, &w, &why);
+            }
+        }
+    }
+}
+
+const PANES: [&str; 2] = ["https://row.com", "https://line.com"];
+
+fn pinned_split() -> (World, Vec<WindowId>) {
+    let (mut w, ids) = world_sharing(2, Layout::Pinned, false);
+    let holders = PANES.map(|url| {
+        let pages = pages(&w.state);
+        pages.into_iter().find(|(_, u)| u == url).expect("a page").0
+    });
+    for holder in holders {
+        if w.state.tabs[&holder].window_id != ids[0] {
+            let here = tab_at(&w, &ids[0], &w.state.tabs[&holder].url.clone());
+            w.act(Action::ActivateTab { tab: here });
+        }
+    }
+    let panes = PANES.map(|url| tab_at(&w, &ids[0], url));
+    assert!(panes.iter().all(|t| w.state.tabs[t].page.has_page()));
+    w.act(Action::SplitTabs {
+        tabs: panes.to_vec(),
+        orientation: Orientation::Horizontal,
+    });
+    assert_eq!(w.state.splits.len(), 2, "both windows list the split");
+    (w, ids)
+}
+
+fn load(w: &mut World, tab: &TabId) {
+    let tabs = Arc::make_mut(&mut w.state.tabs);
+    Arc::make_mut(tabs.get_mut(tab).expect("a tab")).page.kind = PageKind::Loaded;
+}
+
+#[test]
+fn moving_a_pane_of_a_pinned_split_brings_its_page() {
+    for (source, both) in [(0, false), (1, false), (0, true), (1, true)] {
+        for url in PANES {
+            let (mut w, ids) = pinned_split();
+            let (from, to) = (&ids[source], &ids[1 - source]);
+            if both {
+                let copy = tab_at(&w, &ids[1], url);
+                load(&mut w, &copy);
+            }
+            let before = w.state.clone();
+            let page = tab_at(&w, if both { from } else { &ids[0] }, url);
+            let tab = tab_at(&w, from, url);
+            let action = Action::MoveTabs {
+                tabs: vec![tab.clone()],
+                window: to.clone(),
+                before: None,
+            };
+            let want = dropped_pins(&before, &action, &[tab], to);
+            w.act(action);
+            let why = format!("{url} from {source}, both live {both}");
+            for window in &ids {
+                assert_eq!(pins(&w.state, window), want, "{why}");
+            }
+            assert_pages_kept(&before, &w, &why);
+            assert_eq!(w.state.tabs[&page].window_id, *to, "{why}");
+            assert_eq!(w.active(to), page, "{why}");
+            assert_eq!(w.state.splits.len(), 2, "{why}");
+        }
+    }
+}
+
+#[test]
+fn a_tab_opened_from_a_moved_split_pane_keeps_its_opener_in_its_own_window() {
+    let (mut w, ids) = pinned_split();
+    let page = tab_at(&w, &ids[0], PANES[0]);
+    let child = w.open_child(&ids[0], &page, "child.com", true);
+    assert_eq!(w.state.tabs[&child].opener_id.as_ref(), Some(&page));
+    w.act(Action::MoveTabs {
+        tabs: vec![page.clone()],
+        window: ids[1].clone(),
+        before: None,
+    });
+    assert_eq!(w.state.tabs[&page].window_id, ids[1]);
+    let left = tab_at(&w, &ids[0], PANES[0]);
+    assert_eq!(w.state.tabs[&child].opener_id, Some(left));
+    check_invariants(&w.state);
+}
+
+#[test]
+fn merging_a_window_with_a_pinned_split_brings_its_pages() {
+    for (source, both) in [(0, false), (1, false), (0, true), (1, true)] {
+        let (mut w, ids) = pinned_split();
+        let (from, to) = (&ids[source], &ids[1 - source]);
+        if both {
+            for url in PANES {
+                let copy = tab_at(&w, &ids[1], url);
+                load(&mut w, &copy);
+            }
+        }
+        let before = w.state.clone();
+        w.act(Action::MoveTabs {
+            tabs: w.order(from),
+            window: to.clone(),
+            before: None,
+        });
+        let why = format!("from {source}, both live {both}");
+        assert_eq!(w.state.windows.len(), 1, "{why}");
+        assert_eq!(pins(&w.state, to), pins(&before, to), "{why}");
+        for url in PANES {
+            let page = tab_at_in(&before, if both { from } else { &ids[0] }, url);
+            assert!(w.state.tabs[&page].page.has_page(), "{why}: {url}");
+            assert_eq!(w.state.tabs[&page].window_id, *to, "{why}: {url}");
+        }
+        assert_eq!(w.state.splits.len(), 1, "{why}");
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn a_pin_dropped_last_in_a_window_with_only_pins_ends_up_last_everywhere() {
+    for focused in 0..2 {
+        for bulk in [false, true] {
+            let mut w = World::new();
+            let ids = [w.open(), w.open()];
+            for url in ["one.com", "two.com", "three.com"] {
+                let tab = w.open_tab(&ids[0], url);
+                w.set_pin(&tab, Some(TabPin::Row));
+            }
+            let first = tab_at(&w, &ids[0], "https://one.com");
+            let shown = tab_at(&w, &ids[1], "https://two.com");
+            w.act(Action::ActivateTab { tab: shown });
+            let blank = tab_at(&w, &ids[1], "");
+            w.close(&[&blank]);
+            assert_eq!(pins(&w.state, &ids[1]).len(), w.order(&ids[1]).len());
+            w.act(Action::FocusWindow {
+                window: ids[focused].clone(),
+            });
+            let window = ids[1].clone();
+            w.act(if bulk {
+                Action::MoveTabs {
+                    tabs: vec![first.clone()],
+                    window,
+                    before: None,
+                }
+            } else {
+                Action::MoveTab {
+                    tab: first.clone(),
+                    window,
+                    index: 3,
+                }
+            });
+            for id in &ids {
+                let order: Vec<String> = pins(&w.state, id)
+                    .into_iter()
+                    .map(|((u, _), _)| u)
+                    .collect();
+                assert_eq!(
+                    order,
+                    ["https://two.com", "https://three.com", "https://one.com"],
+                    "{id}, {focused} focused, bulk {bulk}"
+                );
+            }
+            assert_eq!(w.state.tabs[&first].window_id, ids[1]);
+            assert!(w.state.tabs[&first].page.has_page());
+            check_invariants(&w.state);
+        }
+    }
+}
+
+#[test]
 fn tearing_shared_tabs_off_keeps_them_in_every_window() {
-    for layout in [Layout::Loose, Layout::Folders] {
+    for layout in [Layout::Loose, Layout::Folders, Layout::Pinned] {
         for source in 0..2 {
             let (mut w, ids) = world(2, layout);
             for tab in w.order(&ids[source]) {
@@ -633,6 +926,7 @@ fn tearing_shared_tabs_off_keeps_them_in_every_window() {
                     let mut lists = urls(&w, window);
                     lists.sort();
                     assert_eq!(lists, had, "{url}: {window}");
+                    assert_eq!(pins(&w.state, window), pins(&start, &ids[0]), "{url}");
                 }
                 assert_eq!(w.active_url(&torn), url);
                 assert_pages_kept(&start, &w, &url);

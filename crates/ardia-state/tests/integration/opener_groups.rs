@@ -95,7 +95,7 @@ fn call_and_duplicate(w: &mut World) -> (WindowId, TabId, TabId, GroupId) {
 }
 
 #[test]
-fn a_pinned_self_dissolving_group_keeps_its_last_tab_when_one_moves_away() {
+fn a_pinned_self_dissolving_group_keeps_its_last_tab_when_one_is_taken_out() {
     let mut w = World::new();
     let (_, call, duplicate, group) = call_and_duplicate(&mut w);
     w.act(Action::UpdateGroup {
@@ -105,11 +105,8 @@ fn a_pinned_self_dissolving_group_keeps_its_last_tab_when_one_moves_away() {
             ..GroupPatch::default()
         },
     });
-    let elsewhere = w.open();
-    w.act(Action::MoveTab {
-        tab: duplicate.clone(),
-        window: elsewhere,
-        index: 0,
+    w.act(Action::RemoveFromGroups {
+        tabs: vec![duplicate.clone()],
     });
     check_invariants(&w.state);
     let kept = w
@@ -246,11 +243,8 @@ fn unpinning_a_self_dissolving_group_left_with_one_tab_dissolves_it() {
     let mut w = World::new();
     let (_, call, duplicate, group) = call_and_duplicate(&mut w);
     set_pinned(&mut w, &group, true);
-    let elsewhere = w.open();
-    w.act(Action::MoveTab {
-        tab: duplicate,
-        window: elsewhere,
-        index: 0,
+    w.act(Action::RemoveFromGroups {
+        tabs: vec![duplicate],
     });
     assert!(w.state.groups.contains_key(&group));
     set_pinned(&mut w, &group, false);
@@ -273,11 +267,8 @@ fn dragging_a_lone_pinned_self_dissolving_group_into_unpinned_tabs_dissolves_it(
     let mut w = World::new();
     let (_, call, duplicate, group) = call_and_duplicate(&mut w);
     set_pinned(&mut w, &group, true);
-    let elsewhere = w.open();
-    w.act(Action::MoveTab {
-        tab: duplicate,
-        window: elsewhere,
-        index: 0,
+    w.act(Action::RemoveFromGroups {
+        tabs: vec![duplicate],
     });
     assert!(w.state.groups.contains_key(&group));
     drag_unpinned(&mut w, &group);
@@ -302,11 +293,8 @@ fn dragging_a_pinned_group_into_unpinned_tabs_dissolves_its_lone_self_dissolving
         .expect("parent");
     let child = self_dissolving_group(&mut w, &[&call, &duplicate]);
     set_pinned(&mut w, &parent, true);
-    let elsewhere = w.open();
-    w.act(Action::MoveTab {
-        tab: duplicate,
-        window: elsewhere,
-        index: 0,
+    w.act(Action::RemoveFromGroups {
+        tabs: vec![duplicate],
     });
     assert!(w.state.groups.contains_key(&child));
     drag_unpinned(&mut w, &parent);
