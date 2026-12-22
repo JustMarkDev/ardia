@@ -64,9 +64,9 @@ class ResearchDns(private val resolver: Dns = Dns.SYSTEM) : Dns {
     }
 }
 
-class ResearchFetch(private val dns: Dns = ResearchDns(), socketFactory: SocketFactory? = null, cache: Cache? = null, mostBytes: Long? = null) {
+class ResearchFetch(private val dns: Dns = ResearchDns(), socketFactory: SocketFactory? = null, cache: Cache? = null, mostBytes: Long? = null, builder: () -> OkHttpClient.Builder = { SystemTrust.client() }) {
     private val client: OkHttpClient by lazy {
-        SystemTrust.client()
+        builder()
             .cookieJar(CookieJar.NO_COOKIES)
             .cache(cache)
             .proxy(Proxy.NO_PROXY)

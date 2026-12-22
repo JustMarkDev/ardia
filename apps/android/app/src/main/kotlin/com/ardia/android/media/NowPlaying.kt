@@ -30,7 +30,7 @@ class NowPlaying(
     private val dismissedState = MutableStateFlow<Map<String, Double>>(emptyMap())
     private val countedState = MutableStateFlow<Map<String, Double>>(emptyMap())
     private var serial = 0L
-    private val artwork = HttpFaviconFetcher()
+    private val artwork = HttpFaviconFetcher(httpsOnly = true)
 
     init {
         PageMediaSessionHub.artwork = { url -> artwork.fetch(url)?.let { FaviconPixels.decode(it, CARD_ARTWORK_SIDE) } }

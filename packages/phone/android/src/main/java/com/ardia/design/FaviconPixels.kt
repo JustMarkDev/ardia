@@ -2,6 +2,7 @@ package com.ardia.design
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.ardia.browser.SystemTrust
 import com.ardia.research.ResearchAddressPolicy
 import com.ardia.research.ResearchDns
 import com.ardia.research.ResearchFetch
@@ -13,6 +14,7 @@ import okhttp3.Cache
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
@@ -73,8 +75,10 @@ class HttpFaviconFetcher(
     sockets: SocketFactory? = null,
     private val timeoutMillis: Long = TIMEOUT_MILLIS,
     cache: Cache? = null,
+    private val httpsOnly: Boolean = false,
+    builder: () -> OkHttpClient.Builder = { SystemTrust.client() },
 ) {
-    private val publicWeb = ResearchFetch(ResearchDns(names), sockets, cache, MAX_BYTES.toLong())
+    private val publicWeb = ResearchFetch(ResearchDns(names), sockets, cache, MAX_BYTES.toLong(), builder)
 
     suspend fun fetch(url: String): ByteArray? = (answer(url) as? FaviconAnswer.Found)?.bytes
 
@@ -93,7 +97,7 @@ class HttpFaviconFetcher(
     }
 
     private fun isPublicWeb(url: HttpUrl): Boolean =
-        (url.scheme == "http" || url.scheme == "https") && url.username.isEmpty() && url.password.isEmpty() && ResearchAddressPolicy.allowsHost(url.host)
+        (url.scheme == "https" || (url.scheme == "http" && !httpsOnly)) && url.username.isEmpty() && url.password.isEmpty() && ResearchAddressPolicy.allowsHost(url.host)
 
     private fun read(response: Response): FaviconAnswer {
         if (response.code in 400..499 && response.code !in RETRYABLE) return FaviconAnswer.Gone

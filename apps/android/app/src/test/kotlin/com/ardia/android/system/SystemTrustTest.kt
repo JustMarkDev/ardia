@@ -1,18 +1,13 @@
 package com.ardia.android.system
 
+import com.ardia.android.testing.HttpsSite
 import com.ardia.browser.SystemTrust
 import java.io.File
 import java.io.IOException
-import java.net.InetAddress
 import java.net.URL
-import java.nio.file.Files
 import java.security.KeyStore
 import java.security.KeyStoreException
-import javax.net.ssl.KeyManagerFactory
-import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLHandshakeException
-import javax.net.ssl.SSLServerSocket
-import kotlin.concurrent.thread
 import okhttp3.Request
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
@@ -82,64 +77,25 @@ class SystemTrustTest {
         assertEquals(listOf(phone.resolve("com/ardia/browser/SystemTrust.kt")), sources.filter { builds.containsMatchIn(it.readText()) })
     }
 
+    private fun authorities(vararg entries: Pair<String, String>): KeyStore = site.authorities(*entries)
+
+    private fun fetches(trust: SystemTrust): List<() -> Int> {
+        val address = URL("https://localhost:${site.port}/")
+        val client = trust.client().build()
+        return listOf({ client.newCall(Request.Builder().url(address).build()).execute().use { it.code } }, { trust.open(address).responseCode })
+    }
+
     companion object {
-        private const val PASSWORD = "password"
-        private val folder = Files.createTempDirectory("trust").toFile()
-        private lateinit var server: SSLServerSocket
-
-        private fun keytool(vararg arguments: String) {
-            val ran = ProcessBuilder(listOf("${System.getProperty("java.home")}/bin/keytool") + arguments + listOf("-storepass", PASSWORD, "-storetype", "PKCS12")).directory(folder).redirectErrorStream(true).start()
-            val said = ran.inputStream.bufferedReader().readText()
-            check(ran.waitFor() == 0) { said }
-        }
-
-        private fun opened(file: String): KeyStore = KeyStore.getInstance("PKCS12").apply { folder.resolve(file).inputStream().use { load(it, PASSWORD.toCharArray()) } }
-
-        private fun authorities(vararg entries: Pair<String, String>): KeyStore = KeyStore.getInstance("PKCS12").apply {
-            load(null)
-            for ((alias, authority) in entries) setCertificateEntry(alias, opened(authority).getCertificate(authority))
-        }
-
-        private fun fetches(trust: SystemTrust): List<() -> Int> {
-            val address = URL("https://localhost:${server.localPort}/")
-            val client = trust.client().build()
-            return listOf({ client.newCall(Request.Builder().url(address).build()).execute().use { it.code } }, { trust.open(address).responseCode })
-        }
+        private lateinit var site: HttpsSite
 
         @JvmStatic
         @BeforeClass
         fun start() {
-            for (authority in listOf("person", "other")) keytool("-genkeypair", "-alias", authority, "-dname", "CN=$authority", "-ext", "bc:critical=ca:true", "-keyalg", "EC", "-keystore", authority)
-            keytool("-genkeypair", "-alias", "site", "-dname", "CN=localhost", "-keyalg", "EC", "-keystore", "site")
-            keytool("-certreq", "-alias", "site", "-keystore", "site", "-file", "request")
-            keytool("-gencert", "-alias", "person", "-keystore", "person", "-infile", "request", "-outfile", "signed", "-ext", "san=dns:localhost")
-            keytool("-exportcert", "-alias", "person", "-keystore", "person", "-file", "person.cer")
-            keytool("-importcert", "-noprompt", "-alias", "person", "-keystore", "site", "-file", "person.cer")
-            keytool("-importcert", "-noprompt", "-alias", "site", "-keystore", "site", "-file", "signed")
-            val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(opened("site"), PASSWORD.toCharArray()) }
-            val context = SSLContext.getInstance("TLS").apply { init(keys.keyManagers, null, null) }
-            server = context.serverSocketFactory.createServerSocket(0, 50, InetAddress.getByName("localhost")) as SSLServerSocket
-            thread(isDaemon = true) {
-                while (!server.isClosed) {
-                    val socket = runCatching { server.accept() }.getOrNull() ?: break
-                    thread(isDaemon = true) {
-                        runCatching {
-                            socket.use {
-                                val reader = it.getInputStream().bufferedReader()
-                                while (reader.readLine().orEmpty().isNotEmpty()) Unit
-                                it.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
-                            }
-                        }
-                    }
-                }
-            }
+            site = HttpsSite("localhost") { "200 OK\r\nContent-Length: 0" }
         }
 
         @JvmStatic
         @AfterClass
-        fun stop() {
-            server.close()
-            folder.deleteRecursively()
-        }
+        fun stop() = site.close()
     }
 }

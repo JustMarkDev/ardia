@@ -1586,12 +1586,13 @@
     {
       "id": "android-media-card:artwork",
       "source": "page",
-      "guard": "Android's system media card shows artwork whose address a page sets. PageMediaMessage.artwork keeps only plain https addresses, and the card carries none for an Incognito tab. PageMediaSessionService gives media3 its own BitmapLoader (PageMediaArtwork), so media3 never opens a connection: the bytes come from HttpFaviconFetcher, which checks every redirect hop and DNS answer against ResearchAddressPolicy and stops at 1 MiB, and FaviconPixels.decode scales them to 512 px",
+      "guard": "Android's system media card shows artwork whose address a page sets. PageMediaMessage.artwork keeps only plain https addresses, and the card carries none for an Incognito tab. PageMediaSessionService gives media3 its own BitmapLoader (PageMediaArtwork), so media3 never opens a connection: the bytes come from HttpFaviconFetcher in its HTTPS-only mode, so no redirect can move the request to plain HTTP, and it checks every redirect hop and DNS answer against ResearchAddressPolicy and stops at 1 MiB, and FaviconPixels.decode scales them to 512 px",
       "checks": [
         "packages/phone/android/src/main/java/com/ardia/browser/PageMediaSessionService.kt#setBitmapLoader(CacheBitmapLoader(artwork))",
         "packages/phone/android/src/main/java/com/ardia/browser/PageMediaMessage.kt#fun artwork",
         "apps/android/app/src/main/kotlin/com/ardia/android/media/NowPlaying.kt#PageMediaSessionHub.artwork = ",
-        "apps/android/app/src/test/kotlin/com/ardia/android/media/MediaCardArtworkTest.kt#fun everyMediaSessionLoadsArtworkThroughArdia"
+        "apps/android/app/src/test/kotlin/com/ardia/android/media/MediaCardArtworkTest.kt#fun everyMediaSessionLoadsArtworkThroughArdia",
+        "apps/android/app/src/test/kotlin/com/ardia/android/media/MediaCardArtworkTest.kt#fun cardArtworkNeverLeavesHttps"
       ],
       "detected": false
     },
