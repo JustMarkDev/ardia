@@ -87,3 +87,16 @@
  
    WebContents::CreateParams create_params(
        params.browser->GetProfile(), initial_site_instance_for_new_contents);
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -20972,6 +20972,10 @@
+   SetPolicyContainerHost(std::move(policy_container_host),
+                          current_initiator_state_token_,
+                          /*bypass_lifecycle_checks=*/true);
++  if (!RuntimeFeatureStateDocumentData::GetForCurrentDocument(this)) {
++    RuntimeFeatureStateDocumentData::CreateForCurrentDocument(
++        this, blink::RuntimeFeatureStateContext());
++  }
+ }
+ 
+ void RenderFrameHostImpl::OnDidRunInsecureContent(
