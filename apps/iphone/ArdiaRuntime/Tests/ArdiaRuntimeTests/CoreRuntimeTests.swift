@@ -491,6 +491,52 @@ struct CoreRuntimeTests {
     await runtime.close()
   }
 
+  @Test("A change's event that arrives before the change is cached keeps the cached tabs", arguments: [false, true])
+  func eventAheadOfItsOwnChange(trimmed: Bool) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let a = try #require(try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
+
+    let mark = runtime.tabsCacheMark
+    let action = TabAction.close(id: a)
+    let change = try client.tabs.apply(action: action, nowMs: 2)
+    runtime.receive(.tabsChanged(revision: change.revision, change: nil))
+    #expect(runtime.cachedTabsSnapshot == nil)
+    if trimmed { runtime.trimMemory() }
+    let patched = runtime.patchTabs(change, for: action, since: mark, client: client)
+    #expect(patched == (trimmed ? nil : client.tabs.snapshot()))
+    #expect(runtime.cachedTabsSnapshot == patched)
+
+    await runtime.close()
+  }
+
+  @Test("An event that arrives during a full read keeps what was read, unless the cache was dropped or is newer")
+  func eventDuringFullRead() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let a = try #require(try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
+
+    let mark = runtime.tabsCacheMark
+    let older = client.tabs.snapshot()
+    let change = try client.tabs.apply(action: .close(id: a), nowMs: 2)
+    let fresh = client.tabs.snapshot()
+    runtime.receive(.tabsChanged(revision: change.revision, change: nil))
+    runtime.keepTabs(fresh, readSince: mark, client: client)
+    #expect(runtime.cachedTabsSnapshot == fresh)
+    runtime.keepTabs(older, readSince: mark, client: client)
+    #expect(runtime.cachedTabsSnapshot == fresh)
+
+    runtime.trimMemory()
+    runtime.keepTabs(fresh, readSince: mark, client: client)
+    #expect(runtime.cachedTabsSnapshot == nil)
+
+    await runtime.close()
+  }
+
   private func navigation(_ tabId: String, to url: String, at committedMs: Int64) -> CoreNavigationCommit {
     CoreNavigationCommit(
       tabId: tabId, navigationId: 1, url: url, title: "Next", faviconUrl: nil, transition: .link, canGoBack: true, canGoForward: false,

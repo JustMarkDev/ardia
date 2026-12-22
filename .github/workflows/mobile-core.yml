@@ -529,6 +529,7 @@ jobs:
           if [ "$rc_sim" = 0 ]; then
             tail -80 "$sim_log"
           else
+            grep -nE '✘|recorded an issue' "$sim_log" || true
             tail -200 "$sim_log"
           fi
           echo "::endgroup::"

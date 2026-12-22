@@ -375,7 +375,16 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     client?.tabs.revision() ?? 0
   }
 
-  var cachedTabsSnapshot: TabsSnapshot? { state.withLock { $0.cachedTabs } }
+  struct TabsCacheMark: Sendable {
+    let snapshot: TabsSnapshot?
+    let generation: UInt64
+  }
+
+  var cachedTabsSnapshot: TabsSnapshot? { tabsCacheMark.snapshot }
+
+  var tabsCacheMark: TabsCacheMark {
+    state.withLock { TabsCacheMark(snapshot: $0.cachedTabs, generation: $0.cacheGeneration) }
+  }
 
   public func tabsSnapshot() -> CoreTabsSnapshot {
     guard let client else { return .empty }
@@ -390,7 +399,6 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       }
       guard let cached = state.cachedTabs, cached.revision < revision else { return }
       state.cachedTabs = change.flatMap { Self.applyDelta($0, to: cached) }
-      state.cacheGeneration &+= 1
     }
   }
 
@@ -408,16 +416,21 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
 
   func currentTabsSnapshot(_ client: CoreClient) -> TabsSnapshot {
     let revision = client.tabs.revision()
-    let (cached, generation) = state.withLock { ($0.cachedTabs, $0.cacheGeneration) }
-    if let cached, cached.revision == revision {
+    let mark = tabsCacheMark
+    if let cached = mark.snapshot, cached.revision == revision {
       return cached
     }
     let fresh = client.tabs.snapshot()
+    keepTabs(fresh, readSince: mark, client: client)
+    return fresh
+  }
+
+  func keepTabs(_ fresh: TabsSnapshot, readSince mark: TabsCacheMark, client: CoreClient) {
     state.withLock { state in
-      guard state.client === client, state.cacheGeneration == generation else { return }
+      guard state.client === client, state.cacheGeneration == mark.generation else { return }
+      if let cached = state.cachedTabs, cached.revision > fresh.revision { return }
       state.cachedTabs = fresh
     }
-    return fresh
   }
 
   @discardableResult
@@ -464,23 +477,25 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   private func applyMobileWithSnapshot(
     _ action: TabAction, client: CoreClient, nowMs: Int64
   ) throws(ArdiaShell.CoreError) -> (change: TabsChange, snapshot: TabsSnapshot?) {
+    let mark = tabsCacheMark
     let change: TabsChange
     do {
       change = try client.tabs.apply(action: action, nowMs: nowMs)
     } catch {
       throw CoreMapping.error(folding: error)
     }
-    let patched = state.withLock { state -> TabsSnapshot? in
+    return (change, patchTabs(change, for: action, since: mark, client: client))
+  }
+
+  func patchTabs(_ change: TabsChange, for action: TabAction, since mark: TabsCacheMark, client: CoreClient) -> TabsSnapshot? {
+    state.withLock { state in
       guard state.client === client else { return nil }
+      let cached = state.cachedTabs ?? (state.cacheGeneration == mark.generation ? mark.snapshot : nil)
+      let next = cached.flatMap { Self.applyDelta(change, for: action, to: $0) }
       state.cacheGeneration &+= 1
-      guard let cached = state.cachedTabs, let next = Self.applyDelta(change, for: action, to: cached) else {
-        state.cachedTabs = nil
-        return nil
-      }
       state.cachedTabs = next
       return next
     }
-    return (change, patched)
   }
 
   static func applyDelta(_ change: TabsChange, for action: TabAction, to cached: TabsSnapshot) -> TabsSnapshot? {
