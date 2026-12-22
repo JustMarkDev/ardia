@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 
 pub const SAVE_DELAY: Duration = Duration::from_millis(800);
 pub const COSMETIC_SAVE_DELAY: Duration = Duration::from_secs(10);
-pub const RETRY_DELAY: Duration = Duration::from_secs(5);
 
 pub use ardia_sync_merge::now_ms;
 
@@ -874,8 +873,10 @@ struct SaveOutcome {
 mod download_progress;
 mod flush;
 mod published;
+mod retries;
 mod save;
 use published::{Publication, Published};
+use retries::Retries;
 use save::save_dirty;
 
 fn persist_loop(shared: &Shared, files: SessionFiles, pin_guard: PinGuard) {
@@ -895,6 +896,7 @@ fn persist_loop(shared: &Shared, files: SessionFiles, pin_guard: PinGuard) {
 
 fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: PinGuard) {
     let dir = files.dir().clone();
+    let mut retries = Retries::default();
     loop {
         let (dirty, ticket, stopping) = {
             let mut queue = shared.queue.lock();
@@ -999,10 +1001,11 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
         if outcome.failed.any() {
             queue.dirty = queue.dirty.union(outcome.failed);
             if !stopping {
-                let retry = Instant::now() + RETRY_DELAY;
+                let retry = retries.after_refusal(Instant::now());
                 queue.due = Some(queue.due.map_or(retry, |d| d.min(retry)));
             }
         } else {
+            retries = Retries::default();
             queue.flush_succeeded = queue.flush_succeeded.max(ticket);
         }
         let finished = stopping && (!queue.dirty.any() || outcome.failed.any());
