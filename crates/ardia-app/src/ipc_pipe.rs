@@ -22,8 +22,8 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
 };
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
+    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+    PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
 };
 
 use super::ControlError;
@@ -43,6 +43,7 @@ const RETRY_PAUSE: Duration = Duration::from_millis(50);
 #[path = "ipc_pipe_io.rs"]
 mod io_pipe;
 pub(crate) use io_pipe::Pipe;
+use io_pipe::ReaderWait;
 
 #[derive(Default)]
 struct OpenPipes {
@@ -57,6 +58,7 @@ struct PipeServer {
     streams: parking_lot::Mutex<OpenPipes>,
     user: Vec<u8>,
     coordinator: Weak<AppCoordinator>,
+    reader_wait: ReaderWait,
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -364,9 +366,7 @@ pub(crate) fn hang_up(pipe: &Pipe) {
 
 fn write_refusal(mut pipe: Pipe, line: impl std::fmt::Display) {
     pipe.set_deadline(Instant::now() + Duration::from_millis(250));
-    if writeln!(pipe, "{line}").is_ok() {
-        pipe.wait_for_refusal_reader();
-    }
+    let _ = writeln!(pipe, "{line}");
 }
 
 pub struct ControlServer {
@@ -417,6 +417,7 @@ impl ControlServer {
                 streams: parking_lot::Mutex::default(),
                 user,
                 coordinator: Arc::downgrade(coordinator),
+                reader_wait: ReaderWait::default(),
             }),
             instances,
             threads: Vec::new(),
@@ -462,6 +463,7 @@ impl Drop for ControlServer {
         let _own_scope = self.scope.enter();
         #[cfg(test)]
         super::TEARDOWNS.with(|count| *count += 1);
+        self.shared.reader_wait.stop();
         self.shared.stop.store(true, Ordering::Release);
         crate::control_events::stop_all();
         crate::control_decide::stop_responders();
@@ -505,7 +507,8 @@ fn run_slot(index: usize, slot: Pipe, shared: &PipeServer) {
             }
         }
         pipe.cancel_and_drain();
-        unsafe { DisconnectNamedPipe(slot.as_raw_handle()) };
+        let ended = Instant::now();
+        slot.disconnect_once_read(|| shared.reader_wait.over(ended));
         shared.streams.lock().slots.remove(&index);
         if !connected
             && !shared.stop.load(Ordering::Acquire)
@@ -607,13 +610,8 @@ fn serve_connection(
                     reader
                         .get_ref()
                         .set_deadline(Instant::now() + Duration::from_millis(250));
-                    if crate::control_events::write_permitted(
-                        &writer,
-                        &*permit,
-                        &answer.to_string(),
-                    ) {
-                        reader.get_ref().wait_for_refusal_reader();
-                    }
+                    let answer = answer.to_string();
+                    crate::control_events::write_permitted(&writer, &*permit, &answer);
                 }
                 return;
             }
@@ -651,6 +649,7 @@ fn serve_connection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::System::Pipes::{DisconnectNamedPipe, PeekNamedPipe};
 
     #[test]
     fn the_pipe_is_named_for_this_user_and_data_folder_and_refuses_odd_identities() {
@@ -904,6 +903,211 @@ mod tests {
         assert_eq!(revocations.recv_timeout(wait).unwrap(), id);
     }
 
+    const PATIENT: Duration = Duration::from_secs(30);
+    const NEVER: Duration = Duration::from_secs(3600);
+
+    fn within(limit: Duration) -> impl Fn() -> bool {
+        let by = Instant::now() + limit;
+        move || Instant::now() >= by
+    }
+
+    fn instance() -> (tempfile::TempDir, String, Pipe) {
+        let dir = tempfile::tempdir().unwrap();
+        let name = own_pipe_name(&dir.path().join(crate::control_protocol::SOCKET_NAME)).unwrap();
+        let sid = identity::sid_string(&identity::current_user().unwrap()).unwrap();
+        let slot = create_instance(&name, true, &owner_only(&sid).unwrap()).unwrap();
+        (dir, name, slot)
+    }
+
+    fn lines_waiting(client: &Pipe) -> usize {
+        let mut waiting = vec![0; PIPE_BUFFER as usize];
+        let mut length = 0;
+        let looked = unsafe {
+            PeekNamedPipe(
+                client.as_raw_handle(),
+                waiting.as_mut_ptr().cast(),
+                PIPE_BUFFER,
+                &mut length,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(looked, 0, "{}", io::Error::last_os_error());
+        waiting[..length as usize]
+            .iter()
+            .filter(|byte| **byte == b'\n')
+            .count()
+    }
+
+    fn eventually(what: &str, mut met: impl FnMut() -> bool) {
+        let over = within(PATIENT);
+        while !met() {
+            assert!(!over(), "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn listener_with_five_unread_events(server: &ControlServer, app: &AppCoordinator) -> Pipe {
+        let mut client = Pipe::open(server.pipe()).unwrap();
+        client.set_deadline(Instant::now() + PATIENT);
+        let ask =
+            serde_json::json!({"id":1,"method":"subscribe","params":{"events":["app.activated"]}});
+        writeln!(client, "{ask}").unwrap();
+        let reading = std::thread::spawn({
+            let client = client.clone();
+            move || read_json_line(&mut BufReader::new(client))
+        });
+        eventually("subscribe never answered", || {
+            app.pump();
+            reading.is_finished()
+        });
+        assert!(reading.join().unwrap().get("result").is_some());
+        for n in 0..5 {
+            crate::control_events::emit("app.activated", serde_json::json!({ "n": n }));
+        }
+        eventually("the events never arrived", || lines_waiting(&client) == 5);
+        client
+    }
+
+    fn end_connection(server: &ControlServer, client: &Pipe) {
+        client.clone().write_all(&vec![b'x'; MAX_LINE + 1]).unwrap();
+        eventually("the connection never ended", || {
+            server.shared.streams.lock().peers.is_empty()
+        });
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    fn leave(server: ControlServer) -> std::sync::mpsc::Receiver<()> {
+        let (stopped, left) = std::sync::mpsc::channel();
+        let scope = crate::control_scope::ControlScope::current();
+        std::thread::spawn(move || {
+            scope.run(|| drop(server));
+            let _ = stopped.send(());
+        });
+        left
+    }
+
+    fn status_of(app: &AppCoordinator, name: &str) -> Value {
+        let mut client = None;
+        eventually("the name never served again", || {
+            client = Pipe::open(name).ok();
+            client.is_some()
+        });
+        let mut client = client.unwrap();
+        client.set_deadline(Instant::now() + PATIENT);
+        writeln!(client, "{}", serde_json::json!({"id":7,"method":"status"})).unwrap();
+        let reading = std::thread::spawn(move || read_json_line(&mut BufReader::new(client)));
+        eventually("status never answered", || {
+            app.pump();
+            reading.is_finished()
+        });
+        reading.join().unwrap()
+    }
+
+    fn five_events(reader: &mut impl io::BufRead) {
+        for n in 0..5 {
+            assert_eq!(read_json_line(reader)["data"]["n"], n);
+        }
+    }
+
+    #[test]
+    fn events_unread_when_ardia_quits_can_still_be_read() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, _) = app_with_control();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::control_protocol::SOCKET_NAME);
+        let server = ControlServer::start(path, &app).unwrap();
+        server.shared.reader_wait.set(NEVER, NEVER);
+        let client = listener_with_five_unread_events(&server, &app);
+        let left = leave(server);
+        let early = left.recv_timeout(Duration::from_millis(300));
+        five_events(&mut BufReader::new(client));
+        assert!(early.is_err(), "Ardia left before its events were read");
+        left.recv_timeout(PATIENT)
+            .expect("Ardia leaves once they are read");
+    }
+
+    #[test]
+    fn events_unread_when_one_connection_ends_can_be_read_and_the_slot_serves_again() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, _) = app_with_control();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::control_protocol::SOCKET_NAME);
+        let server = ControlServer::start(path, &app).unwrap();
+        server.shared.reader_wait.set(NEVER, NEVER);
+        let client = listener_with_five_unread_events(&server, &app);
+        end_connection(&server, &client);
+        let mut reader = BufReader::new(client);
+        five_events(&mut reader);
+        assert_eq!(read_json_line(&mut reader)["error"]["code"], "bad_request");
+        assert_eq!(status_of(&app, server.pipe())["id"], 7);
+    }
+
+    #[test]
+    fn a_paused_reader_holds_up_neither_another_program_nor_the_quit() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, _) = app_with_control();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::control_protocol::SOCKET_NAME);
+        let server = ControlServer::start(path, &app).unwrap();
+        server
+            .shared
+            .reader_wait
+            .set(NEVER, Duration::from_millis(250));
+        let paused = listener_with_five_unread_events(&server, &app);
+        end_connection(&server, &paused);
+        assert!(
+            Pipe::open(server.pipe()).is_err(),
+            "the slot still waits for its paused reader"
+        );
+        let names = pipe_names(dir.path(), server.pipe());
+        assert_eq!(status_of(&app, &names[1])["id"], 7);
+        let primary = server.pipe().to_owned();
+        leave(server)
+            .recv_timeout(PATIENT)
+            .expect("the quit doesn't wait for the paused reader's own limit");
+        let sid = identity::sid_string(&identity::current_user().unwrap()).unwrap();
+        assert!(
+            create_instance(&primary, true, &owner_only(&sid).unwrap()).is_ok(),
+            "the next Ardia can take the name while the paused program lives"
+        );
+        drop(paused);
+    }
+
+    #[test]
+    fn a_program_blocked_in_a_read_with_nothing_waiting_is_not_waited_for() {
+        use std::io::Read as _;
+        let (_dir, name, slot) = instance();
+        let mut client = Pipe::open(&name).unwrap();
+        assert!(wait_for_client(&slot.new_connection()));
+        let reading = std::thread::spawn(move || client.read(&mut [0; 4096]));
+        std::thread::sleep(Duration::from_millis(200));
+        let gave_up = std::cell::Cell::new(false);
+        let over = within(PATIENT);
+        assert!(slot.disconnect_once_read(|| {
+            gave_up.set(over());
+            gave_up.get()
+        }));
+        assert!(!gave_up.get());
+        assert_eq!(reading.join().unwrap().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_reader_that_leaves_ends_the_wait() {
+        let (_dir, name, slot) = instance();
+        let client = Pipe::open(&name).unwrap();
+        assert!(wait_for_client(&slot.new_connection()));
+        slot.clone().write_all(b"unread\n").unwrap();
+        let leaving = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(client);
+        });
+        let over = within(PATIENT);
+        slot.disconnect_once_read(&over);
+        assert!(!over());
+        leaving.join().unwrap();
+    }
+
     #[test]
     fn peer_state_reports_a_close_with_unread_pipe_data() {
         let dir = tempfile::tempdir().unwrap();
@@ -1100,7 +1304,7 @@ mod tests {
                 crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Full),
             );
             refused.cancel_and_drain();
-            assert_ne!(unsafe { DisconnectNamedPipe(slot.as_raw_handle()) }, 0);
+            assert!(slot.disconnect_once_read(within(NEVER)));
 
             let mut accepted = slot.new_connection();
             accepted.set_deadline(Instant::now() + Duration::from_secs(3));
@@ -1220,11 +1424,16 @@ mod tests {
         let name = own_pipe_name(&socket).unwrap();
         let user = identity::current_user().unwrap();
         let sid = identity::sid_string(&user).unwrap();
-        let server = create_instance(&name, true, &owner_only(&sid).unwrap()).unwrap();
+        let slot = create_instance(&name, true, &owner_only(&sid).unwrap()).unwrap();
+        let server = slot.new_connection();
         let client = Pipe::open(&name).unwrap();
-        client.set_deadline(Instant::now() + Duration::from_secs(1));
+        client.set_deadline(Instant::now() + PATIENT);
         assert!(wait_for_client(&server));
-        let writer = std::thread::spawn(move || write_refusal(server, "refused"));
+        let writer = std::thread::spawn(move || {
+            write_refusal(server.clone(), "refused");
+            server.cancel_and_drain();
+            assert!(slot.disconnect_once_read(within(NEVER)));
+        });
         std::thread::sleep(Duration::from_millis(50));
         let mut line = String::new();
         BufReader::new(client).read_line(&mut line).unwrap();

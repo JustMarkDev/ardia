@@ -1,0 +1,21 @@
+id: pipe-disconnect-drops-unread
+language: rust
+severity: error
+message: "DisconnectNamedPipe throws away what the program hasn't read yet. End a connection with Pipe::disconnect_once_read, which waits for the reader within a limit."
+files:
+  - crates/ardia-app/src/**/*.rs
+rule:
+  all:
+    - kind: call_expression
+      has:
+        field: function
+        regex: '(^|::)DisconnectNamedPipe$'
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            field: name
+            regex: '^disconnect_once_read$'
+    - not:
+        matches: in-test-code

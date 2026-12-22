@@ -1,0 +1,8 @@
+id: pipe-disconnect-drops-unread
+valid:
+  - 'fn disconnect_once_read(&self) { unsafe { DisconnectNamedPipe(self.handle()) }; }'
+  - 'fn run_slot(slot: Pipe) { slot.disconnect_once_read(|| true); }'
+  - '#[cfg(test)] mod tests { fn f(slot: Pipe) { unsafe { DisconnectNamedPipe(slot.handle()) }; } }'
+invalid:
+  - 'fn run_slot(slot: Pipe) { unsafe { DisconnectNamedPipe(slot.as_raw_handle()) }; }'
+  - 'fn run_slot(slot: Pipe) { unsafe { windows_sys::Win32::System::Pipes::DisconnectNamedPipe(slot.as_raw_handle()) }; }'
