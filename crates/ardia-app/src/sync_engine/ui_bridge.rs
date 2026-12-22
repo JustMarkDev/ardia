@@ -12,6 +12,9 @@ use crate::coordinator::AppCoordinator;
 
 type Waiter = Box<dyn FnOnce(Option<Arc<SyncEngine>>) + Send>;
 
+mod at_quit;
+pub use at_quit::{save_returned_choices_by, shutdown_by, stop_before_returned_choices_by};
+
 pub struct HeldChoice {
     choice: SyncChoice,
     ack: Option<ChoiceAck>,
@@ -383,17 +386,6 @@ pub fn running(coordinator: &AppCoordinator) -> Option<Arc<SyncEngine>> {
     coordinator.bridge.lock().sync_engine.clone()
 }
 
-pub fn shutdown_by(
-    coordinator: &AppCoordinator,
-    deadline: std::time::Instant,
-) -> ardia_state::settled::Settled {
-    shutdown_saving_choices_by(
-        coordinator,
-        leaving_time_to_save_choices(deadline),
-        deadline,
-    )
-}
-
 pub fn shutdown_saving_choices_by(
     coordinator: &AppCoordinator,
     choices_by: std::time::Instant,
@@ -414,7 +406,7 @@ pub fn shutdown_saving_choices_by(
     }
     let built_in_time =
         cold_start_finished_by(cold_start.as_deref(), choices_by.min(deadline), false).finished;
-    let (mut choices_saved, unretried_error) = {
+    let (mut choices_saved, mut unretried_error) = {
         let _serial = drain_save.lock();
         let held = take_choices(coordinator);
         let saved = save_choices_then(coordinator, held, true);
@@ -431,6 +423,7 @@ pub fn shutdown_saving_choices_by(
             let pending = take_choices(coordinator);
             let saved = save_choices_then(coordinator, pending, true);
             restore_choices(coordinator, saved.remaining);
+            unretried_error |= saved.unretried_error;
             choices_saved = !unretried_error && saved.ok;
         }
         late
@@ -438,19 +431,15 @@ pub fn shutdown_saving_choices_by(
     let folders =
         shared_folders(coordinator).map_or(Settled::DONE, |shared| shared.stop_by(deadline));
     let engine = running(coordinator).map_or(Settled::DONE, |engine| engine.shutdown_by(deadline));
-    Settled::of(true, choices_saved)
+    let tried_again_later =
+        !unretried_error && !coordinator.bridge.lock().sync_init.choices.is_empty();
+    Settled::of(true, choices_saved || tried_again_later)
         .and(cold_start_settled)
         .and(folders)
         .and(engine)
 }
 
 pub const COLD_STARTS_PENDING_AT_QUIT: &str = "sync_cold_inits_pending_at_quit";
-const CHOICES_SAVE_TIME: std::time::Duration = std::time::Duration::from_secs(1);
-
-fn leaving_time_to_save_choices(deadline: std::time::Instant) -> std::time::Instant {
-    let left = deadline.saturating_duration_since(std::time::Instant::now());
-    deadline - CHOICES_SAVE_TIME.min(left / 2)
-}
 
 pub fn note_cold_start_at_quit(coordinator: &AppCoordinator) {
     let still_building = coordinator

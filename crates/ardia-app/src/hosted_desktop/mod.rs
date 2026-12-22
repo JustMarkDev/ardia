@@ -199,6 +199,33 @@ pub fn stop() -> bool {
     let_go(hosted)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct LastSaves {
+    drained: bool,
+    settings_ended: bool,
+}
+
+fn save_profile_then_settings(
+    deadline: std::time::Instant,
+    drain: impl FnOnce() -> bool,
+    settings: impl FnOnce(std::time::Duration) -> bool,
+) -> LastSaves {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let drained = catch_unwind(AssertUnwindSafe(drain)).unwrap_or(false);
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    let settings_ended = catch_unwind(AssertUnwindSafe(|| {
+        settings(crate::windows_updates::PREFS_FLUSH_AT_QUIT.min(left))
+    }))
+    .unwrap_or_else(|_| {
+        log::error!("the app panicked while it saved the update settings");
+        false
+    });
+    LastSaves {
+        drained,
+        settings_ended,
+    }
+}
+
 fn let_go(hosted: Hosted) -> bool {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     let Hosted {
@@ -224,19 +251,19 @@ fn let_go(hosted: Hosted) -> bool {
                 crate::windows_updates::session_ending,
             );
         }
-        crate::updater::flush_settings(
-            crate::windows_updates::PREFS_FLUSH_AT_QUIT
-                .min(deadline.saturating_duration_since(std::time::Instant::now())),
-        );
     }))
     .is_err()
     {
-        log::error!("the app panicked while it saved update settings or started the held update");
+        log::error!("the app panicked while it started the held update");
     }
-    let drained = catch_unwind(AssertUnwindSafe(|| {
-        drain_profile_writers_by(&coordinator, QUIT_DRAIN, deadline)
-    }))
-    .unwrap_or(false);
+    let LastSaves {
+        drained,
+        settings_ended,
+    } = save_profile_then_settings(
+        deadline,
+        || drain_profile_writers_by(&coordinator, QUIT_DRAIN, deadline),
+        crate::updater::flush_settings,
+    );
     crate::boot::end_if_undrained(drained, crate::shutdown_watchdog::conclude);
     let instance = if drained {
         Some(instance)
@@ -256,7 +283,8 @@ fn let_go(hosted: Hosted) -> bool {
         coordinator.detach_app_windows()
     });
     step("shut the coordinator down", &mut || {
-        coordinator.begin_shutdown();
+        coordinator.hold_for_quit();
+        coordinator.stop_extras();
     });
     let mut app = app;
     step("closed its windows", &mut || {
@@ -273,7 +301,14 @@ fn let_go(hosted: Hosted) -> bool {
         kept.clear();
         crate::profiling::stop();
     });
-    drop(instance);
+    if settings_ended && std::time::Instant::now() < deadline {
+        drop(instance);
+    } else {
+        log::warn!(
+            "the quit ran past its limit or a settings write may still run; the data folder stays locked until the process ends"
+        );
+        std::mem::forget(instance);
+    }
     log::info!("the engine is stopping: the app has let go of its windows and writers");
     drained
 }
@@ -284,6 +319,42 @@ mod tests {
 
     const STUCK_STOP: &str = "ARDIA_HOSTED_STUCK_STOP_DIR";
     const LETTING_GO: &str = "letting go";
+
+    #[test]
+    fn quitting_saves_the_session_before_it_waits_for_the_update_settings() {
+        use std::time::{Duration, Instant};
+        for (left, drained, settings_ended) in [
+            (Duration::from_secs(60), true, true),
+            (Duration::from_secs(60), true, false),
+            (Duration::ZERO, false, true),
+        ] {
+            let session_saved = std::cell::Cell::new(false);
+            let waited = std::cell::Cell::new(None);
+            let answer = save_profile_then_settings(
+                Instant::now() + left,
+                || {
+                    session_saved.set(true);
+                    drained
+                },
+                |at_most| {
+                    assert!(session_saved.get(), "the session comes first");
+                    waited.set(Some(at_most));
+                    settings_ended
+                },
+            );
+            assert_eq!(
+                answer,
+                LastSaves {
+                    drained,
+                    settings_ended
+                }
+            );
+            assert_eq!(
+                waited.get(),
+                Some(crate::windows_updates::PREFS_FLUSH_AT_QUIT.min(left))
+            );
+        }
+    }
 
     #[test]
     fn a_hosted_stop_whose_session_save_is_stuck_in_the_kernel() {

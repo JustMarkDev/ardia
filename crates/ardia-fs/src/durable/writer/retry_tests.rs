@@ -86,3 +86,110 @@ fn the_first_save_that_lands_frees_every_save_the_full_disk_held() {
     assert_eq!(freed, held);
     assert!(queue.entries.contains_key(&refused));
 }
+
+#[test]
+fn a_file_a_quit_gave_up_on_never_wakes_the_writer() {
+    let mut queue = Queue::default();
+    let path = owed(&mut queue, "quitting/refused.json");
+    let now = Instant::now();
+    let job = next_job(&mut queue, now).unwrap();
+    queue.ended.push(PathBuf::from("quitting"));
+    finish(&mut queue, &job, full(), now);
+    assert!(queue.entries.contains_key(&path));
+    assert_eq!(next_retry(&queue), None);
+    assert!(next_job(&mut queue, now + HOUR).is_none());
+    owed(&mut queue, "staying/other.json");
+    assert!(next_job(&mut queue, now).is_some());
+}
+
+static REFUSED_AT_QUIT: Mutex<u32> = Mutex::new(0);
+
+#[test]
+fn a_quit_gives_up_on_a_refused_file_for_good_and_leaves_other_folders_alone() {
+    let writer = Writer::new(|path, _, _| {
+        if path.starts_with("quitting") {
+            *REFUSED_AT_QUIT.lock().unwrap() += 1;
+            return full();
+        }
+        Ok(())
+    });
+    let save = |path: &str| {
+        writer.submit(PathBuf::from(path), Arc::from(&b"{}"[..]), Options::PLAIN);
+    };
+    save("quitting/refused.json");
+    let ended = writer.end_folder_by(Path::new("quitting"), Instant::now() + HOUR);
+    assert_eq!(ended, Ended::Refused);
+    let tried = *REFUSED_AT_QUIT.lock().unwrap();
+    assert!(tried >= REFUSALS_BEFORE_QUIT);
+    save("quitting/refused.json");
+    save("quitting/late.json");
+    save("staying/other.json");
+    assert!(writer.flush_path(Path::new("staying/other.json"), HOUR));
+    assert_eq!(
+        *REFUSED_AT_QUIT.lock().unwrap(),
+        tried,
+        "a save started after the quit gave up"
+    );
+}
+
+static HELD_AT_QUIT: Mutex<()> = Mutex::new(());
+
+#[test]
+fn a_quit_says_when_a_slow_write_still_runs_and_waits_for_it_while_it_can() {
+    let held = HELD_AT_QUIT.lock().unwrap();
+    let writer = Arc::new(Writer::new(|_, _, _| {
+        drop(HELD_AT_QUIT.lock());
+        Ok(())
+    }));
+    writer.submit(
+        PathBuf::from("quitting/slow.json"),
+        Arc::from(&b"{}"[..]),
+        Options::PLAIN,
+    );
+    while !lock(&writer.inner)
+        .entries
+        .values()
+        .any(|entry| entry.ledger.writing())
+    {
+        std::thread::yield_now();
+    }
+    let folder = Path::new("quitting");
+    let out_of_time = writer.end_folder_by(folder, Instant::now());
+    assert_eq!(out_of_time, Ended::StillWriting);
+    let quitting = Arc::clone(&writer);
+    let quit = std::thread::spawn(move || quitting.end_folder_by(folder, Instant::now() + HOUR));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!quit.is_finished(), "the quit gave up on a slow write");
+    drop(held);
+    assert_eq!(quit.join().unwrap(), Ended::Saved);
+}
+
+static HAS_SPACE: Mutex<bool> = Mutex::new(false);
+
+#[test]
+fn a_quit_tries_every_refused_file_at_once_without_waiting() {
+    let writer = Writer::new(|_, _, _| {
+        if *HAS_SPACE.lock().unwrap() {
+            Ok(())
+        } else {
+            full()
+        }
+    });
+    let path = PathBuf::from("quitting/held.json");
+    writer.submit(path.clone(), Arc::from(&b"{}"[..]), Options::PLAIN);
+    while !lock(&writer.inner)
+        .entries
+        .get(&path)
+        .is_some_and(|entry| entry.retry_at.is_some())
+    {
+        std::thread::yield_now();
+    }
+    lock(&writer.inner).entries.get_mut(&path).unwrap().retry_at = Some(Instant::now() + HOUR);
+    *HAS_SPACE.lock().unwrap() = true;
+    writer.try_now();
+    let give_up = Instant::now() + Duration::from_secs(30);
+    while writer.is_pending(&path) {
+        assert!(Instant::now() < give_up, "nothing tried the refused file");
+        std::thread::yield_now();
+    }
+}

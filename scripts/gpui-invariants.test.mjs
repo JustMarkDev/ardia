@@ -5771,6 +5771,20 @@ function checkProfiledLaunches(source) {
   assert.match(body(events, "handle_size_move_loop_exit"), /main_loop::modal_loop_exited\s*\(/, "leaving a native modal loop must restore the turns outside it");
 }
 
+function checkReturnedChoicesAtQuit(source) {
+  const quit = functionBody(production(source), "persist_and_stop_by") ?? "";
+  const again = quit.search(/save_returned_choices_by\(coordinator, deadline\)/);
+  assert.ok(quit.search(/stop_before_returned_choices_by\(/) >= 0 && again > quit.search(/end_state_files_by\(/) && again < quit.search(/\.close_files_by\(/), "a quit must try the sync choices the disk refused once more, after the other saves and before the folder closes, or they are lost (#14051)");
+  assert.match(quit, /\.and\(returned_choices\)/, "a sync choice refused twice must count as a failed save at quit (#14051)");
+}
+
+test("a quit tries refused sync choices once more before the folder closes (#14051)", () => {
+  const source = read(`${app}/boot/shutdown.rs`);
+  checkReturnedChoicesAtQuit(source);
+  assert.throws(() => checkReturnedChoicesAtQuit(source.replace("save_returned_choices_by(coordinator, deadline)", "Settled::DONE")), assert.AssertionError);
+  assert.throws(() => checkReturnedChoicesAtQuit(source.replace(".and(returned_choices)", "")), assert.AssertionError);
+});
+
 test("every desktop launch starts profiling and attached loops report their turns", () => {
   checkProfiledLaunches(read);
   assert.throws(() => checkProfiledLaunches((path) => path === `${app}/hosted_desktop/mod.rs`

@@ -22,7 +22,6 @@
     "channel_switched": "tracked:#5077",
     "default_bool": "tracked:#5077",
     "default_string": "tracked:#5077",
-    "flush_settings": "tracked:#5077",
     "held_update_dropped": "tracked:#5077",
     "info_string": "tracked:#5077",
     "later": "tracked:#5077",

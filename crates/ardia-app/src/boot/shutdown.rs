@@ -164,6 +164,7 @@ fn persist_and_stop_by(
     done: &std::sync::mpsc::SyncSender<bool>,
 ) {
     let left = || deadline.saturating_duration_since(std::time::Instant::now());
+    ardia_fs::durable::try_now();
     let store = coordinator.store().clone();
     let (stored_tx, stored_rx) = std::sync::mpsc::sync_channel(1);
     let carried = crate::counted::carried();
@@ -177,7 +178,8 @@ fn persist_and_stop_by(
     crate::sync_engine::ui_bridge::note_cold_start_at_quit(coordinator);
     let telemetry = start_telemetry_end(budget, deadline);
     use ardia_state::settled::Settled;
-    let services = coordinator.stop_sync_by(deadline);
+    let services =
+        crate::sync_engine::ui_bridge::stop_before_returned_choices_by(coordinator, deadline);
     let history = crate::webkit::page::history_saved_by(deadline);
     let app_icon = crate::app_icon_choice::saved_by(deadline);
     let stored = if store_saving {
@@ -186,20 +188,25 @@ fn persist_and_stop_by(
         Settled::RUNNING
     };
     let link_senders = crate::link_sources::saved_by(deadline);
+    let state_files = crate::coordinator::quit::saving::end_state_files_by(coordinator, deadline);
+    let returned_choices =
+        crate::sync_engine::ui_bridge::save_returned_choices_by(coordinator, deadline);
     let fenced = coordinator.store().close_files_by(deadline);
     let required = services
         .and(history)
         .and(app_icon)
         .and(stored)
         .and(link_senders)
+        .and(state_files)
+        .and(returned_choices)
         .and(Settled::of(fenced, true));
     if !required.finished {
         log::warn!(
-            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, folder closed {fenced})"
+            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, folder closed {fenced})"
         );
     } else if !required.succeeded {
         log::warn!(
-            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?})"
+            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?})"
         );
         ardia_telemetry::counts::add(budget.failed_counter, 1);
     }

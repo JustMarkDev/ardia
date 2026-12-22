@@ -93,6 +93,10 @@ impl Ledger {
         }
     }
 
+    pub fn writing(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
     pub fn settled(&self) -> bool {
         self.pending.is_none() && self.in_flight.is_none()
     }

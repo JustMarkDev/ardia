@@ -273,8 +273,8 @@ pub fn remember_install_failure(build: u64) {
     platform::remember_install_failure(build);
 }
 
-pub fn flush_settings(wait_at_most: Duration) {
-    platform::flush_settings(wait_at_most);
+pub fn flush_settings(wait_at_most: Duration) -> bool {
+    platform::flush_settings(wait_at_most)
 }
 
 pub fn current_channel() -> UpdateChannel {

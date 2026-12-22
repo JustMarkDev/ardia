@@ -33,7 +33,6 @@ mod resync_page;
 
 use downloads::download_failure_reason;
 
-pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
 const VISIT_TITLE_COALESCE: Duration = Duration::from_secs(5);
 
 type Ready = Arc<dyn Fn() + Send + Sync>;
@@ -88,7 +87,7 @@ impl EngineFeed {
             }
             EngineEvent::WillShutDown => {
                 shutting_down.store(true, Ordering::Release);
-                if !store.flush_before_quit(SHUTDOWN_FLUSH) {
+                if !crate::coordinator::quit::saving::finish_session(&store) {
                     log::warn!("the session didn't finish saving before the engine shut down");
                 }
             }

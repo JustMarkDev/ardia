@@ -182,14 +182,20 @@ pub(crate) fn after_launch_with<D: DesktopUpdateDriver>(coordinator: &AppCoordin
     D::after_launch(coordinator);
 }
 
-pub fn flush_settings(wait_at_most: Duration) {
+pub fn flush_settings(wait_at_most: Duration) -> bool {
     PREFS.with(|prefs| {
-        if let Some(prefs) = prefs.borrow_mut().as_mut()
-            && prefs.flush_within(wait_at_most) != Flushed::Saved
-        {
+        let Some(flushed) = prefs
+            .borrow_mut()
+            .as_mut()
+            .map(|prefs| prefs.flush_within(wait_at_most))
+        else {
+            return true;
+        };
+        if flushed != Flushed::Saved {
             log::warn!("[updater] the update settings weren't all saved before quitting");
         }
-    });
+        flushed != Flushed::StillWriting
+    })
 }
 
 pub(crate) fn channel_switched_with<D: DesktopUpdateDriver>(channel: UpdateChannel) {

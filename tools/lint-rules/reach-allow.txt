@@ -57,9 +57,9 @@ crates/ardia-app/src/control_peer/macos/own_code.rs::signed_for_distribution fro
 crates/ardia-app/src/control_peer/macos/own_code.rs::signed_for_distribution from crates/ardia-app/src/menu_test.rs::test_file SecCodeCopySelf the scripted answer file exists only in scratch test instances that set the test key
 crates/ardia-app/src/control_peer/macos/own_code.rs::signed_for_distribution from crates/ardia-app/src/webkit/context_menu.rs::test_file_for SecCodeCopySelf only scratch test instances ask, and the answer is cached
 crates/ardia-app/src/coordinator/launch.rs::start_plugins from main join launch waits for the plugin loader thread, with no limit (#13501)
-crates/ardia-app/src/coordinator/quit.rs::flush from crates/ardia-app/src/shell/mod.rs::install flush at quit, waits for the session and the state files, 2 s each (#13501)
-crates/ardia-app/src/coordinator/quit.rs::flush from finish_quit_now flush at quit, waits for the session and the state files, 2 s each (#13501)
-crates/ardia-app/src/coordinator/quit.rs::flush from main flush at quit, waits for the session and the state files, 2 s each (#13501)
+crates/ardia-app/src/coordinator/quit/saving.rs::finish from crates/ardia-app/src/coordinator/quit.rs::flush flush at quit in the app that runs without an engine host, waits for the session and the state files, 2 s each (#13501)
+crates/ardia-app/src/coordinator/quit/saving.rs::finish from finish_or_warn flush at quit, on the main thread only when the thread that should wait could not be started, 2 s each
+crates/ardia-app/src/coordinator/quit/saving.rs::start from then_answer flush at quit, asks for the save with a limit of zero, so it never waits
 crates/ardia-app/src/dev_hot_tokens/macos.rs::open_for_events from start open the watched theme file, only in development builds
 crates/ardia-app/src/download_watch.rs::keep_downloads_in from list_engine_downloads create_dir_all only scratch profiles get their own downloads folder
 crates/ardia-app/src/extension_package.rs::open from listed_messages canonicalize+is_dir every translated extension's manifest and messages, on each refresh of the extension settings (#13501)

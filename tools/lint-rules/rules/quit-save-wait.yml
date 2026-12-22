@@ -1,0 +1,20 @@
+id: quit-save-wait
+language: rust
+severity: error
+message: "[ardia perf] only the quit's save worker and its drain may wait for saves"
+note: "A busy or full disk would hold the main thread here. Start the save with BrowserStore::flush_soon and let the drain wait for it, or go through coordinator/quit/saving.rs."
+files:
+  - crates/ardia-app/src/**
+ignores:
+  - crates/ardia-app/src/coordinator/quit/saving.rs
+  - crates/**/tests/**
+  - crates/**/tests.rs
+rule:
+  all:
+    - any:
+        - pattern: $S.flush_before_quit($$$)
+        - pattern: ardia_fs::durable::flush($$$)
+        - pattern: durable::flush($$$)
+        - pattern: ardia_fs::durable::end_folder_by($$$)
+    - not:
+        matches: in-test-code

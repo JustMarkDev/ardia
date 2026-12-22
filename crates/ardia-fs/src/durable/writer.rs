@@ -12,6 +12,7 @@ mod retry_tests;
 
 pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(1);
 pub(crate) const LONGEST_RETRY: Duration = Duration::from_secs(30);
+pub(crate) const REFUSALS_BEFORE_QUIT: u32 = 3;
 
 fn retry_after(refusals: u32) -> Duration {
     RETRY_AFTER
@@ -38,9 +39,17 @@ struct Entry {
     out_of_space: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Saved,
+    Refused,
+    StillWriting,
+}
+
 #[derive(Default)]
 struct Queue {
     entries: HashMap<PathBuf, Entry>,
+    ended: Vec<PathBuf>,
     worker: bool,
     closed: bool,
 }
@@ -69,9 +78,23 @@ fn lock(inner: &Inner) -> MutexGuard<'_, Queue> {
     inner.queue.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn is_ended(ended: &[PathBuf], path: &Path) -> bool {
+    ended.iter().any(|folder| path.starts_with(folder))
+}
+
+fn next_retry(queue: &Queue) -> Option<Instant> {
+    queue
+        .entries
+        .iter()
+        .filter(|(path, _)| !is_ended(&queue.ended, path))
+        .filter_map(|(_, entry)| entry.retry_at)
+        .min()
+}
+
 fn next_job(queue: &mut Queue, now: Instant) -> Option<Job> {
+    let ended = &queue.ended;
     queue.entries.iter_mut().find_map(|(path, entry)| {
-        if entry.retry_at.is_some_and(|at| at > now) {
+        if entry.retry_at.is_some_and(|at| at > now) || is_ended(ended, path) {
             return None;
         }
         let ticket = entry.ledger.take()?;
@@ -139,12 +162,7 @@ fn work(inner: &Inner) {
             queue.worker = false;
             return;
         }
-        let earliest = queue
-            .entries
-            .values()
-            .filter_map(|entry| entry.retry_at)
-            .min();
-        queue = match earliest {
+        queue = match next_retry(&queue) {
             Some(at) => {
                 let wait = at.saturating_duration_since(Instant::now());
                 inner
@@ -260,32 +278,82 @@ impl Writer {
     }
 
     pub(crate) fn flush(&self, timeout: Duration) -> bool {
-        self.flush_owed(timeout, None)
+        self.flush_owed(Instant::now() + timeout, &|_| true, None)
     }
 
     pub(crate) fn flush_path(&self, path: &Path, timeout: Duration) -> bool {
-        self.flush_owed(timeout, Some(path))
+        self.flush_owed(Instant::now() + timeout, &|owed| owed == path, None)
     }
 
-    fn flush_owed(&self, timeout: Duration, only: Option<&Path>) -> bool {
-        let deadline = Instant::now() + timeout;
+    pub(crate) fn try_now(&self) {
+        for entry in lock(&self.inner).entries.values_mut() {
+            entry.retry_at = None;
+        }
+        self.inner.wake.notify_all();
+    }
+
+    pub(crate) fn end_folder_by(&self, folder: &Path, deadline: Instant) -> Ended {
+        let inside = |path: &Path| path.starts_with(folder);
+        self.flush_owed(deadline, &inside, Some(REFUSALS_BEFORE_QUIT));
         let mut queue = lock(&self.inner);
-        let owed = |queue: &Queue| match only {
-            Some(path) => queue.entries.contains_key(path),
-            None => !queue.entries.is_empty(),
-        };
+        queue.ended.push(folder.to_path_buf());
+        loop {
+            let mut owed = queue
+                .entries
+                .iter()
+                .filter(|(path, _)| inside(path))
+                .peekable();
+            if owed.peek().is_none() {
+                return Ended::Saved;
+            }
+            if !owed.any(|(_, entry)| entry.ledger.writing()) {
+                return Ended::Refused;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ended::StillWriting;
+            }
+            queue = self
+                .inner
+                .settled
+                .wait_timeout(queue, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    fn flush_owed(
+        &self,
+        deadline: Instant,
+        wanted: &dyn Fn(&Path) -> bool,
+        refusals_allowed: Option<u32>,
+    ) -> bool {
+        let mut queue = lock(&self.inner);
+        let owed = |queue: &Queue| queue.entries.keys().any(|path| wanted(path));
         let retry_now = |queue: &mut Queue| {
             for (path, entry) in &mut queue.entries {
-                if only.is_none_or(|only| only == path) {
+                if wanted(path) {
                     entry.retry_at = None;
-                    entry.refusals = 0;
                 }
             }
         };
         retry_now(&mut queue);
+        for (path, entry) in &mut queue.entries {
+            if wanted(path) {
+                entry.refusals = 0;
+            }
+        }
         loop {
             if !owed(&queue) {
                 return true;
+            }
+            if refusals_allowed.is_some_and(|most| {
+                queue
+                    .entries
+                    .iter()
+                    .all(|(path, entry)| !wanted(path) || entry.refusals >= most)
+            }) {
+                return false;
             }
             if Instant::now() >= deadline {
                 return false;
@@ -341,6 +409,14 @@ pub fn restore_later(path: PathBuf, bytes: Vec<u8>, options: Options, unless_val
 
 pub fn is_pending(path: &Path) -> bool {
     global().is_pending(path)
+}
+
+pub fn try_now() {
+    global().try_now()
+}
+
+pub fn end_folder_by(folder: &Path, deadline: Instant) -> Ended {
+    global().end_folder_by(folder, deadline)
 }
 
 pub fn flush(timeout: Duration) -> bool {

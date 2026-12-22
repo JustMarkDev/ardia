@@ -1,0 +1,8 @@
+id: quit-save-wait
+valid:
+  - "fn tap(store: &BrowserStore) { store.flush_soon(); }"
+  - "fn write(file: &mut File) { file.flush(); }"
+invalid:
+  - "fn tap(store: &BrowserStore) { store.flush_before_quit(SAVE_LIMIT); }"
+  - "fn quit() { ardia_fs::durable::flush(SAVE_LIMIT); }"
+  - "fn quit() { ardia_fs::durable::end_folder_by(folder, deadline); }"

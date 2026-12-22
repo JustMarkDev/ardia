@@ -10,7 +10,9 @@ pub fn attach(_coordinator: &std::sync::Arc<crate::coordinator::AppCoordinator>)
 pub fn held_update_dropped() {}
 pub fn remember_install_failure(_build: u64) {}
 pub fn after_launch(_coordinator: &crate::coordinator::AppCoordinator) {}
-pub fn flush_settings(_wait_at_most: std::time::Duration) {}
+pub fn flush_settings(_wait_at_most: std::time::Duration) -> bool {
+    true
+}
 pub fn channel_switched(_channel: super::UpdateChannel) {}
 pub fn short_version() -> Option<String> {
     Some(crate::cli::current_app_version())

@@ -38,7 +38,7 @@ mod profile_waits;
 use crate::platform::coordinator_platform as platform;
 mod pump;
 mod queued_records;
-mod quit;
+pub(crate) mod quit;
 mod spare_renderer;
 mod top_app;
 mod ui_host;
