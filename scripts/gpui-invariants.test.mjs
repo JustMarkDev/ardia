@@ -6123,3 +6123,26 @@ test("the content blocker's state read asks uBlock for its version and never ope
   }
   assert.match(read(`${blocker}/scripts.rs`), /pub const STATE: &str = [\s\S]*?chrome\.runtime\.getManifest\(\)[\s\S]*?version: versionName \|\| version/);
 });
+
+test("finding an X11 screen never waits for the X server", () => {
+  const display = read("third_party/gpui/gpui_linux/src/linux/x11/display.rs");
+  assert.doesNotMatch(functionBody(display, "new"), /\.reply(_unchecked)?\(|check_reply|get_reply/, "every draw in full screen and every new window looks a screen up");
+  assert.match(functionBody(display, "refresh_interval"), /randr_get_screen_resources_current/);
+});
+
+test("X11 pointer icons are read from disk by a worker, never inside mouse handling or drawing", () => {
+  const folder = "third_party/gpui/gpui_linux/src/linux/x11";
+  const client = read(`${folder}/client.rs`);
+  assert.doesNotMatch(client, /\bload_cursor\b|\bcursor::|^\s*cursor(,|::)/m, "client.rs runs on the main thread, so it never reads a pointer theme itself, under any name");
+  assert.match(client, /pointer_icons::\{self, PointerIcons\}/, "the loaders are only reachable by their full name");
+  for (const [loader, only] of [["icon_for", "get_cursor_icon"], ["open_theme", "pointer_icons_arrived"]]) {
+    const uses = (text) => withoutComments(text).split(loader).length - 1;
+    assert.equal(uses(client), 1, `client.rs reads the pointer theme on the main thread, so ${loader} may be used only in ${only}`);
+    assert.equal(uses(functionBody(client, only)), 1, `${loader} belongs in ${only}, for a worker that failed`);
+  }
+  assert.match(functionBody(read(`${folder}/pointer_icons.rs`), "load"), /thread::Builder::new\(\)[\s\S]*read\(&display\)/);
+  assert.match(functionBody(client, "get_cursor_icon"), /PointerIcons::Synchronous\(Some\(handle\)\)[\s\S]*icon_for/, "only a failed worker leaves the reading to the main thread");
+  assert.match(functionBody(client, "restore_cursor_after_hide"), /PointerIcons::Loading\) \{\s*self\.cursor_styles\.insert\(hidden_window, style\);\s*self\.show_cursor\(hidden_window, x11rb::NONE\);/, "a pointer hidden while typing comes back even before the shapes are loaded");
+  assert.match(client, /if \*current_style != style \{\s*state\.cursor_styles\.insert\(window\.x_window, style\);\s*if let Some\(cursor\) = state\.get_cursor_icon\(style\)/, "a blocked window remembers its arrow even before the shapes are loaded");
+  assert.doesNotMatch(functionBody(client, "show_cursor"), /check_reply|\.reply\(|\.check\(/);
+});

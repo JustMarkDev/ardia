@@ -22,7 +22,6 @@ use std::{
 
 use x11rb::{
     connection::{Connection, RequestConnection},
-    cursor,
     errors::ConnectionError,
     protocol::randr::ConnectionExt as _,
     protocol::xinput::ConnectionExt,
@@ -45,19 +44,19 @@ use super::{
     XimHandler, button_or_scroll_from_event_detail, check_reply,
     clipboard::{self, Clipboard},
     get_reply, get_valuator_axis_index, handle_connection_error, modifiers_from_state,
+    pointer_icons::{self, PointerIcons},
     pressed_button_from_mask, xcb_flush,
 };
 
 use crate::fast::click_count::ClickCount;
+use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
 use crate::linux::{
-    DEFAULT_CURSOR_ICON_NAME, capslock_from_xkb, cursor_style_to_icon_names, get_xkb_compose_state,
-    keystroke_from_xkb, keystroke_underlying_dead_key, log_cursor_icon_warning, modifiers_from_xkb,
-    new_xkb_context, open_uri_internal,
+    capslock_from_xkb, get_xkb_compose_state, keystroke_from_xkb, keystroke_underlying_dead_key,
+    modifiers_from_xkb, new_xkb_context, open_uri_internal,
     platform::SCROLL_LINES,
     reveal_path_internal,
     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
 };
-use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
 
 use gpui::{
     AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
@@ -234,7 +233,8 @@ pub struct X11ClientState {
     pub(crate) pre_edit_text: Option<String>,
     pub(crate) composing: bool,
     pub(crate) pre_key_char_down: Option<Keystroke>,
-    pub(crate) cursor_handle: cursor::Handle,
+    pointer_icons: PointerIcons,
+    pointer_icons_loading: Option<calloop::channel::Channel<anyhow::Result<pointer_icons::Loaded>>>,
     pub(crate) cursor_styles: HashMap<xproto::Window, CursorStyle>,
     pub(crate) cursor_cache: HashMap<CursorStyle, Option<xproto::Cursor>>,
     pub(crate) invisible_cursor_cache: Option<xproto::Cursor>,
@@ -532,10 +532,7 @@ impl X11Connection {
         let resource_database = x11rb::resource_manager::new_from_default(&xcb_connection)
             .context("Failed to create resource database")?;
         let scale_factor = get_scale_factor(&xcb_connection, &resource_database, x_root_index);
-        let cursor_handle = cursor::Handle::new(&xcb_connection, x_root_index, &resource_database)
-            .context("Failed to initialize cursor theme handler")?
-            .reply()
-            .context("Failed to initialize cursor theme handler")?;
+        let pointer_icons_loading = Some(pointer_icons::load(display_name.clone()));
 
         let clipboard = Clipboard::new(display).context("Failed to initialize clipboard")?;
 
@@ -608,7 +605,8 @@ impl X11Connection {
                 pre_key_char_down: None,
                 composing: false,
 
-                cursor_handle,
+                pointer_icons: PointerIcons::Loading,
+                pointer_icons_loading,
                 cursor_styles: HashMap::default(),
                 cursor_cache: HashMap::default(),
                 cursor_hidden_window: None,
@@ -702,6 +700,23 @@ impl X11Client {
             })
             .map_err(|err| anyhow!("Failed to initialize XDP event source: {err:?}"))?;
         self.0.borrow_mut().registrations.push(token);
+
+        let loading = self.0.borrow_mut().pointer_icons_loading.take();
+        if let Some(loading) = loading {
+            let token = handle
+                .insert_source(loading, {
+                    let this = this.clone();
+                    move |event, _, _| {
+                        if let calloop::channel::Event::Msg(loaded) = event
+                            && let Some(client) = this.get_client()
+                        {
+                            client.0.borrow_mut().pointer_icons_arrived(loaded);
+                        }
+                    }
+                })
+                .map_err(|err| anyhow!("Failed to wait for the pointer icons: {err:?}"))?;
+            self.0.borrow_mut().registrations.push(token);
+        }
 
         // Runnables' requests can read events into xcb's queue, where they don't wake the loop.
         let common = self.0.borrow().common.clone();
@@ -1679,23 +1694,12 @@ impl X11Client {
                         .cursor_styles
                         .get(&window.x_window)
                         .unwrap_or(&CursorStyle::Arrow);
-                    if *current_style != style
-                        && let Some(cursor) = state.get_cursor_icon(style)
-                    {
+                    if *current_style != style {
                         state.cursor_styles.insert(window.x_window, style);
-                        check_reply(
-                            || "Failed to set cursor style",
-                            state.xcb_connection.change_window_attributes(
-                                window.x_window,
-                                &ChangeWindowAttributesAux {
-                                    cursor: Some(cursor),
-                                    ..Default::default()
-                                },
-                            ),
-                        )
-                        .log_err();
-                        state.xcb_connection.flush().log_err();
-                    };
+                        if let Some(cursor) = state.get_cursor_icon(style) {
+                            state.show_cursor(window.x_window, cursor);
+                        }
+                    }
                 }
                 let pressed_button = pressed_button_from_mask(event.button_mask[0]);
                 let position = point(
@@ -2174,18 +2178,7 @@ impl X11Client {
             return;
         };
 
-        check_reply(
-            || "Failed to set cursor style",
-            state.xcb_connection.change_window_attributes(
-                focused_window,
-                &ChangeWindowAttributesAux {
-                    cursor: Some(cursor),
-                    ..Default::default()
-                },
-            ),
-        )
-        .log_err();
-        state.xcb_connection.flush().log_err();
+        state.show_cursor(focused_window, cursor);
     }
 
     pub(crate) fn hide_cursor_until_mouse_moves(&self) {
@@ -2578,64 +2571,53 @@ impl X11ClientState {
         if let Some(cursor) = self.cursor_cache.get(&style) {
             return *cursor;
         }
-
-        let result = 'outer: {
-            let mut errors = String::new();
-            let cursor_icon_names = cursor_style_to_icon_names(style);
-            for cursor_icon_name in cursor_icon_names {
-                match self
-                    .cursor_handle
-                    .load_cursor(&self.xcb_connection, cursor_icon_name)
-                {
-                    Ok(loaded_cursor) => {
-                        if loaded_cursor != x11rb::NONE {
-                            break 'outer Ok(loaded_cursor);
-                        }
-                    }
-                    Err(err) => {
-                        errors.push_str(&err.to_string());
-                        errors.push('\n');
-                    }
-                }
-            }
-            if errors.is_empty() {
-                Err(anyhow!(
-                    "errors while loading cursor icons {:?}:\n{}",
-                    cursor_icon_names,
-                    errors
-                ))
-            } else {
-                Err(anyhow!("did not find cursor icons {:?}", cursor_icon_names))
-            }
+        let PointerIcons::Synchronous(Some(handle)) = &self.pointer_icons else {
+            return None;
         };
-
-        let cursor = match result {
-            Ok(cursor) => Some(cursor),
-            Err(err) => {
-                match self
-                    .cursor_handle
-                    .load_cursor(&self.xcb_connection, DEFAULT_CURSOR_ICON_NAME)
-                {
-                    Ok(default) => {
-                        log_cursor_icon_warning(err.context(format!(
-                            "X11: error loading cursor icon, falling back on default icon '{}'",
-                            DEFAULT_CURSOR_ICON_NAME
-                        )));
-                        Some(default)
-                    }
-                    Err(default_err) => {
-                        log_cursor_icon_warning(err.context(default_err).context(format!(
-                            "X11: error loading default cursor fallback '{}'",
-                            DEFAULT_CURSOR_ICON_NAME
-                        )));
-                        None
-                    }
-                }
-            }
-        };
-
+        let cursor = pointer_icons::icon_for(handle, &*self.xcb_connection, style);
         self.cursor_cache.insert(style, cursor);
         cursor
+    }
+
+    fn pointer_icons_arrived(&mut self, loaded: anyhow::Result<pointer_icons::Loaded>) {
+        match loaded {
+            Ok(loaded) => {
+                self.cursor_cache = loaded.icons;
+                self.pointer_icons = PointerIcons::Loaded {
+                    _owner: loaded.owner,
+                };
+            }
+            Err(problem) => {
+                log::warn!("X11: loading pointer icons on the main thread: {problem:#}");
+                self.pointer_icons = PointerIcons::Synchronous(
+                    pointer_icons::open_theme(&*self.xcb_connection, self.x_root_index).log_err(),
+                );
+            }
+        }
+        let waiting: Vec<_> = self
+            .cursor_styles
+            .iter()
+            .filter(|(window, _)| self.cursor_hidden_window != Some(**window))
+            .map(|(window, style)| (*window, *style))
+            .collect();
+        for (window, style) in waiting {
+            if let Some(cursor) = self.get_cursor_icon(style) {
+                self.show_cursor(window, cursor);
+            }
+        }
+    }
+
+    fn show_cursor(&self, window: xproto::Window, cursor: xproto::Cursor) {
+        self.xcb_connection
+            .change_window_attributes(
+                window,
+                &ChangeWindowAttributesAux {
+                    cursor: Some(cursor),
+                    ..Default::default()
+                },
+            )
+            .log_err();
+        self.xcb_connection.flush().log_err();
     }
 
     fn get_or_create_invisible_cursor(&mut self) -> Option<xproto::Cursor> {
@@ -2684,6 +2666,11 @@ impl X11ClientState {
             .get(&hidden_window)
             .copied()
             .unwrap_or(CursorStyle::Arrow);
+        if matches!(self.pointer_icons, PointerIcons::Loading) {
+            self.cursor_styles.insert(hidden_window, style);
+            self.show_cursor(hidden_window, x11rb::NONE);
+            return;
+        }
         let Some(cursor) = self.get_cursor_icon(style) else {
             log::warn!(
                 "X11: no cursor icon available to restore {:?} after hide; cursor may stay invisible",
