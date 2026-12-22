@@ -12,7 +12,7 @@ gpui_current="$(sed -n 's/^UBO_VERSION="\(.*\)"$/\1/p' "$gpui_pin")"
 [ -n "$gpui_current" ] || { echo "error: no UBO_VERSION in $gpui_pin" >&2; exit 1; }
 
 releases="$(curl -fsSL --retry 3 -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$repo/releases?per_page=30")"
-read -r latest url digest < <(python3 -I -c '
+read -r latest url digest asset_id < <(python3 -I -c '
 import json, re, sys
 key = lambda v: tuple(int(p) for p in re.split(r"[.-]", v))
 stable = [r for r in json.load(sys.stdin) if not r.get("prerelease") and not r.get("draft") and re.fullmatch(r"\d+(?:[.-]\d+)*", r["tag_name"])]
@@ -24,7 +24,7 @@ if len(zips) != 1:
     sys.exit("error: the newest release %s has no single chromium zip" % r["tag_name"])
 a = zips[0]
 digest = (a.get("digest") or "").removeprefix("sha256:")
-print(r["tag_name"], a["browser_download_url"], digest or "-")
+print(r["tag_name"], a["browser_download_url"], digest or "-", a["id"])
 ' <<< "$releases")
 
 if [ "$latest" = "$current" ] && [ "$latest" = "$gpui_current" ]; then
@@ -50,7 +50,10 @@ ubo="$root/packages/ardiacore/vendor/ubo"
 zip="$ubo/uBlock0_$latest.chromium.zip"
 mkdir -p "$ubo"
 echo "Downloading $url"
-curl -fL --retry 3 -o "$zip.part" "$url"
+if ! status="$(curl -fL --retry 3 -o "$zip.part" -w '%{http_code}' "$url")"; then
+  [ "$status" = 403 ] || exit 1
+  curl -fL --retry 3 -o "$zip.part" -H 'Accept: application/octet-stream' "https://api.github.com/repos/$repo/releases/assets/$asset_id"
+fi
 sha="$(shasum -a 256 "$zip.part" | cut -d' ' -f1)"
 [ "$sha" = "$digest" ] || { rm -f "$zip.part"; echo "error: $url has SHA-256 $sha, GitHub says $digest" >&2; exit 1; }
 unzip -p "$zip.part" uBlock0.chromium/manifest.json | python3 -I -c '
@@ -73,7 +76,7 @@ restore_pin() {
   echo "error: uBO $latest didn't install; the pin stays at $current" >&2
   exit 1
 }
-sed -i '' "s/^UBO_VERSION=\".*\"$/UBO_VERSION=\"$latest\"/; s/^UBO_SHA256=\".*\"$/UBO_SHA256=\"$sha\"/" "$pin" "$gpui_pin" || restore_pin
+sed -i '' "s/^UBO_VERSION=\".*\"$/UBO_VERSION=\"$latest\"/; s/^UBO_ASSET_ID=\".*\"$/UBO_ASSET_ID=\"$asset_id\"/; s/^UBO_SHA256=\".*\"$/UBO_SHA256=\"$sha\"/" "$pin" "$gpui_pin" || restore_pin
 "$root/packages/ardiacore/scripts/ubo.sh" || restore_pin
 [ "$(sed 's/-[^-]*$//' "$ubo/.version")" = "$latest" ] || restore_pin
 echo "uBO $current -> $latest (sha256 $sha)"

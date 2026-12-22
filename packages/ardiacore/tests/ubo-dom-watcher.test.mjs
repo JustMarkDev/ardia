@@ -1,40 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { OfflineError, verifiedZip } from "../../../scripts/lib/ublock-pinned.mjs";
 import { dumpDom, dumpEnd, QUIET_CHROME_FLAGS } from "./headless-dom.mjs";
 
 const UBO_SCRIPT = fileURLToPath(new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url));
 const UBO_SOURCE = readFileSync(UBO_SCRIPT, "utf8");
-const UBO_REPO = /^UBO_REPO="([^"]+)"/m.exec(UBO_SOURCE)?.[1] ?? "imputnet/uBlock";
 const UBO_VERSION = /^UBO_VERSION="([^"]+)"/m.exec(UBO_SOURCE)[1];
-const UBO_SHA256 = /^UBO_SHA256="([0-9a-f]{64})"/m.exec(UBO_SOURCE)[1];
-const UBO_CACHE = fileURLToPath(new URL("../../../apps/browser/node_modules/.cache/ublock/", import.meta.url));
-const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
-
-async function pinnedZip() {
-  const cached = join(UBO_CACHE, `${UBO_SHA256}.zip`);
-  if (existsSync(cached) && sha256(cached) === UBO_SHA256) return cached;
-  let body;
-  try {
-    const response = await fetch(`https://github.com/${UBO_REPO}/releases/download/${UBO_VERSION}/uBlock0_${UBO_VERSION}.chromium.zip`, { signal: AbortSignal.timeout(60_000) });
-    if (!response.ok) return null;
-    body = Buffer.from(await response.arrayBuffer());
-  } catch {
-    return null;
-  }
-  mkdirSync(UBO_CACHE, { recursive: true });
-  const partial = `${cached}.${process.pid}`;
-  writeFileSync(partial, body);
-  assert.equal(sha256(partial), UBO_SHA256, `uBlock Origin ${UBO_VERSION} matches the SHA-256 ubo.sh pins`);
-  renameSync(partial, cached);
-  return cached;
-}
 
 function findChromium() {
   const candidates = [process.env.ARDIA_TEST_CHROMIUM];
@@ -65,8 +42,13 @@ async function patchedFiles(t) {
 }
 
 async function buildPatchedFiles() {
-  const zip = await pinnedZip();
-  if (!zip) return null;
+  let zip;
+  try {
+    zip = await verifiedZip();
+  } catch (error) {
+    if (error instanceof OfflineError) return null;
+    throw error;
+  }
   const vendor = mkdtempSync(join(tmpdir(), "ubo-dom-watcher-"));
   try {
     mkdirSync(join(vendor, "ubo"), { recursive: true });

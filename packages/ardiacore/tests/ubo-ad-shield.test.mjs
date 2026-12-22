@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 import { OfflineError, pinnedUblock, verifiedZip } from "../../../scripts/lib/ublock-pinned.mjs";
@@ -13,7 +14,7 @@ const SCRIPTS = {
   ardiacore: new URL("../scripts/ubo.sh", import.meta.url),
   gpui: new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url),
 };
-const UBO_PATCHES = { ardiacore: "48", gpui: "48" };
+const UBO_PATCHES = { ardiacore: "51", gpui: "51" };
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 
@@ -191,6 +192,102 @@ test("both ubo.sh copies wait out the launch delay before the first update and r
   }
 });
 
+const FILTER_DATA_PAGE_SIZE = 65536;
+const PLAIN_UNIT_SLOTS = 4;
+const BUCKET_SLOTS = 4;
+const LINK_SLOTS = 2;
+const BUCKETED_PAIR_SLOTS = 2 * PLAIN_UNIT_SLOTS + BUCKET_SLOTS + 3 * LINK_SLOTS;
+const PACKED_FILTERS = ["/abcdefg/a", "/abcdefg/b", "/abcdefg/c", "/qqaaa/x", "/qqbaa/x", "/rrbaa[0-9]/", "/abcdefg[0-9]x/$~image,removeparam=zz", "/abcdefg[0-9]x/$~image"];
+const PACKED_PATHS = ["/abcdefg/a", "/abcdefg/b", "/abcdefg/c", "/qqaaa/x", "/rrbaa7/", "/abcdefg5x?zz=1&k=2", "/zyxwvut/y", "/abcdefg/d"];
+
+const typedViews = (value) =>
+  ArrayBuffer.isView(value) ? [value] : value instanceof Map ? [...value.values()].flatMap(typedViews) : value instanceof Object ? Object.values(value).flatMap(typedViews) : [];
+
+async function assertPackedSelfie(js, name) {
+  const load = (file) => import(pathToFileURL(join(js, `${file}.js`)).href);
+  const { default: engine } = await load("static-net-filtering");
+  const { FilteringContext } = await load("filtering-context");
+  const { CompiledListReader, CompiledListWriter } = await load("static-filtering-io");
+  const { AstFilterParser } = await load("static-filtering-parser");
+  const { serialize, deserialize } = await load("s14e-serializer");
+  const context = new FilteringContext();
+  const add = (lines) => {
+    const writer = new CompiledListWriter();
+    const parser = new AstFilterParser({ maxTokenLength: engine.MAX_TOKEN_LENGTH, trustedSource: true, canFilterResponseBody: true });
+    const compiler = engine.createCompiler(parser);
+    compiler.start(writer);
+    for (const line of lines) {
+      parser.parse(line);
+      assert.ok(compiler.compile(parser, writer), line);
+    }
+    compiler.finish(writer);
+    parser.finish();
+    engine.fromCompiled(new CompiledListReader(writer.toString()));
+    engine.freeze();
+  };
+  const observe = (paths) =>
+    paths.map((path) => {
+      context.setURL(`https://reader.example${path}`).setType("script").setDocOriginFromURL("https://first.example").setTabOriginFromURL("https://first.example");
+      const decision = engine.matchRequest(context);
+      const log = decision === 0 ? null : engine.toLogData();
+      const modifiers = (engine.matchAndFetchModifiers(context, "removeparam") ?? []).map((modifier) => [modifier.result, modifier.value, modifier.logData()]);
+      return [decision, log, modifiers];
+    });
+
+  for (const wasm of [false, true]) {
+    const label = `${name} ${wasm ? "WASM" : "JS"}`;
+    if (wasm) assert.ok(await engine.enableWASM((path) => WebAssembly.compile(readFileSync(`${path}.wasm`)), `${js}/wasm/`), label);
+    engine.reset();
+    add(PACKED_FILTERS);
+    const before = observe(PACKED_PATHS);
+    assert.deepEqual(before.map(([decision]) => decision), [1, 1, 1, 1, 1, 1, 0, 0], label);
+    assert.deepEqual(before[5][2].map(([, value]) => value), ["zz"], label);
+
+    const saved = engine.toSelfie();
+    assert.deepEqual(typedViews(saved).filter((view) => view.byteLength !== view.buffer.byteLength), [], `${label}: the selfie carries no spare buffer`);
+    assert.equal(saved.filterData[1], 0, label);
+    assert.ok(saved.filterData.length < 4096, label);
+    const legacy = structuredClone(saved);
+    legacy.filterData[1] = 1;
+    assert.equal(engine.fromSelfie(legacy), false, `${label}: a selfie with a lost bucket write is rejected`);
+    assert.ok(engine.fromSelfie(deserialize(serialize(saved))), label);
+    assert.deepEqual(observe(PACKED_PATHS), before, `${label}: a stored selfie decides and logs the same`);
+
+    const bucketed = ["/zyxwvut/a", "/zyxwvut/b"];
+    engine.reset();
+    add(bucketed);
+    const broken = engine.toSelfie();
+    const [bucket] = broken.bitsToBucket.get(0).values();
+    assert.equal(broken.filterData[bucket + 2], 2, label);
+    const collection = broken.filterData[bucket + 1];
+    const head = broken.filterData[collection + 1];
+    broken.filterData[collection + 1] = broken.filterData[head + 1];
+    assert.equal(engine.fromSelfie(broken), false, `${label}: reject a lost link even when the bucket count survived`);
+
+    for (const [growth, firstLostGap] of [["FilterBucket.create", BUCKET_SLOTS], ["FilterCollection.unshift", BUCKET_SLOTS + LINK_SLOTS]]) {
+      const grows = `${label}: filter data growing inside ${growth}`;
+      const room = FILTER_DATA_PAGE_SIZE - saved.filterData.length - 2 * PLAIN_UNIT_SLOTS;
+      const gap = firstLostGap + ((room - firstLostGap) % 2);
+      const pads = (room - gap) % PLAIN_UNIT_SLOTS === 0 ? [] : ["/tuvwxzz/a", "/tuvwxzz/b"];
+      const fillCount = (room - gap - (pads.length ? BUCKETED_PAIR_SLOTS : 0)) / PLAIN_UNIT_SLOTS;
+      const fills = Array.from({ length: fillCount }, (_, i) => `/qt${String(i).padStart(5, "0")}/x`);
+      assert.ok(engine.fromSelfie(structuredClone(saved)), grows);
+      const accepted = engine.acceptedCount;
+      add([...pads, ...fills, ...bucketed]);
+      assert.equal(engine.acceptedCount, accepted + pads.length + fills.length + bucketed.length, grows);
+      const appended = [...pads, fills[0], fills.at(-1), ...bucketed];
+      const after = observe(appended);
+      assert.deepEqual(after.map(([decision]) => decision), appended.map(() => 1), `${grows} keeps every appended filter`);
+      assert.deepEqual(observe(PACKED_PATHS), before, grows);
+
+      const grown = structuredClone(engine.toSelfie());
+      assert.equal(grown.filterData[1], 0, `${grows} saves no lost bucket write`);
+      assert.ok(engine.fromSelfie(grown), grows);
+      assert.deepEqual([observe(PACKED_PATHS), observe(appended)], [before, after], `${grows} reloads the same`);
+    }
+  }
+}
+
 test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { timeout: 240_000 }, async (t) => {
   let zip;
   try {
@@ -210,11 +307,12 @@ test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { t
       copyFileSync(url, script);
       execFileSync("bash", [script], { env: { ...process.env, PYTHONUTF8: "1", UBO_LOCKED: "1", UBO_VENDOR_DIR: vendor }, stdio: ["ignore", "ignore", "pipe"] });
       const js = join(vendor, "ubo/ext/js");
-      for (const file of ["start.js", "storage.js"]) execFileSync(process.execPath, ["--check", join(js, file)]);
+      for (const file of ["start.js", "storage.js", "biditrie.js", "hntrie.js", "static-net-filtering.js", "s14e-serializer.js"]) execFileSync(process.execPath, ["--check", join(js, file)]);
       const start = readFileSync(join(js, "start.js"), "utf8");
       assert.ok(!start.includes("needEmergencyUpdate") && !start.includes("updateDelay: 2000") && !start.includes("fetchDelay"), `${name}: no 2s update at launch`);
       assert.equal(start.split("updateDelay: µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000").length, 3, name);
       assert.match(readFileSync(join(js, "storage.js"), "utf8"), /io\.get\('ublock-badlists', \{ favorLocal: true \}\)/, name);
+      await assertPackedSelfie(js, name);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });

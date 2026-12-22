@@ -5,9 +5,10 @@ vendor="${UBO_VENDOR_DIR:?set UBO_VENDOR_DIR}"
 
 UBO_REPO="imputnet/uBlock"
 UBO_VERSION="1.77.4-5"
+UBO_ASSET_ID="850907705"
 UBO_SHA256="68c7014112b227071e2c754e3fe840d6f6c224b487584227abd6e2a4aba749da"
 UBO_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyqQYDhKkM6NlQjOgb11DpHQHsqvK4IMPDIDhvmR47JDGOrf/UyI6+wmx9MfMuqzUBFigip+57UUr+mWoWtI4eNga1zKb8wEphTDmm0Oo0NHInSlN5t8FmUEPjJ0WVf+CiwA3ucf32OAe+1akOLtMAgHqe4jax7k/b69miKDz3gvi7lEPmP+H4XDoQ3dOSgEHyjyP4Nf7QgPPrvK2zkB+8q17T0w2bTApETDDkr45K563pxBqb7i9JmYPP+sXQEB8qDevA5BlPAYBAINFZPOO+SOPpMUguOSA/eb1mjNcfLMGwJs1Zn5ejxqT3RgceqjrN86AgpQvCVeqFtcal/LZFwIDAQAB"
-UBO_PATCH="48"
+UBO_PATCH="51"
 ubo="$vendor/ubo"
 stamp="$UBO_VERSION-$UBO_PATCH"
 installed() { [ -f "$ubo/.version" ] && [ "$(cat "$ubo/.version")" = "$stamp" ]; }
@@ -18,16 +19,26 @@ fi
 if ! installed; then
   mkdir -p "$ubo"
   zip="$ubo/uBlock0_$UBO_VERSION.chromium.zip"
+  archive="$zip"
   if [ ! -f "$zip" ]; then
     url="https://github.com/$UBO_REPO/releases/download/$UBO_VERSION/uBlock0_$UBO_VERSION.chromium.zip"
     echo "Downloading $url"
-    curl -fL --connect-timeout 15 --max-time 300 --speed-limit 1024 --speed-time 30 --retry 3 -o "$zip.part" "$url"
-    mv "$zip.part" "$zip"
+    archive="$zip.part"
+    trap 'rm -f "$zip.part"' EXIT
+    download=(curl -fL --connect-timeout 15 --max-time 300 --speed-limit 1024 --speed-time 30 --retry 3 -o "$archive")
+    if ! status="$("${download[@]}" -w '%{http_code}' "$url")"; then
+      [ "$status" = 403 ] || exit 1
+      "${download[@]}" -H 'Accept: application/octet-stream' "https://api.github.com/repos/$UBO_REPO/releases/assets/$UBO_ASSET_ID"
+    fi
   fi
   if command -v sha256sum >/dev/null 2>&1; then
-    echo "$UBO_SHA256  $zip" | sha256sum -c -
+    echo "$UBO_SHA256  $archive" | sha256sum -c -
   else
-    echo "$UBO_SHA256  $zip" | shasum -a 256 -c -
+    echo "$UBO_SHA256  $archive" | shasum -a 256 -c -
+  fi
+  if [ "$archive" != "$zip" ]; then
+    mv "$archive" "$zip"
+    trap - EXIT
   fi
   rm -rf "$ubo/unzip" "$ubo/ext.new" "$ubo/ext.old"
   py="$(command -v python3 || command -v python)"
@@ -788,6 +799,445 @@ patch("js/start.js",
       "µb.isReadyPromise = (async function start() {\n"
       "    try {\n"
       "        await ardiaSeedFromPackage();\n")
+patch("js/hntrie.js",
+      "        const buf32 = this.buf32.subarray(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);\n",
+      "        const buf32 = this.buf32.slice(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);\n")
+patch("js/biditrie.js",
+      "class BidiTrieContainer {",
+      r"""const popcount = v => {
+    v -= v >>> 1 & 0x55555555;
+    v = (v & 0x33333333) + (v >>> 2 & 0x33333333);
+    return Math.imul(v + (v >>> 4) & 0x0F0F0F0F, 0x01010101) >>> 24;
+};
+
+class BidiTrieContainer {""")
+patch("js/biditrie.js",
+      "    fromSelfie(selfie) {",
+      r"""    toPackedSelfie(extraFrom, dataOf, slots) {
+        const buf32 = this.buf32;
+        const buf8 = this.buf8;
+        const char0 = buf32[CHAR0_SLOT];
+        const charLen = buf32[CHAR1_SLOT] - char0;
+        const icell0 = TRIE0_START >>> 2;
+        const ncells = ((buf32[TRIE1_SLOT] >>> 2) - icell0) / 3;
+        const offs = new Uint32Array(ncells);
+        for ( let i = 0; i < ncells; i++ ) {
+            const v = buf32[icell0 + i*3 + SEGMENT_INFO];
+            if ( v <= 1 || v > BCELL_EXTRA_MAX ) {
+                offs[i] = v & 0x00FFFFFF;
+                continue;
+            }
+            offs[i] = extraFrom(v);
+            if ( offs[i] > BCELL_EXTRA_MAX ) { throw new RangeError(); }
+        }
+        const data = dataOf();
+        const n = ncells + slots.length;
+        if ( n > 0x0FFFFFFF ) { throw new RangeError(); }
+        const lenOf = i => i < ncells
+            ? buf32[icell0 + i*3 + SEGMENT_INFO] >>> 24
+            : data[slots[i-ncells]+1];
+        const offOf = i => i < ncells ? offs[i] : data[slots[i-ncells]];
+        const tableMask = (1 << (33 - Math.clz32(n))) - 1;
+        const table = new Int32Array(tableMask + 1);
+        const live = new Int32Array((charLen >>> 5) + 1);
+        for ( let i = 0; i < n; i++ ) {
+            const len = lenOf(i);
+            if ( len === 0 ) { continue; }
+            const off = offOf(i);
+            if ( off < 0 || len < 0 || off > charLen - len ) {
+                throw new RangeError();
+            }
+            const p0 = char0 + off;
+            const p1 = p0 + len;
+            let h = 0x811C9DC5 ^ len;
+            for ( let p = p0; p < p1; p++ ) {
+                h = Math.imul(h ^ buf8[p], 0x01000193);
+            }
+            let k = (h ^ h >>> 16) & tableMask;
+            for (;;) {
+                const j = table[k] - 1;
+                if ( j === -1 ) {
+                    table[k] = i + 1;
+                    for ( let p = off; p < off + len; p++ ) {
+                        live[p >>> 5] |= 1 << (p & 31);
+                    }
+                    break;
+                }
+                if ( lenOf(j) === len ) {
+                    let a = char0 + offOf(j), b = p0;
+                    while ( b !== p1 && buf8[a] === buf8[b] ) { a += 1; b += 1; }
+                    if ( b === p1 ) {
+                        if ( i < ncells ) {
+                            offs[i] = offOf(j);
+                        } else {
+                            data[slots[i-ncells]] = offOf(j);
+                        }
+                        break;
+                    }
+                }
+                k = (k + 1) & tableMask;
+            }
+        }
+        const rank = new Int32Array(live.length);
+        let w = 0;
+        for ( let iw = 0; iw < live.length; iw++ ) {
+            rank[iw] = w;
+            w += popcount(live[iw]);
+        }
+        const char1 = char0 + w;
+        const packed = new Uint32Array(char1 + 3 >>> 2);
+        const packed8 = new Uint8Array(packed.buffer);
+        packed8.set(buf8.subarray(0, char0));
+        for ( let iw = 0; iw < live.length; iw++ ) {
+            const p = char0 + (iw << 5);
+            let q = char0 + rank[iw];
+            for ( let bits = live[iw]; bits !== 0; bits &= bits - 1 ) {
+                packed8[q++] = buf8[p + 31 - Math.clz32(bits & -bits)];
+            }
+        }
+        const remap = off =>
+            rank[off >>> 5] + popcount(live[off >>> 5] & (1 << (off & 31)) - 1);
+        for ( let i = 0; i < ncells; i++ ) {
+            const len = lenOf(i);
+            packed[icell0 + i*3 + SEGMENT_INFO] = len === 0
+                ? offs[i]
+                : len << 24 | remap(offs[i]);
+        }
+        for ( let i = ncells; i < n; i++ ) {
+            data[slots[i-ncells]] = remap(offOf(i));
+        }
+        packed[CHAR1_SLOT] = char1;
+        return {
+            version: VERSION,
+            buf32: packed,
+            checksum: i32Checksum(packed),
+        };
+    }
+
+    fromSelfie(selfie) {""")
+patch("js/biditrie.js",
+      "        const buf32 = this.buf32.subarray(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);\n",
+      "        const buf32 = this.buf32.slice(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);\n")
+for name, words in (
+    ("FilterPatternAny", 1),
+    ("FilterImportant", 1),
+    ("FilterPatternPlain", 4),
+    ("FilterPatternGeneric", 5),
+    ("FilterAnchorHnLeft", 4),
+    ("FilterAnchorLeft", 1),
+    ("FilterAnchorRight", 1),
+    ("FilterTrailingSeparator", 1),
+    ("FilterRegex", 5),
+    ("FilterMethod", 3),
+    ("FilterNotType", 2),
+    ("FilterDomainHit", 3),
+    ("FilterDomainHitSet", 7),
+    ("FilterDomainRegexHit", 2),
+    ("FilterModifier", 4),
+    ("FilterHostnameDict", 4),
+    ("FilterStrictParty", 2),
+    ("FilterOnHeaders", 2),
+    ("FilterIPAddress", 2),
+    ("FilterMessage", 3),
+):
+    header = f"class {name} {{\n"
+    patch("js/static-net-filtering.js", header, header + f"    static dataLength = {words};\n\n")
+patch("js/static-net-filtering.js",
+      "        const idata = filterDataAllocLen(4);\n        filterData[idata+0] = FilterBucket.fid;",
+      r"""        const icollection = FilterCollection.create();
+        const idata = filterDataAllocLen(4);
+        filterData[idata+0] = FilterBucket.fid;""")
+patch("js/static-net-filtering.js",
+      "filterData[idata+1] = FilterCollection.create();    ",
+      "filterData[idata+1] = icollection;                  ")
+patch("js/static-net-filtering.js",
+      "StaticNetFilteringEngine.prototype.toSelfie =",
+      r"""const filterDataPack = bitsToBucket => {
+    const src = filterData;
+    const end = filterDataWritePtr;
+    if ( end >= 0x40000000 ) { throw new RangeError(); }
+    let dst = new Int32Array(Math.min(end, FILTER_DATA_PAGE_SIZE));
+    const moved = new Int32Array(end);
+    let interned = new Int32Array(1024);
+    let internedCount = 0;
+    const charSlots = [];
+    const iseqs = [];
+    let ptr = 2;
+    const alloc = len => {
+        if ( (len > 0 && ptr + len <= end) === false ) {
+            throw new RangeError();
+        }
+        if ( ptr + len > dst.length ) {
+            const grown = new Int32Array(
+                Math.min(end, Math.max(ptr + len, dst.length * 2))
+            );
+            grown.set(dst.subarray(0, ptr));
+            dst = grown;
+        }
+        ptr += len;
+        return ptr - len;
+    };
+    const copy = (idata, len) => {
+        const inew = alloc(len);
+        dst.set(src.subarray(idata, idata+len), inew);
+        return inew;
+    };
+    const pair = (a, b) => {
+        const inew = alloc(2);
+        dst[inew+0] = a;
+        dst[inew+1] = b;
+        return inew;
+    };
+    const internSlot = (a, b, mask) => {
+        const h = Math.imul(Math.imul(a, 0x9E3779B1) ^ b, 0x85EBCA6B);
+        return (h ^ h >>> 16) & mask;
+    };
+    const intern = (a, b, header) => {
+        const mask = interned.length - 1;
+        let k = internSlot(a, b, mask);
+        for (;;) {
+            const v = interned[k];
+            if ( v === 0 ) { break; }
+            const idata = header ? ~v : v;
+            if ( idata > 0 && dst[idata] === a && dst[idata+1] === b ) {
+                return idata;
+            }
+            k = (k + 1) & mask;
+        }
+        const idata = pair(a, b);
+        interned[k] = header ? ~idata : idata;
+        internedCount += 1;
+        if ( internedCount * 2 > interned.length ) {
+            const old = interned;
+            interned = new Int32Array(old.length * 2);
+            const grownMask = interned.length - 1;
+            for ( const v of old ) {
+                if ( v === 0 ) { continue; }
+                const iold = v < 0 ? ~v : v;
+                let j = internSlot(dst[iold], dst[iold+1], grownMask);
+                while ( interned[j] !== 0 ) { j = (j + 1) & grownMask; }
+                interned[j] = v;
+            }
+        }
+        return idata;
+    };
+    const copySequence = (iseq, frozen) => {
+        const base = iseqs.length;
+        while ( iseq !== 0 && moved[iseq] === 0 ) {
+            iseqs.push(iseq);
+            iseq = src[iseq+1];
+        }
+        let inext = moved[iseq];
+        while ( iseqs.length !== base ) {
+            const inode = iseqs.pop();
+            const iunit = copyUnit(src[inode+0]);
+            inext = frozen ? intern(iunit, inext, false) : pair(iunit, inext);
+            moved[inode] = inext;
+        }
+        return inext;
+    };
+    const copyUnit = iunit => {
+        if ( (iunit > 1 && iunit < end) === false ) { throw new RangeError(); }
+        let inew = moved[iunit];
+        if ( inew !== 0 ) { return inew; }
+        const fc = filterClasses[src[iunit+0]];
+        switch ( fc ) {
+        case FilterCollection:
+            inew = pair(src[iunit+0], copySequence(src[iunit+1], false));
+            break;
+        case FilterCompositeAll:
+        case FilterDomainHitAny: {
+            const iseq = copySequence(src[iunit+1], true);
+            inew = filterIsBidiTrieable(iunit)
+                ? pair(src[iunit+0], iseq)
+                : intern(src[iunit+0], iseq, true);
+            break;
+        }
+        case FilterBucket: {
+            const icollection = copyUnit(src[iunit+1]);
+            inew = copy(iunit, 4);
+            dst[inew+1] = icollection;
+            dst[inew+3] = 0;
+            break;
+        }
+        case FilterBucketIfOriginHits:
+        case FilterBucketIfRegexHits: {
+            const ibucket = copyUnit(src[iunit+1]);
+            const itest = fc === FilterBucketIfOriginHits
+                ? copyUnit(src[iunit+2])
+                : src[iunit+2];
+            inew = copy(iunit, 3);
+            dst[inew+1] = ibucket;
+            dst[inew+2] = itest;
+            break;
+        }
+        case FilterPlainTrie:
+            inew = copy(iunit, 3);
+            dst[inew+2] = 0;
+            break;
+        default:
+            if ( fc === undefined ) { throw new RangeError(); }
+            inew = copy(iunit, fc.dataLength);
+            if ( fc.hasCharRef === true ) { charSlots.push(inew + 1); }
+            break;
+        }
+        moved[iunit] = inew;
+        return inew;
+    };
+    const buckets = new Map();
+    for ( const [ bits, bucket ] of bitsToBucket ) {
+        const packed = new Map();
+        for ( const [ tokenHash, iunit ] of bucket ) {
+            packed.set(tokenHash, copyUnit(iunit));
+        }
+        buckets.set(bits, packed);
+    }
+    const trie = bidiTrie.toPackedSelfie(
+        iseq => copySequence(iseq, true),
+        ( ) => dst,
+        charSlots
+    );
+    return {
+        bitsToBucket: buckets,
+        bidiTrie: trie,
+        filterData: dst.slice(0, ptr),
+    };
+};
+
+StaticNetFilteringEngine.prototype.toSelfie =""")
+patch("js/static-net-filtering.js",
+      "StaticNetFilteringEngine.prototype.fromSelfie =",
+      r"""const validFilterBuckets = bitsToBucket => {
+    const pending = [];
+    const enqueue = iunit => {
+        const fc = filterGetClass(iunit);
+        if ( fc === FilterBucket ) {
+            pending.push(iunit);
+        } else if ( fc === FilterBucketIfOriginHits || fc === FilterBucketIfRegexHits ) {
+            pending.push(filterData[iunit+1]);
+        }
+        return fc !== undefined;
+    };
+    let remaining = filterDataWritePtr;
+    for ( const bucket of bitsToBucket.values() ) {
+        for ( const iunit of bucket.values() ) {
+            if ( enqueue(iunit) === false ) { return false; }
+        }
+        while ( pending.length !== 0 ) {
+            const iunit = pending.pop();
+            if ( filterGetClass(iunit) !== FilterBucket ) { return false; }
+            const collection = filterData[iunit+1];
+            if ( filterGetClass(collection) !== FilterCollection ) { return false; }
+            let left = filterData[iunit+2];
+            let i = filterData[collection+1];
+            while ( i !== 0 ) {
+                if ( --left < 0 || i < 2 || i+1 >= filterDataWritePtr ) { return false; }
+                if ( --remaining < 0 || enqueue(filterData[i]) === false ) { return false; }
+                i = filterData[i+1];
+            }
+            if ( left !== 0 ) { return false; }
+        }
+    }
+    return true;
+};
+
+StaticNetFilteringEngine.prototype.fromSelfie =""")
+patch("js/static-net-filtering.js",
+      "    this.bitsToBucket = selfie.bitsToBucket;\n",
+      r"""    this.bitsToBucket = selfie.bitsToBucket;
+    if ( validFilterBuckets(this.bitsToBucket) === false ) { return false; }
+""")
+patch("js/static-net-filtering.js",
+      "    if ( results.slice(1).every(v => v === true) === false ) { return false; }\n",
+      "    if ( results.every(v => v === true) === false ) { return false; }\n")
+patch("js/static-net-filtering.js",
+      r"""        bidiTrie: bidiTrie.toSelfie(),
+        filterData: filterDataToSelfie(),
+        filterRefs: filterRefsToSelfie(),
+""",
+      r"""        filterRefs: structuredClone(filterRefsToSelfie()),
+        ...packed,
+""")
+patch("js/static-net-filtering.js",
+      "        bitsToBucket: this.bitsToBucket,\n",
+      "")
+patch("js/static-net-filtering.js",
+      r"""        origHNTrieContainer.optimize()
+    );
+""",
+      r"""        origHNTrieContainer.optimize()
+    );
+    let packed;
+    try {
+        packed = filterDataPack(this.bitsToBucket);
+    } catch (error) {
+        if ( error instanceof RangeError === false ) { throw error; }
+        const buckets = new Map();
+        for ( const [ bits, bucket ] of this.bitsToBucket ) {
+            buckets.set(bits, new Map(bucket));
+        }
+        packed = {
+            bitsToBucket: buckets,
+            bidiTrie: bidiTrie.toSelfie(),
+            filterData: filterDataToSelfie(),
+        };
+    }
+""")
+patch("js/static-net-filtering.js",
+      "        return this.knownTokens;\n",
+      "        return this.knownTokens.slice();\n")
+patch("js/static-net-filtering.js",
+      "registerFilterClass(FilterMessage);\n",
+      r"""FilterMessage.hasCharRef = true;
+
+registerFilterClass(FilterMessage);
+""")
+patch("js/static-net-filtering.js",
+      "        filterData[idata+1] = filterSequenceAdd(iunit, filterData[idata+1]);\n",
+      r"""        const iseq = filterSequenceAdd(iunit, filterData[idata+1]);
+        filterData[idata+1] = iseq;
+""")
+patch("js/static-net-filtering.js",
+      "FilterRegex.isSlow = true;\n",
+      r"""FilterRegex.isSlow = true;
+FilterRegex.hasCharRef = true;
+""")
+patch("js/static-net-filtering.js",
+      "FilterPatternGeneric.isSlow = true;\n",
+      r"""FilterPatternGeneric.isSlow = true;
+FilterPatternGeneric.hasCharRef = true;
+""")
+patch("js/static-net-filtering.js",
+      "FilterPatternPlain.isPatternPlain = true;\n",
+      r"""FilterPatternPlain.isPatternPlain = true;
+FilterPatternPlain.hasCharRef = true;
+""")
+patch("js/static-net-filtering.js",
+      "    filterData = selfie;\n",
+      r"""    if ( selfie[1] !== 0 ) { return false; }
+    filterData = selfie;
+""")
+patch("js/static-net-filtering.js",
+      "    filterData.subarray(0, filterDataWritePtr);\n",
+      "    filterData.slice(0, filterDataWritePtr);\n")
+patch("js/s14e-serializer.js",
+      "        const str = _deserialize();\n",
+      "        const str = _deserialize(false);\n")
+patch("js/s14e-serializer.js",
+      "        return readStr.slice(beg, readPtr);\n",
+      r"""        const s = readStr.slice(beg, readPtr);
+        return detach && size >= SLICED_STRING_MIN_LENGTH && size * 2 < readEnd
+            ? (' ' + s).slice(1)
+            : s;
+""")
+patch("js/s14e-serializer.js",
+      "const _deserialize = ( ) => {\n",
+      "const _deserialize = (detach = true) => {\n")
+patch("js/s14e-serializer.js",
+      "const FAILMARK = Number.MAX_SAFE_INTEGER;\n",
+      r"""const FAILMARK = Number.MAX_SAFE_INTEGER;
+const SLICED_STRING_MIN_LENGTH = 13;
+""")
 PY
   [ -d "$ubo/ext" ] && mv "$ubo/ext" "$ubo/ext.old"
   mv "$ubo/ext.new" "$ubo/ext"
