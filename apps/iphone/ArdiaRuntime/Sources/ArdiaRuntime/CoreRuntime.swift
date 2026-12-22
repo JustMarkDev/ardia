@@ -53,16 +53,21 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
   private let opener: Opener
   private let recover: Opener?
   private let unlocked: @Sendable () async -> Void
+  private let forgetsStoredBrowsing: @Sendable () async -> Bool
+  private let longestLaunchClear: Duration
 
   public init(
     flushDelay: Duration = .milliseconds(16), rulesCacheFile: URL? = nil, opener: @escaping Opener = { config in try await CoreClient.open(config) },
-    recover: Opener? = CoreRuntime.setAsideDamagedAndReopen, unlocked: @escaping @Sendable () async -> Void = CoreRuntime.protectedDataAvailable
+    recover: Opener? = CoreRuntime.setAsideDamagedAndReopen, unlocked: @escaping @Sendable () async -> Void = CoreRuntime.protectedDataAvailable,
+    forgetsStoredBrowsing: @escaping @Sendable () async -> Bool = { await LiveServices.forgetStoredBrowsing() }, longestLaunchClear: Duration = .seconds(15)
   ) {
     self.flushDelay = flushDelay
     rulesCache = rulesCacheFile.map { ContentRulesCache(file: $0) } ?? .standard()
     self.opener = opener
     self.recover = recover
     self.unlocked = unlocked
+    self.forgetsStoredBrowsing = forgetsStoredBrowsing
+    self.longestLaunchClear = longestLaunchClear
   }
 
   public static func protectedDataAvailable() async {
@@ -129,6 +134,7 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     } else {
       state.withLock { $0.legacySettled = true }
     }
+    await clearLeftFromLastSession(client)
     configureOmnibox(client, customEngines: [])
     guard install(client) else {
       try? await client.close()
@@ -138,6 +144,39 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
     try? await client.core.prune()
     _ = currentTabsSnapshot(client)
     return CoreOpenReport(phase: .open, legacy: legacy, openDuration: openDuration)
+  }
+
+  private func clearLeftFromLastSession(_ client: CoreClient) async {
+    guard let attempt = client.clearOnExit.beginLaunch() else { return }
+    let sessionGone = (try? await client.clearOnExit.forgetSession(attempt: attempt)) == true
+    let restGone = await Self.answer(within: longestLaunchClear, of: forgetsStoredBrowsing)
+    _ = try? client.clearOnExit.finish(attempt: attempt, everythingGone: sessionGone && restGone)
+  }
+
+  static func answer(within limit: Duration, of work: @escaping @Sendable () async -> Bool) async -> Bool {
+    let (answers, continuation) = AsyncStream.makeStream(of: Bool.self)
+    let working = Task { continuation.yield(await work()) }
+    let waiting = Task {
+      try? await Task.sleep(for: limit)
+      continuation.yield(false)
+    }
+    defer {
+      working.cancel()
+      waiting.cancel()
+    }
+    for await answer in answers { return answer }
+    return false
+  }
+
+  func forgetSession(_ attempt: ExitClearAttempt) async -> Bool {
+    guard let client else { return false }
+    let gone = (try? await client.clearOnExit.forgetSession(attempt: attempt)) == true
+    state.withLock { state in
+      guard state.client === client else { return }
+      state.cacheGeneration &+= 1
+      state.cachedTabs = nil
+    }
+    return gone
   }
 
   private func openRecovering(_ config: CoreConfig) async throws(ArdiaShell.CoreError) -> CoreClient {

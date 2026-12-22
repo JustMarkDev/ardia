@@ -5,7 +5,7 @@ use crate::tab_groups::{
     self, GroupsData, MOST_GROUP_TABS, MOST_GROUPS, StoredGroup, TabGroup, TidyOutcome, TidyTab,
     clean_name, default_name, plan_tidy,
 };
-use crate::{Store, StoreError, StoreResult, check_id, ids};
+use crate::{Store, StoreError, StoreResult, TabAction, check_id, ids};
 
 struct LiveTab {
     id: String,
@@ -85,6 +85,18 @@ impl Store {
             }
             Ok(())
         })
+    }
+
+    pub fn forget_session(&self, now: i64) -> StoreResult<()> {
+        let tabs = self.apply(TabAction::ForgetAll, now).map(|_| ());
+        let groups = {
+            let mut groups = self.groups.write();
+            let live = self.live_tabs();
+            self.save_groups(&mut groups, &live, &[])
+        };
+        let history = self.clear_history().map(|_| ());
+        let saved = self.flush();
+        tabs.and(groups).and(history).and(saved)
     }
 
     #[must_use]

@@ -59,6 +59,76 @@ import UniformTypeIdentifiers
     #expect(web.asked.withLock { $0.isEmpty })
   }
 
+  static func scratch() -> URL {
+    FileManager.default.temporaryDirectory.appending(path: "favicons-\(UUID().uuidString)/SiteIcons", directoryHint: .isDirectory)
+  }
+
+  static func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) }
+
+  @Test func clearingLeavesNoIconInMemoryOrOnDisk() async throws {
+    let folder = Self.scratch()
+    let web = Web(["https://news.example/favicon.ico": try Self.picture(side: 32)])
+    let loader = FaviconLoader(files: FaviconFiles(folder: folder), fetch: web.fetch)
+    #expect(await loader.load(for: "https://news.example/", isPrivate: false) != nil)
+    #expect(await loader.load(for: "https://none.example/", isPrivate: false) == nil)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).count == 1)
+    let relaunched = FaviconLoader(files: FaviconFiles(folder: folder), fetch: web.fetch)
+    #expect(await relaunched.load(for: "https://news.example/", isPrivate: false) != nil)
+    #expect(web.asked.withLock { $0.count } == 4)
+
+    #expect(await loader.forget())
+    #expect(!Self.exists(folder))
+    #expect(loader.cached(for: "https://news.example/") == nil)
+    #expect(await loader.load(for: "https://none.example/", isPrivate: false) == nil)
+    #expect(web.asked.withLock { $0.count } == 6)
+    #expect(await loader.load(for: "https://news.example/", isPrivate: false) != nil)
+    #expect(web.asked.withLock { $0.count } == 8)
+    #expect(await loader.forget())
+  }
+
+  @Test func anIconThatArrivesAfterClearingIsNotKept() async throws {
+    let folder = Self.scratch()
+    let picture = try Self.picture(side: 32)
+    let (asked, askedNow) = AsyncStream.makeStream(of: Void.self)
+    let (release, releaseNow) = AsyncStream.makeStream(of: Void.self)
+    let loader = FaviconLoader(files: FaviconFiles(folder: folder)) { _ in
+      askedNow.yield()
+      await Task.detached { for await _ in release { break } }.value
+      return picture
+    }
+    let late = Task { await loader.load(for: "https://news.example/", isPrivate: false) }
+    for await _ in asked { break }
+    let clearing = Task { await loader.forget() }
+    while loader.generation == 0 { await Task.yield() }
+    releaseNow.finish()
+    #expect(await clearing.value)
+    #expect(await late.value == nil)
+    #expect(loader.cached(for: "https://news.example/") == nil)
+    #expect(!Self.exists(folder))
+  }
+
+  @Test func storedIconsStayInTheirFolderAndUnderTheLimit() async throws {
+    let folder = Self.scratch()
+    let files = FaviconFiles(folder: folder, limit: 250)
+    for host in ["..", "a.example", "b.example", "c.example"] {
+      #expect(files.file(for: host).deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path)
+      await files.save(Data(count: 100), for: host)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(await files.data(for: "a.example") == nil)
+    #expect(await files.data(for: "c.example")?.count == 100)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)).count == 2)
+    #expect(await files.removeAll())
+  }
+
+  @Test func iconsKeptByTheEarlierCacheAreRemoved() throws {
+    let folder = Self.scratch()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data("https://news.example/favicon.ico".utf8).write(to: folder.appending(path: "Cache.db"))
+    _ = FaviconFiles(folder: folder)
+    #expect(!Self.exists(folder))
+  }
+
   @Test func hugeImagesAreRefusedAndLargeOnesShrink() async throws {
     #expect(await FaviconLoader.decode(try Self.picture(side: 4097)) == nil)
     #expect(await FaviconLoader.decode(Data(count: FaviconLoader.largestFile + 1)) == nil)

@@ -105,6 +105,12 @@ public final class SystemIntegration {
     spotlight?.scheduleUpdate()
   }
 
+  public func forgetTabs() async -> Bool {
+    let suggestionsGone = (try? await IntentDonationManager.shared.deleteDonations(matching: .intentType(OpenTabIntent.self))) != nil
+    let indexGone = await spotlight?.forgetAll() ?? true
+    return suggestionsGone && indexGone
+  }
+
   public func perform(_ action: QuickAction) {
     router.route(action.request)
   }

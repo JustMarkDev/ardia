@@ -335,6 +335,7 @@ public final class WebTab: NSObject {
     blockerWait?.cancel()
     blockerWait = nil
     stopViewWork()
+    snapshotTicket &+= 1
     if let webView { teardown(webView) }
   }
 

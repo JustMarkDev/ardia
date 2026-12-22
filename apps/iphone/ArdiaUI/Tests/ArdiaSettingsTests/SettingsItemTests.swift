@@ -3,6 +3,10 @@ import Foundation
 import Testing
 @testable import ArdiaSettings
 
+extension SettingsKey {
+  fileprivate var rawName: String { String(describing: self) }
+}
+
 @Suite struct SettingsItemTests {
   static let unindexedControls: [String: Int] = [
     "AirTrafficPage.swift": 3,
@@ -42,6 +46,28 @@ import Testing
     for item in SettingsItem.allCases {
       #expect(all.contains("(.\(item.rawValue)") || all.contains("SettingsItem.\(item.rawValue)"), "\(item.rawValue) is indexed but no page shows it")
     }
+  }
+
+  static let unreadSettings: Set<SettingsKey> = [.barMatchesPage, .barTint, .collapseBottomBar, .swipeNavigation, .tintNewTabMenu]
+
+  static let readByTheCore: [SettingsKey: String] = [.clearDataOnExit: "\\.beginLeaving\\("]
+
+  @Test func everySettingOnAPageIsReadOutsideSettings() throws {
+    let iphone = URL(filePath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let shown = try Self.pageSources().values.joined(separator: "\n")
+    var readers = ""
+    for folder in ["App", "ArdiaRuntime/Sources", "ArdiaUI/Sources"] {
+      let files = try #require(FileManager.default.enumerator(at: iphone.appending(path: folder), includingPropertiesForKeys: nil))
+      for case let file as URL in files where file.pathExtension == "swift" && !file.path().contains("/ArdiaSettings/") {
+        readers += try String(contentsOf: file, encoding: .utf8)
+      }
+    }
+    let unread = SettingsKey.allCases.filter { key in
+      shown.range(of: "inding\\(\\.\(key.rawName)\\b", options: .regularExpression) != nil
+        && readers.range(of: Self.readByTheCore[key] ?? "\\.\(key.rawName)\\b", options: .regularExpression) == nil
+    }
+    #expect(Set(unread) == Self.unreadSettings, "A switch on a page must change something: read the setting outside ArdiaSettings")
   }
 
   @Test func searchFindsASettingByNameWithItsPath() throws {

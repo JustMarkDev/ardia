@@ -9,4 +9,14 @@ nonisolated public enum TabFileName {
     else { return nil }
     return tabID + "." + ext
   }
+
+  static func noneLeft(extension fileExtension: String, in directory: URL) -> Bool {
+    do {
+      return try !FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).contains { $0.hasSuffix("." + fileExtension) }
+    } catch CocoaError.fileReadNoSuchFile {
+      return true
+    } catch {
+      return false
+    }
+  }
 }

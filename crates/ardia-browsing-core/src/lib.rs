@@ -17,6 +17,7 @@ pub mod archive;
 pub mod bookmarks;
 pub mod capabilities;
 pub mod duplicates;
+pub mod exit_clear;
 pub mod features;
 pub mod history;
 pub mod reading_list;

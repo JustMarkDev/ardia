@@ -109,6 +109,16 @@ Storage
 - Tab snapshots and other caches live in `Caches`. Private tabs and history are never written to disk.
   `Documents` holds only Downloads. Incognito downloads go to `tmp/PrivateDownloads/<session>`, out of Files, and are
   deleted when the private session ends and at the next launch.
+- Clear Data on Exit (`ClearOnLeaving`) runs when the scene enters the background, never on `inactive` (Control Center,
+  the app switcher). It removes open, archived and Incognito tabs in every space, their groups, saved page state and
+  pictures, history, all website data, cached icons, Night Shade's list of dark sites, and the tabs in widgets, Spotlight
+  and Siri. It keeps bookmarks, the Reading List, downloads, passwords, per-site choices and settings. The rules and the
+  `privacy.clearDataOnExitPending` mark live in the Rust core (`ardia-browsing-core/src/exit_clear.rs`, `ClearOnExit`):
+  the mark is set while Ardia is in use and goes only when every part succeeded with no return in between. A launch that
+  finds it clears in `CoreRuntime.open` before the core is installed, so no tab can show, for at most 15 seconds.
+  Coming back stops a clear that is still running, so it never deletes what the new visit opens, and the next exit
+  finishes it. A video in Picture in Picture holds the clear off until the next exit or launch. A new store of tab or
+  history data must be added to `LiveServices.forgetStoredBrowsing`.
 - Keychain items are `ThisDeviceOnly`, not synchronizable, and use the data-protection keychain. `KeychainItem.write`
   updates in place and falls back to add.
 - A locked store waits for protected data. A damaged store is set aside once (`CoreClient.setAsideAndReopen`) and

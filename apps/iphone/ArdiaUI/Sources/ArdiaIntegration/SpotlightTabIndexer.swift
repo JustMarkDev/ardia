@@ -9,14 +9,24 @@ public final class SpotlightTabIndexer {
   private let defaults: UserDefaults
   private let tabs: () -> [IntentTab]
   private let icons: SiteIcons?
+  private let emptyIndex: () async throws -> Void
   private let didIndex: () -> Void
   private var pending: Task<Void, Never>?
 
-  public init(defaults: UserDefaults = .standard, tabs: @escaping () -> [IntentTab], icons: SiteIcons? = nil, indexed: @escaping () -> Void) {
+  public init(
+    defaults: UserDefaults = .standard, tabs: @escaping () -> [IntentTab], icons: SiteIcons? = nil,
+    emptyIndex: @escaping () async throws -> Void = SpotlightTabIndexer.deleteEveryTab, indexed: @escaping () -> Void
+  ) {
     self.defaults = defaults
     self.tabs = tabs
     self.icons = icons
+    self.emptyIndex = emptyIndex
     didIndex = indexed
+  }
+
+  public static func deleteEveryTab() async throws {
+    guard CSSearchableIndex.isIndexingAvailable() else { return }
+    try await CSSearchableIndex.default().deleteAppEntities(ofType: TabEntity.self)
   }
 
   public func scheduleUpdate() {
@@ -27,6 +37,15 @@ public final class SpotlightTabIndexer {
       guard !Task.isCancelled else { return }
       await self?.reindex()
     }
+  }
+
+  public func forgetAll() async -> Bool {
+    pending?.cancel()
+    await pending?.value
+    do { try await emptyIndex() } catch { return false }
+    SpotlightFingerprints(values: [:]).save(to: defaults)
+    didIndex()
+    return true
   }
 
   func reindex() async {

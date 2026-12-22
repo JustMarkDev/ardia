@@ -17,6 +17,7 @@ public final class TabSnapshotStore: TabSnapshotProviding {
   @ObservationIgnored private var privateIDs: Set<String> = []
   @ObservationIgnored private var loading: Set<String> = []
   @ObservationIgnored private var missing: Set<String> = []
+  @ObservationIgnored private var writes: [UUID: Task<Void, Never>] = [:]
   @ObservationIgnored public nonisolated let directory: URL?
   @ObservationIgnored public nonisolated let thumbnails: TabThumbnails
 
@@ -58,7 +59,7 @@ public final class TabSnapshotStore: TabSnapshotProviding {
     } else {
       privateIDs.remove(tabID)
       thumbnails.provide(image.cgImage, for: tabID)
-      if let file = file(for: tabID), let directory { Task { await Self.write(image, to: file, in: directory) } }
+      if let file = file(for: tabID), let directory { write(image, to: file, in: directory) }
     }
     revision &+= 1
   }
@@ -95,6 +96,21 @@ public final class TabSnapshotStore: TabSnapshotProviding {
     }
     privateIDs.removeAll()
     revision &+= 1
+  }
+
+  public func removeAll() async -> Bool {
+    for id in memory.keys { memory.remove(id) }
+    for slot in slots.values { slot.image = nil }
+    slots.removeAll()
+    privateIDs.removeAll()
+    loading.removeAll()
+    missing.removeAll()
+    thumbnails.removeAll()
+    revision &+= 1
+    guard let directory else { return true }
+    for write in Array(writes.values) { await write.value }
+    await Self.prune(directory, keeping: [], limit: 0)
+    return TabFileName.noneLeft(extension: "jpg", in: directory)
   }
 
   public func trimMemory(keeping live: Set<String>) {
@@ -154,6 +170,14 @@ public final class TabSnapshotStore: TabSnapshotProviding {
     }
     remember(UIImage(cgImage: image), for: tabID)
     revision &+= 1
+  }
+
+  private func write(_ image: UIImage, to file: URL, in directory: URL) {
+    let id = UUID()
+    writes[id] = Task { [weak self] in
+      await Self.write(image, to: file, in: directory)
+      self?.writes[id] = nil
+    }
   }
 
   private func file(for tabID: String) -> URL? {

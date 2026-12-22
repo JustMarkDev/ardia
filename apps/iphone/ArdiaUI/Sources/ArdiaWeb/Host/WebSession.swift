@@ -204,6 +204,36 @@ public final class WebSession {
     snapshots.pruneDisk(keeping: kept)
   }
 
+  public var isFloatingVideo: Bool {
+    mediaTabs.contains { $0.state.media?.inPictureInPicture == true }
+  }
+
+  public var mayFloatVideo: Bool {
+    isFloatingVideo || mediaTabs.contains { $0.state.media?.isVideo == true && $0.state.media?.state == .playing }
+  }
+
+  public func closeAllPages() {
+    closePeek()
+    for tab in tabs.values { tab.discard() }
+    tabs.removeAll()
+    liveTabID = nil
+    liveOwnerID = nil
+    keptTabIDs = nil
+    certificateExceptions = CertificateExceptions()
+    pendingSaves.removeAll()
+    endPrivateSession()
+    mediaRevision &+= 1
+    nowPlaying?.update()
+    revision &+= 1
+  }
+
+  public func forgetSession() async -> Bool {
+    closeAllPages()
+    let pages = await sessions.removeAll()
+    let pictures = await snapshots.removeAll()
+    return pages && pictures
+  }
+
   public func didReceiveMemoryWarning() {
     let kept = mediaKeptTabIDs
     for tab in tabs.values where tab.id != liveTabID && !kept.contains(tab.id) && tab.webView != nil {

@@ -259,6 +259,12 @@ public final class NightShadeController {
     defaults.set(darkHosts, forKey: Self.darkHostsKey)
   }
 
+  public func forgetTones() {
+    darkHosts.removeAll()
+    privateDarkHosts.removeAll()
+    defaults.removeObject(forKey: Self.darkHostsKey)
+  }
+
   public func endPrivateBrowsing() {
     privateDarkHosts.removeAll()
   }

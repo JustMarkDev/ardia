@@ -368,6 +368,14 @@ public final class AppModel {
     core.trimMemory()
   }
 
+  public func forgetSession() {
+    tabs = core.tabsSnapshot()
+    isIncognito = false
+    restoredSurface = nil
+    send(.dismissAll)
+    send(.showSelectedTab(hasPage: false))
+  }
+
   public func refreshTabs() {
     guard hydrationPending || core.tabsRevision != tabs.revision else { return }
     reloadTabs()

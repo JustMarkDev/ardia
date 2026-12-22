@@ -9,6 +9,7 @@ public final class CoreClient: Sendable {
     public let downloads: Downloads
     public let settings: Settings
     public let omnibox: Omnibox
+    public let clearOnExit: ClearOnExit
 
     public init(core: Core) {
         self.core = core
@@ -18,6 +19,7 @@ public final class CoreClient: Sendable {
         downloads = core.downloads()
         settings = core.settings()
         omnibox = core.omnibox()
+        clearOnExit = core.clearOnExit()
     }
 
     public static func open(_ config: CoreConfig) async throws(CoreError) -> CoreClient {

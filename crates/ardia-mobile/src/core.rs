@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::flight::{FlightSample, Timeline};
+use ardia_browsing_core::exit_clear::ExitClear;
 use ardia_flight_recorder::{ActionKind, EventKind};
 
 use ardia_mobile_store::bookmarks::Bookmark;
@@ -13,6 +14,8 @@ use ardia_mobile_store::rows::ArchiveCursor;
 use ardia_mobile_store::{
     Store, StoreEvent, Tab, TabAction, TabSpaces, TabsDeck, TabsOutcome, TabsSnapshot, now_ms,
 };
+
+use parking_lot::Mutex;
 
 use crate::cancel::CancelToken;
 use crate::delivery::Desk;
@@ -134,6 +137,7 @@ pub(crate) struct Inner {
     pub(crate) hub: Arc<EventHub>,
     pub(crate) omnibox: Arc<OmniboxState>,
     pub(crate) desk: Desk,
+    pub(crate) exit_clear: Mutex<ExitClear>,
     legacy_expo_db: Option<PathBuf>,
 }
 
@@ -251,6 +255,7 @@ impl Core {
             hub,
             omnibox: Arc::clone(&omnibox),
             desk,
+            exit_clear: Mutex::default(),
             legacy_expo_db,
         });
         omnibox.attach(&inner);

@@ -46,6 +46,20 @@ nonisolated public final class SessionStateStore: Sendable {
   }
 
   @concurrent
+  public func removeAll() async -> Bool {
+    let start = queue.withLock { queue in
+      queue.changes = [Self.pruneKey: .prune([])]
+      queue.order = [Self.pruneKey]
+      guard !queue.draining else { return false }
+      queue.draining = true
+      return true
+    }
+    if start { Task { await drain() } }
+    await flushed()
+    return directory.map { TabFileName.noneLeft(extension: "session", in: $0) } ?? true
+  }
+
+  @concurrent
   public func load(_ tabID: String) async -> Data? {
     switch queue.withLock({ $0.changes[tabID] }) {
     case .write(let data): return data

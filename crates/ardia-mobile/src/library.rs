@@ -253,7 +253,17 @@ impl Settings {
     }
 
     pub fn set(&self, key: SettingKey, value: SettingValue) -> CoreResult<()> {
-        Ok(self.inner.store.set_setting(key, &value)?)
+        let clears_on_exit = match (key, &value) {
+            (SettingKey::ClearDataOnExit, SettingValue::Bool(on)) => Some(*on),
+            (SettingKey::ClearDataOnExit, _) => Some(false),
+            _ => None,
+        };
+        self.inner.store.set_setting(key, &value)?;
+        if let Some(on) = clears_on_exit {
+            self.inner.exit_clear.lock().switched();
+            self.inner.mark_uncleared(on)?;
+        }
+        Ok(())
     }
 
     #[must_use]

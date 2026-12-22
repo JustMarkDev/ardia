@@ -33,6 +33,7 @@ mod core;
 mod delivery;
 mod error;
 mod events;
+mod exit_clear;
 mod features;
 mod flight;
 mod groups;
@@ -78,6 +79,7 @@ pub use crate::core::{
 };
 pub use crate::error::{CoreError, CoreResult, InvalidReason, StorageCode, SyncCode};
 pub use crate::events::{CoreEvent, EventStream};
+pub use crate::exit_clear::{ClearOnExit, ExitClearAttempt};
 pub use crate::features::{
     MobileFeatureArea, MobileFeatureInfo, MobileFeatureSupport, MobilePlatform,
     is_mobile_feature_available, mobile_features_for,
@@ -194,6 +196,8 @@ mod bench_tests;
 mod browsing_tests;
 #[cfg(test)]
 mod delivery_tests;
+#[cfg(test)]
+mod exit_clear_tests;
 #[cfg(test)]
 mod library_tests;
 #[cfg(test)]
