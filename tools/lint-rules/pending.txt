@@ -57,6 +57,7 @@ process-wide-mutable-static crates/ardia-app/src/system_permissions/mod.rs wheth
 process-wide-mutable-static crates/ardia-app/src/tab_lifecycle.rs why a menu Sleep Tab was kept, for telemetry; candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/telemetry/mod.rs the telemetry watch follower and its notice subscription for the running coordinator; candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/telemetry_events.rs launch marks, hang, page-gone and main-work tallies of this process run, and a weak handle to the reporting coordinator
+process-wide-mutable-static crates/ardia-app/src/telemetry_events/suggest.rs search suggestion tallies of this process run, moved out of telemetry_events.rs
 process-wide-mutable-static crates/ardia-app/src/telemetry_snapshot.rs the latest state snapshot for the settings-snapshot event; candidate for Bridge
 process-wide-mutable-static crates/ardia-app/src/text_services.rs the macOS text-services command channel, one services provider per process
 process-wide-mutable-static crates/ardia-app/src/linux_update_kind.rs the program an installed Linux update relaunches, read by the shutdown path on its own thread, one updater per process

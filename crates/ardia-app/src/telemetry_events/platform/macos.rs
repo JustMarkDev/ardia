@@ -157,17 +157,14 @@ pub(crate) fn wakeups() -> Option<u64> {
 }
 
 #[test]
-fn freeze_and_suggest_mappings_match_the_old_tables() {
-    use crate::telemetry_events::{suggest_outcome, tabs_floor};
+fn freeze_mappings_match_the_old_tables() {
+    use crate::telemetry_events::tabs_floor;
 
     assert_eq!(tabs_floor(0), 0);
     assert_eq!(tabs_floor(24), 10);
     assert_eq!(tabs_floor(2000), 1000);
     assert_eq!(thermal_label(2), Some("serious"));
     assert_eq!(thermal_label(9), None);
-    assert_eq!(suggest_outcome(200, false), 0);
-    assert_eq!(suggest_outcome(429, true), 1);
-    assert_eq!(suggest_outcome(500, false), 2);
     assert!(running_image_uuid().is_some_and(|id| id.len() == 36));
 }
 

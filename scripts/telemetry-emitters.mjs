@@ -73,6 +73,7 @@ export function emittedKeys(read) {
   const app = source("app");
   const report = profile("report");
   const events = app("telemetry_events");
+  const suggest = app("telemetry_events/suggest");
   const memory = app("telemetry_events/memory");
   const launch = body(app("telemetry_events/launch"), "launch_properties");
   const crash = telemetry("crash");
@@ -108,7 +109,7 @@ export function emittedKeys(read) {
       ...literals(body(memory, "memory_fields"), body(memory, "memory_event_props"), work, body(app("telemetry_events/process_cpu"), "process_cpu_fields")),
       ...strings(required(body(memory, "take_hangs"), /for field in \[([^\]]+)\]/)),
     ],
-    [wire(report, "OMNIBOX_EVENT")]: [...literals(body(report, "omnibox_event")), ...array(events, "SUGGEST_FIELDS")],
+    [wire(report, "OMNIBOX_EVENT")]: [...literals(body(report, "omnibox_event")), ...array(suggest, "SUGGEST_FIELDS"), ...literals(body(suggest, "take_search_suggests"))],
     [wire(report, "FREEZE_EVENT")]: literals(
       body(report, "freeze_event"), body(profile("freeze/mod"), "describe"),
       body(events, "coordinator_context"), body(events, "freeze_context"),

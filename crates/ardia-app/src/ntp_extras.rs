@@ -257,14 +257,17 @@ impl AppCoordinator {
                     None
                 }
             };
-            if let Some(status) = reply
+            let settled = reply
                 .as_ref()
-                .filter(|r| r.get("stopped").and_then(Value::as_bool) != Some(true))
-                .and_then(|r| r.get("status").and_then(Value::as_u64))
-            {
+                .filter(|r| r.get("stopped").and_then(Value::as_bool) != Some(true));
+            if let Some(status) = settled.and_then(|r| r.get("status").and_then(Value::as_u64)) {
+                let net_error = settled
+                    .and_then(|r| r.get("netError").and_then(Value::as_i64))
+                    .unwrap_or(0);
                 crate::telemetry_events::note_search_suggest(
                     crate::telemetry_events::suggest_outcome(
                         status,
+                        net_error,
                         BLOCKED_STATUS.contains(&status),
                     ),
                     consent.as_ref(),

@@ -295,6 +295,9 @@ SafeCount = [
 SafeMs = [
   "max_ms", "p50_ms", "p95_ms",
 ]
+SafeEnum = [
+  "search_suggest_failure",
+]
 
 [app_freeze]
 SafeEnum = [

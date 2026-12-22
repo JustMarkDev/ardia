@@ -19,6 +19,7 @@ mod memory;
 pub(crate) mod platform;
 mod process_cpu;
 mod process_work;
+mod suggest;
 
 pub use crashes::{crash_context, crash_owner, plist_string, report_native_crashes};
 pub(crate) use engine::note_engine_counts;
@@ -32,6 +33,9 @@ pub use platform::{load_average, resource_usage, running_image_uuid};
 pub use process_cpu::process_cpu_fields;
 pub use process_work::{
     MIN_WORK_WINDOW_MS, ProcessWork, WorkSample, WorkShare, work_fields, work_share,
+};
+pub use suggest::{
+    SuggestFailure, SuggestOutcome, note_search_suggest, suggest_outcome, take_search_suggests,
 };
 
 const MINUTE_MS: i64 = 60_000;
@@ -178,42 +182,6 @@ pub fn chip_name(chip: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-static SUGGESTS: Mutex<ardia_telemetry::PeriodTally<[u64; 4]>> =
-    Mutex::new(ardia_telemetry::PeriodTally::new([0; 4]));
-const SUGGEST_FIELDS: [&str; 4] = [
-    "search_suggest_ok",
-    "search_suggest_blocked",
-    "search_suggest_failed",
-    "search_suggest_throttled",
-];
-
-pub fn suggest_outcome(status: u64, blocked: bool) -> usize {
-    if status == 200 {
-        0
-    } else if blocked {
-        1
-    } else {
-        2
-    }
-}
-
-pub fn note_search_suggest(outcome: usize, consent: Option<&Consent>) {
-    SUGGESTS.lock().count(consent, |tally| {
-        if let Some(slot) = tally.get_mut(outcome) {
-            *slot += 1;
-        }
-    });
-}
-
-pub fn take_search_suggests(consent: Option<&Consent>) -> Map<String, Value> {
-    let taken = SUGGESTS.lock().take(consent).unwrap_or_default();
-    SUGGEST_FIELDS
-        .iter()
-        .zip(taken)
-        .map(|(field, n)| ((*field).to_owned(), json!(n)))
-        .collect()
 }
 
 const TAB_FLOORS: [usize; 8] = [0, 10, 25, 50, 100, 250, 500, 1000];
