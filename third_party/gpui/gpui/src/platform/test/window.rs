@@ -44,6 +44,7 @@ pub(crate) struct TestWindowState {
     reveals_native_views: bool,
     woken_native_views: Vec<(NativeViewId, NativeViewId)>,
     refuses_native_view_wakes: bool,
+    loses_draws: bool,
     native_view_placements_shown: Option<bool>,
     shades_foreign_windows: bool,
     hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
@@ -189,6 +190,7 @@ impl TestWindow {
             reveals_native_views: false,
             woken_native_views: Vec::new(),
             refuses_native_view_wakes: false,
+            loses_draws: false,
             native_view_placements_shown: None,
             shades_foreign_windows: true,
             hit_test_native_view_callback: None,
@@ -271,6 +273,15 @@ impl TestWindow {
     #[allow(missing_docs)]
     pub fn take_woken_native_views(&self) -> Vec<(NativeViewId, NativeViewId)> {
         std::mem::take(&mut self.0.lock().woken_native_views)
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_loses_draws(&self, loses: bool) {
+        self.0.lock().loses_draws = loses;
+    }
+
+    pub(crate) fn loses_draws(&self) -> bool {
+        self.0.lock().loses_draws
     }
 
     #[allow(missing_docs)]

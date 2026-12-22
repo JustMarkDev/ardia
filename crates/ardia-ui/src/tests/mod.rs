@@ -23,6 +23,7 @@ mod command_bar_appearance;
 mod command_bar_columns;
 mod command_bar_enter_keys;
 mod command_bar_footer;
+mod command_bar_soak;
 mod command_bar_theme;
 mod command_find_motion;
 mod command_routes;

@@ -4,7 +4,7 @@ use gpui::{NativeViewId, TestAppContext};
 
 use super::support::{Browser, InWindow, handle_of};
 use crate::host::UiHost;
-use crate::window::switch_hold::{SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
+use crate::window::switch_hold::{LOST_DRAW_TIMEOUT, SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
 
 fn cold(mark: u64) -> Option<PageFrame> {
     Some(PageFrame {
@@ -193,6 +193,34 @@ fn a_stalled_switch_releases_the_engine_and_restores_input_without_display_ticks
     assert_ne!(visual.window_title(), old_title);
     assert_eq!(cx.hit_test_native_view(window, middle), Some(target));
     assert!(browser.host.take_finished_tab_switches().is_empty());
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn a_switch_whose_draws_are_all_lost_gives_input_back(cx: &mut TestAppContext) {
+    let (browser, _, second) = two_pages(cx);
+    let target = view_id(&browser, cx, &second);
+    let window = browser.handle.into();
+    let middle = browser.drawn(cx, "page").center();
+    let _ = browser.host.take_finished_tab_switches();
+    browser.host.set_page_frame(second.clone(), cold(21));
+    browser.activate_tab(cx, &second);
+    assert_eq!(cx.hit_test_native_view(window, middle), None);
+
+    cx.set_loses_draws(window, true);
+    elapse_without_frame(cx, SWITCH_ACTIVATE_AFTER);
+    elapse_without_frame(cx, SWITCH_HOLD_MAX - SWITCH_ACTIVATE_AFTER);
+    assert_eq!(
+        cx.hit_test_native_view(window, middle),
+        None,
+        "the draw at the limit is lost"
+    );
+    elapse_without_frame(cx, LOST_DRAW_TIMEOUT);
+    assert_eq!(cx.hit_test_native_view(window, middle), Some(target));
+    assert_eq!(
+        browser.host.take_finished_tab_switches(),
+        vec![(browser.window.clone(), second)]
+    );
     crate::sidebar::motion_clock::run_freely();
 }
 

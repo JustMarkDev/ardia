@@ -738,6 +738,11 @@ impl TestAppContext {
     }
 
     #[allow(missing_docs)]
+    pub fn set_loses_draws(&self, window: AnyWindowHandle, loses: bool) {
+        self.test_window(window).set_loses_draws(loses);
+    }
+
+    #[allow(missing_docs)]
     pub fn set_refuses_native_view_wakes(&self, window: AnyWindowHandle, refuses: bool) {
         self.test_window(window)
             .set_refuses_native_view_wakes(refuses);

@@ -5,7 +5,7 @@ use gpui::{Context, Task, Window};
 use super::BrowserWindowView;
 use crate::sidebar::active_indicator::{GLIDE_MS, glide_deadline};
 use crate::sidebar::motion_clock;
-use crate::window::switch_hold::{SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
+use crate::window::switch_hold::{LOST_DRAW_TIMEOUT, SWITCH_ACTIVATE_AFTER, SWITCH_HOLD_MAX};
 
 pub(super) const MOTION_END_GUARD: Duration = Duration::from_millis(50);
 
@@ -29,6 +29,11 @@ impl SwitchRedraw {
 }
 
 impl BrowserWindowView {
+    #[cfg(test)]
+    pub(crate) fn holds_a_switch(&self) -> bool {
+        self.switch_hold.is_some()
+    }
+
     pub(super) fn schedule_switch_redraw(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let start = motion_clock::now();
         self.switch_redraw.glide_closed = Some(start + MOTION_END_GUARD);
@@ -84,8 +89,17 @@ impl BrowserWindowView {
         let glide_limit = glide_limit(hold_limit);
         self.switch_redraw.task = Some(cx.spawn_in(window, async move |view, cx| {
             let mut deadline = first_wake;
+            let lost_draw = hold_limit + LOST_DRAW_TIMEOUT;
             loop {
                 motion_clock::sleep_until(cx.background_executor().clone(), deadline).await;
+                if motion_clock::now() >= lost_draw
+                    && view
+                        .read_with(cx, |this, _| !this.removed && this.switch_hold.is_some())
+                        .unwrap_or(false)
+                {
+                    log::warn!("a tab switch got no frame, so its hold ends without one");
+                    let _ = cx.update(|window, cx| window.draw(cx).clear(cx));
+                }
                 let Ok(Some(next)) = view.update_in(cx, |this, window, cx| {
                     if this.removed {
                         return None;
@@ -100,7 +114,9 @@ impl BrowserWindowView {
                     if held || glide_ended.is_some() {
                         this.redraw_switch_turn(window, cx);
                     }
-                    let hold_wake = (held && now < hold_limit).then_some(hold_limit);
+                    let hold_wake = [hold_limit, lost_draw]
+                        .into_iter()
+                        .find(|wake| held && *wake > now);
                     let glide_wake = glide.filter(|end| *end > now && *end <= glide_limit);
                     let next = hold_wake.into_iter().chain(glide_wake).min();
                     if next.is_none() {
