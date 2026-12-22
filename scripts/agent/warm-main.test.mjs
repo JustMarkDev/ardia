@@ -531,7 +531,7 @@ test("the shell helper seeds an empty target and turns sccache off unless the ca
 
 test("locked cargo seeds a fresh CARGO_TARGET_DIR before the command runs", { skip: (!onMac && "APFS clones need macOS") || (!canLock && "needs lockf or flock") }, () => {
   const base = fresh("locked");
-  const env = { ...envFor(base), AC_LOCK_ROOT: path.join(base, "locks"), AC_CARGO_BUILD_SLOTS: "1", AC_CARGO_CHECK_SLOTS: "1", AC_OWNER_MAC_MARKER: path.join(base, "no-owner") };
+  const env = { ...envFor(base), AC_LOCK_ROOT: path.join(base, "locks"), AC_CARGO_BUILD_SLOTS: "1", AC_CARGO_CHECK_SLOTS: "1", AC_CARGO_CAP_FILE: path.join(base, "no-cap"), AC_OWNER_MAC_MARKER: path.join(base, "no-owner") };
   for (const name of ["RUSTC_WRAPPER", "AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY", "AC_LOCKED_WRAPPER_AUTO", "ARDIA_WARM_SEED"]) delete env[name];
   fs.mkdirSync(env.AC_LOCK_ROOT, { recursive: true });
   makeSnapshot(env.ARDIA_WARM_ROOT);
@@ -670,7 +670,7 @@ test("locked cargo still finds ~/.cargo/bin/cargo when a warm target turns sccac
   write(path.join(home, ".cargo", "bin", "cargo"), "#!/bin/bash\necho fake-cargo\n");
   fs.chmodSync(path.join(home, ".cargo", "bin", "cargo"), 0o755);
   const lockDir = path.dirname(spawnSync("bash", ["-c", "command -v lockf || command -v flock"], { encoding: "utf8" }).stdout.trim());
-  const env = { ...envFor(base), HOME: home, PATH: `${path.dirname(process.execPath)}:${lockDir}:/usr/bin:/bin:/usr/sbin:/sbin`, AC_LOCK_ROOT: path.join(base, "locks"), AC_CARGO_BUILD_SLOTS: "1", AC_CARGO_CHECK_SLOTS: "1", AC_OWNER_MAC_MARKER: path.join(base, "no-owner") };
+  const env = { ...envFor(base), HOME: home, PATH: `${path.dirname(process.execPath)}:${lockDir}:/usr/bin:/bin:/usr/sbin:/sbin`, AC_LOCK_ROOT: path.join(base, "locks"), AC_CARGO_BUILD_SLOTS: "1", AC_CARGO_CHECK_SLOTS: "1", AC_CARGO_CAP_FILE: path.join(base, "no-cap"), AC_OWNER_MAC_MARKER: path.join(base, "no-owner") };
   for (const name of ["RUSTC_WRAPPER", "AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY", "AC_LOCKED_WRAPPER_AUTO", "ARDIA_WARM_SEED", "CARGO_TARGET_DIR"]) delete env[name];
   fs.mkdirSync(env.AC_LOCK_ROOT, { recursive: true });
   makeSnapshot(env.ARDIA_WARM_ROOT);

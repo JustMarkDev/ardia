@@ -23,7 +23,11 @@
 #     make it redundant and local sccache servers have stalled builds for 20+ minutes. Test threads are left alone: the GPUI tests mostly wait, an ardia-ui run used
 #     0.6 cores uncapped and took 3x as long at two threads (#5517). On the owner's working Mac (the
 #     file ~/.config/ardia/owner-mac exists; AC_OWNER_MAC_MARKER moves it) every slot gets half its usual jobs, so
-#     agents' Rust work stays under half its cores. A command already inside a cargo slot runs straight through.
+#     agents' Rust work stays under half its cores. On a build Mac, ~/.config/ardia/cargo-cap
+#     caps all slots together: lines "cores N", "build-slots N" and "check-slots N", each optional. The slots then share N
+#     jobs, RUST_TEST_THREADS and NEXTEST_TEST_THREADS get the same limit, and the environment can lower a cap but not
+#     raise it. It limits jobs and test threads, not CPU use: a linker or a test's own threads can still use more. A cap
+#     file that can't be read as that stops every cargo command here with exit 64. A command already inside a cargo slot runs straight through.
 #     Outside CI the command runs under scripts/agent/disk-guard.mjs: when the volume of
 #     CARGO_TARGET_DIR falls below AC_CARGO_FLOOR_GB GiB (default 15, 0 turns it off) it stops the command and
 #     everything it started, says so and exits 113. INT, TERM or HUP to this script stops it all too.
@@ -65,6 +69,7 @@
 # Waiting gives up after --wait seconds (default 500, under the Bash tool's 600 s limit) with exit 75
 # and names the holder. Run long builds with the Bash tool's run_in_background instead of waiting on
 # them in the foreground. AC_LOCK_ROOT (default /tmp) moves the lock files, for testing this script only; under it,
+# AC_CARGO_CAP_FILE moves the cap file and
 # AC_LOCKED_SLICE (default 5, whole seconds from 1) sets the seconds between checks on the holder.
 set -uo pipefail
 unset on_start cmd
@@ -312,6 +317,35 @@ slot_jobs() {
   echo "$jobs"
 }
 
+read_cap() {
+  local file=$1 key value extra
+  [[ -f "$file" && -r "$file" ]] || return 1
+  while read -r key value extra || [[ -n "$key" ]]; do
+    [[ -z "$key" ]] && continue
+    [[ "$value" =~ ^(0|[1-9][0-9]{0,2})$ && -z "$extra" ]] || return 1
+    case "$key" in
+      cores) cap_cores=$value ;;
+      build-slots) cap_build=$value ;;
+      check-slots) cap_check=$value ;;
+      *) return 1 ;;
+    esac
+  done <"$file" || return 1
+  ((cap_build >= 1)) || return 1
+  [[ -n "$cap_cores" ]] || return 0
+  cap_cores=$(at_most "$cap_cores" "$cores")
+  ((cap_cores >= cap_build + cap_check))
+}
+
+at_most() {
+  local asked=$1
+  while [[ "$asked" == 0[0-9]* ]]; do asked=${asked#0}; done
+  if ((${#asked} < ${#2})) || { ((${#asked} == ${#2})) && ((asked < $2)); }; then echo "$asked"; else echo "$2"; fi
+}
+
+lower_limit() {
+  if [[ "$1" =~ ^[1-9][0-9]*$ ]]; then at_most "$1" "$2"; else echo "$2"; fi
+}
+
 slot_holder() {
   local file=$root/ac-$1.holder dir=$root/ac-$1.lock pid
   if recordless_age "$dir" "$file" >/dev/null; then
@@ -335,8 +369,22 @@ if [[ $name == cargo ]]; then
     owner_mac=1
     cores=$(((cores + 1) / 2))
   fi
-  build_jobs=$(slot_jobs "$cores" build "$build_slots")
-  check_jobs=$(slot_jobs "$cores" check "$check_slots")
+  cap_file=$HOME/.config/ardia/cargo-cap
+  [[ -n "${AC_LOCK_ROOT:-}" ]] && cap_file=${AC_CARGO_CAP_FILE:-$cap_file}
+  cap_cores="" cap_build=2 cap_check=1
+  if [[ -e "$cap_file" || -L "$cap_file" ]]; then
+    read_cap "$cap_file" || { echo "locked: can't use $cap_file: it takes lines like \"cores 8\", \"build-slots 2\" and \"check-slots 1\", with at least one build slot and, of the $cores cores a build may use here, one for every slot" >&2; exit 64; }
+    build_slots=$(at_most "$build_slots" "$cap_build")
+    check_slots=$(at_most "$check_slots" "$cap_check")
+  fi
+  if [[ -n "$cap_cores" ]]; then
+    check_jobs=$(slot_jobs "$cap_cores" check "$cap_check")
+    ((cap_check == 0)) || check_jobs=$(at_most "$check_jobs" "$(((cap_cores - cap_build) / cap_check))")
+    build_jobs=$(slot_jobs "$((cap_cores - cap_check * check_jobs))" build "$cap_build")
+  else
+    build_jobs=$(slot_jobs "$cores" build "$build_slots")
+    check_jobs=$(slot_jobs "$cores" check "$check_slots")
+  fi
   lanes=()
   if ((check == 1 || who == 1)); then
     for ((i = 1; i <= check_slots; i++)); do lanes+=("cargo-check-$i $check_jobs"); done
@@ -352,6 +400,7 @@ if [[ $name == cargo ]]; then
     listing
     owner_note=""
     [[ -n "$owner_mac" ]] && owner_note=" (the owner's working Mac: slots use half of them)"
+    [[ -n "$cap_cores" ]] && owner_note="$owner_note (capped at $cap_cores for all slots together)"
     printf 'load %s on %s cores%s\n' "$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || cut -d' ' -f1 /proc/loadavg)" "$(cpu_count)" "$owner_note"
     exit 0
   fi
@@ -399,10 +448,16 @@ if [[ $name == cargo ]]; then
   lane=build
   ((check == 1)) && lane=check
   suspects=""
+  asked_rust_threads=${RUST_TEST_THREADS:-} asked_nextest_threads=${NEXTEST_TEST_THREADS:-}
   while :; do
     seen=""
     for entry in "${lanes[@]}"; do
       slot=${entry% *}
+      if [[ -n "$cap_cores" ]]; then
+        RUST_TEST_THREADS=$(lower_limit "$asked_rust_threads" "${entry#* }")
+        NEXTEST_TEST_THREADS=$(lower_limit "$asked_nextest_threads" "${entry#* }")
+        export RUST_TEST_THREADS NEXTEST_TEST_THREADS
+      fi
       if recorded=$(abandoned_hold "$root/ac-$slot.holder"); then
         case " $suspects " in
           *" $slot:$recorded "*) break_hold "$slot" "$root/ac-$slot.holder" "$recorded" ;;
