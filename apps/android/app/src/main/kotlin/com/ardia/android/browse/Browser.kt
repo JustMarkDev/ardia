@@ -764,36 +764,56 @@ class Browser(
         }
     }
 
-    suspend fun clearBrowsingData(fromMs: Long?, history: Boolean, cookies: Boolean, cache: Boolean) {
-        if (history) {
-            runCatching {
-                if (fromMs == null) store.history.clear() else store.history.deleteRange(fromMs, System.currentTimeMillis())
-            }
-        }
+    suspend fun clearBrowsingData(fromMs: Long?, history: Boolean, cookies: Boolean, cache: Boolean): Boolean {
+        val historyGone = !history || runCatching {
+            if (fromMs == null) store.history.clear() else store.history.deleteRange(fromMs, System.currentTimeMillis())
+        }.isSuccess
         val kinds = buildSet {
             if (cookies) add(WebsiteDataKind.CookiesAndSiteData)
             if (cache) add(WebsiteDataKind.Cache)
         }
-        if (kinds.isNotEmpty()) runCatching { engine.clearWebsiteData(kinds) }
-        if (cache) runCatching { com.ardia.android.ui.FaviconCache.clear() }
+        val siteDataGone = kinds.isEmpty() || runCatching { engine.clearWebsiteData(kinds) }.isSuccess
+        val iconsGone = !cache || com.ardia.android.ui.FaviconCache.clear()
+        return historyGone && siteDataGone && iconsGone
     }
 
+    private val exitClear = ExitClear(
+        enabled = { store.flag(SettingKey.CLEAR_DATA_ON_EXIT) },
+        pending = { store.flag(SettingKey.CLEAR_DATA_ON_EXIT_PENDING) },
+        mark = { store.setFlag(SettingKey.CLEAR_DATA_ON_EXIT_PENDING, it) },
+        clear = ::forgetEverything,
+    )
+
+    fun becameActive() = exitClear.becameActive()
+
+    fun setClearsDataOnExit(on: Boolean) {
+        store.setFlag(SettingKey.CLEAR_DATA_ON_EXIT, on)
+        exitClear.changed(store.flag(SettingKey.CLEAR_DATA_ON_EXIT))
+    }
+
+    suspend fun clearLeftFromLastSession() = exitClear.launched()
+
     suspend fun clearOnLeaving() {
-        if (!store.flag(SettingKey.CLEAR_DATA_ON_EXIT)) return
-        NativeTelemetry.count(Counted.DataClearedOnLeaving)
+        if (store.flag(SettingKey.CLEAR_DATA_ON_EXIT)) NativeTelemetry.count(Counted.DataClearedOnLeaving)
+        exitClear.left()
+    }
+
+    private suspend fun forgetEverything(): Boolean {
         endPeek(lingers = false)
         reading.closeResearch()
         reading.closeReader()
         reading.closeSummary()
         val ids = (store.snapshot.value.open + store.snapshot.value.privates).map { it.id }
-        store.apply(TabAction.ForgetAll)
+        val tabsGone = store.apply(TabAction.ForgetAll) != null
         ids.forEach { forgetPage(it); pictures.forget(it) }
-        clearBrowsingData(null, history = true, cookies = true, cache = true)
         surfaceState.value = Surface.Start
         searchState.value = null
         libraryState.value = null
         settingsState.value = false
         archiveState.value = false
+        val picturesGone = pictures.clear()
+        val dataGone = clearBrowsingData(null, history = true, cookies = true, cache = true)
+        return tabsGone && picturesGone && dataGone
     }
 
     fun persistShown() {

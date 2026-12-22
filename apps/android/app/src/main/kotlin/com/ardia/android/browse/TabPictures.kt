@@ -1,5 +1,6 @@
 package com.ardia.android.browse
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -63,11 +64,11 @@ class TabPictures(context: Context) {
             cache = { memory.put(id, bitmap.asImageBitmap()) },
             invalidate = { if (generations[id] == gen) memory.remove(id) },
         ) {
-            write(id, bitmap)
+            write(id, bitmap, gen)
         }
     }
 
-    private suspend fun write(id: String, bitmap: Bitmap): String? =
+    private suspend fun write(id: String, bitmap: Bitmap, gen: Long): String? =
         withContext(Dispatchers.IO) {
             val name = "$id.webp"
             val target = File(folder, name)
@@ -75,12 +76,18 @@ class TabPictures(context: Context) {
             val written = runCatching {
                 staged.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.WEBP_LOSSY, QUALITY, out) }
             }.getOrDefault(false)
-            if (!written || !staged.renameTo(target)) {
+            if (!written || generations[id] != gen || !staged.renameTo(target)) {
                 staged.delete()
                 return@withContext null
             }
             name
         }
+
+    suspend fun clear(): Boolean {
+        generations.clear()
+        publication.publish { trimImages(ComponentCallbacks2.TRIM_MEMORY_COMPLETE) }
+        return withContext(Dispatchers.IO) { folder.listFiles().orEmpty().map(File::delete).all { it } }
+    }
 
     fun forget(id: String) {
         val gen = nextGeneration.incrementAndGet()
