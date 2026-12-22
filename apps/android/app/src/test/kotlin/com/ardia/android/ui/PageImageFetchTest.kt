@@ -189,7 +189,7 @@ class PageImageFetchTest {
     fun onlyKnownServicesUseAnUncheckedHttpClient() {
         val fixedServices = setOf("chatgpt/ChatGPTHttp.kt", "telemetry/NativeTelemetry.kt", "ui/SearchSheet.kt", "update/ReleaseFetch.kt")
         val root = File("src/main/kotlin/com/ardia/android")
-        val clients = Regex("""\bOkHttpClient\b|\bopenConnection\(|\bopenStream\(|\bHttpURLConnection\b""")
+        val clients = Regex("""\bSystemTrust\.(?:client|open)\(|\bOkHttpClient\b|\bopenConnection\(|\bopenStream\(|\bHttpURLConnection\b""")
         val users = root.walkTopDown().filter { it.extension == "kt" && clients.containsMatchIn(it.readText()) }.map { it.relativeTo(root).invariantSeparatorsPath }.toSet()
         assertEquals("page-chosen addresses go through ResearchFetch or HttpFaviconFetcher", fixedServices, users)
     }

@@ -81,6 +81,7 @@ import com.ardia.android.browse.Browser
 import com.ardia.android.browse.SearchSession
 import com.ardia.android.reading.BrowseForMeRow
 import com.ardia.android.theme.MaterialType
+import com.ardia.browser.SystemTrust
 import com.ardia.design.ArdiaIconButton
 import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
@@ -102,7 +103,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
 
@@ -114,7 +114,7 @@ internal data class SearchRows<T>(val query: String, val local: List<T>, val mer
     }
 }
 
-private val suggestClient by lazy { OkHttpClient.Builder().callTimeout(3, TimeUnit.SECONDS).build() }
+private val suggestClient by lazy { SystemTrust.client().callTimeout(3, TimeUnit.SECONDS).build() }
 
 private suspend fun remoteSuggestions(browser: Browser, query: String): RemoteSuggestions {
     val empty = RemoteSuggestions(queries = emptyList(), sites = emptyList())

@@ -1,8 +1,8 @@
 package com.ardia.blocking
 
+import com.ardia.browser.SystemTrust
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
@@ -43,7 +43,7 @@ class HttpFilterListDownloader(
     override suspend fun fetch(url: String, etag: String?, lastModified: String?, allowExpensive: Boolean): FetchResponse =
         withContext(Dispatchers.IO) {
             if (!network.isOnline || (!allowExpensive && network.isExpensive)) throw NetworkUnavailableException()
-            val connection = URL(url).openConnection() as HttpURLConnection
+            val connection = SystemTrust.open(URL(url))
             try {
                 connection.connectTimeout = timeoutMillis
                 connection.readTimeout = timeoutMillis

@@ -1,5 +1,6 @@
 package com.ardia.research
 
+import com.ardia.browser.SystemTrust
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.InetAddress
@@ -64,16 +65,18 @@ class ResearchDns(private val resolver: Dns = Dns.SYSTEM) : Dns {
 }
 
 class ResearchFetch(private val dns: Dns = ResearchDns(), socketFactory: SocketFactory? = null, cache: Cache? = null, mostBytes: Long? = null) {
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .cookieJar(CookieJar.NO_COOKIES)
-        .cache(cache)
-        .proxy(Proxy.NO_PROXY)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .dns(dns)
-        .apply { if (socketFactory != null) socketFactory(socketFactory) }
-        .apply { if (mostBytes != null) addNetworkInterceptor(BodyLimit(mostBytes)) }
-        .build()
+    private val client: OkHttpClient by lazy {
+        SystemTrust.client()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .cache(cache)
+            .proxy(Proxy.NO_PROXY)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .dns(dns)
+            .apply { if (socketFactory != null) socketFactory(socketFactory) }
+            .apply { if (mostBytes != null) addNetworkInterceptor(BodyLimit(mostBytes)) }
+            .build()
+    }
 
     suspend fun <T> exchange(request: Request, timeoutMillis: Long, allowsHop: (HttpUrl) -> Boolean = ResearchAddressPolicy::allowsUrl, read: (Response) -> T): T = coroutineScope {
         val calls = Calls()

@@ -1,6 +1,7 @@
 package com.ardia.android.update
 
 import android.os.SystemClock
+import com.ardia.browser.SystemTrust
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -9,7 +10,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody
 
-internal class ReleaseFetch(private val client: OkHttpClient = OkHttpClient()) {
+internal class ReleaseFetch {
+    private val client: OkHttpClient by lazy { SystemTrust.client().build() }
+
     private fun remaining(deadline: Long): Long = deadline - SystemClock.elapsedRealtime()
 
     private fun limitedText(body: ResponseBody, maxBytes: Long): String? {

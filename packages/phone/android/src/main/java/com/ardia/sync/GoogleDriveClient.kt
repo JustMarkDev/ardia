@@ -1,5 +1,6 @@
 package com.ardia.sync
 
+import com.ardia.browser.SystemTrust
 import com.ardia.sync.core.Base32
 import com.ardia.sync.core.SyncReadTimedOut
 import com.ardia.sync.core.SyncStorageUnavailable
@@ -300,13 +301,15 @@ internal class GoogleDriveClient(
         private const val MAX_ERROR_BYTES = 32 * 1024
         private const val MEDIA_TYPE = "application/octet-stream"
 
-        private val HTTP = OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(12, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .retryOnConnectionFailure(false)
-            .build()
+        private val HTTP: OkHttpClient by lazy {
+            SystemTrust.client()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .callTimeout(12, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .build()
+        }
 
         fun validId(id: String): Boolean =
             id.length in 1..256 && id.all { it in '0'..'9' || it in 'a'..'z' || it in 'A'..'Z' || it == '_' || it == '-' }

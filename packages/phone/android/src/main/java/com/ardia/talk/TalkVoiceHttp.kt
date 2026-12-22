@@ -1,9 +1,9 @@
 package com.ardia.talk
 
+import com.ardia.browser.SystemTrust
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 
@@ -13,8 +13,7 @@ object TalkVoiceHttp : TalkVoiceDownload.Transport {
 
     override fun get(url: String): TalkVoiceDownload.Response {
         val checked = validatedUrl(url)
-        val connection = (checked.openConnection() as? HttpURLConnection)
-            ?: throw IllegalArgumentException("only http and https addresses are allowed")
+        val connection = SystemTrust.open(checked)
         try {
             connection.instanceFollowRedirects = false
             connection.allowUserInteraction = false

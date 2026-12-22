@@ -1,5 +1,6 @@
 package com.ardia.android.chatgpt
 
+import com.ardia.browser.SystemTrust
 import com.ardia.chatgpt.ChatGPTFailure
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -19,7 +20,7 @@ object ChatGPTHttp {
     private const val MAXIMUM_BODY_BYTES = 1024L * 1024
 
     private val base: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        SystemTrust.client()
             .followRedirects(false)
             .followSslRedirects(false)
             .cookieJar(CookieJar.NO_COOKIES)

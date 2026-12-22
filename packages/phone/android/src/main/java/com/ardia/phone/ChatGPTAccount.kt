@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
+import com.ardia.browser.SystemTrust
 import com.ardia.chatgpt.ChatGPTAuth
 import com.ardia.chatgpt.ChatGPTAuthorization
 import com.ardia.chatgpt.ChatGPTConnection
@@ -464,7 +465,7 @@ internal object ChatGPTHttp {
     private const val MAXIMUM_BODY_BYTES = 1024L * 1024
 
     private val base: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        SystemTrust.client()
             .followRedirects(false)
             .followSslRedirects(false)
             .cookieJar(CookieJar.NO_COOKIES)

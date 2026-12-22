@@ -62,6 +62,7 @@ class ArdiaRustApp : Application(), SyncOwner {
     override fun onCreate() {
         super.onCreate()
         com.ardia.logins.NativeLogins.install(this)
+        com.ardia.browser.SystemTrust.watch(this)
         warmUpWebViewEarly()
         open()
     }

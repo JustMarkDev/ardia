@@ -4,13 +4,9 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManagerFactory
-import javax.net.ssl.X509TrustManager
 import okhttp3.Authenticator
 import okhttp3.Call
 import okhttp3.ConnectionPool
@@ -22,7 +18,7 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 
-class HttpDownloadTransport(private val timeoutMillis: Long = 30_000) : DownloadTransport {
+class HttpDownloadTransport(private val timeoutMillis: Long = 30_000, private val builder: () -> OkHttpClient.Builder = { SystemTrust.client() }) : DownloadTransport {
     private val normal: ConnectionScope by lazy { ConnectionScope() }
     private val scoped = ConcurrentHashMap<String, ConnectionScope>()
 
@@ -94,7 +90,7 @@ class HttpDownloadTransport(private val timeoutMillis: Long = 30_000) : Download
     }
 
     private inner class ConnectionScope {
-        private val client = newClient()
+        private var client: OkHttpClient? = null
         private val calls = HashSet<Call>()
         private var ended = false
 
@@ -102,7 +98,7 @@ class HttpDownloadTransport(private val timeoutMillis: Long = 30_000) : Download
 
         fun newCall(request: Request): Call = synchronized(this) {
             if (ended) throw DownloadRefused(DownloadFailure.PrivateSessionEnded)
-            client.newCall(request).also { calls += it }
+            (client ?: newClient().also { client = it }).newCall(request).also { calls += it }
         }
 
         fun finished(call: Call) {
@@ -115,17 +111,14 @@ class HttpDownloadTransport(private val timeoutMillis: Long = 30_000) : Download
                 calls.toList().also { calls.clear() }
             }
             live.forEach { runCatching { it.cancel() } }
-            shutDown(client)
+            synchronized(this) { client }?.let(::shutDown)
         }
     }
 
     private fun newClient(): OkHttpClient {
-        val trust = platformTrustManager()
-        val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
-        return OkHttpClient.Builder()
+        return builder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionPool(ConnectionPool(0, 1, TimeUnit.MILLISECONDS))
-            .sslSocketFactory(tls.socketFactory, trust)
             .followRedirects(false)
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
@@ -156,14 +149,6 @@ class HttpDownloadTransport(private val timeoutMillis: Long = 30_000) : Download
             val response = chain.proceed(chain.request())
             if (response.header("Retry-After") == null) return response
             return response.newBuilder().removeHeader("Retry-After").build()
-        }
-    }
-
-    private companion object {
-        fun platformTrustManager(): X509TrustManager {
-            val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-            factory.init(null as KeyStore?)
-            return factory.trustManagers.filterIsInstance<X509TrustManager>().first()
         }
     }
 }
