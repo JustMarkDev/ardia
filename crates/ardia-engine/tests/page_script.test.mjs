@@ -182,6 +182,35 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     }
   }
 
+  class ToggleEvent extends Event {
+    constructor(type, init = {}) {
+      super(type, init);
+      this._newState = init.newState ?? "closed";
+      this._oldState = init.oldState ?? "closed";
+    }
+    get newState() {
+      return this._newState;
+    }
+    get oldState() {
+      return this._oldState;
+    }
+  }
+
+  class CSSStyleDeclaration {
+    constructor() {
+      this._props = new Map();
+    }
+    setProperty(name, value, priority = "") {
+      this._props.set(String(name), { value: String(value), priority: String(priority) });
+    }
+    getPropertyValue(name) {
+      return this._props.get(String(name))?.value ?? "";
+    }
+    getPropertyPriority(name) {
+      return this._props.get(String(name))?.priority ?? "";
+    }
+  }
+
   class DataTransfer {
     constructor(dropEffect = "none") {
       this._dropEffect = dropEffect;
@@ -202,12 +231,27 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   class Node extends EventTarget {
-    constructor({ nodeType = 1, baseURI = "https://site.example/dir/page", parentElement = null } = {}) {
+    constructor({ nodeType = 1, baseURI = "https://site.example/dir/page", parentElement = null, children = [] } = {}) {
       super();
       this._nodeType = nodeType;
       this._baseURI = baseURI;
       this._parentElement = parentElement;
       this._connected = true;
+      this._children = [];
+      for (const child of children) this.appendChild(child);
+    }
+    appendChild(child) {
+      const prev = this._children[this._children.length - 1] ?? null;
+      if (prev) prev._nextSibling = child;
+      child._nextSibling = null;
+      this._children.push(child);
+      return child;
+    }
+    get firstChild() {
+      return this._children[0] ?? null;
+    }
+    get nextSibling() {
+      return this._nextSibling ?? null;
     }
     get nodeType() {
       return this._nodeType;
@@ -224,12 +268,16 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
   }
 
   class Element extends Node {
-    constructor({ localName, namespaceURI = XHTML_NS, baseURI, attrs = {}, nsAttrs = {}, parentElement = null } = {}) {
+    constructor({ localName, namespaceURI = XHTML_NS, baseURI, attrs = {}, nsAttrs = {}, parentElement = null, shadowRoot = null } = {}) {
       super({ nodeType: 1, baseURI, parentElement });
       this._localName = localName;
       this._namespaceURI = namespaceURI;
       this._attrs = new Map(Object.entries(attrs));
       this._nsAttrs = new Map(Object.entries(nsAttrs));
+      this._shadowRoot = shadowRoot;
+    }
+    get shadowRoot() {
+      return this._shadowRoot;
     }
     get localName() {
       return this._localName;
@@ -266,6 +314,10 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     constructor(init = {}) {
       super(init);
       this._contentEditable = !!init.isContentEditable;
+      this._inlineStyle = new CSSStyleDeclaration();
+    }
+    get style() {
+      return this._inlineStyle;
     }
     get isContentEditable() {
       return this._contentEditable;
@@ -503,6 +555,8 @@ function loadPageScript({ scriptPath = process.env.PAGE_SCRIPT_PATH || defaultSc
     MouseEvent,
     WheelEvent,
     PageTransitionEvent,
+    ToggleEvent,
+    CSSStyleDeclaration,
     DataTransfer,
     DragEvent,
     Node,
@@ -3105,4 +3159,107 @@ test("a scripted click cancels a pending Linux site peek at window capture ahead
   const { click, peeks } = linuxSitePeekClick({ scripted: true });
   assert.equal(click.defaultPrevented, false);
   assert.deepEqual(peeks, []);
+});
+
+test("iCloud Passwords manual popovers disable page CSS transitions and animations before opening", () => {
+  const env = loadPageScript({ top: true });
+  const { Node, HTMLElement, ToggleEvent } = env.sandbox;
+  for (const id of ["pejdijmoenmkgeppbflobdenhhabjlaj", "mfbcdcnpokpoajjciilocoachedjkima"]) {
+    const iframe = new HTMLElement({
+      localName: "iframe",
+      attrs: { src: `chrome-extension://${id}/completion_list.html?username=&isDark=true` },
+    });
+    const shadowRoot = new Node({ nodeType: 11, children: [iframe] });
+    const host = new HTMLElement({
+      localName: "div",
+      attrs: { popover: "manual" },
+      shadowRoot,
+    });
+    const event = new ToggleEvent("beforetoggle", { target: host, newState: "open", isTrusted: true });
+    env.dispatchAlong([env.sandbox, env.document, host], event);
+    assert.equal(host.style.getPropertyValue("transition"), "none");
+    assert.equal(host.style.getPropertyPriority("transition"), "important");
+    assert.equal(host.style.getPropertyValue("animation"), "none");
+    assert.equal(host.style.getPropertyPriority("animation"), "important");
+  }
+});
+
+test("site popovers, spoofed iframes, closed toggles, and synthetic beforetoggle events stay untouched", () => {
+  const env = loadPageScript({ top: true });
+  const { Node, Element, HTMLElement, ToggleEvent } = env.sandbox;
+  const makeHost = ({ localName = "div", namespaceURI = XHTML_NS, popover = "manual", src = null, withShadow = true, extraLeading = 0 } = {}) => {
+    const children = [];
+    for (let i = 0; i < extraLeading; i++) children.push(new Node({ nodeType: 3 }));
+    if (src !== null) children.push(new HTMLElement({ localName: "iframe", attrs: { src } }));
+    const shadowRoot = withShadow ? new Node({ nodeType: 11, children }) : null;
+    const attrs = popover === null ? {} : { popover };
+    return namespaceURI === XHTML_NS
+      ? new HTMLElement({ localName, namespaceURI, attrs, shadowRoot })
+      : new Element({ localName, namespaceURI, attrs, shadowRoot });
+  };
+  const icloudSrc = "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html?isDark=true";
+  const cases = [
+    [makeHost({ withShadow: false }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "https://evil.example/chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html" }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/page_popup.html" }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html.evil" }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: "chrome-extension://otherextensionid0000000000000000/completion_list.html" }), { newState: "open", isTrusted: true }],
+    [makeHost({ popover: "auto", src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ popover: null, src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ localName: "section", src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ namespaceURI: SVG_NS, src: icloudSrc }), { newState: "open", isTrusted: true }],
+    [makeHost({ src: icloudSrc }), { newState: "closed", isTrusted: true }],
+    [makeHost({ src: icloudSrc }), { newState: "open", isTrusted: false }],
+    [makeHost({ src: icloudSrc, extraLeading: 8 }), { newState: "open", isTrusted: true }],
+  ];
+  for (const [host, init] of cases) {
+    const event = new ToggleEvent("beforetoggle", { target: host, ...init });
+    env.dispatchAlong([env.sandbox, env.document, host], event);
+    if (host.style) {
+      assert.equal(host.style.getPropertyValue("transition"), "");
+      assert.equal(host.style.getPropertyValue("animation"), "");
+    }
+  }
+  const subframe = loadPageScript({ top: false });
+  assert.equal(subframe.listenerTypes(subframe.sandbox).includes("beforetoggle"), false);
+});
+
+test("iCloud Passwords popover transition guard survives hostile page prototype overrides", () => {
+  const env = loadPageScript({ top: true });
+  const { Node, HTMLElement, ToggleEvent } = env.sandbox;
+  vm.runInContext(
+    `
+    Element.prototype.getAttribute = () => "tampered";
+    Object.defineProperty(Element.prototype, "localName", { get: () => "span" });
+    Object.defineProperty(Element.prototype, "namespaceURI", { get: () => "urn:tampered" });
+    Object.defineProperty(Element.prototype, "shadowRoot", { get: () => null });
+    Object.defineProperty(Node.prototype, "nodeType", { get: () => 3 });
+    Object.defineProperty(Node.prototype, "firstChild", { get: () => null });
+    Object.defineProperty(Node.prototype, "nextSibling", { get: () => null });
+    Object.defineProperty(HTMLElement.prototype, "style", { get: () => null });
+    CSSStyleDeclaration.prototype.setProperty = () => { throw new Error("tampered"); };
+    Object.defineProperty(ToggleEvent.prototype, "newState", { get: () => "closed" });
+    Object.defineProperty(Event.prototype, "target", { get: () => null });
+    RegExp.prototype.exec = () => null;
+    RegExp.prototype.test = () => false;
+    `,
+    env.context,
+  );
+  const iframe = new HTMLElement({
+    localName: "iframe",
+    attrs: { src: "chrome-extension://pejdijmoenmkgeppbflobdenhhabjlaj/completion_list.html#anchor" },
+  });
+  const textNode = new Node({ nodeType: 3 });
+  const shadowRoot = new Node({ nodeType: 11, children: [textNode, iframe] });
+  const host = new HTMLElement({
+    localName: "div",
+    attrs: { popover: "MANUAL" },
+    shadowRoot,
+  });
+  const event = new ToggleEvent("beforetoggle", { target: host, newState: "open", isTrusted: true });
+  env.dispatchAlong([env.sandbox, env.document, host], event);
+  assert.equal(host._inlineStyle.getPropertyValue("transition"), "none");
+  assert.equal(host._inlineStyle.getPropertyPriority("transition"), "important");
+  assert.equal(host._inlineStyle.getPropertyValue("animation"), "none");
+  assert.equal(host._inlineStyle.getPropertyPriority("animation"), "important");
 });

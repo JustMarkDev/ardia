@@ -3253,5 +3253,70 @@
   addEventListener("pageshow", (e) => e.isTrusted && e.persisted && askScrollDirection());
   document.addEventListener("prerenderingchange", (e) => e.isTrusted && askScrollDirection());
 
+  if (web && isTop && typeof ToggleEvent === "function" && typeof CSSStyleDeclaration === "function") {
+    const toggleNewState = Object.getOwnPropertyDescriptor(ToggleEvent.prototype, "newState")?.get;
+    const toggleTarget = Object.getOwnPropertyDescriptor(Event.prototype, "target")?.get;
+    const popoverNodeType = Object.getOwnPropertyDescriptor(Node.prototype, "nodeType")?.get;
+    const popoverLocalName = Object.getOwnPropertyDescriptor(Element.prototype, "localName")?.get;
+    const popoverNamespace = Object.getOwnPropertyDescriptor(Element.prototype, "namespaceURI")?.get;
+    const popoverAttr = Element.prototype.getAttribute;
+    const popoverShadowRoot = Object.getOwnPropertyDescriptor(Element.prototype, "shadowRoot")?.get;
+    const popoverFirstChild = Object.getOwnPropertyDescriptor(Node.prototype, "firstChild")?.get;
+    const popoverNextSibling = Object.getOwnPropertyDescriptor(Node.prototype, "nextSibling")?.get;
+    const popoverStyle = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "style")?.get;
+    const setPopoverStyle = CSSStyleDeclaration.prototype.setProperty;
+    const icloudCompletionFrame =
+      /^chrome-extension:\/\/(?:pejdijmoenmkgeppbflobdenhhabjlaj|mfbcdcnpokpoajjciilocoachedjkima)\/completion_list\.html(?:[?#]|$)/;
+    const manualPopover = /^manual$/i;
+    const xhtmlNamespace = "http://www.w3.org/1999/xhtml";
+    if (
+      toggleNewState &&
+      toggleTarget &&
+      popoverNodeType &&
+      popoverLocalName &&
+      popoverNamespace &&
+      popoverAttr &&
+      popoverShadowRoot &&
+      popoverFirstChild &&
+      popoverNextSibling &&
+      popoverStyle &&
+      setPopoverStyle
+    ) {
+      addEventListener(
+        "beforetoggle",
+        guard((e) => {
+          if (e.isTrusted !== true || apply(toggleNewState, e, []) !== "open") return;
+          const target = apply(toggleTarget, e, []);
+          if (!target || apply(popoverNodeType, target, []) !== 1) return;
+          if (apply(popoverLocalName, target, []) !== "div" || apply(popoverNamespace, target, []) !== xhtmlNamespace) return;
+          const popover = apply(popoverAttr, target, ["popover"]);
+          if (typeof popover !== "string" || !apply(matchesPattern, manualPopover, [popover])) return;
+          const shadow = apply(popoverShadowRoot, target, []);
+          if (!shadow) return;
+          let isICloudList = false;
+          for (
+            let child = apply(popoverFirstChild, shadow, []), seen = 0;
+            child && seen < 8;
+            child = apply(popoverNextSibling, child, []), seen++
+          ) {
+            if (apply(popoverNodeType, child, []) !== 1) continue;
+            if (apply(popoverLocalName, child, []) !== "iframe" || apply(popoverNamespace, child, []) !== xhtmlNamespace) continue;
+            const src = apply(popoverAttr, child, ["src"]);
+            if (typeof src === "string" && apply(matchesPattern, icloudCompletionFrame, [src])) {
+              isICloudList = true;
+              break;
+            }
+          }
+          if (!isICloudList) return;
+          const style = apply(popoverStyle, target, []);
+          if (!style) return;
+          apply(setPopoverStyle, style, ["transition", "none", "important"]);
+          apply(setPopoverStyle, style, ["animation", "none", "important"]);
+        }),
+        { capture: true, passive: true },
+      );
+    }
+  }
+
   return receive;
 })
