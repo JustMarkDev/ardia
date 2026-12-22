@@ -1,0 +1,56 @@
+#!/bin/bash
+# Pack a Git clone that many worktrees share: one run at a time, at low priority.
+#
+#   scripts/agent/git-upkeep [--repo DIR]
+#   scripts/agent/git-upkeep -h | --help
+#
+# Git 2.54 packs a clone by itself after a fetch or commit, but its background run loses its own lock (fixed in 2.55),
+# so every agent that fetches starts another full repack of the same clone. scripts/agent/worktree-setup keeps those
+# runs in the foreground, where the lock works, and one fetch then waits for the repack. Run this first, at a quiet
+# time, when a big clone is due, so no agent's fetch has to.
+#
+# It runs `git maintenance run --auto`, which does nothing when no work is due, under scripts/agent/locked git-upkeep, on
+# two threads and at background priority. It wants free space for a second copy of the packs plus 15 GiB; without it, or
+# while another run has the lock, it does nothing, says why and exits 0. Nothing starts it by itself.
+#
+# --repo DIR  any folder of the clone; the default is the one this script is in.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd -P)
+in_lock="" repo=$here
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
+    --in-lock) in_lock=1 ;;
+    --repo) [[ $# -ge 2 ]] || { echo "git-upkeep: --repo needs a folder" >&2; exit 64; }; repo=$2; shift ;;
+    *) echo "git-upkeep: unknown option $1; see --help" >&2; exit 64 ;;
+  esac
+  shift
+done
+common=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir) || exit 1
+packs=$common/objects/pack
+
+skip() {
+  echo "git-upkeep: skipped $common: $1"
+  exit 0
+}
+
+if [[ -z "$in_lock" ]]; then
+  status=0
+  "$here/locked" git-upkeep --wait 0 -- "$here/git-upkeep" --in-lock --repo "$common" || status=$?
+  [[ $status != 75 ]] || skip "another run has the lock"
+  exit "$status"
+fi
+
+[[ "${AC_LOCKED_HELD:-}" == *git-upkeep* ]] || { echo "git-upkeep: --in-lock is only for its own call under scripts/agent/locked" >&2; exit 64; }
+if [[ -e "$common/objects/maintenance.lock" ]]; then
+  echo "git-upkeep: $common/objects/maintenance.lock is there, so another git maintenance runs or one died; if no git process uses this clone, remove it" >&2
+  exit 1
+fi
+free=$(df -Pk "$packs" | awk 'NR == 2 { print $4 }')
+used=$(du -sk "$packs" | awk '{ print $1 }')
+((free >= used + 15 * 1024 * 1024)) || skip "$((free / 1024 / 1024)) GiB free, and a second copy of the packs plus 15 GiB needs $(((used + 1048575) / 1024 / 1024 + 15))"
+calm=(nice -n 19)
+if command -v taskpolicy >/dev/null; then calm=(taskpolicy -b); fi
+"${calm[@]}" git --git-dir="$common" -c pack.threads=2 -c gc.autoDetach=false -c maintenance.autoDetach=false maintenance run --auto --quiet
+echo "git-upkeep: $common is packed: $(find "$packs" -name 'pack-*.pack' | wc -l | tr -d ' ') packs, $(du -sh "$packs" | awk '{ print $1 }')"

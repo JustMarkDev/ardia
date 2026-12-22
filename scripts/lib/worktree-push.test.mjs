@@ -70,6 +70,19 @@ test("a branch made from origin/main tracks it, and a bare push lands on main wi
   assert.equal(ok(origin, "rev-parse", "main"), ok(linked, "rev-parse", "HEAD"));
 });
 
+test("a shared clone keeps git's own maintenance in the foreground, where its lock works, unless someone chose otherwise", (t) => {
+  const broken = !gitVersionAtLeast(ok(os.tmpdir(), "--version"), [2, 55]);
+  for (const [chosen, want] of [[null, broken ? "false" : ""], [["maintenance.autoDetach", "true"], "true"], [["gc.autoDetach", "true"], ""]]) {
+    const { base, main, linked } = fixture();
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    if (chosen) ok(main, "config", ...chosen);
+    guarded(main);
+    assert.equal(git(main, "config", "--get", "maintenance.autoDetach").out, chosen?.[0] === "maintenance.autoDetach" ? "true" : "", "a clone without worktrees is left alone");
+    guarded(linked);
+    assert.equal(git(main, "config", "--get", "maintenance.autoDetach").out, want);
+  }
+});
+
 test("setup unsets a main upstream and gives the worktree push config of its own", (t) => {
   const { base, origin, main, linked } = fixture();
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));

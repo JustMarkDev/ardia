@@ -8,7 +8,7 @@
 #   scripts/agent/locked cargo --who                                            who holds each cargo slot
 #   scripts/agent/locked -h | --help                                            this text
 #
-# <name> is xcodebuild, pod, chromium, cargo, perflab (any timing measurement: benches, profiles; one at a time) or pointer (any run that moves the real pointer or posts real input on this Mac).
+# <name> is xcodebuild, pod, chromium, cargo, perflab (any timing measurement: benches, profiles; one at a time), git-upkeep (scripts/agent/git-upkeep) or pointer (any run that moves the real pointer or posts real input on this Mac).
 #   - cargo is a set of slots per machine for any cargo build, test, clippy or app build. The build lane has
 #     AC_CARGO_BUILD_SLOTS slots (default 2) at cores/slots jobs each; --check takes one of AC_CARGO_CHECK_SLOTS check
 #     slots (default 1) at a quarter of the cores, for fmt, clippy and test runs before a push, so they never queue behind
@@ -101,7 +101,7 @@ fi
 name="${1:-}"
 case "$name" in
   -h | --help) help ;;
-  xcodebuild | pod | chromium | cargo | perflab | pointer) ;;
+  xcodebuild | pod | chromium | cargo | perflab | pointer | git-upkeep) ;;
   cargo-build-[1-9] | cargo-build-[1-9][0-9] | cargo-check-[1-9] | cargo-check-[1-9][0-9]) ;;
   *) usage ;;
 esac

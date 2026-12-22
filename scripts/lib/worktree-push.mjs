@@ -44,6 +44,14 @@ function worktreeConfigReady(worktree) {
   return { ready: false, reason: `git config extensions.worktreeConfig failed: ${enabled.err}` };
 }
 
+const DETACHED_MAINTENANCE_LOCKS_SINCE = [2, 55];
+
+function keepMaintenanceLocked(worktree) {
+  if (gitVersionAtLeast(gitIn(worktree, ["--version"]).out, DETACHED_MAINTENANCE_LOCKS_SINCE)) return false;
+  if (["maintenance.autoDetach", "gc.autoDetach"].some((key) => gitIn(worktree, ["config", "--get", key]).ok)) return false;
+  return gitIn(worktree, ["config", "--local", "maintenance.autoDetach", "false"]).ok;
+}
+
 function configureWorktree(worktree) {
   const readiness = worktreeConfigReady(worktree);
   if (!readiness.ready) return { configured: false, reason: readiness.reason };
@@ -78,6 +86,7 @@ export function guardPushes(worktreeArg, { log = console.log } = {}) {
   const upstream = linked ? clearMainUpstream(worktree) : null;
   const cleared = upstream && !upstream.failed ? upstream : null;
   const settings = WORKTREE_PUSH_CONFIG.map(([key, value]) => `${key}=${value}`).join(", ");
+  if (linked && keepMaintenanceLocked(worktree)) log("worktree-setup: set maintenance.autoDetach=false for this clone; before git 2.55 a background maintenance run loses its lock, and every fetch can start another repack");
   if (config.configured) log(`worktree-setup: pushes from this worktree go to a same-named branch (${settings} in its own config${config.enabledExtension ? "; turned on extensions.worktreeConfig" : ""})`);
   else if (linked) log(`worktree-setup: left push config alone: ${config.reason}`);
   if (upstream?.failed) log(`worktree-setup: warning: ${upstream.branch} tracks ${upstream.remote}/main, so a bare git push would land on main, and git branch --unset-upstream failed (${upstream.failed}). Run it yourself, then push with git push -u ${upstream.remote} HEAD:${upstream.branch}`);
