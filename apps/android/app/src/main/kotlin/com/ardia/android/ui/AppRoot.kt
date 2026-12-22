@@ -176,8 +176,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit) {
         if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
         if (spoken.isNotEmpty()) {
-            browser.setIncognito(voicePrivate)
-            browser.submit(spoken)
+            if (browser.setIncognito(voicePrivate)) browser.submit(spoken)
         }
     }
     val startVoiceSearch: () -> Unit = {

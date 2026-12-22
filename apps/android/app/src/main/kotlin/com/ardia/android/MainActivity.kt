@@ -222,8 +222,7 @@ class MainActivity : ComponentActivity() {
             is LinkAction.Tray -> {
                 dismissCovers(ready)
                 ready.showStart()
-                ready.setIncognito(action.incognito)
-                ready.openSearch(SearchOrigin.Start, action.query)
+                if (ready.setIncognito(action.incognito)) ready.openSearch(SearchOrigin.Start, action.query)
             }
             LinkAction.Voice -> {
                 dismissCovers(ready)

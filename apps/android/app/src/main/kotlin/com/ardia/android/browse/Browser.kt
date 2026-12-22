@@ -80,8 +80,8 @@ class Browser(
     private val surfaceState = MutableStateFlow(Surface.Start)
     val surface: StateFlow<Surface> = surfaceState.asStateFlow()
 
-    private val incognitoState = MutableStateFlow(false)
-    val incognito: StateFlow<Boolean> = incognitoState.asStateFlow()
+    private val incognitoGate = IncognitoGate({ engine.separatesPrivatePages }, { notice(IncognitoGate.NEEDS_WEBVIEW) })
+    val incognito: StateFlow<Boolean> = incognitoGate.shown
 
     private val searchState = MutableStateFlow<SearchSession?>(null)
     val search: StateFlow<SearchSession?> = searchState.asStateFlow()
@@ -259,7 +259,6 @@ class Browser(
         }
         val selected = store.snapshot.value.selected()
         if (selected != null) {
-            incognitoState.value = selected.isPrivate
             showTab(selected.id)
         } else {
             surfaceState.value = Surface.Start
@@ -280,7 +279,7 @@ class Browser(
         else -> AutoArchiveInterval.NEVER
     }
 
-    fun visibleTabs(privately: Boolean = incognitoState.value): List<Tab> {
+    fun visibleTabs(privately: Boolean = incognito.value): List<Tab> {
         val snapshot = store.snapshot.value
         return snapshot.visibleTabs(privately) { store.deckOrderFor(snapshot) }
     }
@@ -311,9 +310,13 @@ class Browser(
 
     private fun showTabKeepingLine(id: String) {
         val tab = tab(id) ?: return
+        if (!incognitoGate.show(tab.isPrivate)) {
+            closeIncognito()
+            showStart()
+            return
+        }
         peekState.value?.let { if (!LinkPeek.keepsOpenOnShow(it.sourceTabId, id)) endPeek(lingers = false) }
         if (store.snapshot.value.selectedId != id) store.apply(TabAction.Select(id))
-        incognitoState.value = tab.isPrivate
         closeTransient()
         surfaceState.value = Surface.Browsing
         val live = engine.existing(id)
@@ -369,12 +372,10 @@ class Browser(
         engine.show(null)
     }
 
-    fun setIncognito(on: Boolean) {
-        incognitoState.value = on
-    }
+    fun setIncognito(on: Boolean): Boolean = incognitoGate.show(on)
 
     fun toggleDeckIncognito() {
-        incognitoState.value = !incognitoState.value
+        setIncognito(!incognito.value)
     }
 
     private fun closeTransient() {
@@ -400,12 +401,11 @@ class Browser(
     }
 
     fun newIncognitoTab() {
-        incognitoState.value = true
-        newTab()
+        if (setIncognito(true)) newTab()
     }
 
     fun newRegularTab() {
-        incognitoState.value = false
+        setIncognito(false)
         newTab()
     }
 
@@ -415,7 +415,7 @@ class Browser(
     }
 
     fun browseForMe(query: String) {
-        val privately = incognitoState.value
+        val privately = incognito.value
         searchState.value = null
         reading.browseForMe(query, privately)
     }
@@ -425,7 +425,7 @@ class Browser(
     }
 
     fun toggleSearchIncognito() {
-        incognitoState.value = !incognitoState.value
+        setIncognito(!incognito.value)
     }
 
     fun submit(text: String): Boolean {
@@ -439,11 +439,11 @@ class Browser(
     }
 
     fun go(url: String, origin: TabOrigin = TabOrigin.TYPED) {
-        if (origin == TabOrigin.SEARCH) NativeTelemetry.countPublic(Counted.Searches, incognitoState.value)
+        if (origin == TabOrigin.SEARCH) NativeTelemetry.countPublic(Counted.Searches, incognito.value)
         val session = searchState.value
         val edits = session?.editsTabId?.let(::tab)
         searchState.value = null
-        if (edits != null && edits.isPrivate == incognitoState.value) {
+        if (edits != null && edits.isPrivate == incognito.value) {
             val page = engine.existing(edits.id)
             if (page != null) {
                 page.load(url)
@@ -451,7 +451,7 @@ class Browser(
                 return
             }
         }
-        openTab(url, origin, incognitoState.value)
+        openTab(url, origin, incognito.value)
     }
 
     fun switchToTab(id: String) {
@@ -469,6 +469,7 @@ class Browser(
         title: String? = null,
         savedState: ByteArray? = null,
     ): String? {
+        if (!incognitoGate.admits(isPrivate)) return null
         val insertAfter = if (!isPrivate && tab(after)?.isPrivate == true) null else after
         val request = OpenRequest(
             url = url,
@@ -528,13 +529,13 @@ class Browser(
     }
 
     fun closeAll() {
-        val privately = incognitoState.value
+        val privately = incognito.value
         val ids = visibleTabs(privately).map { it.id }
         store.apply(if (privately) TabAction.CloseAllPrivate else TabAction.CloseAll)
         ids.forEach { forgetPage(it); pictures.forget(it) }
         if (privately) {
             clearPrivateSession()
-            incognitoState.value = false
+            setIncognito(false)
         }
     }
 
@@ -549,7 +550,7 @@ class Browser(
         store.apply(TabAction.CloseAllPrivate)
         ids.forEach { forgetPage(it); pictures.forget(it) }
         clearPrivateSession()
-        incognitoState.value = false
+        setIncognito(false)
         if (surfaceState.value == Surface.Browsing) showDeck()
     }
 
@@ -591,6 +592,10 @@ class Browser(
     fun warmTab(id: String) {
         if (engine.existing(id)?.state?.value?.isLive == true || !warming.add(id)) return
         val tab = tab(id) ?: run {
+            warming.remove(id)
+            return
+        }
+        if (tab.isPrivate && !engine.separatesPrivatePages) {
             warming.remove(id)
             return
         }
@@ -672,7 +677,7 @@ class Browser(
         return when (surfaceState.value) {
             Surface.Deck -> {
                 val selected = selectedTab.value
-                if (selected != null && selected.isPrivate == incognitoState.value) openDeckTab(selected) else showStart()
+                if (selected != null && selected.isPrivate == incognito.value) openDeckTab(selected) else showStart()
                 true
             }
             Surface.Browsing -> {
@@ -717,7 +722,7 @@ class Browser(
     }
 
     fun openLibrary(section: LibrarySection) {
-        if (libraryState.value == null) NativeTelemetry.countPublic(Counted.LibraryOpened, incognitoState.value)
+        if (libraryState.value == null) NativeTelemetry.countPublic(Counted.LibraryOpened, incognito.value)
         pageMenuState.value = false
         libraryState.value = section
     }
