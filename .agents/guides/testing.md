@@ -418,3 +418,6 @@ free `windows-latest`. `GPUI macOS (native)` and `GPUI macOS bundle` both run on
 Both jobs and the Windows test build skip draft pull requests unless labelled `full-ci` or `land`. Marking a draft
 ready for review runs them, and the Land gate refuses a draft. The Agent check workflow reads the macOS cache for
 its Xcode version.
+
+`crates/ardia-engine/tests/kept_panels.mm` opens real windows and file panels, because AppKit only drops a sheet that is really
+on screen. It runs on CI and is skipped elsewhere: set `ARDIA_TEST_DESKTOP=1` on a Mac nobody is using to run it.

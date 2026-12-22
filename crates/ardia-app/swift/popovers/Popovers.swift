@@ -49,6 +49,7 @@ final class PopoverHost: NSObject {
       let header = try? JSONDecoder().decode(Header.self, from: data),
       let anchorWindow = NSApp.keyWindow ?? NSApp.mainWindow,
       anchorWindow.isVisible,
+      anchorWindow.sheetParent == nil, anchorWindow.attachedSheet == nil,
       let view = anchorWindow.contentView,
       view.window != nil,
       !view.bounds.isEmpty,
