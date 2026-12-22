@@ -200,6 +200,24 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &engine-sparse |
+            /*
+            !/apps/site/
+            !/apps/videos/
+            !/apps/iphone/
+            !/apps/android/
+            !/apps/dashboard/
+            !/apps/docs/
+            !/assets/
+            !/crates/
+            !/extras/
+            !/packages/core/
+            !/packages/import/
+            !/packages/phone/
+            !/packages/shaders/
+            !/packages/sync/
+            !/third_party/
       - id: plan
         env:
           GH_TOKEN: ${{ github.ref == 'refs/heads/main' && github.token || '' }}
@@ -245,6 +263,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *engine-sparse
       - uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
           key: engine-tree-${{ matrix.platform }}-${{ env.GENERATION }}
@@ -334,6 +354,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *engine-sparse
       - name: zstd before any cache step, so saves and restores agree on the cache version
         run: command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q zstd
       - id: prefix
@@ -439,6 +461,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 20
           filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *engine-sparse
       - id: todo
         env:
           GH_TOKEN: ${{ github.token }}
@@ -566,6 +590,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 20
           filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *engine-sparse
       - id: todo
         env:
           GH_TOKEN: ${{ github.token }}

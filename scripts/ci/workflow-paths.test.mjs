@@ -5307,3 +5307,72 @@ test("a run that started as a draft never stands in for the ready one, whatever 
     }
   }
 });
+
+test("Engine CI and PGO blobless checkouts use sparse checkout covering every engine-key input and stream macOS PGO restore", (t) => {
+  const engineCi = YAML.parse(workflow("engine-ci.yml"));
+  const enginePgo = YAML.parse(workflow("engine-pgo.yml"));
+  const targets = [
+    ...["plan", "pr-tree", "pr-mac", "main-tree", "main-mac"].map((id) => ({
+      name: `engine-ci.yml:${id}`,
+      step: engineCi.jobs[id].steps.find((s) => s.uses?.startsWith("actions/checkout@")),
+    })),
+    {
+      name: "engine-pgo.yml:build",
+      step: enginePgo.jobs.build.steps.find((s) => s.uses?.startsWith("actions/checkout@")),
+    },
+  ];
+  const engineInputs = new Set([
+    "engine/engine-key.sh",
+    "scripts/engine/ci/plan.py",
+    "scripts/engine/ci/tree.sh",
+    "scripts/engine/ci/mac_tree.sh",
+    "scripts/engine/ci/artifact_store.py",
+    "scripts/engine/ci/publish.sh",
+    "scripts/publish-engine.sh",
+    "scripts/linux/publish-engine.sh",
+    "scripts/ci/metal-toolchain.sh",
+    "packages/ardiacore/prebuilt-engines.tsv",
+    "packages/ardiacore/prebuilt-engines-mac-x64.tsv",
+    "packages/ardiacore/prebuilt-engines-linux.tsv",
+    "packages/ardiacore/prebuilt-engines-linux-arm64.tsv",
+    "packages/core-rs/BUILD.gn",
+    "apps/browser/assets/offline-game/index.html",
+    ".github/engine-ci/age-recipient.txt",
+  ]);
+  const repoFiles = tracked();
+  for (const platform of ["macos", "linux", "win"]) {
+    const out = spawnSync(join(REPO, "engine/engine-key.sh"), ["--platform", platform, "--paths"], { cwd: REPO, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    for (const line of out.stdout.split("\n")) {
+      if (!line || line.startsWith(":(")) continue;
+      const prefix = `${line}/`;
+      const matchedFiles = repoFiles.filter((file) => file === line || file.startsWith(prefix));
+      if (matchedFiles.length > 0) {
+        for (const file of matchedFiles) engineInputs.add(file);
+      } else {
+        engineInputs.add(`${line}/probe.txt`);
+      }
+    }
+  }
+  const required = [...engineInputs];
+  const excluded = [
+    "apps/site/public/release-videos/release-0246.mp4",
+    "apps/videos/public/launch/daybreak.mp4",
+    "apps/iphone/project.yml",
+    "apps/android/build.gradle.kts",
+    "crates/ardia-app/src/main.rs",
+    "third_party/gpui/gpui/src/lib.rs",
+    "packages/phone/android/build.gradle.kts",
+  ];
+  const selected = sparseSelection(t, (name) => targets.find((item) => item.name === name).step.with);
+  for (const { name, step } of targets) {
+    assert.equal(step.with.filter, "blob:none", name);
+    assert.equal(step.with["sparse-checkout-cone-mode"], false, name);
+    assert.deepEqual(selected(name, [...required, ...excluded]), required, name);
+  }
+  const pgoSteps = enginePgo.jobs.build.steps;
+  assert.match(pgoSteps[0].run ?? "", /git config --global checkout\.workers 0/);
+  const pgoMacRestore = pgoSteps.find((s) => s.run?.includes("artifact_store.py fetch-tree"));
+  assert.match(pgoMacRestore.run, /--unpack-root "\$TREE"/);
+  assert.match(pgoMacRestore.run, /--finish-preunpacked/);
+});

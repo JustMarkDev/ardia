@@ -39,11 +39,31 @@ jobs:
           'blacksmith-32vcpu-ubuntu-2404' }}
     timeout-minutes: 360
     steps:
+      - name: Parallel checkout
+        run: git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/apps/site/
+            !/apps/videos/
+            !/apps/iphone/
+            !/apps/android/
+            !/apps/dashboard/
+            !/apps/docs/
+            !/assets/
+            !/crates/
+            !/extras/
+            !/packages/core/
+            !/packages/import/
+            !/packages/phone/
+            !/packages/shaders/
+            !/packages/sync/
+            !/third_party/
       - id: plan
         run: |
           python3 -I scripts/engine/ci/plan.py --generation-only --only "$PLATFORM" >> "$GITHUB_OUTPUT"
@@ -61,8 +81,8 @@ jobs:
         run: |
           command -v zstd >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q zstd
           prefix=$(scripts/engine/ci/mac_tree.sh prefix --platform "$PLATFORM" --generation "$GENERATION")
-          python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "${prefix#prefix=}" --parts "$RUNNER_TEMP/parts" --require-complete
-          env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --platform "$PLATFORM" --root "$TREE" --parts "$RUNNER_TEMP/parts"
+          python3 -I scripts/engine/ci/artifact_store.py fetch-tree --prefix "${prefix#prefix=}" --parts "$RUNNER_TEMP/parts" --require-complete --unpack-root "$TREE"
+          env -u GH_TOKEN scripts/engine/ci/mac_tree.sh unpack --platform "$PLATFORM" --root "$TREE" --parts "$RUNNER_TEMP/parts" --finish-preunpacked
           rm -rf "$RUNNER_TEMP/parts"
       - name: Check the seed and build an isolated phase-one browser
         env:
