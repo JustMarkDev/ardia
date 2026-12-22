@@ -920,6 +920,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_last_freeze_is_the_newest_real_one_and_says_what_was_running() {
+        let _guard = setup();
+        assert_eq!(report::last_freeze_text(), None);
+        let clock = record::freeze_clock(60_000_000_000);
+        record::note_stall(now_ns(), 300_000, "session.save");
+        assert!(report::last_freeze_text().is_some_and(|text| text.contains("300 ms")));
+        record::note_stall(now_ns(), 900_000, "sync.cycle");
+        clock.advance(ms(5_000));
+        record::note_stall(now_ns(), 300_000, "session.save");
+        clock.advance(ms(7_000));
+        let text = report::last_freeze_text().expect("a freeze");
+        assert!(
+            text.starts_with("The main thread froze for 900 ms, 12 s ago\n"),
+            "{text}"
+        );
+        assert!(text.contains("\"activity\": \"sync_cycle\""), "{text}");
+    }
+
+    #[test]
     fn telemetry_consent_gating_and_period_rotation() {
         let _guard = setup();
         let started = Instant::now();

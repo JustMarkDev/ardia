@@ -260,6 +260,9 @@ fn optional_text<'a>(
 }
 
 pub fn runnable_command(command_id: &str) -> Result<Command, ControlError> {
+    if let Some(problem) = ardia_state::commands::refusal_of(command_id) {
+        return Err(ControlError::new("refused", format!("{problem}.")));
+    }
     let command = catalog_command(command_id).ok_or_else(|| {
         ControlError::new(
             "unknown_command",

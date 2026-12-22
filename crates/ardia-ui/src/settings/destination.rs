@@ -7,6 +7,7 @@ use crate::settings::subpages::Detail;
 pub const EXTENSIONS_ROW: &str = "profiles.extensions";
 pub const ADDRESS_BAR_ACTION_ROW: &str = "appearance.addressBarAction";
 pub const UPDATES_ROW: &str = "general.autoUpdate";
+pub const VERSION_ROW: &str = "general.version";
 pub const WHATS_SENT_ROW: &str = "general.crashDetails";
 pub const CONTENT_BLOCKING_ROW: &str = "general.blockAds";
 pub const ENGINE_MODE_ROW: &str = "general.engineMode";
@@ -58,6 +59,13 @@ impl SettingsDestination {
         SettingsDestination {
             reveal: Some(ADDRESS_BAR_ACTION_ROW),
             ..Self::pane(Pane::Appearance)
+        }
+    }
+
+    pub fn about() -> Self {
+        SettingsDestination {
+            reveal: Some(VERSION_ROW),
+            ..Self::pane(Pane::General)
         }
     }
 

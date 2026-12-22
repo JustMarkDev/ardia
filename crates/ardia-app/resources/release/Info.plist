@@ -8,8 +8,6 @@
 	<string>https://github.com/ardia-browser/ardia/issues/new?body=%s</string>
 	<key>ACReleaseNotesURL</key>
 	<string>https://ardia.dev/release-notes</string>
-	<key>ACVideoTourURL</key>
-	<string></string>
 	<key>CFBundleLocalizations</key>
 	<array>
 		<string>af</string>

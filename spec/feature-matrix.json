@@ -1701,9 +1701,9 @@
       "android": "tracked:#11987"
     },
     "copyLastFreeze": {
-      "macos": "tracked:#13140",
-      "windows": "tracked:#13140",
-      "linux": "tracked:#13140",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-specific-command",
       "android": "desktop-only:desktop-specific-command"
     },
@@ -2603,14 +2603,11 @@
       "android": "desktop-only:desktop-specific-command"
     },
     "videoTour": {
-      "macos": "implemented",
-      "windows": "tracked:#13140",
-      "linux": "tracked:#13140",
+      "macos": "tracked:#13182",
+      "windows": "tracked:#13182",
+      "linux": "tracked:#13182",
       "iphone": "desktop-only:desktop-specific-command",
-      "android": "desktop-only:desktop-specific-command",
-      "needs": [
-        "stub:ardia-app.app_commands#info_string"
-      ]
+      "android": "desktop-only:desktop-specific-command"
     },
     "viewSource": {
       "macos": "implemented",

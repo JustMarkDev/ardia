@@ -108,6 +108,9 @@ impl AppCoordinator {
         let need_window = || window.clone().ok_or_else(|| "there's no window".to_owned());
         let need_tab = || tab.clone().ok_or_else(|| "there's no tab".to_owned());
         let act = |action| self.menu_action(action);
+        if let Some(reason) = Command::parse_id(command).and_then(|(parsed, _)| parsed.refusal()) {
+            return Err(reason.to_owned());
+        }
         let Some(parsed) = BridgeCommand::parse(command) else {
             let Some((parsed, _)) = Command::parse_id(command) else {
                 return Err(format!("{command} isn't a command"));
@@ -136,7 +139,7 @@ impl AppCoordinator {
             }
             BridgeCommand::ToggleKeepOnTop => self.toggle_keep_on_top(run_window),
             BridgeCommand::App(Command::CopyLastFreeze) => {
-                self.copy_text(crate::app_commands::NO_FREEZE_RECORDS.to_owned());
+                self.copy_text(crate::app_commands::last_freeze());
                 ran
             }
             BridgeCommand::App(Command::VideoTour) => self.open_video_tour(run_window),

@@ -1,7 +1,7 @@
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, Point, ScrollDelta, TestAppContext, point, px};
 
 use super::capture::{
-    capture_calls, capture_up, drag, offer_as, overlay, show, shown_frame, visual,
+    capture_calls, capture_up, drag, offer_as, overlay, show, shown_frame, toggle_capture, visual,
 };
 use super::support::Browser;
 use crate::mock::HostCall;
@@ -112,7 +112,7 @@ fn leaving_the_window_in_keyboard_mode_does_not_restore_hover_on_refresh(cx: &mu
     let browser = Browser::open(cx);
     let position = point(px(400.0), px(200.0));
     visual(&browser, cx).simulate_mouse_move(position, None, Modifiers::none());
-    browser.keys(cx, "shift-cmd-2");
+    toggle_capture(&browser, cx);
     let pane = still(&browser, cx);
     let spot = (
         f32::from(position.x - pane.origin.x),
@@ -141,7 +141,7 @@ fn leaving_the_window_before_capture_opens_does_not_hover_its_first_frame(cx: &m
         position,
         ..Default::default()
     });
-    browser.keys(cx, "shift-cmd-2");
+    toggle_capture(&browser, cx);
     let pane = still(&browser, cx);
     let spot = (
         f32::from(position.x - pane.origin.x),

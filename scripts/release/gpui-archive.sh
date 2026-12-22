@@ -102,7 +102,7 @@ plist="$app/Contents/Info.plist"
 feed_suffix="$(mac_arch_suffix "$arch")"
 python3 -I - "$release_plist" "$plist" "$version" "$build" "$min_macos" "$channel" "$port_commit" "$feed_suffix" \
   SUFeedURL SUPublicEDKey SUEnableAutomaticChecks SUAutomaticallyUpdate \
-  SUScheduledCheckInterval ACReleaseNotesURL ACFeedbackURL ACFeedbackEmail ACVideoTourURL \
+  SUScheduledCheckInterval ACReleaseNotesURL ACFeedbackURL ACFeedbackEmail \
   NSCalendarsFullAccessUsageDescription CFBundleLocalizations <<'PY' || die "the update and app keys didn't carry over from crates/ardia-app/resources/release/Info.plist (above)"
 import plistlib, sys
 source_path, target_path, version, build, min_macos, channel, port_commit, feed_suffix, *keys = sys.argv[1:]

@@ -1344,7 +1344,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn video_tour(&self) -> bool {
-        crate::app_commands::video_tour_url().is_some()
+        ardia_state::commands::offers_video_tour()
     }
 
     fn navigation_steps(

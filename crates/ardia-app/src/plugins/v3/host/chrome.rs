@@ -111,6 +111,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
         .sync_fn("actions", Signature::new().returns("string[]"), |_| {
             use ardia_ui::plugins::hooks;
             let commands = ardia_state::commands::COMMANDS.iter()
+                .filter(|spec| spec.command.refusal().is_none())
                 .map(|spec| spec.command.id())
                 .filter(|id| hooks::supported(id));
             Ok(json!(commands.chain(hooks::GESTURES.iter().copied()).collect::<Vec<_>>()))

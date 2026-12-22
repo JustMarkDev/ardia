@@ -190,7 +190,7 @@ pub fn menu_context(
         },
         bookmarks_hidden: !state.settings.show_bookmarks,
         show_onboarding: cfg!(debug_assertions),
-        video_tour: crate::app_commands::video_tour_url().is_some(),
+        video_tour: ardia_state::commands::offers_video_tour(),
     }
 }
 

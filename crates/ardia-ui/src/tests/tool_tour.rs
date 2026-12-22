@@ -341,11 +341,14 @@ fn the_last_stop_offers_the_video_tour_only_when_the_build_has_one(cx: &mut Test
     browser.click(cx, "tour-video");
     fade_out(&browser, cx);
     assert_eq!(shown(cx), None, "watching the video ends the tour");
-    assert!(
+    let asked =
         browser.host.calls().iter().any(
-            |call| matches!(call, HostCall::AppCommand { command, .. } if command == "videoTour")
-        ),
-        "and opens the video tour"
+            |call| matches!(call, HostCall::AppCommand { command, .. } if command == "videoTour"),
+        );
+    assert_eq!(
+        asked,
+        ardia_state::commands::offers_video_tour(),
+        "and opens the video tour once there is one"
     );
 }
 

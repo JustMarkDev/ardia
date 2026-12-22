@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use ardia_state::commands::Command;
 use ardia_state::tabs::Tab;
 use gpui::Image;
 
@@ -112,7 +113,7 @@ fn actions(c: &Chrome, tab: &Tab, data: &SitePanel) -> Vec<ActionSpec> {
             on: pip,
             msgs: vec![Msg::Pip(tab.id.clone()), Msg::CloseOverlays],
         });
-    } else if web {
+    } else if web && Command::Cast.refusal().is_none() {
         actions.push(ActionSpec {
             id: "site-cast",
             symbol: "tv.and.mediabox",

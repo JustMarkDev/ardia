@@ -18,7 +18,7 @@ use crate::webkit::page_file::InspectorPanel;
 
 pub const IDC_DEV_TOOLS_CONSOLE: i32 = 40005;
 pub const IDC_DEV_TOOLS_INSPECT: i32 = 40023;
-pub const NO_FREEZE_RECORDS: &str = "Freeze records aren't kept on this platform.";
+pub const NO_FREEZES: &str = "No freezes since Ardia started.";
 pub const REPOSITORY: &str = "https://github.com/ardia-browser/ardia";
 pub const ABOUT_NOTICE: &str = "© 2026 Mantra Patel. Ardia is free software under the GNU General Public License v3, with ABSOLUTELY NO WARRANTY. Its source is at the link below. It's built on Chromium and uBlock Origin, each under its own license.";
 
@@ -79,20 +79,13 @@ pub fn about_links(version: &str) -> [(&'static str, String); 3] {
 }
 
 pub const RELEASE_NOTES_KEY: &str = "ACReleaseNotesURL";
-pub const VIDEO_TOUR_KEY: &str = "ACVideoTourURL";
 
-pub fn video_tour_url_of(raw: Option<&str>) -> Option<String> {
-    let url = raw?.trim();
-    let lower = url.to_ascii_lowercase();
-    let scheme_ends = lower.find("://")?;
-    (lower[..scheme_ends].starts_with("http") && url.len() > scheme_ends + 3)
-        .then(|| url.to_owned())
-}
-
-pub fn video_tour_url() -> Option<String> {
-    static URL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    URL.get_or_init(|| video_tour_url_of(info_string(VIDEO_TOUR_KEY).as_deref()))
-        .clone()
+pub fn last_freeze() -> String {
+    format!(
+        "Ardia {}\n{}",
+        crate::cli::current_app_version(),
+        ardia_profile::report::last_freeze_text().unwrap_or_else(|| NO_FREEZES.to_owned())
+    )
 }
 
 pub fn configured_release_notes_page() -> Option<String> {
@@ -437,8 +430,8 @@ impl AppCoordinator {
         &self,
         window: Option<WindowId>,
     ) -> Result<CommandOutcome, String> {
-        let url = video_tour_url().ok_or("there's no video tour for this build")?;
-        self.open_in_tab_of(window, &url)?;
+        let url = ardia_state::commands::VIDEO_TOUR_URL.ok_or("there's no video tour yet")?;
+        self.open_in_tab_of(window, url)?;
         Ok(CommandOutcome::Ran)
     }
 
@@ -1628,23 +1621,6 @@ mod tests {
                 .unwrap_or(0),
             0
         );
-    }
-
-    #[test]
-    fn the_video_tour_shows_only_for_a_web_address_like_the_old_menu() {
-        assert_eq!(
-            video_tour_url_of(Some("https://diabrowser.com/tour")).as_deref(),
-            Some("https://diabrowser.com/tour")
-        );
-        assert_eq!(
-            video_tour_url_of(Some(" HTTP://ardia.dev/tour ")).as_deref(),
-            Some("HTTP://ardia.dev/tour")
-        );
-        assert_eq!(video_tour_url_of(Some("")), None);
-        assert_eq!(video_tour_url_of(None), None);
-        assert_eq!(video_tour_url_of(Some("file:///tmp/tour.mp4")), None);
-        assert_eq!(video_tour_url_of(Some("javascript:alert(1)")), None);
-        assert_eq!(video_tour_url_of(Some("https://")), None);
     }
 
     #[test]

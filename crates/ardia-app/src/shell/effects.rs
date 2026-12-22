@@ -405,9 +405,7 @@ impl Shell {
                 ardia_ui::trim_memory_caches(aggressive, &active_tabs, &active_profiles);
                 self.coordinator.trim_cold_caches(aggressive);
             }
-            ShellEffect::ShowAbout => {
-                crate::app_commands::show_about_panel(self.coordinator.config().background)
-            }
+            ShellEffect::ShowAbout => crate::app_commands::show_about_panel(&self.coordinator),
             ShellEffect::Quit => match self.mode {
                 ShellMode::Hosted => match self.coordinator.engine() {
                     Some(engine) => {

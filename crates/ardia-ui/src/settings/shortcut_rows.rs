@@ -1,5 +1,6 @@
 use ardia_state::BrowserState;
 use ardia_state::commands::{COMMANDS, Command};
+use ardia_state::shortcuts::Platform;
 use gpui::SharedString;
 
 use crate::settings::panes::{menu_position, profile_shortcut_rows};
@@ -21,7 +22,8 @@ pub(super) fn listed_per_variant(id: &str) -> bool {
 }
 
 pub(crate) fn has_default(state: &BrowserState, id: &str) -> Option<bool> {
-    let (command, arg) = Command::parse_id(id)?;
+    let (command, arg) =
+        Command::parse_id(id).filter(|(command, _)| command.refusal().is_none())?;
     let spec = command.spec();
     if EXPANDED.contains(&command) {
         return Some(!spec.variant(arg)?.keys.is_empty());
@@ -33,9 +35,12 @@ pub(crate) fn has_default(state: &BrowserState, id: &str) -> Option<bool> {
     Some(!spec.keys.is_empty())
 }
 
-pub(super) fn command_rows() -> impl Iterator<Item = ((usize, usize), SharedString, SharedString)> {
+pub(super) fn command_rows(
+    platform: Platform,
+) -> impl Iterator<Item = ((usize, usize), SharedString, SharedString)> {
     COMMANDS
         .iter()
+        .filter(move |spec| spec.offered_on(platform))
         .filter(|spec| !listed_per_variant(spec.command.id()))
         .map(|spec| {
             let id = spec.command.id();
@@ -69,4 +74,23 @@ pub(super) fn expanded_rows(
                 .into_iter()
                 .map(move |(id, title)| ((profiles_at, 0), id, title)),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_list_every_command_a_platform_runs_and_none_it_refuses() {
+        for platform in Platform::ALL {
+            let rows: Vec<SharedString> = command_rows(platform).map(|(_, id, _)| id).collect();
+            for command in Command::ALL {
+                assert_eq!(
+                    rows.iter().any(|id| id.as_ref() == command.id()),
+                    command.refusal_on(platform).is_none() && !listed_per_variant(command.id()),
+                    "{platform:?} {command:?}"
+                );
+            }
+        }
+    }
 }

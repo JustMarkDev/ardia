@@ -209,6 +209,12 @@ pub fn menu_marks(
     live_folders_in: &dyn Fn(&ProfileId) -> bool,
 ) -> MenuMarks {
     let mut marks = MenuMarks::default();
+    marks.disable(
+        COMMANDS
+            .iter()
+            .filter(|spec| spec.command.refusal().is_some())
+            .map(|spec| spec.command.id()),
+    );
     let w = window.and_then(|id| state.window(id.as_str()));
     let window = w.map(|w| w.id.clone());
     let tab = window

@@ -995,6 +995,11 @@ Downloads, History, Bookmarks, Task Manager and Extensions windows, the Web Stor
 `bookmarkPage` (it saves at once), copying, find, zoom,
 navigation, tab, group, split, sidebar, DevTools and profile-switching commands.
 
+**Commands this system can't run.** A command that can't work on this operating system, or in this build, is left out of
+`commands`, and `run` answers `refused` with the reason, such as "std:hideOtherApplications: can't run here: Hiding apps
+works only on macOS." The list is `Availability::of` in `crates/ardia-state/src/commands/availability.rs`; the command bar,
+menus, Settings › Shortcuts and default keys read the same list. Command names stay the same on every system.
+
 **Opening a file the socket names is allowed.** `apply`'s `open` op, `windows.create` and `tabs.navigate` load `file:`
 URLs (`file:///…` and `file://localhost/…` both pass `openableUrl`; there is no `tabs.open`). That is full control by
 design: it loads a file the caller named, in a tab, and opens no picker. `downloads.open`, which hands a download to an

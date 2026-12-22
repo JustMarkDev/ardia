@@ -344,6 +344,9 @@ pub fn changed(values: &[(String, Value)], settings: &Settings) -> Vec<(String, 
 }
 
 pub(crate) fn launch_action_problem(entry: &str) -> Option<String> {
+    if let Some(problem) = ardia_state::commands::refusal_of(entry) {
+        return Some(problem);
+    }
     let (command, arg) = match entry.split_once(':') {
         Some((command, arg)) => (command, Some(arg)),
         None => (entry, None),
@@ -490,11 +493,15 @@ pub fn config_shortcuts(
                 })
             });
         let Some(defaults) = defaults else {
-            problems.push(if id.starts_with("system:") {
-                format!("{file}: shortcuts.{id} can't be rebound")
-            } else {
-                format!("{file}: shortcuts.{id} isn't a command")
-            });
+            problems.push(
+                if let Some(problem) = ardia_state::commands::refusal_of(id) {
+                    format!("{file}: shortcuts.{problem}")
+                } else if id.starts_with("system:") {
+                    format!("{file}: shortcuts.{id} can't be rebound")
+                } else {
+                    format!("{file}: shortcuts.{id} isn't a command")
+                },
+            );
             continue;
         };
         let Some(text) = value.as_str() else {

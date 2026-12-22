@@ -427,7 +427,7 @@ pub const PROFILE_SHORTCUTS: usize = 9;
 
 pub fn default_sources(platform: Platform, profiles: &[ProfileId]) -> Vec<ShortcutSource> {
     let mut sources = Vec::with_capacity(COMMANDS.len() + profiles.len() * 2);
-    for spec in COMMANDS {
+    for spec in COMMANDS.iter().filter(|spec| spec.offered_on(platform)) {
         let id = spec.command.id();
         sources.push(ShortcutSource {
             id: id.to_owned(),
@@ -1130,7 +1130,29 @@ mod tests {
                 .as_deref(),
             Some("Alt+1")
         );
-        assert!(map.bindings("std:hide:").is_empty());
+        assert_eq!(map.bindings_for("std:hide:"), None);
+    }
+
+    #[test]
+    fn a_command_its_platform_refuses_holds_no_key_and_takes_none() {
+        for platform in crate::platform::Platform::ALL {
+            let sources = default_sources(platform, &[]);
+            let mut overrides = IndexMap::new();
+            for command in Command::ALL {
+                if command.refusal_on(platform).is_some() {
+                    set_override(&mut overrides, command.id(), Some(&glyph("⌘T")));
+                }
+            }
+            let map = ShortcutMap::resolve(&sources, &overrides);
+            assert_eq!(map.command_for(&glyph("⌘T")), Some("newTab"));
+            for command in Command::ALL {
+                assert_eq!(
+                    map.bindings_for(command.id()).is_some(),
+                    command.refusal_on(platform).is_none(),
+                    "{platform:?} {command:?}"
+                );
+            }
+        }
     }
 
     #[test]

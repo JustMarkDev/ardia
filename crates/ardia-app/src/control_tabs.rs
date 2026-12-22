@@ -471,7 +471,8 @@ pub fn commands_listing() -> Value {
         COMMANDS
             .iter()
             .filter(|spec| {
-                crate::control_methods::catalog_command(spec.command.id()).is_some()
+                spec.command.refusal().is_none()
+                    && crate::control_methods::catalog_command(spec.command.id()).is_some()
                     && crate::control_methods::decision(spec.command)
                         == crate::control_methods::Decision::Run
             })

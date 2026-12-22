@@ -46,8 +46,8 @@ pub fn arrange_in_front(cx: &mut gpui::App) {
     }
 }
 
-pub fn show_about_panel(background: bool) {
-    if !background {
+pub(crate) fn show_about_panel(coordinator: &crate::coordinator::AppCoordinator) {
+    if !coordinator.config().background {
         native::show_about();
     }
 }

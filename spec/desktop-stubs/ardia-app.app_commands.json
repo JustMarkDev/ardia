@@ -1,7 +1,6 @@
 {
   "source": "crates/ardia-app/src/app_commands/platform.rs",
   "stubs": {
-    "info_string": "tracked:#13140",
-    "show_about_panel": "tracked:#13140"
+    "info_string": "desktop-only:info-plist-is-macos-only"
   }
 }

@@ -97,7 +97,9 @@ fn the_link_keys_stay_apart_shortcuts_parse_and_launch_actions_must_run() {
         read_doc(json!({ "settings": { "launchActions": ["noSuchCommand", "togglePageEngine"] }}));
     assert_eq!(launch.problems.len(), 1, "{:?}", launch.problems);
     assert!(
-        launch.problems[0].starts_with("config.json: launchActions: noSuchCommand isn't a command; togglePageEngine can't run from launchActions"),
+        launch.problems[0].starts_with(
+            "config.json: launchActions: noSuchCommand isn't a command; togglePageEngine can't run "
+        ),
         "{:?}",
         launch.problems
     );

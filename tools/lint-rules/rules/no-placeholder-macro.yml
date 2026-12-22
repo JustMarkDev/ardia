@@ -5,12 +5,14 @@ message: "placeholder or debug macro (todo!, unimplemented!, dbg!) does not belo
 note: "Implement the branch exhaustively, return a typed error, or remove the debug trace before committing."
 files:
   - crates/**/src/**/*.rs
+  - third_party/gpui/*/src/**/*.rs
 ignores:
   - crates/**/tests/**
   - crates/**/tests.rs
   - crates/**/*_tests.rs
   - crates/**/*_test.rs
-  - third_party/**
+  - third_party/gpui/*/src/**/tests.rs
+  - third_party/gpui/gpui/src/platform/test/**
 rule:
   all:
     - kind: macro_invocation

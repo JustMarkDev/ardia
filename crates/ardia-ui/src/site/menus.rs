@@ -1,4 +1,5 @@
 use ardia_state::TabId;
+use ardia_state::commands::Command;
 use ardia_state::tabs::Tab;
 
 use crate::msg::Msg;
@@ -249,7 +250,7 @@ pub fn more_menu(c: &Chrome, tab: &Tab) -> Vec<MenuEntry> {
         )
         .symbol("plus.magnifyingglass"),
     ];
-    if origin.is_some() && !cast_tile {
+    if origin.is_some() && !cast_tile && Command::Cast.refusal().is_none() {
         page.push(with(
             MenuItem::new("site-cast-row", "Cast…").symbol("tv.and.mediabox"),
             close_then(vec![Msg::Cast(crate::host::CastCommand::Show(

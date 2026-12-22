@@ -10,4 +10,8 @@ pub fn arrange_in_front(cx: &mut gpui::App) {
     }
 }
 
-pub fn show_about_panel(_background: bool) {}
+pub(crate) fn show_about_panel(coordinator: &crate::coordinator::AppCoordinator) {
+    coordinator.effect(crate::coordinator::ShellEffect::open_settings(Some(
+        ardia_ui::settings::SettingsDestination::about(),
+    )));
+}

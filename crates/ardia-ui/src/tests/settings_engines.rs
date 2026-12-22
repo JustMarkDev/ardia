@@ -285,6 +285,7 @@ fn the_tab_menu_and_command_toggle_the_page_engine(cx: &mut TestAppContext) {
         Some("Open in WebKit")
     );
     browser.update(cx, |view, window, cx| {
+        crate::platform::set(crate::platform::Platform::Mac, cx);
         view.run_command(&format!("togglePageEngine:{tab}"), window, cx)
     });
     cx.run_until_parked();

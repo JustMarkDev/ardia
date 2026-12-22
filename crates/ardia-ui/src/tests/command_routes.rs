@@ -87,7 +87,8 @@ fn assert_commands_run_where_their_home_says(cx: &mut TestAppContext, shard: usi
                 | Command::Minimize
                 | Command::Zoom
                 | Command::ToggleFullScreen
-        ) {
+        ) || command.refusal().is_some()
+        {
             continue;
         }
         let browser = Browser::open(cx);
@@ -104,6 +105,39 @@ fn assert_commands_run_where_their_home_says(cx: &mut TestAppContext, shard: usi
         wrong.is_empty(),
         "commands whose window handling disagrees with their home: {wrong:?}"
     );
+}
+
+#[gpui::test]
+fn each_platform_refuses_its_missing_commands_with_a_reason_and_no_effect(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://routes.example/page");
+    for platform in crate::platform::Platform::ALL {
+        cx.update(|cx| crate::platform::set(platform, cx));
+        for command in Command::ALL {
+            let Some(reason) = command.refusal_on(platform) else {
+                continue;
+            };
+            let before = browser.state();
+            browser.host.take_calls();
+            run(&browser, cx, command.id());
+            let after = browser.state();
+            let toasts = |state: &ardia_state::BrowserState| {
+                state
+                    .window(browser.window.as_str())
+                    .map(|w| w.chrome.toasts.clone())
+                    .unwrap_or_default()
+            };
+            assert_eq!(
+                toasts(&after).back().map(|toast| toast.message.clone()),
+                Some(crate::i18n::t(reason).to_owned()),
+                "{platform:?} {}",
+                command.id()
+            );
+            assert_eq!(app_commands_sent(&browser), Vec::<String>::new());
+            assert_eq!(after.settings, before.settings, "{platform:?} {command:?}");
+            assert_eq!(after.tabs, before.tabs, "{platform:?} {command:?}");
+        }
+    }
 }
 
 #[gpui::test]

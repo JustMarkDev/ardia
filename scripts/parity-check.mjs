@@ -91,6 +91,53 @@ export function extractDesktopCommands(source) {
   return ids;
 }
 
+export function extractCommandRefusals(commandsSource, availabilitySource) {
+  const enumBlock = commandsSource.match(/string_enum!\(Command\s*\{([\s\S]*?)\}\s*default/);
+  const table = availabilitySource.match(/const fn of\(command: Command\) -> Self \{\s*use Command::\*;\s*match command \{([\s\S]*?)\n {8}\}/);
+  const tour = availabilitySource.match(/const VIDEO_TOUR_URL: Option<&str> = (None|Some\()/);
+  if (!enumBlock || !table || !tour) {
+    throw new Error("Could not find the Command enum, Availability::of or VIDEO_TOUR_URL");
+  }
+  const ids = new Map([...enumBlock[1].matchAll(/^\s*(\w+)\s*=\s*"([^"]+)"/gm)].map(([, name, id]) => [name, id]));
+  const arm =
+    /\s*([A-Z]\w*(?:\s*\|\s*[A-Z]\w*)*)(\s+if\s+VIDEO_TOUR_URL\.is_none\(\))?\s*=>\s*(?:\{\s*)?Self::(MacOnly|Nowhere)\(\s*"(?:[^"\\]|\\.)*",?\s*\)\s*\}?,?/y;
+  const refusals = new Map();
+  let at = 0;
+  for (let match = arm.exec(table[1]); match; match = arm.exec(table[1])) {
+    at = arm.lastIndex;
+    if (match[2] && tour[1] !== "None") {
+      continue;
+    }
+    for (const name of match[1].split("|").map((part) => part.trim())) {
+      if (!ids.has(name)) {
+        throw new Error(`Availability::of names ${name}, which isn't a Command`);
+      }
+      refusals.set(ids.get(name), match[3] === "MacOnly" ? ["windows", "linux"] : DESKTOP_OSES);
+    }
+  }
+  if (!/^\s*_ => Self::Everywhere,\s*$/.test(table[1].slice(at))) {
+    throw new Error(`Availability::of has an arm this check can't read: ${table[1].slice(at).trim().split("\n")[0]}`);
+  }
+  return refusals;
+}
+
+export function refusalErrors(commands, refusals) {
+  const errors = [];
+  for (const [id, entry] of Object.entries(commands ?? {})) {
+    for (const os of DESKTOP_OSES) {
+      const status = entry?.[os];
+      const refused = refusals.get(id)?.includes(os) ?? false;
+      if (refused && VALID_SIMPLE_STATUSES.has(status)) {
+        errors.push(`command "${id}" claims "${status}" on ${os}, but Availability::of refuses it there; drop it from crates/ardia-state/src/commands/availability.rs or track the gap`);
+      }
+      if (!refused && NOT_APPLICABLE_PATTERN.test(status)) {
+        errors.push(`command "${id}" is "${status}" on ${os}, but Availability::of still offers it there`);
+      }
+    }
+  }
+  return errors;
+}
+
 export function extractMobileSettings(source) {
   const start = source.indexOf("\nsettings! {");
   if (start === -1) {
@@ -766,7 +813,9 @@ export function checkRepositoryParity(repoRoot = REPO_ROOT) {
 
   const matrix = readMatrix(repoRoot);
   const desktopSettings = extractDesktopSettings(readFileSync(desktopSettingsPath, "utf8"));
-  const desktopCommands = extractDesktopCommands(readFileSync(desktopCommandsPath, "utf8"));
+  const desktopCommandsSource = readFileSync(desktopCommandsPath, "utf8");
+  const desktopCommands = extractDesktopCommands(desktopCommandsSource);
+  const availabilitySource = readFileSync(resolve(repoRoot, "crates/ardia-state/src/commands/availability.rs"), "utf8");
   const mobileSettings = extractMobileSettings(readFileSync(mobileSettingsPath, "utf8"));
   const mobileActions = extractMobileActions(readFileSync(mobileStoreLibPath, "utf8"));
   const { workspaceCrates, desktopCrateDeps, mobileCrateDeps } = resolveWorkspaceCrates(repoRoot);
@@ -787,6 +836,7 @@ export function checkRepositoryParity(repoRoot = REPO_ROOT) {
         unmetNeeds,
         enforceTightRatchet: true,
       }),
+      ...refusalErrors(matrix.commands, extractCommandRefusals(desktopCommandsSource, availabilitySource)),
       ...desktopStubs.errors,
     ],
     counts: {

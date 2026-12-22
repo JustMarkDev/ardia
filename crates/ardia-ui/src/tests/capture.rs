@@ -37,6 +37,12 @@ pub(super) fn capture_calls(browser: &Browser) -> Vec<HostCall> {
         .collect()
 }
 
+pub(super) fn toggle_capture(browser: &Browser, cx: &mut TestAppContext) {
+    cx.update(|cx| crate::platform::set(crate::platform::Platform::Mac, cx));
+    browser.run(cx, "capture");
+    cx.update(|cx| crate::platform::set(crate::platform::Platform::current(), cx));
+}
+
 static NEXT_FRAME: AtomicU64 = AtomicU64::new(1);
 
 pub(super) fn offer(browser: &Browser, picture_points: (f32, f32)) {
@@ -113,7 +119,7 @@ fn the_capture_shortcut_asks_to_start_on_the_active_tab(cx: &mut TestAppContext)
     let browser = Browser::open(cx);
     let tab = browser.active();
     capture_calls(&browser);
-    browser.keys(cx, "shift-cmd-2");
+    toggle_capture(&browser, cx);
     assert_eq!(
         capture_calls(&browser),
         vec![HostCall::StartCapture {
@@ -213,7 +219,7 @@ fn escape_ends_capture_and_gives_the_keys_back(cx: &mut TestAppContext) {
 fn the_capture_shortcut_again_ends_capture(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     capture_up(&browser, cx);
-    browser.keys(cx, "shift-cmd-2");
+    toggle_capture(&browser, cx);
     assert_eq!(
         capture_calls(&browser),
         vec![HostCall::EndCapture(browser.window.clone())]
