@@ -56,6 +56,8 @@ pub enum Sheet {
     },
     Address {
         saved: Option<SavedAddress>,
+        busy: bool,
+        error: Option<String>,
     },
     Card {
         saved: Option<SavedCard>,
@@ -1729,6 +1731,9 @@ fn call(
     .detach();
 }
 
+const NOT_CONFIRMED: &str =
+    "Couldn't confirm that the change was saved. It may still appear in the list in a moment.";
+
 fn fire(
     view: &mut SettingsWindowView,
     settings_call: SettingsCall,
@@ -1760,7 +1765,8 @@ fn new_field(
             InputEvent::Cancel => view.dismiss_top(window, cx),
             InputEvent::Changed { .. } => {
                 match view.sub.sheet.as_mut() {
-                    Some(Sheet::Card { error, .. })
+                    Some(Sheet::Address { error, .. })
+                    | Some(Sheet::Card { error, .. })
                     | Some(Sheet::Engine { error, .. })
                     | Some(Sheet::SiteSearch { error, .. }) => *error = None,
                     Some(Sheet::AddSite {
@@ -1828,6 +1834,12 @@ pub fn close_sheet(
     view.sub.fields.clear();
     window.focus(&view.focus, cx);
     cx.notify();
+}
+
+fn typed_address(view: &SettingsWindowView, cx: &Context<SettingsWindowView>) -> Vec<String> {
+    (0..data::ADDRESS_FIELDS.len())
+        .map(|index| field_text(view, index, cx))
+        .collect()
 }
 
 pub(crate) fn field_text(
@@ -2022,22 +2034,55 @@ fn save_sheet(
                     Err(_) => {
                         if let Some(Sheet::Password { busy, error, .. }) = view.sub.sheet.as_mut() {
                             *busy = false;
-                            *error = Some("Couldn't confirm that the change was saved. It may still appear in the list in a moment.".to_owned());
+                            *error = Some(crate::i18n::t(NOT_CONFIRMED).to_owned());
                         }
                     }
                 },
             );
         }
-        Some(Sheet::Address { saved }) => {
-            let values: Vec<String> = (0..data::ADDRESS_FIELDS.len())
-                .map(|index| field_text(view, index, cx))
-                .collect();
+        Some(Sheet::Address {
+            saved, busy: false, ..
+        }) => {
+            let values = typed_address(view, cx);
             if values.iter().all(|v| v.trim().is_empty()) {
                 return;
             }
             let address = data::address_input(saved.as_ref().map(|s| s.id.as_str()), &values);
-            fire(view, SettingsCall::SaveAddress { profile, address }, cx);
-            close_sheet(view, window, cx);
+            if let Some(Sheet::Address { busy, error, .. }) = view.sub.sheet.as_mut() {
+                *busy = true;
+                *error = None;
+            }
+            let editor = view.sub.fields.first().cloned();
+            let reply = view
+                .host
+                .settings_call(SettingsCall::SaveAddress { profile, address });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = reply.await;
+                let _ = this.update_in(cx, |view, window, cx| {
+                    if view.sub.fields.first() != editor.as_ref()
+                        || !matches!(view.sub.sheet, Some(Sheet::Address { .. }))
+                    {
+                        return;
+                    }
+                    let unchanged = typed_address(view, cx) == values;
+                    let answer = result.ok().and_then(Result::ok);
+                    if answer.is_some() && unchanged {
+                        return close_sheet(view, window, cx);
+                    }
+                    let Some(Sheet::Address { saved, busy, error }) = view.sub.sheet.as_mut()
+                    else {
+                        return;
+                    };
+                    *busy = false;
+                    match answer.as_ref().and_then(|answer| answer["id"].as_str()) {
+                        Some(id) => saved.get_or_insert_default().id = id.to_owned(),
+                        None => *error = Some(crate::i18n::t(NOT_CONFIRMED).to_owned()),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.notify();
         }
         Some(Sheet::Card {
             saved,
@@ -2595,7 +2640,9 @@ pub fn run(
             );
         }
         "autofillDelete" => match view.sub.sheet.clone() {
-            Some(Sheet::Address { saved: Some(saved) }) => ask_delete(
+            Some(Sheet::Address {
+                saved: Some(saved), ..
+            }) => ask_delete(
                 view,
                 "Delete this address?".to_owned(),
                 "It won't be offered in forms any more.",
@@ -2736,7 +2783,12 @@ fn run_parameterised(
             .flatten();
         let values = saved.clone().unwrap_or_default().field_values();
         let fields: Vec<(&str, String)> = values.into_iter().map(|text| ("", text)).collect();
-        open_sheet(view, Sheet::Address { saved }, &fields, window, cx);
+        let sheet = Sheet::Address {
+            saved,
+            busy: false,
+            error: None,
+        };
+        open_sheet(view, sheet, &fields, window, cx);
         name_fields(view, data::ADDRESS_FIELDS.map(|(_, title)| title), cx);
     } else if let Some(id) = rest.strip_prefix("card:") {
         let saved = (id != "new")
@@ -3547,7 +3599,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                 .child(dialog_actions(Some(delete), None, buttons, &p))
                 .into_any_element()
         }
-        Sheet::Address { saved } => {
+        Sheet::Address { saved, busy, error } => {
             let empty = fields.iter().all(|f| f.read(cx).text().trim().is_empty());
             let rows: Vec<AnyElement> = data::ADDRESS_FIELDS
                 .iter()
@@ -3579,10 +3631,13 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                     &p,
                 ))
                 .child(div().mt(px(space::XXL)).child(group(&p, rows)))
+                .when_some(error, |this, error| {
+                    this.child(crate::primitives::sheets::sheet_note(p.destructive).child(error))
+                })
                 .child(dialog_actions(
                     delete,
                     None,
-                    [cancel, save("Save", empty)],
+                    [cancel, save("Save", empty || busy)],
                     &p,
                 ))
                 .into_any_element()

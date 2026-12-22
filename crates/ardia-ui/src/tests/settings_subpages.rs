@@ -641,6 +641,132 @@ fn addresses_save_through_the_sheet(cx: &mut TestAppContext) {
     let saved = saved.expect("an address was saved");
     assert_eq!(saved["name"], "Ada");
     assert_eq!(saved["street"], "1 Main St");
+    assert!(handle.read_view(cx, |view, _| view.sub.sheet.is_none()));
+}
+
+fn address_editor(cx: &mut TestAppContext) -> (Arc<MockUiHost>, WindowHandle<SettingsWindowView>) {
+    let (host, handle) = settings(cx);
+    let profile = profile(&host);
+    host.set_settings_value(SettingsQuery::Addresses(profile), json!({"addresses": []}));
+    click(cx, handle.into(), "settings-pane:Profiles");
+    send(cx, handle, crate::settings::subpages::OPEN_ADDRESSES);
+    click_collection_add(cx, handle);
+    (host, handle)
+}
+
+fn type_a_name(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+    name: &'static str,
+) {
+    let fields = handle.read_view(cx, |view, _| view.sub.fields.clone());
+    cx.update(|cx| fields[0].update(cx, |input, cx| input.set_text(name, false, cx)));
+}
+
+fn open_address(
+    cx: &mut TestAppContext,
+    handle: WindowHandle<SettingsWindowView>,
+) -> Option<(bool, bool, String)> {
+    handle.read_view(cx, |view, cx| match &view.sub.sheet {
+        Some(Sheet::Address { busy, error, .. }) => {
+            let name = view.sub.fields[0].read(cx).text().to_string();
+            Some((*busy, error.is_some(), name))
+        }
+        _ => None,
+    })
+}
+
+#[gpui::test]
+fn an_address_that_was_not_saved_keeps_the_editor_and_what_was_typed(cx: &mut TestAppContext) {
+    let (host, handle) = address_editor(cx);
+    type_a_name(cx, handle, "Ada");
+    host.refuse_settings("SaveAddress", "the change wasn't saved");
+    send(cx, handle, "settings:sub:sheetSave");
+    assert_eq!(
+        open_address(cx, handle),
+        Some((false, true, "Ada".to_owned()))
+    );
+    send(cx, handle, "settings:sub:sheetSave");
+    assert_eq!(
+        open_address(cx, handle),
+        None,
+        "a save that works closes the editor"
+    );
+}
+
+#[gpui::test]
+fn text_typed_while_an_address_saves_stays_and_updates_the_same_address(cx: &mut TestAppContext) {
+    let (host, handle) = address_editor(cx);
+    type_a_name(cx, handle, "Ada");
+    host.hold_settings();
+    send(cx, handle, "settings:sub:sheetSave");
+    type_a_name(cx, handle, "Ada Lane");
+    host.answer_held_settings(0, Ok(json!({"id": "a1"})));
+    cx.run_until_parked();
+    assert_eq!(
+        open_address(cx, handle),
+        Some((false, false, "Ada Lane".to_owned()))
+    );
+    send(cx, handle, "settings:sub:sheetSave");
+    let sent: Vec<_> = host
+        .settings_calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            SettingsCall::SaveAddress { address, .. } => Some((
+                address["id"].as_str().map(str::to_owned),
+                address["name"].clone(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (None, json!("Ada")),
+            (Some("a1".to_owned()), json!("Ada Lane"))
+        ]
+    );
+    host.answer_held_settings(0, Ok(json!({"id": "a1"})));
+    cx.run_until_parked();
+    assert_eq!(open_address(cx, handle), None);
+}
+
+#[gpui::test]
+fn a_late_answer_never_touches_another_address_editor(cx: &mut TestAppContext) {
+    for navigates_away in [false, true] {
+        for answer in [Ok(json!({"id": "a1"})), Err("late".to_owned())] {
+            let (host, handle) = address_editor(cx);
+            type_a_name(cx, handle, "Ada");
+            host.hold_settings();
+            send(cx, handle, "settings:sub:sheetSave");
+            if navigates_away {
+                send(cx, handle, crate::settings::subpages::OPEN_ADDRESSES);
+                assert_eq!(open_address(cx, handle), None);
+            } else {
+                send(cx, handle, "settings:sub:sheetClose");
+            }
+            click_collection_add(cx, handle);
+            type_a_name(cx, handle, "Grace");
+            let typing = Some((false, false, "Grace".to_owned()));
+            assert_eq!(open_address(cx, handle), typing);
+            host.answer_held_settings(0, answer);
+            cx.run_until_parked();
+            assert_eq!(open_address(cx, handle), typing);
+            send(cx, handle, "settings:sub:sheetSave");
+            let sent = host
+                .settings_calls()
+                .into_iter()
+                .rev()
+                .find_map(|call| match call {
+                    SettingsCall::SaveAddress { address, .. } => Some(address),
+                    _ => None,
+                });
+            assert!(sent.expect("a second save").get("id").is_none());
+            host.answer_held_settings(0, Ok(json!({"id": "a2"})));
+            cx.run_until_parked();
+            assert_eq!(open_address(cx, handle), None);
+        }
+    }
 }
 
 #[gpui::test]
