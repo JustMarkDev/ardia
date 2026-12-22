@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -36,6 +37,7 @@
 #include "base/auto_reset.h"
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/functional/function_ref.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
@@ -265,6 +267,33 @@ int PopupMaxWidthIn(HWND parent,
 void SetOwner(HWND window, HWND owner) {
   ::SetWindowLongPtrW(window, GWLP_HWNDPARENT,
                       reinterpret_cast<LONG_PTR>(owner));
+}
+
+bool IsKeptOnTop(HWND window) {
+  return (::GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+}
+
+void StackAboveOwner(HWND page,
+                     HWND owner,
+                     base::FunctionRef<bool(HWND)> is_page_of_owner) {
+  constexpr UINT kOrderOnly =
+      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+  const bool kept_on_top = IsKeptOnTop(owner);
+  if (IsKeptOnTop(page) != kept_on_top) {
+    ::SetWindowPos(page, kept_on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0,
+                   0, kOrderOnly);
+  }
+  HWND above = ::GetWindow(owner, GW_HWNDPREV);
+  for (HWND next = above; next; next = ::GetWindow(next, GW_HWNDPREV)) {
+    if (next == page) {
+      return;
+    }
+    if (::IsWindowVisible(next) && !is_page_of_owner(next)) {
+      break;
+    }
+  }
+  const bool same_band = above && IsKeptOnTop(above) == kept_on_top;
+  ::SetWindowPos(page, same_band ? above : HWND_TOP, 0, 0, 0, 0, kOrderOnly);
 }
 
 LRESULT CALLBACK ParentProcedure(HWND window,
@@ -1832,6 +1861,12 @@ void Host::Place(HWND window, const Hosted& hosted) {
   ::SetWindowPos(window, nullptr, origin.x, origin.y, hosted.place.width(),
                  hosted.place.height(),
                  SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+  StackAboveOwner(window, hosted.parent, [&](HWND other) {
+    return std::ranges::any_of(hosted_, [&](const auto& entry) {
+      return entry.second.parent == hosted.parent &&
+             WindowOf(entry.first) == other;
+    });
+  });
 }
 
 void Host::ParentMoved(HWND parent) {
