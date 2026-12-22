@@ -139,6 +139,29 @@ impl HeadlessAppContext {
         test_window(&self.app, window).simulate_scale_factor_change(scale_factor);
     }
 
+    #[allow(missing_docs)]
+    pub fn simulate_window_resize(&mut self, window: AnyWindowHandle, size: Size<Pixels>) {
+        test_window(&self.app, window).simulate_resize(size);
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_window_composites_liquid_glass(
+        &mut self,
+        window: AnyWindowHandle,
+        composites: bool,
+    ) {
+        test_window(&self.app, window).set_composites_liquid_glass(composites);
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_window_composites_opacity_groups(
+        &mut self,
+        window: AnyWindowHandle,
+        composites: bool,
+    ) {
+        test_window(&self.app, window).set_composites_opacity_groups(composites);
+    }
+
     /// Advances the simulated clock.
     pub fn advance_clock(&self, duration: Duration) {
         self.dispatcher.advance_clock(duration);

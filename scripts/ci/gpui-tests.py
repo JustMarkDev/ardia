@@ -112,6 +112,7 @@ LINUX_HARNESSES = (
     ("gpui_platform", "attached_linux"),
     ("ardia-app", "refusal_dialog_attached"),
     ("ardia-app-host", "fake_engine"),
+    ("ardia-ui", "shots"),
 )
 WINDOWS_ATTACHED = ("gpui_platform", "attached_windows")
 WINDOWS_HARNESSES = (
@@ -1492,6 +1493,24 @@ def run_logged(command, *, cwd, env, timeout, label, capture_output=True, cancel
         return code, read_log(log)
 
 
+DID_NOTHING = re.compile(r"^(?:[\w-]+: )?(?:skipped\b|skipping\b|[\w-]+ rendered nothing\b).*$", re.MULTILINE)
+IDLE_HARNESSES = {"framework_load": "#13277"}
+GOLDEN_IMAGES = ("ardia-ui", "shots")
+
+
+def golden_images_env():
+    out = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "ui-goldens"
+    fonts = REPO / "third_party/gpui/gpui_linux/src/linux/test-fonts.conf"
+    return {"ARDIA_GOLDENS": "check", "ARDIA_GOLDENS_OUT": str(out), "FONTCONFIG_FILE": str(fonts)}
+
+
+def linux_harnesses(packages, *, run_harnesses=False, run_visual=False):
+    return [
+        pair for pair in LINUX_HARNESSES
+        if pair[0] in packages and (run_visual if pair == GOLDEN_IMAGES else run_harnesses)
+    ]
+
+
 def run_harness_binary(exe, manifest_dir, selector=None, *, xvfb_display=None, capture_output=False, env_extra=None, cancelled=None):
     env = os.environ.copy()
     env["CARGO_MANIFEST_DIR"] = str(manifest_dir)
@@ -1511,6 +1530,11 @@ def run_harness_binary(exe, manifest_dir, selector=None, *, xvfb_display=None, c
     )
     if returncode != 0:
         raise ValueError(f"{label} failed (exit {returncode}):\n{output}")
+    if os.environ.get("CI") and (hint := DID_NOTHING.search(output or "")):
+        issue = IDLE_HARNESSES.get(exe.name.split("-")[0].removesuffix(".exe"))
+        if issue is None:
+            raise ValueError(f"{label} passed without testing anything: {hint.group(0)}")
+        print(f"::warning::{label} tested nothing ({issue}): {hint.group(0)}", flush=True)
     return f"+ {' '.join(command)}\n{output}" if capture_output else ""
 
 
@@ -2190,6 +2214,8 @@ def run_lanes(lanes, *, beside=None, reserved=0):
 
 
 def harness_job(executables, pair, **options):
+    if pair == GOLDEN_IMAGES:
+        options["env_extra"] = {**golden_images_env(), **(options.get("env_extra") or {})}
     return lambda: run_harness_binary(*executables[pair], capture_output=True, **options)
 
 
@@ -2648,11 +2674,12 @@ def build_linux_tests(
     out_dir,
     *,
     run_harnesses=False,
+    run_visual=False,
     root=REPO,
     unify_packages=None,
     prune_stale=False,
 ):
-    harnesses = [pair for pair in LINUX_HARNESSES if run_harnesses and pair[0] in packages]
+    harnesses = linux_harnesses(packages, run_harnesses=run_harnesses, run_visual=run_visual)
     allowed = set(packages)
     build_harnesses = linux_build_harnesses(packages, harnesses, unify_packages)
     pkg_flags = package_flags(allowed | set(unify_packages or ()), build_harnesses)
@@ -2728,6 +2755,7 @@ def run_linux(
     output,
     *,
     run_harnesses=False,
+    run_visual=False,
     shard=(1, 1),
     unify_packages=None,
     prune_stale=False,
@@ -2735,7 +2763,7 @@ def run_linux(
 ):
     index, count = shard
     first, last = index == 1, index == count
-    harnesses = [pair for pair in LINUX_HARNESSES if run_harnesses and pair[0] in packages]
+    harnesses = linux_harnesses(packages, run_harnesses=run_harnesses, run_visual=run_visual)
     partition = f"count:{index}/{count}" if count > 1 else None
     if archive is not None:
         executables, standard, counted = load_linux_tests(archive, packages, harnesses)
@@ -3868,6 +3896,7 @@ def main():
     linux_cmd.add_argument("report", type=Path)
     linux_cmd.add_argument("--crates", required=True)
     linux_cmd.add_argument("--harnesses", action="store_true")
+    linux_cmd.add_argument("--visual", action="store_true")
     linux_cmd.add_argument("--shard", type=parse_shard, default=(1, 1))
     linux_cmd.add_argument("--unify-crates", default="")
     linux_cmd.add_argument("--prune-stale-executables", action="store_true")
@@ -3877,6 +3906,7 @@ def main():
     linux_build_cmd.add_argument("out_dir", type=Path)
     linux_build_cmd.add_argument("--crates", required=True)
     linux_build_cmd.add_argument("--harnesses", action="store_true")
+    linux_build_cmd.add_argument("--visual", action="store_true")
     linux_build_cmd.add_argument("--unify-crates", default="")
     linux_build_cmd.add_argument("--prune-stale-executables", action="store_true")
 
@@ -3947,6 +3977,7 @@ def dispatch(args):
             [c for c in args.crates.split(",") if c],
             args.report.resolve(),
             run_harnesses=args.harnesses,
+            run_visual=args.visual,
             shard=args.shard,
             unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
             prune_stale=args.prune_stale_executables,
@@ -3957,6 +3988,7 @@ def dispatch(args):
             [c for c in args.crates.split(",") if c],
             args.out_dir.resolve(),
             run_harnesses=args.harnesses,
+            run_visual=args.visual,
             unify_packages=[c for c in args.unify_crates.split(",") if c] or None,
             prune_stale=args.prune_stale_executables,
         )

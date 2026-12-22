@@ -192,10 +192,9 @@
     "crates/ardia-telemetry/src/context/mod.rs": 2,
     "crates/ardia-test-features/Cargo.toml": 6,
     "crates/ardia-theme/src/theme_look.rs": 1,
-    "crates/ardia-ui/Cargo.toml": 2,
+    "crates/ardia-ui/Cargo.toml": 1,
     "crates/ardia-ui/preview.rs": 2,
     "crates/ardia-ui/tests/scale/main.rs": 1,
-    "crates/ardia-ui/tests/shots/main.rs": 1,
     "crates/ardia-webkit/Cargo.toml": 1,
     "crates/ardia-webkit/src/lib.rs": 1
   },

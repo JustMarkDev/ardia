@@ -1049,6 +1049,7 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
         "run_linux_clippy": run_linux_clippy,
         "run_linux_portable": linux,
         "run_linux_os": linux_os,
+        "linux_visual": "ardia-ui" in linux_names,
         "run_macos": macos,
         "run_macos_lint": bool(macos_lint),
         "run_macos_bundle": bundle,

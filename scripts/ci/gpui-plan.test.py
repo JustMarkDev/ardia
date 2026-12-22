@@ -70,6 +70,11 @@ class MacosLintTest(unittest.TestCase):
         self.assertTrue(mixed["run_macos"])
         self.assertFalse(mixed["macos_visual"])
 
+    def test_linux_draws_the_reference_images_for_every_shared_ui_change(self):
+        for path in ("crates/ardia-ui/src/sidebar/mod.rs", "crates/ardia-theme/src/lib.rs", "crates/ardia-ui/tests/shots/golden.rs"):
+            self.assertTrue(planner.plan(self.packages, [path])["linux_visual"], path)
+        self.assertFalse(planner.plan(self.packages, ["crates/ardia-app/src/view_mac.rs"])["linux_visual"])
+
     def test_only_desktop_assets_select_macos_or_bundle(self):
         for path in ("apps/iphone/View.swift", "apps/phone/View.mm", "apps/iphone/App.xcassets/icon.png",
                      "packages/phone/resources/file", "apps/site/icons/test.svg", "apps/iphone/app.icns"):

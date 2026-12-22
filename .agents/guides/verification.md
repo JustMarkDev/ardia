@@ -7,6 +7,7 @@ This guide is an optional local verification reference, not a prerequisite for p
 | What changed | Proof |
 | --- | --- |
 | Click, drag, focus, shortcut, menu, gesture | Real input: `cua-driver` on an unlocked Mac under `scripts/agent/locked pointer --wait 300 -- <script>`, or socket `input` on a hidden instance with `ARDIA_TEST_INPUT=1`. |
+| Sidebar, toolbar, command bar, New Tab or Settings at rest | `scripts/ui-goldens.mjs check` compares rendered images with their references on macOS and Linux ([Reference images](#reference-images)). CI runs it; the before/after video is still owed. |
 | Layout, hover, popover, sidebar, visual polish | Before/after video across layouts (`scripts/agent/config-matrix`), with zoomed stills beside it for pixel detail. |
 | Animation, flicker, swipe, transition | Max-FPS recording analyzed with `scripts/agent/scan-recording.sh` plus zoomed crops of the spike frames ([Frame Analysis](#frame-analysis)). |
 | Liquid Glass | WindowServer / ScreenCaptureKit capture of key windows over an identical backdrop ([Filming](#filming-liquid-glass-and-locked-screen-captures)). |
@@ -108,6 +109,23 @@ Monitor application activation throughout. If Settings unexpectedly becomes fron
 - **Filming on Linux**: run the same command on Linux with `--before` and `--after` naming a `.tar.xz` package or its extracted folder. It opens each side on its own private Xvfb screen, waits until the window has painted, records it at 30 fps with ffmpeg, presses `ctrl` where a scenario says `cmd`, and stops the app, recorder and screen afterwards. It needs `Xvfb` and `ffmpeg`. Without a Linux machine: `scripts/agent/run --ci --runner ubuntu --artifact target/film -- <command>`. Software rendering misses frames, so motion timing isn't checked there: film smoothness on real hardware.
 - **Windows has no before/after recording yet**: use the attached-window captures (`scripts/agent/run --runner windows`) and the lab VM's screenshots.
 - **Keyframes at a static ending**: `film-flow` probes the stitched video's last frame and takes any keyframe timed past it from that frame, and fails if ffmpeg writes no PNG, so a scenario that ends on a still screen never loses its final keyframe.
+
+## Reference Images
+
+`crates/ardia-ui/tests/shots/golden.rs` draws the sidebar, toolbar, command bar, New Tab and Settings offscreen from the real views, with a stepped clock, bundled fonts, a mock host and fixed sizes. Each surface has five images that cover every pair of light or dark, 1x or 2x, narrow or wide, and glass or classic. References are in `tests/shots/goldens/<os>`, one set per OS, because Metal and Vulkan blend and rasterize differently.
+
+```sh
+scripts/ui-goldens.mjs check
+scripts/ui-goldens.mjs update --only sidebar
+scripts/ui-goldens.mjs accept ~/scratch/ui-goldens-linux
+```
+
+- A change writes `<name>.before.png`, `.after.png`, `.diff.png` and an `index.html` to `target/ui-goldens`. Look at them before running `update`, and commit the new references with the change that caused them.
+- CI uploads the same images as `ui-goldens-macos` and `ui-goldens-linux`. For an OS you can't run, download that artifact into a folder of that name and `accept` it.
+- An image fails when 8 pixels in any 8 by 8 patch, or 0.2 % of all pixels, change visibly. Never raise those limits to get a run through: find what isn't deterministic.
+- Linux draws them on every shared UI change, with Mesa's software Vulkan. macOS draws them when the macOS job runs `--visual`.
+- **Not covered:** Windows, where GPUI has no offscreen renderer yet, so nothing is compared. Glass itself, blur behind windows and web pages, which the OS or Chromium composites: a glass image shows what Ardia draws around the glass. Motion, which still needs a recording.
+- In CI a harness that prints that it skipped or rendered nothing fails (`DID_NOTHING` in `scripts/ci/gpui-tests.py`).
 
 ## Frame Analysis
 

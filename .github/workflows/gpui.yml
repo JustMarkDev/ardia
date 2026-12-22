@@ -166,6 +166,7 @@ jobs:
       run_windows_lint: ${{ steps.scope.outputs.run_windows_lint }}
       run_windows_tests: ${{ steps.draft.outputs.macos == 'true' && steps.scope.outputs.run_windows_tests == 'true' }}
       macos_visual: ${{ steps.scope.outputs.macos_visual }}
+      linux_visual: ${{ steps.scope.outputs.linux_visual }}
       macos_attached: ${{ steps.scope.outputs.macos_attached }}
     steps:
       - name: Parallel checkout
@@ -589,11 +590,13 @@ jobs:
       - name: Build and archive Linux tests
         env:
           HARNESSES: ${{ needs.plan.outputs.run_linux_os == 'true' && '--harnesses' || '' }}
+          VISUAL: ${{ needs.plan.outputs.linux_visual == 'true' && '--visual' || '' }}
           UNIFY_CRATES: ${{ steps.env.outputs.main_lock_hit == 'true' && needs.plan.outputs.full != 'true' && needs.plan.outputs.linux_unify_crates_csv || '' }}
           PRUNE_STALE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.full == 'true' && '--prune-stale-executables' || '' }}
         run: |
           args=(linux-build "$RUNNER_TEMP/gpui-linux-tests" --crates "$GPUI_CRATES")
           [ -n "$HARNESSES" ] && args+=("$HARNESSES")
+          [ -n "$VISUAL" ] && args+=("$VISUAL")
           [ -n "$UNIFY_CRATES" ] && args+=(--unify-crates "$UNIFY_CRATES")
           [ -n "$PRUNE_STALE" ] && args+=("$PRUNE_STALE")
           python3 -I scripts/ci/gpui-tests.py "${args[@]}"
@@ -670,6 +673,7 @@ jobs:
             /crates/ardia-mobile-sync/tests/vectors/
             /crates/ardia-state/tests/fixtures/
             /crates/ardia-telemetry/*.json
+            /crates/ardia-ui/tests/shots/goldens/linux/
             /third_party/gpui/*/Cargo.toml
             /third_party/gpui/gpui/examples/image/exif-orientation-rotate-180.jpg
             /third_party/gpui/gpui/resources/fonts/
@@ -683,12 +687,13 @@ jobs:
       - id: apt-meta
         env:
           LINUX_OS: ${{ needs.plan.outputs.run_linux_os }}
+          DRAWS_IMAGES: ${{ needs.plan.outputs.linux_visual == 'true' && matrix.shard == strategy.job-total }}
           CACHE_WRITER: ${{ matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           base_packages="libxcb1 libxcb-xkb1 libx11-6 libx11-xcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6 libvulkan1 libasound2t64 libssl3t64 dbus dbus-x11 gnome-keyring zstd"
           full_packages="xvfb xauth $base_packages mesa-vulkan-drivers"
           packages="$base_packages"
-          if [[ "$LINUX_OS" == true || ",$GPUI_CRATES," == *,gpui_linux,* ]]; then
+          if [[ "$LINUX_OS" == true || "$DRAWS_IMAGES" == true || ",$GPUI_CRATES," == *,gpui_linux,* ]]; then
             packages="$full_packages"
           fi
           hash=$(tr ' ' '\n' <<<"$packages" | sort -u | sha256sum | cut -c1-16)
@@ -779,11 +784,13 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           REPORT: ${{ runner.temp }}/linux-${{ matrix.shard }}.json
           HARNESSES: ${{ needs.plan.outputs.run_linux_os == 'true' && '--harnesses' || '' }}
+          VISUAL: ${{ needs.plan.outputs.linux_visual == 'true' && '--visual' || '' }}
         run: |
           exec dbus-run-session -- bash -e <<'BASH'
           printf ardia-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null
           args=(linux "$REPORT" --crates "$GPUI_CRATES" --shard "$SHARD" --archive "$RUNNER_TEMP/gpui-linux-tests")
           [ -n "$HARNESSES" ] && args+=("$HARNESSES")
+          [ -n "$VISUAL" ] && args+=("$VISUAL")
           exec python3 -I scripts/ci/gpui-tests.py "${args[@]}"
           BASH
       - name: Linux shadow knockout
@@ -802,6 +809,15 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      - name: Before, after and diff of each changed reference image
+        if: ${{ failure() && matrix.shard == strategy.job-total && needs.plan.outputs.linux_visual == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ui-goldens-linux
+          path: ${{ runner.temp }}/ui-goldens
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
       - if: always() && matrix.shard == strategy.job-total
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -1014,6 +1030,15 @@ jobs:
           compression-level: 1
           overwrite: true
           retention-days: 7
+      - name: Before, after and diff of each changed reference image
+        if: ${{ failure() && needs.plan.outputs.macos_visual == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ui-goldens-macos
+          path: ${{ runner.temp }}/ui-goldens
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
       - id: film-bundle
         if: ${{ steps.brew-meta.outputs.week != '' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.brew-cache.outcome == 'success' && steps.brew-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true

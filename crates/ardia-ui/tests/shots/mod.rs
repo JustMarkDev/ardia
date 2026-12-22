@@ -6,6 +6,7 @@ mod drag_and_drop;
 mod edge_reveal;
 mod favicons;
 mod fixtures;
+mod golden;
 mod handoff;
 mod input;
 mod link_drop;
@@ -52,6 +53,9 @@ fn headless() -> HeadlessAppContext {
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
+    cx.text_system()
+        .add_fonts(golden::fonts())
+        .expect("the bundled fonts load");
     cx.update(bind_global_keybindings);
     cx
 }
@@ -78,6 +82,12 @@ struct Shot {
 
 impl Shot {
     fn open(prepare: impl FnOnce(&MockUiHost, &WindowId)) -> Shot {
+        let mut shot = Shot::open_unsettled(prepare);
+        shot.settle();
+        shot
+    }
+
+    fn open_unsettled(prepare: impl FnOnce(&MockUiHost, &WindowId)) -> Shot {
         let cx = headless();
         let host = MockUiHost::fresh();
         let window = host
@@ -113,7 +123,9 @@ impl Shot {
         cx.update_window(handle, |_, window, _| window.remove_window())
             .expect("the old window closes");
         cx.run_until_parked();
-        Shot::show(cx, MockUiHost::new(store), window)
+        let mut shot = Shot::show(cx, MockUiHost::new(store), window);
+        shot.settle();
+        shot
     }
 
     fn show(mut cx: HeadlessAppContext, host: Arc<MockUiHost>, window: WindowId) -> Shot {
@@ -130,17 +142,25 @@ impl Shot {
                 )
             })
             .expect("the window opens");
-        let mut shot = Shot {
+        Shot {
             cx,
             host,
             window,
             handle,
-        };
+        }
+    }
+
+    fn settings(pane: Pane, patch: SettingsPatch, prepare: impl FnOnce(&MockUiHost)) -> Shot {
+        let mut shot = Shot::settings_unsettled(pane, patch, prepare);
         shot.settle();
         shot
     }
 
-    fn settings(pane: Pane, patch: SettingsPatch, prepare: impl FnOnce(&MockUiHost)) -> Shot {
+    fn settings_unsettled(
+        pane: Pane,
+        patch: SettingsPatch,
+        prepare: impl FnOnce(&MockUiHost),
+    ) -> Shot {
         let mut cx = headless();
         let host = MockUiHost::fresh();
         host.open_window(WindowKind::Main, Some("https://example.com/docs/start"))
@@ -157,14 +177,12 @@ impl Shot {
                 ardia_ui::open_settings_window(shared, cx)
             })
             .expect("settings open");
-        let mut shot = Shot {
+        Shot {
             cx,
             host,
             window: WindowId::new("settings"),
             handle,
-        };
-        shot.settle();
-        shot
+        }
     }
 
     fn settle(&mut self) {
@@ -276,8 +294,14 @@ fn roll(shot: &mut Shot, film: Film) {
 }
 
 pub fn main() {
+    if let Ok(mode) = std::env::var("ARDIA_GOLDENS") {
+        golden::run(&mode);
+        return;
+    }
     if std::env::var_os("ARDIA_SHOTS").is_none() {
-        eprintln!("shots: set ARDIA_SHOTS=<dir> and ARDIA_SHOT_LABEL=<label> to render them");
+        let hint = "shots rendered nothing: set ARDIA_GOLDENS=check to compare the reference images, or ARDIA_SHOTS=<dir> and ARDIA_SHOT_LABEL=<label> to render the scenes";
+        assert!(std::env::var_os("CI").is_none(), "{hint}");
+        eprintln!("{hint}");
         return;
     }
     let films: &[(&str, fn())] = &[
