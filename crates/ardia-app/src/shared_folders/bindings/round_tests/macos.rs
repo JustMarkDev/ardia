@@ -100,6 +100,7 @@ fn a_file_another_mac_writes_schedules_a_round_without_polling() {
     let profile = ProfileId::new("default");
     let key = store.snapshot().groups[&group].pin_key().to_owned();
     folders.bind(&profile, &key, &made.path, Some(made.identity));
+    folders.watch_current_folders();
     assert!(folders.watcher.watching());
     folders.plan.lock().due.clear();
     let r = (profile.as_str().to_owned(), key.clone());
@@ -115,5 +116,51 @@ fn a_file_another_mac_writes_schedules_a_round_without_polling() {
         "a round scheduled by the folder watcher",
     );
     folders.unbind(&profile, &key);
+    folders.watch_current_folders();
+    assert!(!folders.watcher.watching());
+}
+
+#[test]
+fn the_worker_watches_what_is_bound_and_stops_watching_when_it_ends() {
+    let data = tempfile::tempdir().unwrap();
+    let shared = tempfile::tempdir().unwrap();
+    let (store, window) = mac("w");
+    let group = shared_group(&store, &window, &[]);
+    let folders = SharedFolders::new(data.path(), true, store.clone(), Weak::new());
+    let made = create(&shared.path().to_string_lossy(), None, "Team Links").unwrap();
+    let profile = ProfileId::new("default");
+    let key = store.snapshot().groups[&group].pin_key().to_owned();
+    folders.start();
+    assert!(folders.bind(&profile, &key, &made.path, Some(made.identity)));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !folders.watcher.watching() {
+        assert!(Instant::now() < deadline, "the bound folder is watched");
+        std::thread::yield_now();
+    }
+    assert!(
+        folders
+            .stop_by(Instant::now() + Duration::from_secs(20))
+            .finished
+    );
+    assert!(
+        !folders.watcher.watching(),
+        "nothing watches after the stop"
+    );
+    folders.rewatch();
+    assert!(!folders.watcher.watching(), "a late change starts no watch");
+}
+
+#[test]
+fn a_stop_before_the_worker_runs_leaves_nothing_watching() {
+    let data = tempfile::tempdir().unwrap();
+    let (store, _) = mac("w");
+    let folders = SharedFolders::new(data.path(), true, store, Weak::new());
+    folders.stop();
+    folders.start();
+    assert!(
+        folders
+            .stop_by(Instant::now() + Duration::from_secs(20))
+            .finished
+    );
     assert!(!folders.watcher.watching());
 }
