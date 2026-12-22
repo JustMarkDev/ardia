@@ -232,38 +232,12 @@ pub fn open_links(
     made
 }
 
-pub fn copy_text(links: &[(String, String)], markdown: bool) -> String {
-    links
-        .iter()
-        .map(|(url, title)| {
-            if markdown {
-                format!("[{}]({url})", title.replace(['[', ']'], ""))
-            } else {
-                url.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn links_copy_as_lines_or_markdown() {
-        let links = vec![
-            ("https://a.example/".to_owned(), "A [one]".to_owned()),
-            ("https://b.example/".to_owned(), "B".to_owned()),
-        ];
-        assert_eq!(
-            copy_text(&links, false),
-            "https://a.example/\nhttps://b.example/"
-        );
-        assert_eq!(
-            copy_text(&links, true),
-            "[A one](https://a.example/)\n[B](https://b.example/)"
-        );
+    fn only_a_script_address_is_a_bookmarklet() {
         assert!(is_bookmarklet("javascript:alert(1)"));
         assert!(!is_bookmarklet("https://x.example/"));
     }

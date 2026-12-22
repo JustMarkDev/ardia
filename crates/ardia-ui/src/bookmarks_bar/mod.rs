@@ -532,7 +532,10 @@ pub fn copy_links(links: &[(String, String)], markdown: bool, cx: &mut App) {
     if links.is_empty() {
         return;
     }
-    let text = open::copy_text(links, markdown);
+    let links = links
+        .iter()
+        .map(|(url, title)| (title.as_str(), url.as_str()));
+    let text = ardia_state::omnibox::copied_link::copied_links(links, markdown);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
 }
 
@@ -2129,6 +2132,29 @@ pub fn run_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn copied_bookmark_and_history_links_carry_no_trackers(cx: &mut gpui::TestAppContext) {
+        let links = [
+            (
+                "https://a.example/a)b?utm_source=mail".into(),
+                "A [one]".into(),
+            ),
+            ("https://b.example/".into(), "B".into()),
+        ];
+        let copied = |markdown, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| copy_links(&links, markdown, cx));
+            cx.read_from_clipboard().and_then(|item| item.text())
+        };
+        assert_eq!(
+            copied(false, cx).as_deref(),
+            Some("https://a.example/a)b\nhttps://b.example/")
+        );
+        assert_eq!(
+            copied(true, cx).as_deref(),
+            Some("- [A \\[one\\]](https://a.example/a\\)b)\n- [B](https://b.example/)")
+        );
+    }
 
     #[test]
     fn a_floating_sidebar_holds_a_dragged_folder_on_either_side() {

@@ -227,6 +227,12 @@ test("every engine mute report reaches the tab's mute mirror, asleep or not, and
   assert.doesNotMatch(mute, /t\.muted != muted\)\s*\{\s*self\.act\(Action::SetMuted/, "repeating a mute must reach the engine");
 });
 
+test("copied links are cleaned and written as Markdown in one place (#13285)", () => {
+  const byHand = crateRustPaths.filter((path) => /"[^"\n]*\]\(\{/.test(production(read(path))));
+  assert.deepEqual(byHand, ["crates/ardia-omnibox/src/copied_link.rs"],
+    "build a Markdown link with copied_link::markdown_link or copied_links, which strip trackers and escape the title and the address");
+});
+
 test("Copy Link shows its toast before asking the page anything and never waits on the engine (#12225)", () => {
   const quote = production(read(`${app}/quote_link.rs`));
   const toasting = block(quote, /pub\(crate\) fn toast_copied_url_of\([^{]+\{([\s\S]*?)\n    \}/, "toast_copied_url_of");

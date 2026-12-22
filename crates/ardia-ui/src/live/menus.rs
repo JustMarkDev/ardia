@@ -1,5 +1,6 @@
 use ardia_state::groups::GroupColor;
 use ardia_state::live::{LiveCommand, LiveFilters, LiveFolderKind, LiveSourceId, LiveState};
+use ardia_state::omnibox::copied_link::markdown_link;
 use ardia_state::omnibox::url::clean_url;
 use ardia_state::{Action, BrowserState, TabId, WindowId};
 use gpui::{Hsla, SharedString};
@@ -375,11 +376,6 @@ pub fn live_folder_menu(
     ])
 }
 
-pub fn markdown_link(title: &str, url: &str) -> String {
-    let title = title.replace('[', "\\[").replace(']', "\\]");
-    format!("[{title}]({url})")
-}
-
 pub fn live_item_menu(
     state: &LiveState,
     browser: &BrowserState,
@@ -532,7 +528,6 @@ mod tests {
                 "Mark as Unread"
             ]
         );
-        assert_eq!(markdown_link("A [b]", "u"), "[A \\[b\\]](u)");
         let docs = s.create_folder("ld".into(), "p", LiveFolderKind::Documents, None, 0);
         assert!(
             !titles(&live_folder_menu(

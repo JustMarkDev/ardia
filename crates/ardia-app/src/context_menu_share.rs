@@ -13,6 +13,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use ardia_engine::EngineTabId;
+use ardia_state::omnibox::copied_link::clean_link_title;
 use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
@@ -57,23 +58,6 @@ fn web_url(url: Option<&str>) -> Option<String> {
         .then(|| ardia_state::omnibox::url::clean_url(url))
 }
 
-pub fn clean_link_title(title: Option<&str>, url: &str) -> Option<String> {
-    let one_line = title?
-        .split(['\r', '\n', '\u{2028}', '\u{2029}'])
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if one_line.is_empty() {
-        return None;
-    }
-    Some(if one_line == url.trim() {
-        ardia_state::omnibox::url::clean_url(url)
-    } else {
-        ardia_state::omnibox::url::clean_url(&one_line)
-    })
-}
-
 pub fn plan(share: &Value, page_url: &str, page_title: &str) -> Option<SharePlan> {
     let point = share
         .get("point")
@@ -83,13 +67,14 @@ pub fn plan(share: &Value, page_url: &str, page_title: &str) -> Option<SharePlan
         .filter(|(x, y)| x.is_finite() && y.is_finite());
     let link = |raw: Option<&str>| {
         let url = web_url(raw)?;
-        let title = clean_link_title(text_of(share, "title"), raw.unwrap_or_default());
+        let title = text_of(share, "title")
+            .and_then(|title| clean_link_title(title, raw.unwrap_or_default()));
         Some(Shared::Url { url, title })
     };
     let shared = match text_of(share, "kind")? {
         "page" => Shared::Url {
             url: web_url(Some(page_url))?,
-            title: clean_link_title(Some(page_title), page_url),
+            title: clean_link_title(page_title, page_url),
         },
         "text" => Shared::Text(
             text_of(share, "text")

@@ -1,4 +1,5 @@
 use ardia_omnibox::TabId as Tab;
+use ardia_omnibox::copied_link as cl;
 use ardia_omnibox::engines::{self, CustomSearchEngine, SearchEngine};
 use ardia_omnibox::providers::{
     self as pr, ExtensionCandidate, ExtensionOpen, ProviderRow, ProviderSection,
@@ -355,6 +356,9 @@ fn run(f: &str, a: &[Value]) -> Option<Value> {
         "hostSpoofReason" => host_idn::host_spoof_reason(&a0()).map_or(Value::Null, |r| { let d = format!("{r:?}"); json!(d[..1].to_lowercase() + &d[1..]) }),
         "punycodeEncode" => json!(host_idn::punycode_encode(&a0())),
         "cleanUrl" => json!(u::clean_url(&a0())),
+        "cleanLinkTitle" => json!(cl::clean_link_title(&a0(), &a1()).unwrap_or_default()),
+        "markdownLink" => json!(cl::markdown_link(&a0(), &a1())),
+        "linkLines" => { let l: Vec<_> = arr(&a[0]).iter().map(|x| (st(&x[0]), st(&x[1]))).collect(); json!(cl::copied_links(l.iter().map(|(t, u)| (t.as_str(), u.as_str())), a[1] == json!(true))) }
         "validSearchTemplate" => json!(engines::valid_search_template(a[0].as_str()?)),
         "searchTemplateError" => json!(engines::search_template_error(a[0].as_str()?)),
         "engineHost" => json!(engine(&a[0]).host()),

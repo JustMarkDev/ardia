@@ -1097,20 +1097,6 @@ fn close_menu(ctx: &Ctx, cx: &mut App) {
     });
 }
 
-fn copy_links(links: &[(String, String)], markdown: bool) -> String {
-    links
-        .iter()
-        .map(|(url, title)| {
-            if markdown {
-                format!("[{}]({url})", title.replace(['[', ']'], ""))
-            } else {
-                url.clone()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn run_menu_item(ctx: &Ctx, menu: &RowMenu, item: &RowMenuItem, cx: &mut App) {
     let urls: Vec<String> = menu.links.iter().map(|(url, _)| url.clone()).collect();
     let first = urls.first().cloned().unwrap_or_default();
@@ -1145,10 +1131,8 @@ fn run_menu_item(ctx: &Ctx, menu: &RowMenu, item: &RowMenuItem, cx: &mut App) {
             cx,
         ),
         RowMenuItem::CopyLink | RowMenuItem::CopyLinkAsMarkdown => {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_links(
-                &menu.links,
-                *item == RowMenuItem::CopyLinkAsMarkdown,
-            )))
+            let markdown = *item == RowMenuItem::CopyLinkAsMarkdown;
+            crate::bookmarks_bar::copy_links(&menu.links, markdown, cx)
         }
         RowMenuItem::MoreFromThisSite => {
             let host = host_label(&first);

@@ -11,6 +11,7 @@
 pub mod bangs;
 pub mod bar_keywords;
 pub mod calc;
+pub mod copied_link;
 pub mod engines;
 mod go_link;
 pub mod host_idn;

@@ -186,8 +186,8 @@ pub fn email_page_link(title: Option<&str>, url: &str) -> Option<String> {
         return None;
     }
     let clean = ardia_state::omnibox::url::clean_url(url);
-    let subject = crate::context_menu_share::clean_link_title(title, url)
-        .filter(|title| !title.is_empty())
+    let subject = title
+        .and_then(|title| ardia_state::omnibox::copied_link::clean_link_title(title, url))
         .unwrap_or_else(|| clean.clone());
     Some(format!(
         "mailto:?subject={}&body={}",
