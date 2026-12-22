@@ -1008,15 +1008,24 @@ const until = async (check, what) => {
   assert.fail(`timed out waiting until ${what}`);
 };
 
-test("killing a sync outright stops its build and removes its temporary folders, and the snapshot stays", { skip: process.platform === "win32" && "needs process groups" }, async () => {
+test("killing a sync outright stops its build and removes its temporary folders, and the snapshot stays", { skip: process.platform === "win32" && "needs process groups" }, async (t) => {
   const base = fresh("killed");
   const env = envFor(base);
   const { main } = makeCargoRepo(base);
   makeSnapshot(env.ARDIA_WARM_ROOT, "test");
   const pidFile = path.join(base, "builder.pid");
-  const build = ["bash", "-c", 'echo $$ >"$0.part"; mv "$0.part" "$0"; while :; do echo x >>"$CARGO_TARGET_DIR/grow"; sleep 0.05; done', pidFile];
+  const build = ["bash", "-c", 'echo $$ >"$0.part"; mv "$0.part" "$0"; while [ $SECONDS -lt 60 ]; do echo x >>"$CARGO_TARGET_DIR/grow"; sleep 0.05; done', pidFile];
   const script = `import { syncWarm } from ${JSON.stringify(path.join(here, "warm-main-lib.mjs"))}; syncWarm({ repo: ${JSON.stringify(main)}, fetch: false, commandsFor: () => [${JSON.stringify(build)}], available: () => true, shadersNeeded: () => false });`;
   const sync = spawn(process.execPath, ["--input-type=module", "-e", script], { env: { ...env, HOME: base }, stdio: "ignore" });
+  t.after(() => {
+    sync.kill("SIGKILL");
+    if (!fs.existsSync(pidFile)) return;
+    try {
+      process.kill(-Number(fs.readFileSync(pidFile, "utf8")), "SIGKILL");
+    } catch (error) {
+      if (error.code !== "ESRCH") throw error;
+    }
+  });
   await until(() => fs.existsSync(pidFile), "the build starts");
   const builder = Number(fs.readFileSync(pidFile, "utf8"));
   assert.deepEqual(stagingIn(env.ARDIA_WARM_ROOT).sort(), [`.app-${sync.pid}`, `.test.building-${sync.pid}`]);

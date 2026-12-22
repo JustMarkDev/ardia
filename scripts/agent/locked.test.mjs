@@ -666,7 +666,7 @@ test("cargo slots: a build ends with its caller, whether the public pid alone or
   await Promise.all(cases.map(async ([how, floor, kill, status]) => {
     const { root, env } = lockRoot(t);
     const pidFile = join(root, "build.pid");
-    const caller = spawn(locked, ["cargo", "--", "bash", "-c", 'echo $$ >"$0"; while :; do sleep 0.2; done', pidFile], { env: { ...cargoEnv(env), AC_CARGO_FLOOR_GB: floor }, stdio: "ignore", detached: true });
+    const caller = spawn(locked, ["cargo", "--", "bash", "-c", 'echo $$ >"$0"; while [ $SECONDS -lt 30 ]; do sleep 0.2; done', pidFile], { env: { ...cargoEnv(env), AC_CARGO_FLOOR_GB: floor }, stdio: "ignore", detached: true });
     const ended = new Promise((done) => caller.on("exit", (code) => done(code)));
     t.after(() => signalGroup(caller.pid, "SIGKILL"));
     const holderFile = join(root, "ac-cargo-build-1.holder");
