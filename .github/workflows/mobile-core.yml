@@ -14,6 +14,11 @@ on:
       - "apps/iphone/scripts/generate-project.mjs"
       - "apps/android/**"
       - "packages/phone/android/**"
+      - "packages/phone/research-addresses.json"
+      - "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Blocking/Scriptlets/**"
+      - "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/PageMedia/**"
+      - "packages/sync/src/companion/**"
+      - "packages/sync/tests/fixtures/**"
       - "packages/phone/src/materialSchemes.ts"
       - "scripts/mobile/build-android-core.sh"
       - "scripts/lib/cargo-path.sh"
@@ -224,9 +229,16 @@ jobs:
             android_native:
               - "apps/android/**"
               - "apps/iphone/ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift"
+              - "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Summary/ReadableContent.swift"
               - "packages/mobile-core/android/**"
               - "packages/phone/android/**"
+              - "packages/phone/research-addresses.json"
+              - "packages/phone/ios/ArdiaKit/Sources/ArdiaBrowser/Blocking/Scriptlets/**"
+              - "packages/phone/ios/ArdiaKit/Sources/ArdiaShared/Scripts/PageMedia/**"
+              - "packages/sync/src/companion/**"
+              - "packages/sync/tests/fixtures/**"
               - "packages/phone/src/materialSchemes.ts"
+              - "scripts/security/hostile-inputs.mjs"
               - "packages/core/src/androidRelease.ts"
               - "scripts/phonon/**"
               - "crates/ardia-mobile/**"
@@ -585,10 +597,12 @@ jobs:
             packages/core-rs
             packages/mobile-core
             packages/phone
+            packages/sync
             scripts/ci
             scripts/lib
             scripts/mobile
             scripts/phonon
+            scripts/security
             third_party
       - uses: ./.github/actions/tune-runner
         with:
@@ -637,7 +651,7 @@ jobs:
           use_lld: "true"
       - id: gradle-key
         env:
-          HASH: ${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
+          HASH: ${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'apps/android/gradle/phone-tests.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
         run: |
           {
             echo "prefix=mobile-core-gradle-v3-$HASH-main-"
@@ -689,7 +703,7 @@ jobs:
             apps/android/scripts/release-plan.test.sh
             python3 -I apps/android/scripts/check-release-apk.test.py
             python3 -I scripts/phonon/phonon-notices.test.py
-            node --test packages/phone/android/scripts/page-footer.test.mjs
+            node --test packages/phone/android/scripts/*.test.mjs
           ) >"$scripts_log" 2>&1 &
           pid_scripts=$!
           rc_rust=0
@@ -723,7 +737,7 @@ jobs:
           apps/android/scripts/release-plan.test.sh
           python3 -I apps/android/scripts/check-release-apk.test.py
           python3 -I scripts/phonon/phonon-notices.test.py
-          node --test packages/phone/android/scripts/page-footer.test.mjs
+          node --test packages/phone/android/scripts/*.test.mjs
       - name: Build the app and test the bindings
         working-directory: apps/android
         env:
@@ -736,7 +750,14 @@ jobs:
             daemon_flag="--daemon"
             trap './gradlew --stop >/dev/null 2>&1 || true' EXIT
           fi
-          ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true "$daemon_flag" --build-cache --parallel --max-workers="$(nproc)" "-Dorg.gradle.jvmargs=$GRADLE_DAEMON_JVMARGS" -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest
+          ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true "$daemon_flag" --build-cache --parallel --max-workers="$(nproc)" "-Dorg.gradle.jvmargs=$GRADLE_DAEMON_JVMARGS" -PardiaBuildRoot="$RUNNER_TEMP/android" :app:assembleDebug :app:testDebugUnitTest :ardia-mobile:testDebugUnitTest --continue
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-app-test-results
+          path: ${{ runner.temp }}/android/*/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Trim volatile Gradle files before cache save
         if: ${{ success() && !startsWith(steps.gradle.outputs.cache-matched-key, steps.gradle-key.outputs.prefix) && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
@@ -773,3 +794,81 @@ jobs:
           lock: ${{ steps.env.outputs.lock }}
           save: ${{ steps.env.outputs.save }}
           main_scope: ${{ steps.env.outputs.main_scope }}
+
+  android-engine:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.android == 'true' }}
+    name: Android page engine tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GRADLE_OPTS: -Xmx2g -XX:+UseParallelGC
+      GRADLE_DAEMON_JVMARGS: -Xmx6g -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8
+    steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            .github/actions
+            apps/android
+            apps/iphone/ArdiaRuntime/Sources
+            apps/iphone/ArdiaUI/Sources/ArdiaWeb/Summary
+            packages/mobile-core
+            packages/phone
+            packages/sync
+            scripts/ci
+            scripts/lib
+            scripts/security
+      - uses: ./.github/actions/tune-runner
+        with:
+          eatmydata: "true"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: 17
+      - id: gradle-key
+        env:
+          HASH: ${{ hashFiles('apps/android/gradle/wrapper/gradle-wrapper.properties', 'apps/android/build.gradle.kts', 'apps/android/settings.gradle.kts', 'apps/android/app/build.gradle.kts', 'apps/android/design/build.gradle.kts', 'apps/android/engine/build.gradle.kts', 'apps/android/gradle/phone-tests.gradle.kts', 'packages/mobile-core/android/build.gradle.kts', 'packages/mobile-core/android/core.properties') }}
+        run: |
+          {
+            echo "prefix=mobile-core-gradle-v3-$HASH-main-"
+            echo "save_key=mobile-core-gradle-v3-$HASH-main-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          } >> "$GITHUB_OUTPUT"
+      - id: gradle
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-key.outputs.save_key }}
+          restore-keys: |
+            ${{ steps.gradle-key.outputs.prefix }}
+            mobile-core-gradle-v3-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+      - name: Install the Android platform
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          missing=()
+          for pkg in "platforms;android-37.0" "build-tools;37.0.0"; do
+            [ -f "$sdk/${pkg//;//}/package.xml" ] || missing+=("$pkg")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            { yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true; }
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" "${missing[@]}" >/dev/null
+          fi
+      - name: Login, passkey, blocker, media and gesture tests
+        working-directory: apps/android
+        run: ./gradlew -Pardia.core.abis=arm64-v8a -Pardia.core.prebuilt=true --no-daemon --build-cache --parallel --max-workers="$(nproc)" "-Dorg.gradle.jvmargs=$GRADLE_DAEMON_JVMARGS" -PardiaBuildRoot="$RUNNER_TEMP/android" :design:testDebugUnitTest :engine:testDebugUnitTest --continue
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-engine-test-results
+          path: ${{ runner.temp }}/android/*/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: ignore
+          retention-days: 7

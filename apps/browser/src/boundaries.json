@@ -538,7 +538,7 @@
     {
       "id": "gpui-webkit-menu:saveVideoFrame",
       "source": "page",
-      "guard": "Save Video Frame As\u2026 takes the video's address from WebKit's hit test and the frame from a canvas script in Ardia's isolated world: the suggested name keeps only the address's last path segment, percent-decoded, with separators, colons and control characters replaced, leading dots trimmed and its length capped, falling back to Video Frame; only a data:image/png;base64 answer is decoded and written, and only to the file the user picks in the save sheet",
+      "guard": "Save Video Frame As… takes the video's address from WebKit's hit test and the frame from a canvas script in Ardia's isolated world: the suggested name keeps only the address's last path segment, percent-decoded, with separators, colons and control characters replaced, leading dots trimmed and its length capped, falling back to Video Frame; only a data:image/png;base64 answer is decoded and written, and only to the file the user picks in the save sheet",
       "detected": false,
       "checks": [
         "crates/ardia-webkit/src/context_menu.rs#pub fn file_stem",
@@ -1495,7 +1495,7 @@
     {
       "id": "socket-native:tabs.input",
       "source": "socket",
-      "guard": "tabs.input params pass the method's closed schema, then Rust input validation (crates/ardia-app/src/control_ops/tab_engine.rs): one of eight actions with only that action's fields (clickCount on down and up only), finite coordinates within 0-100000, left or middle buttons (a right click or control-click would open Ardia's own menu), known modifiers (no control or meta on the wheel, which zooms), wheel deltas within \u00b110000, a key that is one printable character or a key name other than ContextMenu (or Shift+F10) and a code that is a key code, and well-formed NUL-free text of at most 4096 units; private and ineligible tabs are refused. crates/ardia-app/src/control_ops/tab_engine.rs tests exercise the validator and hostile fields; the engine checks again on its own (Dispatch, KeyEvent, KeyOf, PointOf, Takes, TakesInput, Text) and packages/ardiacore/scripts/tab-tools-check.mjs exercises live socket delivery",
+      "guard": "tabs.input params pass the method's closed schema, then Rust input validation (crates/ardia-app/src/control_ops/tab_engine.rs): one of eight actions with only that action's fields (clickCount on down and up only), finite coordinates within 0-100000, left or middle buttons (a right click or control-click would open Ardia's own menu), known modifiers (no control or meta on the wheel, which zooms), wheel deltas within ±10000, a key that is one printable character or a key name other than ContextMenu (or Shift+F10) and a code that is a key code, and well-formed NUL-free text of at most 4096 units; private and ineligible tabs are refused. crates/ardia-app/src/control_ops/tab_engine.rs tests exercise the validator and hostile fields; the engine checks again on its own (Dispatch, KeyEvent, KeyOf, PointOf, Takes, TakesInput, Text) and packages/ardiacore/scripts/tab-tools-check.mjs exercises live socket delivery",
       "checks": [
         "crates/ardia-app/src/control_ops/tab_engine.rs#input",
         "crates/ardia-app/src/control_ops/tab_engine.rs#input_is_checked_like_the_old_app",
@@ -1677,46 +1677,15 @@
       "detected": false
     },
     {
-      "id": "phone-page:scrollCapture",
-      "source": "page",
-      "guard": "Android's system screenshot asks the page view for Capture more through View.setScrollCaptureCallback; the callback is a Java adapter (PageScrollCallback) that hands every system argument on as nullable, because Android's ScrollCaptureConnection can pass a null signal or session to a tile request and Kotlin's non-null parameter check crashed the app on it, and PageScrollCapture answers a request without its session or area with an empty rect. The search offers the page only when PageView.capturableWebView finds a bound, non-private page on an http(s) address with no page summary over it, fully opaque, unscaled, filling at least half the window and frontmost at its centre by React Native's own touch hit test, and only when the read-only ZOOMED probe answers exactly 0 within 400 ms; anything else answers an empty rect, so private tabs (which on Android 13+ carry no FLAG_SECURE) and covered or zoomed pages give no Capture more. The page's size comes only from the WebView (contentHeight times scale): ScrollCapturePlan.pageHeight takes a finite value no smaller than one screen and bounded, ScrollCapturePlan.scrollFor leaves tiles inside the screen that was taken unscrolled and clamps every other scroll to the page, and ScrollCapturePlan.tile draws only rows that are both inside the page and on screen at the scroll the view reports, in long arithmetic so no system-sent area can overflow. The session marks the document with a token on window under a per-session Symbol.for key and treats it as the same document exactly while that token is there: every scroll runs in the same script as the check (SCROLL sets scrollTop with scroll-behavior forced to auto on the scrolling and root elements, never through the page's window.scrollTo; MARK refuses a pinch-zoomed page before marking it), HIDE_FIXED (which walks open shadow roots too) and SHOW_FIXED check it the same way and keep each changed element and its original style attribute in a list under the token, never a DOM attribute, so a page can't plant a marker that makes cleanup touch its own elements; a missing token ends the session as failed and cleanup leaves the new document's scroll alone; every script waits at most 2 s and its answer is used only as an integer. JS counts the native outcome only through scrollCaptureCount, a fixed map that the shared hostile list maps to nothing. Nothing is published without a check right at the present: the host must still offer the same page and OWNS must still find the token, after every wait and for a repeated tile too, or the tile answers empty and the session ends and restores the page; syncAndDraw's lost-surface, stopped-context and dropped-frame flags are refused (ScrollCapturePlan.presented), with one retry",
-      "checks": [
-        "packages/phone/android/src/main/java/com/ardia/phone/PageScrollCallback.java#capture.request(session, signal, captureArea, onComplete)",
-        "packages/phone/android/src/test/java/com/ardia/phone/PageScrollCaptureTest.kt#theSystemCallbackHandsNullArgumentsOnWithoutKotlinsNullChecks",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageView.kt#fun capturableWebView",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageView.kt#TouchTargetHelper.findTargetTagForTouch",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageScrollCapture.kt#zoomed == 0",
-        "packages/phone/android/src/main/java/com/ardia/phone/ScrollCapturePlan.kt#fun pageHeight",
-        "packages/phone/android/src/main/java/com/ardia/phone/ScrollCapturePlan.kt#fun scrollFor",
-        "packages/phone/android/src/main/java/com/ardia/phone/ScrollCapturePlan.kt#fun tile",
-        "packages/phone/android/src/test/java/com/ardia/phone/ScrollCapturePlanTest.kt#aPageHeightTheWebViewReportsIsAtLeastOneScreenAndFinite",
-        "packages/phone/android/src/test/java/com/ardia/phone/ScrollCapturePlanTest.kt#hugeOffsetsNeverOverflow",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageScrollScripts.kt#MARK",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageScrollScripts.kt#SCROLL",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageScrollScripts.kt#HIDE_FIXED",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageScrollScripts.kt#DROP",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageScrollScripts.kt#ZOOMED",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageScrollCapture.kt#private suspend fun publishable",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageScrollScripts.kt#OWNS",
-        "packages/phone/android/src/main/java/com/ardia/phone/ScrollCapturePlan.kt#fun presented",
-        "packages/phone/android/src/test/java/com/ardia/phone/PageScrollCaptureTest.kt#aRepeatedTileIsNotPublishedOnceTheDocumentReloaded",
-        "packages/phone/android/src/test/java/com/ardia/phone/PageScrollCaptureTest.kt#aNavigationDuringThePaintWaitIsNeverPublished",
-        "packages/phone/android/src/test/java/com/ardia/phone/PageScrollCaptureTest.kt#aFrameDroppedOrLostTwiceAnswersEmptyAndEndsTheSession"
-      ],
-      "detected": false
-    },
-    {
       "id": "phone-page:homeScreenShortcut",
       "source": "page",
-      "guard": "Android's page menu Add to Home screen hands the launcher a pinned shortcut built from the shown document's title and favicon. PageShortcuts reads only document.title from the page, at the moment of the request: the page's main world can rewrite it, so it is taken only as a label, copied in the page only as a primitive string, at most 512 code units by index (no prototype method the page could replace), and refused natively above 4,096 characters of answer or when the answer isn't a JSON string (PageShortcuts.titleFrom); a read that fails or takes over 2 s leaves the label to the host. The host comes from the WebView's own URL, read before the title and checked again after it together with the WebView itself; the request is refused when either differs after the read. The address the shortcut opens is always the app's own cleaned tab address: PageShortcuts.destination takes it only as printable ASCII, http(s), with a host, and only when that host is the WebView's. PageShortcuts.label turns every control, format, separator, surrogate, private-use and unassigned code point of the title into one space and caps it at 80 code points, falling back to the host. The shortcut carries ardia://open?url= with the shortcut source, which PhoneSystemLinks reads back as an open of exactly that address; PageShortcutsTest runs the shared hostile list through the title, the path, the host and the scheme and checks the built ShortcutInfoCompat's labels and what PhoneSystemLinks.link makes of its intent. Private pages and launchers without pin support are refused. The favicon is the WebView's own bitmap, or bytes fetched from the page's icon address under HttpFaviconFetcher's 1 MiB cap with 2 s connect and read timeouts and a 2 s wait, decoded by FaviconPixels.decode; a blank or undecodable icon falls back to the app icon",
+      "guard": "Android's page menu Add to Home screen hands the launcher a pinned shortcut with the page's title, favicon and address. The menu shows the action only for a web address outside Incognito, and pinPageToHomeScreen refuses any address that isn't http(s). HomeScreenLabel.of takes the title only as a label: the shared core's clean_title flattens control characters and drops direction overrides, a title with nothing visible falls back to the host, and the result is cut at 80 characters without splitting one. The shortcut's intent opens the tab's address in Ardia itself.",
       "checks": [
-        "packages/phone/android/src/main/java/com/ardia/phone/PageShortcuts.kt#fun label",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageShortcuts.kt#fun destination",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageShortcuts.kt#page.isPrivate || !ShortcutManagerCompat.isRequestPinShortcutSupported(context)",
-        "packages/phone/android/src/test/java/com/ardia/phone/PageShortcutsTest.kt#everySharedHostileStringReachesTheLauncherCleanOrNotAtAll",
-        "packages/phone/android/src/test/java/com/ardia/phone/PageShortcutsTest.kt#aShortcutOpensOnlyAWebAddressOnTheDocumentsOwnHost",
-        "packages/phone/android/src/main/java/com/ardia/phone/PageShortcuts.kt#fun titleFrom",
-        "packages/phone/android/src/main/java/com/ardia/appmodel/SystemLink.kt#\"open\" -> parsed.getQueryParameter(\"url\")?.takeIf(BrowserUrl::isWeb)"
+        "apps/android/app/src/main/kotlin/com/ardia/android/ui/HomeScreenLabel.kt#fun of",
+        "apps/android/app/src/main/kotlin/com/ardia/android/ui/PageMenuActions.kt#if (!BrowserUrl.isWeb(url) || !ShortcutManagerCompat.isRequestPinShortcutSupported(context)) return false",
+        "apps/android/app/src/main/kotlin/com/ardia/android/ui/PageMenu.kt#if (!tab.isPrivate && isWeb && ShortcutManagerCompat.isRequestPinShortcutSupported(context))",
+        "crates/ardia-omnibox/src/safety.rs#pub fn clean_title",
+        "apps/android/app/src/test/kotlin/com/ardia/android/ui/HomeScreenLabelTest.kt#everySharedHostileTitleReachesTheLauncherClean"
       ],
       "detected": false
     },
@@ -3880,11 +3849,13 @@
       "id": "phone-links:ardiaScheme",
       "source": "phone-other-app",
       "detected": false,
-      "guard": "an ardia:// link is dropped over 32 KiB (SystemInputLimits.fitsLink on iOS, PhoneSystemLinks.fitsLink on Android), parsed by SystemLink (Swift and Kotlin) into a fixed set of kinds, and open takes only an http(s) url. Voice search, a search that runs at once and incognito act only for a link authenticated with this install's 32-byte random key (iOS: a SHA-256 HMAC of the link from the private app group System/link-signing-key; Android: noBackupFilesDir/link-key, attached to explicit intents by SystemIntents and the unexported ShortcutActivity), verified in constant time; unsigned search, voice and incognito links only fill the search field and keep the current browsing mode. Upgrade or onboarding replay retains the original source and marks the link replayed. Queries are cut to 2,048 UTF-16 units with control characters flattened, tab and download ids to 128 printable characters",
+      "guard": "an ardia:// link is dropped over 32 KiB (SystemInputLimits.fitsLink on iOS, IncomingLinks.fits on Android), parsed by SystemLink (Swift and Kotlin) into a fixed set of kinds, and open takes only an http(s) url. Voice search, a search that runs at once and incognito act only for a link authenticated with this install's 32-byte random key (iOS: a SHA-256 HMAC of the link from the private app group System/link-signing-key; Android: noBackupFilesDir/link-key, attached to explicit intents by IncomingLinks), verified in constant time; unsigned search, voice and incognito links only fill the search field and keep the current browsing mode. Upgrade or onboarding replay retains the original source and marks the link replayed. Queries are cut to 2,048 UTF-16 units with control characters flattened, tab and download ids to 128 printable characters",
       "checks": [
         "packages/phone/android/src/main/java/com/ardia/phone/LinkKey.kt#matches",
-        "packages/phone/android/src/main/java/com/ardia/phone/PhoneSystemLinks.kt#LONGEST_LINK",
-        "packages/phone/android/src/test/java/com/ardia/phone/PhoneSystemLinksTest.kt#onlyLinksCarryingThisInstallsKeyCountAsArdiasOwnWidgetsAndShortcuts"
+        "apps/android/app/src/main/kotlin/com/ardia/android/system/IncomingLinks.kt#fun fits",
+        "apps/android/app/src/main/kotlin/com/ardia/android/system/IncomingLinks.kt#fun sourceOf",
+        "apps/android/app/src/test/kotlin/com/ardia/android/system/IncomingLinksTest.kt#unsignedArdiaLinksOnlyOpenTheSearchField",
+        "apps/android/app/src/test/kotlin/com/ardia/android/system/IncomingLinksTest.kt#ardiaOpenLinksOnlyOpenWebPages"
       ]
     },
     {

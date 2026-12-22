@@ -1,3 +1,5 @@
+import com.android.build.api.variant.HostTestBuilder
+import groovy.json.JsonSlurper
 import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
 
 plugins {
@@ -9,10 +11,18 @@ val phoneNative = projectDir.resolve("../../../packages/phone")
 val phoneMain = phoneNative.resolve("android/src/main")
 val phoneScriptlets = phoneNative.resolve("ios/ArdiaKit/Sources/ArdiaBrowser/Blocking/Scriptlets")
 
+@Suppress("UNCHECKED_CAST")
+val phoneTests = JsonSlurper().parse(phoneNative.resolve("android/test-modules.json")) as Map<String, List<String>>
+
+apply(from = "../gradle/phone-tests.gradle.kts")
+
 abstract class SharePageEngine : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val source: DirectoryProperty
+
+    @get:Input
+    abstract val shared: ListProperty<String>
 
     @get:OutputDirectory
     abstract val destination: DirectoryProperty
@@ -23,27 +33,7 @@ abstract class SharePageEngine : DefaultTask() {
     @TaskAction
     fun share() {
         files.sync {
-            from(source) {
-                include(
-                    "com/ardia/browser/**",
-                    "com/ardia/browsing/**",
-                    "com/ardia/blocking/**",
-                    "com/ardia/logins/**",
-                    "com/ardia/sync/LoginSink.kt",
-                    "com/ardia/sync/core/SyncKeys.kt",
-                    "com/ardia/sync/core/Base32.kt",
-                    "com/ardia/phone/PageGestures.kt",
-                    "com/ardia/phone/MotionPlan.kt",
-                    "com/ardia/phone/SitePermissionGate.kt",
-                    "com/ardia/phone/SitePermissionStore.kt",
-                    "com/ardia/phone/PictureInPicture.kt",
-                    "com/ardia/phone/FullscreenHost.kt",
-                    "com/ardia/phone/FullscreenGestures.kt",
-                    "com/ardia/phone/FullscreenPlayerControls.kt",
-                    "com/ardia/phone/InsetHold.kt",
-                    "com/google/re2j/**",
-                )
-            }
+            from(source) { include(shared.get()) }
             into(destination)
         }
     }
@@ -51,7 +41,40 @@ abstract class SharePageEngine : DefaultTask() {
 
 val sharePageEngine = tasks.register<SharePageEngine>("sharePageEngine") {
     source.set(phoneMain.resolve("java"))
+    shared.set(
+        listOf(
+            "com/ardia/browser/**",
+            "com/ardia/browsing/**",
+            "com/ardia/blocking/**",
+            "com/ardia/logins/**",
+            "com/ardia/sync/LoginSink.kt",
+            "com/ardia/sync/core/SyncKeys.kt",
+            "com/ardia/sync/core/Base32.kt",
+            "com/ardia/phone/PageGestures.kt",
+            "com/ardia/phone/MotionPlan.kt",
+            "com/ardia/phone/SitePermissionGate.kt",
+            "com/ardia/phone/SitePermissionStore.kt",
+            "com/ardia/phone/PictureInPicture.kt",
+            "com/ardia/phone/FullscreenHost.kt",
+            "com/ardia/phone/FullscreenGestures.kt",
+            "com/ardia/phone/FullscreenPlayerControls.kt",
+            "com/ardia/phone/InsetHold.kt",
+            "com/google/re2j/**",
+        ),
+    )
     destination.set(layout.buildDirectory.dir("shared/java"))
+}
+
+val sharePhoneTests = tasks.register<SharePageEngine>("sharePhoneTests") {
+    source.set(phoneNative.resolve("android/src/test/java"))
+    shared.set(phoneTests.getValue("engine"))
+    destination.set(layout.buildDirectory.dir("shared/test"))
+}
+
+val sharePhoneTestSupport = tasks.register<SharePageEngine>("sharePhoneTestSupport") {
+    source.set(phoneMain.resolve("java"))
+    shared.set(phoneTests.getValue("engineSupport"))
+    destination.set(layout.buildDirectory.dir("shared/test-support"))
 }
 
 android {
@@ -69,6 +92,9 @@ android {
             resources.directories.add(phoneMain.resolve("resources").path)
             resources.directories.add(phoneScriptlets.path)
         }
+        getByName("test") {
+            resources.directories.add(phoneNative.resolve("android/src/test/resources").path)
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -81,11 +107,20 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+    testOptions {
+        targetSdk = 36
+        unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 androidComponents {
     onVariants { variant ->
         variant.sources.java?.addGeneratedSourceDirectory(sharePageEngine, SharePageEngine::destination)
+        variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.sources?.java?.let { tests ->
+            tests.addGeneratedSourceDirectory(sharePhoneTests, SharePageEngine::destination)
+            tests.addGeneratedSourceDirectory(sharePhoneTestSupport, SharePageEngine::destination)
+        }
     }
 }
 
@@ -107,5 +142,6 @@ dependencies {
     compileOnly("com.google.guava:guava:33.3.1-android")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("com.google.re2j:re2j:1.8")
+    testImplementation("com.google.guava:guava:33.3.1-android")
     add("kotlinCompilerPluginClasspath", "org.jetbrains.kotlin:kotlin-serialization-compiler-plugin-embeddable:${project.getKotlinPluginVersion()}")
 }

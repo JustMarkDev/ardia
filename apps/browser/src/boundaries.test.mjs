@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import inventory from "./boundaries.json" with { type: "json" };
+import { boundaryTestsNothingRuns, repository } from "../../../scripts/ci/mobile-tests-run.mjs";
 import { listenerCalls as parsedListenerCalls, messageCalls, rustTestOnlyFiles } from "../../../scripts/security/boundary-detectors.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -167,6 +168,18 @@ test("every check a row names still exists where the row says", () => {
       if (symbol) assert.ok(readFromDisk(path).includes(symbol), `${row.id}: ${path} still has ${symbol}`);
     }
   }
+});
+
+const UNRUN_EVIDENCE = {
+  "packages/phone/ios/": "the Expo iPhone module, #13153 and #13154",
+  "packages/phone/android/src/androidTest/": "needs a device, #13260",
+  "scripts/windows/engine/tests/webui_": "the Windows WebUI shell no package starts, #5077",
+};
+
+test("CI runs every test a row cites", () => {
+  const unrun = boundaryTestsNothingRuns(rows, repository(ROOT));
+  const unexplained = unrun.filter(({ check }) => !Object.keys(UNRUN_EVIDENCE).some((prefix) => check.startsWith(prefix)));
+  assert.deepEqual(unexplained, [], "a test nothing runs proves nothing: run it in CI or cite one that runs");
 });
 
 function unlisted(found) {

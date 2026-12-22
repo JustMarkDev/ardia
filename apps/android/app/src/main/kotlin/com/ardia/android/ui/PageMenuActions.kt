@@ -85,7 +85,7 @@ fun printPage(context: Context, page: Page?, url: String, title: String): Boolea
 
 fun pinPageToHomeScreen(context: Context, page: Page?, url: String, title: String): Boolean {
     if (!BrowserUrl.isWeb(url) || !ShortcutManagerCompat.isRequestPinShortcutSupported(context)) return false
-    val label = title.trim().ifEmpty { BrowserUrl.rawHost(url) ?: url }.take(80)
+    val label = HomeScreenLabel.of(title, url)
     val icon = page?.state?.value?.favicon?.let(IconCompat::createWithBitmap)
         ?: IconCompat.createWithResource(context, context.applicationInfo.icon)
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage(context.packageName)

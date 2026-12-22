@@ -232,6 +232,8 @@ fn clamp_text_never_splits_a_surrogate_pair() {
     assert_eq!(clamp_text("a😀", 2), "a");
     assert_eq!(clamp_text("a😀", 3), "a😀");
     assert_eq!(flat_text("a\n\n\tb", 10), "a b");
+    assert_eq!(flat_text("a\u{2028}\n\u{2029}b", 10), "a b");
+    assert_eq!(clean_title("Shop\u{2028}Item\u{2029}"), "Shop Item");
 }
 
 proptest! {

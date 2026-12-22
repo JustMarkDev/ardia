@@ -24,8 +24,8 @@ class TalkVoiceFolderTest {
     }
 
     @Test
-    fun theVoicesAreIphonesVoicesTsv() {
-        val rows = File(repo, "apps/phone/ios/TalkToMe/voices.tsv").readLines().filter { it.isNotBlank() }.map { it.split('\t') }
+    fun theVoicesAreThePinnedVoicesTsv() {
+        val rows = File(System.getProperty("ardia.phonePackage"), "android/src/test/resources/com/ardia/talk/voices.tsv").readLines().filter { it.isNotBlank() }.map { it.split('\t') }
         assertEquals(rows.map { it[0] }, TalkVoiceFolder.VOICES)
         assertEquals(rows.associate { it[0] to it[1] }, TalkVoiceFolder.VOICE_SHA256)
     }

@@ -120,6 +120,11 @@ pub fn is_control(c: char) -> bool {
 }
 
 #[must_use]
+pub fn is_line_separator(c: char) -> bool {
+    matches!(c, '\u{2028}' | '\u{2029}')
+}
+
+#[must_use]
 pub fn is_bidi_control(c: char) -> bool {
     matches!(
         c,
@@ -160,7 +165,7 @@ pub fn flat_text(text: &str, longest_utf16: usize) -> String {
     let mut flat = String::with_capacity(text.len().min(longest_utf16.saturating_mul(4)));
     let mut in_controls = false;
     for c in text.chars() {
-        if is_control(c) || is_bidi_control(c) {
+        if is_control(c) || is_line_separator(c) || is_bidi_control(c) {
             if !in_controls {
                 flat.push(' ');
             }

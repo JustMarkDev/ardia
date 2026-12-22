@@ -1,3 +1,4 @@
+import com.android.build.api.variant.HostTestBuilder
 import groovy.json.JsonSlurper
 
 plugins {
@@ -16,6 +17,11 @@ val nativePackage = when (upgradeTarget) {
     else -> "com.shivamhwp.ardiarust"
 }
 val phoneShared = projectDir.resolve("../../../packages/phone")
+
+@Suppress("UNCHECKED_CAST")
+val phoneTests = JsonSlurper().parse(phoneShared.resolve("android/test-modules.json")) as Map<String, List<String>>
+
+apply(from = "../gradle/phone-tests.gradle.kts")
 
 abstract class GenerateSeededSchemes : DefaultTask() {
     @get:InputFile
@@ -188,6 +194,12 @@ val sharePhoneSources = tasks.register<SharePhoneSources>("sharePhoneSources") {
         ),
     )
     destination.set(layout.buildDirectory.dir("generated/phone"))
+}
+
+val sharePhoneTests = tasks.register<SharePhoneSources>("sharePhoneTests") {
+    source.set(phoneShared.resolve("android/src/test/java/com/ardia"))
+    shared.set(phoneTests.getValue("app").map { it.removePrefix("com/ardia/") })
+    destination.set(layout.buildDirectory.dir("generated/phone-tests"))
 }
 
 val generateSeededSchemes = tasks.register<GenerateSeededSchemes>("generateSeededSchemes") {
@@ -435,6 +447,7 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -458,6 +471,7 @@ androidComponents {
         variant.sources.java?.addGeneratedSourceDirectory(generateMaterialSymbols, GenerateMaterialSymbols::destination)
         variant.sources.res?.addGeneratedSourceDirectory(shareLauncherIcon, ShareLauncherIcon::destination)
         variant.sources.java?.addGeneratedSourceDirectory(sharePhoneSources, SharePhoneSources::destination)
+        variant.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.sources?.java?.addGeneratedSourceDirectory(sharePhoneTests, SharePhoneSources::destination)
     }
 }
 
@@ -488,8 +502,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.google.mlkit:genai-prompt:1.0.0")
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
     testImplementation("net.java.dev.jna:jna:5.19.1")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

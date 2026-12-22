@@ -6,7 +6,6 @@ import android.os.Looper
 import android.webkit.WebBackForwardList
 import android.webkit.WebHistoryItem
 import android.webkit.WebView
-import com.ardia.phone.PhoneSitePreferences
 import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -27,6 +26,16 @@ class WebViewPageCoverNavigationTest {
     private lateinit var engine: DevelopmentWebViewEngine
     private lateinit var page: WebViewPage
     private lateinit var webView: FakeCoverWebView
+
+    private class RememberedZoom : SitePreferences by SitePreferences.Defaults {
+        private val zooms = mutableMapOf<String, Double>()
+
+        override fun pageZoom(host: String?, isPrivate: Boolean): Double? = zooms[host]
+
+        override fun setPageZoom(host: String, isPrivate: Boolean, zoom: Double?) {
+            if (zoom == null) zooms.remove(host) else zooms[host] = zoom
+        }
+    }
 
     private class FakeHistoryItem(private val urlValue: String) : WebHistoryItem() {
         override fun getUrl(): String = urlValue
@@ -70,8 +79,7 @@ class WebViewPageCoverNavigationTest {
     @Before
     fun setUp() {
         context = RuntimeEnvironment.getApplication()
-        val preferences = PhoneSitePreferences(context.getSharedPreferences("cover-navigation-tests", Context.MODE_PRIVATE))
-        engine = DevelopmentWebViewEngine(context, sitePreferences = preferences)
+        engine = DevelopmentWebViewEngine(context, sitePreferences = RememberedZoom())
         page = WebViewPage(
             id = "tab-cover",
             isPrivate = false,

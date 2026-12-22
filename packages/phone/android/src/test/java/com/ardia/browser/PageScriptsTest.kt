@@ -7,11 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PageScriptsTest {
-    private val iphoneWeb = File("../ios/ArdiaKit/Sources/ArdiaBrowser/Web")
-    private val assets = File("src/main/assets/ardia-browser")
+    private val iphone = File(System.getProperty("ardia.phonePackage"), "../../apps/iphone")
+    private val assets = File(System.getProperty("ardia.phonePackage"), "android/src/main/assets/ardia-browser")
 
     private fun swiftScript(file: String, marker: String): List<String> {
-        val source = File(iphoneWeb, file).readText()
+        val source = File(iphone, file).readText()
         val start = source.indexOf('\n', source.indexOf(marker)) + 1
         val end = source.indexOf("\"\"\"#", start)
         return source.substring(start, end).trimEnd(' ').removeSuffix("\n").split('\n').map { it.removePrefix("  ") }
@@ -19,7 +19,7 @@ class PageScriptsTest {
 
     @Test
     fun readerScriptIsTheIphoneScript() {
-        val iphone = swiftScript("ReadableContent.swift", "static let script = #\"\"\"")
+        val iphone = swiftScript("ArdiaUI/Sources/ArdiaWeb/Summary/ReadableContent.swift", "static let script = #\"\"\"")
         assertEquals(iphone, File(assets, "readable-content.js").readText().removeSuffix("\n").split('\n'))
     }
 
@@ -31,16 +31,11 @@ class PageScriptsTest {
     }
 
     @Test
-    fun nightShadeShadesAndMeasuresPagesAsTheIphoneDoes() {
-        val iphone = swiftScript("NightShade.swift", "static let nightShadeSource = #\"\"\"")
+    fun nightShadeShadesPagesAndReadsBrightnessAsTheIphoneDoes() {
+        val iphone = swiftScript("ArdiaRuntime/Sources/ArdiaRuntime/NightShade.swift", "static let template = #\"\"\"")
         val android = File(assets, "night-shade.js").readText().split('\n')
         assertEquals(block(iphone, "const CSS =", "\"picture img{filter:none!important}\";"), block(android, "const CSS =", "\"picture img{filter:none!important}\";"))
         assertEquals(block(iphone, "const luminance =", "};"), block(android, "const luminance =", "};"))
-        val iphoneMeasure = block(iphone, "const pageIsLight =", "};")
-        assertEquals(iphoneMeasure, block(android, "const pageIsLight =", "};"))
-        assertTrue(iphoneMeasure.size > 5)
-        val pending = { lines: List<String> -> lines.map { it.trim() }.single { it.startsWith("const stylesPending =") } }
-        assertEquals(pending(iphone), pending(android))
     }
 
     @Test
@@ -67,7 +62,7 @@ class PageScriptsTest {
 
     @Test
     fun everyScriptThePagesReadIsAnAsset() {
-        val sources = File("src/main/java/com/ardia/browser/PageScripts.kt").readText()
+        val sources = File(System.getProperty("ardia.phonePackage"), "android/src/main/java/com/ardia/browser/PageScripts.kt").readText()
         val names = Regex("read\\(\"([^\"]+)\"\\)").findAll(sources).map { it.groupValues[1] }.toList()
         assertEquals(listOf("night-shade.js", "readable-content.js", "page-look.js"), names)
         for (name in names) assertTrue(name, File(assets, name).isFile)

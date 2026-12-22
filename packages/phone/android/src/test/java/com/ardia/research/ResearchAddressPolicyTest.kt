@@ -12,7 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ResearchAddressPolicyTest {
-    private val table = org.json.JSONObject(java.io.File("../research-addresses.json").readText())
+    private val table = org.json.JSONObject(java.io.File(System.getProperty("ardia.phonePackage"), "research-addresses.json").readText())
 
     private fun urls(key: String): List<String> = table.getJSONArray(key).let { list -> (0 until list.length()).map { list.getString(it) } }
 

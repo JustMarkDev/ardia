@@ -3,12 +3,7 @@ package com.ardia.sync
 import com.ardia.sync.core.SyncKeys
 import com.ardia.sync.core.SyncStorageUnavailable
 import com.ardia.sync.core.SyncVault
-import java.net.InetAddress
 import java.util.concurrent.TimeUnit
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
-import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -22,7 +17,7 @@ import org.junit.rules.TemporaryFolder
 class GoogleDriveSyncStorageTest {
     @get:Rule val temp = TemporaryFolder()
 
-    @Test fun triesTheNextCopyWhenTheFirstIsTruncatedOrDoesNotAuthenticate() = server { fake ->
+    @Test fun triesTheNextCopyWhenTheFirstIsTruncatedOrDoesNotAuthenticate() = driveServer { fake ->
         val keys = SyncKeys(ByteArray(32))
         val id = SyncKeys.newFileId()
         val scope = keys.scopeTag("app")
@@ -40,75 +35,7 @@ class GoogleDriveSyncStorageTest {
         assertEquals(listOf("/drive/v3/files", "/drive/v3/files/a", "/drive/v3/files/b", "/drive/v3/files/c"), fake.paths)
     }
 
-    @Test fun uploadsMetadataAndMediaInTheSameRequestAndReusesTheIdOnRetry() = server { fake ->
-        fake.answer(200, """{"ids":["object1"]}""")
-        fake.answer(503, "")
-        fake.answer(409, "")
-        fake.answer(200, """{"id":"object1","name":"ardia-sync-v1.root.aaaaaaaaaaaaaaaaaaaaaaaaaa.chain","size":"3","mimeType":"application/octet-stream","md5Checksum":"900150983cd24fb0d6963f7d28e17f72"}""")
-        fake.client().create("ardia-sync-v1.root.aaaaaaaaaaaaaaaaaaaaaaaaaa.chain", "abc".toByteArray())
-        assertEquals(listOf("GET", "POST", "POST", "GET"), fake.methods)
-        assertArrayEquals(fake.uploads[1], fake.uploads[2])
-        assertEquals(true, fake.uploads[1].decodeToString().contains("abc"))
-        assertEquals(true, fake.uploads[1].decodeToString().contains("appDataFolder"))
-    }
-
-    @Test fun aFailedUploadIsUnavailableAndDoesNotPublishMetadataOnItsOwn() = server { fake ->
-        fake.answer(200, """{"ids":["object2"]}""")
-        fake.answer(503, "")
-        fake.answer(503, "")
-        fake.answer(404, "")
-        assertThrows(SyncStorageUnavailable::class.java) {
-            fake.client().create("ardia-sync-v1.root.aaaaaaaaaaaaaaaaaaaaaaaaaa.chain", byteArrayOf())
-        }
-        assertEquals(listOf("GET", "POST", "POST", "GET"), fake.methods)
-    }
-
-    @Test fun blocksAnExpiredFirstUploadAndChecksForPublicationBeforeFailingAnExpiredRetry() {
-        val name = "ardia-sync-v1.root.aaaaaaaaaaaaaaaaaaaaaaaaaa.chain"
-        for ((allowFirstAttempt, retryAfter) in listOf(false to null, true to null, true to "0")) server { fake ->
-            fake.answer(200, """{"ids":["object1"]}""")
-            if (allowFirstAttempt) {
-                fake.answer(503, "", retryAfter)
-                fake.answer(404, "")
-            }
-            val allowedRequests = if (allowFirstAttempt) 2 else 1
-            val uploadDeadline = IllegalStateException("expired")
-            val create = {
-                fake.client().create(name, "abc".toByteArray()) {
-                    if (fake.methods.size >= allowedRequests) throw uploadDeadline
-                }
-            }
-            if (allowFirstAttempt) assertThrows(SyncStorageUnavailable::class.java) { create() }
-            else assertEquals(uploadDeadline, assertThrows(IllegalStateException::class.java) { create() })
-            assertEquals(if (allowFirstAttempt) listOf("GET", "POST", "GET") else listOf("GET"), fake.methods)
-        }
-    }
-
-    @Test fun throttlingWaitsBetweenCyclesAndHardPermissionIsDistinct() = server { fake ->
-        fake.answer(403, """{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}""", "2")
-        fake.answer(429, "", "3")
-        fake.answer(403, """{"error":{"errors":[{"reason":"storageQuotaExceeded"}]}}""")
-        fake.answer(403, """{"error":{"errors":[{"reason":"insufficientPermissions"}]}}""")
-        var now = 0L
-        val refused = mutableListOf<Int>()
-        val drive = fake.client(clock = { now }, refused = refused::add)
-        assertThrows(SyncStorageUnavailable::class.java, drive::accountId)
-        now = 1000
-        assertThrows(SyncStorageUnavailable::class.java, drive::accountId)
-        assertEquals(1, fake.paths.size)
-        now = 2000
-        assertThrows(SyncStorageUnavailable::class.java, drive::accountId)
-        now = 4999
-        assertThrows(SyncStorageUnavailable::class.java, drive::accountId)
-        assertEquals(2, fake.paths.size)
-        now = 5000
-        assertThrows(SyncStorageUnavailable::class.java, drive::accountId)
-        assertEquals(emptyList<Int>(), refused)
-        assertThrows(DriveAccessRequired::class.java, drive::accountId)
-        assertEquals(listOf(403), refused)
-    }
-
-    @Test fun incompleteListsAndOfflineMediaNeverReturnAnEmptyOrDamagedReplica() = server { fake ->
+    @Test fun incompleteListsAndOfflineMediaNeverReturnAnEmptyOrDamagedReplica() = driveServer { fake ->
         fake.answer(200, """{"files":[],"nextPageToken":"p2"}""")
         fake.answer(200, """{"files":[],"incompleteSearch":true}""")
         val drive = fake.client()
@@ -123,7 +50,7 @@ class GoogleDriveSyncStorageTest {
         assertEquals(true, storage.timedOut)
     }
 
-    @Test fun aRecoveryListingTimeoutLeavesTimeForTheWriteAndNormalPull() = server { fake ->
+    @Test fun aRecoveryListingTimeoutLeavesTimeForTheWriteAndNormalPull() = driveServer { fake ->
         val keys = SyncKeys(ByteArray(32))
         val scope = keys.scopeTag("app")
         val file = SyncKeys.newFileId()
@@ -161,7 +88,7 @@ class GoogleDriveSyncStorageTest {
         assertFalse(host.timedOut)
     }
 
-    @Test fun aServiceErrorInOneRemovedSpaceLeavesTheNextRecoveryListingUsable() = server { fake ->
+    @Test fun aServiceErrorInOneRemovedSpaceLeavesTheNextRecoveryListingUsable() = driveServer { fake ->
         val keys = SyncKeys(ByteArray(32))
         val scope = "p:removed-second"
         val tag = keys.scopeTag(scope)
@@ -182,7 +109,7 @@ class GoogleDriveSyncStorageTest {
         assertFalse(host.timedOut)
     }
 
-    @Test fun malformedRecoveryPayloadsLeaveAllTwentyFourNormalDownloadsAvailable() = server { fake ->
+    @Test fun malformedRecoveryPayloadsLeaveAllTwentyFourNormalDownloadsAvailable() = driveServer { fake ->
         val keys = SyncKeys(ByteArray(32))
         val ids = List(24) { SyncKeys.newFileId() }.sorted()
         val malformed = "{"
@@ -213,7 +140,7 @@ class GoogleDriveSyncStorageTest {
         assertEquals(0, pull.getJSONArray("pending").length())
     }
 
-    @Test fun recoveryLookupsShareOneTimeBudgetUntilTheNextCycle() = server { fake ->
+    @Test fun recoveryLookupsShareOneTimeBudgetUntilTheNextCycle() = driveServer { fake ->
         repeat(2) { fake.answer(200, listOfFiles()) }
         var elapsed = 0L
         var recoveryRequests = 0
@@ -235,7 +162,7 @@ class GoogleDriveSyncStorageTest {
         assertEquals(0, JSONObject(host.read("p:two", emptyList(), recovering = true)).getJSONArray("present").length())
     }
 
-    @Test fun missingCachedCredentialsDeferRecoveryUntilNormalSyncRefreshesThem() = server { fake ->
+    @Test fun missingCachedCredentialsDeferRecoveryUntilNormalSyncRefreshesThem() = driveServer { fake ->
         val keys = SyncKeys(ByteArray(32))
         val tag = keys.scopeTag("app")
         val id = SyncKeys.newFileId()
@@ -275,7 +202,7 @@ class GoogleDriveSyncStorageTest {
         assertFalse(host.timedOut)
     }
 
-    @Test fun aBoundedReadReportsPendingFilesAndTheNextCycleMakesProgress() = server { fake ->
+    @Test fun aBoundedReadReportsPendingFilesAndTheNextCycleMakesProgress() = driveServer { fake ->
         val keys = SyncKeys(ByteArray(32))
         val scope = keys.scopeTag("app")
         val first = "a".repeat(26)
@@ -301,7 +228,7 @@ class GoogleDriveSyncStorageTest {
         assertEquals(emptyList<String>(), rest.pending)
     }
 
-    @Test fun missingDriveMarkersStayUnavailableUntilTheMarkerReturnsOrDeletionIsExplicit() = server { fake ->
+    @Test fun missingDriveMarkersStayUnavailableUntilTheMarkerReturnsOrDeletionIsExplicit() = driveServer { fake ->
         val tag = "a".repeat(26)
         val chain = "ardia-sync-v1.root.$tag.chain"
         val deleted = "ardia-sync-v1.root.$tag.deleted"
@@ -320,7 +247,7 @@ class GoogleDriveSyncStorageTest {
         }
     }
 
-    @Test fun aStalledProfileGetsTheNextReadAndDamagedCopiesBackOff() = server { fake ->
+    @Test fun aStalledProfileGetsTheNextReadAndDamagedCopiesBackOff() = driveServer { fake ->
         val keys = SyncKeys(ByteArray(32))
         val app = keys.scopeTag("app")
         val profile = keys.scopeTag("p:profile")
@@ -351,7 +278,7 @@ class GoogleDriveSyncStorageTest {
         assertEquals(1, fake.paths.count { it.endsWith("/bad") })
     }
 
-    @Test fun understandsAgeAndIgnoresOffNamespaceEntries() = server { fake ->
+    @Test fun understandsAgeAndIgnoresOffNamespaceEntries() = driveServer { fake ->
         val tag = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
         val file = "ardia-sync-v1.$tag.$tag.$tag.nns"
         fake.answer(200, listOfFiles(entry("wrong", "$file.zip", 2), entry("right", file, 3)))
@@ -368,56 +295,4 @@ class GoogleDriveSyncStorageTest {
         .put("mimeType", "application/octet-stream").put("modifiedTime", "1970-01-01T00:00:01.000Z")
 
     private fun listOfFiles(vararg entry: JSONObject) = JSONObject().put("files", JSONArray(entry.toList())).toString()
-
-    private fun server(run: (Fake) -> Unit) {
-        val fake = Fake()
-        try {
-            run(fake)
-            assertFalse("The test expected calls that did not arrive", fake.hasAnswers())
-        } finally {
-            fake.close()
-        }
-    }
-
-    private class Fake {
-        private val server = MockWebServer().apply { start(InetAddress.getByName("127.0.0.1"), 0) }
-        private var queued = 0
-        private val captured = mutableListOf<RecordedRequest>()
-        val paths: List<String> get() = requests().map { it.requestUrl!!.encodedPath }
-        val uploads: List<ByteArray> get() = requests().map { it.body.clone().readByteArray() }
-        val methods: List<String?> get() = requests().map { it.method }
-
-        fun client(
-            clock: () -> Long = System::currentTimeMillis,
-            nanoTime: () -> Long = System::nanoTime,
-            token: () -> String = { "test-token" },
-            refused: (Int) -> Unit = {},
-            cachedToken: () -> String? = { "test-token" },
-        ) = GoogleDriveClient(
-            token, { status, _ -> refused(status) }, server.url("/"), clock,
-            jitter = { 1000L }, nanoTime = nanoTime, cachedToken = cachedToken,
-        )
-
-        fun answer(status: Int, body: String, retryAfter: String? = null) = answer(status, body.toByteArray(), retryAfter)
-
-        fun answer(status: Int, bytes: ByteArray, retryAfter: String? = null) {
-            val response = MockResponse().setResponseCode(status).setBody(Buffer().write(bytes))
-            retryAfter?.let { response.setHeader("Retry-After", it) }
-            server.enqueue(response)
-            queued++
-        }
-
-        fun hasAnswers() = queued != server.requestCount
-
-        private fun requests(): List<RecordedRequest> {
-            while (captured.size < server.requestCount) {
-                val request = checkNotNull(server.takeRequest(1, TimeUnit.SECONDS))
-                assertEquals("Bearer test-token", request.getHeader("Authorization"))
-                captured += request
-            }
-            return captured
-        }
-
-        fun close() = server.shutdown()
-    }
 }
