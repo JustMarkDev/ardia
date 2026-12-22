@@ -264,6 +264,41 @@ fn once_per_window_and_one_page(w: &World, windows: &[WindowId]) {
     );
 }
 
+fn pinned_rows(w: &World, win: &WindowId, key: &str) -> Vec<TabId> {
+    rows_of(w, win, key)
+        .into_iter()
+        .filter(|id| w.state.in_pinned_container(id.as_str()))
+        .collect()
+}
+
+#[test]
+fn clicking_a_pin_never_gives_its_place_to_a_regular_tab_with_the_same_key() {
+    for (loose_at, clicked_at) in (0..3).flat_map(|a| (0..3).map(move |b| (a, b))) {
+        let (mut w, made) = folder(3, true);
+        let key = w.state.tabs[&made.two].pin_key().to_owned();
+        for win in &made.all {
+            for id in pinned_rows(&w, win, &key) {
+                tab_mut(&mut w, &id).page = asleep_with(&format!("restore:{id}"));
+            }
+        }
+        let loose = w.open_tab(&made.all[loose_at], &site("loose"));
+        let tab = tab_mut(&mut w, &loose);
+        tab.pin_key = Some(key.clone());
+        tab.url = site("two");
+        tab.page = TabPage::loaded_at(&site("two"));
+        assert!(!w.state.in_pinned_container(loose.as_str()));
+        let clicked = pinned_rows(&w, &made.all[clicked_at], &key).remove(0);
+        w.act(Action::ActivateTab { tab: clicked });
+        check_invariants(&w.state);
+        let at = format!("regular tab in window {loose_at}, pin clicked in {clicked_at}");
+        for win in &made.all {
+            assert_eq!(pinned_rows(&w, win, &key).len(), 1, "{at}: {win}");
+        }
+        assert!(w.state.tabs.contains_key(&loose), "{at}");
+        assert!(!w.state.in_pinned_container(loose.as_str()), "{at}");
+    }
+}
+
 #[test]
 fn shared_ungroup_and_unpin_from_either_window_keep_tabs_in_every_window() {
     for (unpinning, from_mirror) in [(false, false), (false, true), (true, false), (true, true)] {

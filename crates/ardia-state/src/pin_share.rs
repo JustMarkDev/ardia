@@ -152,6 +152,7 @@ fn holds(s: &BrowserState, holder: Option<&Tab>, copy: &Tab) -> bool {
         && family_of(s, h, copy)
         && h.pin_key() == copy.pin_key()
         && has_page(h)
+        && s.in_pinned_container(h.id.as_str()) == s.in_pinned_container(copy.id.as_str())
 }
 
 pub fn open_pages(s: &BrowserState, id: &TabId) -> Vec<TabId> {
