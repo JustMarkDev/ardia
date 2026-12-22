@@ -42,49 +42,36 @@ For each fix:
 3. **Verify** the fix the same way you reproduced it, once before and once after.
 4. **Run the adjacent tests**: the checks for what changed (its acceptance checks, `packages/core` tests, the shortcut
    test, a `gpui-ux-invariants.mjs` check), not the full suite.
-5. **Build and release it as a nightly**:
+5. **Release it with one command**, run again after each step (`--help` lists the flags):
    ```bash
-   prev="$(git describe --tags --abbrev=0 --match 'v*')"                          # the previous release, either channel
-   stable="$(git describe --tags --abbrev=0 --match 'v*' --exclude '*-nightly*')"  # the previous stable
+   scripts/release/nightly.mjs            # reads the live state: the next step, what it waits for, or what is wrong
+   scripts/release/nightly.mjs --go       # does that one step (name the version to start one; --issue <n> for its PRs)
+   scripts/release/nightly.mjs <version> --publish  # promotes the dry run whose speed gate passed
    ```
-   - Version: `<next stable>-nightly.<n>`, where the next stable is `$stable` with the patch bumped and `<n>` counts up
-     from 1 since `$stable` (`git tag -l "v<next stable>-nightly.*"`). The build number goes up by one, as always.
-   - Notes: `apps/site/src/content/release-notes/<version>.md` with the usual frontmatter and headline
-     (`apps/site/src/content/release-notes/README.md` › Nightlies). Source: `git log $prev..HEAD -- apps/browser packages engine`.
-   - Bump and build: step 3 below, with `scripts/release.sh <version>` (the `-nightly.<n>` version makes it a nightly).
-   - Smoke test: `.claude/skills/release/scripts/gpui-smoke.sh dist/<version> <version>` (CI's `gpui-smoke` and
-     `gpui-update-smoke` jobs run it and the UX invariants on every release). Its update test runs the nightly's own
-     appcast item twice: a copy of the previous nightly on Stable must not be offered it, one on Nightly must install
-     it. All of it must pass, as for stable. To test CI's own build instead of a local one, see "Smoke-testing CI's
-     build" in step 5.
-   - Quick perf gate: commit and push the bump, plugin history and notes, dispatch a dry run
-     (`gh workflow run release.yml -R ardia-browser/ardia -f version=<version> -f windows=true -f linux=true`, "Smoke-testing CI's build" below), and
-     as soon as its `release-dmg` artifact exists start, with `run_in_background`:
-     ```bash
-     .claude/skills/release/scripts/nightly-gate.sh <version> <dry-run id>    # about 15 min on mini
-     ```
-     It runs `scripts/benchmarks/desktop/quick-gate.sh` on mini under the perflab lock: CI's signed candidate against
-     the previous published nightly (both DMGs downloaded on the Mac running it and copied over, so mini never needs to reach GitHub), two interleaved rounds, five rows (launch → window with
-     its content, tab switch → shown, idle wakeups at 1 tab in the browser process, profile swipe → main-thread turn
-     p99, new window → on screen; `scripts/benchmarks/perf/README.md` › The quick nightly gate). The smoke test of the same
-     candidate runs beside it. Exit 0 passes; 1 is a FAIL: don't publish, report the failing rows with both medians
-     and the per-round deltas, and find the cause like any regression; 2 is an invalid round: run it again. Publish
-     over a FAIL only when the owner says so in the thread ("publish over the gate"), and say in the report which rows
-     failed and that the owner overrode them.
-   - Publish: only after the quick gate passed (or the owner overrode it), promote that exact dry run rather than
-     building again:
-     ```bash
-     gh workflow run release.yml -R ardia-browser/ardia --ref main -f version=<version> -f dry_run=false -f windows=true -f linux=true -f from_run=<dry-run id>
-     ```
-     and watch it (`gh run watch <id> --exit-status`, in pieces under 10 minutes). Pass the same `linux`, `windows`
-     and `gpui_ref` the dry run had. It skips every build, sign and smoke job, downloads the gated candidate's
-     artifacts from the dry run ("Promoting a dry run" in step 5), tags the commit the dry run built, and runs
-     `.claude/skills/release/scripts/publish.sh <version>` (a prerelease with the DMG, zip, appcast and CLI
-     tarball, plus the Linux and Windows files when their jobs passed; the merged feed onto the latest stable release;
-     `Ardia-Nightly.dmg` behind https://ardia.dev/nightly; it checks all of them), then refreshes the Windows update
-     feed (step 5e), and the Homebrew tap's `ardia@nightly` cask when the `HOMEBREW_TAP_TOKEN` secret is set
-     (otherwise run `update-tap.sh <version>` yourself, step 5c). Locally the same is `git tag v<version> && git push
-     origin main v<version>` and `.claude/skills/release/scripts/publish.sh <version>` after `release.sh`.
+   It goes engines → bump and notes → bump PR → main's checks (release.yml's own preflight, before anything is
+   dispatched) → dry run → speed gate → publish → live feeds → Homebrew tap → Arch → release files → site downloads PR → site deploy. It never
+   merges, labels, reruns or cancels; it names the failed jobs and prints the command.
+
+   **Publish only after the owner's go-ahead that names this version.** A general request for a nightly covers the steps
+   up to the speed gate. The command can't check for the go-ahead.
+
+   What it leaves to you:
+   - Notes: it creates the file; write it (`apps/site/src/content/release-notes/README.md` › Nightlies) from
+     `git log $(git describe --tags --abbrev=0 --match 'v*')..HEAD -- apps/browser crates packages engine`.
+   - Name every PR the notes describe (`#123`) in the text of the PR that adds or changes them. Before the dry run the command stops if one isn't on
+     main; it can't check an item nobody gave a number.
+   - The bump PR closes the release issue when it merges. The command reopens it for the site downloads PR to close.
+   - Speed gate (`nightly-gate.sh`, about 15 min, once the DMG exists): keep mini logged in at its screen and quiet, with
+     no builds and nothing copied to it. The command checks it from the first step. It times CI's signed candidate
+     against the previous published nightly, two interleaved rounds of five rows (`scripts/benchmarks/perf/README.md` ›
+     The quick nightly gate). On a FAIL don't publish: report the failing rows with both medians and the per-round
+     deltas, and find the cause like any regression. Publish over a FAIL only when the owner says so in the thread
+     ("publish over the gate"), by hand ("Promoting a dry run" in step 5), and say in the report which rows failed.
+   - Smoke test: CI's `gpui-smoke` and `gpui-update-smoke` jobs, all of which must pass (step 4). Its update test runs
+     the nightly's own appcast item twice: a copy of the previous nightly on Stable must not be offered it, one on
+     Nightly must install it.
+   - Publishing tags the commit the dry run built and runs `publish.sh` (a prerelease; the merged feed goes onto the
+     latest stable release, `Ardia-Nightly.dmg` behind https://ardia.dev/nightly), then refreshes the Windows feed (5e).
    - Intel Mac: the same run builds the `x86_64` app in `intel-build` and `intel-sign-package` when a `mac-x64` engine is published
      for the commit. After `intel-launch` passes and Apple Silicon publishes,
      `publish` adds `Ardia-<version>-x86_64.*`, `appcast-x86_64.xml` and
@@ -92,13 +79,6 @@ For each fix:
      (the run summary says when it's skipped). Locally: `ARDIA_ARCH=x86_64 scripts/release.sh <version>`, then
      `ARDIA_ARCH=x86_64 .claude/skills/release/scripts/publish.sh <version>` after the Apple Silicon publish
      (`.agents/guides/releasing-reference.md` › Intel Macs).
-   - Site: pushing the notes redeploys it (`.github/workflows/deploy.yml`), so the after-update tab finds the nightly's
-     entry; check the deploy run finished (no claims or screenshots). The Mac nightly links stay fixed.
-     Release requests a fresh site build after publishing Windows or Linux. The build resolves their latest published
-     versions without writing to the branch. Run `.claude/skills/release/scripts/site-version.mjs <version>` to
-     record the same pins in `release.json`. Both Windows installers must be uploaded for `windows` to advance.
-     A Linux x64 tarball advances `linux` and updates `nix/nightly.json` from its SHA-256. Commit the changed
-     files together as "Site: desktop downloads <version>". The default Nix output stays on stable.
    - Report in two lines: the version, the fix, the smoke result and the quick gate's verdict.
 
 **Batches, cut lines and freezes.**
@@ -210,7 +190,7 @@ pinned `UBO_VERSION` followed by ubo.sh's patch level as a fourth part (`1.75.0.
 scriptlets when that version changes, so our patches reach existing profiles), and the smoke test's "uBlock blocks an ad script" check passes. An error means
 the release is odd (no digest, a version mismatch): keep the old pin and say so in the report.
 
-For every stable and nightly bump, append a row to `plugins.<name>` in `apps/browser/official-plugins-history.json`
+For a stable bump (`nightly.mjs` does it for a nightly), append a row to `plugins.<name>` in `apps/browser/official-plugins-history.json`
 for each plugin with a published `macos-arm64` artifact in `apps/browser/official-plugins.json`, even when the pin
 hasn't changed. Set `release` to `v<version>`, copy the plugin's `version`, and use `artifacts.macos-arm64.sha256`
 for `artifact`. Commit the history with `version.env` and the notes.
@@ -221,9 +201,6 @@ git add apps/site/src/content/release-notes/<version>.md version.env apps/browse
 git commit -m "Release <version>"
 scripts/release.sh <version>     # ~15–25 min with notarization; run it in the background and wait
 ```
-
-For a nightly, set `ARDIA_VERSION` in `version.env` to `<version>` (`0.2.37-nightly.1`) the same way, commit as "Nightly <version>",
-and run `scripts/release.sh <version>`: the version alone makes it a nightly.
 
 Before any of that, check the commit in about a second:
 
