@@ -380,13 +380,14 @@ test("macOS release builds bundle the seed the release's own Linux job makes, ha
     const job = workflowJob(release, name);
     assert.match(job, /\n    needs: \[preflight, ubo-seed\]\n/, name);
     const order = [
-      /run: rm -rf "\$GPUI_TARGET_DIR\/gpui-ubo\/ubo"\n/,
-      /actions\/download-artifact@[0-9a-f]{40}\n\s+with:\n\s+name: ubo-seeded\n\s+path: \$\{\{ env\.GPUI_TARGET_DIR \}\}\/gpui-ubo\/ubo\n/,
-      /run: node "\$GPUI_TREE\/scripts\/ubo\/seed\.mjs" --check --blocker "\$GPUI_TARGET_DIR\/gpui-ubo\/ubo\/ext"\n/,
+      /actions\/download-artifact@[0-9a-f]{40}\n\s+with:\n\s+name: ubo-seeded\n\s+path: \$\{\{ runner\.temp \}\}\/ubo-seeded\n/,
+      /- id: gpui-cache\n/,
+      /rm -rf "\$GPUI_TARGET_DIR\/gpui-ubo\/ubo"\n\s+mkdir -p "\$GPUI_TARGET_DIR\/gpui-ubo"\n\s+mv "\$RUNNER_TEMP\/ubo-seeded" "\$GPUI_TARGET_DIR\/gpui-ubo\/ubo"\n\s+node "\$GPUI_TREE\/scripts\/ubo\/seed\.mjs" --check --blocker "\$GPUI_TARGET_DIR\/gpui-ubo\/ubo\/ext"\n/,
       /- name: Build\n(?:.*\n){1,4}?\s+ARDIA_REQUIRE_UBO_SEED: "1"\n/,
     ].map((step) => job.search(step));
-    assert.ok(order.every((at) => at >= 0), `${name} clears, downloads, checks and requires the seed: ${order}`);
+    assert.ok(order.every((at) => at >= 0), `${name} downloads, stages, checks and requires the seed: ${order}`);
     assert.deepEqual([...order].sort((x, y) => x - y), order, `${name} does those in order, before Build`);
+    assert.doesNotMatch(job, /\*release-videos/, `${name} skips release videos since --phase build never reads them`);
   }
 });
 

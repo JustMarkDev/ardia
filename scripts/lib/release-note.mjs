@@ -20,7 +20,7 @@ function scalar(raw, where) {
   return text;
 }
 
-export function releaseNote(path) {
+export function releaseNote(path, { checkVideo = true } = {}) {
   const text = readFileSync(path, "utf8");
   const block = /^---\n([\s\S]*?)\n---\n/.exec(text);
   if (!block) throw new Error(`${path} has no --- frontmatter block`);
@@ -36,8 +36,10 @@ export function releaseNote(path) {
   if (!meta.headline) throw new Error(`${path} needs a headline`);
   if (meta.video !== undefined) {
     if (!/^[a-z0-9-]+$/.test(meta.video)) throw new Error(`${path}: video is a file name like fixes-0243n1`);
-    const film = new URL(`../../apps/site/public/release-videos/${meta.video}.mp4`, import.meta.url);
-    if (!existsSync(film)) throw new Error(`${path}: no apps/site/public/release-videos/${meta.video}.mp4`);
+    if (checkVideo) {
+      const film = new URL(`../../apps/site/public/release-videos/${meta.video}.mp4`, import.meta.url);
+      if (!existsSync(film)) throw new Error(`${path}: no apps/site/public/release-videos/${meta.video}.mp4`);
+    }
   }
   return { date: meta.date, headline: meta.headline, video: meta.video ?? "", body: text.slice(block[0].length).replace(/^\n+/, "") };
 }

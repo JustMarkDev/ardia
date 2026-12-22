@@ -7,7 +7,7 @@ import { releaseNote } from "../lib/release-note.mjs";
 import { REPO } from "../lib/repo.mjs";
 
 const USAGE = `usage: scripts/release/preflight.mjs <version> [--mode release|dry-run|candidate] [--feed <url|path|none>]
-                                     [--feed-out <path>] [--values-out <path>] [--allow-no-feed] [--github]
+                                     [--feed-out <path>] [--values-out <path>] [--allow-no-feed] [--skip-video-check] [--github]
 
 Checks in a few seconds what would stop the release of <version> later, with one
 network request (the published appcast):
@@ -35,6 +35,7 @@ network request (the published appcast):
                      already_released: nightly-newest when a dry run let a released
                      nightly at this build through, else none)
   --allow-no-feed    a feed URL that answers 404 means no feed yet, not a failure
+  --skip-video-check validate video frontmatter format without checking the MP4 on disk
   --github           also print GitHub Actions ::error:: and ::warning:: lines`;
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -181,7 +182,7 @@ async function readFeed(source, { fetchImpl, allowNoFeed, fetchTimeoutMs = FETCH
   }
 }
 
-export async function preflight({ version, mode = "release", feed, feedOut, valuesOut, allowNoFeed = false, root = ROOT, fetchImpl = globalThis.fetch, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchAttempts = FETCH_ATTEMPTS, retryDelayMs = FETCH_RETRY_DELAY_MS }) {
+export async function preflight({ version, mode = "release", feed, feedOut, valuesOut, allowNoFeed = false, checkVideo = true, root = ROOT, fetchImpl = globalThis.fetch, fetchTimeoutMs = FETCH_TIMEOUT_MS, fetchAttempts = FETCH_ATTEMPTS, retryDelayMs = FETCH_RETRY_DELAY_MS }) {
   const results = [];
   const soft = mode !== "release";
   const pass = (message) => results.push({ level: "pass", message });
@@ -204,7 +205,7 @@ export async function preflight({ version, mode = "release", feed, feedOut, valu
     fail(`${notesName} is empty`);
   } else {
     try {
-      const parsed = releaseNote(notesPath);
+      const parsed = releaseNote(notesPath, { checkVideo });
       if (!parsed.body.trim()) fail(`${notesName} has frontmatter but no notes under it`);
       else pass(`${notesName}: "${parsed.headline}"`);
     } catch (error) {
@@ -311,7 +312,7 @@ export async function preflight({ version, mode = "release", feed, feedOut, valu
 }
 
 function parseArgs(argv) {
-  const options = { mode: "release", github: false, allowNoFeed: false };
+  const options = { mode: "release", github: false, allowNoFeed: false, checkVideo: true };
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -325,6 +326,7 @@ function parseArgs(argv) {
     else if (arg === "--feed-out") options.feedOut = value();
     else if (arg === "--values-out") options.valuesOut = value();
     else if (arg === "--allow-no-feed") options.allowNoFeed = true;
+    else if (arg === "--skip-video-check") options.checkVideo = false;
     else if (arg === "--github") options.github = true;
     else if (arg.startsWith("-")) throw new Error(`unknown option ${arg}`);
     else positional.push(arg);

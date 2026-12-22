@@ -121,6 +121,7 @@ preflight_mode=release
 [ "$rc" = 1 ] && preflight_mode="${RELEASE_PREFLIGHT_MODE:-candidate}"
 preflight_args=(--mode "$preflight_mode" --feed "${APPCAST_BASE:-$LATEST_DOWNLOAD_URL/$feed_name}" --feed-out "$base_feed" --values-out "$work/values")
 { [ "${RELEASE_FEED_MAY_BE_MISSING:-0}" = 1 ] || [ "$arch" != arm64 ]; } && preflight_args+=(--allow-no-feed)
+[ "$phase" = build ] && preflight_args+=(--skip-video-check)
 node "$stages/preflight.mjs" "$version" "${preflight_args[@]}" || die "preflight stopped the release (above)"
 checked() { sed -n "s/^$1=//p" "$work/values"; }
 project_version="$(checked project_version)"

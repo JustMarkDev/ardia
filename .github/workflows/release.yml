@@ -709,6 +709,12 @@ jobs:
           set -euo pipefail
           . .github/release/mac-setup.sh
           start_rustup
+      - name: Use the precompiled uBlock Origin
+        if: steps.paths.outcome == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ubo-seeded
+          path: ${{ runner.temp }}/ubo-seeded
       - id: gpui-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -793,9 +799,17 @@ jobs:
             p_restore=$!
             "$GPUI_TREE/engine/engine-key.sh" --platform macos > "$prep/engine.key" &
             p_key=$!
+            (
+              rm -rf "$GPUI_TARGET_DIR/gpui-ubo/ubo"
+              mkdir -p "$GPUI_TARGET_DIR/gpui-ubo"
+              mv "$RUNNER_TEMP/ubo-seeded" "$GPUI_TARGET_DIR/gpui-ubo/ubo"
+              node "$GPUI_TREE/scripts/ubo/seed.mjs" --check --blocker "$GPUI_TARGET_DIR/gpui-ubo/ubo/ext"
+            ) &
+            p_ubo=$!
             status=0
             wait "$p_restore" || status=1
             wait "$p_key" || status=1
+            wait "$p_ubo" || status=1
             exit "$status"
           ) &
           p_times=$!
@@ -818,19 +832,6 @@ jobs:
             echo "ENGINE_TAG=$engine_tag"
           } >> "$GITHUB_ENV"
           echo "- GPUI port: \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
-      - *release-videos
-      - name: Clear the uBlock Origin the target cache holds
-        if: steps.paths.outcome == 'success'
-        run: rm -rf "$GPUI_TARGET_DIR/gpui-ubo/ubo"
-      - name: Use the precompiled uBlock Origin
-        if: steps.paths.outcome == 'success'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ubo-seeded
-          path: ${{ env.GPUI_TARGET_DIR }}/gpui-ubo/ubo
-      - name: Check the precompiled uBlock Origin
-        if: steps.paths.outcome == 'success'
-        run: node "$GPUI_TREE/scripts/ubo/seed.mjs" --check --blocker "$GPUI_TARGET_DIR/gpui-ubo/ubo/ext"
       - name: Build
         env:
           GPUI_BUNDLE_MESSAGES: ${{ runner.temp }}/release-cargo.jsonl
@@ -1689,6 +1690,12 @@ jobs:
           set -euo pipefail
           . .github/release/mac-setup.sh
           start_rustup x86_64-apple-darwin
+      - name: Use the precompiled uBlock Origin
+        if: steps.engine.outputs.available == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ubo-seeded
+          path: ${{ runner.temp }}/ubo-seeded
       - id: gpui-cache
         if: steps.engine.outputs.available == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -1725,7 +1732,19 @@ jobs:
           (
             wait_bg sources
             cd "$GPUI_TREE"
-            python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" restore "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json"
+            python3 -I "$GITHUB_WORKSPACE/scripts/ci/gpui-cache-times.py" restore "$PORT_SHA" "$GPUI_TARGET_DIR/gpui-source-times.json" &
+            p_restore=$!
+            (
+              rm -rf "$GPUI_TARGET_DIR/gpui-ubo/ubo"
+              mkdir -p "$GPUI_TARGET_DIR/gpui-ubo"
+              mv "$RUNNER_TEMP/ubo-seeded" "$GPUI_TARGET_DIR/gpui-ubo/ubo"
+              node "$GPUI_TREE/scripts/ubo/seed.mjs" --check --blocker "$GPUI_TARGET_DIR/gpui-ubo/ubo/ext"
+            ) &
+            p_ubo=$!
+            status=0
+            wait "$p_restore" || status=1
+            wait "$p_ubo" || status=1
+            exit "$status"
           ) &
           p_times=$!
           wait_bg engine
@@ -1740,19 +1759,6 @@ jobs:
           wait "$p_times"
           wait "$p_elig"
           echo "- Intel Mac: GPUI port \`$(git -C "$GPUI_TREE" rev-parse HEAD)\`, engine \`${key:0:12}\` (mac-x64)" >> "$GITHUB_STEP_SUMMARY"
-      - *release-videos
-      - name: Clear the uBlock Origin the target cache holds
-        if: steps.engine.outputs.available == 'true'
-        run: rm -rf "$GPUI_TARGET_DIR/gpui-ubo/ubo"
-      - name: Use the precompiled uBlock Origin
-        if: steps.engine.outputs.available == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ubo-seeded
-          path: ${{ env.GPUI_TARGET_DIR }}/gpui-ubo/ubo
-      - name: Check the precompiled uBlock Origin
-        if: steps.engine.outputs.available == 'true'
-        run: node "$GPUI_TREE/scripts/ubo/seed.mjs" --check --blocker "$GPUI_TARGET_DIR/gpui-ubo/ubo/ext"
       - name: Build
         if: steps.engine.outputs.available == 'true'
         env:

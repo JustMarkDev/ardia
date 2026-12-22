@@ -755,3 +755,22 @@ ${polls}
   assert.match(failedBeforeWait.output, /has failed checks: completed failure GPUI crates/);
   assert.equal(existsSync(join(failedBeforeWait.dir, sleepLog)), false);
 });
+
+test("preflight skips MP4 existence only when checkVideo is false, and release.sh sets --skip-video-check only for --phase build", async () => {
+  const dir = fixture({
+    notes: "---\ndate: 2026-11-22\nheadline: A video release.\nvideo: absent-in-build-checkout\n---\n\n- A fix.\n",
+  });
+  const checked = await run({ version: "1.2.3", root: dir });
+  assert.equal(checked.ok, false);
+  assert.ok(checked.fails.some((msg) => /no apps\/site\/public\/release-videos\/absent-in-build-checkout\.mp4/.test(msg)));
+
+  const skipped = await run({ version: "1.2.3", root: dir, checkVideo: false });
+  assert.equal(skipped.ok, true, skipped.fails.join("\n"));
+
+  const cliHelp = spawnSync("node", [tool, "--help"], { encoding: "utf8" });
+  assert.equal(cliHelp.status, 0);
+  assert.match(cliHelp.stdout, /--skip-video-check/);
+
+  const releaseScript = readFileSync(join(root, "scripts/release.sh"), "utf8");
+  assert.match(releaseScript, /\[ "\$phase" = build \] && preflight_args\+\=\(--skip-video-check\)/);
+});

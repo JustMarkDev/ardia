@@ -29,4 +29,6 @@ test("a value YAML would read differently, an unknown key or a missing film is r
   assert.throws(() => releaseNote(note("date: 2026-01-01\nheadline: Tabs: they nap now.")), /quote this value/);
   assert.throws(() => releaseNote(note("date: 2026-01-01\nheadline: x\nchannel: nightly")), /unknown key channel/);
   assert.throws(() => releaseNote(note("date: 2026-01-01\nheadline: x\nvideo: no-such-film")), /no apps\/site\/public\/release-videos/);
+  assert.equal(releaseNote(note("date: 2026-01-01\nheadline: x\nvideo: no-such-film"), { checkVideo: false }).video, "no-such-film");
+  assert.throws(() => releaseNote(note("date: 2026-01-01\nheadline: x\nvideo: Bad_Name"), { checkVideo: false }), /video is a file name/);
 });
