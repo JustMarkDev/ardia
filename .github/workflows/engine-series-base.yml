@@ -30,16 +30,38 @@ jobs:
         env:
           PR: ${{ inputs.pr }}
         run: '[ -z "$PR" ] || [[ "$PR" =~ ^[1-9][0-9]*$ ]] || { echo "::error::pr must be a pull request number"; exit 1; }'
+      - name: Parallel checkout
+        run: git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &engine-sparse |
+            /*
+            !/apps/site/
+            !/apps/videos/
+            !/apps/iphone/
+            !/apps/android/
+            !/apps/dashboard/
+            !/apps/docs/
+            !/assets/
+            !/crates/
+            !/extras/
+            !/packages/core/
+            !/packages/import/
+            !/packages/phone/
+            !/packages/shaders/
+            !/packages/sync/
+            !/third_party/
       - if: inputs.pr != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: refs/pull/${{ inputs.pr }}/head
           path: pr-series
           persist-credentials: false
+          filter: blob:none
           sparse-checkout: engine/patches
       - if: inputs.pr != ''
         run: python3 -I scripts/engine/ci/series_overlay.py --from pr-series --to . && rm -rf pr-series
@@ -61,16 +83,22 @@ jobs:
         env:
           PR: ${{ inputs.pr }}
         run: '[ -z "$PR" ] || [[ "$PR" =~ ^[1-9][0-9]*$ ]] || { echo "::error::pr must be a pull request number"; exit 1; }'
+      - name: Parallel checkout
+        run: git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *engine-sparse
       - if: inputs.pr != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: refs/pull/${{ inputs.pr }}/head
           path: pr-series
           persist-credentials: false
+          filter: blob:none
           sparse-checkout: engine/patches
       - if: inputs.pr != ''
         run: python3 -I scripts/engine/ci/series_overlay.py --from pr-series --to . && rm -rf pr-series
@@ -87,9 +115,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Parallel checkout
+        run: git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *engine-sparse
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: series-base-*

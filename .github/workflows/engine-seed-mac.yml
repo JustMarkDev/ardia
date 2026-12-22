@@ -36,11 +36,32 @@ jobs:
     env:
       TRIPWIRE_KEY: ${{ secrets.ENGINE_TRIPWIRE_KEY }}
     steps:
+      - name: Parallel checkout
+        run: git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/apps/site/
+            !/apps/videos/
+            !/apps/iphone/
+            !/apps/android/
+            !/apps/dashboard/
+            !/apps/docs/
+            !/assets/
+            !/crates/
+            !/extras/
+            !/packages/core/
+            !/packages/import/
+            !/packages/phone/
+            !/packages/shaders/
+            !/packages/sync/
+            !/third_party/
       - name: The checkout is the generation the plan named
         run: |
           [ "$(python3 -I scripts/engine/ci/plan.py --generation-only --only "${{ inputs.platform }}")" = "value=${{ inputs.generation }}" ] ||
@@ -55,13 +76,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREFIX: ${{ steps.prefix.outputs.prefix }}
           FROM: ${{ inputs.from != 'any' && inputs.from || '' }}
+          PLATFORM: ${{ inputs.platform }}
         run: |
+          if [[ "$PLATFORM" == mac-* ]]; then
+            env -u GH_TOKEN -u TRIPWIRE_KEY scripts/ci/metal-toolchain.sh &
+            metal=$!
+            trap 'kill "$metal" 2>/dev/null || true' EXIT
+          fi
           found=$(python3 -I scripts/engine/ci/artifact_store.py fetch-index --prefix "$PREFIX" --kind seed-index --dest "$MAC_INDEX" --run "$FROM")
           echo "$found"
           echo "$found" | grep -qx 'found=true' || { echo "::error::no saved Mac seed for $PREFIX"; exit 1; }
           mkdir -p "$MAC_PARTS" && cp "$MAC_INDEX/index.json" "$MAC_PARTS/index.json"
           python3 -I scripts/engine/ci/snapshot_index.py check-signature --index "$MAC_PARTS/index.json" --prefix "$PREFIX"
           python3 -I scripts/engine/ci/artifact_store.py fetch-parts --index "$MAC_PARTS/index.json" --parts "$MAC_PARTS"
+          if [[ "$PLATFORM" == mac-* ]]; then
+            wait "$metal"
+            trap - EXIT
+          fi
       - if: ${{ !inputs.first }}
         run: scripts/engine/ci/mac_tree.sh unpack --platform "${{ inputs.platform }}" --root "$TREE_ROOT_MAC" --parts "$MAC_PARTS"
       - if: inputs.first

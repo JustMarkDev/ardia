@@ -5311,6 +5311,9 @@ test("a run that started as a draft never stands in for the ready one, whatever 
 test("Engine CI and PGO blobless checkouts use sparse checkout covering every engine-key input and stream macOS PGO restore", (t) => {
   const engineCi = YAML.parse(workflow("engine-ci.yml"));
   const enginePgo = YAML.parse(workflow("engine-pgo.yml"));
+  const seedMac = YAML.parse(workflow("engine-seed-mac.yml"));
+  const seedTree = YAML.parse(workflow("engine-seed-tree.yml"));
+  const seriesBase = YAML.parse(workflow("engine-series-base.yml"));
   const targets = [
     ...["plan", "pr-tree", "pr-mac", "main-tree", "main-mac"].map((id) => ({
       name: `engine-ci.yml:${id}`,
@@ -5320,6 +5323,18 @@ test("Engine CI and PGO blobless checkouts use sparse checkout covering every en
       name: "engine-pgo.yml:build",
       step: enginePgo.jobs.build.steps.find((s) => s.uses?.startsWith("actions/checkout@")),
     },
+    {
+      name: "engine-seed-mac.yml:chunk",
+      step: seedMac.jobs.chunk.steps.find((s) => s.uses?.startsWith("actions/checkout@")),
+    },
+    {
+      name: "engine-seed-tree.yml:chunk",
+      step: seedTree.jobs.chunk.steps.find((s) => s.uses?.startsWith("actions/checkout@")),
+    },
+    ...["pack-linux", "pack-mac", "publish"].map((id) => ({
+      name: `engine-series-base.yml:${id}`,
+      step: seriesBase.jobs[id].steps.find((s) => s.uses?.startsWith("actions/checkout@")),
+    })),
   ];
   const engineInputs = new Set([
     "engine/engine-key.sh",

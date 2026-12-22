@@ -27,11 +27,32 @@ jobs:
       done: ${{ steps.build.outputs.status == 'complete' }}
       result: ${{ steps.build.outputs.result }}
     steps:
+      - name: Parallel checkout
+        run: git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/apps/site/
+            !/apps/videos/
+            !/apps/iphone/
+            !/apps/android/
+            !/apps/dashboard/
+            !/apps/docs/
+            !/assets/
+            !/crates/
+            !/extras/
+            !/packages/core/
+            !/packages/import/
+            !/packages/phone/
+            !/packages/shaders/
+            !/packages/sync/
+            !/third_party/
       - name: The checkout is the generation the plan named
         env:
           PLATFORM: ${{ inputs.platform }}
