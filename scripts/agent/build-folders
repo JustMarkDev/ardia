@@ -3,6 +3,7 @@
 //
 //   scripts/agent/build-folders [--idle-hours <n>] [--json]
 //   scripts/agent/build-folders --prune <target-dir>
+//   scripts/agent/build-folders --reclaim [--idle-hours <n>]
 //   scripts/agent/build-folders -h | --help
 //
 // With no command it lists ~/ardia/target/agent-run-* (scripts/agent/run --host) and ~/ardia-remote/target/*, and
@@ -14,9 +15,19 @@
 //            each rebuild of a crate leaves its whole previous set behind. It takes cargo's own lock files in the folder,
 //            looks for open files while holding them, and only then deletes. Exits 75 and deletes nothing while the
 //            target is in use, and 64 for a folder that isn't a cargo target.
+// --reclaim  deletes the folders our own tools marked as disposable once nothing has used them for --idle-hours
+//            (ARDIA_BUILD_FOLDER_IDLE_HOURS, default 6, at least 3) and prints the space that freed. The marker,
+//            .ardia-disposable, names the folder's path, device and inode; scripts/lib/warm-seed.sh writes it when
+//            scripts/agent/run --host or scripts/agent/locked cargo builds there. A folder whose marker is missing, copied
+//            or unreadable is kept and named, and so is anything that overlaps ARDIA_WARM_ROOT. Holding the folder's cargo
+//            slot and lock files it checks all that, its age and open files, writes a record beside the folder and renames
+//            it to .reclaiming-*. A moved folder is never put back: this or a later reclaim deletes it, when that record
+//            names it and nothing uses it. warm-main --sync runs this first; ARDIA_BUILD_FOLDER_IDLE_HOURS=0 turns that
+//            off, and --install-launchd keeps the setting.
 import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { BusyTargetError, DEFAULT_IDLE_HOURS, describePrune, formatGiB, isCargoTarget, listFolders, measureBlocks, pruneStaleObjects, withIdleTarget } from "./build-folders-lib.mjs";
+import { idleHoursFrom, reclaimFolders } from "./reclaim-lib.mjs";
 
 const self = fileURLToPath(import.meta.url);
 
@@ -55,12 +66,14 @@ function runCli(argv) {
   let command = "show";
   let target = null;
   let idleHours = DEFAULT_IDLE_HOURS;
+  let limit = null;
   let json = false;
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "-h" || argv[i] === "--help") command = "help";
+    else if (argv[i] === "--reclaim") command = "reclaim";
     else if (argv[i] === "--json") json = true;
     else if ((argv[i] === "--prune" || argv[i] === "--idle-hours") && argv[i + 1] !== undefined) {
-      if (argv[i] === "--idle-hours") idleHours = Number(argv[++i]);
+      if (argv[i] === "--idle-hours") idleHours = Number((limit = argv[++i]));
       else {
         command = "prune";
         target = argv[++i];
@@ -79,6 +92,11 @@ function runCli(argv) {
     if (pruned.files) console.error(`build-folders: ${describePrune(pruned, target)}`);
     return 0;
   }
+  if (command === "reclaim") {
+    const hours = idleHoursFrom(process.env, limit);
+    if (hours && !reclaimFolders({ idleHours: hours }).removed.length) console.log(`build-folders: deleted nothing; no folder was free and idle for ${hours} h`);
+    return 0;
+  }
   if (!(idleHours >= 0)) return usage("--idle-hours takes a number of hours");
   return show(idleHours, json);
 }
@@ -87,5 +105,5 @@ try {
   process.exitCode = runCli(process.argv.slice(2));
 } catch (error) {
   console.error(`build-folders: ${error?.message ?? error}`);
-  process.exitCode = error instanceof BusyTargetError ? 75 : 1;
+  process.exitCode = error instanceof RangeError ? 64 : error instanceof BusyTargetError ? 75 : 1;
 }

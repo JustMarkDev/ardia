@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describePrune, pruneStaleObjects, usablePython } from "./build-folders-lib.mjs";
 import { LOW_DISK_STATUS } from "./disk-guard.mjs";
+import { idleHoursFrom } from "./reclaim-lib.mjs";
 import { freeBytesOn, nearestExisting } from "./free-space.mjs";
 
 export { freeBytesOn };
@@ -527,18 +528,21 @@ function writeMetaFiles(dir, meta, sources, relocated) {
   fs.writeFileSync(path.join(dir, META), `${JSON.stringify(meta, null, 2)}\n`);
 }
 
-function swapInto(staging, final, { rename = fs.renameSync, swapped = () => {} } = {}) {
+function swapInto(staging, final, { rename = fs.renameSync, swapped = () => {}, record = false } = {}) {
   const old = `${final}.old-${process.pid}-${randomBytes(4).toString("hex")}`;
   const replacing = Boolean(lstatOrNull(final));
+  if (replacing && record) recordTemporary(old, { moving: final });
   if (replacing) rename(final, old);
   try {
     rename(staging, final);
   } catch (error) {
     if (replacing) rename(old, final);
+    if (record) forgetTemporary(old);
     throw error;
   }
   swapped();
   fs.rmSync(old, { recursive: true, force: true });
+  if (record) forgetTemporary(old);
 }
 
 export function parseMinFreeGiB(value, source) {
@@ -571,6 +575,70 @@ export function processAlive(pid) {
 
 const ORPHAN_PATTERNS = [/^\.(?:test|release|kani)\.building-(\d+)$/, /^\.app-(\d+)$/, /^(?:test|release|kani)\.old-(\d+)-[0-9a-f]+$/];
 
+const TEMPORARY = ".temporary";
+
+function temporaryRecord(dir) {
+  const records = path.join(path.dirname(dir), TEMPORARY);
+  const stat = lstatOrNull(records);
+  if (stat && !stat.isDirectory()) throw new Error(`${records} isn't a folder of its own, so its records can't be trusted; move it away`);
+  return path.join(records, `${path.basename(dir)}.json`);
+}
+
+export function recordTemporary(dir, { moving = dir } = {}) {
+  const { dev, ino } = fs.lstatSync(moving);
+  const record = temporaryRecord(dir);
+  fs.mkdirSync(path.dirname(record), { recursive: true });
+  fs.rmSync(record, { force: true });
+  fs.writeFileSync(record, JSON.stringify({ path: dir, dev, ino }), { flag: "wx" });
+}
+
+export function madeBySync(dir) {
+  try {
+    const record = JSON.parse(fs.readFileSync(temporaryRecord(dir), "utf8"));
+    const { dev, ino } = fs.lstatSync(dir);
+    return record.path === dir && record.dev === dev && record.ino === ino;
+  } catch {
+    return false;
+  }
+}
+
+function forgetTemporary(dir) {
+  const record = temporaryRecord(dir);
+  fs.rmSync(record, { force: true });
+  if (lstatOrNull(path.dirname(record)) && fs.readdirSync(path.dirname(record)).length === 0) fs.rmdirSync(path.dirname(record));
+}
+
+function removeTemporary(dir) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  forgetTemporary(dir);
+}
+
+function claimTemporary(dir) {
+  if (!lstatOrNull(dir)) return;
+  if (!madeBySync(dir)) throw new Error(`${dir} exists and no sync made it; move it away`);
+  removeTemporary(dir);
+}
+
+function createTemporary(dir, make = () => fs.mkdirSync(dir)) {
+  make();
+  try {
+    recordTemporary(dir);
+  } catch (error) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+function cloneInto(staging, snapshot, clone) {
+  if (fs.readdirSync(snapshot).every((name) => clone(path.join(snapshot, name), path.join(staging, name)).ok)) return;
+  for (const name of fs.readdirSync(staging)) fs.rmSync(path.join(staging, name), { recursive: true, force: true });
+}
+
+function dropTemporary(dir) {
+  if (madeBySync(dir)) removeTemporary(dir);
+  else if (!lstatOrNull(dir)) forgetTemporary(dir);
+}
+
 export function reapOrphans({ root, alive = processAlive, self = process.pid, log = console.log }) {
   let names = [];
   try {
@@ -582,13 +650,19 @@ export function reapOrphans({ root, alive = processAlive, self = process.pid, lo
   for (const name of names) {
     const pid = ORPHAN_PATTERNS.map((pattern) => name.match(pattern)).find(Boolean)?.slice(1).find(Boolean);
     if (!pid || Number(pid) === self || alive(Number(pid))) continue;
+    const dir = path.join(root, name);
+    if (!madeBySync(dir)) {
+      log(`warm-main: kept ${dir}: no record shows that a sync made it`);
+      continue;
+    }
     const profile = /^(\w+)\.old-/.exec(name)?.[1];
     if (profile && !lstatOrNull(path.join(root, profile)) && readMeta(path.join(root, name))) {
-      fs.renameSync(path.join(root, name), path.join(root, profile));
+      fs.renameSync(dir, path.join(root, profile));
+      forgetTemporary(dir);
       log(`warm-main: put the ${profile} snapshot back that a sync stopped halfway through swapping`);
       continue;
     }
-    fs.rmSync(path.join(root, name), { recursive: true, force: true });
+    removeTemporary(dir);
     reaped.push(name);
   }
   if (reaped.length) log(`warm-main: removed ${reaped.length} leftover build folder(s) of dead syncs from ${root}: ${reaped.join(", ")}`);
@@ -670,12 +744,18 @@ export function syncWarm({
   freeBytes = freeBytesOn,
   alive = processAlive,
   prune = pruneStaleObjects,
+  reclaim = () => {},
 }) {
   const paths = warmPaths(env, home);
   if (!repo) throw new Error("couldn't find the main checkout to sync from");
   const headroomGiB = minFreeGiBFrom(env, minFreeGiB);
   const floor = floorGiBFrom(env, floorGiB);
   reapOrphans({ root: paths.root, alive, log });
+  try {
+    reclaim();
+  } catch (error) {
+    log(`warm-main: idle build folders weren't checked: ${error.message}`);
+  }
   const cargoEnv = withCargoPath(env);
   if (fetch) run(["git", "-C", repo, "fetch", "--quiet", "origin", "main"], { cwd: repo, env: cargoEnv });
   const sha = resolveSha("origin/main", { cwd: repo });
@@ -715,18 +795,18 @@ export function syncWarm({
     if (short) return { sha, built: done, upToDate: false, lowDisk: short };
     const final = path.join(paths.root, profile);
     const staging = path.join(paths.root, `.${profile}.building-${process.pid}`);
-    fs.rmSync(staging, { recursive: true, force: true });
-    if (lstatOrNull(final)) {
-      const cloned = clone(final, staging);
-      if (!cloned.ok) fs.rmSync(staging, { recursive: true, force: true });
-    }
-    fs.mkdirSync(staging, { recursive: true });
-    fs.rmSync(path.join(staging, META), { force: true });
     const appOut = path.join(paths.root, `.app-${process.pid}`);
+    const appStaging = app && profile === "release" ? `${paths.app}.partial-${process.pid}` : null;
+    const temporaries = [staging, appOut, appStaging].filter(Boolean);
+    for (const dir of temporaries) claimTemporary(dir);
     const startedMs = now();
     const changed = [];
     let publishing = false;
     try {
+      createTemporary(staging);
+      if (lstatOrNull(final)) cloneInto(staging, final, clone);
+      createTemporary(appOut);
+      fs.rmSync(path.join(staging, META), { force: true });
       for (const command of commandsFor(profile, { appOut, runtimeShaders, shaderFlags })) {
         log(`warm-main: ${profile}: ${command.join(" ")}`);
         try {
@@ -748,14 +828,12 @@ export function syncWarm({
         relocatedBuilds({ target: staging, worktree: paths.worktree }),
       );
       publishing = true;
-      swapInto(staging, final, { rename, swapped: () => changed.push(`the ${profile} snapshot is now ${sha.slice(0, 12)}`) });
+      swapInto(staging, final, { rename, record: true, swapped: () => changed.push(`the ${profile} snapshot is now ${sha.slice(0, 12)}`) });
       if (app && profile === "release") {
         const built = path.join(appOut, "Ardia.app");
         if (!lstatOrNull(built)) throw new Error(`the release build left no ${built}`);
         fs.mkdirSync(path.dirname(paths.app), { recursive: true });
-        const appStaging = `${paths.app}.partial-${process.pid}`;
-        fs.rmSync(appStaging, { recursive: true, force: true });
-        moveTree(built, appStaging, { rename });
+        createTemporary(appStaging, () => moveTree(built, appStaging, { rename }));
         fs.rmSync(paths.appSha, { force: true });
         changed.push(`${paths.app} has no stamp`);
         swapInto(appStaging, paths.app, { swapped: () => changed.push(`${paths.app} is the new app`) });
@@ -767,8 +845,7 @@ export function syncWarm({
       if (!publishing) throw error;
       throw new Error(`couldn't publish ${profile}: ${error.message}; ${changed.length ? `already changed: ${changed.join(", ")}` : "nothing published changed"}`, { cause: error });
     } finally {
-      fs.rmSync(staging, { recursive: true, force: true });
-      fs.rmSync(appOut, { recursive: true, force: true });
+      for (const dir of temporaries) dropTemporary(dir);
     }
   }
   return { sha, built: done, upToDate: false };
@@ -857,7 +934,7 @@ export function installLaunchd({
     return { plistPath, removed: true };
   }
   const searchPath = [...new Set([...cargoDirs({ ...env, HOME: env.HOME ?? home }), path.join(home, ".cargo", "bin"), ...SYSTEM_PATH])].join(":");
-  const environment = { ARDIA_WARM_ROOT: paths.root, ARDIA_WARM_MAIN_APP: paths.app, ARDIA_WARM_WORKTREE: paths.worktree };
+  const environment = { ARDIA_WARM_ROOT: paths.root, ARDIA_WARM_MAIN_APP: paths.app, ARDIA_WARM_WORKTREE: paths.worktree, ...(env.ARDIA_BUILD_FOLDER_IDLE_HOURS && { ARDIA_BUILD_FOLDER_IDLE_HOURS: String(idleHoursFrom(env)) }) };
   const plist = launchdPlist({ ...launchdScript(script), interval, log: paths.log, profiles, app, path: searchPath, environment });
   if (dryRun) return { plistPath, plist, dryRun: true };
   fs.mkdirSync(agentsDir, { recursive: true });

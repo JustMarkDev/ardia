@@ -528,7 +528,7 @@ jobs:
             smoke) set -- scripts/release/{appcast,gpui-smoke,preflight,publish}.test.mjs ;;
             release) set -- scripts/release/!(appcast|gpui-smoke|preflight|publish).test.mjs ;;
             tools)
-              set -- scripts/{agent/{build-folders,locked,run,warm-main},lib/{app-copy,cargo-path,pid},symbols/symbols,test-lab/test-lab}.test.mjs \
+              set -- scripts/{agent/{build-folders,locked,reclaim-folders,run,warm-main},lib/{app-copy,cargo-path,pid},symbols/symbols,test-lab/test-lab}.test.mjs \
                 scripts/benchmarks/desktop/{pgo-train,quick-gate,speedometer,stable-gate}.test.mjs ;;
             desktop)
               set -- scripts/ci/{select-root-tests,workflow-paths,promises}.test.mjs \

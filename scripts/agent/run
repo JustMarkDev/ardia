@@ -456,6 +456,7 @@ if ! (set -o pipefail && git ls-files -z | xargs -0 touch -h); then
 fi
 [ "$warm_seed" != 0 ] && [ -f scripts/lib/warm-seed.sh ] && . scripts/lib/warm-seed.sh && ARDIA_WARM_SEED=1 ardia_warm_prepare "$CARGO_TARGET_DIR"
 [ -x scripts/agent/build-folders ] && scripts/agent/build-folders --prune "$CARGO_TARGET_DIR"
+[ -f scripts/lib/warm-seed.sh ] && . scripts/lib/warm-seed.sh && ardia_mark_disposable "$CARGO_TARGET_DIR"
 : >"$run/began"
 case $artifact in
   target/?*)
@@ -468,6 +469,7 @@ case $artifact in
 esac
 "$@"
 status=$?
+declare -F ardia_mark_disposable >/dev/null && ardia_mark_disposable "$CARGO_TARGET_DIR"
 case $artifact in
   target/?*)
     built="$CARGO_TARGET_DIR/${artifact#target/}"
