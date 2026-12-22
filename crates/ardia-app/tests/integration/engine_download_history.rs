@@ -405,3 +405,73 @@ fn a_listing_asked_for_before_a_removal_never_forgets_that_removal() {
         "a listing asked for before the removal can't say the engine let it go"
     );
 }
+
+fn show_downloads(h: &Harness, shown: bool) {
+    let popover = shown.then_some(ardia_state::windows::Popover::Downloads);
+    h.app
+        .dispatch_action(Action::SetPopover {
+            window: h.window(),
+            popover,
+        })
+        .expect("the panel toggles");
+    h.pump();
+}
+
+#[test]
+fn opening_downloads_asks_the_engine_again_for_downloads_the_app_missed() {
+    let dir = tempfile::tempdir().expect("dir");
+    let history = Arc::new(Mutex::new(Vec::new()));
+    let loaded = Arc::new(AtomicBool::new(false));
+    let h = launch_loading(dir.path(), &history, &loaded);
+    settle(&h, |h| lists(h) > 0, "never listed");
+    assert!(
+        listed(&h).is_empty(),
+        "the launch answer came before the history loaded"
+    );
+    *history.lock() = (0..6).map(row).collect();
+    loaded.store(true, Ordering::SeqCst);
+    let asked = lists(&h);
+    show_downloads(&h, true);
+    settle(
+        &h,
+        |h| listed(h).len() == 6,
+        "opening Downloads never asked again",
+    );
+    assert_eq!(lists(&h), asked + 1);
+    h.pump();
+    assert_eq!(lists(&h), asked + 1, "an open panel asks once");
+    show_downloads(&h, false);
+    history.lock().push(row(6));
+    show_downloads(&h, true);
+    settle(&h, |h| listed(h).len() == 7, "reopening never asked again");
+}
+
+#[test]
+fn opening_the_downloads_page_asks_the_engine_again() {
+    let dir = tempfile::tempdir().expect("dir");
+    let history = Arc::new(Mutex::new(Vec::new()));
+    let h = launch(dir.path(), &history);
+    settle(&h, |h| lists(h) > 0, "never listed");
+    *history.lock() = (0..3).map(row).collect();
+    h.app
+        .dispatch_action(Action::NewTab {
+            window: h.window(),
+            tab: ardia_state::actions::NewTab {
+                url: Some("ardia://downloads".into()),
+                ..ardia_state::actions::NewTab::default()
+            },
+        })
+        .expect("the page opens");
+    settle(
+        &h,
+        |h| listed(h).len() == 3,
+        "the downloads page never asked again",
+    );
+    history.lock().push(row(3));
+    show_downloads(&h, true);
+    settle(
+        &h,
+        |h| listed(h).len() == 4,
+        "the panel opened beside the page never asked again",
+    );
+}

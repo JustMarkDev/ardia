@@ -360,6 +360,7 @@
     "usage_counts.download_trash_unrecorded_by_path": "Move to Trash requests for a download with no recorded file, from before downloads recorded their file or from the engine's history, moved by path after checking it is a regular file and not a link",
     "usage_counts.downloads_hidden_from_engine_history": "Downloads in the engine's history kept off the list because the person removed them, or because they predate the app recording what it lists",
     "usage_counts.downloads_listed_from_engine_history": "Downloads from the engine's history that a listing added to the app's list (earlier sessions the app had lost, or downloads whose events never arrived); a jump after an update is the history coming back",
+    "usage_counts.downloads_relisted_on_open": "Times opening the Downloads panel or page asked the engine for its downloads again",
     "usage_counts.downloads_removed_from_engine_history": "Downloads removed or cleared from the list that were also removed from the engine's history, so they don't come back at the next launch",
     "usage_counts.downloads_started_in_no_window": "New downloads that no open window lists; should stay near zero",
     "usage_counts.dropped_crx_from_pages": ".crx files dropped on a web page and handed to the same copy-then-install path as a drop on the window",

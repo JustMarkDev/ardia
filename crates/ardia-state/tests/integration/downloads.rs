@@ -529,10 +529,13 @@ fn removing_or_clearing_hands_back_the_rows_for_the_engine_to_forget() {
     );
     assert!(gone(w.act(Action::ClearDownloads { window: None })).is_empty());
     let mark = |w: &mut World, through| {
-        w.act(Action::NoteEngineDownloadsListed {
-            profile: "/d/Default".into(),
-            through,
-        })
+        w.act(Action::NoteEngineDownloadsListed(
+            ardia_state::downloads::EngineListing {
+                profile: "/d/Default".into(),
+                through: Some(through),
+                heard: Vec::new(),
+            },
+        ))
     };
     assert!(!mark(&mut w, 20.0).changes.is_empty());
     assert!(mark(&mut w, 20.0).changes.is_empty() && mark(&mut w, 10.0).changes.is_empty());
@@ -587,4 +590,39 @@ fn a_removed_engine_download_waits_for_the_engine_to_let_it_go() {
         .is_empty()
     );
     assert!(w.state.downloads.engine_removals().is_empty());
+}
+
+#[test]
+fn a_listing_marks_restored_rows_heard_once_without_copying_per_row() {
+    let id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+    let mut state = World::new().state;
+    state.downloads = std::sync::Arc::new(ardia_state::downloads::DownloadList::from_saved(vec![
+        download(id, Some(""), None, "failed"),
+    ]));
+    let same = state.downloads.get(id).expect("restored").clone();
+    let store =
+        ardia_state::BrowserStore::in_memory(state, ardia_state::ids::IdGen::with_launch("heard"));
+    let before = store.snapshot().downloads.clone();
+    store
+        .dispatch(Action::UpsertDownload {
+            download: Box::new(same),
+        })
+        .expect("dispatched");
+    assert!(
+        std::sync::Arc::ptr_eq(&before, &store.snapshot().downloads),
+        "an identical report leaves the list as it was, with no copy"
+    );
+    store
+        .dispatch(Action::NoteEngineDownloadsListed(
+            ardia_state::downloads::EngineListing {
+                profile: String::new(),
+                through: None,
+                heard: vec![id.to_owned(), "not-listed".to_owned()],
+            },
+        ))
+        .expect("dispatched");
+    assert!(
+        !store.snapshot().downloads.restored_unheard(id),
+        "the listing marks every row it reported as heard, and the store keeps it"
+    );
 }

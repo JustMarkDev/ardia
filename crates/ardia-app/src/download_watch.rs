@@ -77,6 +77,24 @@ pub fn downloads_panel_opens_for(
     Some((window.clone(), held))
 }
 
+pub fn downloads_shown(state: &BrowserState) -> std::collections::HashSet<(String, bool)> {
+    let mut shown = std::collections::HashSet::new();
+    for (id, window) in state.windows.iter() {
+        if window.chrome.popover == Some(Popover::Downloads) {
+            shown.insert((id.to_string(), false));
+        }
+        if state.active_tab(id.as_str()).is_some_and(|tab| {
+            matches!(
+                ardia_ui::InternalPage::of(&tab.url),
+                Some(ardia_ui::InternalPage::Downloads)
+            )
+        }) {
+            shown.insert((id.to_string(), true));
+        }
+    }
+    shown
+}
+
 pub fn closes_little_on_download(
     kind: WindowKind,
     tabs_in_window: usize,
@@ -241,6 +259,7 @@ impl AppCoordinator {
 
     pub(crate) fn watch_engine_downloads(&self) {
         let state = self.store.snapshot();
+        self.relist_when_downloads_open(&state);
         let needs_check = {
             let bridge = self.bridge.lock();
             !bridge.downloads_relist_pending.is_empty()
@@ -270,6 +289,25 @@ impl AppCoordinator {
             } else if self.bridge.lock().downloads_watched.insert(dir.clone()) {
                 self.list_engine_downloads(engine, dir, true);
             }
+        }
+    }
+
+    fn relist_when_downloads_open(&self, state: &BrowserState) {
+        let shown = downloads_shown(state);
+        let opened = {
+            let mut bridge = self.bridge.lock();
+            if bridge.downloads_watched.is_empty() {
+                return;
+            }
+            let opened = shown
+                .iter()
+                .any(|surface| !bridge.downloads_shown.contains(surface));
+            bridge.downloads_shown = shown;
+            opened
+        };
+        if opened {
+            ardia_telemetry::counts::count("downloads_relisted_on_open");
+            self.relist_engine_downloads();
         }
     }
 
@@ -314,15 +352,27 @@ impl AppCoordinator {
                     let through = listed_through(&answer, &items);
                     let listed_ids: std::collections::HashSet<String> =
                         items.iter().map(|item| item.id.clone()).collect();
+                    let known: std::collections::HashMap<&str, &Download> = after
+                        .items()
+                        .iter()
+                        .filter(|_| !first)
+                        .map(|row| (row.id.as_str(), row))
+                        .collect();
                     let (mut added, mut hidden) = (0, 0);
                     for item in items.into_iter().rev() {
+                        let download = state_download(Some(dir.clone()), &item);
+                        if known
+                            .get(item.id.as_str())
+                            .is_some_and(|row| relisted_unchanged(row, &download))
+                        {
+                            continue;
+                        }
                         if !std::sync::Arc::ptr_eq(&before, &after)
                             && changed_during_list(&before, &after, &item.id)
                         {
                             continue;
                         }
                         let shown = me.store().snapshot().downloads.clone();
-                        let download = state_download(Some(dir.clone()), &item);
                         if !shown.adopts_from_engine(&download) {
                             hidden += 1;
                             continue;
@@ -340,12 +390,13 @@ impl AppCoordinator {
                     if through.is_some() {
                         me.retry_engine_removals(&dir, &listed_ids, &before);
                     }
-                    if let Some(through) = through {
-                        me.dispatch_quietly(Action::NoteEngineDownloadsListed {
+                    me.dispatch_quietly(Action::NoteEngineDownloadsListed(
+                        ardia_state::downloads::EngineListing {
                             profile: dir,
                             through,
-                        });
-                    }
+                            heard: listed_ids.into_iter().collect(),
+                        },
+                    ));
                 }
                 Err(problem) => {
                     log::warn!("the engine's downloads weren't listed: {problem}");
@@ -415,6 +466,20 @@ fn keeps_saved_destination(saved: &Download, listed: &Download, moved_by_mover: 
         && saved.path != listed.path
 }
 
+fn relisted_unchanged(row: &Download, listed: &Download) -> bool {
+    if row.is_active() || row.state != listed.state {
+        return false;
+    }
+    let mut same = listed.clone();
+    if keeps_saved_destination(row, listed, false) {
+        same.path.clone_from(&row.path);
+        same.filename.clone_from(&row.filename);
+    }
+    same.file.clone_from(&row.file);
+    same.extra.clone_from(&row.extra);
+    same == *row
+}
+
 fn changed_during_list(before: &DownloadList, after: &DownloadList, id: &str) -> bool {
     before.get(id) != after.get(id)
         || before.was_removed(id) != after.was_removed(id)
@@ -425,7 +490,7 @@ fn relisted_still_applies(downloads: &DownloadList, item: &DownloadItem) -> bool
     let listed_active = ardia_state::downloads::DownloadState::from_key(&item.state)
         == Some(ardia_state::downloads::DownloadState::Downloading);
     match downloads.get(&item.id) {
-        Some(row) => row.is_active() || !listed_active || downloads.restored_interrupted(&item.id),
+        Some(row) => row.is_active() || !listed_active || downloads.restored_unheard(&item.id),
         None => !downloads.was_removed(&item.id) && !downloads.has_ended(&item.id),
     }
 }
@@ -728,11 +793,22 @@ mod tests {
         .remove(0);
         let restored = DownloadList::from_saved(vec![saved("downloading")]);
         assert!(relisted_still_applies(&restored, &running));
-        let failed = DownloadList::from_saved(vec![saved("failed")]);
+        let loaded = DownloadList::from_saved(vec![saved("downloading").saved()]);
         assert!(
-            !relisted_still_applies(&failed, &running),
-            "a failure the list saw stays"
+            relisted_still_applies(&loaded, &running),
+            "the loader writes a running row as failed, and the engine still says it runs"
         );
+        let finished = saved("finished");
+        let mut moved = finished.clone();
+        moved.path = "/moved/kept.bin".into();
+        assert!(relisted_unchanged(&finished, &finished));
+        assert!(
+            relisted_unchanged(&moved, &finished),
+            "a file Ardia moved keeps its own path, so its row is unchanged"
+        );
+        assert!(!relisted_unchanged(&saved("failed"), &finished));
+        let active = saved("downloading");
+        assert!(!relisted_unchanged(&active, &active));
         let mut seen = restored;
         seen.upsert(saved("failed"));
         assert!(
