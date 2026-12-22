@@ -7,9 +7,12 @@ mod history;
 mod incremental;
 pub use incremental::IncrementalIndex;
 mod matches;
+mod page_key;
 mod session;
 mod top;
 use matches::{Planes, QueryFilter};
+pub use page_key::{document_key, page_key, route_of, with_root_slash};
+use page_key::{plain_fragment, with_host_case};
 pub use session::SuggestionSession;
 use session::{Hit, Queries, Tabs};
 use std::ops::Range;
@@ -218,36 +221,6 @@ pub struct OpenTabRow<'a> {
     pub favicon: Option<&'a str>,
 }
 
-pub fn document_key(url: &str) -> &str {
-    let doc = url.split('#').next().unwrap_or(url);
-    doc.strip_suffix('/').unwrap_or(doc)
-}
-
-pub fn route_of(url: &str) -> &str {
-    url.find('#')
-        .and_then(|at| url.get(at..))
-        .filter(|fragment| fragment.starts_with("#/") || fragment.starts_with("#!/"))
-        .unwrap_or("")
-}
-
-pub fn page_key(url: &str) -> String {
-    format!("{}{}", document_key(url), route_of(url))
-}
-
-fn plain_fragment(url: &str) -> &str {
-    url.find('#')
-        .and_then(|at| url.get(at..))
-        .filter(|fragment| !fragment.starts_with("#/") && !fragment.starts_with("#!/"))
-        .unwrap_or("")
-}
-
-pub fn with_root_slash(url: &str) -> String {
-    match crate::url::web_origin(url) {
-        Some((origin, tail)) if !tail.starts_with('/') => format!("{origin}/{tail}"),
-        _ => url.to_owned(),
-    }
-}
-
 fn visit_age_ms(now: Millis, last: Millis) -> Millis {
     now.saturating_sub(last).max(0)
 }
@@ -429,6 +402,7 @@ struct QueryToken {
 struct Query {
     q_finder: Finder<'static>,
     spaced_q: Finder<'static>,
+    line_q: Finder<'static>,
     q_at_least_2_chars: bool,
     tokens: Vec<QueryToken>,
     needle: Finder<'static>,
@@ -473,6 +447,7 @@ impl Query {
             word: is_word(q),
             q_at_least_2_chars: q.chars().count() >= 2,
             spaced_q: finder(&format!(" {q}")),
+            line_q: finder(&format!("\n{q}")),
             needle,
             tokens,
             q_finder: finder(q),
@@ -483,6 +458,10 @@ impl Query {
         self.segment_starts
             .as_ref()
             .is_some_and(|[a, b]| has(shown, a) || has(shown, b))
+    }
+
+    fn starts_a_name(&self, c: &Candidate, at: usize) -> bool {
+        at == 0 || (self.q_at_least_2_chars && !c.renamed && has(&c.title_lower, &self.line_q))
     }
 
     fn score_words(&self, c: &Candidate) -> f64 {
@@ -501,7 +480,7 @@ impl Query {
             }
         }
         match self.q_finder.find(title.as_bytes()) {
-            Some(0) => s += 40.0,
+            Some(at) if self.starts_a_name(c, at) => s += 40.0,
             Some(_) => s += 20.0,
             None => {}
         }
@@ -742,7 +721,7 @@ fn suggest(
     options: &SuggestOptions<'_>,
     cache: Option<&mut Queries>,
 ) -> SuggestionResult {
-    let query = raw.trim();
+    let query = crate::url::trim_typed(raw);
     let provider_scope = options
         .scope
         .is_some_and(|scope| scope.kind == ScopeKind::Provider);
@@ -799,6 +778,7 @@ fn suggest(
     let mut pages = Top::new(options.limit.saturating_add(1));
     let mut leading = Top::new(LEADING_ROWS);
     let mut tab_count = 0;
+    let mut copies: HashMap<&str, [Ranked<'_>; 2]> = HashMap::new();
     let mut inline: Option<Ranked<'_>> = None;
     let by_segment = q.contains('/');
     let mut segments: HashMap<&str, Segment<'_>> = HashMap::new();
@@ -908,6 +888,16 @@ fn suggest(
                 inline = Some(ranked);
             }
         }
+        if c.renamed && tabs.on_one_page(&c.key) {
+            let [page, lead] = copies.entry(c.key.as_ref()).or_insert([ranked; 2]);
+            if ranked.page_key() < page.page_key() {
+                *page = ranked;
+            }
+            if ranked.tab_key() < lead.tab_key() {
+                *lead = ranked;
+            }
+            continue;
+        }
         if tab.is_some() {
             leading.push(ranked.tab_key(), ranked);
             tab_count += 1;
@@ -919,6 +909,11 @@ fn suggest(
                 inline_floor = best.s.min(worst.s);
             }
         }
+    }
+    for [page, lead] in copies.into_values() {
+        pages.push(page.page_key(), page);
+        leading.push(lead.tab_key(), lead);
+        tab_count += 1;
     }
     let mut segment_cut = false;
     let mut segment_folder: Option<&Candidate> = None;
@@ -991,9 +986,9 @@ fn suggest(
             .flatten()
     };
     let known = |url: &str| -> Option<(Suggestion, bool)> {
-        let c = index
-            .pages
-            .get(*index.by_key.get(page_key(url).as_str())?)?;
+        let (url, at) = with_host_case(url, |url| index.by_key.get(page_key(url).as_str()))?;
+        let url = url.as_ref();
+        let c = index.pages.get(*at)?;
         let opened = with_root_slash(url);
         if with_root_slash(&c.url) == opened {
             return Some((c.row(None), false));
@@ -1641,6 +1636,26 @@ mod tests {
             "{:?}",
             result.items
         );
+    }
+
+    #[test]
+    fn a_typed_address_with_capitals_in_its_host_shows_the_saved_page() {
+        for typed in [
+            "News.YCombinator.com/",
+            "NEWS.YCOMBINATOR.COM",
+            "HTTPS://News.YCombinator.com/",
+        ] {
+            let rows = suggest(typed, &[]).items;
+            let Some(Suggestion::Page { url, title, .. }) = rows.first() else {
+                panic!("{typed}: {rows:?}");
+            };
+            assert_eq!(
+                (url.as_str(), title.as_str()),
+                ("https://news.ycombinator.com/", "Hacker News")
+            );
+        }
+        let kept = suggest("https://User:Pw@News.YCombinator.com/", &[]).items;
+        assert_eq!(kept[0].url(), Some("https://User:Pw@News.YCombinator.com/"));
     }
 
     #[test]

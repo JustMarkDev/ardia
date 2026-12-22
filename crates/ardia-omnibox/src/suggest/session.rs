@@ -165,9 +165,12 @@ impl Tabs {
     }
 
     pub(super) fn open_at(&self, url: &str, literal: bool) -> Option<Suggestion> {
-        let opened = with_root_slash(url);
+        let (url, id) = with_host_case(url, |url| {
+            self.preferred.get(page_key(&with_root_slash(url)).as_str())
+        })?;
+        let opened = with_root_slash(&url);
         let key = page_key(&opened);
-        let keyed = self.rows.get(self.preferred.get(key.as_str())?)?;
+        let keyed = self.rows.get(id)?;
         let fragment = plain_fragment(&opened);
         let document = |url: &str| with_root_slash(url.split('#').next().unwrap_or(url));
         let same = |t: &&Open| {
@@ -185,6 +188,10 @@ impl Tabs {
             })
             .or_else(|| (fragment.is_empty() && !literal).then_some(keyed))?;
         Some(shown.page(opened, &shown.row.title))
+    }
+
+    pub(super) fn on_one_page(&self, key: &str) -> bool {
+        self.duplicates.contains_key(key)
     }
 
     pub(super) fn guessed(&self, guess: &str) -> Option<Suggestion> {

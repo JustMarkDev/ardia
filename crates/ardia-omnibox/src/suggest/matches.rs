@@ -25,7 +25,7 @@ impl Query {
             _ => 0.0,
         };
         match ti {
-            Some(0) => s += 40.0,
+            Some(at) if self.starts_a_name(c, at) => s += 40.0,
             Some(_) if long => s += 20.0,
             _ if !long && self.word && has(&c.title_words, &self.spaced_q) => s += 20.0,
             _ => {}
