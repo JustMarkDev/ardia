@@ -1,8 +1,9 @@
+import { CRASHED_VERSION_SQL } from "../../lib/crash-version";
 import { DATA_START_MS, windowFor, type RangeKey } from "../../lib/range";
 import { compareVersions } from "../../lib/versions";
 import { num, query, str } from "../clickhouse";
 import { APP_EVENTS_SQL, OTEL_APP_SOURCE, at, otelDateSpan, otelLogs } from "../sql";
-import { healthVersionRows } from "./health-rows";
+import { earliestVersions, healthVersionRows } from "./health-rows";
 
 const FRAMES = `arrayReverse(JSONExtractArrayRaw(LogAttributes['$exception_list'], 1, 'stacktrace', 'frames'))`;
 const OWN_FRAMES = `arrayFilter(f -> JSONExtractBool(f, 'in_app'), ${FRAMES})`;
@@ -31,7 +32,7 @@ export async function healthVersions(range: RangeKey, signal?: AbortSignal) {
       signal,
     ),
     query(
-      `SELECT if(LogAttributes['crashed_version'] != '', LogAttributes['crashed_version'], toString(AppVersion)) AS v, ${MECHANISM} = 'native_crash' AS native, ${TYPE} AS type,
+      `SELECT ${CRASHED_VERSION_SQL} AS v, ${MECHANISM} = 'native_crash' AS native, ${TYPE} AS type,
          if(native, arrayStringConcat(arraySlice(arrayCompact(arrayMap(${FRAME_NAME}, ${OWN_FRAMES})), 1, 3), ' ← '), ${VALUE}) AS signature,
          count(), countIf(Timestamp >= ${at(w.start)}), uniq(DistinctId), uniqIf(DistinctId, Timestamp >= ${at(w.start)}),
          min(toUnixTimestamp64Milli(Timestamp)), max(toUnixTimestamp64Milli(Timestamp)),
@@ -65,12 +66,7 @@ export async function healthVersions(range: RangeKey, signal?: AbortSignal) {
   }));
 
   const key = (g: { native: boolean; type: string; signature: string }) => `${g.native ? "n" : "j"}|${g.type}|${g.signature}`;
-  const earliest = new Map<string, string>();
-  for (const g of groups) {
-    const k = key(g);
-    const seen = earliest.get(k);
-    if (!seen || compareVersions(g.version, seen) < 0) earliest.set(k, g.version);
-  }
+  const earliest = earliestVersions(groups.map((g) => ({ key: key(g), version: g.version })));
 
   const signatures = new Map<string, { key: string; native: boolean; type: string; signature: string; signal: string; message: string; count: number; people: number; total: number; firstSeen: number; lastSeen: number; firstVersion: string; versions: { version: string; count: number }[]; crashFrames: string[]; ownFrames: string[]; who: string[] }>();
   for (const g of groups) {

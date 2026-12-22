@@ -100,6 +100,7 @@ test("buildQueries always filters telemetry.events on event, desktop app source,
   });
   assert.ok(queries[1].includes("properties['crashed_version']"), "crash totals must attribute native crashes via crashed_version fallback");
   assert.ok(queries[2].includes("properties['crashed_version']"), "top crashes must attribute native crashes via crashed_version fallback");
+  for (const sql of queries.slice(1, 3)) assert.match(sql, /properties\['source'\] = 'native_crash', 'unknown', properties\['\$app_version'\]\) = '0\.2\.52-nightly\.2'/, "a crash with no version never counts for the build that sent it");
   assert.doesNotMatch(queries[2], /substring\(properties\['\$exception_values'\]/, "top crashes must not pre-truncate $exception_values JSON before decoding");
 });
 

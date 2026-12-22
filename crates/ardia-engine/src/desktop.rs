@@ -1905,6 +1905,11 @@ impl<T: DesktopTransport> DesktopEngine<T> {
             .map(str::to_owned)
     }
 
+    pub fn host_keeps_crashes_in_profile(&self) -> bool {
+        self.host_info()
+            .is_ok_and(|info| info.get("crashesStayInProfile") == Some(&Value::Bool(true)))
+    }
+
     pub fn stop(&self) {
         if self.on_owner().is_err() {
             return;

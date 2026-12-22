@@ -45,7 +45,7 @@ mod tests {
 
     use ardia_app::cli::{CliOutcome, parse};
 
-    use crate::platform::launch::{check_profile_folder, launch_args};
+    use crate::platform::launch::{launch_args, shared_profile};
 
     fn retitled_by_chromium(typed: &[String]) -> Vec<OsString> {
         let title = typed.join(" ");
@@ -93,7 +93,7 @@ mod tests {
                 retitled_by_chromium(&typed),
             ));
             assert_eq!(config.chromium_data_dir(), earlier, "{extra:?}");
-            assert!(check_profile_folder(&config, earlier.to_str()).is_ok());
+            assert!(shared_profile(&config, earlier.to_str()).is_ok());
             assert_eq!(
                 config.open_urls.is_empty(),
                 !extra.contains(&"https://example.com/"),
@@ -103,6 +103,6 @@ mod tests {
         let mut typed = launcher;
         typed.push("--enable-logging".to_owned());
         let retitled = parsed(launch_args(None, retitled_by_chromium(&typed)));
-        assert!(check_profile_folder(&retitled, earlier.to_str()).is_err());
+        assert!(shared_profile(&retitled, earlier.to_str()).is_err());
     }
 }

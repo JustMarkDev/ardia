@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ardia_engine::engine_api::ArdiaEngineApi;
 
-use launch::{check_profile_folder, launch_args};
+use launch::{crash_profile, launch_args, shared_profile};
 
 #[cfg_attr(unix, path = "linux.rs")]
 #[cfg_attr(windows, path = "windows.rs")]
@@ -40,11 +40,16 @@ pub(crate) unsafe fn start(api: *const ArdiaEngineApi) -> anyhow::Result<()> {
             host,
         })
     });
-    let config = ardia_app::hosted_desktop::launch_config(launch_args(
+    let mut config = ardia_app::hosted_desktop::launch_config(launch_args(
         engine.host_launch_args(),
         std::env::args_os(),
     ));
-    check_profile_folder(&config, engine.host_user_data_dir().as_deref())?;
+    let profile = shared_profile(&config, engine.host_user_data_dir().as_deref())?;
+    config.crash_profile = crash_profile(
+        cfg!(windows),
+        profile,
+        engine.host_keeps_crashes_in_profile(),
+    );
     ardia_app::hosted_desktop::start(engine, app, config)
 }
 

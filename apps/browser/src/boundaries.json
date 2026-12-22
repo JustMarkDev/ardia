@@ -79,6 +79,23 @@
       "detected": false
     },
     {
+      "id": "native-crash:minidump",
+      "source": "native",
+      "guard": "Linux and Windows crash dumps, read only from inside the profile the engine reports it opened. Linux also needs the crash handler to have been given that same folder by ardia-launch, which picks it by the app's own rule, and Windows reads only with an engine that keeps every launch's dumps in its own profile and nothing when dumps were sent elsewhere, so no launch reads another profile's crashes. Each scan opens at most 512 files and 256 MiB, skips any over 32 MiB, keeps the newest five browser and five helper crashes and resumes after the last file it finished with, separately for each folder; a file it can't read yet holds the rest for at most five scans. Every offset, count, text length and stack step is bounded, and so is the text read from all annotations together. Only the module and offset of a frame, the signal or exception code, process kind, uptime, version and build IDs are kept: never memory, folders, annotations or an unknown library's name. It is sent once, through the same consent as a Mac crash report, and never for a crash from while sharing was off.",
+      "checks": [
+        "crates/ardia-telemetry/src/native_crash/minidump/tests.rs#every_cut_and_every_damaged_byte_is_read_without_a_panic",
+        "crates/ardia-telemetry/src/native_crash/minidump/tests.rs#a_chain_of_repeated_return_addresses_stops_at_the_step_limit",
+        "crates/ardia-telemetry/src/native_crash/minidump/tests.rs#notes_shared_by_every_module_are_read_only_up_to_the_budget",
+        "crates/ardia-app/src/hosted_desktop/linux.rs#the_launcher_and_the_app_agree_on_the_crash_folder_for_every_way_to_name_one",
+        "crates/ardia-telemetry/src/native_crash/minidump/tests.rs#nothing_from_memory_folders_or_annotations_leaves_with_a_crash",
+        "crates/ardia-telemetry/src/native_crash/dump_scan/tests.rs#malformed_dumps_and_helper_crashes_never_hide_a_browser_crash",
+        "crates/ardia-telemetry/src/native_crash/dump_folder.rs#linux_reads_only_the_folder_the_launcher_gave_this_profile",
+        "crates/ardia-telemetry/tests/integration/consent.rs#no_launch_sends_a_crash_from_another_profile_on_linux_or_windows",
+        "crates/ardia-telemetry/tests/integration/consent.rs#a_crash_dump_written_while_sharing_was_off_is_never_sent"
+      ],
+      "detected": false
+    },
+    {
       "id": "chromium-page-message:appBadge",
       "source": "frame",
       "guard": "Main frame only, browser-verified origin; sets the badge for that origin's installed app",

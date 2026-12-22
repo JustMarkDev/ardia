@@ -1,6 +1,12 @@
+pub mod dump_folder;
+mod dump_scan;
 mod layout;
+pub mod minidump;
+mod sending;
 
+pub use dump_scan::{report_new_dumps, trust_dumps_from_now_on};
 pub use layout::{LayoutWrites, layout_writes_note, save_layout_exception};
+pub use sending::report_new;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -43,6 +49,7 @@ pub const THIRD_PARTY_IMAGE: &str = "third party";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Report {
+    pub file_name: String,
     pub pid: Option<u64>,
     pub time: f64,
     pub file_time: f64,
@@ -89,11 +96,15 @@ macro_rules! pattern {
 
 pattern!(
     our_images,
-    r"^(Ardia|ArdiaCore|ArdiaShell|Chromium Framework|Expo|ExpoModulesCore|React|hermes|RCT|Sparkle|ardia$|chrome$|chrome_crashpad_handler$|lib(?:EGL|GLESv2|vk_swiftshader|vulkan|qt5_shim|qt6_shim)\.so)"
+    r"^(Ardia|ArdiaCore|ArdiaShell|Chromium Framework|Expo|ExpoModulesCore|React|hermes|RCT|Sparkle|ardia$|chrome$|chrome_crashpad_handler$|chrome(?:[_ ]elf)?\.dll$|libardia[_ ]app\.so$|lib(?:EGL|GLESv2|vk_swiftshader|vulkan|qt5_shim|qt6_shim)\.so)"
 );
 pattern!(
     system_path,
     r"^/(?:System/(?:Library|iOSSupport|DriverKit|Cryptexes)/|System/Volumes/Preboot/Cryptexes/|usr/lib/|usr/lib64/|usr/libexec/|Library/Apple/|lib/|lib64/)"
+);
+pattern!(
+    linux_system_library,
+    r"^(?:linux-(?:vdso|gate)|ld-linux[a-z0-9_-]*|lib(?:c|m|dl|rt|pthread|util|resolv|gcc_s|stdc\+\+|glib-2|gobject-2|gio-2|gmodule-2|gtk-[34]|gdk-3|gdk_pixbuf-2|cairo|pango[a-z0-9-]*|harfbuzz|fontconfig|freetype|dbus-1|atk[a-z0-9-]*|atspi|nss3|nssutil3|nspr4|smime3|softokn3|freebl3|X[A-Za-z0-9-]*|xcb[a-z0-9-]*|xkbcommon[a-z0-9-]*|wayland-[a-z]+|drm[a-z_]*|gbm|GL[A-Za-z0-9]*|EGL[A-Za-z0-9_]*|vulkan[a-z0-9_]*|gallium[a-z0-9.-]*|nvidia-[a-z0-9-]+|asound|pulse[a-z-]*|pipewire-[0-9.]+|udev|systemd|cups|expat|z|ffi))[.-][a-zA-Z0-9.+-]*$"
 );
 pattern!(
     stripped_export,
@@ -911,6 +922,7 @@ pub fn parse(contents: &[u8], owner: &Owner, modified_ms: f64) -> Option<Report>
     let launched = report_time(body.get("procLaunch"));
     let captured = report_time(body.get("captureTime"));
     Some(Report {
+        file_name: String::new(),
         pid: body["pid"].as_u64(),
         time: report_time_exact(body.get("captureTime")).unwrap_or(modified_ms),
         file_time: modified_ms,
@@ -982,7 +994,9 @@ pub fn read_since(dir: &Path, since: f64, owner: &Owner) -> Vec<Report> {
             if modified <= since {
                 return None;
             }
-            parse(&std::fs::read(entry.path()).ok()?, owner, modified)
+            let mut report = parse(&std::fs::read(entry.path()).ok()?, owner, modified)?;
+            report.file_name = name;
+            Some(report)
         })
         .collect();
     reports.sort_by(|a, b| a.file_time.total_cmp(&b.file_time));
@@ -1093,47 +1107,6 @@ pub fn properties(report: &Report, now: i64) -> (Map<String, Value>, Map<String,
     );
     raw.insert("crash_images".into(), json!(found.images));
     (props, raw)
-}
-
-pub fn report_new(
-    client: &Client,
-    owner: &Owner,
-    dir: &Path,
-    consent: Option<&Consent>,
-    context: &dyn Fn(&Report) -> Map<String, Value>,
-) -> usize {
-    let since = client.saved_number("crashCursor").unwrap_or(0) as f64;
-    let mut reports = read_since(dir, since, owner);
-    layout::restore(client, &mut reports, consent);
-    let now = now_ms();
-    let mut latest = since;
-    let mut sent = 0;
-    for report in &reports {
-        latest = latest.max(report.file_time);
-        let (mut props, raw) = properties(report, now);
-        props.extend(context(report));
-        if client.capture(
-            "$exception",
-            &props,
-            consent,
-            CaptureOptions {
-                urgent: true,
-                persist: true,
-                raw: Some(raw),
-                ..CaptureOptions::default()
-            },
-        ) {
-            sent += 1;
-        }
-    }
-    let floor = client.saved_number("crashCursor").unwrap_or(0) as f64;
-    if latest > floor {
-        client.save_fields(Map::from_iter([(
-            "crashCursor".to_owned(),
-            json!(latest as i64),
-        )]));
-    }
-    sent
 }
 
 #[cfg(test)]

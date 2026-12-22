@@ -24,6 +24,7 @@ on:
       - "scripts/linux/install.sh"
       - "scripts/linux/package.py"
       - "scripts/linux/linux_formats.py"
+      - "scripts/linux/ardia-launch"
       - "scripts/linux/rpm/*.repo"
       - "scripts/windows/sign-update.mjs"
       - "scripts/release/windows-feeds.sh"
@@ -1614,6 +1615,7 @@ jobs:
             /engine/ardiacore/src/ardia/core/**/*.cc
             /engine/ardiacore/src/ardia/core/**/*.mm
             /engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js
+            /scripts/linux/ardia-launch
             /scripts/linux/rpm/*.repo
             /scripts/release/windows-feeds.sh
             /scripts/windows/sign-update.mjs

@@ -97,7 +97,7 @@ export function emittedKeys(read) {
   for (const key of phoneLaunch) {
     if (!launchFields.includes(key)) throw new Error(`Unexpected Android perf_launch.${key}`);
   }
-  for (const entry of [body(native, "report_new"), body(crash, "capture_exception")]) {
+  for (const entry of [body(telemetry("native_crash/sending"), "send"), body(crash, "capture_exception")]) {
     required(entry, /client.capture\(\s*"(\$exception)"/);
   }
   return {

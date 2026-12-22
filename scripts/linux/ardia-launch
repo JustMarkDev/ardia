@@ -165,9 +165,15 @@ named_data_dir() {
   printf '%s' "$named"
 }
 
-earlier_linux_profile() {
-  local config_home=${XDG_CONFIG_HOME:-} app_data_home=${XDG_DATA_HOME:-} named="" shell="" argument raw
+kept_linux_folder() {
+  local config_home=${XDG_CONFIG_HOME:-}
   [[ "$config_home" == /* ]] || { [[ -n "${HOME:-}" ]] || return 1; config_home="$HOME/.config"; }
+  [[ -f "$config_home/ardia/Local State" && ! -L "$config_home/ardia/Local State" ]] || return 1
+  printf '%s' "$config_home/ardia"
+}
+
+earlier_linux_profile() {
+  local app_data_home=${XDG_DATA_HOME:-} named="" shell="" argument raw
   [[ -n "$app_data_home" ]] || app_data_home="${HOME:-}/.local/share"
   for raw in "$@"; do
     argument=$(ascii_trimmed "$raw")
@@ -190,8 +196,7 @@ earlier_linux_profile() {
   elif [[ -n "${ARDIA_DATA_DIR:-}" ]]; then
     return 1
   fi
-  [[ -f "$config_home/ardia/Local State" && ! -L "$config_home/ardia/Local State" ]] || return 1
-  printf '%s' "$config_home/ardia"
+  kept_linux_folder
 }
 
 chromium_folder() {
@@ -228,11 +233,54 @@ chromium_folder() {
   fi
 }
 
+app_crash_folder() {
+  local raw argument shell="" wanted="" named="" user_data="" kept
+  local installed="${XDG_DATA_HOME:-${HOME:-}/.local/share}/ardia-gpui" data_dir=${ARDIA_DATA_DIR:-}
+  for raw in "$@"; do
+    if [[ -n "$wanted" ]]; then
+      wanted=""
+      [[ -n "$raw" && "$raw" != -?* ]] || return 1
+      argument=--data-dir=$raw
+    else
+      argument=$(ascii_trimmed "$raw")
+      [[ "$raw" == --data-dir=* ]] && argument=$raw
+    fi
+    [[ "$argument" == -- ]] && break
+    gpui_skips_launch "$argument" && return 1
+    case "$argument" in
+      --data-dir | -data-dir) wanted=1 ;;
+      --data-dir=) return 1 ;;
+      --data-dir=?* | -data-dir=?*)
+        named=${argument#*-data-dir=}
+        [[ -z "$data_dir" ]] || same_folder "$named" "$data_dir" || return 1
+        data_dir=$named
+        ;;
+      --user-data-dir=?* | -user-data-dir=?*) user_data=${argument#*-user-data-dir=} ;;
+      --ardia-shell=* | -ardia-shell=*) shell=${argument#*-ardia-shell=} ;;
+      --ardia-shell | -ardia-shell) shell="" ;;
+    esac
+  done
+  [[ "$shell" != webui && -z "$wanted" ]] || return 1
+  if [[ -n "$named" || -z "$data_dir" ]] && { [[ -z "$named" ]] || same_folder "$named" "$installed"; } &&
+    kept=$(kept_linux_folder) && { [[ -z "$user_data" ]] || same_folder "$user_data" "$kept"; }; then
+    printf '%s' "$kept"
+  else
+    [[ -n "$data_dir" ]] || data_dir=$installed
+    printf '%s' "${data_dir%/}/Chromium"
+  fi
+}
+
 if [[ -f "$here/libardia_app.so" ]] && earlier=$(earlier_linux_profile "$@"); then
   set -- "--user-data-dir=$earlier" "$@"
 fi
 
-if [[ -z "${BREAKPAD_DUMP_LOCATION:-}" ]]; then
+if [[ -f "$here/libardia_app.so" ]]; then
+  if crash_folder=$(app_crash_folder "$@"); then
+    export BREAKPAD_DUMP_LOCATION="$crash_folder/Ardia Crash Reports"
+  else
+    export BREAKPAD_DUMP_LOCATION="$(chromium_folder "$@")/Crash Reports"
+  fi
+elif [[ -z "${BREAKPAD_DUMP_LOCATION:-}" ]]; then
   for argument in "$@"; do
     [[ "$argument" == -- ]] && break
     if [[ "$argument" == --user-data-dir=?* ]]; then

@@ -245,7 +245,7 @@ The bullets below that name the React Native app describe what it did, for an up
   has opened, so a profile that crashes Ardia at every start opens again on its own. Chromium's profile (bookmarks,
   history, passwords, cookies) isn't touched. #2097's recording (the app gone about 4 s after its window appears, at
   every launch after onboarding) is that shape; the launch log now kept in `Logs` says what ended it.
-- **Crash reports.** `ArdiaApp.crashReports(since)` lists the minidumps Chromium's crash handler (Crashpad) wrote after
+- **Crash reports.** The GPUI app reads `<profile>\Crashpad\reports`, where the profile is the one the engine reports (`crates/ardia-telemetry/src/native_crash/dump_folder.rs`), and nothing when `BREAKPAD_DUMP_LOCATION` is set or `host.info` doesn't say `crashesStayInProfile` (#13317). The module and `.ts` files below served the retired shell. `ArdiaApp.crashReports(since)` lists the minidumps Chromium's crash handler (Crashpad) wrote after
   `since` (milliseconds), so the telemetry owner's native-crash report (`reportNativeCrashes`, the same consent as the
   Mac and Linux) can name what ended a run on the next launch. It used to answer an empty list, so a Windows crash left
   no report (#3664). `CrashDumps.h` does the work and uses only the standard library, so a test compiles it on any

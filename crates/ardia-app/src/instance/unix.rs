@@ -863,6 +863,7 @@ mod tests {
             framework: None,
             named_engine_dir: None,
             kept_engine_dir: None,
+            crash_profile: None,
         };
         assert_eq!(
             leave_for_later(&config(&["https://example.com/a"]), Some(&queue), "Ardia"),

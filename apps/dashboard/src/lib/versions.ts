@@ -5,6 +5,8 @@ export const DAILY_COUNT_START_MS = Date.UTC(2026, 9, 25);
 export const isNightly = (version: string) => version.includes("-nightly");
 
 export function compareVersions(a: string, b: string) {
+  const [knownA, knownB] = [/^\d/.test(a), /^\d/.test(b)];
+  if (!knownA || !knownB) return knownA === knownB ? 0 : knownA ? 1 : -1;
   const parse = (v: string) => {
     const [core = "", pre = ""] = v.split("-nightly.");
     return [...core.split(".").map(Number), pre ? Number(pre) : Number.POSITIVE_INFINITY];

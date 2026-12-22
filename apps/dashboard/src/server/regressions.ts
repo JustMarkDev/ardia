@@ -1,3 +1,4 @@
+import { CRASHED_VERSION_SQL } from "../lib/crash-version.ts";
 import { identityOf } from "../lib/identity";
 import { THRESHOLDS } from "../lib/thresholds";
 import { compareVersions, isNightly } from "../lib/versions";
@@ -49,7 +50,7 @@ const USABLE = "toFloat64OrZero(LogAttributes['usable_ms'])";
 const WARM_LAUNCH = "(LogAttributes['first_of_version'] = 'false' AND LogAttributes['cold'] != 'true')";
 const FIRST_COLD_LAUNCH = "(LogAttributes['first_of_version'] = 'false' AND LogAttributes['cold_nth'] = '1')";
 const STORE_WRITE = "toFloat64OrZero(if(LogAttributes['write_p95_ms'] != '', LogAttributes['write_p95_ms'], LogAttributes['write_ms_p95']))";
-const VERSION = `if(Event = '$exception' AND LogAttributes['crashed_version'] != '', LogAttributes['crashed_version'], toString(AppVersion))`;
+export const VERSION = `if(Event = '$exception', ${CRASHED_VERSION_SQL}, toString(AppVersion))`;
 
 const samples = () => `
   SELECT v, DistinctId AS distinct_id, t.1 AS metric, t.2 AS x

@@ -99,6 +99,36 @@ Ardia asks the site itself for its icon, never a third party that would learn wh
 - A normal window drawing an icon with no profile given (the command bar, history menus) may ask any regular profile's
   local icon store. Chromium then marks that icon used in the profile that answered.
 
+## Which crashes an instance may send
+
+With sharing on, the next launch reads the crash reports the system or Ardia's crash handler left on this computer. On
+Linux and Windows it reads them only from inside the profile its engine opened, so a launch with its own data folder
+never sends the everyday app's crashes, and the everyday app never sends that launch's.
+
+- **Linux.** `ardia-launch` gives the crash handler `<profile>/Ardia Crash Reports` in the profile the app itself will
+  use, whatever `--user-data-dir` or an inherited `BREAKPAD_DUMP_LOCATION` says. A launch that doesn't run the app, or
+  that names two data folders or an empty one, leaves its crashes in `Crash Reports`, which the app never reads. A test
+  runs the launcher and the app's own rule against each other for every way to name a folder. No earlier release wrote
+  to `Ardia Crash Reports`, so nothing misplaced can be waiting there. Starting the browser binary itself, without
+  `ardia-launch`, isn't covered: it writes wherever the `BREAKPAD_DUMP_LOCATION` it inherits says (#13403).
+- **Windows.** The app reads `<profile>\Crashpad`, and only with an engine that says every launch's crashes stay in its
+  own profile (`crashesStayInProfile`). With an older engine it reads nothing, because a launch given both
+  `ARDIA_DATA_DIR` and another profile's `--user-data-dir` left its crashes in that other profile (#13317). So for each
+  profile the app notes when it first ran with such an engine, and never reads a crash written before that, however long
+  sharing has been on. A launch with an older engine starts that over. It also reads nothing when
+  `BREAKPAD_DUMP_LOCATION` sends dumps elsewhere.
+- **macOS** keeps every copy's crash reports in one folder for the user, so there a report is matched to the app by its
+  path and version, which can't tell two running copies apart (#13316).
+
+A crash from while sharing was off is never sent, then or later. If the settings don't say when sharing was turned on,
+it counts from the first time the app looks, so no older crash is sent. What's sent is the module and offset of each
+frame, the signal or exception code, the kind of process, its uptime, version and build IDs: never the report itself,
+memory, folders or an unknown library's name.
+
+A report that a full queue refused is tried again by a later scan. A report read twice keeps one event ID, so the queue
+drops the repeat, and so does the server on the same day. On Linux and Windows a dump that can't be read yet is tried in
+five scans, then passed over. On macOS an unreadable report is passed over once a newer one is sent.
+
 ## What a freeze report says
 
 With sharing on, a freeze of 0.4 seconds or more sends one `app_freeze` event. What held the main thread is two words

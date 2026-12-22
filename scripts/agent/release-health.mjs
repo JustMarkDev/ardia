@@ -127,7 +127,7 @@ export function buildQueries({ version, sinceHours = DEFAULT_SINCE_HOURS }) {
   const safeVersion = validateVersion(version);
   const safeHours = parseSinceHours(sinceHours);
   const windowClause = `timestamp > now() - INTERVAL ${safeHours} HOUR`;
-  const crashVersionExpr = "if(properties['crashed_version'] != '', properties['crashed_version'], properties['$app_version'])";
+  const crashVersionExpr = "multiIf(properties['crashed_version'] != '', properties['crashed_version'], properties['source'] = 'native_crash', 'unknown', properties['$app_version'])";
 
   return [
     [

@@ -21,7 +21,9 @@ mod process_cpu;
 mod process_work;
 mod suggest;
 
-pub use crashes::{crash_context, crash_owner, plist_string, report_native_crashes};
+pub use crashes::{
+    crash_context, crash_database, crash_owner, plist_string, report_native_crashes,
+};
 pub(crate) use engine::note_engine_counts;
 pub use engine::{gone_reason, hang_bucket, page_process_gone_props};
 pub use launch::{

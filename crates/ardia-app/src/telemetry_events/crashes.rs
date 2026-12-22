@@ -1,3 +1,7 @@
+use std::path::{Path, PathBuf};
+
+use ardia_platform::OsKind;
+use ardia_telemetry::native_crash::{self, dump_folder};
 use serde_json::{Map, Value, json};
 
 use super::running_image_uuid;
@@ -49,25 +53,48 @@ pub fn plist_string(plist: &str, key: &str) -> Option<String> {
     Some(rest[open..open + close].trim().to_owned()).filter(|s| !s.is_empty())
 }
 
+fn own_database(os: OsKind) -> Option<PathBuf> {
+    let profile = super::coordinator()?.config().crash_profile.clone()?;
+    let dump_location = std::env::var_os("BREAKPAD_DUMP_LOCATION")
+        .filter(|chosen| !chosen.is_empty())
+        .map(PathBuf::from);
+    crash_database(os, &profile, dump_location.as_deref())
+}
+
+pub fn crash_database(os: OsKind, profile: &Path, dump_location: Option<&Path>) -> Option<PathBuf> {
+    match os {
+        OsKind::Mac => None,
+        OsKind::Linux => {
+            dump_folder::linux_database(profile, dump_location, crate::cli::same_folder)
+        }
+        OsKind::Windows => dump_folder::windows_database(profile, dump_location),
+    }
+}
+
 pub fn report_native_crashes() {
     let Some(client) = ardia_telemetry::client() else {
         return;
     };
-    let Some(dir) = ardia_telemetry::native_crash::reports_dir() else {
+    let consent = crate::counted::token();
+    let os = OsKind::current();
+    if !os.is_mac() {
+        let database = own_database(os);
+        if os.is_windows() {
+            native_crash::trust_dumps_from_now_on(&client, database.as_deref());
+        }
+        if let Some(database) = database {
+            native_crash::report_new_dumps(&client, &database, consent.as_ref(), &crash_context);
+        }
+        return;
+    }
+    let Some(dir) = native_crash::reports_dir() else {
         return;
     };
     let owner = crash_owner();
     if owner.bundle.is_empty() {
         return;
     }
-    let consent = crate::counted::token();
-    ardia_telemetry::native_crash::report_new(
-        &client,
-        &owner,
-        &dir,
-        consent.as_ref(),
-        &crash_context,
-    );
+    native_crash::report_new(&client, &owner, &dir, consent.as_ref(), &crash_context);
 }
 
 pub fn crash_context(report: &ardia_telemetry::native_crash::Report) -> Map<String, Value> {

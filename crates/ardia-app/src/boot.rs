@@ -396,6 +396,7 @@ pub fn hosted_coordinator(
             data_dir: Some(config.data_dir.clone()),
             scratch: config.scratch,
             data_dir_from_env: config.data_dir_from_env,
+            crash_profile: config.crash_profile.clone(),
             force_low_power: config.overrides.force_low_power,
             favicon_dir: Some(config.data_dir.join("Favicons")),
             delays_new_tab_pages: true,
@@ -704,6 +705,7 @@ mod launch_session_counts {
             framework: None,
             named_engine_dir: None,
             kept_engine_dir: None,
+            crash_profile: None,
         }
     }
 

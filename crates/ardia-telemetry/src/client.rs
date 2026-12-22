@@ -1,3 +1,4 @@
+mod after_events;
 pub(crate) mod deferred;
 
 use std::collections::{HashSet, VecDeque};
@@ -1835,7 +1836,7 @@ fn stored_queue(path: &Path, epoch: Option<&str>) -> (Vec<QueuedEvent>, Vec<LogR
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use super::*;
@@ -2035,6 +2036,29 @@ mod tests {
             poster,
             _messages: messages,
         }
+    }
+
+    pub(crate) fn with_a_stopped_worker(
+        test: impl FnOnce(&Client, &dyn Fn(usize), &dyn Fn() -> Vec<String>),
+    ) {
+        let _serial = consent::TEST_PERIOD.lock();
+        let _scope = crate::scope::isolated();
+        let h = harness(true);
+        h.client
+            .save_fields(Map::from_iter([("crashCursor".to_owned(), json!(1))]));
+        let fill_all_but = |free: usize| {
+            while h.client.tx.try_send(Msg::Flush(None)).is_ok() {}
+            h._messages.try_iter().take(free).for_each(drop);
+        };
+        let sent = || {
+            let messages = h._messages.try_iter();
+            let events = messages.filter_map(|message| match message {
+                Msg::Event { record, .. } => Some(record.uuid),
+                _ => None,
+            });
+            events.collect()
+        };
+        test(&h.client, &fill_all_but, &sent);
     }
 
     fn event(name: &str) -> QueuedEvent {

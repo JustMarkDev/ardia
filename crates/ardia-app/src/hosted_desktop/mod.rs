@@ -27,7 +27,7 @@ pub fn launch_config(args: impl IntoIterator<Item = OsString>) -> LaunchConfig {
     launch_config_with(args, &env, platform::ENGINE_READS_ENV_DATA_DIR)
 }
 
-fn launch_config_with(
+pub(crate) fn launch_config_with(
     args: impl IntoIterator<Item = OsString>,
     env: &dyn Fn(&str) -> Option<String>,
     engine_reads_env_data_dir: bool,

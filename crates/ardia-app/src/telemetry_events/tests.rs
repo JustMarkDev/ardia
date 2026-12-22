@@ -360,6 +360,30 @@ fn a_freeze_keeps_the_signature_its_stack_gave_and_names_none_without_one() {
 }
 
 #[test]
+fn crashes_are_read_from_this_profile_alone_on_every_desktop_os() {
+    use ardia_platform::OsKind;
+    let dir = tempfile::tempdir().expect("dir");
+    let everyday = dir.path().join("everyday");
+    let scratch = dir.path().join("scratch");
+    let linux = scratch.join("Ardia Crash Reports");
+    let inherited = everyday.join("Ardia Crash Reports");
+    for (os, dump_location, folder) in [
+        (OsKind::Mac, None, None),
+        (OsKind::Linux, None, None),
+        (OsKind::Linux, Some(&inherited), None),
+        (OsKind::Linux, Some(&linux), Some(linux.clone())),
+        (OsKind::Windows, None, Some(scratch.join("Crashpad"))),
+        (OsKind::Windows, Some(&inherited), None),
+    ] {
+        assert_eq!(
+            crash_database(os, &scratch, dump_location.map(std::path::PathBuf::as_path)),
+            folder,
+            "{os:?} {dump_location:?}"
+        );
+    }
+}
+
+#[test]
 fn every_wait_and_cause_a_freeze_can_send_is_a_plain_word_the_field_notes_list() {
     let notes = &ardia_telemetry::schema::port_fields().port_only;
     let listed = |field: &str, value: &str| {
