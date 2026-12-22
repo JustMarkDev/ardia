@@ -130,7 +130,11 @@ function Pump-Http {
   while ($script:httpTask -and $script:httpTask.IsCompleted) {
     try {
       $ctx = $script:httpTask.GetAwaiter().GetResult()
-      $page = if ($ctx.Request.Url.AbsolutePath -eq "/target") { $targetPage } else { $linksPage }
+      $page = switch ($ctx.Request.Url.AbsolutePath) {
+        "/target" { $targetPage }
+        "/links-elsewhere" { $linksPage.Replace("/target", "$elsewhere/target") }
+        default { $linksPage }
+      }
       $body = [System.Text.Encoding]::UTF8.GetBytes($page)
       $ctx.Response.StatusCode = 200
       $ctx.Response.ContentType = "text/html; charset=utf-8"
@@ -199,8 +203,8 @@ function Downloaded-Targets {
   return @(Get-ChildItem -LiteralPath $downloads -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "target*" } | ForEach-Object { $_.FullName })
 }
 
-function Open-Links {
-  $opened = Invoke-Control "new_tab" @{ url = "$base/links?n=$([guid]::NewGuid().ToString('N'))" }
+function Open-Links([string]$path) {
+  $opened = Invoke-Control "new_tab" @{ url = "$base/$($path)?n=$([guid]::NewGuid().ToString('N'))" }
   if (-not $opened.tab) { throw "new_tab returned no tab id" }
   $deadline = (Get-Date).AddSeconds(30)
   while ((Get-Date) -lt $deadline) {
@@ -231,10 +235,18 @@ function Send-Click([string[]]$keys, [string]$where) {
   if ($sent -ne $expected) { throw "SendInput sent $sent of $expected events" }
 }
 
-function Run-Case([string]$modifier, [string[]]$keys, [string]$expect) {
-  $label = "peek=$modifier, $(if ($keys.Count) { $keys -join '+' } else { 'plain' }) click"
+function Run-Case([string]$modifier, [string[]]$keys, [string]$expect, [switch]$OtherSite, [switch]$Pinned) {
+  $label = "peek=$modifier, $(if ($keys.Count) { $keys -join '+' } else { 'plain' }) click$(if ($OtherSite) { ' to another site' })$(if ($Pinned) { ' in a pinned tab' })"
   Invoke-Control "settings.set" @{ values = @{ peekModifier = $modifier } } | Out-Null
-  $tab = Open-Links
+  $target = "$(if ($OtherSite) { $elsewhere } else { $base })/target"
+  $tab = Open-Links $(if ($OtherSite) { "links-elsewhere" } else { "links" })
+  if ($Pinned) {
+    Invoke-Control "run" @{ command = "togglePinnedRow" } | Out-Null
+    $pinDeadline = (Get-Date).AddSeconds(5)
+    while (-not (Find-Tab $tab).pinned -and (Get-Date) -lt $pinDeadline) { Wait-Pumping 80 }
+    if (-not (Find-Tab $tab).pinned) { throw "$label could not pin the tab" }
+    Wait-Pumping 300
+  }
   Send-Click @() "blank"
   Wait-Pumping 150
   $tabsBefore = (All-Tabs).Count
@@ -250,7 +262,7 @@ function Run-Case([string]$modifier, [string[]]$keys, [string]$expect) {
     $page = Find-Tab $tab
     $tabsNow = (All-Tabs).Count
     if ($expect -eq "peek" -and $peek) { break }
-    if ($expect -eq "navigate" -and $page -and $page.url -like "*/target") { break }
+    if ($expect -eq "navigate" -and $page -and $page.url -eq $target) { break }
     if ($expect -eq "newTab" -and $tabsNow -gt $tabsBefore) { break }
     if ($negative -and ($peek -or ($page -and $page.url -notlike "*/links*") -or ($expect -eq "stay" -and $tabsNow -ne $tabsBefore))) { break }
     Wait-Pumping 80
@@ -264,13 +276,13 @@ function Run-Case([string]$modifier, [string[]]$keys, [string]$expect) {
   $stayed = $page -and $page.url -like "*/links*"
   switch ($expect) {
     "peek" {
-      if (-not $peek -or $peek.url -notlike "*/target") { throw "$label opened no peek of /target ($shown)" }
+      if (-not $peek -or $peek.url -ne $target) { throw "$label opened no peek of $target ($shown)" }
       if (-not $stayed) { throw "$label moved the page as well as peeking ($shown)" }
       if ($tabsNow -ne $tabsBefore) { throw "$label opened a tab as well as peeking ($shown)" }
     }
     "navigate" {
       if ($peek) { throw "$label opened a peek ($shown)" }
-      if (-not $page -or $page.url -notlike "*/target") { throw "$label did not follow the link, so the click never landed ($shown)" }
+      if (-not $page -or $page.url -ne $target) { throw "$label did not follow the link, so the click never landed ($shown)" }
     }
     "newTab" {
       if ($peek) { throw "$label opened a peek ($shown)" }
@@ -337,8 +349,10 @@ try {
   $httpPort = ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
   $listener.Stop()
   $base = "http://127.0.0.1:$httpPort"
+  $elsewhere = "http://localhost:$httpPort"
   $script:http = New-Object System.Net.HttpListener
   $script:http.Prefixes.Add("$base/")
+  $script:http.Prefixes.Add("$elsewhere/")
   $script:http.Start()
   $script:httpTask = $script:http.GetContextAsync()
 
@@ -391,6 +405,9 @@ try {
   Run-Case "shift" @() "navigate"
   Run-Case "shift" @("shift") "peek"
   Run-Case "shift" @("ctrl") "noPeek"
+  Run-Case "shift" @() "navigate" -OtherSite
+  Run-Case "shift" @() "peek" -OtherSite -Pinned
+  Run-Case "shift" @() "navigate" -Pinned
   Run-Case "alt" @() "navigate"
   Run-Case "alt" @("alt") "peek"
   Run-Case "off" @() "navigate"

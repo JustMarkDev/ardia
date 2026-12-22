@@ -45,6 +45,8 @@ mod host_info;
 #[path = "desktop_ops.rs"]
 mod ops;
 mod page_chrome;
+#[path = "desktop_peek.rs"]
+mod peek;
 #[path = "desktop_window_flags.rs"]
 mod window_flags;
 
@@ -2797,14 +2799,12 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         }
     }
 
+    fn set_pages_peeking_other_sites(&self, pages: &[EngineTabId]) -> EngineResult<()> {
+        self.send_pages_peeking_other_sites(pages)
+    }
+
     fn set_link_keys(&self, peek: &str, split: &str) -> EngineResult<()> {
-        if self.backend() != EngineBackend::Windows {
-            self.shared.note_unsupported_op();
-            return Err(EngineError::Unsupported("set the link peek keys"));
-        }
-        self.require_host("set the link peek keys")?;
-        self.sync("peek.config", json!({ "peek": peek, "split": split }), 0)
-            .map(|_| ())
+        self.send_link_keys(peek, split)
     }
 
     fn global(&self, command: GlobalCommand) -> EngineResult<()> {
@@ -3824,6 +3824,31 @@ mod tests {
             before,
             "Linux takes no peek.config"
         );
+    }
+
+    #[test]
+    fn the_windows_host_learns_which_pages_peek_other_sites_by_their_keys() {
+        let (engine, host, window, profile) = desktop();
+        let pinned = open(&engine, window, profile, true);
+        let key = key_of(&engine, pinned);
+        let gone = EngineTabId::from_raw(9_999).expect("an id no tab has");
+        engine
+            .set_pages_peeking_other_sites(&[pinned, gone])
+            .unwrap();
+        let (verb, args, native) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(verb, "peek.config");
+        assert_eq!(args, json!({ "otherSitePages": [key] }));
+        assert_eq!(native, 0);
+        engine.set_pages_peeking_other_sites(&[]).unwrap();
+        let (_, args, _) = host.calls.lock().last().cloned().unwrap();
+        assert_eq!(args, json!({ "otherSitePages": [] }));
+        *host.linux.lock() = true;
+        let before = host.calls.lock().len();
+        assert!(matches!(
+            engine.set_pages_peeking_other_sites(&[pinned]),
+            Err(EngineError::Unsupported(_))
+        ));
+        assert_eq!(host.calls.lock().len(), before);
     }
 
     #[test]

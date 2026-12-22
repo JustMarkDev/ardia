@@ -324,6 +324,31 @@ impl AppCoordinator {
         }
     }
 
+    pub(crate) fn apply_pages_peeking_other_sites(
+        &self,
+        state: &BrowserState,
+        engine: &Arc<dyn BrowserEngine>,
+    ) {
+        let mut pages: Vec<EngineTabId> = state
+            .tabs
+            .keys()
+            .filter(|tab| peeks_other_sites(state, tab))
+            .filter_map(|tab| self.engine_tab(tab))
+            .collect();
+        pages.sort_unstable_by_key(|page| page.get());
+        if self.bridge.lock().pages_peeking_other_sites == pages {
+            return;
+        }
+        match engine.set_pages_peeking_other_sites(&pages) {
+            Ok(()) | Err(EngineError::Unsupported(_)) => {
+                self.bridge.lock().pages_peeking_other_sites = pages;
+            }
+            Err(problem) => {
+                log::debug!("the engine didn't take the pages that peek other sites: {problem}");
+            }
+        }
+    }
+
     pub(crate) fn engine_link_opened(&self, payload: &Value) {
         let Some(engine_tab) = payload
             .get("tab")
@@ -952,6 +977,45 @@ mod tests {
             live.app.bridge.lock().link_keys_applied,
             Some(("alt", "altShift"))
         );
+    }
+
+    #[test]
+    fn the_engine_learns_which_pages_peek_other_sites_as_tabs_are_pinned_and_the_setting_changes() {
+        use ardia_engine::mock::MockCall;
+
+        let live = Live::new("engine-other-sites");
+        let page = live.app.engine_tab(&live.tab).expect("the tab is live");
+        let sent = || -> Vec<Vec<EngineTabId>> {
+            live.engine
+                .calls()
+                .into_iter()
+                .filter_map(|call| match call {
+                    MockCall::PagesPeekingOtherSites(pages) => Some(pages),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(sent().is_empty(), "an unpinned tab's links open as usual");
+        let set_pin = |pin| {
+            live.open(Action::SetPin {
+                tab: live.tab.clone(),
+                pin,
+            });
+        };
+        let set_peek = |on: bool| {
+            live.open(Action::UpdateSettings {
+                patch: ardia_state::settings::SettingsPatch::new().set("peekLinksToOtherSites", on),
+                from_sync: false,
+            });
+        };
+        set_pin(Some(ardia_state::model::TabPin::Row));
+        assert_eq!(sent(), vec![vec![page]]);
+        live.pump();
+        set_peek(false);
+        assert_eq!(sent(), vec![vec![page], vec![]]);
+        set_peek(true);
+        set_pin(None);
+        assert_eq!(sent(), vec![vec![page], vec![], vec![page], vec![]]);
     }
 
     #[test]
