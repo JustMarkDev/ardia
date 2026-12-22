@@ -43,32 +43,51 @@ export function closedIssueErrors(refs, states) {
     const state = states.get(number);
     if (state === "OPEN") continue;
     const more = places.length > 3 ? ` and ${places.length - 3} more` : "";
-    const problem = state === undefined ? "wasn't found" : "is closed";
+    const problem = state === undefined ? "wasn't found" : "is closed, or this pull request closes it";
     errors.push(`#${number} ${problem}, but it still tracks ${places.slice(0, 3).join(", ")}${more}; set the real status or point at an open issue`);
   }
   return errors;
 }
 
-export async function issueStates(numbers, { repository, token, request = fetch }) {
+async function ask(fields, { repository, token, request = fetch }) {
   const [owner, name] = repository.split("/");
+  const response = await request("https://api.github.com/graphql", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      query: `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`,
+      variables: { owner, name },
+    }),
+  });
+  const answer = await response.json();
+  if (!answer.data?.repository) {
+    throw new Error(`GitHub didn't answer for the tracked issues (HTTP ${response.status}): ${JSON.stringify(answer.errors ?? answer.message)}`);
+  }
+  return answer.data.repository;
+}
+
+export async function issuesClosedBy(pullRequest, options) {
+  const answer = await ask(`pullRequest(number: ${pullRequest}) { closingIssuesReferences(first: 100) { nodes { number repository { nameWithOwner } } } }`, options);
+  if (!answer.pullRequest) throw new Error(`GitHub didn't find pull request #${pullRequest}`);
+  const here = options.repository.toLowerCase();
+  return answer.pullRequest.closingIssuesReferences.nodes
+    .filter((issue) => issue.repository.nameWithOwner.toLowerCase() === here)
+    .map((issue) => issue.number);
+}
+
+export function errorsAfterMerge(refs, states, closing, { tablesChanged }) {
+  const after = new Map([...states, ...closing.filter((number) => states.has(number)).map((number) => [number, "CLOSED"])]);
+  return closedIssueErrors(tablesChanged ? refs : new Map([...refs].filter(([number]) => closing.includes(number))), after);
+}
+
+export async function issueStates(numbers, options) {
   const states = new Map();
   for (let at = 0; at < numbers.length; at += ISSUES_PER_QUERY) {
     const batch = numbers.slice(at, at + ISSUES_PER_QUERY);
     const fields = batch.map((number) => `i${number}: issue(number: ${number}) { state }`).join(" ");
-    const response = await request("https://api.github.com/graphql", {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        query: `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`,
-        variables: { owner, name },
-      }),
-    });
-    const answer = await response.json();
-    if (!answer.data?.repository) {
-      throw new Error(`GitHub didn't answer for the tracked issues (HTTP ${response.status}): ${JSON.stringify(answer.errors ?? answer.message)}`);
-    }
+    const answer = await ask(fields, options);
     for (const number of batch) {
-      const issue = answer.data.repository[`i${number}`];
+      const issue = answer[`i${number}`];
       if (issue) states.set(number, issue.state);
     }
   }
@@ -87,7 +106,12 @@ if (
   }
   const refs = trackedIssueRefs();
   const repository = process.env.GITHUB_REPOSITORY ?? "ardia-browser/ardia";
-  const errors = closedIssueErrors(refs, await issueStates([...refs.keys()], { repository, token }));
+  const pullRequest = Number(process.env.PR_NUMBER) || null;
+  const [states, closing] = await Promise.all([
+    issueStates([...refs.keys()], { repository, token }),
+    pullRequest ? issuesClosedBy(pullRequest, { repository, token }) : [],
+  ]);
+  const errors = errorsAfterMerge(refs, states, closing, { tablesChanged: process.env.TABLES_CHANGED !== "false" });
   for (const error of errors) console.error(`parity-open-issues: ${error}`);
   if (errors.length > 0) process.exit(1);
   console.log(`parity-open-issues: ok (${refs.size} open issues)`);

@@ -14,7 +14,7 @@ import {
   validateDesktopStubs,
 } from "./desktop-stubs.mjs";
 
-import { closedIssueErrors, trackedIssueRefs } from "./parity-open-issues.mjs";
+import { closedIssueErrors, errorsAfterMerge, issuesClosedBy, trackedIssueRefs } from "./parity-open-issues.mjs";
 
 import {
   ALLOWED_DESKTOP_ONLY_REASONS,
@@ -209,6 +209,18 @@ test("tracked gaps must point at open issues", () => {
   assert.equal(errors.length, 2);
   assert.match(errors[0], /#2 is closed.*b\.json y/);
   assert.match(errors[1], /#3 wasn't found.*c\.json z/);
+});
+
+test("an issue the pull request closes counts as closed, even when it leaves the tables alone", async () => {
+  const refs = new Map([[1, ["a.json x"]], [2, ["b.json y"]], [3, ["c.json z"]]]);
+  const states = new Map([[1, "OPEN"], [2, "CLOSED"], [3, "OPEN"]]);
+  const named = (closing, tablesChanged) => errorsAfterMerge(refs, states, closing, { tablesChanged }).map((error) => error.split(" ")[0]);
+  assert.deepEqual(named([1, 9], false), ["#1"]);
+  assert.deepEqual(named([], false), []);
+  assert.deepEqual(named([1], true), ["#1", "#2"]);
+  const answering = (pullRequest) => ({ repository: "o/n", token: "t", request: async () => ({ status: 200, json: async () => ({ data: { repository: { pullRequest } } }) }) });
+  assert.deepEqual(await issuesClosedBy(7, answering({ closingIssuesReferences: { nodes: [{ number: 1, repository: { nameWithOwner: "O/n" } }, { number: 4, repository: { nameWithOwner: "o/other" } }] } })), [1]);
+  await assert.rejects(issuesClosedBy(7, answering(null)), /didn't find pull request #7/);
 });
 
 test("extractors parse settings, commands, mobile actions, and Cargo.toml dependencies", () => {

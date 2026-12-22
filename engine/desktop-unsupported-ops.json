@@ -366,7 +366,7 @@
     },
     "engine.resolveExternalApp": {
       "status": "tracked",
-      "issue": 13137,
+      "issue": 13408,
       "reason": "External app launch prompt resolution op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.resolvePermission": {
@@ -431,7 +431,7 @@
     },
     "engine.testExternalLaunches": {
       "status": "tracked",
-      "issue": 13137,
+      "issue": 13408,
       "reason": "Test external launch log query is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.videoUpscalingState": {

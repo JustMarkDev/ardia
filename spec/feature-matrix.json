@@ -914,7 +914,7 @@
     },
     "openLinksInLittleArdia": {
       "macos": "implemented",
-      "windows": "tracked:#12471",
+      "windows": "implemented",
       "linux": "implemented",
       "iphone": "desktop-only:desktop-little-ardia",
       "android": "desktop-only:desktop-little-ardia"
@@ -1974,7 +1974,7 @@
     },
     "newLittleArdia": {
       "macos": "implemented",
-      "windows": "tracked:#12471",
+      "windows": "implemented",
       "linux": "implemented",
       "iphone": "desktop-only:desktop-little-ardia",
       "android": "desktop-only:desktop-little-ardia"
@@ -2210,7 +2210,7 @@
     },
     "searchWithLittleArdia": {
       "macos": "implemented",
-      "windows": "tracked:#12471",
+      "windows": "implemented",
       "linux": "implemented",
       "iphone": "desktop-only:desktop-little-ardia",
       "android": "desktop-only:desktop-little-ardia"
@@ -2517,7 +2517,7 @@
     },
     "toggleOpenLinksInLittleArdia": {
       "macos": "implemented",
-      "windows": "tracked:#12471",
+      "windows": "implemented",
       "linux": "implemented",
       "iphone": "desktop-only:desktop-little-ardia",
       "android": "desktop-only:desktop-little-ardia"
