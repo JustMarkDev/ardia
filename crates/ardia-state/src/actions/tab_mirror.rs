@@ -6,6 +6,7 @@ use super::*;
 use crate::tab_share::{family_key, has_own_or_shared_page, shares_tabs};
 use list_folders::ListTabs;
 
+mod dedupe;
 mod list_folders;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -516,6 +517,7 @@ impl Tx<'_> {
             let found = same
                 .iter()
                 .find(|m| m.page.has_page())
+                .or_else(|| same.iter().find(|m| m.id == src.id))
                 .or_else(|| same.iter().find(|m| m.url == src.url))
                 .or_else(|| same.first())
                 .map(|m| Arc::clone(m));
@@ -732,18 +734,7 @@ impl Tx<'_> {
             return;
         }
         let groups_by_profile = by_profile(self.s);
-        for (profile, ids) in &groups_by_profile {
-            for id in ids {
-                let Some(w) = self.s.windows.get(id).cloned() else {
-                    continue;
-                };
-                let x = list_section(self.s, &w, profile);
-                if has_duplicates(&x) {
-                    let spec = union(std::slice::from_ref(&x), false);
-                    self.conform_list(id, profile, &spec, Leaving::KeepPages, None);
-                }
-            }
-        }
+        let deduplicated = self.dedupe_lists(prev, &groups_by_profile);
         for (profile, ids) in &groups_by_profile {
             if ids.len() < 2 {
                 continue;
@@ -780,12 +771,16 @@ impl Tx<'_> {
                 .copied()
                 .filter(|i| {
                     let id = &sections[*i].0;
-                    let was = signature(&list_section(prev, &prev.windows[id], profile));
-                    was != sigs[*i]
+                    deduplicated.changed(profile, id)
+                        || signature(&list_section(prev, &prev.windows[id], profile)) != sigs[*i]
                 })
                 .collect();
+            let joined = !turned_on
+                && (0..sections.len())
+                    .filter(|i| !before.contains(i))
+                    .any(|i| dedupe::takes_in(prev, profile, &sections[i].0, &sections[i].1));
             let source = match changed[..] {
-                [only] => Some(only),
+                [only] if !joined => Some(only),
                 _ => None,
             };
             let spec = match source {
@@ -803,7 +798,7 @@ impl Tx<'_> {
                         all.sort_by_key(rank);
                         all
                     } else {
-                        before.clone()
+                        deduplicated.receivers_first(prev, profile, &sections, before.clone())
                     };
                     if !turned_on {
                         ordered.extend((0..sections.len()).filter(|i| !before.contains(i)));

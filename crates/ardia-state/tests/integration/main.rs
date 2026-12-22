@@ -57,6 +57,7 @@ mod setting_choice_counts;
 mod settings_choices;
 mod shared_folders_interop;
 mod shared_split_copies;
+mod shared_tab_moves;
 mod shared_tabs;
 mod shared_ungroup;
 mod shown_counts;
