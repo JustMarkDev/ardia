@@ -62,7 +62,7 @@ async function holdLock({ root, env, cleanup }, name = "pod") {
   const ready = join(root, "ready");
   const gate = join(root, "gate");
   assert.equal(spawnSync("mkfifo", [gate]).status, 0);
-  const holder = spawn(locked, [name, "--wait", "10", "--", "bash", "-c", `touch "${ready}"; read -r _ < "${gate}"`], { env, stdio: "ignore", detached: true });
+  const holder = spawn(locked, [name, "--wait", "10", "--", "bash", "-c", `exec 3<>"${gate}"; touch "${ready}"; read -r _ <&3`], { env, stdio: "ignore", detached: true });
   const exited = new Promise((resolve) => holder.once("exit", (code, signal) => resolve(code ?? signal)));
   let released;
   const release = () =>
