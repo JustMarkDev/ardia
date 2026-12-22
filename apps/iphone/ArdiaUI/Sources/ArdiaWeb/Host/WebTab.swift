@@ -28,6 +28,7 @@ public final class WebTab: NSObject {
   var desktopSiteHost: String?
   private var pendingURL: URL?
   private var insets = UIEdgeInsets.zero
+  private var heldInsets: UIEdgeInsets?
   private var steadyOffsetY: CGFloat?
   private var applyingInsets = false
   private var pendingState: Data?
@@ -443,7 +444,8 @@ public final class WebTab: NSObject {
     }
   }
 
-  func setInsets(top: CGFloat, bottom: CGFloat) {
+  func setInsets(top: CGFloat, bottom: CGFloat, held: UIEdgeInsets? = nil) {
+    heldInsets = held.flatMap { PageSideInsets(safeArea: $0).laysOutInsideSides ? nil : $0 }
     let wanted = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
     let previousTop = insets.top
     insets = wanted
@@ -466,14 +468,19 @@ public final class WebTab: NSObject {
     let scroll = webView.scrollView
     let safeArea = (webView.superview === pageContainer ? pageContainer?.safeAreaInsets : nil) ?? webView.safeAreaInsets
     let sides = PageSideInsets(safeArea: safeArea)
-    if scroll.contentInsetAdjustmentBehavior != sides.adjustment { scroll.contentInsetAdjustmentBehavior = sides.adjustment }
+    let adjustment = heldInsets == nil ? sides.adjustment : .never
+    let changesAdjustment = scroll.contentInsetAdjustmentBehavior != adjustment
+    let offset = scroll.contentOffset
+    if changesAdjustment { scroll.contentInsetAdjustmentBehavior = adjustment }
     let previousContentInsetTop = scroll.contentInset.top
-    let contentInset = sides.contentInset(top: wanted.top)
+    let contentInset = heldInsets.map { UIEdgeInsets(top: wanted.top, left: $0.left, bottom: $0.bottom, right: $0.right) }
+      ?? sides.contentInset(top: wanted.top)
     let indicatorTop = sides.indicatorTop(wanted: wanted.top)
     let wasAtTop = scroll.contentOffset.y <= -previousTop + 1
     if scroll.contentInset != contentInset {
       scroll.contentInset = contentInset
     }
+    if changesAdjustment, scroll.contentOffset != offset { scroll.contentOffset = offset }
     if scroll.verticalScrollIndicatorInsets.top != indicatorTop {
       scroll.verticalScrollIndicatorInsets.top = indicatorTop
     }
@@ -573,6 +580,7 @@ public final class WebTab: NSObject {
     view.removeFromSuperview()
     loadedView = nil
     steadyOffsetY = nil
+    heldInsets = nil
     committedGeneration = 0
     state.hasPainted = false
     hasInstalledZap = false

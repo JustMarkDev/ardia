@@ -101,7 +101,7 @@ public struct BrowsingRoot: View {
     let shown = shownTab(line: line, index: index) ?? tab
     ZStack {
       StageBackdrop(transition: deckTransition, canvas: Color(rgb: SpaceInk.windowTintStops(for: model.spaceLook, dark: page.isPrivate || appScheme == .dark).0))
-      pageStack(tab: tab, line: line, index: index, geometry: geometry, safeTop: safeTop, bottomInset: bottomInset)
+      pageStack(tab: tab, line: line, index: index, geometry: geometry, safe: safe, bottomInset: bottomInset)
       ScrollEdgeAnchor(scrollView: tab.webView?.scrollView)
         .frame(width: geometry.row.width, height: geometry.control)
         .position(x: geometry.row.midX, y: geometry.row.midY)
@@ -208,16 +208,16 @@ public struct BrowsingRoot: View {
     .id(peek.id)
   }
 
-  private func pageStack(tab: WebTab, line: [CoreTab], index: Int, geometry: BarGeometry, safeTop: CGFloat, bottomInset: CGFloat) -> some View {
+  private func pageStack(tab: WebTab, line: [CoreTab], index: Int, geometry: BarGeometry, safe: EdgeInsets, bottomInset: CGFloat) -> some View {
     PageStrip(pager: pager, line: line, index: index, corner: geometry.insets.displayCorner?.radius ?? 0) { core, isCurrent in
       let slotTab = isCurrent ? tab : session.existingTab(core.id)
       ZStack {
-        PageSlot(core: core, tab: slotTab, isCurrent: isCurrent, snapshots: session.snapshots, topInset: safeTop, bottomInset: bottomInset)
+        PageSlot(core: core, tab: slotTab, isCurrent: isCurrent, snapshots: session.snapshots, topInset: safe.top, bottomInset: bottomInset, heldInsets: isMovingToOrFromDeck ? safe : nil)
         if let slotTab {
           if #unavailable(iOS 26) {
-            PageStatusBand(page: slotTab.state, height: safeTop)
+            PageStatusBand(page: slotTab.state, height: safe.top)
           } else if slotTab.state.isNightShadeActive {
-            PageStatusBand(page: slotTab.state, height: safeTop)
+            PageStatusBand(page: slotTab.state, height: safe.top)
           }
         }
         if isCurrent, let failure = tab.state.failure {
@@ -277,6 +277,11 @@ public struct BrowsingRoot: View {
     case .landingInDeck, .openingCard: return true
     case .idle, .pulling, .returningToPage: return false
     }
+  }
+
+  private var isMovingToOrFromDeck: Bool {
+    guard let phase = deckTransition?.phase else { return false }
+    return phase != .idle
   }
 
   private var isDeckOpening: Bool {

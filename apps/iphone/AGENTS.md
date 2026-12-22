@@ -187,6 +187,9 @@ UI
   areas (#4640) and software keyboard overlap into `adjustedContentInset` alongside `obscuredContentInsets`.
   `contentInset.top` subtracts `safeAreaInsets.top` from the wanted top clearance so the top clears the status bar
   or Duo toolbar exactly once, and `contentInset.bottom` stays `0` so keyboard insets are never clipped or offset.
+  The exception is a page moving to or from Tabs (`heldInsets`): its safe area shrinks as it slides down the screen,
+  and following it scrolls the page, so the insets stay fixed on `.never` until the page is at rest
+  (#13310). In landscape nothing is held: there is no top band to lose, and the sides need `.always`.
 - The search morph is the system Liquid Glass morph (`glassEffectID` in a `GlassEffectContainer`). The UIKit
   SearchStage animation was not ported.
 - Glass Clarity is a slider from Frosted (0) to Clear (1) in hundredths, like Expo, and the stored value is kept as is.

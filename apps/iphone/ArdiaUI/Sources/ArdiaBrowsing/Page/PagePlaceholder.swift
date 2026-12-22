@@ -15,7 +15,6 @@ struct PagePlaceholder: View {
         }
       }
       .clipped()
-      .ignoresSafeArea()
       .allowsHitTesting(false)
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(String(localized: "Loading \(page.title.isEmpty ? page.barHost : page.title)"))

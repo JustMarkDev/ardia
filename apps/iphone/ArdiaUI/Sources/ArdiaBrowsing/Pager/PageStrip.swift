@@ -74,13 +74,14 @@ struct PageSlot: View {
   let snapshots: any TabSnapshotProviding
   let topInset: CGFloat
   let bottomInset: CGFloat
+  let heldInsets: EdgeInsets?
 
   var body: some View {
     let painted = tab?.state.hasPainted ?? false
     let snapshot = painted && tab?.state.isOnScreen == true ? nil : snapshots.snapshot(for: core.id)
     ZStack {
       if let tab, tab.webView != nil {
-        WebPageView(tab: tab, topInset: topInset, bottomInset: bottomInset)
+        WebPageView(tab: tab, topInset: topInset, bottomInset: bottomInset, heldInsets: heldInsets)
           .id(tab.state.isLoaded ? "loaded" : "unloaded")
           .allowsHitTesting(snapshot == nil)
           .accessibilityHidden(snapshot != nil)
