@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use ardia_engine::{DownloadItem, EngineTabId, Services, TabInfo};
+use ardia_engine::{DownloadItem, Services, TabInfo};
 use ardia_state::actions::Action;
 use ardia_state::downloads::{Download, DownloadList};
 use ardia_state::windows::{Popover, WindowKind};
@@ -162,6 +162,7 @@ impl AppCoordinator {
     pub(crate) fn engine_download_removed(&self, id: String) {
         self.dispatch_quietly(Action::RemoveDownload { id });
         self.note_downloads_without_windows();
+        self.settle_little_downloads();
     }
 
     fn engine_download_listed(&self, profile: Option<String>, item: DownloadItem) {
@@ -203,46 +204,13 @@ impl AppCoordinator {
         );
         self.note_download_for_hooks(&download);
         self.note_downloads_without_windows();
-    }
-
-    pub(crate) fn close_little_page_that_became_download(&self, engine_tab: EngineTabId) {
-        let Some(tab) = self.state_tab(engine_tab) else {
-            return;
-        };
-        let state = self.store().snapshot();
-        let Some(listed) = state.tab(tab.as_str()) else {
-            return;
-        };
-        let Some(kind) = state.window(listed.window_id.as_str()).map(|w| w.kind) else {
-            return;
-        };
-        let tabs = state
-            .tabs
-            .values()
-            .filter(|other| other.window_id == listed.window_id)
-            .count();
-        let others = state
-            .windows
-            .values()
-            .filter(|other| other.kind != WindowKind::LittleArdia)
-            .count();
-        let Some(engine) = self.engine() else {
-            return;
-        };
-        let Ok(info) = engine.tab_info(engine_tab) else {
-            return;
-        };
-        if !closes_little_on_download(kind, tabs, others, &info) {
-            return;
-        }
-        ardia_telemetry::counts::count("little_ardia_download_closed_window");
-        self.dispatch_quietly(Action::CloseTabs {
-            tabs: vec![tab],
-            last_closes_window: true,
-        });
+        self.settle_little_downloads();
     }
 
     pub(crate) fn open_downloads_panel_for(&self, before: Option<&Download>, incoming: &Download) {
+        if self.little_page_waits_for(incoming) {
+            return;
+        }
         let state = self.store().snapshot();
         let Some((window, held)) = downloads_panel_opens_for(&state, before, incoming) else {
             return;
