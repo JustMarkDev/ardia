@@ -178,7 +178,7 @@ test("signing an unsigned x86_64 binary whose __LINKEDIT ends off a 16-byte boun
   assert.equal(after.stdout, before.stdout);
 });
 
-test("a different __LINKEDIT still changes the digest once its trailing zeros are set aside", { skip: !onMac && "needs clang" }, (t) => {
+test("a different __LINKEDIT still changes the digest once its trailing zeros are set aside", { skip: !onMac && "needs clang on macOS" }, (t) => {
   const source = join(dir, "linkedit-byte.c");
   writeFileSync(source, "int f(void) { return 1; }\nint main(void) { return f(); }\n");
   const original = join(dir, "linkedit-byte");

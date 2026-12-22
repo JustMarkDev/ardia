@@ -1,67 +1,34 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-import { OfflineError, verifiedZip } from "../../../scripts/lib/ublock-pinned.mjs";
+import { CHROMIUM, CHROMIUM_MISSING } from "../../../scripts/lib/test-chromium.mjs";
+import { OfflineError, patchedUblock } from "../../../scripts/lib/ublock-pinned.mjs";
 import { dumpDom, dumpEnd, QUIET_CHROME_FLAGS } from "./headless-dom.mjs";
 
-const UBO_SCRIPT = fileURLToPath(new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url));
-const UBO_SOURCE = readFileSync(UBO_SCRIPT, "utf8");
-const UBO_VERSION = /^UBO_VERSION="([^"]+)"/m.exec(UBO_SOURCE)[1];
-
-function findChromium() {
-  const candidates = [process.env.ARDIA_TEST_CHROMIUM];
-  const playwright = join(homedir(), "Library/Caches/ms-playwright");
-  if (existsSync(playwright))
-    for (const dir of readdirSync(playwright).filter((d) => d.startsWith("chromium_headless_shell-")).sort().reverse())
-      candidates.push(join(playwright, dir, "chrome-headless-shell-mac-arm64/chrome-headless-shell"), join(playwright, dir, "chrome-headless-shell-mac-x64/chrome-headless-shell"));
-  candidates.push(
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  );
-  return candidates.find((path) => path && existsSync(path)) ?? null;
-}
-
-const chromium = findChromium();
-const NO_CHROMIUM = !chromium && "no Chromium to run uBlock Origin's content script in (set ARDIA_TEST_CHROMIUM)";
+const UBO_SCRIPT = new URL("../../../crates/ardia-app/resources/ubo.sh", import.meta.url);
 
 let built;
 
 async function patchedFiles(t) {
-  built ??= buildPatchedFiles();
-  const files = await built;
-  if (!files) t.skip(`couldn't download uBlock Origin ${UBO_VERSION}`);
-  return files;
+  built ??= readPatchedFiles();
+  try {
+    return await built;
+  } catch (error) {
+    if (!(error instanceof OfflineError)) throw error;
+    return t.skip(error.message);
+  }
 }
 
-async function buildPatchedFiles() {
-  let zip;
+async function readPatchedFiles() {
+  const { ext, remove } = await patchedUblock(UBO_SCRIPT);
   try {
-    zip = await verifiedZip();
-  } catch (error) {
-    if (error instanceof OfflineError) return null;
-    throw error;
-  }
-  const vendor = mkdtempSync(join(tmpdir(), "ubo-dom-watcher-"));
-  try {
-    mkdirSync(join(vendor, "ubo"), { recursive: true });
-    copyFileSync(zip, join(vendor, "ubo", `uBlock0_${UBO_VERSION}.chromium.zip`));
-    execFileSync("bash", [UBO_SCRIPT], { env: { ...process.env, UBO_VENDOR_DIR: vendor, UBO_LOCKED: "1" }, stdio: ["ignore", "ignore", "pipe"] });
-    return {
-      contentscript: readFileSync(join(vendor, "ubo/ext/js/contentscript.js"), "utf8"),
-      storage: readFileSync(join(vendor, "ubo/ext/js/storage.js"), "utf8"),
-      about: readFileSync(join(vendor, "ubo/ext/js/about.js"), "utf8"),
-      assets: readFileSync(join(vendor, "ubo/ext/assets/assets.json"), "utf8"),
-    };
+    const read = (file) => readFileSync(new URL(file, ext), "utf8");
+    return { contentscript: read("js/contentscript.js"), storage: read("js/storage.js"), about: read("js/about.js"), assets: read("assets/assets.json") };
   } finally {
-    rmSync(vendor, { recursive: true, force: true });
+    remove();
   }
 }
 
@@ -102,7 +69,7 @@ ${body}
 </script></body>`,
     );
     const dom = await dumpDom(
-      chromium,
+      CHROMIUM,
       ["--headless", "--disable-gpu", ...QUIET_CHROME_FLAGS, `--user-data-dir=${join(dir, "profile")}`, "--virtual-time-budget=30000", "--dump-dom", `file://${page}`],
       { marker: end.marker, profile: join(dir, "profile"), timeoutMs: 120_000 },
     );
@@ -114,7 +81,7 @@ ${body}
   }
 }
 
-test("the DOM watcher stays idle until a listener actually requests DOM changes", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
+test("the DOM watcher stays idle until a listener actually requests DOM changes", { skip: CHROMIUM_MISSING, timeout: 180_000 }, async (t) => {
   const files = await patchedFiles(t);
   if (!files) return;
   const result = await runInChromium(
@@ -149,7 +116,7 @@ setTimeout(() => finish({ created, observesWithCreatedOnly, observesAfterChangeL
   assert.deepEqual(result.reported, ["late"]);
 });
 
-test("the DOM surveyor delegates selector token observation to heliumObserveSelectorTokens without attaching a JS MutationObserver", { skip: NO_CHROMIUM, timeout: 180_000 }, async (t) => {
+test("the DOM surveyor delegates selector token observation to heliumObserveSelectorTokens without attaching a JS MutationObserver", { skip: CHROMIUM_MISSING, timeout: 180_000 }, async (t) => {
   const files = await patchedFiles(t);
   if (!files) return;
   const result = await runInChromium(

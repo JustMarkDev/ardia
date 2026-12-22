@@ -9,7 +9,7 @@ const core = (name) => readFileSync(new URL(`../../../engine/ardiacore/src/ardia
 const source = core("ac_video_upscaling.mm");
 const bridge = core("ardiacore_engine.mm");
 
-test("unplugging pauses upscaling on the next update and plugging back in resumes it", { skip: process.platform !== "darwin" }, () => {
+test("unplugging pauses upscaling on the next update and plugging back in resumes it", { skip: process.platform !== "darwin" && "macOS only" }, () => {
   const scratch = mkdtempSync(join(tmpdir(), "ardia-video-power-"));
   try {
     const binary = join(scratch, "gate");

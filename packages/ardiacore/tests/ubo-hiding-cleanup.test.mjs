@@ -1,33 +1,16 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
 
+import { CHROMIUM, CHROMIUM_MISSING } from "../../../scripts/lib/test-chromium.mjs";
 import { dumpDom, dumpEnd, QUIET_CHROME_FLAGS } from "./headless-dom.mjs";
 
 const script = readFileSync(new URL("../scripts/ubo.sh", import.meta.url), "utf8");
 const cleanup = /^hiding_cleanup = r'''\n([\s\S]*?)^'''$/m.exec(script)?.[1];
 
-function findChromium() {
-  const candidates = [process.env.ARDIA_TEST_CHROMIUM];
-  const playwright = join(homedir(), "Library/Caches/ms-playwright");
-  if (existsSync(playwright))
-    for (const dir of readdirSync(playwright).filter((d) => d.startsWith("chromium_headless_shell-")).sort().reverse())
-      candidates.push(join(playwright, dir, "chrome-headless-shell-mac-arm64/chrome-headless-shell"), join(playwright, dir, "chrome-headless-shell-mac-x64/chrome-headless-shell"));
-  candidates.push(
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  );
-  return candidates.find((path) => path && existsSync(path)) ?? null;
-}
-
-const chromium = findChromium();
-const NO_CHROMIUM = !chromium && "no Chromium to run the cleanup in (set ARDIA_TEST_CHROMIUM)";
 
 const toBase64 = (value) => Buffer.from(JSON.stringify(value), "utf8").toString("base64");
 
@@ -53,7 +36,7 @@ ${end.script}
 </script>`,
     );
     const dom = await dumpDom(
-      chromium,
+      CHROMIUM,
       ["--headless", "--disable-gpu", ...QUIET_CHROME_FLAGS, `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", `file://${page}`],
       { marker: end.marker, profile: join(dir, "profile") },
     );
@@ -267,7 +250,7 @@ const FIXTURES = [
   },
 ];
 
-test("Hide Element cleanup comments out only what Hide Element could not have written, and deletes nothing", { skip: NO_CHROMIUM }, async () => {
+test("Hide Element cleanup comments out only what Hide Element could not have written, and deletes nothing", { skip: CHROMIUM_MISSING }, async () => {
   assert.ok(cleanup, "ubo.sh has no hiding_cleanup block");
   const results = await cleanInChromium(FIXTURES.map((f) => f.text));
   FIXTURES.forEach((fixture, i) => {

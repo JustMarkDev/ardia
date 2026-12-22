@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { OfflineError, verifiedZip } from "../../../scripts/lib/ublock-pinned.mjs";
+import { OfflineError, patchedUblock, verifiedZip } from "../../../scripts/lib/ublock-pinned.mjs";
 
 const SCRIPTS = {
   ardiacore: fileURLToPath(new URL("../scripts/ubo.sh", import.meta.url)),
@@ -109,24 +109,19 @@ for (const ci of [false, true]) {
 }
 
 test("the patched uBlock Origin passes details.requestId to browser.dns.resolve", async (t) => {
-  let zip;
+  let built;
   try {
-    zip = await verifiedZip();
+    built = await patchedUblock(SCRIPTS.gpui);
   } catch (error) {
     if (error instanceof OfflineError) return t.skip(error.message);
     throw error;
   }
-  const version = pinOf(sources.gpui, "UBO_VERSION");
-  const vendor = mkdtempSync(join(tmpdir(), "ubo-pins-"));
   try {
-    mkdirSync(join(vendor, "ubo"), { recursive: true });
-    copyFileSync(zip, join(vendor, "ubo", `uBlock0_${version}.chromium.zip`));
-    execFileSync("bash", [SCRIPTS.gpui], { env: { ...process.env, UBO_VENDOR_DIR: vendor, UBO_LOCKED: "1" }, stdio: ["ignore", "ignore", "pipe"] });
-    const vapi = readFileSync(join(vendor, "ubo/ext/js/vapi-background-ext.js"), "utf8");
+    const vapi = readFileSync(new URL("js/vapi-background-ext.js", built.ext), "utf8");
     const calls = vapi.match(/browser\.dns\.resolve\([^)]*\)/g) ?? [];
     assert.deepEqual(calls, [DNS_RESOLVE_WITH_REQUEST_ID]);
   } finally {
-    rmSync(vendor, { recursive: true, force: true });
+    built.remove();
   }
 });
 

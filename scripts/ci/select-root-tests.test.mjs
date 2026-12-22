@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import { chooseShards, fileWeight, globToRegExp, namedPaths, namesFile, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty } from "./select-root-tests.mjs";
+import { chooseShards, fileWeight, globToRegExp, namedPaths, namesFile, partitionFiles, readRootTestGlobs, scopedTestFiles, selectGlobs, shardOnePenalty, skipExpected } from "./select-root-tests.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 
 const YAML = requirePackage("yaml");
@@ -357,6 +357,30 @@ test("--run adds the root tests that name a changed path and only those", (t) =>
     ran: ["scripts/engine/op-coverage.test.mjs"],
   });
   assert.deepEqual(run("spec/engine/unread.json").ran, []);
+});
+
+test("--run prints every skipped test, and in CI fails on one that skips for a reason nobody listed", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "checks-skips-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { "test:root": 'node --test "*.test.mjs"' } }));
+  const run = (skip, env = {}, name = "held back") => {
+    writeFileSync(join(cwd, "a.test.mjs"), `import { describe, test } from "node:test"; test("ran", () => {}); describe("group", () => { test(${JSON.stringify(name)}, { skip: ${JSON.stringify(skip)} }, () => {}); });`);
+    const { status, stdout, stderr } = spawnSync(process.execPath, [resolve("scripts/ci/select-root-tests.mjs"), "--run"], { cwd, env: { PATH: process.env.PATH, ...env }, encoding: "utf8" });
+    return { status, printed: stdout.match(/^  SKIP .*$/m)?.[0], error: stderr.match(/^::error .*$/m)?.[0] ?? "" };
+  };
+  assert.deepEqual(run("no browser"), { status: 0, printed: "  SKIP held back: no browser", error: "" });
+  const inCi = run("no browser", { CI: "true" });
+  assert.equal(inCi.status, 1);
+  assert.match(inCi.error, /file=a\.test\.mjs::"held back" didn't run in CI: no browser/);
+  assert.equal(run(true, { CI: "true" }).status, 1, "a skip without a reason fails too");
+  assert.equal(run("no v* tags in this clone", { CI: "true" }).status, 0);
+  for (const [name, reason] of [["held back", "download failed (1ms) # needs lld-link"], ["case (1ms) # needs codesign", "download failed"]]) {
+    const { status, printed } = run(reason, { CI: "true" }, name);
+    assert.deepEqual({ status, printed }, { status: 1, printed: `  SKIP ${name}: ${reason}` });
+  }
+  assert.equal(skipExpected("needs a browser. Download failed (the Linux workflow installs them)", "linux"), false);
+  assert.equal(skipExpected("needs codesign", "linux"), true);
+  assert.equal(skipExpected("needs codesign", "darwin"), false, "a Mac has it");
 });
 
 test("a change to the Linux ELF checks official-plugins.py imports runs the official plugins tests", () => {

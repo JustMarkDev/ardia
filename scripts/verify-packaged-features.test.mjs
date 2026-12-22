@@ -1379,7 +1379,7 @@ test("clientControl answers the allowed reads, refuses anything else unasked, an
   await assert.rejects(control.call("status", {}), (error) => error.code === "closed");
 });
 
-test("the built check client sends only hello and the one read it was asked, to the socket it was built for", { skip: process.platform !== "darwin" }, async () => {
+test("the built check client sends only hello and the one read it was asked, to the socket it was built for", { skip: process.platform !== "darwin" && "macOS only" }, async () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "ac-client-")));
   const socket = join(dir, "s.sock");
   const received = [];

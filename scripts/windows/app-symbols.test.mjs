@@ -261,7 +261,7 @@ test("pack leaves nothing behind when the check fails", (t) => {
   assert.equal(existsSync(`${out}.partial`), false);
 });
 
-test("a real lld-link DLL and PDB round-trip", { skip: !hasTool("lld-link") && !process.env.ARDIA_REQUIRE_HOST_TOOLS }, (t) => {
+test("a real lld-link DLL and PDB round-trip", { skip: !hasTool("lld-link") && !process.env.ARDIA_REQUIRE_HOST_TOOLS && "needs lld-link" }, (t) => {
   const dir = scratch(t);
   const clang = ["clang", "/opt/homebrew/opt/llvm/bin/clang"].find((tool) => spawnSync(tool, ["--target=x86_64-pc-windows-msvc", "-c", "-x", "c", "-", "-o", join(dir, "probe.obj")], { input: "int x;" }).status === 0);
   if (!clang) {

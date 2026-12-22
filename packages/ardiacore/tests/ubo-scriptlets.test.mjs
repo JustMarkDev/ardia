@@ -1,14 +1,21 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import vm from "node:vm";
 
+import { OfflineError, patchedUblock } from "../../../scripts/lib/ublock-pinned.mjs";
+
 const UBO_SH = new URL("../scripts/ubo.sh", import.meta.url);
-const VENDOR_EXT = new URL("../vendor/ubo/ext/", import.meta.url);
-const bundled = { skip: existsSync(VENDOR_EXT) ? false : "needs the uBlock Origin build from scripts/ubo.sh" };
+const built = await patchedUblock(UBO_SH).catch((error) => {
+  if (error instanceof OfflineError) return { missing: error.message };
+  throw error;
+});
+const VENDOR_EXT = built.ext;
+const bundled = { skip: built.missing ?? false };
+after(() => built.remove?.());
 
 function applyUboPatches(files) {
   const script = readFileSync(UBO_SH, "utf8");

@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 
-import { OfflineError, pinnedUblock, verifiedZip } from "../../../scripts/lib/ublock-pinned.mjs";
+import { CHROMIUM, CHROMIUM_MISSING } from "../../../scripts/lib/test-chromium.mjs";
+import { OfflineError, patchedUblock, pinnedUblock } from "../../../scripts/lib/ublock-pinned.mjs";
 import { dumpDom, dumpEnd, QUIET_CHROME_FLAGS } from "./headless-dom.mjs";
 
 const SCRIPTS = {
@@ -28,24 +29,6 @@ function loadListFixes(script) {
   return { withFixes: context.µb.ardiaWithListFixes, fixes: context.fixes };
 }
 
-function findChromium() {
-  const candidates = [process.env.ARDIA_TEST_CHROMIUM];
-  const playwright = join(homedir(), "Library/Caches/ms-playwright");
-  if (existsSync(playwright))
-    for (const dir of readdirSync(playwright).filter((d) => d.startsWith("chromium_headless_shell-")).sort().reverse())
-      candidates.push(join(playwright, dir, "chrome-headless-shell-mac-arm64/chrome-headless-shell"), join(playwright, dir, "chrome-headless-shell-mac-x64/chrome-headless-shell"));
-  candidates.push(
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  );
-  return candidates.find((path) => path && existsSync(path)) ?? null;
-}
-
-const chromium = findChromium();
-const NO_CHROMIUM = !chromium && "no Chromium to run the bait check in (set ARDIA_TEST_CHROMIUM)";
 
 async function baitSeenAsBlocked(userCss) {
   const dir = mkdtempSync(join(tmpdir(), "ubo-ad-shield-"));
@@ -76,7 +59,7 @@ setTimeout(() => {
 </script>`,
     );
     const dom = await dumpDom(
-      chromium,
+      CHROMIUM,
       ["--headless", "--disable-gpu", ...QUIET_CHROME_FLAGS, `--user-data-dir=${join(dir, "profile")}`, "--virtual-time-budget=2000", "--dump-dom", `file://${page}`],
       { marker: end.marker, profile: join(dir, "profile") },
     );
@@ -143,7 +126,7 @@ test("uBlock Origin's own parser takes every fix, and the bait fix ships as plai
   }
 });
 
-test("Ad-Shield's bait check sees blocking under the generic hides and passes with the fix", { skip: NO_CHROMIUM, timeout: 120_000 }, async (t) => {
+test("Ad-Shield's bait check sees blocking under the generic hides and passes with the fix", { skip: CHROMIUM_MISSING, timeout: 120_000 }, async (t) => {
   let ublock;
   try {
     ublock = await pinnedUblock();
@@ -289,32 +272,23 @@ async function assertPackedSelfie(js, name) {
 }
 
 test("both ubo.sh copies patch the pinned uBlock Origin into valid scripts", { timeout: 240_000 }, async (t) => {
-  let zip;
-  try {
-    zip = await verifiedZip();
-  } catch (error) {
-    if (error instanceof OfflineError) return t.skip(error.message);
-    throw error;
-  }
-  const dir = mkdtempSync(join(tmpdir(), "ubo-patch-"));
-  try {
-    for (const [name, url] of Object.entries(SCRIPTS)) {
-      const vendor = join(dir, name, "vendor");
-      const script = join(dir, name, "scripts/ubo.sh");
-      mkdirSync(join(vendor, "ubo"), { recursive: true });
-      mkdirSync(join(dir, name, "scripts"));
-      copyFileSync(zip, join(vendor, "ubo", `uBlock0_${/^UBO_VERSION="([^"]+)"/m.exec(scripts[name])[1]}.chromium.zip`));
-      copyFileSync(url, script);
-      execFileSync("bash", [script], { env: { ...process.env, PYTHONUTF8: "1", UBO_LOCKED: "1", UBO_VENDOR_DIR: vendor }, stdio: ["ignore", "ignore", "pipe"] });
-      const js = join(vendor, "ubo/ext/js");
-      for (const file of ["start.js", "storage.js", "biditrie.js", "hntrie.js", "static-net-filtering.js", "s14e-serializer.js"]) execFileSync(process.execPath, ["--check", join(js, file)]);
-      const start = readFileSync(join(js, "start.js"), "utf8");
+  for (const [name, url] of Object.entries(SCRIPTS)) {
+    let built;
+    try {
+      built = await patchedUblock(url);
+    } catch (error) {
+      if (error instanceof OfflineError) return t.skip(error.message);
+      throw error;
+    }
+    try {
+      for (const file of ["start.js", "storage.js", "biditrie.js", "hntrie.js", "static-net-filtering.js", "s14e-serializer.js"]) execFileSync(process.execPath, ["--check", fileURLToPath(new URL(`js/${file}`, built.ext))]);
+      const start = readFileSync(new URL("js/start.js", built.ext), "utf8");
       assert.ok(!start.includes("needEmergencyUpdate") && !start.includes("updateDelay: 2000") && !start.includes("fetchDelay"), `${name}: no 2s update at launch`);
       assert.equal(start.split("updateDelay: µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000").length, 3, name);
-      assert.match(readFileSync(join(js, "storage.js"), "utf8"), /io\.get\('ublock-badlists', \{ favorLocal: true \}\)/, name);
-      await assertPackedSelfie(js, name);
+      assert.match(readFileSync(new URL("js/storage.js", built.ext), "utf8"), /io\.get\('ublock-badlists', \{ favorLocal: true \}\)/, name);
+      await assertPackedSelfie(fileURLToPath(new URL("js", built.ext)), name);
+    } finally {
+      built.remove();
     }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
 });
