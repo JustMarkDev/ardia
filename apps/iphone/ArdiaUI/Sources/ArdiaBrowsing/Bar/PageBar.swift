@@ -314,7 +314,7 @@ struct PageBar: View {
         .padding(.trailing, BarLabel.spacing)
         .accessibilityHidden(true)
     } else if !incognito {
-      Favicon(image: nil, pageURL: page.url?.absoluteString, size: size)
+      Favicon(image: nil, pageURL: page.url?.absoluteString, isPrivate: incognito, size: size)
         .frame(width: size * siteIcon, alignment: .leading)
         .opacity(siteIcon)
         .padding(.trailing, BarLabel.spacing * siteIcon)

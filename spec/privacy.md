@@ -60,7 +60,17 @@ build scripts and docs aren't shipped and aren't scanned.
 
 Folder sync makes no network request: it writes sealed files to a folder you pick and the folder's own service carries
 them (`packages/sync/sync.md`). Only Google Drive sync, listed above, sends anything itself. The phone apps (`apps/iphone`,
-`apps/android`) are out of scope here.
+`apps/android`) are out of scope here, except for their site icons.
+
+### Site icons on phones
+
+Ardia asks the site itself for its icon, never a third party that would learn which sites you open.
+
+- iPhone (`apps/iphone/ArdiaUI/Sources/ArdiaDesign/Components/FaviconLoader.swift`): `https://<host>/apple-touch-icon.png`, then
+  `https://<host>/favicon.ico`, with no cookies. Answers stay in the app's own `Caches/SiteIcons`, 8 MB at most. In
+  Incognito the app requests no icon and stores none. It shows an icon regular tabs already loaded in this run, or a letter.
+- Android (`apps/android/app/src/main/kotlin/com/ardia/android/ui/Pieces.kt`): the icon the page names, or
+  `/favicon.ico` on its host, with no cookies. Incognito icons stay in memory.
 
 ### Private windows and other profiles
 

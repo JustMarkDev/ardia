@@ -166,7 +166,7 @@ private struct PlayerArtwork: View {
 
   var body: some View {
     let host = PageHost.registrable(tab.state.barHost)
-    Favicon(image: nil, pageURL: "https://\(host)", size: size)
+    Favicon(image: nil, pageURL: "https://\(host)", isPrivate: tab.isPrivate, size: size)
       .clipShape(.circle)
       .accessibilityHidden(true)
   }

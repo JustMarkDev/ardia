@@ -239,7 +239,7 @@ struct ResearchView: View {
   private func chipLabel(_ chip: Chip) -> some View {
     VStack(alignment: .leading, spacing: Spacing.hairline) {
       HStack(spacing: 6) {
-        Favicon(image: nil, pageURL: chip.url.absoluteString, size: FaviconSize.pill + 3)
+        Favicon(image: nil, pageURL: chip.url.absoluteString, isPrivate: session.isPrivate, size: FaviconSize.pill + 3)
         Text(chip.site)
           .textRole(.tiny).fontWeight(.semibold)
           .lineLimit(1)

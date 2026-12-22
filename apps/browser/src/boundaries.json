@@ -1701,6 +1701,18 @@
       "detected": false
     },
     {
+      "id": "iphone-favicons:siteIcon",
+      "source": "page",
+      "guard": "The iPhone app draws a site's icon from the site itself. The host comes from the page's address and must be an http(s) name with a dot that is not .localhost, .local or .internal; only https://<host>/apple-touch-icon.png and /favicon.ico are requested, over an ephemeral session with no cookies or credentials and its own 8 MB cache in Caches/SiteIcons. Incognito views pass isPrivate, which the Favicon initializer requires, and never request or store an icon. Files over 512 KiB and images over 4096 px on a side are refused before decoding, and at most 192 px is decoded. Redirects and DNS answers are not checked yet (#6321)",
+      "checks": [
+        "apps/iphone/ArdiaUI/Sources/ArdiaDesign/Components/FaviconLoader.swift#nonisolated static func siteHost",
+        "apps/iphone/ArdiaUI/Sources/ArdiaDesign/Components/FaviconLoader.swift#public func load",
+        "apps/iphone/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#incognitoNeverAsksForAnIcon",
+        "apps/iphone/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#onlyTheSiteItselfIsAsked"
+      ],
+      "detected": false
+    },
+    {
       "id": "iphone-page-media:videoFullscreenEnded",
       "source": "frame",
       "guard": "The isolated media script accepts only trusted webkitendfullscreen events from video elements. WebTab checks the sending web view, content world and exact signal. Only the current container can restore that same view after WebKit leaves fullscreen. The signal cannot navigate, select a tab or start playback.",

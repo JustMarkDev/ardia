@@ -323,7 +323,7 @@ struct SpacePageView: View {
         Button {
           store.open(link.url, app: app)
         } label: {
-          Favicon(image: SiteIconImages.image(for: link.url, dark: scheme == .dark), pageURL: link.url, size: FaviconSize.tile)
+          Favicon(image: SiteIconImages.image(for: link.url, dark: scheme == .dark), pageURL: link.url, isPrivate: app.isShowingPrivate, size: FaviconSize.tile)
             .frame(maxWidth: .infinity)
             .frame(height: 54)
             .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -359,7 +359,7 @@ struct SpacePageView: View {
     let preview = Array(folder.links.prefix(4))
     return LazyVGrid(columns: [GridItem(.fixed(14), spacing: 3), GridItem(.fixed(14), spacing: 3)], spacing: 3) {
       ForEach(preview) { link in
-        Favicon(image: SiteIconImages.image(for: link.url, dark: scheme == .dark), pageURL: link.url, size: 14)
+        Favicon(image: SiteIconImages.image(for: link.url, dark: scheme == .dark), pageURL: link.url, isPrivate: app.isShowingPrivate, size: 14)
       }
     }
     .frame(width: 31, height: 31)
@@ -398,7 +398,7 @@ struct SpacePageView: View {
       store.open(link.url, app: app)
     } label: {
       HStack(spacing: Spacing.small) {
-        Favicon(image: SiteIconImages.image(for: link.url, dark: scheme == .dark), pageURL: link.url, size: FaviconSize.row)
+        Favicon(image: SiteIconImages.image(for: link.url, dark: scheme == .dark), pageURL: link.url, isPrivate: app.isShowingPrivate, size: FaviconSize.row)
         Text(link.displayTitle)
           .textRole(.supporting)
           .foregroundStyle(SemanticColor.text.scheme.style)

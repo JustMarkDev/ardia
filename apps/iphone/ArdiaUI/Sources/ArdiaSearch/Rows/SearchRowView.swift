@@ -311,7 +311,7 @@ struct SearchRowLabel<Trailing: View>: View {
         .foregroundStyle(ink(SearchInk.rowIcon))
         .accessibilityHidden(true)
     } else {
-      Favicon(image: nil, pageURL: pageURL, size: FaviconSize.row)
+      Favicon(image: nil, pageURL: pageURL, isPrivate: incognito, size: FaviconSize.row)
     }
   }
 

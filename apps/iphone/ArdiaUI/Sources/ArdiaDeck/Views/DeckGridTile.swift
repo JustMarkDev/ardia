@@ -29,7 +29,7 @@ struct DeckGridTile: View {
     let accent = RGBA(SpaceInk.accent(for: app.spaceLook, dark: scheme == .dark).glyph).color
     VStack(alignment: .leading, spacing: DeckGridLayout.belowHeader) {
       HStack(spacing: DeckHeaderLayout.iconSpacing) {
-        Favicon(image: nil, pageURL: tab.url, size: DeckHeaderLayout.icon)
+        Favicon(image: nil, pageURL: tab.url, isPrivate: tab.isPrivate, size: DeckHeaderLayout.icon)
         Text(tab.isPrivate ? DeckCopy.incognito : tab.displayTitle)
           .fixedFont(.deckCardHeader)
           .lineLimit(1)

@@ -70,7 +70,7 @@ struct PlainCardFace: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: Spacing.small) {
-      Favicon(image: nil, pageURL: tab.url, size: 32)
+      Favicon(image: nil, pageURL: tab.url, isPrivate: tab.isPrivate, size: 32)
       Text(tab.displayTitle)
         .textRole(.label)
         .foregroundStyle(SemanticColor.text.scheme.style)

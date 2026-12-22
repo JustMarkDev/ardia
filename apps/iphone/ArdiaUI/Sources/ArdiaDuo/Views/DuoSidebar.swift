@@ -277,7 +277,7 @@ struct DuoSidebar: View {
       if folder {
         Image(systemName: "folder.fill").font(.system(size: DuoMetrics.sidebarTileIcon)).foregroundStyle(SemanticColor.supporting.scheme.style)
       } else {
-        Favicon(image: nil, pageURL: pageURL, size: DuoMetrics.sidebarTileIcon)
+        Favicon(image: nil, pageURL: pageURL, isPrivate: incognito, size: DuoMetrics.sidebarTileIcon)
       }
     }
     .frame(maxWidth: .infinity)
@@ -382,7 +382,7 @@ struct DuoSidebar: View {
             if tab.isPrivate {
               IncognitoEyes(size: DuoMetrics.sidebarRowIcon)
             } else {
-              Favicon(image: nil, pageURL: tab.url, size: DuoMetrics.sidebarRowIcon)
+              Favicon(image: nil, pageURL: tab.url, isPrivate: tab.isPrivate, size: DuoMetrics.sidebarRowIcon)
             }
           }
           .frame(width: DuoMetrics.sidebarRowIcon)

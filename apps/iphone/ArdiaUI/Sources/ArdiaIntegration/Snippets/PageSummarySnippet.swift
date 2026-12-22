@@ -12,7 +12,7 @@ struct PageSummarySnippet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: Spacing.page) {
       HStack(spacing: Spacing.small) {
-        Favicon(image: nil, pageURL: url?.absoluteString, size: FaviconSize.shareHeader)
+        Favicon(image: nil, pageURL: url?.absoluteString, isPrivate: false, size: FaviconSize.shareHeader)
         VStack(alignment: .leading, spacing: Spacing.scale[2]) {
           Text(title)
             .textRole(.label)

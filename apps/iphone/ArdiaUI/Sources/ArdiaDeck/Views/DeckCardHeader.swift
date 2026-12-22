@@ -15,7 +15,7 @@ struct DeckCardHeader: View {
             .fill(IncognitoColors.cardFill.color)
             .overlay(IncognitoEyes(size: 9).fontWeight(.semibold).foregroundStyle(.white.opacity(0.85)))
         } else {
-          Favicon(image: nil, pageURL: tab.url, size: DeckHeaderLayout.icon)
+          Favicon(image: nil, pageURL: tab.url, isPrivate: tab.isPrivate, size: DeckHeaderLayout.icon)
         }
       }
       .frame(width: DeckHeaderLayout.icon, height: DeckHeaderLayout.icon)
