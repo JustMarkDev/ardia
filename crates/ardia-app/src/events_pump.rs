@@ -1536,7 +1536,7 @@ impl AppCoordinator {
                     && !extension.is_empty()
                 {
                     self.close_popup(&window);
-                    self.open_extension_popup(&window, &tab, &extension);
+                    self.open_extension_popup(&window, &tab, &extension, None);
                 }
             }
             EngineEvent::NotificationRefused { tab, frame_id, id } => {

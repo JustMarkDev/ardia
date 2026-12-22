@@ -6,7 +6,7 @@ use gpui::{Bounds, Modifiers, Pixels, ScaledPixels, TestAppContext, point, px};
 
 use super::support::{Browser, InWindow, swipe_event};
 use crate::msg::Msg;
-use crate::popovers::closing::SitePanelMotion;
+use crate::popovers::closing::{SitePanel, SitePanelAnimation::Animated, SitePanelMotion};
 use crate::popovers::toast::{ToastHold, ToastStack, toast_pose_now};
 use crate::popovers::toast_motion;
 use crate::sidebar::group_list::motion::GroupUi;
@@ -527,31 +527,40 @@ fn unit_interruptibility_of_group_box_selected_pill_scroll_edge_profile_pager_pl
     assert!(edge.alpha(ms(65), false) < e_mid);
 
     let mut panel = SitePanelMotion::default();
-    let f0 = panel.update(Some(&Popover::SiteControls), t0, false);
-    assert_eq!(f0.active, Some((Popover::SiteControls, 0.0)));
-    let f1 = panel.update(Some(&Popover::SiteControls), ms(25), false);
+    let site_controls = SitePanel {
+        popover: Popover::SiteControls,
+        owner: TabId::new("tab-1"),
+        anchor: None,
+    };
+    let zoom = SitePanel {
+        popover: Popover::Zoom,
+        ..site_controls.clone()
+    };
+    let f0 = panel.update(Some(site_controls.clone()), t0, Animated);
+    assert_eq!(f0.active, Some((site_controls.clone(), 0.0)));
+    let f1 = panel.update(Some(site_controls.clone()), ms(25), Animated);
     let p_open = f1.active.as_ref().expect("opening").1;
     assert!(p_open > 0.1 && p_open < 0.9, "{p_open}");
-    let f2 = panel.update(None, ms(25), false);
+    let f2 = panel.update(None, ms(25), Animated);
     let p_close_start = f2.active.as_ref().expect("closing").1;
     assert!((p_close_start - p_open).abs() < 1e-4);
-    let f3 = panel.update(None, ms(50), false);
+    let f3 = panel.update(None, ms(50), Animated);
     let p_closing = f3.active.as_ref().expect("mid-close").1;
     assert!(p_closing < p_close_start);
-    let f4 = panel.update(Some(&Popover::SiteControls), ms(50), false);
+    let f4 = panel.update(Some(site_controls.clone()), ms(50), Animated);
     let p_reopen = f4.active.as_ref().expect("reopening").1;
     assert!((p_reopen - p_closing).abs() < 1e-4);
-    let _ = panel.update(Some(&Popover::SiteControls), ms(300), false);
-    let sw1 = panel.update(Some(&Popover::Zoom), ms(300), false);
-    assert_eq!(sw1.active, Some((Popover::Zoom, 0.0)));
-    assert_eq!(sw1.leaving, Some((Popover::SiteControls, 1.0)));
-    let sw2 = panel.update(Some(&Popover::Zoom), ms(350), false);
+    let _ = panel.update(Some(site_controls.clone()), ms(300), Animated);
+    let sw1 = panel.update(Some(zoom.clone()), ms(300), Animated);
+    assert_eq!(sw1.active, Some((zoom.clone(), 0.0)));
+    assert_eq!(sw1.leaving, Some((site_controls.clone(), 1.0)));
+    let sw2 = panel.update(Some(zoom.clone()), ms(325), Animated);
     let site_leaving_at = sw2.leaving.as_ref().expect("site controls still closing").1;
     assert!(
         site_leaving_at > 0.1 && site_leaving_at < 0.9,
         "{site_leaving_at}"
     );
-    let sw3 = panel.update(Some(&Popover::SiteControls), ms(350), false);
+    let sw3 = panel.update(Some(site_controls), ms(325), Animated);
     let site_returned = sw3.active.as_ref().expect("site controls recovered").1;
     assert!(
         (site_returned - site_leaving_at).abs() < 1e-4,
@@ -560,7 +569,7 @@ fn unit_interruptibility_of_group_box_selected_pill_scroll_edge_profile_pager_pl
     assert!(
         sw3.leaving
             .as_ref()
-            .is_some_and(|(p, v)| *p == Popover::Zoom && *v > 0.0)
+            .is_some_and(|(p, v)| *p == zoom && *v > 0.0)
     );
 
     let mut state = crate::mock::fresh_state();

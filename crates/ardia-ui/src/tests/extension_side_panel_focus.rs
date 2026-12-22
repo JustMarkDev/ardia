@@ -375,6 +375,7 @@ fn a_popup_opened_over_a_focused_side_panel_takes_the_keyboard(cx: &mut TestAppC
         browser.window.clone(),
         Some(crate::host_data::ExtensionPopupView {
             extension_id: "icloud-passwords".into(),
+            anchor: None,
             name: "iCloud Passwords".into(),
             view: Some(handle_of(0x5100)),
             size: (320.0, 180.0),

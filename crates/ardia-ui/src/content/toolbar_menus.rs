@@ -131,12 +131,18 @@ pub fn url_bar_menu(
     let copy = MenuItem::new("copy", "Copy Link")
         .icon(Icon::Link)
         .shortcut(hint(state, "copyUrl"))
-        .msg(Msg::command("copyUrl"))
+        .msg(Msg::CopyTabUrl {
+            tab: tab.clone(),
+            markdown: false,
+        })
         .alternate(
             MenuItem::new("copyMarkdown", "Copy Link as Markdown")
                 .icon(Icon::Link)
                 .shortcut(hint(state, "copyUrlAsMarkdown"))
-                .msg(Msg::command("copyUrlAsMarkdown")),
+                .msg(Msg::CopyTabUrl {
+                    tab: tab.clone(),
+                    markdown: true,
+                }),
         )
         .entry();
     let mut first = vec![copy];
@@ -181,6 +187,7 @@ pub struct PaneMenu {
     pub window: ardia_state::WindowId,
     pub split: Option<ardia_state::SplitId>,
     pub active: bool,
+    pub anchor: crate::window::hover_hold::ToolbarPopoverAnchor,
     pub history: Option<super::nav_buttons::History>,
     pub loading: Option<bool>,
     pub buttons: super::toolbar::FieldButtons,
@@ -188,6 +195,28 @@ pub struct PaneMenu {
 }
 
 impl PaneMenu {
+    pub fn same_items(&self, other: &Self) -> bool {
+        let Self {
+            tab,
+            window,
+            split,
+            active,
+            anchor: _,
+            history,
+            loading,
+            buttons,
+            tools,
+        } = self;
+        *tab == other.tab
+            && *window == other.window
+            && *split == other.split
+            && *active == other.active
+            && *history == other.history
+            && *loading == other.loading
+            && *buttons == other.buttons
+            && *tools == other.tools
+    }
+
     pub fn current(&self, host: &dyn crate::UiHost) -> bool {
         self.resolve(&host.store().snapshot(), host).is_some()
     }
@@ -230,20 +259,18 @@ impl PaneMenu {
 pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, menu: &PaneMenu) -> Vec<MenuEntry> {
     use super::nav_buttons;
     use super::toolbar::{BLOCKED_POPUPS, tabs_toggle_icon};
-    use ardia_state::Action::ActivateTab;
-    use ardia_state::windows::Popover::{BlockedPopups, SiteControls};
+    use ardia_state::windows::Popover::{BlockedPopups, SiteControls, Zoom};
     let id = &menu.tab;
     let Some((tab, to_new_tab)) = menu.resolve(c.state, c.host.as_ref()) else {
         return Vec::new();
     };
     let split = split_menu(c.state, &c.window.id, id);
-    let item = |key, title: &str, icon| {
-        let mut item = MenuItem::new(key, title.to_owned()).icon(icon);
-        if !menu.active {
-            item = item.msg(Msg::Store(ActivateTab { tab: id.clone() }));
-        }
-        item
+    let panel = |popover| Msg::ToggleToolbarPopover {
+        tab: id.clone(),
+        popover,
+        anchor: menu.anchor,
     };
+    let item = |key, title: &str, icon| MenuItem::new(key, title.to_owned()).icon(icon);
     let page_item = |key, title: &str, icon| item(key, title, icon).msg(Msg::FocusPanePage);
     let mut page = Vec::new();
     if menu.history.is_some() {
@@ -252,11 +279,11 @@ pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, menu: &PaneMenu) -> 
     }
     if menu.buttons.site_controls {
         let site = page_item("siteControls", "Site Controls", Icon::Sliders);
-        page.push(site.msg(Msg::TogglePopover(SiteControls)).entry());
+        page.push(site.msg(panel(SiteControls)).entry());
     }
     if menu.buttons.popups {
         let blocked = page_item("popups", BLOCKED_POPUPS, Icon::PopupBlocked);
-        page.push(blocked.msg(Msg::TogglePopover(BlockedPopups)).entry());
+        page.push(blocked.msg(panel(BlockedPopups)).entry());
     }
     use ardia_state::commands::Command;
     let buttons = menu.buttons;
@@ -272,10 +299,7 @@ pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, menu: &PaneMenu) -> 
     ] {
         if hidden {
             let key = command.id();
-            let mut entry = MenuItem::new(key, command.title(None)).shortcut(hint(c.state, key));
-            if !menu.active {
-                entry = entry.msg(Msg::Store(ActivateTab { tab: id.clone() }));
-            }
+            let entry = MenuItem::new(key, command.title(None)).shortcut(hint(c.state, key));
             page.push(entry.msg(Msg::FocusPanePage).msg(Msg::command(key)).entry());
         }
     }
@@ -285,7 +309,7 @@ pub fn pane_toolbar_menu(c: &crate::window::chrome::Chrome, menu: &PaneMenu) -> 
     if buttons.zoom {
         page.push(
             page_item("zoom", "Zoom", Icon::ZoomIn)
-                .msg(Msg::TogglePopover(ardia_state::windows::Popover::Zoom))
+                .msg(panel(Zoom))
                 .entry(),
         );
     }

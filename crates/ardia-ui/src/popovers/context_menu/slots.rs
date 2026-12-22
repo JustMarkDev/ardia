@@ -18,6 +18,7 @@ pub(super) fn menu_slot(target: &MenuTarget) -> Option<(SlotId, Option<&str>)> {
         | MenuTarget::PaneToolbar(_)
         | MenuTarget::DownloadsButton
         | MenuTarget::Extensions
+        | MenuTarget::ToolbarExtensions(..)
         | MenuTarget::SplitPane(_) => (SlotId::MenusToolbar, None),
         _ => return None,
     })

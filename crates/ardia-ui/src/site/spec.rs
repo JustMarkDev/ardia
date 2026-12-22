@@ -85,20 +85,34 @@ fn actions(c: &Chrome, tab: &Tab, data: &SitePanel) -> Vec<ActionSpec> {
             msgs: closing(vec![Msg::Share(tab.id.clone())]),
         });
     }
+    let has_peek = c.state.shown_peek(c.window.id.as_str()).is_some();
+    let copy = if has_peek {
+        Msg::command("copyUrl")
+    } else {
+        Msg::CopyTabUrl {
+            tab: tab.id.clone(),
+            markdown: false,
+        }
+    };
     actions.push(ActionSpec {
         id: "site-copy",
         symbol: "link",
         title: "Copy Clean Link",
         on: false,
-        msgs: closing(vec![Msg::command("copyUrl")]),
+        msgs: closing(vec![copy]),
     });
     if web {
+        let find = if has_peek {
+            Msg::Find(FindMsg::Open)
+        } else {
+            Msg::FindIn(tab.id.clone(), FindMsg::Open)
+        };
         actions.push(ActionSpec {
             id: "site-find",
             symbol: "text.magnifyingglass",
             title: "Find on Page",
             on: false,
-            msgs: closing(vec![Msg::Find(FindMsg::Open)]),
+            msgs: closing(vec![find]),
         });
     }
     if video {

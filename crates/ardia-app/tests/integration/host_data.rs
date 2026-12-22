@@ -479,13 +479,16 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .snapshot()
         .view_tabs(window.as_str(), None)
         .len();
+    let anchor = ardia_ui::window::layout::Rect::new(280.0, 100.0, 20.0, 20.0);
     h.app
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: Some(anchor),
         });
     h.app.pump();
     let popup = h.app.extension_popup(&window).expect("popup opens");
+    assert_eq!(popup.anchor, Some(anchor));
     assert_eq!(
         (popup.extension_id.as_str(), popup.name.as_str()),
         ("alpha", "Alpha")
@@ -498,10 +501,18 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
             .len(),
         tabs_before
     );
+    h.engine.emit(EngineEvent::ExtensionActionPopup {
+        tab: h.app.engine_tab(&tab),
+        popup: json!({ "extensionId": "alpha" }),
+    });
+    h.app.pump();
+    let popup = h.app.extension_popup(&window).expect("engine popup opens");
+    assert_eq!(popup.anchor, None);
     h.app
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_none());
@@ -515,6 +526,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "bravo".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_none());
@@ -534,6 +546,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_some());
@@ -550,6 +563,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_some());
@@ -580,6 +594,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab,
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_some());
@@ -672,6 +687,7 @@ fn new_tab_extension_actions_use_the_blank_tabs_own_page_and_keep_it_selected() 
         h.app.extension_command(ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: id.into(),
+            anchor: None,
         });
         h.app.pump();
     };
@@ -749,6 +765,7 @@ fn new_tab_extension_action_does_not_follow_a_switch_while_chromium_is_opening()
     h.app.extension_command(ExtensionCommand::ExecuteAction {
         tab: tab.clone(),
         extension_id: "bravo".into(),
+        anchor: None,
     });
     let page = h.app.engine_tab(&tab).expect("the click requests a page");
     h.engine.defer_tab_opens(false);
@@ -782,6 +799,7 @@ fn a_toolbar_click_whose_popup_the_engine_cannot_host_leaves_the_clicked_page_ac
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(h.app.extension_popup(&window).is_none());
@@ -815,6 +833,7 @@ fn a_toolbar_click_toggles_the_side_panel_of_an_extension_that_opens_it_on_actio
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     let panel = h
@@ -831,6 +850,7 @@ fn a_toolbar_click_toggles_the_side_panel_of_an_extension_that_opens_it_on_actio
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(
@@ -863,6 +883,7 @@ fn the_side_panel_shortcut_reopens_a_panel_closed_on_this_tab_before_the_panel_r
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: first.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     let second = h.new_tab(NewTab {
@@ -875,6 +896,7 @@ fn the_side_panel_shortcut_reopens_a_panel_closed_on_this_tab_before_the_panel_r
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: second.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(
@@ -924,6 +946,7 @@ fn two_toolbar_clicks_under_a_peek_with_its_own_side_panel_open_it_then_keep_it_
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab: tab.clone(),
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert_eq!(
@@ -936,6 +959,7 @@ fn two_toolbar_clicks_under_a_peek_with_its_own_side_panel_open_it_then_keep_it_
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab,
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert_eq!(render(), None, "the second click closes it");
@@ -959,6 +983,7 @@ fn a_toolbar_click_under_a_peek_opens_the_side_panel_of_the_tab_it_ran_on() {
         .extension_command(ardia_ui::host::ExtensionCommand::ExecuteAction {
             tab,
             extension_id: "alpha".into(),
+            anchor: None,
         });
     h.app.pump();
     assert!(

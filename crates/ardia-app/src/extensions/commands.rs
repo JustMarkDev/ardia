@@ -6,8 +6,12 @@ use crate::coordinator::AppCoordinator;
 impl AppCoordinator {
     pub(crate) fn run_extension_command(&self, command: ExtensionCommand) {
         match command {
-            ExtensionCommand::ExecuteAction { tab, extension_id } => {
-                self.run_extension_action(&tab, &extension_id);
+            ExtensionCommand::ExecuteAction {
+                tab,
+                extension_id,
+                anchor,
+            } => {
+                self.run_extension_action(&tab, &extension_id, anchor);
             }
             ExtensionCommand::SetPinned {
                 window,

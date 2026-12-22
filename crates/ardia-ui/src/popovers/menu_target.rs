@@ -35,6 +35,7 @@ fn subject(target: &MenuTarget) -> Subject<'_> {
         | MenuTarget::Tab(tab)
         | MenuTarget::Reload(tab)
         | MenuTarget::UrlBar(tab, _)
+        | MenuTarget::ToolbarExtensions(tab, _)
         | MenuTarget::SplitPane(tab)
         | MenuTarget::CastSource(tab)
         | MenuTarget::Site(

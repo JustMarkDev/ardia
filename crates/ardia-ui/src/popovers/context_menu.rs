@@ -732,15 +732,15 @@ pub fn show_native(
 }
 
 pub fn target_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
+    use crate::popovers::extension_menus as ext;
     menu_entries(c, target).or_else(|| match target {
-        MenuTarget::CastSource(tab) => Some(crate::popovers::extension_menus::cast_source_entries(
-            c, tab,
-        )),
-        MenuTarget::Extensions => Some(crate::popovers::extension_menus::overflow_entries(c)),
-        MenuTarget::Extension(id) => {
-            Some(crate::popovers::extension_menus::extension_entries(c, id))
+        MenuTarget::CastSource(tab) => Some(ext::cast_source_entries(c, tab)),
+        MenuTarget::Extensions => Some(ext::overflow_entries(c)),
+        MenuTarget::ToolbarExtensions(tab, at) if c.is_active(tab) => {
+            Some(ext::overflow_entries_at(c, Some(tab), Some(*at)))
         }
-        MenuTarget::CastRoutes => Some(crate::popovers::extension_menus::cast_routes_entries(c)),
+        MenuTarget::Extension(id) => Some(ext::extension_entries(c, id)),
+        MenuTarget::CastRoutes => Some(ext::cast_routes_entries(c)),
         _ => None,
     })
 }
@@ -861,6 +861,7 @@ fn reads_outside_state(target: &MenuTarget) -> bool {
             | MenuTarget::CastSource(_)
             | MenuTarget::CastRoutes
             | MenuTarget::Extensions
+            | MenuTarget::ToolbarExtensions(..)
             | MenuTarget::Extension(_)
     )
 }

@@ -179,6 +179,7 @@ fn stale_escapes_leave_replacement_popovers_and_extension_tabs_open() {
             window.clone(),
             crate::extensions::PopupEntry {
                 extension_id: "sample".into(),
+                anchor: None,
                 name: "Sample".into(),
                 engine_tab: tab,
                 opened_on: TabId::from("source"),

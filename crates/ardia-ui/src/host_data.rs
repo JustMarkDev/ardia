@@ -251,6 +251,7 @@ impl ExtensionList {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtensionPopupView {
     pub extension_id: String,
+    pub anchor: Option<crate::window::layout::Rect>,
     pub name: String,
     pub view: Option<NativeViewHandle>,
     pub size: (f32, f32),

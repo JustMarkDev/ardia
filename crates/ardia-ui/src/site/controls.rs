@@ -20,7 +20,7 @@ use crate::site::model::{
 use crate::site::parts::{
     Chip, Click, ExtensionCell, HIDDEN_ELEMENTS_WIDTH, PanelRow, SECTION_GAP, SECTION_TOP,
     SETTING_BADGE, SETTING_HEIGHT, SITE_PANEL_WIDTH, ZOOM_BAR, ZOOM_WIDTH, action_tile, caution,
-    chip_button, emit_click, extension_tile, grid_columns, more_button, panel_header,
+    chip_button, click, emit_click, extension_tile, grid_columns, more_button, panel_header,
     panel_separator, section_label, setting_row, tile_grid, tile_row,
 };
 use crate::site::prompts::PromptPlace;
@@ -258,7 +258,16 @@ fn extensions_section(c: &Chrome, spec: &PanelSpec, columns: usize) -> Vec<AnyEl
                     dimmed: false,
                     menu: item.menu.clone(),
                 },
-                emit_click(c, item.msgs.clone()),
+                click({
+                    let emit = c.emit.clone();
+                    let msgs = item.msgs.clone();
+                    move |event, window, cx| {
+                        let anchor = crate::popovers::extensions::point_anchor(event.position());
+                        for msg in msgs.iter().cloned() {
+                            emit.send(msg.at_extension_anchor(anchor), window, cx);
+                        }
+                    }
+                }),
             )
         })
         .collect();

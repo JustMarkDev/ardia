@@ -59,7 +59,10 @@ struct NativePopoverProbe {
       rows: [SiteRow(id: "camera", symbol: "video", title: "Camera", value: "Ask", on: false, clickable: true)],
       chip: SiteChip(id: "info", symbol: "lock", title: "Secure", tone: "normal"), more: "more")
     var actions: [String] = []
-    let panel = SitePanel(body: body, press: { actions.append($0) }, secondary: { actions.append($0) }, style: style)
+    let panel = SitePanel(
+      body: body, press: { actions.append($0) },
+      pressExtension: { id, _ in actions.append(id) },
+      secondary: { actions.append($0) }, style: style)
     let controller = panel.makeController(glass: false)
     let root = controller.view
     root.layoutSubtreeIfNeeded()

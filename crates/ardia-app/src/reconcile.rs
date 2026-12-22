@@ -8775,6 +8775,7 @@ mod tests {
                 pending_restore: Some(1),
                 pending_extension: Some(Box::new(crate::extensions::PendingExtension::Action(
                     "a".into(),
+                    None,
                 ))),
                 new_tab: true,
                 theme_stale: true,

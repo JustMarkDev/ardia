@@ -317,7 +317,6 @@ fn extension_actions(
 ) -> gpui::Stateful<gpui::Div> {
     let c = bar.c;
     let row = bar.row;
-    let ink = bar.ink;
     target
         .children({
             let shown = items.actions.min(actions.len());
@@ -351,32 +350,56 @@ fn extension_actions(
             }
         })
         .when(items.overflow, |this| {
-            this.child(
-                IconButton::new("toolbar-extensions", Icon::PuzzleExtension, c.p)
-                    .observed_control(crate::press_telemetry::dead_click::EXTENSIONS)
-                    .selector("toolbar-extensions")
-                    .square(row.extension_button, row.button_radius)
-                    .glyph(EXTENSION_GLYPH)
-                    .color(ink.icon)
-                    .fills(ink.hover, ink.pressed)
-                    .tooltip("Extensions", c.p)
-                    .on_click({
-                        let emit = c.emit.clone();
-                        let pressed = bar.pressed;
-                        move |event, window, cx| {
-                            note_press(pressed);
-                            emit.send(
-                                Msg::Menu(Some((
-                                    crate::msg::MenuTarget::Extensions,
-                                    event.position(),
-                                ))),
-                                window,
-                                cx,
-                            )
-                        }
-                    }),
-            )
+            this.child(extensions_menu_button(bar, &tab.id))
         })
+}
+
+fn extensions_menu_button(bar: &Bar, tab: &ardia_state::TabId) -> AnyElement {
+    let c = bar.c;
+    let row = bar.row;
+    let ink = bar.ink;
+    let id = "toolbar-extensions";
+    let trigger = crate::window::hover_hold::ToolbarPopoverTrigger::new(c, tab, id);
+    let measured = trigger.clone();
+    let emit = c.emit.clone();
+    let pressed = bar.pressed;
+    let window_id = c.window.id.clone();
+    let tab = tab.clone();
+    div()
+        .flex_none()
+        .on_children_prepainted(move |children, window, _| {
+            if let Some(bounds) = children.first() {
+                measured.measure(*bounds, window);
+            }
+        })
+        .child(
+            IconButton::new(id, Icon::PuzzleExtension, c.p)
+                .observed_control(crate::press_telemetry::dead_click::EXTENSIONS)
+                .selector(id)
+                .square(row.extension_button, row.button_radius)
+                .glyph(EXTENSION_GLYPH)
+                .color(ink.icon)
+                .fills(ink.hover, ink.pressed)
+                .tooltip("Extensions", c.p)
+                .on_click(move |event, window, cx| {
+                    note_press(pressed);
+                    let button = trigger
+                        .anchor(event.position())
+                        .bounds(window_id.as_str(), &tab);
+                    emit.send(
+                        Msg::Menu(Some((
+                            crate::msg::MenuTarget::ToolbarExtensions(
+                                tab.clone(),
+                                button.bottom_right(),
+                            ),
+                            event.position(),
+                        ))),
+                        window,
+                        cx,
+                    )
+                }),
+        )
+        .into_any_element()
 }
 
 #[test]

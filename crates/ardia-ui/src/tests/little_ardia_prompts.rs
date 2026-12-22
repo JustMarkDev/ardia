@@ -531,6 +531,7 @@ fn little_ardia_shows_an_extension_requested_popup_and_dismisses_it_first(cx: &m
         .unwrap();
     let popup = |sized| crate::host_data::ExtensionPopupView {
         extension_id: "a".into(),
+        anchor: None,
         name: "Alpha".into(),
         view: Some(crate::tests::support::handle_of(0x5000)),
         size: (490., 600.),

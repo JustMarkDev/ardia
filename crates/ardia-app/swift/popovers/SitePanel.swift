@@ -44,6 +44,7 @@ struct SitePanel {
 
   let body: SiteBody
   let press: (String) -> Void
+  let pressExtension: (String, NSView) -> Void
   let secondary: (String) -> Void
   var style = PopoverStyle.fallback(site: true)
 
@@ -113,7 +114,10 @@ struct SitePanel {
       icon?.size = NSSize(width: 18, height: 18)
       let tile = FlatButton(
         symbolName: item.symbol, image: icon, tip: item.name, style: style)
-      tile.onPress = { press(item.id) }
+      tile.onPress = { [weak tile] in
+        guard let tile else { return }
+        pressExtension(item.id, tile)
+      }
       tile.onSecondary = { secondary(item.id) }
       return tile
     }

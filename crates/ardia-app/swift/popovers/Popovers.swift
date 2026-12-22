@@ -145,7 +145,9 @@ final class PopoverHost: NSObject {
       }
       downloads = nil
       return SitePanel(
-        body: envelope.body, press: press, secondary: secondary, style: envelope.style ?? .fallback(site: true)
+        body: envelope.body, press: press,
+        pressExtension: { [weak self] id, tile in self?.pressExtension(id, tile: tile) },
+        secondary: secondary, style: envelope.style ?? .fallback(site: true)
       ).makeController(glass: header.glass)
     case "downloads":
       guard let envelope = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data) else {
@@ -175,6 +177,21 @@ final class PopoverHost: NSObject {
 
   private func emit(_ text: String) {
     Self.send(text, context: context, event: event)
+  }
+
+  private func pressExtension(_ id: String, tile: NSView) {
+    guard let anchorWindow, let view = anchorWindow.contentView, let tileWindow = tile.window else {
+      emit("press:\(id)")
+      return
+    }
+    let screen = tileWindow.convertToScreen(tile.convert(tile.bounds, to: nil))
+    let rect = view.convert(anchorWindow.convertFromScreen(screen), from: nil)
+    guard Self.isFiniteRect(rect) else {
+      emit("press:\(id)")
+      return
+    }
+    let y = view.isFlipped ? rect.minY : view.bounds.height - rect.maxY
+    emit("press-at:[\(rect.minX),\(y),\(rect.width),\(rect.height)]:\(id)")
   }
 
   private func watchForDismissal() {

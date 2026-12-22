@@ -37,8 +37,17 @@ pub fn cast_source_entries(c: &Chrome, tab: &TabId) -> Vec<MenuEntry> {
 }
 
 pub fn overflow_entries(c: &Chrome) -> Vec<MenuEntry> {
+    overflow_entries_at(c, c.active.map(|tab| &tab.id), None)
+}
+
+pub(super) fn overflow_entries_at(
+    c: &Chrome,
+    tab: Option<&TabId>,
+    anchor: Option<gpui::Point<gpui::Pixels>>,
+) -> Vec<MenuEntry> {
     let list = c.host.extensions(&c.window.id);
     let enabled = list.menu();
+    let anchor = anchor.map(crate::popovers::extensions::point_anchor);
     let listed: Vec<MenuEntry> = enabled
         .iter()
         .map(|item| {
@@ -46,13 +55,18 @@ pub fn overflow_entries(c: &Chrome) -> Vec<MenuEntry> {
                 .icon(Icon::PuzzleExtension);
             row.image = item.icon.clone();
             row.trailing_icon = item.pinned.then_some(Icon::PinFill);
-            match c.active {
-                Some(tab) => row
-                    .msg(Msg::Extension {
-                        tab: tab.id.clone(),
+            match tab {
+                Some(tab) => {
+                    let action = Msg::Extension {
+                        tab: tab.clone(),
                         extension: item.id.clone(),
+                    };
+                    row.msg(match anchor {
+                        Some(anchor) => action.at_extension_anchor(anchor),
+                        None => action,
                     })
-                    .entry(),
+                    .entry()
+                }
                 None => row.enabled(false).entry(),
             }
         })

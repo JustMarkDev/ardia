@@ -128,6 +128,7 @@ fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppCon
             from_sync: false,
         });
     });
+    let puzzle = browser.drawn(cx, "toolbar-extensions");
     browser.click(cx, "toolbar-extensions");
     let bravo = browser.drawn(cx, "menu-extension:b");
     let alpha = browser.drawn(cx, "menu-extension:a");
@@ -157,6 +158,9 @@ fn the_extensions_menu_shows_logos_and_keeps_extension_order(cx: &mut TestAppCon
     assert!(browser.bounds(cx, "menu-add").is_some());
     let tab = browser.active();
     browser.click(cx, "menu-extension:a");
+    let anchor = browser.host.take_extension_anchor().expect("menu anchor");
+    assert!((anchor.x + anchor.w - f32::from(puzzle.right())).abs() < 1.0);
+    assert!((anchor.y + anchor.h - f32::from(puzzle.bottom())).abs() < 1.0);
     assert!(browser.host.calls().contains(&HostCall::Extension {
         tab,
         extension: "a".into(),
@@ -210,6 +214,7 @@ fn an_extension_popup_cuts_no_page_hole_until_it_is_sized_and_shown(cx: &mut Tes
     let browser = Browser::open_with(cx, |host| host.enable_page_slots());
     let popup = |sized| ExtensionPopupView {
         extension_id: "a".into(),
+        anchor: None,
         name: "Alpha".into(),
         view: None,
         size: (400.0, 300.0),
@@ -248,6 +253,7 @@ fn an_extension_popup_waits_for_its_size_and_closes_on_escape(cx: &mut TestAppCo
     let browser = Browser::open(cx);
     let popup = |sized| ExtensionPopupView {
         extension_id: "a".into(),
+        anchor: None,
         name: "Alpha".into(),
         view: None,
         size: (2000.0, 300.0),

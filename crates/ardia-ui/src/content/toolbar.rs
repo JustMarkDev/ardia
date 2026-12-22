@@ -25,12 +25,16 @@ use crate::primitives::theme_bridge::hsla;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
+mod actions;
 mod edge_motion;
 mod incognito;
 mod little_extensions;
 mod new_tab;
 mod pane;
 mod trailing;
+
+use actions::toolbar_popover_button;
+pub use actions::{PageAction, page_action, send_all, translate_tooltip};
 
 use crate::chrome_slots::{self, SlotId};
 use trailing::{leading_width, slot_needed, trailing, trailing_row};
@@ -431,6 +435,18 @@ impl Bar<'_> {
         toggled: bool,
         msgs: Vec<Msg>,
     ) -> AnyElement {
+        self.field_button(id, glyph, tip, toggled)
+            .on_click(send_all(self.c.emit, msgs))
+            .into_any_element()
+    }
+
+    fn field_button(
+        &self,
+        id: &'static str,
+        glyph: Icon,
+        tip: impl Into<SharedString>,
+        toggled: bool,
+    ) -> IconButton {
         let row = self.row;
         let ink = &self.ink;
         IconButton::new(id, glyph, self.c.p)
@@ -444,101 +460,11 @@ impl Bar<'_> {
             .fills(ink.hover, ink.pressed)
             .toggled(toggled.then_some(ink.pressed))
             .tooltip(tip, self.c.p)
-            .on_click(send_all(self.c.emit, msgs))
-            .into_any_element()
-    }
-}
-
-pub fn translate_tooltip(view: &crate::site::model::TranslateView) -> String {
-    if view.translated {
-        format!("Show Original ({})", view.source_name)
-    } else {
-        "Translate this page".to_owned()
-    }
-}
-
-pub fn send_all(
-    emit: &crate::msg::Emit,
-    msgs: Vec<Msg>,
-) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
-    let emit = emit.clone();
-    move |_, window, cx| {
-        for msg in msgs.clone() {
-            emit.send(msg, window, cx);
-        }
     }
 }
 
 fn popover_is(c: &Chrome, popover: &Popover) -> bool {
     c.window.chrome.popover.as_ref() == Some(popover)
-}
-
-pub struct PageAction {
-    pub toolbar_id: &'static str,
-    pub field_id: &'static str,
-    pub glyph: Icon,
-    pub tip: SharedString,
-    pub command: &'static str,
-}
-
-pub fn page_action(c: &Chrome, tab: &Tab) -> PageAction {
-    use ardia_state::settings::AddressBarAction;
-    let settings = &c.state.settings;
-    let on_site = || {
-        let target = c
-            .state
-            .shown_peek(c.window.id.as_str())
-            .filter(|_| c.is_active(&tab.id))
-            .and_then(|peek| c.state.tab(peek.tab_id.as_str()))
-            .map_or(tab, |page| page.as_ref());
-        crate::site::model::site_origin(&target.url).is_some()
-    };
-    let action = |toolbar_id: &'static str,
-                  field_id: &'static str,
-                  glyph: Icon,
-                  title: &str,
-                  command: &'static str| PageAction {
-        toolbar_id,
-        field_id,
-        glyph,
-        tip: crate::content::find_bar::with_shortcut(
-            title,
-            crate::keybindings::hint(c.state, command),
-        ),
-        command,
-    };
-    match settings.address_bar_action {
-        AddressBarAction::Bookmark if settings.show_bookmarks => {
-            let (glyph, title) = if crate::bookmarks_bar::tab_is_bookmarked(c.state, tab) {
-                (Icon::BookmarkFill, "Edit Bookmark")
-            } else {
-                (Icon::Bookmark, "Bookmark This Page")
-            };
-            action(
-                "url-bookmark",
-                "field-bookmark",
-                glyph,
-                title,
-                "bookmarkPage",
-            )
-        }
-        AddressBarAction::Share
-            if ardia_state::platform::PlatformProfile::current()
-                .capabilities
-                .address_bar_share()
-                && on_site() =>
-        {
-            action("url-share", "field-share", Icon::Share, "Share…", "share")
-        }
-        AddressBarAction::FindOnPage if on_site() => action(
-            "url-find",
-            "field-find",
-            Icon::Search,
-            "Find on Page",
-            "findInPage",
-        ),
-        _ => action("url-copy", "field-copy", Icon::Link, "Copy URL", "copyUrl"),
-    }
 }
 
 fn page_button(bar: &Bar, tab: &Tab) -> AnyElement {
@@ -787,8 +713,13 @@ fn address(
     let c = bar.c;
     let ink = &bar.ink;
     let row = bar.row;
-    let site_open = popover_is(c, &Popover::SiteControls);
-    let hovered = crate::window::hover_hold::address_field_hovered(c);
+    let pane_popover_is = |popover| (!in_split || c.is_active(&tab.id)) && popover_is(c, &popover);
+    let site_open = pane_popover_is(Popover::SiteControls);
+    let hovered = if in_split {
+        crate::window::hover_hold::split_address_field_hovered(c, &tab.id)
+    } else {
+        crate::window::hover_hold::address_field_hovered(c)
+    };
     let reader = c.host.reader_status(&tab.id);
     let translate = c.host.translate_view(&tab.id);
     let installed_app = c.host.installed_app(&tab.id);
@@ -801,7 +732,7 @@ fn address(
         translate_offered: translate.available && translate.source.is_some(),
         translated: translate.available && translate.translated,
         zoomed: (tab.zoom - c.state.settings.page_zoom()).abs() > 0.001,
-        zoom_open: popover_is(c, &Popover::Zoom),
+        zoom_open: pane_popover_is(Popover::Zoom),
         popups: crate::site::render::site_page_of(c, tab).popups.len(),
         installed_app: installed_app.clone().map(SharedString::from),
         insecure: insecure(tab),
@@ -872,23 +803,29 @@ fn address(
                 this.child(bar.translate_field(tab, &translate, focus.clone()))
             })
             .when(shown.zoom && hover_zoom == transient, |this| {
-                this.child(bar.field(
+                this.child(toolbar_popover_button(
+                    c,
+                    &tab.id,
+                    Popover::Zoom,
                     "url-zoom",
-                    if (tab.zoom - c.state.settings.page_zoom()).abs() <= 0.001 {
-                        Icon::Search
-                    } else if tab.zoom > c.state.settings.page_zoom() {
-                        Icon::ZoomIn
-                    } else {
-                        Icon::ZoomOut
-                    },
-                    format!("Zoom: {:.0}%", tab.zoom * 100.0),
-                    inputs.zoom_open,
-                    focus_first(Msg::TogglePopover(Popover::Zoom)),
+                    bar.field_button(
+                        "url-zoom",
+                        if (tab.zoom - c.state.settings.page_zoom()).abs() <= 0.001 {
+                            Icon::Search
+                        } else if tab.zoom > c.state.settings.page_zoom() {
+                            Icon::ZoomIn
+                        } else {
+                            Icon::ZoomOut
+                        },
+                        format!("Zoom: {:.0}%", tab.zoom * 100.0),
+                        inputs.zoom_open,
+                    ),
                 ))
             })
     };
     let menu_emit = c.emit.clone();
     let menu_tab = tab.id.clone();
+    let hover_tab = tab.id.clone();
     let text = if blank {
         empty_field_text(c)
     } else if developer {
@@ -932,7 +869,14 @@ fn address(
         .items_center()
         .cursor_pointer()
         .child(address_face(ink, c.look, row.field_radius, hovered))
-        .on_hover(move |hovered, window, cx| emit.send(Msg::UrlHover(*hovered), window, cx))
+        .on_hover(move |hovered, window, cx| {
+            let msg = if in_split {
+                Msg::ToolbarUrlHover(hover_tab.clone(), *hovered)
+            } else {
+                Msg::UrlHover(*hovered)
+            };
+            emit.send(msg, window, cx);
+        })
         .map(|field| {
             let open = send_all(c.emit, focus_first(Msg::OPEN_COMMAND_BAR));
             c.ui.address_press.drags_window(field, open)
@@ -997,21 +941,29 @@ fn address(
                     ))
                 })
                 .when(shown.site_controls, |this| {
+                    let button = toolbar_popover_button(
+                        c,
+                        &tab.id,
+                        Popover::SiteControls,
+                        "url-site-controls",
+                        bar.field_button(
+                            "url-site-controls",
+                            Icon::Sliders,
+                            "Site Controls",
+                            site_open,
+                        ),
+                    );
                     this.child(
                         div()
                             .flex_none()
                             .relative()
-                            .child(crate::window::hover_hold::site_button_probe(
-                                c.window.id.as_str().to_owned(),
-                                false,
-                            ))
-                            .child(bar.field(
-                                "url-site-controls",
-                                Icon::Sliders,
-                                "Site Controls",
-                                site_open,
-                                focus_first(Msg::TogglePopover(Popover::SiteControls)),
-                            )),
+                            .when(!in_split, |this| {
+                                this.child(crate::window::hover_hold::single_site_button_probe(
+                                    c.window.id.as_str().to_owned(),
+                                    tab.id.clone(),
+                                ))
+                            })
+                            .child(button),
                     )
                 })
                 .map(|this| page_actions(this, true))
@@ -1026,7 +978,11 @@ fn address(
                     ))
                 })
                 .when(show_capture, |this| {
-                    this.child(
+                    this.child(toolbar_popover_button(
+                        c,
+                        &tab.id,
+                        Popover::SiteControls,
+                        "url-capture",
                         IconButton::new(
                             "url-capture",
                             capture_icon(capture.camera, capture.screen),
@@ -1043,21 +999,22 @@ fn address(
                         .tooltip(
                             capture_tooltip(capture.camera, capture.microphone, capture.screen),
                             c.p,
-                        )
-                        .on_click(send_all(
-                            c.emit,
-                            focus_first(Msg::TogglePopover(Popover::SiteControls)),
-                        )),
-                    )
+                        ),
+                    ))
                 })
                 .map(|this| page_actions(this, false))
                 .when(shown.popups, |this| {
-                    this.child(bar.field(
+                    this.child(toolbar_popover_button(
+                        c,
+                        &tab.id,
+                        Popover::BlockedPopups,
                         "url-popups",
-                        Icon::PopupBlocked,
-                        BLOCKED_POPUPS,
-                        popover_is(c, &Popover::BlockedPopups),
-                        focus_first(Msg::TogglePopover(Popover::BlockedPopups)),
+                        bar.field_button(
+                            "url-popups",
+                            Icon::PopupBlocked,
+                            BLOCKED_POPUPS,
+                            pane_popover_is(Popover::BlockedPopups),
+                        ),
                     ))
                 })
                 .when_some(installed_app.filter(|_| shown.open_in_app), |this, app| {

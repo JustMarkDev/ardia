@@ -63,6 +63,7 @@ pub(super) fn shoot_an_extension_popup_before_its_page_paints() {
             shot.window.clone(),
             Some(ardia_ui::host_data::ExtensionPopupView {
                 extension_id: "popup".into(),
+                anchor: None,
                 name: "Popup".into(),
                 view: None,
                 size: (320.0, 400.0),

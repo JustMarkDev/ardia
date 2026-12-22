@@ -5,48 +5,13 @@ use ardia_state::windows::Popover;
 use ardia_state::{Action, GroupId, ProfileId, SplitId, TabId, WindowId};
 use gpui::{App, ClickEvent, Context, Pixels, Point, SharedString, WeakEntity, Window};
 
-use crate::host::{CastCommand, HostCommand, UiHost, UtilityWindowKind};
+use crate::host::{CastCommand, ExtensionCommand, HostCommand, UiHost, UtilityWindowKind};
 use crate::settings::rows::Pane;
+use crate::window::layout::Rect;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum MenuTarget {
-    Page(TabId),
-    App,
-    SidebarOverflow,
-    StripOverflow,
-    Tab(TabId),
-    Group(GroupId),
-    StripFolder(GroupId),
-    Profile,
-    NewTab,
-    CastSource(TabId),
-    Extensions,
-    Extension(String),
-    CastRoutes,
-    Download(String),
-    DownloadsButton,
-    ProfileItem(ProfileId),
-    LiveFolder(String),
-    LiveItem {
-        folder: String,
-        item: String,
-        tab: Option<TabId>,
-    },
-    Reload(TabId),
-    SplitPane(TabId),
-    PaneToolbar(crate::content::toolbar_menus::PaneMenu),
-    UrlBar(TabId, Option<ardia_state::omnibox::PasteAction>),
-    Site(crate::site::menus::SiteMenu),
-    LittleProfile,
-    TileFolder(String),
-    TileFolderActions(String),
-}
+mod targets;
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum RenameTarget {
-    Tab(TabId),
-    Group(GroupId),
-}
+pub use targets::{MenuTarget, RenameTarget};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Msg {
@@ -91,6 +56,10 @@ pub enum Msg {
     Cast(CastCommand),
     Share(TabId),
     CopyScreenshot(TabId),
+    CopyTabUrl {
+        tab: TabId,
+        markdown: bool,
+    },
     Download {
         id: String,
         command: DownloadCommand,
@@ -132,6 +101,11 @@ pub enum Msg {
     Extension {
         tab: TabId,
         extension: String,
+    },
+    ExtensionAt {
+        tab: TabId,
+        extension: String,
+        anchor: Rect,
     },
     PinExtension {
         extension: String,
@@ -190,6 +164,11 @@ pub enum Msg {
         text: Option<String>,
     },
     TogglePopover(Popover),
+    ToggleToolbarPopover {
+        tab: TabId,
+        popover: Popover,
+        anchor: crate::window::hover_hold::ToolbarPopoverAnchor,
+    },
     PickSuggestion(usize),
     Panel(crate::omnibox::PanelMsg),
     NewTabInGroup(GroupId),
@@ -208,6 +187,7 @@ pub enum Msg {
         alternate: bool,
     },
     UrlHover(bool),
+    ToolbarUrlHover(TabId, bool),
     UrlButtonsHover(bool),
     CloseOverlays,
     Menu(Option<(MenuTarget, Point<Pixels>)>),
@@ -275,6 +255,19 @@ impl Msg {
 
     pub fn command(id: &'static str) -> Msg {
         Msg::Command(SharedString::new_static(id))
+    }
+
+    pub(crate) fn at_extension_anchor(self, anchor: Rect) -> Self {
+        match self {
+            Self::Extension { tab, extension } | Self::ExtensionAt { tab, extension, .. } => {
+                Self::ExtensionAt {
+                    tab,
+                    extension,
+                    anchor,
+                }
+            }
+            other => other,
+        }
     }
 
     pub fn deliver(
@@ -361,9 +354,21 @@ impl Msg {
                 action,
             }),
             Msg::Extension { tab, extension } => {
-                host.extension_command(crate::host::ExtensionCommand::ExecuteAction {
+                host.extension_command(ExtensionCommand::ExecuteAction {
                     tab,
                     extension_id: extension,
+                    anchor: None,
+                });
+            }
+            Msg::ExtensionAt {
+                tab,
+                extension,
+                anchor,
+            } => {
+                host.extension_command(ExtensionCommand::ExecuteAction {
+                    tab,
+                    extension_id: extension,
+                    anchor: Some(anchor),
                 });
             }
             Msg::PinExtension { extension, pinned } => match window {

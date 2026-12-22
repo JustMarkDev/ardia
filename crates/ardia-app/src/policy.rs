@@ -1081,6 +1081,7 @@ mod tests {
                 window.clone(),
                 crate::extensions::PopupEntry {
                     extension_id: "sample".into(),
+                    anchor: None,
                     name: "Sample".into(),
                     engine_tab: popup,
                     opened_on: source,

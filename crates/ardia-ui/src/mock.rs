@@ -308,7 +308,7 @@ pub enum HostCall {
     },
 }
 
-type PopupRecord = (String, String, usize, (f32, f32), Option<f32>, bool);
+use extensions::PopupRecord;
 type SidePanelRecord = (String, String, Option<Arc<Image>>, usize, u64);
 
 pub struct HookAsk {
@@ -411,6 +411,7 @@ struct Recorded {
     extension_new_tab_page: Option<String>,
     extension_new_tab_tabs: HashMap<TabId, String>,
     popups: HashMap<WindowId, PopupRecord>,
+    last_extension_anchor: Option<crate::window::layout::Rect>,
     side_panels: HashMap<WindowId, SidePanelRecord>,
     casts: HashMap<TabId, CastPanel>,
     import: Option<ImportProgress>,
@@ -2036,7 +2037,12 @@ impl UiHost for MockUiHost {
     fn extension_command(&self, command: crate::host::ExtensionCommand) {
         use crate::host::ExtensionCommand;
         match command {
-            ExtensionCommand::ExecuteAction { tab, extension_id } => {
+            ExtensionCommand::ExecuteAction {
+                tab,
+                extension_id,
+                anchor,
+            } => {
+                self.recorded.lock().last_extension_anchor = anchor;
                 self.record(HostCall::Extension {
                     tab,
                     extension: extension_id,
@@ -2265,16 +2271,7 @@ impl UiHost for MockUiHost {
     }
 
     fn extension_popup(&self, window_id: &WindowId) -> Option<ExtensionPopupView> {
-        let (extension_id, name, view, size, content_scale, sized) =
-            self.recorded.lock().popups.get(window_id).cloned()?;
-        Some(ExtensionPopupView {
-            extension_id,
-            name,
-            view: (view != 0).then_some(NativeViewHandle(view as *mut c_void)),
-            size,
-            content_scale,
-            sized,
-        })
+        self.extension_popup_view(window_id)
     }
 
     fn side_panel(&self, window_id: &WindowId) -> Option<crate::host_data::SidePanelView> {

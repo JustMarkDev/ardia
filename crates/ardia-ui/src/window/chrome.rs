@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::scale::px;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
+use ardia_state::windows::Popover;
 use ardia_state::{BrowserState, TabId};
 use gpui::{
     Context, Entity, FontWeight, Hsla, IntoElement, ParentElement, Pixels, Point, Render,
@@ -24,6 +25,12 @@ pub struct ChromeUi {
     pub menu: Option<(MenuTarget, Point<Pixels>)>,
     pub rename: Option<RenameTarget>,
     pub url_hover: bool,
+    pub toolbar_url_hover: Option<TabId>,
+    pub toolbar_popover: Option<(
+        TabId,
+        Popover,
+        crate::window::hover_hold::ToolbarPopoverAnchor,
+    )>,
     pub url_buttons_hover: bool,
     pub zoom_bubble: bool,
     pub overlay_closed_epoch: u64,
@@ -53,6 +60,8 @@ impl ChromeUi {
             menu,
             rename,
             url_hover,
+            toolbar_url_hover,
+            toolbar_popover,
             url_buttons_hover,
             zoom_bubble,
             overlay_closed_epoch,
@@ -73,6 +82,8 @@ impl ChromeUi {
             && *menu == other.menu
             && *rename == other.rename
             && *url_hover == other.url_hover
+            && *toolbar_url_hover == other.toolbar_url_hover
+            && *toolbar_popover == other.toolbar_popover
             && *url_buttons_hover == other.url_buttons_hover
             && *zoom_bubble == other.zoom_bubble
             && *overlay_closed_epoch == other.overlay_closed_epoch

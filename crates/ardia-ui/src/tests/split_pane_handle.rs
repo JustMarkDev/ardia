@@ -13,7 +13,7 @@ use super::a11y_scenes::tree;
 use super::motion_check::{visual, with_view, with_win};
 use super::support::{
     Browser, CLICK_REACH, SteppedClock, activate, advance_frames, handle_of, page_holds_focus,
-    popover, retry_frames, setting,
+    popover, retry_frames, send_and_park, setting,
 };
 use super::usage_sharing::{Sharing, sharing_on};
 use crate::UiHost;
@@ -449,7 +449,7 @@ fn a_click_over_disabled_forward_keeps_all_three_panes(cx: &mut TestAppContext) 
     for try_disabled in [true, false] {
         b.click_at(cx, at);
         assert_eq!(panes(&b, &tabs[0]), tabs);
-        assert_eq!(b.active(), tabs[0]);
+        assert_eq!(b.active(), tabs[1]);
         assert!(b.bounds(cx, "menu-forward").is_some());
         if try_disabled {
             b.click(cx, "menu-forward");
@@ -458,8 +458,8 @@ fn a_click_over_disabled_forward_keeps_all_three_panes(cx: &mut TestAppContext) 
         b.keys(cx, "escape");
         advance_frames(&b, cx, 4);
         assert!(b.bounds(cx, "context-menu").is_none());
-        assert_eq!(b.active(), tabs[0]);
-        assert!(page_holds_focus(&b, cx, &tabs[0]));
+        assert_eq!(b.active(), tabs[1]);
+        assert!(page_holds_focus(&b, cx, &tabs[1]));
     }
     resize(&b, cx, 1280., 500.);
     check_toolbar(&b, cx);
@@ -566,7 +566,7 @@ fn reload_on_a_blank_pane_stays_disabled_in_the_menu(cx: &mut TestAppContext) {
     b.click(cx, selector("toolbar-pane-split", &tabs[1]));
     b.host.take_calls();
     b.click(cx, "menu-reload");
-    assert_eq!(b.active(), tabs[0]);
+    assert_eq!(b.active(), tabs[1]);
     assert_no_navigation(&b);
 }
 
@@ -645,8 +645,7 @@ fn changed_command(cx: &mut TestAppContext, native: bool) {
         if changed != tab {
             break;
         }
-        assert_eq!(b.active(), tabs[0]);
-        assert!(page_holds_focus(&b, cx, &tabs[0]));
+        assert_page_input(&b, cx, tab);
         assert_eq!(panes(&b, &tabs[0]), tabs);
         assert_no_navigation(&b);
     }
@@ -697,7 +696,7 @@ fn folded_and_expanded_navigation_act_on_the_chosen_pane(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn closing_an_inactive_pane_then_the_split_keeps_page_input(cx: &mut TestAppContext) {
+fn closing_a_pane_from_overflow_then_closing_the_split_keeps_page_input(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = three_panes(cx, true);
     let outside = b.new_tab(cx, "https://outside.test");
     select_pane(&b, cx, &tabs[0]);
@@ -706,12 +705,13 @@ fn closing_an_inactive_pane_then_the_split_keeps_page_input(cx: &mut TestAppCont
     resize(&b, cx, 500., 400.);
     focus_first_page(&b, cx, &tabs);
     b.click(cx, selector("toolbar-pane-split", &tabs[1]));
+    assert_eq!(b.active(), tabs[1]);
     b.keys(cx, "up");
     b.click(cx, "menu-close");
     advance_frames(&b, cx, 4);
     assert_eq!(panes(&b, &tabs[0]), [tabs[0].clone(), tabs[2].clone()]);
-    assert_eq!(b.active(), tabs[0]);
-    assert!(page_holds_focus(&b, cx, &tabs[0]));
+    let survivor = b.active();
+    assert_page_input(&b, cx, &survivor);
     b.click(cx, selector("toolbar-pane-split", &tabs[2]));
     b.keys(cx, "up enter");
     assert_eq!(b.tab_count(), 1);
@@ -725,11 +725,15 @@ fn a_folded_pane_keeps_site_controls_address_editing_and_drag(cx: &mut TestAppCo
     focus_first_page(&b, cx, &tabs);
     let menu = selector("toolbar-pane-split", &tabs[1]);
     b.click(cx, menu);
+    assert_eq!(b.active(), tabs[1]);
     b.click(cx, "menu-siteControls");
+    let panel = b.drawn(cx, "site-controls");
+    let button = b.drawn(cx, menu);
+    assert!(panel.left() <= button.center().x && panel.right() + px(1.) >= button.center().x);
     check_site_controls(&b, cx, &tabs[1]);
     select_pane(&b, cx, &tabs[0]);
     b.click(cx, menu);
-    assert_eq!(b.active(), tabs[0]);
+    assert_eq!(b.active(), tabs[1]);
     let edit = b.drawn(cx, "menu-editAddress");
     move_to(&b, cx, edit.center(), None);
     b.keys(cx, "enter");
@@ -810,6 +814,173 @@ fn pane_button(
 }
 
 #[gpui::test]
+fn split_address_field_actions_follow_the_focused_field(cx: &mut TestAppContext) {
+    let (_scene, browser, tabs) = three_panes(cx, false);
+    resize(&browser, cx, 1600., 600.);
+    setting(&browser, cx, "addressBarButtons", "hover");
+    setting(&browser, cx, "addressBarAction", "findOnPage");
+    for (index, tab) in tabs.iter().enumerate() {
+        browser.activate_tab(cx, tab);
+        browser.redraw(cx);
+        let other = &tabs[(index + 1) % tabs.len()];
+        let field = pane_button(&browser, cx, other, "Edit Address").unwrap();
+        move_to(&browser, cx, field.center(), None);
+        assert_eq!(&browser.active(), tab);
+        assert_eq!(
+            browser.view(cx, |view| view.ui().toolbar_url_hover.clone()),
+            Some(other.clone())
+        );
+        assert!(pane_button(&browser, cx, other, "Site Controls").is_some());
+        assert!(pane_button(&browser, cx, other, "Find on Page").is_some());
+        assert!(pane_button(&browser, cx, tab, "Site Controls").is_none());
+        assert!(pane_button(&browser, cx, tab, "Find on Page").is_none());
+        let field = pane_button(&browser, cx, tab, "Edit Address").unwrap();
+        move_to(&browser, cx, field.center(), None);
+        for pane in &tabs {
+            assert_eq!(
+                pane_button(&browser, cx, pane, "Site Controls").is_some(),
+                pane == tab
+            );
+            assert_eq!(
+                pane_button(&browser, cx, pane, "Find on Page").is_some(),
+                pane == tab
+            );
+        }
+        send_and_park(
+            &browser,
+            cx,
+            crate::msg::Msg::ToolbarUrlHover(tab.clone(), false),
+        );
+        browser.redraw(cx);
+        assert_eq!(
+            browser.view(cx, |view| view.ui().toolbar_url_hover.clone()),
+            Some(tab.clone())
+        );
+        assert!(pane_button(&browser, cx, tab, "Find on Page").is_some());
+    }
+}
+
+#[gpui::test]
+fn split_site_controls_use_the_clicked_button_and_tab(cx: &mut TestAppContext) {
+    let (_scene, browser, tabs) = three_panes(cx, false);
+    resize(&browser, cx, 1600., 600.);
+    focus_first_page(&browser, cx, &tabs);
+    setting(&browser, cx, "addressBarButtons", "always");
+    for count in [3, 2] {
+        if count == 2 {
+            let split = browser
+                .state()
+                .split_of(tabs[0].as_str())
+                .unwrap()
+                .id
+                .clone();
+            browser.act(cx, Action::Unsplit { split });
+            split_tabs(&browser, cx, &tabs[..count], Orientation::Horizontal);
+        }
+        for (index, tab) in tabs[..count].iter().enumerate() {
+            browser.activate_tab(cx, &tabs[(index + 1) % count]);
+            browser.redraw(cx);
+            let button = pane_button(&browser, cx, tab, "Site Controls").unwrap();
+            browser.host.take_calls();
+            browser.click_at(cx, button.center());
+            advance_frames(&browser, cx, 4);
+            assert_eq!(&browser.active(), tab);
+            let panel = browser.drawn(cx, "site-controls");
+            assert!(
+                panel.left() < button.center().x && panel.right() + px(1.) >= button.center().x
+            );
+            assert!(panel.top() >= button.bottom() - px(1.));
+            check_site_controls(&browser, cx, tab);
+        }
+    }
+}
+
+#[gpui::test]
+fn one_click_switches_site_controls_to_another_pane(cx: &mut TestAppContext) {
+    for native in [false, true] {
+        let (_scene, browser, tabs) = three_panes(cx, false);
+        resize(&browser, cx, 1600., 600.);
+        setting(&browser, cx, "addressBarButtons", "always");
+        browser.host.set_native_popovers(native);
+        if !native {
+            with_win(&browser, cx, |window, _| window.activate_a11y_for_tests());
+        }
+        browser.activate_tab(cx, &tabs[0]);
+        browser.redraw(cx);
+        let left = pane_button(&browser, cx, &tabs[0], "Site Controls").unwrap();
+        let right = pane_button(&browser, cx, &tabs[2], "Site Controls").unwrap();
+        browser.click_at(cx, left.center());
+        if !native {
+            crate::sidebar::motion_clock::advance(crate::primitives::tokens::duration::LONG);
+            advance_frames(&browser, cx, 4);
+        } else {
+            browser.redraw(cx);
+        }
+        assert_eq!(popover(&browser), Some(Popover::SiteControls));
+        if native {
+            browser
+                .host
+                .popover_event(crate::native_popover::PopoverEvent::Closed);
+            cx.run_until_parked();
+        }
+        browser.host.take_calls();
+        browser.click_at(cx, right.center());
+        browser.redraw(cx);
+        assert_eq!(browser.active(), tabs[2]);
+        assert_eq!(popover(&browser), Some(Popover::SiteControls));
+        assert!(
+            browser
+                .host
+                .calls()
+                .contains(&HostCall::RefreshSitePanel(tabs[2].clone()))
+        );
+        browser.remove_window(cx);
+    }
+}
+
+#[gpui::test]
+fn open_site_controls_follow_a_split_toolbar_resize(cx: &mut TestAppContext) {
+    let (_scene, browser, tabs) = three_panes(cx, false);
+    setting(&browser, cx, "addressBarButtons", "always");
+    resize(&browser, cx, 1600., 600.);
+    browser.activate_tab(cx, &tabs[1]);
+    browser.redraw(cx);
+    let button = pane_button(&browser, cx, &tabs[1], "Site Controls").unwrap();
+    browser.click_at(cx, button.center());
+    crate::sidebar::motion_clock::advance(crate::primitives::tokens::duration::LONG);
+    advance_frames(&browser, cx, 4);
+    let panel = browser.drawn(cx, "site-controls");
+
+    resize(&browser, cx, 1380., 600.);
+    let moved_button = pane_button(&browser, cx, &tabs[1], "Site Controls").unwrap();
+    let moved_panel = browser.drawn(cx, "site-controls");
+    let distance = moved_button.center().x - button.center().x;
+    assert!(f32::from(distance).abs() > 40.);
+    assert!(f32::from(moved_panel.right() - panel.right() - distance).abs() <= 2.);
+    assert_eq!(popover(&browser), Some(Popover::SiteControls));
+    assert_eq!(browser.active(), tabs[1]);
+}
+
+#[gpui::test]
+fn closing_a_split_panel_over_its_field_leaves_no_single_pane_hover(cx: &mut TestAppContext) {
+    let (_scene, b, tabs) = three_panes(cx, false);
+    resize(&b, cx, 1600., 600.);
+    setting(&b, cx, "addressBarButtons", "hover");
+    let field = pane_button(&b, cx, &tabs[0], "Edit Address").unwrap();
+    move_to(&b, cx, field.center(), None);
+    let button = pane_button(&b, cx, &tabs[0], "Site Controls").unwrap();
+    b.click_at(cx, button.center());
+    b.redraw(cx);
+    assert_eq!(popover(&b), Some(Popover::SiteControls));
+    b.click_at(cx, field.center());
+    b.redraw(cx);
+    assert_eq!(popover(&b), None);
+    move_to(&b, cx, point(px(400.), px(300.)), None);
+    assert!(b.view(cx, |view| view.ui().toolbar_url_hover.is_none()));
+    assert!(!b.view(cx, |view| view.ui().url_hover));
+}
+
+#[gpui::test]
 fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
     let (_scene, b, tabs) = three_panes(cx, true);
     let tab = tabs[1].clone();
@@ -820,10 +991,11 @@ fn hovering_a_single_field_action_keeps_its_target(cx: &mut TestAppContext) {
             pane_button(&b, cx, &tab, label).unwrap_or_else(|| panic!("missing {label}"))
         };
         let before = bounds(cx);
-        assert!(!b.view(cx, |view| view.ui().url_hover));
+        assert!(b.view(cx, |view| view.ui().toolbar_url_hover.is_none()));
         let at = before.center();
         move_to(&b, cx, at, None);
-        assert!(b.view(cx, |view| view.ui().url_hover));
+        assert!(b.view(cx, |view| view.ui().toolbar_url_hover.as_ref()
+            == Some(&tab)));
         assert_eq!(bounds(cx), before, "{label} moved on hover");
         check_toolbar(&b, cx);
         b.host.take_calls();
@@ -881,12 +1053,12 @@ fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut 
         let sweep = widths.into_iter();
         let expanded = [Some(wide), compact.then_some(943.)].into_iter().flatten();
         for width in sweep.clone().chain(expanded).chain(sweep.rev()) {
-            select_pane(&b, cx, &tabs[0]);
+            select_pane(&b, cx, tab);
             move_to(&b, cx, point(px(400.), px(300.)), None);
             resize(&b, cx, width, 500.);
             let original = pane_button(&b, cx, tab, "Show Original").unwrap();
             move_to(&b, cx, original.center(), None);
-            assert!(b.view(cx, |view| view.ui().url_hover));
+            assert!(b.view(cx, |view| view.ui().toolbar_url_hover.as_ref() == Some(tab)));
             assert_eq!(pane_button(&b, cx, tab, "Show Original"), Some(original));
             assert_eq!(
                 on_screen(&b, cx, "toolbar-pane-close", tab),
@@ -901,7 +1073,7 @@ fn site_controls_stay_reachable_as_a_translated_pane_expands_and_folds(cx: &mut 
                 b.click_at(cx, site.unwrap().center());
             } else {
                 b.click(cx, menu);
-                assert_eq!(b.active(), tabs[0]);
+                assert_eq!(&b.active(), tab);
                 assert_eq!(b.bounds(cx, "menu-forward").is_some(), width == folded);
                 assert!(b.bounds(cx, "menu-closeSplit").is_some());
                 b.click(cx, "menu-siteControls");
@@ -964,6 +1136,7 @@ fn native_pane_actions_do_not_follow_a_tab_switch(cx: &mut TestAppContext) {
     for key in ["popups", "forward"] {
         b.host.take_calls();
         b.click(cx, selector("toolbar-pane-split", tab));
+        assert_eq!(&b.active(), tab);
         if key == "popups" {
             b.host.set_site_page(tab.clone(), None);
         } else {
@@ -972,7 +1145,7 @@ fn native_pane_actions_do_not_follow_a_tab_switch(cx: &mut TestAppContext) {
         pick_native(&b, cx, key);
         assert_no_navigation(&b);
         assert_eq!(popover(&b), None);
-        assert_page_input(&b, cx, other);
+        assert_page_input(&b, cx, tab);
     }
 }
 
@@ -995,7 +1168,7 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
         assert!(b.bounds(cx, "context-menu").is_some());
         resize(&b, cx, width, 600.);
         assert!(b.bounds(cx, "context-menu").is_none());
-        assert!(page_holds_focus(&b, cx, &tabs[0]));
+        assert_page_input(&b, cx, tab);
         check_toolbar(&b, cx);
         let inline = pane_button(&b, cx, tab, "Pop-ups blocked on this page");
         assert_eq!(inline.is_some(), width == 1036. || width == 961.);
@@ -1007,7 +1180,7 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
         assert!(pane_button(&b, cx, tab, capture).is_some());
         b.host.take_calls();
         b.click(cx, menu);
-        assert_eq!(b.active(), tabs[0]);
+        assert_eq!(&b.active(), tab);
         if let Some(button) = inline {
             assert!(b.bounds(cx, "menu-popups").is_none());
             b.keys(cx, "escape");
@@ -1054,6 +1227,25 @@ fn blocked_popups_follow_the_capturing_pane_through_resize(cx: &mut TestAppConte
     b.click(cx, handle);
     assert!(b.bounds(cx, "menu-popups").is_none());
     b.keys(cx, "escape");
+}
+
+#[gpui::test]
+fn copying_from_an_inactive_split_address_menu_uses_its_tab(cx: &mut TestAppContext) {
+    let (_scene, browser, tabs) = three_panes(cx, true);
+    resize(&browser, cx, 1600., 600.);
+    let address = pane_button(&browser, cx, &tabs[1], "Edit Address").unwrap();
+    let mut window = visual(&browser, cx);
+    window.simulate_mouse_down(address.center(), MouseButton::Right, Modifiers::none());
+    window.simulate_mouse_up(address.center(), MouseButton::Right, Modifiers::none());
+    window.run_until_parked();
+    browser.click(cx, "menu-copy");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    let state = browser.state();
+    let tab = state.tab(tabs[1].as_str()).unwrap();
+    assert_eq!(
+        copied,
+        crate::popovers::menu_items::link_text(&[tab], false)
+    );
 }
 
 #[gpui::test]

@@ -141,7 +141,7 @@ impl BrowserWindowView {
         let zoom_shown = [&panels.leaving, &panels.active]
             .into_iter()
             .flatten()
-            .any(|(popover, _)| *popover == Popover::Zoom);
+            .any(|(panel, _)| panel.popover == Popover::Zoom);
         if zoom_shown && chrome.active.is_some() {
             claims.push(StageClaim {
                 key: StageKey::Zoom,

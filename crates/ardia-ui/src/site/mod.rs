@@ -17,6 +17,7 @@ use gpui::{Context, Task, Window};
 
 use crate::HostCommand;
 use crate::msg::Msg;
+use crate::popovers::closing::SitePanelAnimation;
 use crate::sidebar::motion_clock;
 use crate::window::browser_window::BrowserWindowView;
 
@@ -32,6 +33,7 @@ pub enum SiteMsg {
     OfferRemember(bool),
     ZoomHover(bool),
     ZoomChanged(TabId),
+    ZoomCommand(TabId),
     SelectionChanged,
     OpenIn(TabId, Option<ardia_state::model::PageEngine>),
     TogglePageEngine(TabId),
@@ -73,7 +75,7 @@ pub struct SiteUi {
     pub external_always: Option<(String, bool)>,
     pub device_selected: Option<(i32, usize)>,
     pub offer_remember: bool,
-    pub zoom_bubble: bool,
+    zoom_bubble: Option<SitePanelAnimation>,
     zoom_target: Option<TabId>,
     pub zoom_hovered: bool,
     pub selection_shown: Option<(TabId, model::PageSelection)>,
@@ -97,6 +99,22 @@ impl SiteUi {
             born: Some(motion_clock::now()),
             guarded,
             ..SiteUi::default()
+        }
+    }
+
+    pub(crate) fn zoom_bubble(&self) -> bool {
+        self.zoom_bubble.is_some()
+    }
+
+    pub(crate) fn panel_animation(
+        &self,
+        shown: Option<&Popover>,
+        immediate: Option<&Popover>,
+    ) -> SitePanelAnimation {
+        match (shown, immediate) {
+            (_, Some(Popover::SiteControls)) => SitePanelAnimation::Still,
+            (Some(Popover::Zoom), _) => self.zoom_bubble.unwrap_or(SitePanelAnimation::Animated),
+            _ => SitePanelAnimation::Animated,
         }
     }
 
@@ -244,6 +262,7 @@ impl SiteUi {
             SiteMsg::ToggleAdaptiveDarkMode(_)
             | SiteMsg::ZoomHover(_)
             | SiteMsg::ZoomChanged(_)
+            | SiteMsg::ZoomCommand(_)
             | SiteMsg::SelectionChanged => return SiteStep::Window(msg),
         }
         SiteStep::Done
@@ -282,11 +301,16 @@ impl BrowserWindowView {
                 self.site.zoom_hovered = over;
                 if over {
                     self.site.zoom_timer = None;
-                } else if self.site.zoom_bubble {
+                } else if self.site.zoom_bubble() {
                     self.start_zoom_timer(window, cx);
                 }
             }
-            SiteMsg::ZoomChanged(tab) => self.zoom_changed_by_user(tab, window, cx),
+            SiteMsg::ZoomChanged(tab) => {
+                self.zoom_changed_by_user(tab, SitePanelAnimation::Animated, window, cx);
+            }
+            SiteMsg::ZoomCommand(tab) => {
+                self.zoom_changed_by_user(tab, SitePanelAnimation::InstantEntry, window, cx);
+            }
             SiteMsg::SelectionChanged => self.selection_changed(cx),
             _ => {}
         }
@@ -351,7 +375,13 @@ impl BrowserWindowView {
         }
     }
 
-    fn zoom_changed_by_user(&mut self, tab: TabId, window: &mut Window, cx: &mut Context<Self>) {
+    fn zoom_changed_by_user(
+        &mut self,
+        tab: TabId,
+        animation: SitePanelAnimation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let open = self
             .state
             .window(self.window_id.as_str())
@@ -362,7 +392,7 @@ impl BrowserWindowView {
         self.site.zoom_target = Some(tab);
         if open.is_none() {
             ardia_telemetry::counts::count("zoom_bubbles_shown");
-            self.site.zoom_bubble = true;
+            self.site.zoom_bubble = Some(animation);
             self.dispatch(
                 ardia_state::Action::SetPopover {
                     window: self.window_id.clone(),
@@ -372,7 +402,10 @@ impl BrowserWindowView {
                 cx,
             );
         }
-        if self.site.zoom_bubble {
+        if self.site.zoom_bubble() {
+            if animation == SitePanelAnimation::InstantEntry {
+                self.site.zoom_bubble = Some(animation);
+            }
             self.start_zoom_timer(window, cx);
         }
     }
@@ -389,10 +422,9 @@ impl BrowserWindowView {
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.site.zoom_timer = None;
-                if !view.site.zoom_bubble {
+                if view.site.zoom_bubble.take().is_none() {
                     return;
                 }
-                view.site.zoom_bubble = false;
                 view.close_site_popover(&Popover::Zoom, window, cx);
                 cx.notify();
             });
@@ -404,7 +436,7 @@ impl BrowserWindowView {
             if !promotes_bubble {
                 self.site.zoom_target = None;
             }
-            self.site.zoom_bubble = false;
+            self.site.zoom_bubble = None;
             self.site.zoom_timer = None;
         }
         if *popover == Popover::SiteControls {

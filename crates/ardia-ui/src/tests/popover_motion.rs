@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use ardia_state::windows::Popover;
 use gpui::{Quad, TestAppContext};
 
-use super::support::{Browser, FRAME, InWindow, send_msg as send};
+use super::support::{Browser, FRAME, InWindow, SteppedClock, send_msg as send};
 use crate::msg::Msg;
 use crate::primitives::appear::SHRUNK;
 use crate::primitives::tokens::{Curve, duration};
@@ -169,7 +169,7 @@ fn opening(at: Duration, since: Duration, span: Duration) -> f32 {
 
 fn closing(at: Duration, since: Duration, span: Duration) -> f32 {
     let t = at.saturating_sub(since).as_secs_f32() / span.as_secs_f32();
-    1.0 - Curve::Exit.ease(t)
+    1.0 - Curve::Enter.ease(t)
 }
 
 type Phase<'a> = (&'a str, &'a Vec<Shot>, Duration, Easing);
@@ -240,7 +240,7 @@ pub fn violations(case: &GlassCase, film: &GlassFilm) -> Vec<String> {
             }
             if (got - expected).abs() > OPACITY_SLACK {
                 out.push(format!(
-                    "[{name}] {phase} at {:.0}ms: opacity {got:.3}, the old app is at {expected:.3}",
+                    "[{name}] {phase} at {:.0}ms: opacity {got:.3}, expected {expected:.3}",
                     ms(elapsed)
                 ));
             }
@@ -248,7 +248,7 @@ pub fn violations(case: &GlassCase, film: &GlassFilm) -> Vec<String> {
                 let want = scale_at(expected);
                 if (sample.scale - want).abs() > SCALE_SLACK + (1.0 - SHRUNK) * OPACITY_SLACK {
                     out.push(format!(
-                        "[{name}] {phase} at {:.0}ms: scale {:.3}, the old app is at {want:.3}",
+                        "[{name}] {phase} at {:.0}ms: scale {:.3}, expected {want:.3}",
                         ms(elapsed),
                         sample.scale
                     ));
@@ -276,7 +276,7 @@ pub fn violations(case: &GlassCase, film: &GlassFilm) -> Vec<String> {
             };
             if !rested {
                 out.push(format!(
-                    "[{name}] {phase} at {:.0}ms: still moving, the old app is done at {:.0}ms",
+                    "[{name}] {phase} at {:.0}ms: still moving, expected to finish at {:.0}ms",
                     ms(shot.at - since),
                     ms(span)
                 ));
@@ -344,6 +344,25 @@ glass_cases! {
     the_zoom_popover_opens_and_closes_cleanly => "zoom popover opens and closes with Escape",
 }
 
+#[gpui::test]
+fn keyboard_zoom_is_fully_visible_on_the_first_frame(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://news.example/story");
+    browser.redraw(cx);
+    browser.keys(cx, "cmd-=");
+    let start = cx.executor().now();
+    let first = capture(&browser, cx, ZOOM_WIDTH, start)
+        .sample
+        .expect("keyboard zoom is visible before time advances");
+
+    crate::sidebar::motion_clock::advance(duration::BASE);
+    let settled = capture(&browser, cx, ZOOM_WIDTH, start)
+        .sample
+        .expect("keyboard zoom remains visible");
+    assert_eq!(first, settled);
+}
+
 #[test]
 fn the_checker_catches_a_blank_close_that_comes_back_and_cuts_short() {
     let at = |ms: u64, alpha: Option<f32>| Shot {
@@ -368,17 +387,13 @@ fn the_checker_catches_a_blank_close_that_comes_back_and_cuts_short() {
         ],
     };
     let found = violations(&GLASS_CASES[0], &film);
-    for want in [
-        "back after it had gone",
-        "it reappears",
-        "the old app is at",
-    ] {
+    for want in ["back after it had gone", "it reappears", "expected"] {
         assert!(found.iter().any(|v| v.contains(want)), "{want}: {found:?}");
     }
 }
 
 #[test]
-fn a_close_that_follows_the_old_curve_passes() {
+fn a_close_that_follows_the_ease_out_curve_passes() {
     let rest = 0.9;
     let shot = |ms: u64, shown: f32| Shot {
         at: Duration::from_millis(ms),
@@ -402,7 +417,7 @@ fn a_close_that_follows_the_old_curve_passes() {
             let shown = if ms >= 100 {
                 0.0
             } else {
-                1.0 - Curve::Exit.ease(ms as f32 / 100.0)
+                1.0 - Curve::Enter.ease(ms as f32 / 100.0)
             };
             shot(ms, shown)
         })

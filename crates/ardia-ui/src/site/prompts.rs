@@ -38,6 +38,7 @@ use stack::{PROMPT_RISE, shown};
 pub struct PromptPlace {
     pub page: Rect,
     pub anchor: PageAnchor,
+    pub toolbar_button: Option<(f32, f32)>,
     pub corner_plate: Option<Rect>,
     pub new_tab_shown: bool,
 }
@@ -53,6 +54,13 @@ impl PromptPlace {
     }
 
     pub(crate) fn at(&self, surface: PageSurface, width: f32) -> (f32, f32) {
+        if surface == PageSurface::SiteButton
+            && let Some((x, y)) = self.toolbar_button
+        {
+            let left = self.page.x
+                + crate::site::fit_left(x - self.page.x - width + 14.0, self.page.w, width);
+            return (left, self.top_for(left, width).max(y));
+        }
         let left = self.page.x + page_surface_left(self.anchor, surface, self.page.w, width);
         (left, self.top_for(left, width))
     }
