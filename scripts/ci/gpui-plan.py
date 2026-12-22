@@ -15,13 +15,13 @@ WORKSPACE = (
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/ardia-test-features/*",
     ".github/workflows/gpui.yml", ".github/actions/rust-*", "scripts/ci/rustup.sh",
     "scripts/ci/gpui-tests.py", "scripts/ci/gpui-cache-times.py",
-    "scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh",
 )
 LINT_ONLY = (
     "rustfmt.toml", "tools/lint-rules/*", "sgconfig.yml",
     "scripts/lint-patterns.sh", "scripts/lint-render-reach.mjs",
 )
 CLIPPY_ONLY = ("clippy.toml",)
+CHECKS_SCRIPTS = ("scripts/gpui-checks.sh", "scripts/lib/runtime-shaders.sh")
 GPUI_INPUTS = (
     "crates/*", "third_party/*",
     "packages/core-rs/crates/ardia-crypto/*", "packages/core-rs/crates/ardia-sync-core/*",
@@ -932,7 +932,8 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
     file_only = {path: os_name for path, os_name in (file_only or {}).items() if path in active_paths and os_name in ALL_OS}
     lint_only = any(matches(path, LINT_ONLY) for path in paths)
     clippy_only = any(matches(path, CLIPPY_ONLY) for path in paths)
-    build_paths = [path for path in paths if not matches(path, LINT_ONLY + CLIPPY_ONLY)]
+    checks_script = any(matches(path, CHECKS_SCRIPTS) for path in paths)
+    build_paths = [path for path in paths if not matches(path, LINT_ONLY + CLIPPY_ONLY + CHECKS_SCRIPTS)]
     only = {path: platform_path(path) or file_only.get(path) for path in build_paths}
     roots = {path: input_roots(packages, path, only[path]) for path in build_paths}
     shared = [path for path in build_paths if not only[path]]
@@ -966,9 +967,12 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
     ]
     macos = workspace or bool(macos_inputs)
     bundle = full or (
-        land and any(
-            only[path] in (None, "macos") and not matches(path, ("*/tests/*",)) and matches(path, MAC_BUNDLE)
-            for path in build_paths
+        land and (
+            checks_script
+            or any(
+                only[path] in (None, "macos") and not matches(path, ("*/tests/*",)) and matches(path, MAC_BUNDLE)
+                for path in build_paths
+            )
         )
     )
     windows_lint = workspace or clippy_only or gpui or desktop_harness or "windows" in native
@@ -978,8 +982,8 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
         else workspace or gpui_platform_windows or rustdoc or "windows" in native
     )
     windows_any = windows_lint or windows_tests_run
-    run_linux_clippy = linux or clippy_only
-    run_lint = linux or windows_lint or macos or lint_only or clippy_only
+    run_linux_clippy = linux or clippy_only or checks_script
+    run_lint = linux or windows_lint or macos or lint_only or clippy_only or checks_script
 
     def affected(inputs):
         touched = set().union(*(roots[path] for path in inputs))
@@ -1010,8 +1014,8 @@ def plan(packages, paths, full=False, changes=None, land=False, file_only=None):
         path for path in build_paths if only[path] == "windows" or "windows" in changes.get(path, ()) or gpui or desktop_harness
     ) if (windows_tests_run or (windows_lint and not clippy_only)) else set())
     linux_names = names_for("linux", linux_scope)
-    linux_lint_names = names_for("linux", packages) if clippy_only else linux_names
-    macos_lint = macos_clippy_crates(workspace_names) if clippy_only else macos_clippy_crates(names_for("macos", macos_scope))
+    linux_lint_names = names_for("linux", packages) if (clippy_only or checks_script) else linux_names
+    macos_lint = macos_clippy_crates(workspace_names) if (clippy_only or checks_script) else macos_clippy_crates(names_for("macos", macos_scope))
     windows_names = names_for("windows", windows_scope)
     if windows_tests_run or (windows_lint and not clippy_only):
         windows_names.update(pkg["name"] for pkg in packages.values() if pkg["name"] == "gpui_windows")
