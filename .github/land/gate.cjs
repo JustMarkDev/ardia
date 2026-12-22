@@ -85,6 +85,12 @@ const REVIEW_BOT_ASSETS = /^\/(?:coderabbit|greptile)/i;
 const BUTTON_HOSTS = new Set(["vercel.com", "www.vercel.com"]);
 const SWEEP_DAYS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const PASS_EVERY_MS = MINUTE_MS;
+const PASS_WINDOW_MS = 20 * MINUTE_MS;
+const PASS_OVERLAP_MS = 2 * MINUTE_MS;
+const PASS_LIMIT_MS = 50 * MINUTE_MS;
+const SILENCE_LIMIT_MS = 2 * MINUTE_MS;
 const STATE_ORDER = { success: 0, pending: 1, failure: 2 };
 
 const CONTEXT_FIELDS = `
@@ -117,6 +123,15 @@ const PULL_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after
 const SWEEP_QUERY = `query($owner: String!, $name: String!, $cursor: String, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: ${SWEEP_PAGE}, after: $cursor, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      pageInfo { hasNextPage endCursor }
+      nodes { ${PULL_FIELDS} }
+    }
+  }
+}`;
+
+const QUEUE_QUERY = `query($owner: String!, $name: String!, $cursor: String, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, labels: ["${LAND}"], first: ${SWEEP_PAGE}, after: $cursor, orderBy: { field: UPDATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
       nodes { ${PULL_FIELDS} }
     }
@@ -1017,7 +1032,7 @@ function gatePlan(verdict, previous) {
   if (previous) {
     const previousStatus = previous.status === "COMPLETED" ? "completed" : "in_progress";
     const previousConclusion = previous.conclusion ? previous.conclusion.toLowerCase() : null;
-    if (previousStatus === status && previousConclusion === conclusion && previous.title === title) return { action: "none", title };
+    if (previousStatus === status && previousConclusion === conclusion && previous.title === title) return { action: "none", status, title };
     if (previousStatus === "in_progress") return { action: "update", id: previous.id, status, conclusion, title };
   }
   return { action: "create", status, conclusion, title };
@@ -1164,69 +1179,147 @@ function pullRequestsOf(data) {
   return connection;
 }
 
-async function sweep(github, repo, core, { now = Date.now(), dispatch }) {
-  const since = now - SWEEP_DAYS * DAY_MS;
-  const dispatched = [];
+async function sweep(github, repo, core, { now = Date.now(), since = now - SWEEP_DAYS * DAY_MS, autoMerge = true, write }) {
+  const changed = [];
   const failed = [];
   const seenHeads = new Set();
+  let waiting = false;
+  const issueCache = new Map();
+  const visualCache = new Map();
+  const uiSurfaceCache = new Map();
   const send = async (sha, label, numbers) => {
     try {
-      await dispatch(sha, numbers);
-      dispatched.push(sha);
-      if (core) core.info(`${label} ${sha.slice(0, 9)}: verdict changed, gating it in its own run`);
+      const plan = await write(sha, numbers);
+      if (plan && plan.status === "in_progress") waiting = true;
+      if (!plan || plan.action !== "none") changed.push(sha);
     } catch (error) {
       failed.push(`${label}: ${error.message}`);
     }
   };
-  const issueCache = new Map();
-  const visualCache = new Map();
-  const uiSurfaceCache = new Map();
   const unchanged = async (pull) => {
     if (!pull) return false;
     const resolved = await resolveFacts(github, repo, pull, issueCache, visualCache, uiSurfaceCache);
-    return gatePlan(evaluate(resolved), latestGateRun(resolved.contexts)).action === "none";
+    const verdict = evaluate(resolved);
+    if (gatePlan(verdict, latestGateRun(resolved.contexts)).action !== "none") return false;
+    if (verdict.state === "pending") waiting = true;
+    return true;
   };
-  let cursor = null;
-  const byHead = new Map();
-  for (let page = 0; page < 50; page += 1) {
-    const connection = pullRequestsOf(await github.graphql(SWEEP_QUERY, { owner: repo.owner, name: repo.repo, cursor, after: null }));
-    let older = false;
-    for (const node of connection.nodes) {
-      if (!node) continue;
-      if (Date.parse(node.updatedAt) < since) {
-        older = true;
-        break;
-      }
-      if (!byHead.has(node.headRefOid)) byHead.set(node.headRefOid, []);
-      byHead.get(node.headRefOid).push(node);
+  const unchangedOrUnread = async (number, read) => {
+    try {
+      return await unchanged(await read());
+    } catch (error) {
+      if (core) core.warning(`#${number} couldn't be read (${error.message}), so the gate reads it again`);
+      return false;
     }
-    if (older || !connection.pageInfo.hasNextPage) break;
-    cursor = connection.pageInfo.endCursor;
-  }
-  for (const [sha, nodes] of byHead) {
+  };
+  const byHead = new Map();
+  const collect = async (query, oldest) => {
+    let cursor = null;
+    for (let page = 0; page < 50; page += 1) {
+      const connection = pullRequestsOf(await github.graphql(query, { owner: repo.owner, name: repo.repo, cursor, after: null }));
+      for (const node of connection.nodes) {
+        if (!node) continue;
+        if (Date.parse(node.updatedAt) < oldest) return;
+        if (!byHead.has(node.headRefOid)) byHead.set(node.headRefOid, new Map());
+        byHead.get(node.headRefOid).set(node.number, node);
+      }
+      if (!connection.pageInfo.hasNextPage) return;
+      cursor = connection.pageInfo.endCursor;
+    }
+  };
+  await collect(QUEUE_QUERY, -Infinity);
+  await collect(SWEEP_QUERY, since);
+  for (const [sha, found] of byHead) {
     seenHeads.add(sha);
-    const pulls = nodes.map(pullFromSweepNode);
-    if (pulls.length === 1 && (await unchanged(pulls[0]))) continue;
-    await send(sha, `#${nodes.map((node) => node.number).join(",")}`, nodes.map((node) => node.number));
+    const nodes = [...found.values()];
+    const [node] = nodes;
+    const read = async () => pullFromSweepNode(node) || readPullContexts(github, repo, node.number);
+    if (nodes.length === 1 && (await unchangedOrUnread(node.number, read))) continue;
+    await send(sha, `#${nodes.map(({ number }) => number).join(",")}`, nodes.map(({ number }) => number));
   }
-  cursor = null;
-  for (let page = 0; page < 20; page += 1) {
+  let cursor = null;
+  for (let page = 0; autoMerge && page < 20; page += 1) {
     const connection = pullRequestsOf(await github.graphql(LIST_QUERY, { owner: repo.owner, name: repo.repo, cursor }));
     for (const node of connection.nodes) {
       if (!node || !node.autoMergeRequest || seenHeads.has(node.headRefOid)) continue;
       seenHeads.add(node.headRefOid);
-      try {
-        if (await unchanged(await readPull(github, repo, node.number, issueCache, visualCache, uiSurfaceCache))) continue;
-      } catch (error) {
-        if (core) core.warning(`#${node.number} couldn't be read (${error.message}), so its own run reads it again`);
-      }
+      if (await unchangedOrUnread(node.number, () => readPullContexts(github, repo, node.number))) continue;
       await send(node.headRefOid, `#${node.number}`, [node.number]);
     }
     if (!connection.pageInfo.hasNextPage) break;
     cursor = connection.pageInfo.endCursor;
   }
   if (failed.length) throw new Error(`The sweep couldn't check ${failed.length} head(s): ${failed.join("; ")}`);
-  return dispatched;
+  return { changed, waiting };
+}
+
+function endRunAfter(ms) {
+  const timer = setTimeout(() => {
+    console.log(`::error::GitHub answered nothing for ${ms / MINUTE_MS} minutes, so this run ends and the next one reads everything again`);
+    process.exit(1);
+  }, ms);
+  return () => clearTimeout(timer);
+}
+
+async function serve({ github, context, core, sha = "", numbers = "", watchdog = endRunAfter, now = Date.now, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  github = tolerateIpAllowList(github, (message) => core && core.warning(message));
+  let stop = null;
+  const arm = () => {
+    if (stop) stop();
+    stop = watchdog(SILENCE_LIMIT_MS);
+  };
+  const disarm = () => {
+    if (stop) stop();
+    stop = null;
+  };
+  github.hook.after("request", () => {
+    if (stop) arm();
+  });
+  const repo = context.repo;
+  requireTarget(sha, numbers);
+  const started = now();
+  const everything = !sha && Boolean(eventTargets(context.eventName, context.payload).sweep);
+  let eventFailure = null;
+  let failure = null;
+  if (!everything) {
+    arm();
+    try {
+      await run({ github, context, core, sha, numbers });
+    } catch (error) {
+      eventFailure = error;
+    } finally {
+      disarm();
+    }
+  }
+  const write = (head, known) => gateHead(github, repo, head, known, core);
+  let since = Math.min(started, eventTime(context.payload) || started) - PASS_WINDOW_MS;
+  let full = everything;
+  for (;;) {
+    const at = now();
+    let settled = false;
+    arm();
+    try {
+      const { changed, waiting } = await sweep(github, repo, core, { now: at, since: full ? at - SWEEP_DAYS * DAY_MS : since, autoMerge: full, write });
+      settled = !changed.length && !waiting;
+      since = at - PASS_OVERLAP_MS;
+      failure = null;
+      full = false;
+    } catch (error) {
+      failure = error;
+      if (core) core.warning(error.message);
+    } finally {
+      disarm();
+    }
+    const age = now() - started;
+    if (age >= PASS_LIMIT_MS || (settled && age >= PASS_EVERY_MS)) break;
+    await sleep(PASS_EVERY_MS);
+  }
+  if (eventFailure || failure) throw eventFailure || failure;
+}
+
+function eventTime(payload) {
+  const { workflow_run: run, check_run: check, comment, pull_request: pull } = payload;
+  return Date.parse((run && run.updated_at) || (check && check.completed_at) || (comment && comment.updated_at) || (pull && pull.updated_at) || "") || 0;
 }
 
 function eventTargets(eventName, payload) {
@@ -1260,11 +1353,20 @@ function parseNumbers(text) {
   return text.split(",").map(Number);
 }
 
+function requireTarget(sha, numbers) {
+  if (sha && !/^[0-9a-f]{40}$/.test(sha)) throw new Error(`"${sha.slice(0, 60)}" isn't a commit id`);
+  parseNumbers(numbers);
+}
+
+async function labels({ github, context }) {
+  await ensureLabels(github, context.repo);
+}
+
 async function run({ github, context, core, sha = "", numbers = "" }) {
   github = tolerateIpAllowList(github, (message) => core && core.warning(message));
   const repo = context.repo;
+  requireTarget(sha, numbers);
   if (sha) {
-    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`"${sha.slice(0, 60)}" isn't a commit id`);
     await gateHead(github, repo, sha, parseNumbers(numbers), core);
     return;
   }
@@ -1277,13 +1379,7 @@ async function run({ github, context, core, sha = "", numbers = "" }) {
     await gateHead(github, repo, node.headRefOid, [target.pull], core);
     return;
   }
-  if (target.sweep) {
-    const ref = (context.payload.repository && context.payload.repository.default_branch) || "main";
-    const dispatch = (head, known = []) => github.rest.actions.createWorkflowDispatch({ owner: repo.owner, repo: repo.repo, workflow_id: "land.yml", ref, inputs: { sha: head, numbers: known.slice(0, 20).join(",") } });
-    await ensureLabels(github, repo);
-    await sweep(github, repo, core, { dispatch });
-    return;
-  }
+  if (target.sweep) throw new Error("A scheduled run has no head of its own: serve it");
   await gateHead(github, repo, target.sha, target.numbers, core);
 }
 
@@ -1345,5 +1441,11 @@ module.exports = {
   gateHead,
   gatePull,
   sweep,
+  serve,
+  labels,
   run,
+  PASS_EVERY_MS,
+  PASS_WINDOW_MS,
+  PASS_LIMIT_MS,
+  SILENCE_LIMIT_MS,
 };

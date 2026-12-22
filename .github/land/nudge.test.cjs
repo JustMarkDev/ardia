@@ -154,5 +154,5 @@ test("the nudge job checks out only the default branch, reads no pull request da
 test("the nudge job uses the same action pins as the other Land jobs", () => {
   const { jobs } = land();
   const pins = (job) => job.steps.filter((step) => step.uses).map((step) => step.uses).sort();
-  assert.deepEqual(pins(jobs.nudge), pins(jobs.sweep));
+  assert.deepEqual(pins(jobs.nudge), pins(jobs.labels));
 });

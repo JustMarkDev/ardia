@@ -18,7 +18,8 @@ waits through its turn as long as the poller keeps writing. That is about 60 RES
 every agent on the Mac together, instead of one polling loop each.
 
 A PR is green when the latest result of every check (per workflow and check name) passed, red when one failed or was
-cancelled with nothing after it, and pending otherwise; a PR with more than 100 checks is never called green from a
+cancelled with nothing after it, and pending otherwise; Land's own jobs serve every PR at once, so only the Land gate check
+counts, and a PR whose Land job started before the gate wrote its check is pending; a PR with more than 100 checks is never called green from a
 partial list. A wait never answers for another head: --head names the commit; without it, when the PR's branch is
 the one checked out here (or the branch it tracks) and the PR isn't from a fork, the wait is for this checkout's HEAD, and otherwise it trusts only
 checks fetched after it started, so the result from before a push is never returned. A head reads green only from checks
@@ -58,6 +59,8 @@ DETAILED_PER_POLL = int(os.environ.get("AC_CI_DETAILED_PER_POLL", "15"))
 OLD_RUNS_PER_POLL = int(os.environ.get("AC_CI_OLD_RUNS_PER_POLL", "10"))
 SETTLE = float(os.environ.get("AC_CI_SETTLE", "120"))
 HEADS_FIRST_READ = {}
+LAND_WORKFLOW = "Land"
+LAND_GATE = "Land gate"
 PENDING = {"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"}
 FAILING = {"FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED"}
 PASSING = {"SUCCESS", "SKIPPED", "NEUTRAL"}
@@ -372,9 +375,13 @@ def checks_verdict(entry):
     current = time.time() - (entry.get("detailed_at") or 0) < STALE_AFTER
     if checks is not None and current and not entry.get("checks_partial"):
         latest = {}
-        for check in sorted(checks, key=lambda item: (item["state"] in PENDING, item.get("at") or "")):
+        shared = [item for item in checks if item.get("workflow") == LAND_WORKFLOW and item["name"] != LAND_GATE]
+        judged = [item for item in checks if item not in shared]
+        for check in sorted(judged, key=lambda item: (item["state"] in PENDING, item.get("at") or "")):
             latest.setdefault((check.get("workflow") or "", check["name"]), []).append(check["state"])
         verdicts = {check_verdict(states) for states in latest.values()}
+        if shared and not any(item["name"] == LAND_GATE for item in checks):
+            verdicts.add("pending")
         if "red" in verdicts:
             return "red"
         return "pending" if "pending" in verdicts or not verdicts else "green"

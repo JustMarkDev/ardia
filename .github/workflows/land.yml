@@ -32,11 +32,11 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: Gate this head only (the sweep dispatches one run per head whose verdict changed); empty runs the sweep
+        description: Gate this head first; empty reads every PR updated in the last 3 days
         type: string
         default: ""
       numbers:
-        description: The open PRs the sweep saw on that head, comma-separated (fork PRs aren't found from the commit)
+        description: The open PRs on that head, comma-separated (fork PRs aren't found from the commit)
         type: string
         default: ""
 
@@ -46,7 +46,7 @@ jobs:
   evaluate:
     name: evaluate
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 60
     permissions:
       checks: write
       issues: read
@@ -54,8 +54,6 @@ jobs:
       statuses: read
       contents: read
     if: >-
-      (github.event_name != 'schedule') &&
-      (github.event_name != 'workflow_dispatch' || inputs.sha != '') &&
       (github.event_name != 'pull_request_target' ||
        (github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
        contains(fromJSON('["land","hold","codex-waived","ui-approved","vouch:trusted","vouch:unvouched","vouch:denounced"]'), github.event.label.name)) &&
@@ -65,11 +63,9 @@ jobs:
       (github.event_name != 'check_run' ||
        (!contains(fromJSON('["github-actions","coderabbitai","greptile-apps","blacksmith-sh"]'), github.event.check_run.app.slug) && github.event.check_run.head_sha != '')) &&
       (github.event_name != 'issue_comment' ||
-       (github.event.issue.pull_request && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'))
+       (github.event.issue.pull_request && contains(github.event.issue.labels.*.name, 'land') && github.event.comment.user.login == 'chatgpt-codex-connector[bot]'))
     concurrency:
-      group: >-
-        land-${{ inputs.sha || github.event.pull_request.head.sha || github.event.workflow_run.head_sha ||
-        github.event.check_run.head_sha || format('pr-{0}', github.event.issue.number) }}
+      group: land-gate
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -85,22 +81,18 @@ jobs:
           retries: 3
           script: |
             const gate = require(`${process.env.GITHUB_WORKSPACE}/.github/land/gate.cjs`);
-            await gate.run({ github, context, core, sha: process.env.LAND_SHA, numbers: process.env.LAND_NUMBERS });
+            await gate.serve({ github, context, core, sha: process.env.LAND_SHA, numbers: process.env.LAND_NUMBERS });
 
-  sweep:
-    name: sweep
+  labels:
+    name: labels
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      actions: write
-      checks: read
       issues: write
-      pull-requests: read
-      statuses: read
       contents: read
     if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sha == '') }}
     concurrency:
-      group: land-sweep
+      group: land-labels
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -113,7 +105,7 @@ jobs:
           retries: 3
           script: |
             const gate = require(`${process.env.GITHUB_WORKSPACE}/.github/land/gate.cjs`);
-            await gate.run({ github, context, core });
+            await gate.labels({ github, context, core });
 
   nudge:
     name: nudge
