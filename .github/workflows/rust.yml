@@ -145,7 +145,23 @@ jobs:
               - ".config/nextest.toml"
               - "scripts/lib/cargo-path.sh"
             core_macos:
-              - "packages/core-rs/**"
+              - "packages/core-rs/Cargo.*"
+              - "packages/core-rs/rust-toolchain.toml"
+              - "packages/core-rs/.cargo/**"
+              - "packages/core-rs/include/**"
+              - "packages/core-rs/crates/*/Cargo.toml"
+              - "packages/core-rs/crates/ardia-apple-ffi/**"
+              - "packages/core-rs/crates/ardia-ffi/**"
+              - "packages/core-rs/crates/ardia-crypto/**"
+              - "packages/core-rs/crates/ardia-sync-core/**"
+              - "packages/core-rs/crates/ardia-import-ffi/**"
+              - "packages/core-rs/crates/ardia-import-core/**"
+              - "packages/core-rs/tests/c/smoke.c"
+              - "packages/core-rs/tests/c/import_smoke.c"
+              - "packages/core-rs/tests/import-netscape/**"
+              - "packages/core-rs/tests/import-netscape-vectors.json"
+              - "packages/core-rs/tests/import-bookmarks/**"
+              - "packages/core-rs/tests/import-bookmarks-vectors.json"
               - "packages/import/ios/Core/**"
               - ".github/workflows/rust.yml"
               - ".github/actions/tune-runner/**"
@@ -153,6 +169,7 @@ jobs:
               - "scripts/ci/gpui-cache-times.py"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
+              - "scripts/lib/cargo-path.sh"
             core_windows:
               - "packages/core-rs/**"
               - "packages/sync/tests/fixtures/**"
@@ -175,6 +192,7 @@ jobs:
               - ".github/actions/linux-update-verify/**"
               - ".github/workflows/rust.yml"
               - ".github/actions/tune-runner/**"
+              - "scripts/ci/linux-node24.sh"
               - "scripts/ci/rustup.sh"
               - "scripts/ci/tune-runner.sh"
               - "scripts/lib/cargo-path.sh"
@@ -192,6 +210,9 @@ jobs:
         shell: bash
         working-directory: packages/core-rs
     steps:
+      - name: Parallel checkout
+        working-directory: .
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
         with:
@@ -340,10 +361,22 @@ jobs:
         with:
           path: ~/.cargo/bin/cargo-nextest${{ runner.os == 'Windows' && '.exe' || '' }}
           key: ${{ steps.nextest-cache.outputs.cache-primary-key }}
-      - name: Format
-        run: cargo fmt --check
-      - name: Clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Format and Clippy
+        run: |
+          set -euo pipefail
+          fmt_log="$RUNNER_TEMP/core-rs-fmt.log"
+          fmt_pid=""
+          trap 'if [ -n "$fmt_pid" ]; then kill "$fmt_pid" 2>/dev/null || true; wait "$fmt_pid" 2>/dev/null || true; fi' EXIT
+          cargo fmt --check >"$fmt_log" 2>&1 &
+          fmt_pid=$!
+          clippy_rc=0
+          cargo clippy --locked --all-targets --all-features -- -D warnings || clippy_rc=$?
+          fmt_rc=0
+          wait "$fmt_pid" || fmt_rc=$?
+          fmt_pid=""
+          [ ! -s "$fmt_log" ] || cat "$fmt_log"
+          [ "$fmt_rc" -eq 0 ] || exit "$fmt_rc"
+          [ "$clippy_rc" -eq 0 ] || exit "$clippy_rc"
       - id: node
         run: bash ../../scripts/ci/linux-node24.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -390,6 +423,9 @@ jobs:
         shell: bash
         working-directory: packages/core-rs
     steps:
+      - name: Parallel checkout
+        working-directory: .
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
         with:
@@ -529,6 +565,9 @@ jobs:
         shell: bash
         working-directory: packages/core-rs
     steps:
+      - name: Parallel checkout
+        working-directory: .
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
         with:
@@ -661,6 +700,9 @@ jobs:
         shell: bash
         working-directory: packages/core-rs
     steps:
+      - name: Parallel checkout
+        working-directory: .
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
         with:
@@ -919,6 +961,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
         with:
@@ -929,6 +973,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/tune-runner/
             /.github/actions/linux-update-verify/
+            /scripts/ci/linux-node24.sh
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
             /scripts/linux/
@@ -938,9 +983,13 @@ jobs:
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
+      - id: node
+        run: bash scripts/ci/linux-node24.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: steps.node.outputs.ready != 'true'
         with:
           node-version: 24
+          package-manager-cache: false
       - uses: ./.github/actions/linux-update-verify
       - name: Packaging tools
         env:

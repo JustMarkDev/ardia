@@ -4090,7 +4090,7 @@ test("Rust sparse checkouts include each job's actions, build inputs and cross-p
     "core-linux-boringssl": ["packages/core-rs/tests/boringssl/check.sh"],
     "core-macos": ["scripts/ci/core-smoke.sh", "packages/import/ios/Core/NetscapeBookmarks.swift"],
     "core-windows": [...keys, hostile],
-    "linux-update-helper": [logo, "scripts/linux/update-helper-test.sh", "scripts/linux/arch/PKGBUILD", "scripts/linux/linux_formats_test.py",
+    "linux-update-helper": [logo, "scripts/ci/linux-node24.sh", "scripts/linux/update-helper-test.sh", "scripts/linux/arch/PKGBUILD", "scripts/linux/linux_formats_test.py",
       "packages/core-rs/crates/ardia-update-verify/src/main.rs"],
   };
   for (const [id, { steps }] of Object.entries(jobs)) {
@@ -4246,7 +4246,7 @@ test("Rust on Linux shares a complete toolchain and offline mold archives from s
   }
 });
 
-for (const [file, id] of [["rust.yml", "core-linux"], ["gpui.yml", "lint"], ["conventions.yml", "conventions"]]) test(`${id} uses Node 24 from PATH or the Ubuntu tool cache before setup-node`, (t) => {
+for (const [file, id] of [["rust.yml", "core-linux"], ["rust.yml", "linux-update-helper"], ["gpui.yml", "lint"], ["conventions.yml", "conventions"]]) test(`${id} uses Node 24 from PATH or the Ubuntu tool cache before setup-node`, (t) => {
   const { steps, defaults } = YAML.parse(workflow(file)).jobs[id];
   const probe = steps.find((step) => step.id === "node");
   const fallback = steps.find((step) => step.uses?.startsWith("actions/setup-node@"));
@@ -5550,5 +5550,61 @@ test("Mac release builds reuse preflight engine key and signing/smoke jobs probe
     assert.ok(preflightStart >= 0 && releaseNoteAt >= 0 && identityAt >= 0 && preflightWait >= 0 && exportAt >= 0);
     assert.ok(preflightStart < releaseNoteAt && preflightWait > identityAt && preflightWait < exportAt);
     assert.match(pack.run, /\[ "\$preflight_rc" = 0 \] \|\| exit "\$preflight_rc"/);
+  }
+});
+
+test("rust.yml parallelizes checkouts, overlaps fmt with clippy, and narrows core_macos scope", () => {
+  const doc = YAML.parse(workflow("rust.yml"));
+  const { jobs } = doc;
+  for (const id of ["core-linux", "core-linux-exports", "core-linux-boringssl", "core-macos", "linux-update-helper"]) {
+    const first = jobs[id].steps[0];
+    assert.equal(first.name, "Parallel checkout", id);
+    assert.match(first.run, /checkout\.workers 0/, id);
+    if (jobs[id].defaults?.run?.["working-directory"]) {
+      assert.equal(first["working-directory"], ".", `${id} configures checkout before working-directory exists`);
+    }
+  }
+  const fmtClippy = jobs["core-linux"].steps.find((s) => s.name === "Format and Clippy");
+  assert.ok(fmtClippy, "core-linux combines Format and Clippy");
+  assert.match(fmtClippy.run, /cargo fmt --check >"\$fmt_log" 2>&1 &/);
+  assert.match(fmtClippy.run, /cargo clippy --locked --all-targets --all-features -- -D warnings \|\| clippy_rc=\$\?/);
+  assert.match(fmtClippy.run, /\[ "\$fmt_rc" -eq 0 \] \|\| exit "\$fmt_rc"/);
+  assert.match(fmtClippy.run, /\[ "\$clippy_rc" -eq 0 \] \|\| exit "\$clippy_rc"/);
+  const filters = YAML.parse(jobs.changes.steps.find((s) => s.id === "filter").with.filters);
+  const macMatch = (path) => filters.core_macos.some((pattern) => globToRegExp(pattern).test(path));
+  for (const hit of [
+    "packages/core-rs/Cargo.toml",
+    "packages/core-rs/Cargo.lock",
+    "packages/core-rs/.cargo/config.toml",
+    "packages/core-rs/crates/ardia-apple-ffi/src/lib.rs",
+    "packages/core-rs/crates/ardia-ffi/src/lib.rs",
+    "packages/core-rs/crates/ardia-crypto/src/lib.rs",
+    "packages/core-rs/crates/ardia-sync-core/src/lib.rs",
+    "packages/core-rs/crates/ardia-import-ffi/src/lib.rs",
+    "packages/core-rs/crates/ardia-import-core/src/lib.rs",
+    "packages/core-rs/crates/ardia-update-core/Cargo.toml",
+    "packages/core-rs/tests/c/smoke.c",
+    "packages/core-rs/tests/import-netscape/test_import_netscape.py",
+    "packages/core-rs/tests/import-netscape-vectors.json",
+    "packages/core-rs/tests/import-bookmarks/test_import_bookmarks.py",
+    "packages/core-rs/tests/import-bookmarks-vectors.json",
+    "packages/import/ios/Core/NetscapeBookmarks.swift",
+    "scripts/lib/cargo-path.sh",
+  ]) {
+    assert.equal(macMatch(hit), true, `core_macos should match ${hit}`);
+  }
+  for (const miss of [
+    "packages/core-rs/crates/ardia-update-core/src/lib.rs",
+    "packages/core-rs/crates/ardia-update-ffi/src/lib.rs",
+    "packages/core-rs/crates/ardia-update-verify/src/main.rs",
+    "packages/core-rs/crates/ardia-shell-migration/src/lib.rs",
+    "packages/core-rs/tests/boringssl/check.sh",
+    "packages/core-rs/tests/linux-sync/test_linux_sync.py",
+    "packages/core-rs/tests/linux-update/test_linux_update.py",
+    "packages/core-rs/tests/windows-update/test_windows_update.py",
+    "packages/core-rs/tests/cpp/smoke.cc",
+    "packages/core-rs/tests/check_exports.py",
+  ]) {
+    assert.equal(macMatch(miss), false, `core_macos should skip ${miss}`);
   }
 });
