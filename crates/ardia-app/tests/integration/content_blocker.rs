@@ -47,7 +47,7 @@ fn harness_with(
         if code.contains("fetch('/assets/assets.json')") {
             return Ok(Some(json!({"value": {
                 "lists": [{"id": "easylist", "title": "EasyList", "group": "ads", "enabled": true, "filters": 10}],
-                "networkFilters": 10, "cosmeticFilters": 2, "enabled": true,
+                "version": "1.78.0", "networkFilters": 10, "cosmeticFilters": 2, "enabled": true,
                 "allowedHosts": seen.lock().clone()
             }})));
         }
@@ -77,7 +77,7 @@ fn the_blocker_reads_state_through_its_hidden_extension_page() {
     pump_until(&app, |app| app.content_blocker().is_some());
     let view = app.content_blocker().expect("a state");
     assert!(view.enabled && view.stats.ready);
-    assert_eq!(view.version, "1.77.0");
+    assert_eq!(view.version, "1.78.0");
     assert_eq!(view.lists[0].title, "EasyList");
     assert!(engine.calls().iter().any(|call| matches!(
         call,

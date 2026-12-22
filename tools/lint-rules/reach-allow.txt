@@ -26,8 +26,6 @@ crates/ardia-app/src/calendar/source.rs::raw from calendars read the calendar fi
 crates/ardia-app/src/calendar/source.rs::raw from events read the calendar fixture, which only test instances use
 crates/ardia-app/src/close_warnings/dialog_test.rs::test_answer from crates/ardia-app/src/close_warnings.rs::ask_dismissable_warning read_to_string+remove_file+rename+write the scripted answer file exists only in scratch test instances that set the test key
 crates/ardia-app/src/content_blocker/mod.rs::bundled_extension_in from bundled_extension is_file one small read inside Ardia's own app at launch or in Settings (#13501)
-crates/ardia-app/src/content_blocker/mod.rs::bundled_version from crates/ardia-app/src/content_blocker/launch.rs::publish_launch_read_timed_out read_to_string one small read inside Ardia's own app at launch or in Settings (#13501)
-crates/ardia-app/src/content_blocker/mod.rs::bundled_version from read_content_blocker read_to_string one small read inside Ardia's own app at launch or in Settings (#13501)
 crates/ardia-app/src/content_blocker/scripts.rs::getrandom_bytes from new open+read_exact a few random bytes from /dev/urandom, once; no disk behind it
 crates/ardia-app/src/context_menu_share.rs::remove_share_folder from move_into read_dir+remove_dir+remove_file+symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
 crates/ardia-app/src/context_menu_share.rs::remove_share_folder from prune read_dir+remove_dir+remove_file+symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)

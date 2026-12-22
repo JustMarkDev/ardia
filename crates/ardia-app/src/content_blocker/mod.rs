@@ -133,29 +133,13 @@ pub fn bundled_extension() -> Option<PathBuf> {
         .or_else(|| bundled_extension_in(&dir.parent()?.join("Resources")))
 }
 
-pub fn bundled_version(extension: Option<&Path>) -> String {
-    let Some(text) =
-        extension.and_then(|path| std::fs::read_to_string(path.join("manifest.json")).ok())
-    else {
-        return String::new();
-    };
-    let Ok(manifest) = serde_json::from_str::<Value>(&text) else {
-        return String::new();
-    };
-    ["version_name", "version"]
-        .iter()
-        .find_map(|key| manifest.get(*key).and_then(Value::as_str))
-        .unwrap_or_default()
-        .to_owned()
-}
-
 fn count(value: Option<&Value>) -> u64 {
     value
         .and_then(Value::as_f64)
         .map_or(0, |n| n.max(0.0) as u64)
 }
 
-pub fn parse_state(read: &Value, version: String) -> Option<ContentBlockerView> {
+pub fn parse_state(read: &Value) -> Option<ContentBlockerView> {
     let lists = read.get("lists")?.as_array()?;
     let lists: Vec<BlockerList> = lists
         .iter()
@@ -198,7 +182,11 @@ pub fn parse_state(read: &Value, version: String) -> Option<ContentBlockerView> 
         .unwrap_or(false);
     Some(ContentBlockerView {
         enabled,
-        version,
+        version: read
+            .get("version")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
         lists,
         allowed_hosts,
         stats: BlockerStats {
@@ -229,6 +217,12 @@ pub fn unavailable(version: String, error: String) -> ContentBlockerView {
             ..BlockerStats::default()
         },
         ..ContentBlockerView::default()
+    }
+}
+
+fn keep_known_version(view: &mut ContentBlockerView, known: Option<&ContentBlockerView>) {
+    if let Some(known) = known.filter(|_| view.version.is_empty()) {
+        view.version.clone_from(&known.version);
     }
 }
 
@@ -1004,7 +998,6 @@ impl AppCoordinator {
         deadline: Option<Instant>,
     ) -> Option<impl std::future::Future<Output = bridge_read::ReadEnd> + 'static> {
         let default = self.blocker_default_profile()?;
-        let version = bundled_version(self.blocker_extension().as_deref());
         let user_filters =
             scripts::with_hiding_rules(crate::webkit::content_rules::user_filters::READ_SCRIPT);
         let state = if deadline.is_some() {
@@ -1018,8 +1011,8 @@ impl AppCoordinator {
         let read = self.blocker_call_with_submission(default, state, true, None, deadline);
         let me = self.weak();
         Some(async move {
-            let view = match read.await {
-                Ok(read) => match parse_state(&read, version.clone()) {
+            let mut view = match read.await {
+                Ok(read) => match parse_state(&read) {
                     Some(view) => {
                         crate::webkit::content_rules::settings_changed(webkit_settings(&view));
                         if let Some(text) = read.get("userFilters").and_then(Value::as_str) {
@@ -1027,9 +1020,9 @@ impl AppCoordinator {
                         }
                         view
                     }
-                    None => unavailable(version, "unavailable".into()),
+                    None => unavailable(String::new(), "unavailable".into()),
                 },
-                Err(error) => unavailable(version, error),
+                Err(error) => unavailable(String::new(), error),
             };
             let mut answered = view.stats.error.is_none();
             let user_filters = if let Some(me) = me.upgrade() {
@@ -1042,6 +1035,7 @@ impl AppCoordinator {
                 let changed = {
                     let mut bridge = me.bridge.lock();
                     let current = &mut bridge.blocker.view;
+                    keep_known_version(&mut view, current.as_ref());
                     let superseded = deadline.is_some()
                         && !answered
                         && current
@@ -2361,11 +2355,11 @@ mod tests {
                     {"title": "no id"}
                 ],
                 "networkFilters": 900, "cosmeticFilters": 40, "enabled": true,
-                "allowedHosts": ["example.com", 3]
+                "allowedHosts": ["example.com", 3], "version": "1.77.0"
             }),
-            "1.77.0".into(),
         )
         .expect("a state");
+        assert_eq!(view.version, "1.77.0");
         assert!(view.enabled && view.stats.ready);
         assert_eq!(view.lists.len(), 2);
         assert_eq!(view.lists[1].category, "cookies");
@@ -2373,7 +2367,7 @@ mod tests {
         assert_eq!(view.allowed_hosts, vec!["example.com".to_owned()]);
         assert_eq!(view.stats.network_filters, 900);
         assert!(view.allows("www.example.com"));
-        assert!(parse_state(&json!({}), String::new()).is_none());
+        assert!(parse_state(&json!({})).is_none());
         let off = unavailable("v".into(), "not loaded".into());
         assert!(!off.stats.ready && off.stats.error.as_deref() == Some("not loaded"));
     }
@@ -2427,14 +2421,26 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_read_keeps_the_version_an_earlier_one_reported() {
+        let answered = parse_state(&json!({"lists": [], "version": "1.77.0"})).unwrap();
+        let mut failed = unavailable(String::new(), "timed out".into());
+        keep_known_version(&mut failed, None);
+        assert_eq!(failed.version, "");
+        keep_known_version(&mut failed, Some(&answered));
+        assert_eq!(failed.version, "1.77.0");
+        let mut updated = parse_state(&json!({"lists": [], "version": "1.78.0"})).unwrap();
+        keep_known_version(&mut updated, Some(&answered));
+        assert_eq!(updated.version, "1.78.0");
+    }
+
+    #[test]
     fn the_bundled_extension_is_found_under_resources() {
         let root = std::env::temp_dir().join(format!("ardia-blocker-test-{}", std::process::id()));
         let ext = root.join("Extensions").join("ublock");
         std::fs::create_dir_all(&ext).expect("scratch dir");
         assert_eq!(bundled_extension_in(&root), None);
         std::fs::write(ext.join("manifest.json"), r#"{"version": "1.77.0"}"#).expect("manifest");
-        assert_eq!(bundled_extension_in(&root), Some(ext.clone()));
-        assert_eq!(bundled_version(Some(&ext)), "1.77.0");
+        assert_eq!(bundled_extension_in(&root), Some(ext));
         let _ = std::fs::remove_dir_all(&root);
     }
 

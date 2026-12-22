@@ -168,7 +168,9 @@ pub const STATE: &str = r#"Promise.all([lists(), trusted(), fetch('/assets/asset
   const langs = new Set([chrome.i18n.getUILanguage(), ...(navigator.languages || [])].map((x) => (/^[a-z]+/.exec(x) || [])[0]).filter(Boolean));
   const forLanguages = (lang) => typeof lang === 'string' && lang.split(/\s+/).some((x) => langs.has(x));
   const onByDefault = (id) => !!assets[id] && (assets[id].off !== true || forLanguages(assets[id].lang));
+  const {version_name: versionName, version} = chrome.runtime.getManifest();
   return {
+    version: versionName || version,
     lists: Object.entries(l.available)
       .filter(([id, list]) => list && list.content === 'filters' && list.group !== 'user')
       .map(([id, list]) => ({id, title: list.title || id, group: list.group || '', enabled: list.off !== true,
