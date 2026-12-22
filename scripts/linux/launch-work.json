@@ -1,0 +1,11 @@
+{
+  "revision": 1,
+  "ceilings": {
+    "fontFilesParsed": 0,
+    "filesFlushed": 0,
+    "threadsJoined": 5
+  },
+  "justifications": {
+    "threadsJoined": "Four threads read saved files in load_state and one loads the plugins, as measured when this budget was added (#13782)"
+  }
+}

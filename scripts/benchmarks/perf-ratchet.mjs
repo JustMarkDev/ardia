@@ -18,7 +18,7 @@ function validAmount(value) {
   return Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER;
 }
 
-function validate(policy) {
+function validate(policy, metrics) {
   exactKeys(policy, ["revision", "ceilings", "justifications"], "policy");
   if (policy.revision !== 1) throw new Error("unsupported perf ratchet revision");
   exactKeys(policy.ceilings, metrics, "ceilings");
@@ -34,10 +34,10 @@ function validate(policy) {
   }
 }
 
-export function checkPolicy(policy, previous) {
-  validate(policy);
-  if (previous) validate(previous);
-  for (const metric of metrics) {
+export function checkPolicy(policy, previous, names = metrics) {
+  validate(policy, names);
+  if (previous) validate(previous, names);
+  for (const metric of names) {
     if (policy.ceilings[metric] <= (previous?.ceilings[metric] ?? 0)) continue;
     const reason = policy.justifications[metric]?.trim();
     if (!reason || reason === previous?.justifications[metric]?.trim()) {

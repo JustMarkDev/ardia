@@ -222,6 +222,18 @@ package job red after almost every merge.
      hosted page reports its new size before the app's next commit moves its subsurface, and sway routes the warp,
      and the button that follows it, by the layout it shows at that moment.
 
+     After its clean quit, the X11 smoke launches Ardia once more on the same data folder and compares what the main
+     thread did before the first window with the ceilings in `scripts/linux/launch-work.json`
+     (`scripts/linux/launch-work.mjs`). It counts work and never times it, since runners are too noisy. `strace`
+     without `-f` follows `bin/ardia` through its `exec`s into the browser's main thread alone, and the first window is
+     the first X11 `MapWindow` request that thread writes. A preloaded `pthread_join` marks each join in the trace,
+     since a thread that already ended is joined without a system call. Joins at the end of a `thread::scope` and waits
+     on a channel aren't counted. A lower count warns until its ceiling is lowered, and raising one needs a new reason
+     under `justifications`. Releases, Wayland and arm64 skip it. Repeat the counts on a package with
+     `node scripts/linux/launch-work.mjs --package <tar.xz> --out <dir> --launches 10`, and keep a new count only
+     when every launch agrees. A count that only the app can know, such as GPU pipelines built, should come from a log
+     line that nothing prints unless this check's `RUST_LOG` asks for it, never from telemetry.
+
      Headless sway can focus a window with no keyboard on the seat. The smoke keeps an idle `wtype -` connected
      across the input checks so the seat keeps a keyboard between chords. Before the first Ctrl+T it waits for
      sway to focus `ardia` and for GPUI to dispatch the initial modifiers to a focused window after binding the
