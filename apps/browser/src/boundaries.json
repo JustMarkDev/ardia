@@ -1617,7 +1617,7 @@
     {
       "id": "phone-favicons:iconAddresses",
       "source": "page",
-      "guard": "Android loads every image address a page or a synced tab chooses for the tab, bar, library, search and Space icons, the mini player's artwork and the Mac tabs widget only through HttpFaviconFetcher (FaviconCache in Pieces.kt, FaviconFetcher in SystemExport.kt), which runs every hop through ResearchFetch with manual redirects (max 10), no cookies, no proxy and a 1 MiB cap counted as the body streams, and only on the public web: each hop's host must pass ResearchAddressPolicy.allowsHost, which on Android takes an IPv4 literal only in canonical dotted decimal with no trailing dot (OkHttp connects to a numeric host without asking ResearchDns, and Android reads 010.0.0.1 as 10.0.0.1 where the policy would read octal), and ResearchDns refuses a name that resolves to any non-public address on each connection, so no icon address, redirect or DNS answer reaches a private, loopback, link-local, CGNAT, ULA or metadata address. A page on the local network shows its letter tile (#6367). FaviconPixels.sampleFor refuses an image over 4096 px on a side before decoding. Private tabs load through their own PageImageCache, with no disk cache, forgotten when Incognito ends. The mini player's artwork loads through ArtworkCache, which is HTTPS-only, so a redirect can't move it to plain HTTP, and memory only. It keeps regular and Incognito artwork in separate caches, and the Incognito one is forgotten, with its running loads, when Incognito ends. MiniPlayerRules.artwork already drops artwork from an Incognito tab before it loads. PageImageFetchTest fails when any other file in the app opens its own HTTP client. iPhone's loaders are not covered yet (#6321)",
+      "guard": "Android loads every image address a page or a synced tab chooses for the tab, bar, library, search and Space icons, the mini player's artwork and the Mac tabs widget only through HttpFaviconFetcher (FaviconCache in Pieces.kt, FaviconFetcher in SystemExport.kt), which runs every hop through ResearchFetch with manual redirects (max 10), no cookies, no proxy and a 1 MiB cap counted as the body streams, and only on the public web: each hop's host must pass ResearchAddressPolicy.allowsHost, which on Android takes an IPv4 literal only in canonical dotted decimal with no trailing dot (OkHttp connects to a numeric host without asking ResearchDns, and Android reads 010.0.0.1 as 10.0.0.1 where the policy would read octal), and ResearchDns refuses a name that resolves to any non-public address on each connection, so no icon address, redirect or DNS answer reaches a private, loopback, link-local, CGNAT, ULA or metadata address. A page on the local network shows its letter tile (#6367). FaviconPixels.sampleFor refuses an image over 4096 px on a side before decoding. Private tabs load through their own PageImageCache, with no disk cache, forgotten when Incognito ends. The mini player's artwork loads through ArtworkCache, which is HTTPS-only, so a redirect can't move it to plain HTTP, and memory only. It keeps regular and Incognito artwork in separate caches, and the Incognito one is forgotten, with its running loads, when Incognito ends. MiniPlayerRules.artwork already drops artwork from an Incognito tab before it loads. PageImageFetchTest fails when any other file in the app opens its own HTTP client. iPhone: iphone-page-images:addresses",
       "checks": [
         "packages/phone/android/src/main/java/com/ardia/design/FaviconPixels.kt#suspend fun answer",
         "packages/phone/android/src/main/java/com/ardia/design/FaviconPixels.kt#fun sampleFor",
@@ -1720,13 +1720,29 @@
     {
       "id": "iphone-favicons:siteIcon",
       "source": "page",
-      "guard": "The iPhone app draws a site's icon from the site itself. The host comes from the page's address and must be an http(s) name with a dot that is not .localhost, .local or .internal; only https://<host>/apple-touch-icon.png and /favicon.ico are requested, over an ephemeral session with no cookies, credentials or cache. The loader itself keeps at most 8 MB of icon files in Caches/SiteIcons, named by a hash of the host, and clearing deletes that folder. Incognito views pass isPrivate, which the Favicon initializer requires, and never request or store an icon. Files over 512 KiB and images over 4096 px on a side are refused before decoding, and at most 192 px is decoded. Redirects and DNS answers are not checked yet (#6321)",
+      "guard": "The iPhone app draws a site's icon from the site itself. The host comes from the page's address and must be an http(s) name with a dot that is not .localhost, .local or .internal; only https://<host>/apple-touch-icon.png and /favicon.ico are requested, through the checked fetcher in iphone-page-images:addresses. The loader itself keeps at most 8 MB of icon files in Caches/SiteIcons, named by a hash of the host, and clearing deletes that folder. Incognito views pass isPrivate, which the Favicon initializer requires, and never request or store an icon. The loader has no network access until the app gives it that fetcher. Files over 1 MiB and images over 4096 px on a side are refused before decoding, and at most 192 px is decoded",
       "checks": [
         "apps/iphone/ArdiaUI/Sources/ArdiaDesign/Components/FaviconLoader.swift#nonisolated static func siteHost",
         "apps/iphone/ArdiaUI/Sources/ArdiaDesign/Components/FaviconLoader.swift#public func load",
         "apps/iphone/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#incognitoNeverAsksForAnIcon",
         "apps/iphone/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#onlyTheSiteItselfIsAsked",
         "apps/iphone/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#clearingLeavesNoIconInMemoryOrOnDisk"
+      ],
+      "detected": false
+    },
+    {
+      "id": "iphone-page-images:addresses",
+      "source": "page",
+      "guard": "The iPhone app loads site icons and Reader images, whose addresses a page chooses, only through PageImageFetcher, which uses the Browse for Me client (ResearchPageFetcher and ResearchProxy). Every hop, at most 10 redirects followed by hand, must be http or https on its default port without userinfo and pass ResearchAddressPolicy, checked against the table Android uses (packages/phone/research-addresses.json); a name is resolved once, every answer must be public, and the connection goes only to a checked address. No cookies, credentials or cache. Icons stop at 1 MiB and 6 s, Reader images at 8 MiB and 10 s and must say image/*, and an image over 16,384 px on a side or 64 million pixels is refused before decoding. Reader images are shown from the checked bytes, never loaded a second time. FaviconLoaderTests fails when a new file opens its own URLSession or uses AsyncImage",
+      "checks": [
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Host/PageImageFetcher.swift#func bytes",
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Research/ResearchAddressPolicy.swift#public static func allows",
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Research/Fetch/ResearchProxy.swift#private func serve",
+        "apps/iphone/ArdiaUI/Sources/ArdiaWeb/Research/Fetch/ResearchPageFetcher.swift#func exchange",
+        "apps/iphone/ArdiaUI/Sources/ArdiaDesign/Components/WebImage.swift#public static func decode",
+        "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/PageImageFetcherTests.swift#localAddressesAreNeverReachedDirectlyByRedirectOrByName",
+        "apps/iphone/ArdiaUI/Tests/ArdiaWebTests/PageImageFetcherTests.swift#aFileOverTheLimitIsRefusedWithOrWithoutADeclaredLength",
+        "apps/iphone/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#onlyKnownFilesOpenTheirOwnConnections"
       ],
       "detected": false
     },

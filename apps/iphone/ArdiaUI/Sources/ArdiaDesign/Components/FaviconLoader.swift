@@ -1,18 +1,20 @@
 import CoreGraphics
 import Foundation
-import ImageIO
 
 public final class FaviconLoader {
   public typealias Fetch = @Sendable (URL) async -> Data?
 
-  public static let shared = FaviconLoader(files: .standard(), fetch: FaviconLoader.fetch(from: FaviconLoader.session()))
+  public static let shared: FaviconLoader = {
+    URLCache.shared.removeAllCachedResponses()
+    return FaviconLoader(files: .standard())
+  }()
 
-  nonisolated static let largestFile = 512 * 1024
+  public nonisolated static let largestFile = 1024 * 1024
   nonisolated static let largestSide = 4096
   nonisolated static let shownSide = 192
   nonisolated static let mostImages = 256
 
-  private let fetch: Fetch
+  public var fetch: Fetch
   private let files: FaviconFiles?
   private var images: [String: CGImage] = [:]
   private var order: [String] = []
@@ -20,7 +22,7 @@ public final class FaviconLoader {
   private var loading: [String: Task<CGImage?, Never>] = [:]
   private(set) var generation = 0
 
-  init(files: FaviconFiles? = nil, fetch: @escaping Fetch) {
+  init(files: FaviconFiles? = nil, fetch: @escaping Fetch = { _ in nil }) {
     self.files = files
     self.fetch = fetch
   }
@@ -62,10 +64,10 @@ public final class FaviconLoader {
   }
 
   private func find(_ host: String) async -> CGImage? {
-    if let data = await files?.data(for: host), let image = await Self.decode(data) { return image }
+    if let data = await files?.data(for: host), let image = await Self.shown(data) { return image }
     for address in Self.addresses(for: host) {
       guard !Task.isCancelled else { return nil }
-      guard let data = await fetch(address), let image = await Self.decode(data) else { continue }
+      guard let data = await fetch(address), let image = await Self.shown(data) else { continue }
       guard !Task.isCancelled else { return nil }
       await files?.save(data, for: host)
       return image
@@ -97,43 +99,7 @@ public final class FaviconLoader {
     }
   }
 
-  @concurrent
-  nonisolated static func decode(_ data: Data) async -> CGImage? {
-    let options = [kCGImageSourceShouldCache: false] as CFDictionary
-    guard data.count <= largestFile, let source = CGImageSourceCreateWithData(data as CFData, options) else { return nil }
-    let sizes = (0..<min(CGImageSourceGetCount(source), 32)).compactMap { index -> (index: Int, side: Int)? in
-      guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, options) as? [CFString: Any],
-        let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
-        min(width, height) > 1, max(width, height) <= largestSide
-      else { return nil }
-      return (index, max(width, height))
-    }
-    guard let largest = sizes.max(by: { $0.side < $1.side }) else { return nil }
-    let shown = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: min(largest.side, shownSide),
-    ] as CFDictionary
-    return CGImageSourceCreateThumbnailAtIndex(source, largest.index, shown)
-  }
-
-  static func session() -> URLSession {
-    URLCache.shared.removeAllCachedResponses()
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.urlCache = nil
-    configuration.timeoutIntervalForRequest = 6
-    configuration.httpCookieStorage = nil
-    configuration.httpShouldSetCookies = false
-    configuration.urlCredentialStorage = nil
-    return URLSession(configuration: configuration)
-  }
-
-  nonisolated static func fetch(from session: URLSession) -> Fetch {
-    { address in
-      guard let (data, response) = try? await session.data(from: address),
-        let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status), data.count <= largestFile
-      else { return nil }
-      return data
-    }
+  private nonisolated static func shown(_ data: Data) async -> CGImage? {
+    await WebImage.decode(data, shownSide: shownSide, largestSide: largestSide)
   }
 }

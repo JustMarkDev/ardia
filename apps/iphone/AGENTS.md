@@ -258,8 +258,9 @@ Security (every external input is untrusted)
 - Widget titles, hosts and site icons are `privacySensitive`, so the Lock Screen and StandBy redact them while the
   iPhone is locked.
 - Site icons come from the site itself (`FaviconLoader`), never a third party. `Favicon` takes `isPrivate` with no
-  default. Incognito requests and stores no icon and shows one only if a regular tab already loaded it. `URLSession.shared`
-  is banned: its cookies and on-disk cache are shared by everything in the app (`FaviconLoaderTests`).
+  default. Incognito requests and stores no icon and shows one only if a regular tab already loaded it. Icons and
+  Reader images load only through `PageImageFetcher`, which allows public addresses on every redirect and DNS answer and
+  caps sizes. `FaviconLoaderTests` fails on `URLSession.shared`, `AsyncImage` or a new file that opens a `URLSession`.
 - Pasted and fetched sizes are capped. Research fetches check the resolved IP.
 - `ardiaMedia` and the password scripts run in isolated content worlds. Password fill is main frame only, https
   only, origin checked, fills on tap, and is off in private tabs.

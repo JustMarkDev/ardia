@@ -69,10 +69,12 @@ them (`packages/sync/sync.md`). Only Google Drive sync, listed above, sends anyt
 
 ### Site icons on phones
 
-Ardia asks the site itself for its icon, never a third party that would learn which sites you open.
+Ardia asks the site itself for its icon, never a third party that would learn which sites you open. A site can redirect
+its own icon to another host, such as its image host, and Ardia follows that, as it does for the page's other files.
 
 - iPhone (`apps/iphone/ArdiaUI/Sources/ArdiaDesign/Components/FaviconLoader.swift`): `https://<host>/apple-touch-icon.png`, then
-  `https://<host>/favicon.ico`, with no cookies. Answers stay in the app's own `Caches/SiteIcons`, 8 MB at most. In
+  `https://<host>/favicon.ico`, with no cookies, and only from public addresses. Answers stay in the app's own
+  `Caches/SiteIcons`, 8 MB at most, until you clear the cache or your data. In
   Incognito the app requests no icon and stores none. It shows an icon regular tabs already loaded in this run, or a letter.
 - Android (`apps/android/app/src/main/kotlin/com/ardia/android/ui/Pieces.kt`): the icon the page names, or
   `/favicon.ico` on its host, with no cookies. Incognito icons stay in memory.

@@ -41,6 +41,8 @@ struct ArdiaApp: App {
       WebSession.shared.skipDataDetection = arguments.contains("-ArdiaSkipDataDetection")
     }
     #endif
+    let icons = PageImageFetcher()
+    FaviconLoader.shared.fetch = { await icons.icon(at: $0) }
     let signer = AppLinkSigner()
     let opened = launch.demo || withoutCore ? nil : CoreBootstrap.runtime(tracing: tracing)
     let core: any CoreServices = opened?.0 ?? (launch.demo ? PreviewCoreServices.demo() : PreviewCoreServices())

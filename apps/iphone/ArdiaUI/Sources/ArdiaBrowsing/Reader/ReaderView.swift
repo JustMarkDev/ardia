@@ -131,6 +131,8 @@ struct ReaderArticleView: View {
   let preferences: ReaderPreferences
   let ink: Color
 
+  @State private var images = PageImageFetcher()
+
   private var size: CGFloat { CGFloat(preferences.bodySize) }
   private var design: Font.Design { preferences.serif ? .serif : .default }
 
@@ -147,7 +149,7 @@ struct ReaderArticleView: View {
           .accessibilityAddTraits(.isHeader)
         Text(String(localized: "\(article.minutes) min read")).textRole(.supporting).foregroundStyle(ink.opacity(0.6))
       }
-      if let lead = article.leadImage { ReaderImage(url: lead, caption: "", ink: ink) }
+      if let lead = article.leadImage { ReaderImage(url: lead, caption: "", ink: ink, images: images) }
       ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in
         blockView(block)
       }
@@ -178,7 +180,7 @@ struct ReaderArticleView: View {
       }
       .background(ink.opacity(0.06), in: .rect(cornerRadius: 10))
     case .image(let url, let caption):
-      ReaderImage(url: url, caption: caption, ink: ink)
+      ReaderImage(url: url, caption: caption, ink: ink, images: images)
     }
   }
 
@@ -195,12 +197,15 @@ private struct ReaderImage: View {
   let url: URL
   let caption: String
   let ink: Color
+  let images: PageImageFetcher
+
+  @State private var picture: CGImage?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      AsyncImage(url: url) { image in
-        image.resizable().aspectRatio(contentMode: .fit).clipShape(.rect(cornerRadius: Radius.control))
-      } placeholder: {
+      if let picture {
+        Image(decorative: picture, scale: 1).resizable().aspectRatio(contentMode: .fit).clipShape(.rect(cornerRadius: Radius.control))
+      } else {
         Color.clear.frame(height: 0)
       }
       if !caption.isEmpty {
@@ -208,6 +213,7 @@ private struct ReaderImage: View {
       }
     }
     .accessibilityElement(children: .combine)
+    .task(id: url) { picture = await images.picture(at: url, widest: 1600) }
   }
 }
 #endif

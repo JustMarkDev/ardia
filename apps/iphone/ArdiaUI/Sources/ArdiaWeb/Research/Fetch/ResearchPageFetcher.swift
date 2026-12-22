@@ -19,10 +19,18 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
     let session: URLSession
   }
 
+  struct Answer: Sendable {
+    let url: URL
+    let charset: String?
+    let body: Data
+    let isWhole: Bool
+  }
+
   fileprivate struct RawResponse: Sendable {
     let statusCode: Int
     let headers: [String: String]
     let body: Data
+    let isWhole: Bool
   }
 
   private let makeProxy: @Sendable () -> ResearchProxy
@@ -56,10 +64,20 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
   }
 
   func fetch(_ url: URL, userAgent: String, languages: String, timeout: Duration, allowsHost: @Sendable (String) async -> Bool) async throws -> ResearchPage? {
+    let headers = ["User-Agent": userAgent, "Accept-Language": languages, "Accept": "text/html,application/xhtml+xml"]
+    let answer = try await exchange(
+      url, headers: headers, limit: Self.maximumBytes, timeout: timeout, allowsHost: allowsHost, admits: { $0.isEmpty || $0.contains("html") })
+    return answer.map { ResearchPage(url: $0.url, html: Self.decode($0.body, charset: $0.charset)) }
+  }
+
+  func exchange(
+    _ url: URL, headers firstHeaders: [String: String], limit: Int, timeout: Duration, allowsHost: @Sendable (String) async -> Bool,
+    admits: @Sendable (String) -> Bool
+  ) async throws -> Answer? {
     guard let route = await routedSession() else { return nil }
     let deadline = ContinuousClock.now + timeout
     var current = url
-    var headers = ["User-Agent": userAgent, "Accept-Language": languages, "Accept": "text/html,application/xhtml+xml"]
+    var headers = firstHeaders
     for _ in 0...Self.maximumRedirects {
       guard ResearchAddressPolicy.allows(current) else {
         onRefused()
@@ -69,7 +87,7 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
       let remaining = deadline - ContinuousClock.now
       guard remaining > .zero else { return nil }
       if current.scheme?.lowercased() == "http" {
-        guard let response = await fetchPlainHTTP(current, headers: headers, route: route, deadline: deadline) else { return nil }
+        guard let response = await fetchPlainHTTP(current, headers: headers, route: route, limit: limit, deadline: deadline) else { return nil }
         if [301, 302, 303, 307, 308].contains(response.statusCode), let location = response.headers["location"] {
           guard let next = URL(string: location, relativeTo: current)?.absoluteURL else { return nil }
           if !Self.sameOrigin(current, next) { for name in Self.crossOriginDropped { headers[name] = nil } }
@@ -77,8 +95,8 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
           continue
         }
         let contentType = (response.headers["content-type"] ?? "").lowercased()
-        guard (200...299).contains(response.statusCode), contentType.isEmpty || contentType.contains("html") else { return nil }
-        return ResearchPage(url: current, html: Self.decode(response.body, charset: Self.charset(from: contentType)))
+        guard (200...299).contains(response.statusCode), admits(contentType) else { return nil }
+        return Answer(url: current, charset: Self.charset(from: contentType), body: response.body, isWhole: response.isWhole)
       }
       var request = URLRequest(url: current, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: remaining.researchInterval)
       request.httpMethod = "GET"
@@ -94,21 +112,27 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
         continue
       }
       let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-      guard (200...299).contains(http.statusCode), type.isEmpty || type.contains("html") else {
+      guard (200...299).contains(http.statusCode), admits(type) else {
         bytes.task.cancel()
         return nil
       }
-      var data = Data()
-      data.reserveCapacity(64 * 1024)
-      for try await byte in bytes {
-        data.append(byte)
-        if data.count >= Self.maximumBytes { break }
-        if ContinuousClock.now > deadline { break }
-      }
+      let (data, isWhole) = try await Self.read(bytes, limit: limit, deadline: deadline)
       bytes.task.cancel()
-      return ResearchPage(url: http.url ?? current, html: Self.decode(data, charset: http.textEncodingName))
+      return Answer(url: http.url ?? current, charset: http.textEncodingName, body: data, isWhole: isWhole)
     }
     return nil
+  }
+
+  static func read<Bytes: AsyncSequence>(
+    _ bytes: Bytes, limit: Int, deadline: ContinuousClock.Instant
+  ) async throws -> (body: Data, isWhole: Bool) where Bytes.Element == UInt8 {
+    var data = Data()
+    data.reserveCapacity(64 * 1024)
+    for try await byte in bytes {
+      data.append(byte)
+      if data.count >= limit || ContinuousClock.now > deadline { return (data, false) }
+    }
+    return (data, true)
   }
 
   static func decode(_ data: Data, charset: String?) -> String {
@@ -136,7 +160,7 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
     first.scheme?.lowercased() == second.scheme?.lowercased() && first.host()?.lowercased() == second.host()?.lowercased() && first.port == second.port
   }
 
-  private func fetchPlainHTTP(_ url: URL, headers: [String: String], route: RunningRoute, deadline: ContinuousClock.Instant) async -> RawResponse? {
+  private func fetchPlainHTTP(_ url: URL, headers: [String: String], route: RunningRoute, limit: Int, deadline: ContinuousClock.Instant) async -> RawResponse? {
     guard let host = url.host(percentEncoded: true) else { return nil }
     let remaining = deadline - ContinuousClock.now
     guard remaining > .zero else { return nil }
@@ -160,7 +184,7 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
     let timeoutSeconds = max(0.05, remaining.researchInterval)
     return await withTaskCancellationHandler {
       await withCheckedContinuation { continuation in
-        let state = HTTPReadState(continuation: continuation)
+        let state = HTTPReadState(limit: limit, continuation: continuation)
         queue.asyncAfter(deadline: .now() + timeoutSeconds) {
           state.finish(nil, connection: connection)
         }
@@ -187,18 +211,18 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
     connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, complete, error in
       if let data, !data.isEmpty { state.append(data) }
       if state.done {
-        state.finish(Self.parseHTTPResponse(state.buffer), connection: connection)
+        state.finish(Self.parseHTTPResponse(state.buffer, limit: state.limit, ended: false), connection: connection)
         return
       }
       if complete || error != nil {
-        state.finish(Self.parseHTTPResponse(state.buffer), connection: connection)
+        state.finish(Self.parseHTTPResponse(state.buffer, limit: state.limit, ended: error == nil), connection: connection)
         return
       }
       Self.receiveHTTP(connection, state: state)
     }
   }
 
-  private static func parseHTTPResponse(_ raw: Data) -> RawResponse? {
+  private static func parseHTTPResponse(_ raw: Data, limit: Int, ended: Bool) -> RawResponse? {
     let delimiter = Data("\r\n\r\n".utf8)
     var offset = raw.startIndex
     var statusCode = 0
@@ -229,18 +253,21 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
     if (100...199).contains(statusCode) { return nil }
     let bodyData = Data(raw[bodyStart...])
     let body: Data
+    let isWhole: Bool
     if headers["transfer-encoding"]?.lowercased().contains("chunked") == true {
-      body = decodeChunked(bodyData, limit: Self.maximumBytes)
+      (body, isWhole) = decodeChunked(bodyData, limit: limit)
     } else if let lengthText = headers["content-length"], let length = Int(lengthText), length >= 0 {
-      if length <= Self.maximumBytes && bodyData.count < length { return nil }
-      body = Data(bodyData.prefix(min(length, Self.maximumBytes)))
+      if length <= limit && bodyData.count < length { return nil }
+      body = Data(bodyData.prefix(min(length, limit)))
+      isWhole = length <= limit
     } else {
-      body = Data(bodyData.prefix(Self.maximumBytes))
+      body = Data(bodyData.prefix(limit))
+      isWhole = ended && bodyData.count <= limit
     }
-    return RawResponse(statusCode: statusCode, headers: headers, body: body)
+    return RawResponse(statusCode: statusCode, headers: headers, body: body, isWhole: isWhole)
   }
 
-  private static func decodeChunked(_ data: Data, limit: Int) -> Data {
+  private static func decodeChunked(_ data: Data, limit: Int) -> (body: Data, isWhole: Bool) {
     var result = Data()
     var cursor = data.startIndex
     let crlf = Data("\r\n".utf8)
@@ -249,7 +276,7 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
       guard let sizeLine = String(data: data[cursor..<lineEnd.lowerBound], encoding: .ascii) else { break }
       let hex = sizeLine.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces) ?? ""
       guard let chunkSize = Int(hex, radix: 16), chunkSize >= 0 else { break }
-      if chunkSize == 0 { break }
+      if chunkSize == 0 { return (result, true) }
       let chunkStart = lineEnd.upperBound
       let chunkEnd = data.index(chunkStart, offsetBy: min(chunkSize, data.distance(from: chunkStart, to: data.endIndex)))
       let remaining = limit - result.count
@@ -257,7 +284,7 @@ nonisolated final class ResearchPageFetcher: NSObject, URLSessionTaskDelegate, @
       cursor = chunkEnd
       if data[cursor...].starts(with: crlf) { cursor = data.index(cursor, offsetBy: 2) } else { break }
     }
-    return result
+    return (result, false)
   }
 
   private func routedSession() async -> RunningRoute? {
@@ -315,20 +342,22 @@ nonisolated private final class HTTPReadState: Sendable {
   }
 
   private let state: Mutex<State>
+  let limit: Int
 
-  init(continuation: CheckedContinuation<ResearchPageFetcher.RawResponse?, Never>) {
+  init(limit: Int, continuation: CheckedContinuation<ResearchPageFetcher.RawResponse?, Never>) {
+    self.limit = limit
     state = Mutex(State(continuation: continuation))
   }
 
   var buffer: Data { state.withLock { $0.data } }
 
   var done: Bool {
-    state.withLock { $0.data.count >= ResearchPageFetcher.maximumBytes + ResearchProxy.headLimit }
+    state.withLock { $0.data.count >= limit + ResearchProxy.headLimit }
   }
 
   func append(_ chunk: Data) {
     state.withLock { state in
-      let cap = ResearchPageFetcher.maximumBytes + ResearchProxy.headLimit
+      let cap = limit + ResearchProxy.headLimit
       if state.data.count < cap {
         state.data.append(chunk.prefix(cap - state.data.count))
       }

@@ -136,6 +136,17 @@ nonisolated final class FakeWeb: @unchecked Sendable {
     routes.withLock { $0[hostAndPath] = Self.response("200 OK", "Content-Type: text/html; charset=utf-8", html) }
   }
 
+  func image(_ hostAndPath: String, _ body: String, type: String = "image/png", declaresLength: Bool = true) {
+    routes.withLock {
+      $0[hostAndPath] = declaresLength
+        ? Self.response("200 OK", "Content-Type: \(type)", body) : "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nConnection: close\r\n\r\n\(body)"
+    }
+  }
+
+  func reply(_ hostAndPath: String, _ response: String) {
+    routes.withLock { $0[hostAndPath] = response }
+  }
+
   func redirect(_ hostAndPath: String, to location: String) {
     routes.withLock { $0[hostAndPath] = Self.response("302 Found", "Location: \(location)", "") }
   }
