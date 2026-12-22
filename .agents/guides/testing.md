@@ -268,9 +268,10 @@ High-value regression tests guard data loss, privacy, security boundaries and st
 | `crates/ardia-state/tests/integration/session_compat.rs`, `crates/ardia-state/tests/integration/react_native_rollback.rs`, `crates/ardia-state/tests/integration/state_invariants.rs` | Session persistence, v11 rollback compatibility, store invariants, tabs, groups, splits and pinned-tab lifecycle |
 | `crates/ardia-state/tests/integration/sync_parity.rs`, `crates/ardia-app/src/sync_engine/pinned_tests.rs`, `packages/sync` | Concurrent pinned-tab sync convergence, wire interop and vault encryption (`packages/sync/sync.md`) |
 | `crates/ardia-telemetry` | Consent-gated metrics with zero URLs, titles or free text |
-| `apps/browser/src/boundaries.test.mjs`, `packages/core/src/hostileInputs.test.ts` | Untrusted-input boundary table (`apps/browser/src/boundaries.json`) and shared hostile inputs (`scripts/security/security-testing.md`) |
+| `apps/browser/src/boundaries.test.mjs` | Untrusted-input boundary table (`apps/browser/src/boundaries.json`) |
+| `crates/ardia-omnibox/tests/safety_corpus.rs` | Shared hostile inputs (`scripts/security/security-testing.md`) against addresses from outside the app and file names |
 | `apps/browser/src/conventions.test.mjs`, `scripts/gpui-invariants.test.mjs` | Repository-wide conventions, agent-doc path check, dated skips and GPUI/Rust static invariants |
-| `packages/core/src/url.test.ts`, `packages/core/src/suggest.test.ts` | URL fixup, IDN homograph protection, tracking-parameter stripping and omnibox suggestion ranking |
+| `crates/ardia-omnibox` (`tests/old_app_cases.json` holds the old app's cases) | URL fixup, IDN homograph protection, tracking-parameter stripping and omnibox suggestion ranking |
 | `extras/raycast-ardia` | AppleScript quoting and profile matching |
 
 Every `cargo nextest run` in a workflow passes `--profile ci` from the root `.config/nextest.toml` (jobs in

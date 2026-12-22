@@ -51,6 +51,16 @@ test("a change to a test's body, its name or the call it makes changes the hash,
   assert.equal(hashes("x.test.mjs", JS.replace('test("keeps the pins"', 'test("keeps pins"'))["keeps the pins"], undefined);
 });
 
+test("a group in a table of cases is a test: a changed or deleted group fails, its layout and its neighbours don't count", () => {
+  const table = { "opens as typed": [["fixupUrl", ["a.com"], "https://a.com"]], "other": [["hostOf", ["b.com"], "b.com"]] };
+  const before = hashes("x_cases.json", JSON.stringify(table));
+  assert.deepEqual(hashes("x_cases.json", JSON.stringify(table, null, 2)), before);
+  const changed = hashes("x_cases.json", JSON.stringify({ ...table, "opens as typed": [["fixupUrl", ["a.com"], null]] }));
+  assert.notEqual(changed["opens as typed"], before["opens as typed"]);
+  assert.equal(changed.other, before.other);
+  assert.equal(pickTest(findTests("x_cases.json", JSON.stringify({ other: table.other })), "opens as typed").error, 'no test called "opens as typed"');
+});
+
 test("what a test runs under counts: its loop, its describe, the condition around it", () => {
   const hash = (source, name) => hashOf(findTests("x.test.mjs", source).find((found) => found.path === name));
   const loop = 'for (const order of ["first", "second"]) {\n  test(`closes ${order}`, () => { close(order); });\n}\n';

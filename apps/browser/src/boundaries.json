@@ -659,9 +659,9 @@
     {
       "id": "search-engine:customEngineFrom",
       "source": "sync",
-      "guard": "Custom engines are rebuilt from their four declared fields; templates must be http(s) with %s; suggestion requests bound to the live extension registry",
+      "guard": "A custom search template must be http(s), hold %s and keep it out of the site's address, so the typed text can never pick the host",
       "checks": [
-        "packages/core/src/engines.ts#customEngineFrom"
+        "crates/ardia-omnibox/src/engines.rs#pub fn search_template_error"
       ],
       "findings": [
         "C2",

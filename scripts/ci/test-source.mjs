@@ -10,6 +10,7 @@ const TYPE_PARAMETERS = /^<[A-Za-z_$][\w$]*\s*(?:,|extends\s)/;
 export function languageOf(path) {
   if (/\.(?:[cm]?js|[cm]?ts|tsx|jsx)$/.test(path)) return "js";
   if (/\.swift$/.test(path)) return "swift";
+  if (/_cases\.json$/.test(path)) return "cases";
   return null;
 }
 
@@ -588,7 +589,10 @@ export function findTests(path, source) {
   const language = languageOf(path);
   if (language === "js") return findJsTests(path, source);
   if (language === "swift") return findSwiftTests(source);
-  throw new Error(`${path}: only JavaScript, TypeScript and Swift tests can be read`);
+  if (language === "cases") {
+    return Object.entries(JSON.parse(source)).map(([name, cases]) => ({ name, path: name, language, tokens: [{ type: "cases", text: JSON.stringify(cases) }] }));
+  }
+  throw new Error(`${path}: only JavaScript, TypeScript and Swift tests and *_cases.json tables can be read`);
 }
 
 function normalizedToken(token) {

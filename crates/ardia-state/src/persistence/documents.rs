@@ -30,7 +30,6 @@ pub const SHARED_FOLDERS_VERSION: u64 = 1;
 pub const PINS_BACKUP: &str = "pins-backup.json";
 pub const PINS_BACKUP_VERSION: u64 = 1;
 pub const MAX_PIN_BACKUPS: usize = 20;
-pub const BANGS: &str = "bangs.txt";
 pub const CONFIG: &str = "config.json";
 
 #[derive(Clone, Debug, PartialEq)]

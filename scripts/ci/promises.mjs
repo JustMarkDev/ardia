@@ -8,8 +8,9 @@ const HELP = `Holds the regression tests that guard closed bugs to what they wer
 scripts/ci/promises.lock has one line per promise: the closed issue, the hash of the test's
 source and of what it runs under (the loop, describe or condition around it; whitespace,
 comments, trailing commas and quote style don't count), the test file and the test's name
-(its describe path, outer › inner, when the name alone is not unique). The check fails when
-a locked test is deleted, renamed or changed.
+(its describe path, outer › inner, when the name alone is not unique). In a *_cases.json
+table a test is one named group of cases. The check fails when a locked test is deleted,
+renamed or changed.
 
   scripts/ci/promises.mjs                        check every promise
   scripts/ci/promises.mjs --update <issue>       record the current hash of the issue's tests
@@ -48,7 +49,7 @@ export function readSource(root, file) {
 }
 
 export function locate(root, promise, cache = new Map()) {
-  if (!languageOf(promise.file)) return { error: "is not a JavaScript, TypeScript or Swift file" };
+  if (!languageOf(promise.file)) return { error: "is not a JavaScript, TypeScript, Swift or *_cases.json file" };
   if (!cache.has(promise.file)) {
     const source = readSource(root, promise.file);
     cache.set(promise.file, source === null ? null : findTests(promise.file, source));
@@ -67,7 +68,7 @@ export function check(root, promises) {
     const key = `${promise.file}\t${promise.test}`;
     const where = `#${promise.issue} ${promise.file} › "${promise.test}"`;
     if (seen.has(key)) problems.push(`${where}: locked twice`);
-    if (!LOCKABLE.test(promise.file)) problems.push(`${where}: only test files (*.test.*, *-test.mjs, *Tests.swift) can be locked`);
+    if (!LOCKABLE.test(promise.file)) problems.push(`${where}: only test files (*.test.*, *-test.mjs, *Tests.swift, *_cases.json) can be locked`);
     seen.add(key);
     const found = locate(root, promise, cache);
     if (found.error) {
@@ -93,10 +94,10 @@ export function update(root, promises, issue) {
   });
 }
 
-const LOCKABLE = /(?:^|\/)(?:[^/]+\.test\.[^/]+|[^/]+-test\.mjs|[^/]+Tests\.swift)$/;
+const LOCKABLE = /(?:^|\/)(?:[^/]+\.test\.[^/]+|[^/]+-test\.mjs|[^/]+Tests\.swift|[^/]+_cases\.json)$/;
 
 export function add(root, promises, issue, file, test) {
-  if (!LOCKABLE.test(file)) throw new Error(`${file}: only test files (*.test.*, *-test.mjs, *Tests.swift) can be locked, so Checks' repository job runs when they change`);
+  if (!LOCKABLE.test(file)) throw new Error(`${file}: only test files (*.test.*, *-test.mjs, *Tests.swift, *_cases.json) can be locked, so Checks' repository job runs when they change`);
   if (promises.some((promise) => promise.file === file && promise.test === test)) throw new Error(`${file} › "${test}" is locked already`);
   const promise = { issue, file, test, hash: "" };
   const found = locate(root, promise);

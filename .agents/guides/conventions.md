@@ -95,8 +95,7 @@ Desktop persistence lives in `crates/ardia-state` (with schema-versioned JSON do
   `packages/phone` for Android's Kotlin and Java, `engine/ardiacore/src`,
   `engine/chromium/src`). Tests, fixtures and generated files are exempt, and so is
   `packages/ardiacore/ios/page_script.js` (injected as one closure into every frame so its helpers share builtins
-  captured before page code runs) and `packages/core/src/suggest.reference.ts` (the frozen spec `suggest.property.test.ts`
-  holds the live code to).
+  captured before page code runs).
 - One type per native file, named after it.
 - No comments (`AGENTS.md` › Hard rules), in any source, script or config file the repository owns, including comments
   inside injected page JS and shader source held in strings. Allowed: license headers, shebangs, tool directives

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BANG_LIST, BANG_LIST_UNICODE } from "./bangList.ts";
 import { bangDocument, bangTable, checkedBangTable, escapeSearchTerms, fillBangTemplate, findBang, joinBangTables, parseLooseJson, readBangDocument, slimBangs, staysOnSite } from "./bangs.ts";
-import { buildSuggestions } from "./suggest.ts";
 
 const filler = Array.from({ length: 1000 }, (_, i) => ({ s: `Site ${i}`, ts: [`site${i}`], u: `https://site${i}.example/?q={searchTerms}` }));
 
@@ -154,25 +153,4 @@ test("the bundled list has the common bangs", () => {
   assert.equal(findBang("react !w", bundled)!.url, "https://wikipedia.org/w/index.php?search=react");
   assert.equal(findBang("!yt", bundled)!.url, "https://www.youtube.com/");
   assert.equal(bundled.get("t3")?.name, "T3 Chat");
-});
-
-test("the command bar's top row is the bang's search, then the site's pages from history", () => {
-  const source = {
-    tabs: [],
-    history: [
-      { url: "https://github.com/facebook/react", title: "facebook/react", favicon: null, visits: 9, lastVisit: 1 },
-      { url: "https://react.dev/", title: "React", favicon: null, visits: 30, lastVisit: 1 },
-    ],
-  };
-  const result = buildSuggestions("!gh react", source, { now: 2, bangs: table, remote: ["react native"] });
-  assert.deepEqual(result.items, [
-    { kind: "search", query: "react", url: "https://github.com/search?q=react", engine: "GitHub", bang: true },
-    { kind: "page", url: "https://github.com/facebook/react", title: "facebook/react", favicon: null, visited: true },
-  ]);
-  assert.equal(result.completion, "");
-  assert.deepEqual(buildSuggestions("!yt", source, { bangs: table }).items, [{ kind: "page", url: "https://www.youtube.com/", title: "YouTube", favicon: null }]);
-  assert.equal(buildSuggestions("hello!", source, { bangs: table }).items[0]?.kind, "search");
-  assert.equal(buildSuggestions("!gh react", source, { bangs: null }).items.some((s) => s.kind === "search" && s.bang), false);
-  const scoped = buildSuggestions("!gh react", source, { bangs: table, scope: { kind: "site", name: "X", host: "x.com", url: "https://x.com/search?q=%s" } });
-  assert.equal(scoped.items[0]?.kind === "search" && scoped.items[0].url, "https://x.com/search?q=!gh%20react");
 });
