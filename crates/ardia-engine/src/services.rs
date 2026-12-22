@@ -372,7 +372,7 @@ impl<E: BrowserEngine + ?Sized> Passwords<'_, E> {
         password: Zeroizing<String>,
     ) -> Reply<SecretValue> {
         let mut args =
-            json!({ "origin": origin, "username": username, "password": password.as_str() });
+            json!({ "origin": origin, "username": username, "newPassword": password.as_str() });
         if let Some(new_username) = new_username {
             args["newUsername"] = json!(new_username);
         }

@@ -3094,6 +3094,33 @@ mod tests {
     }
 
     #[test]
+    fn an_edited_password_is_sent_under_the_name_the_engine_reads() {
+        let engine = MockBrowserEngine::started();
+        engine.set_service_handler("ac_passwords_update", |_, args| Ok(json!({ "sent": args })));
+        let edit = |new_username: Option<&str>| {
+            let services = engine.services("/mock/Default");
+            let password = zeroize::Zeroizing::new("new".to_owned());
+            let reply = services
+                .passwords()
+                .update("https://a", "me", new_username, password);
+            block_on(reply).unwrap().expose()["sent"].clone()
+        };
+        assert_eq!(
+            edit(None),
+            json!({ "origin": "https://a", "username": "me", "newPassword": "new" })
+        );
+        assert_eq!(
+            edit(Some("you")),
+            json!({
+                "origin": "https://a",
+                "username": "me",
+                "newUsername": "you",
+                "newPassword": "new"
+            })
+        );
+    }
+
+    #[test]
     fn devtools_pip_and_discard_follow_tab_state() {
         let (engine, window, profile) = engine_with_window();
         let tab = engine

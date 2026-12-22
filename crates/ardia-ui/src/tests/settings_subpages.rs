@@ -1202,6 +1202,28 @@ fn saving_an_edit_updates_the_opening_profiles_password(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn a_password_edit_that_fails_keeps_the_editor_open_and_says_so(cx: &mut TestAppContext) {
+    let (host, handle, _) = revealed_sheet_then_focus_work(cx);
+    let editor = |cx: &mut TestAppContext| {
+        handle.read_view(cx, |view, _| match &view.sub.sheet {
+            Some(Sheet::Password {
+                editing,
+                busy,
+                error,
+                ..
+            }) => Some((*editing, *busy, error.is_some())),
+            _ => None,
+        })
+    };
+    send(cx, handle, "settings:sub:pwEdit");
+    host.refuse_settings("UpdatePassword", "the store didn't take the change");
+    send(cx, handle, "settings:sub:sheetSave");
+    assert_eq!(editor(cx), Some((true, false, true)));
+    send(cx, handle, "settings:sub:sheetSave");
+    assert_eq!(editor(cx), None, "a save that works closes the editor");
+}
+
+#[gpui::test]
 fn bundled_content_blocker_detail_options_open_filter_lists(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
     let first = profile(&host);
