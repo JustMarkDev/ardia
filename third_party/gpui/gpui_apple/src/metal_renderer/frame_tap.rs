@@ -43,6 +43,7 @@ struct FilmSize {
 };
 
 constant float3 luma = float3(0.2126, 0.7152, 0.0722);
+constant float behind_the_window = 0.5;
 
 kernel void film_nv12(texture2d<float, access::read> frame [[texture(0)]],
                       device uchar *film [[buffer(0)]],
@@ -56,7 +57,8 @@ kernel void film_nv12(texture2d<float, access::read> frame [[texture(0)]],
     for (uint row = 0; row < 2; row++) {
         for (uint column = 0; column < 2; column++) {
             uint2 at = origin + uint2(column, row);
-            float3 rgb = saturate(frame.read(at).rgb);
+            float4 drawn = frame.read(at);
+            float3 rgb = saturate(drawn.rgb + (1.0 - saturate(drawn.a)) * behind_the_window);
             film[at.y * size.width + at.x] = uchar(rint(16.0 + 219.0 * dot(rgb, luma)));
             sum += rgb;
         }
@@ -766,6 +768,33 @@ mod tests {
                 "{label}: byte {index} filmed {filmed}, expected {expected}"
             );
         }
+    }
+
+    #[test]
+    fn see_through_pixels_film_over_grey_instead_of_black() {
+        let (width, height) = (4, 2);
+        let pixels = [
+            [0u8, 0, 0, 0],
+            [0, 0, 0, 255],
+            [255, 255, 255, 255],
+            [51, 102, 0, 102],
+        ];
+        let filmed: Vec<[f32; 3]> = (0..width * height)
+            .map(|index| {
+                let [blue, green, red, alpha] =
+                    pixels[index % 4].map(|channel| f32::from(channel) / 255.);
+                [red, green, blue].map(|channel| channel + (1. - alpha) * 0.5)
+            })
+            .collect();
+        assert_eq!(filmed[0], [0.5; 3], "glass and vibrancy film as grey");
+        let bytes: Vec<u8> = (0..width * height)
+            .flat_map(|index| pixels[index % 4])
+            .collect();
+        assert_close(
+            &filmed_on_the_gpu(MTLPixelFormat::BGRA8Unorm, width, height, &bytes),
+            &nv12_reference(width, height, &filmed),
+            "see-through pixels",
+        );
     }
 
     #[test]

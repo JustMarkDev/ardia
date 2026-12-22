@@ -13,6 +13,8 @@
 // ARDIA_DATA_DIR under ~, ARDIA_TEST_INPUT=1, and ARDIA_FRAME_TAP=<dir>. Drives each scenario over
 // Ardia's control socket, stitches a 60 fps side-by-side Before | After MP4 plus keyframe PNGs with
 // ffmpeg, and always runs scripts/lib/launchservices.sh forget before removing scratch directories.
+// On Linux --before and --after take a .tar.xz package or its extracted folder; each side runs on a private Xvfb
+// screen that ffmpeg records. Blank footage, solid black in light mode and a pair where nothing moves all fail.
 // Keyframes past the last written frame (a static ending) are taken from that last frame, never dropped.
 //
 // --before main films the prebuilt ~/ardia-warm/main.app (ARDIA_WARM_MAIN_APP moves it) without building anything,

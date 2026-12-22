@@ -1,6 +1,6 @@
 import { execFile, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import net from "node:net";
 import { homedir } from "node:os";
@@ -11,6 +11,8 @@ import { INJECTION_ENTITLEMENTS, markAppCopyForgotten, prepareApp } from "../lib
 import { installedCopy } from "../lib/launchservices.mjs";
 import { appStatus, resolveSha } from "./warm-main-lib.mjs";
 
+import { isLinuxPackage, linuxDeps } from "./film-flow-linux.mjs";
+
 export const DEFAULT_FPS = 60;
 export const HIGH_FPS = 120;
 export const CONTROL_PROTOCOL = 4;
@@ -20,10 +22,11 @@ export const DEFAULT_FRAME = [80, 80, 1280, 800];
 export const MODES = ["dark", "light", "both"];
 export const LAUNCHSERVICES_HELPER = fileURLToPath(new URL("../lib/launchservices.sh", import.meta.url));
 
+const filmPlatform = () => process.env.ARDIA_FILM_PLATFORM || process.platform;
 const DECIDED_TELEMETRY = Object.freeze({ sharing: false, installId: null, decidedAt: 1, askDoneAt: 1 });
 const UNDECIDED_TELEMETRY = Object.freeze({ sharing: false, installId: null });
 
-const INSTALLED_ROOTS = [/^\/applications(\/|$)/i, /^\/system(\/|$)/i];
+const INSTALLED_ROOTS = [/^\/applications(\/|$)/i, /^\/system(\/|$)/i, /^\/(opt|usr)\/(lib|share)?\/?ardia/i];
 
 const swipeAt = { x: 700, y: 420 };
 const swipeStep = (phase, dx) => ({ type: "scroll", native: true, ...swipeAt, dx, phase });
@@ -1026,7 +1029,7 @@ export function isPathInsideOrEqual(candidatePath, containerDir) {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-export function checkAppPath(appPath, { real = realizePath, home = homedir(), requireExists = false } = {}) {
+export function checkAppPath(appPath, { real = realizePath, home = homedir(), requireExists = false, platform = filmPlatform() } = {}) {
   if (!appPath) throw new UsageError("app path must not be empty");
   const resolved = real(resolve(appPath));
   for (const candidate of [resolve(appPath), resolved]) {
@@ -1034,8 +1037,8 @@ export function checkAppPath(appPath, { real = realizePath, home = homedir(), re
       throw new UsageError(`refusing installed app bundle: ${appPath}`);
     }
   }
-  if (!resolved.endsWith(".app")) {
-    throw new UsageError(`expected a .app bundle path, got ${appPath}`);
+  if (platform === "linux" ? !isLinuxPackage(resolved) : !resolved.endsWith(".app")) {
+    throw new UsageError(`expected ${platform === "linux" ? "a Linux package, as .tar.xz or its extracted folder" : "a .app bundle path"}, got ${appPath}`);
   }
   if (requireExists && !existsSync(resolved)) {
     throw new Error(`app bundle does not exist: ${resolved}`);
@@ -1244,6 +1247,53 @@ export function assertMotionCoverage(videoPath, intervals, { fps = DEFAULT_FPS, 
   if (log === videoPath || !existsSync(log)) return coverage;
   const slots = readFileSync(log, "utf8").matchAll(/^\d+(?:\.\d+)?\s+slot\s+(\d+)/gm);
   return check(log, Array.from(slots, (match) => Number(match[1]) / DEFAULT_FPS));
+}
+
+export const FOOTAGE_SAMPLE = Object.freeze({ width: 160, height: 100 });
+const FLAT_RANGE = 6;
+const MOVED_BY = 12;
+const MOVED_PIXELS = 8;
+const BLACK = 3;
+const BLACK_SHARE = 0.05;
+
+function sampleFootage(videoPath) {
+  const { width, height } = FOOTAGE_SAMPLE;
+  const result = spawnSync("ffmpeg", [
+    "-v", "error", "-i", videoPath, "-vf", `fps=${DEFAULT_FPS},scale=${width}:${height}:flags=area,format=gray`, "-f", "rawvideo", "-",
+  ], { timeout: 120_000, maxBuffer: 1 << 29 });
+  if (result.status !== 0) throw new Error(`ffmpeg couldn't read ${videoPath}: ${result.error?.message ?? result.stderr?.toString().trim()}`);
+  const size = width * height;
+  return Array.from({ length: Math.floor(result.stdout.length / size) }, (_, at) => result.stdout.subarray(at * size, (at + 1) * size));
+}
+
+function movedBetween(before, after) {
+  let moved = 0;
+  for (let at = 0; at < before.length; at += 1) if (Math.abs(before[at] - after[at]) > MOVED_BY) moved += 1;
+  return moved >= MOVED_PIXELS;
+}
+
+export function inspectFootage(videoPath, { anchorSec = 0, mode, side, fps = DEFAULT_FPS, sample = sampleFootage }) {
+  const frames = sample(videoPath);
+  if (!frames.length) throw new Error(`The ${side} capture has no frames: ${videoPath}`);
+  const shown = frames.slice(Math.min(frames.length - 1, Math.max(0, Math.floor(anchorSec * fps))));
+  if (shown.every((frame) => Math.max(...frame) - Math.min(...frame) < FLAT_RANGE)) {
+    throw new Error(`The ${side} capture is blank: every frame from the first action on is one flat colour`);
+  }
+  const last = shown.at(-1);
+  const black = last.reduce((count, value) => count + (value <= BLACK), 0) / last.length;
+  if (mode === "light" && black > BLACK_SHARE) {
+    throw new Error(
+      `The ${side} capture shows ${Math.round(black * 100)}% solid black in light mode: this build films see-through areas as black, ` +
+      "which hides the sidebar and its text. Use a newer build, or film --mode dark",
+    );
+  }
+  return { frames: shown.length, moves: shown.some((frame) => movedBetween(shown[0], frame)) };
+}
+
+export function assertSomethingMoves(before, after) {
+  if (!before.moves && !after.moves) {
+    throw new Error("Neither side changes after the first action, so this video proves nothing: check that the scenario's clicks land, and that the window kept drawing");
+  }
 }
 
 export function computeSyncOffsets({ beforeAnchorSec = 0, afterAnchorSec = 0, leadInSec = 0 } = {}) {
@@ -1954,6 +2004,13 @@ export function defaultDeps() {
       return result.status === 0 && result.stdout.trim() === "true";
     },
     assertMotionCoverage,
+    inspectFootage,
+    asPressed: (params) => params,
+    waitUntilDrawn: async () => {},
+    stopFilming: async () => {},
+    finishRecording: async () => {},
+    keepRejected: (videoPath, keptPath) => copyFileSync(videoPath, keptPath),
+    ...(filmPlatform() === "linux" ? linuxDeps() : {}),
   };
 }
 
@@ -2020,6 +2077,7 @@ export function bundleShortVersion(infoPlist) {
 }
 
 function seedSeenReleaseNotes(side, copy, deps) {
+  if (filmPlatform() === "linux") throw new Error("this scenario marks release notes as seen, which needs a Mac build");
   const version = bundleShortVersion(deps.readFile(join(copy, "Contents", "Info.plist")));
   if (!version) throw new Error(`${copy} has no CFBundleShortVersionString to mark its release notes seen`);
   deps.writeFile(join(side.dataDir, "release-notes.json"), JSON.stringify({ version: 1, lastVersion: version, versionSource: "app" }));
@@ -2112,6 +2170,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     }
     if (!started) throw new Error(`Ardia did not report a started window on ${side.socketPath}`);
     launchedPids = deps.listPids(copy).filter((pid) => !beforePids.has(pid));
+    await deps.waitUntilDrawn(side.frameTapDir, deadline);
     const saved = served ? { fixture: { url: served.url } } : {};
     const captures = new Map();
     const motions = [];
@@ -2124,7 +2183,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
         await deps.waitMs(action.ms);
         if (action.capture) captures.set(action.capture, { start, end: deps.now() - anchorWallMs });
       } else if (action.type === "rpc") {
-        const params = resolveActionParams(paramsForSide(action, side.side), saved);
+        const params = deps.asPressed(resolveActionParams(paramsForSide(action, side.side), saved));
         if (checkMotion && action.motionMs) {
           motions.push({ label: action.label, startMs: deps.now(), durationMs: action.motionMs });
         }
@@ -2133,6 +2192,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
       }
     }
     const finishedMs = deps.now();
+    await deps.stopFilming(side.frameTapDir);
     await client.request(seq++, "quit", {});
     client.close();
     client = null;
@@ -2162,6 +2222,7 @@ async function runSide({ side, actions, syncAnchor, windowKind, timeoutSeconds, 
     }
     const lingering = [...new Set([...launchedPids, ...deps.listPids(copy).filter((pid) => !beforePids.has(pid))])];
     if (lingering.length) await waitForExit(lingering, 4_000, deps);
+    await deps.finishRecording(side.frameTapDir);
     served?.close();
   }
 }
@@ -2226,6 +2287,19 @@ export async function executePlan(plan, customDeps = {}) {
         createdCopies,
         deps,
       });
+      const runs = [["before", beforeRun], ["after", afterRun]];
+      let footage;
+      try {
+        footage = Object.fromEntries(runs.map(([side, run]) =>
+          [side, deps.inspectFootage(run.videoPath, { anchorSec: run.anchorSec, mode: pass.mode, side })]));
+        assertSomethingMoves(footage.before, footage.after);
+      } catch (error) {
+        const { dir, stem } = outStem(plan.out);
+        const kept = runs.map(([side, run]) => [run.videoPath, join(dir, `${stem}-${pass.mode}-rejected-${side}.mp4`)]);
+        for (const [videoPath, keptPath] of kept) deps.keepRejected(videoPath, keptPath);
+        error.message += `. Kept the recordings: ${kept.map(([, keptPath]) => keptPath).join(", ")}`;
+        throw error;
+      }
       const sync = computeSyncOffsets({
         beforeAnchorSec: beforeRun.anchorSec,
         afterAnchorSec: afterRun.anchorSec,
@@ -2249,6 +2323,7 @@ export async function executePlan(plan, customDeps = {}) {
         mode: pass.mode,
         path: pass.sideBySide.outPath,
         sync: { anchorAction: syncAnchor.label, ...sync },
+        footage,
         ...(checkMotion ? { motion: { before: beforeRun.intervals, after: afterRun.intervals } } : {}),
       });
       const leadShiftSec = Math.max(0, syncAnchor.leadInSec - sync.anchorOutputSec);
