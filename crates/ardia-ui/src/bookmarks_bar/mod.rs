@@ -8,6 +8,7 @@ pub mod native;
 pub mod popup;
 
 mod context_menu;
+mod drag_aim;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -27,8 +28,9 @@ use gpui::{
     Styled, Window, canvas, div, prelude::*,
 };
 
+use self::drag_aim::{clear_covered_spot, track_bar};
 pub use self::fit::bar_height;
-use self::fit::{ItemHit, Spot, ZoneItem};
+use self::fit::{Spot, ZoneItem};
 use crate::content::toolbar::{ToolbarInk, ink};
 use crate::host::{HostCommand, NativeMenuItem, UiHost, UtilityWindowKind};
 use crate::look::Palette;
@@ -36,6 +38,7 @@ use crate::msg::{Emit, Msg};
 use crate::pages::bookmarks::edits;
 use crate::pages::bookmarks::open::{self, OpenAll, OpenMode};
 use crate::primitives::controls::tooltip_raw;
+use crate::primitives::cover_probe::CoverProbe;
 use crate::primitives::favicon::{Favicon, favicon_of, render_favicon, resolve_favicon};
 use crate::primitives::presence::Presences;
 use crate::primitives::tokens::space;
@@ -95,6 +98,8 @@ pub struct BarUi {
     pub line_fade: crate::primitives::tokens::Tween,
     pub drag_at: Option<(f32, f32)>,
     pub sidebar_edge: SidebarEdge,
+    cover: CoverProbe,
+    menu_covers: HashMap<String, CoverProbe>,
     pub appear: HashMap<String, Instant>,
     pub closing: Vec<Panel>,
     pub menus_shown: Presences<String, Panel>,
@@ -164,6 +169,8 @@ impl BarUi {
             line_fade: crate::primitives::tokens::Tween::at(0.0),
             drag_at: None,
             sidebar_edge: SidebarEdge::default(),
+            cover: CoverProbe::default(),
+            menu_covers: HashMap::new(),
             appear: HashMap::new(),
             closing: Vec::new(),
             menus_shown: Presences::default(),
@@ -180,6 +187,7 @@ impl BarUi {
             .partition(|p| keep(p));
         for panel in gone {
             self.appear.remove(&appear_key(&panel));
+            self.menu_covers.remove(&appear_key(&panel));
             self.closing.push(panel);
         }
         self.panels = kept;
@@ -1301,6 +1309,16 @@ impl RenderOnce for BarView {
         let link_mover = ctx.clone();
         let link_dropper = ctx.clone();
         let ink_accent = p.accent;
+        let probe = ctx.ui.read(cx).cover.clone();
+        let marker = probe.marker();
+        let (tab_probe, link_probe) = (probe.clone(), probe.clone());
+        let aims_here = line_slot.is_some()
+            || into
+                .as_ref()
+                .is_some_and(|id| *id == other_root || children.contains(id));
+        if aims_here {
+            clear_covered_spot(&ctx, &probe, spot, 0, window, || {});
+        }
         div()
             .id("bookmarks-bar")
             .debug_selector(|| "bookmarks-bar".into())
@@ -1317,24 +1335,27 @@ impl RenderOnce for BarView {
                 cx.stop_propagation();
                 open_bar_menu(&menu_ctx, None, event.position, menu_handle, cx);
             })
-            .on_drag_move::<BarDrag>(move |event, _, cx| {
+            .on_drag_move::<BarDrag>(move |event, window, cx| {
                 let at = (
                     crate::scale::points(event.event.position.x),
                     crate::scale::points(event.event.position.y),
                 );
                 mover.ui.update(cx, |ui, _| ui.drag_at = Some(at));
-                let inside = event.bounds.contains(&event.event.position);
+                let inside = event.bounds.contains(&event.event.position)
+                    && probe.uncovered_at(event.event.position, window);
                 let dragged = event.drag(cx).id.clone();
                 track_bar(&mover, inside, event.event.position, Some(&dragged), cx);
             })
-            .on_drag_move::<TabDrag>(move |event, _, cx| {
-                let inside = event.bounds.contains(&event.event.position);
+            .on_drag_move::<TabDrag>(move |event, window, cx| {
+                let inside = event.bounds.contains(&event.event.position)
+                    && tab_probe.uncovered_at(event.event.position, window);
                 track_bar(&tab_mover, inside, event.event.position, None, cx);
                 let serial = crate::sidebar::drag::drag_serial(tab_mover.window.as_str());
                 tab_mover.ui.update(cx, |ui, _| ui.tab_spot_drag = serial);
             })
-            .on_drag_move::<gpui::ExternalItems>(move |event, _, cx| {
-                let inside = event.bounds.contains(&event.event.position);
+            .on_drag_move::<gpui::ExternalItems>(move |event, window, cx| {
+                let inside = event.bounds.contains(&event.event.position)
+                    && link_probe.uncovered_at(event.event.position, window);
                 track_bar(&link_mover, inside, event.event.position, None, cx);
             })
             .on_drop::<gpui::ExternalItems>(move |items, _, cx| {
@@ -1367,6 +1388,7 @@ impl RenderOnce for BarView {
                     }),
             )
             .children(other)
+            .child(marker)
             .into_any_element()
     }
 }
@@ -1628,52 +1650,6 @@ fn bar_zone_items(ctx: &BarCtx, tree: &BookmarkTree, cx: &App) -> Vec<ZoneItem> 
             })
         })
         .collect()
-}
-
-fn track_bar(
-    ctx: &BarCtx,
-    inside: bool,
-    at: gpui::Point<Pixels>,
-    dragged: Option<&BookmarkId>,
-    cx: &mut App,
-) {
-    let Some(tree) = ctx.tree() else {
-        return;
-    };
-    let x = crate::scale::points(at.x);
-    let under_sidebar = ctx
-        .ui
-        .read(cx)
-        .sidebar_edge
-        .holds(x, crate::scale::points(at.y));
-    let next = if inside && !under_sidebar {
-        let other = ctx.ui.read(cx).rect("other");
-        if let Some(other) = other.filter(|o| x >= o.x - 6.0) {
-            let _ = other;
-            Some(Spot::Into(tree.other()))
-        } else {
-            let items = bar_zone_items(ctx, &tree, cx);
-            match fit::zone_hit(&items, x, dragged, fit::ITEM_GAP) {
-                ItemHit::Into(id) => Some(Spot::Into(id)),
-                ItemHit::Slot(slot) => Some(Spot::Slot {
-                    parent: tree.bar(),
-                    slot: slot.min(items.len()),
-                }),
-            }
-        }
-    } else {
-        let mine = matches!(&ctx.ui.read(cx).spot, Some(Spot::Slot { parent, .. }) if parent == &tree.bar())
-            || matches!(&ctx.ui.read(cx).spot, Some(Spot::Into(id)) if tree.get(id.as_str()).and_then(BookmarkNode::parent) == Some(&tree.bar()) || id == &tree.other());
-        if !mine {
-            return;
-        }
-        None
-    };
-    let next = next.filter(|spot| match (spot, dragged) {
-        (Spot::Into(target), Some(dragged)) => !fit::is_within(&tree, target, dragged),
-        _ => true,
-    });
-    set_spot(ctx, next, dragged.cloned(), 0, cx);
 }
 
 pub fn set_spot(

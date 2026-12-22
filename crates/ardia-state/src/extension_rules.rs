@@ -343,11 +343,124 @@ pub fn permission_warnings(permissions: &[String], host_permissions: &[String]) 
     warnings
 }
 
+pub const BADGE_CHARS: usize = 4;
+const BADGE_UNITS: [&str; 4] = ["", "k", "m", "b"];
+const BADGE_COUNT_DIGITS: usize = 24;
+
+pub fn badge_text(text: &str) -> String {
+    if text.chars().nth(BADGE_CHARS).is_none() {
+        return text.to_owned();
+    }
+    rounded_count(text).unwrap_or_else(|| text.chars().take(BADGE_CHARS).collect())
+}
+
+fn rounded_count(text: &str) -> Option<String> {
+    let (sign, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text),
+    };
+    let amount = unsigned.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let suffix = &unsigned[amount.len()..];
+    let first_unit = BADGE_UNITS
+        .iter()
+        .position(|unit| unit.eq_ignore_ascii_case(suffix))?;
+    let (whole, fraction) = match amount.split_once('.') {
+        Some((_, "")) => return None,
+        Some(parts) => parts,
+        None => (amount, ""),
+    };
+    let digits = format!("{whole}{fraction}");
+    if whole.is_empty()
+        || digits.len() > BADGE_COUNT_DIGITS
+        || !digits.bytes().all(|digit| digit.is_ascii_digit())
+    {
+        return None;
+    }
+    let value: u128 = digits.parse().ok()?;
+    let mut one = 10_u128.checked_pow(u32::try_from(fraction.len()).ok()?)?;
+    for unit in &BADGE_UNITS[first_unit..] {
+        let unit = if suffix.chars().any(|c| c.is_ascii_uppercase()) {
+            unit.to_ascii_uppercase()
+        } else {
+            (*unit).to_owned()
+        };
+        let tenths = (value * 20 + one) / (one * 2);
+        let ones = (value * 2 + one) / (one * 2);
+        let amounts = [
+            match tenths % 10 {
+                0 => (tenths / 10).to_string(),
+                tenth => format!("{}.{tenth}", tenths / 10),
+            },
+            ones.to_string(),
+        ];
+        for amount in amounts {
+            if sign.len() + amount.len() + unit.len() <= BADGE_CHARS {
+                return Some(format!("{sign}{amount}{unit}"));
+            }
+        }
+        one = one.checked_mul(1000)?;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
+
+    #[test]
+    fn a_long_badge_count_is_rounded_to_fit_instead_of_cut() {
+        for (text, shown) in [
+            ("", ""),
+            ("3", "3"),
+            ("1.2k", "1.2k"),
+            ("new", "new"),
+            ("123.8k", "124k"),
+            ("12.34k", "12k"),
+            ("1.234k", "1.2k"),
+            ("45.6M", "46M"),
+            ("-12.5k", "-13k"),
+            ("12345", "12k"),
+            ("1000.4", "1000"),
+            ("999.9k", "1m"),
+            ("999.96K", "1M"),
+            ("1.15k", "1.2k"),
+            ("1.45K", "1.5K"),
+            ("0.0000001k", "0k"),
+            ("hello", "hell"),
+            ("12345b", "1234"),
+            ("12.kk", "12.k"),
+            ("1234.", "1234"),
+            ("ééééé", "éééé"),
+            ("99999999999999999999999999999999999999999", "9999"),
+        ] {
+            assert_eq!(badge_text(text), shown, "badge {text:?}");
+        }
+    }
+
+    #[test]
+    fn every_badge_count_up_to_a_million_stays_within_half_a_step_and_four_characters() {
+        for count in 0..=1_000_000_u32 {
+            let shown = badge_text(&count.to_string());
+            assert!(shown.len() <= BADGE_CHARS, "{count} shows {shown}");
+            let (number, unit) = match shown.strip_suffix(['k', 'm']) {
+                Some(number) if shown.ends_with('k') => (number, 1_000.0),
+                Some(number) => (number, 1_000_000.0),
+                None => (shown.as_str(), 1.0),
+            };
+            let step = if number.contains('.') || (unit > 1.0 && number.len() == 1) {
+                unit / 10.0
+            } else {
+                unit
+            };
+            let value: f64 = number.parse().expect("a number");
+            assert!(
+                (value * unit - f64::from(count)).abs() <= step / 2.0 + 1e-6,
+                "{count} shows {shown}"
+            );
+        }
+    }
 
     #[test]
     fn store_links_and_bare_ids_give_the_extension_id() {

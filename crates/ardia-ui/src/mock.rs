@@ -879,6 +879,11 @@ impl MockUiHost {
         self.stage(|staged| staged.live = Some(Arc::new(live)));
     }
 
+    pub fn sync_live(&self, live: ardia_state::live::LiveState) {
+        self.recorded.lock().staged.live = Some(Arc::new(live));
+        self.signal.emit(crate::host_data::HostTopics::PEOPLE);
+    }
+
     #[cfg(test)]
     pub fn set_live_folder(
         &self,

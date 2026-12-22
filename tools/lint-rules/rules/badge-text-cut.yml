@@ -1,0 +1,33 @@
+id: badge-text-cut
+language: rust
+severity: error
+message: "badge text cut by character count turns 123.8k into 123."
+note: "Use ardia_state::extension_rules::badge_text, which rounds a long count to fit the badge and cuts only text that isn't a count (#3320)."
+files:
+  - crates/**/src/**/*.rs
+ignores:
+  - crates/ardia-state/src/extension_rules.rs
+  - crates/**/tests/**
+  - third_party/**
+rule:
+  all:
+    - any:
+        - kind: assignment_expression
+          has:
+            field: left
+            regex: '(?i)badge'
+        - kind: let_declaration
+          has:
+            field: pattern
+            regex: '(?i)badge'
+        - kind: field_initializer
+          has:
+            field: field
+            regex: '(?i)badge'
+    - has:
+        stopBy: end
+        any:
+          - pattern: $TEXT.chars().take($N)
+          - pattern: $TEXT.truncate($N)
+    - not:
+        matches: in-test-code

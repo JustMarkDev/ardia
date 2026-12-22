@@ -1,0 +1,20 @@
+id: badge-text-cut
+valid:
+  - |
+    fn merge(item: &mut Item, state: &State) {
+        item.badge = ardia_state::extension_rules::badge_text(&state.badge_text);
+    }
+  - |
+    fn initials(name: &str) -> String {
+        let letters = name.chars().take(2).collect();
+        letters
+    }
+invalid:
+  - |
+    fn merge(item: &mut Item, state: &State) {
+        item.badge = state.badge_text.chars().take(4).collect();
+    }
+  - |
+    fn merge(state: &State) -> Item {
+        Item { badge: state.badge_text.chars().take(4).collect() }
+    }

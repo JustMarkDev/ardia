@@ -97,8 +97,20 @@ pub(crate) fn downloads(
 }
 
 impl crate::BrowserWindowView {
+    pub(crate) fn drop_menu_without_target(&mut self) -> bool {
+        crate::popovers::menu_target::drop_menu_without_target(
+            self.host.as_ref(),
+            &self.state,
+            &self.window_id,
+            &mut self.ui.menu,
+        )
+    }
+
     pub(crate) fn needs_host_redraw(&self, topics: HostTopics) -> bool {
-        let transient = HostTopics::PICTURES | HostTopics::MENU_CLOSED | HostTopics::PAGE_PRESSED;
+        let transient = HostTopics::PICTURES
+            | HostTopics::MENU_CLOSED
+            | HostTopics::PAGE_PRESSED
+            | HostTopics::PEOPLE;
         topics.intersects(HostTopics::ALL.without(transient))
             || (topics.contains(HostTopics::PICTURES)
                 && (self.thumbnail_visible.get() || self.host.has_retired_tab_pictures()))

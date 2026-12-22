@@ -296,7 +296,7 @@ fn merge_actions(
                 if !state.title.is_empty() {
                     item.action_title = state.title.clone();
                 }
-                item.badge = state.badge_text.chars().take(4).collect();
+                item.badge = ardia_state::extension_rules::badge_text(&state.badge_text);
                 item.badge_color = state.badge_color.clone();
                 item.badge_text_color = state.badge_text_color.clone();
                 item.action_enabled = state.enabled;
@@ -2913,13 +2913,13 @@ mod tests {
             "a".into(),
             ardia_engine::ExtensionActionState {
                 title: "Alpha on this page".into(),
-                badge_text: "12345".into(),
+                badge_text: "123.8k".into(),
                 popup: Some(json!("chrome-extension://a/popup.html")),
                 ..Default::default()
             },
         );
         let merged = with_action_states(&items, &states);
-        assert_eq!(merged[0].badge, "1234");
+        assert_eq!(merged[0].badge, "124k");
         assert_eq!(merged[0].tooltip(), "Alpha on this page");
         assert_eq!(
             popup_url(&states, "a").as_deref(),

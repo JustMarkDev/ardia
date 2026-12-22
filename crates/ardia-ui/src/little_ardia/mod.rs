@@ -318,14 +318,7 @@ impl LittleArdiaWindowView {
             return;
         };
         self.sync_find(&little, cx);
-        if let Some((crate::msg::MenuTarget::UrlBar(tab, _), _)) = &self.menu
-            && self
-                .state
-                .tab(tab.as_str())
-                .is_none_or(|tab| tab.window_id != self.window_id)
-        {
-            self.menu = None;
-        }
+        self.drop_menu_without_target();
         self.schedule_toasts(cx);
         let full_page = self
             .state
@@ -1115,12 +1108,24 @@ impl LittleArdiaWindowView {
         cx.notify();
     }
 
+    fn drop_menu_without_target(&mut self) -> bool {
+        crate::popovers::menu_target::drop_menu_outside_window(
+            self.host.as_ref(),
+            &self.state,
+            &self.window_id,
+            &mut self.menu,
+        )
+    }
+
     fn on_host_data(
         &mut self,
         topics: crate::host_data::HostTopics,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.drop_menu_without_target() {
+            cx.notify();
+        }
         if topics.contains(crate::host_data::HostTopics::MENU_CLOSED) && self.page_focus_parked {
             cx.notify();
         }

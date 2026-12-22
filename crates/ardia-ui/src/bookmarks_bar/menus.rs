@@ -795,27 +795,27 @@ pub fn render_panels(
         let link_dropper = ctx.clone();
         let link_tracked = panel.clone();
         let link_ids = ids.clone();
-        let probe = CoverProbe::default();
+        let probe = if *fading {
+            CoverProbe::default()
+        } else {
+            ctx.ui.update(cx, |ui, _| {
+                ui.menu_covers
+                    .entry(super::appear_key(panel))
+                    .or_default()
+                    .clone()
+            })
+        };
         let link_probe = probe.clone();
         let marker = probe.marker();
         if !*fading && (line_slot.is_some() || into.as_ref().is_some_and(|id| ids.contains(id))) {
-            let watcher = ctx.clone();
-            let watched_probe = probe.clone();
-            let watched_spot = spot.clone();
-            let level = panel.level + 1;
-            window.on_next_frame(move |window, cx| {
-                if watcher.ui.read(cx).spot != watched_spot {
-                    return;
-                }
-                let dragging = cx.has_active_drag();
-                if !dragging || !watched_probe.uncovered_at(window.mouse_position(), window) {
-                    if dragging {
-                        ardia_telemetry::counts::count("bookmark_menu_covered_drop_markers");
-                    }
-                    let dragged = watcher.ui.read(cx).dragging.clone();
-                    super::set_spot(&watcher, None, dragged, level, cx);
-                }
-            });
+            super::drag_aim::clear_covered_spot(
+                ctx,
+                &probe,
+                spot.clone(),
+                panel.level + 1,
+                window,
+                || ardia_telemetry::counts::count("bookmark_menu_covered_drop_markers"),
+            );
         }
         let menu_key = format!("menu:{}", panel.level);
         let selector = format!("bookmark-folder-menu:{}", panel.level);

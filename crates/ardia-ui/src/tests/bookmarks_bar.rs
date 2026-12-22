@@ -466,6 +466,172 @@ fn check_folder_menu_cover(cx: &mut TestAppContext, into_folder: bool) {
     visual.run_until_parked();
 }
 
+fn check_bar_cover(cx: &mut TestAppContext, into_folder: bool, moves: bool) {
+    let browser = Browser::open(cx);
+    let work = seed(&browser);
+    show_bar(&browser, cx);
+    let source = browser.bounds(cx, "bookmarks-bar-item:Alpha").unwrap();
+    let ui = cx.update(|cx| crate::bookmarks_bar::ui_for(&browser.window, cx));
+    let target = browser.bounds(cx, "bookmarks-bar-item:Work").unwrap();
+    let at = if into_folder {
+        let lifted = source.size.width + crate::scale::px(crate::bookmarks_bar::fit::ITEM_GAP);
+        gpui::point(target.center().x - lifted, target.center().y)
+    } else {
+        gpui::point(target.right() - gpui::px(2.), target.center().y)
+    };
+    let drag_to = |cx: &mut TestAppContext, at: gpui::Point<gpui::Pixels>| {
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+        visual.run_until_parked();
+    };
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(
+        source.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    drag_to(
+        cx,
+        source.center() + gpui::point(gpui::px(12.), gpui::px(0.)),
+    );
+    drag_to(cx, at);
+    browser.redraw(cx);
+    browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    browser.redraw(cx);
+    assert!(cx.update(|cx| cx.has_active_drag()));
+    let aimed = cx.update(|cx| ui.read(cx).spot.clone());
+    assert_eq!(
+        matches!(&aimed, Some(crate::bookmarks_bar::fit::Spot::Into(id)) if *id == work),
+        into_folder,
+        "the drag aims at the bar before the overlay arrives: {aimed:?}"
+    );
+    assert!(aimed.is_some());
+    browser.update(cx, |view, window, cx| {
+        view.handle(
+            crate::msg::Msg::Menu(Some((
+                crate::msg::MenuTarget::App,
+                at - gpui::point(gpui::px(20.), gpui::px(10.)),
+            ))),
+            window,
+            cx,
+        )
+    });
+    browser.redraw(cx);
+    assert!(
+        browser
+            .bounds(cx, "context-menu")
+            .expect("the overlay is drawn")
+            .contains(&at)
+    );
+    if moves {
+        drag_to(cx, at + gpui::point(gpui::px(1.), gpui::px(0.)));
+    } else {
+        browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    }
+    browser.redraw(cx);
+    assert_eq!(
+        cx.update(|cx| ui.read(cx).spot.clone()),
+        None,
+        "a drag over an overlay aims at nothing on the bar under it"
+    );
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn a_drop_aimed_in_the_overflow_menu_outlives_the_bars_own_check(cx: &mut TestAppContext) {
+    use crate::bookmarks_bar::Panel;
+    use crate::bookmarks_bar::fit::{Rect, Spot};
+
+    let browser = Browser::open(cx);
+    seed(&browser);
+    let profile = profile(&browser);
+    for index in 0..40 {
+        edits::add_url_to_bar(
+            browser.host.store(),
+            &profile,
+            &format!("Bookmark {index}"),
+            &format!("https://site{index}.example/"),
+        )
+        .unwrap();
+    }
+    show_bar(&browser, cx);
+    let source = browser.bounds(cx, "bookmarks-bar-item:Alpha").unwrap();
+    let ui = cx.update(|cx| crate::bookmarks_bar::ui_for(&browser.window, cx));
+    let root = browser
+        .host
+        .store()
+        .snapshot()
+        .bookmarks_of(&profile)
+        .unwrap()
+        .bar();
+    let bar = browser.bounds(cx, "bookmarks-bar").unwrap();
+    let overflow = Panel {
+        key: crate::bookmarks_bar::panel_key(&root, 20),
+        parent: root,
+        from: 20,
+        anchor: Rect {
+            x: crate::scale::points(bar.center().x),
+            y: crate::scale::points(bar.top()),
+            w: 0.,
+            h: crate::scale::points(bar.size.height),
+        },
+        level: 0,
+    };
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_down(
+        source.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    visual.simulate_mouse_move(
+        source.center() + gpui::point(gpui::px(12.), gpui::px(0.)),
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    visual.run_until_parked();
+    cx.update(|cx| {
+        ui.update(cx, |ui, cx| {
+            ui.open_panel(overflow, true);
+            cx.notify();
+        })
+    });
+    browser.redraw(cx);
+    let menu = browser.bounds(cx, "bookmark-folder-menu:0").unwrap();
+    let at = gpui::point(menu.center().x, menu.top() + gpui::px(40.));
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    visual.run_until_parked();
+    let aimed = cx.update(|cx| ui.read(cx).spot.clone());
+    assert!(
+        matches!(&aimed, Some(Spot::Slot { .. } | Spot::Into(_))),
+        "the drag aims inside the overflow menu"
+    );
+    browser.redraw(cx);
+    browser.update(cx, |_, window, cx| window.simulate_next_frame(cx));
+    browser.redraw(cx);
+    assert_eq!(cx.update(|cx| ui.read(cx).spot.clone()), aimed);
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    visual.run_until_parked();
+}
+
+#[gpui::test]
+fn bar_slot_clears_when_a_menu_covers_a_still_pointer(cx: &mut TestAppContext) {
+    check_bar_cover(cx, false, false);
+}
+
+#[gpui::test]
+fn bar_ring_clears_when_a_menu_covers_a_still_pointer(cx: &mut TestAppContext) {
+    check_bar_cover(cx, true, false);
+}
+
+#[gpui::test]
+fn bar_shows_no_marker_for_a_drag_that_moves_over_a_menu(cx: &mut TestAppContext) {
+    check_bar_cover(cx, false, true);
+}
+
 #[gpui::test]
 fn folder_menu_slot_clears_when_a_menu_covers_a_still_pointer(cx: &mut TestAppContext) {
     check_folder_menu_cover(cx, false);

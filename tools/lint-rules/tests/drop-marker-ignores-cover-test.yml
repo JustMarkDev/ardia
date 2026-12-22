@@ -1,0 +1,35 @@
+id: drop-marker-ignores-cover
+valid:
+  - |
+    fn bar(probe: CoverProbe) -> Div {
+        div().on_drag_move::<BarDrag>(move |event, window, cx| {
+            let inside = event.bounds.contains(&event.event.position)
+                && probe.uncovered_at(event.event.position, window);
+            track(inside, cx);
+        })
+    }
+  - |
+    fn hover() -> Div {
+        div().on_mouse_move(move |event, window, cx| {
+            let inside = event.bounds.contains(&event.event.position);
+            track(inside, cx);
+        })
+    }
+invalid:
+  - |
+    fn bar() -> Div {
+        div().on_drag_move::<BarDrag>(move |event, _, cx| {
+            let inside = event.bounds.contains(&event.event.position);
+            track(inside, cx);
+        })
+    }
+  - |
+    fn bar() -> Div {
+        div()
+            .id("bar")
+            .on_drag_move(move |event: &DragMoveEvent<TabDrag>, _, cx| {
+                let inside = event.bounds.contains(&event.event.position);
+                track(inside, cx);
+            })
+            .child(row)
+    }

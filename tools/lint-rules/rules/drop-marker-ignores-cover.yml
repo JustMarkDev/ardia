@@ -1,0 +1,27 @@
+id: drop-marker-ignores-cover
+language: rust
+severity: error
+message: "a drag move decides the pointer is over this target from its bounds alone, so its drop marker shows under a menu, panel or floating sidebar that covers it"
+note: "GPUI delivers drag moves to every listener, whatever is drawn on top. Put a primitives::cover_probe::CoverProbe marker as the target's last child and require probe.uncovered_at(event.event.position, window) beside the bounds check, as bookmarks_bar and pages/bookmarks do (#5721)."
+files:
+  - crates/ardia-ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - third_party/**
+rule:
+  all:
+    - pattern: let $INSIDE = $$$CHECK;
+    - regex: 'event\.bounds\.contains\('
+    - not:
+        regex: 'uncovered_at\('
+    - inside:
+        stopBy: end
+        kind: closure_expression
+        inside:
+          kind: arguments
+          inside:
+            kind: call_expression
+            regex: '\.on_drag_move'
+    - not:
+        matches: in-test-code
