@@ -1806,6 +1806,12 @@ impl MetalRenderer {
     }
 
     #[allow(missing_docs)]
+    pub fn release_chrome_surfaces(&mut self) {
+        self.chrome_surfaces.restore_queues();
+        self.sync_transaction_mode();
+    }
+
+    #[allow(missing_docs)]
     pub fn chrome_surfaces_bound(&self) -> bool {
         self.chrome_surfaces.is_bound()
     }

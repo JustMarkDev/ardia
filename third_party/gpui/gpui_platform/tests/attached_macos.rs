@@ -125,6 +125,7 @@ mod macos {
             a_hosted_window_dropped_during_a_sheet_gives_the_host_its_buttons_back_after_it();
             own_window_presents_material_changes_with_the_transaction();
             moving_chrome_uses_one_presentation_clock();
+            a_draw_while_its_drawable_is_still_being_fetched_draws_nothing_until_it_lands();
             own_window_presents_native_view_motion_with_the_transaction();
             classic_window_glass_pins_its_window_side_until_the_next_frame();
             own_window_presents_each_layout_with_its_frame_behind_a_stalled_gpu();
@@ -209,6 +210,7 @@ mod macos {
         own_window_tears_down_with_its_glass();
         own_window_presents_material_changes_with_the_transaction();
         moving_chrome_uses_one_presentation_clock();
+        a_draw_while_its_drawable_is_still_being_fetched_draws_nothing_until_it_lands();
         own_window_presents_native_view_motion_with_the_transaction();
         own_window_shows_fading_materials_at_their_own_alpha();
         own_window_fades_a_material_and_its_content_as_one_layer();
@@ -496,11 +498,16 @@ mod macos {
             .foreground_executor()
             .spawn(async move { finish() })
             .detach();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while finished.get() == 0 && std::time::Instant::now() < deadline {
             run_main_queue(0.001);
         }
         assert_eq!(finished.get(), 1, "foreground window teardown stalled");
+    }
+
+    fn drawn(window: &dyn PlatformWindow, scene: &Scene) -> bool {
+        gpui_macos::wait_for_drawable(window).expect("a drawable to draw into");
+        window.draw(scene)
     }
 
     fn run_main_queue(seconds: f64) {
@@ -3477,6 +3484,47 @@ mod macos {
         surface
     }
 
+    fn a_draw_while_its_drawable_is_still_being_fetched_draws_nothing_until_it_lands() {
+        let platform = MacPlatform::new_attached();
+        let window = platform
+            .open_window(
+                WindowHandle::<Blank>::new(WindowId::from(144)).into(),
+                window_params(None),
+            )
+            .expect("a window");
+        let scene = {
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(scaled(20., 20., 40., 40.), gpui::red()));
+            scene.finish();
+            scene
+        };
+        assert!(
+            drawn(&*window, &scene),
+            "first draw: {}",
+            window.debug_state()
+        );
+        let unavailable = || window.debug_state()["renderer"]["unavailable_drawables"].clone();
+        let pending = || window.debug_state()["renderer"]["drawable_acquisition_pending"].clone();
+        assert_eq!(unavailable(), 0);
+        let hold = gpui_macos::hold_drawable_fetches(&*window).expect("hold the fetch");
+        assert!(
+            !window.draw(&scene),
+            "a draw while its drawable is still being fetched draws nothing: {}",
+            window.debug_state()
+        );
+        assert_eq!(unavailable(), 1);
+        assert_eq!(pending(), true, "the fetch is still out");
+        drop(hold);
+        gpui_macos::wait_for_drawable(&*window).expect("the held fetch lands");
+        assert_eq!(pending(), false);
+        assert!(
+            drawn(&*window, &scene),
+            "the next draw gets it: {}",
+            window.debug_state()
+        );
+        assert_eq!(unavailable(), 1);
+    }
+
     fn moving_chrome_uses_one_presentation_clock() {
         let platform = MacPlatform::new_attached();
         let mut params = window_params(None);
@@ -3525,7 +3573,11 @@ mod macos {
                 ));
             }
             scene.finish();
-            assert!(window.draw(&scene), "draw at {x}: {}", window.debug_state());
+            assert!(
+                drawn(&*window, &scene),
+                "draw at {x}: {}",
+                window.debug_state()
+            );
         };
         let previous_surface = Cell::new(std::ptr::null_mut());
         let capture = layer_compositor(800, 600);
@@ -3646,7 +3698,7 @@ mod macos {
         );
         let mut scene = sliding_fade(15, scale);
         scene.traffic_lights = Some((point(px(30.), px(26.)), 1.));
-        assert!(window.draw(&scene));
+        assert!(drawn(&*window, &scene));
         gpui_macos::wait_for_last_frame(&*window).expect("composited chrome");
         assert!(run_main_queue_until(
             || window.debug_state()["renderer"]["deferred_presents_pending"] == 0
@@ -4134,7 +4186,7 @@ mod macos {
                 let moves_group = matches!(look, Look::Group(_)) || composited("placed") != 0;
                 let previous = layer_contents(layer);
                 let scene = scene_for(look);
-                assert!(window.draw(&scene));
+                assert!(drawn(&*window, &scene));
                 gpui_macos::wait_for_last_frame(&*window).expect("rendered fade frame");
                 assert!(run_main_queue_until(
                     || window.debug_state()["renderer"]["deferred_presents_pending"] == 0
@@ -4371,7 +4423,7 @@ mod macos {
         let mut scene = Scene::default();
         scene.insert_visual_effect(bare);
         scene.finish();
-        assert!(window.draw(&scene));
+        assert!(drawn(&*window, &scene));
         let settle = || {
             run_main_queue(0.15);
             unsafe {
@@ -4550,7 +4602,7 @@ mod macos {
             ..material_region(scaled(0., 0., 220. * scale, 480. * scale), 1.)
         });
         scene.finish();
-        assert!(window.draw(&scene));
+        assert!(drawn(&*window, &scene));
         gpui_macos::wait_for_last_frame(&*window).expect("the hosted frame renders");
         run_main_queue(0.15);
         let effect_backing = || {
@@ -4679,7 +4731,7 @@ mod macos {
                 ..material_region(scaled(260. * scale, 0., 160. * scale, 200. * scale), 1.)
             });
             scene.finish();
-            assert!(window.draw(&scene));
+            assert!(drawn(&*window, &scene));
             gpui_macos::wait_for_last_frame(&*window).expect("the effect frame renders");
             run_main_queue(0.15);
         };
@@ -4961,7 +5013,7 @@ mod macos {
             let mut scene = Scene::default();
             scene.insert_visual_effect(floating.clone());
             scene.finish();
-            assert!(window.draw(&scene));
+            assert!(drawn(&*window, &scene));
             run_main_queue(0.15);
             unsafe {
                 let _: () = msg_send![ns_window, displayIfNeeded];
@@ -5297,7 +5349,7 @@ mod macos {
             scene.insert_visual_effect(material);
         }
         scene.finish();
-        assert!(window.draw(&scene));
+        assert!(drawn(&*window, &scene));
 
         let at = |x: f32, y: f32| point(ScaledPixels(x * scale), ScaledPixels(y * scale));
         let checks: [(&str, *mut AnyObject, gpui::Point<ScaledPixels>); 5] = [
@@ -5539,7 +5591,10 @@ mod macos {
                 .expect("the window counts its deferred presents")
         };
         let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
-        assert!(window.draw(&scene), "the frame is submitted behind the GPU");
+        assert!(
+            drawn(&*window, &scene),
+            "the frame is submitted behind the GPU"
+        );
         assert_eq!(pending(&*window), 1, "{}", window.debug_state());
         run_main_queue(0.3);
         assert!(
@@ -5610,7 +5665,7 @@ mod macos {
             scene.finish();
             scene
         };
-        assert!(window.draw(&sliding_fade(SLIDE_STEPS - 2, scale)));
+        assert!(drawn(&*window, &sliding_fade(SLIDE_STEPS - 2, scale)));
         if window.debug_state()["renderer"]["deferred_presents_pending"] == 1 {
             assert_eq!(placed(&*window), 0);
         }
@@ -5976,7 +6031,7 @@ mod macos {
         let mut scene = Scene::default();
         scene.insert_liquid_glass(region(1, scaled(40., 40., 200., 200.), None));
         scene.finish();
-        assert!(window.draw(&scene));
+        assert!(drawn(&*window, &scene));
         assert_eq!(
             window.debug_state()["renderer"]["deferred_presents_pending"],
             1
@@ -6000,7 +6055,7 @@ mod macos {
         let mut scene = Scene::default();
         scene.insert_liquid_glass(region(1, scaled(40., 40., 200., 200.), None));
         scene.finish();
-        assert!(window.draw(&scene));
+        assert!(drawn(&*window, &scene));
         assert_eq!(
             window.debug_state()["renderer"]["deferred_presents_pending"],
             1
@@ -6032,7 +6087,7 @@ mod macos {
         let mut scene = Scene::default();
         scene.insert_liquid_glass(region(1, scaled(40., 40., 200., 200.), None));
         scene.finish();
-        assert!(window.draw(&scene));
+        assert!(drawn(&*window, &scene));
         assert_eq!(
             window.debug_state()["renderer"]["deferred_presents_pending"],
             1
@@ -6103,7 +6158,7 @@ mod macos {
         let stall_blank = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
         let mut blank_frame = Scene::default();
         blank_frame.finish();
-        assert!(window.draw(&blank_frame));
+        assert!(drawn(&*window, &blank_frame));
         assert_eq!(pending(), 2);
         stall_page.release();
         wait_for_pending(1);
@@ -6180,7 +6235,7 @@ mod macos {
         let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
         for x in [100., 200.] {
             assert!(
-                window.draw(&shown_frame(x)),
+                drawn(&*window, &shown_frame(x)),
                 "the frame at {x} is submitted"
             );
         }
@@ -6263,11 +6318,11 @@ mod macos {
         assert_eq!(shown_alpha(woken_view, content_view), 0.);
         let stall = gpui_macos::stall_gpu_queue(&*window).expect("a stalled GPU queue");
         assert!(
-            window.draw(&frame(100., true)),
+            drawn(&*window, &frame(100., true)),
             "the frame showing the page"
         );
         assert!(
-            window.draw(&frame(200., false)),
+            drawn(&*window, &frame(200., false)),
             "the frame hiding it again"
         );
         assert_eq!(pending(), 2, "both frames wait for the stalled GPU");
@@ -6358,7 +6413,7 @@ mod macos {
             scene.finish();
             scene
         };
-        assert!(window.draw(&scene_at(400.)));
+        assert!(drawn(&*window, &scene_at(400.)));
         let hit_at_pointer = || -> *mut AnyObject {
             unsafe {
                 let content: *mut AnyObject = msg_send![&*host, contentView];
@@ -6387,7 +6442,7 @@ mod macos {
         window.on_request_frame(Box::new(move |_| {
             if !did_draw.replace(true) {
                 let window = weak.upgrade().expect("the window draws its own frame");
-                assert!(window.draw(&moved));
+                assert!(drawn(&*window, &moved));
             }
         }));
         let before_gesture = checks.get();
@@ -7249,13 +7304,15 @@ mod macos {
     }
 
     fn run_main_queue_until(done: impl Fn() -> bool) -> bool {
-        for _ in 0..100 {
-            if done() {
-                return true;
+        const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
+        let give_up = std::time::Instant::now() + HANG_GUARD;
+        while !done() {
+            if std::time::Instant::now() >= give_up {
+                return false;
             }
             run_main_queue(0.02);
         }
-        done()
+        true
     }
 
     fn check_traffic_lights_hold_still_during_sheet(

@@ -1213,7 +1213,7 @@ impl PlatformWindow for WindowsWindow {
                 }
                 presented.is_some_and(|presented| presented.presented)
             }
-            Some(None) => true,
+            Some(None) => false,
             None => {
                 self.state.force_render_pending.set(true);
                 false
@@ -1258,15 +1258,15 @@ impl PlatformWindow for WindowsWindow {
         self.native_views.set_key_down_before_callback(callback);
     }
 
-    fn draw_composed(&self, scene: ComposedScene<'_>) {
+    fn draw_composed(&self, scene: ComposedScene<'_>) -> bool {
         if !crate::fast::composition::composes(self) {
-            PlatformWindow::draw(self, scene.scene());
-            return;
+            return PlatformWindow::draw(self, scene.scene());
         }
         let full_scene = scene.scene();
-        crate::fast::composition::draw_composed(self, scene);
+        let submitted = crate::fast::composition::draw_composed(self, scene);
         self.native_views.scene_drawn(full_scene);
         crate::fast::frame_schedule::schedule_frame(self);
+        submitted
     }
 
     fn enable_window_composition(&self) -> anyhow::Result<()> {

@@ -791,6 +791,12 @@ impl MetalFrames {
         self.source.borrow().is_some()
     }
 
+    pub fn is_paused(&self) -> bool {
+        self.source
+            .try_borrow()
+            .is_ok_and(|source| source.as_ref().is_some_and(MetalFrameSource::is_paused))
+    }
+
     pub fn wake(&self) {
         let resume = self.demand.request();
         if let Some(gesture) = &self.gesture {

@@ -1351,13 +1351,12 @@ pub(crate) fn observe_stacking(xcb: &XCBConnection, event: &Event) {
 /// in composition order, so later surfaces paint over earlier ones as they
 /// would when stacked, and cuts the overlays' content out of the native
 /// surfaces below them.
-pub(crate) fn draw_composed(window: &X11Window, scene: ComposedScene<'_>) {
+pub(crate) fn draw_composed(window: &X11Window, scene: ComposedScene<'_>) -> bool {
     let composition = window.0.state.borrow().fast_composition.0.clone();
     let mut composition = composition.borrow_mut();
     let Some(base_surface) = composition.base_surface else {
         drop(composition);
-        window.draw_scene(scene.scene());
-        return;
+        return window.draw_scene(scene.scene());
     };
 
     let track_occluders = composition
@@ -1416,7 +1415,7 @@ pub(crate) fn draw_composed(window: &X11Window, scene: ComposedScene<'_>) {
             });
             if let Err(error) = replayed {
                 log::error!("replaying X11 composition scene: {error:#}");
-                return;
+                return false;
             }
         }
         if cuts_out {
@@ -1445,7 +1444,7 @@ pub(crate) fn draw_composed(window: &X11Window, scene: ComposedScene<'_>) {
         log::error!("drawing the X11 composition overlay window: {error:#}");
     }
     drop(composition);
-    window.draw_scene(window_scene);
+    window.draw_scene(window_scene)
 }
 
 /// `PlatformWindow::enable_window_composition`: composition needs the SHAPE

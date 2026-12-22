@@ -136,6 +136,16 @@ impl Window {
         event: PlatformInput,
         cx: &mut App,
     ) -> DispatchEventResult {
+        let result = self.dispatch_with_control_clicks(event, cx);
+        self.recover_stalled_frames(cx);
+        result
+    }
+
+    fn dispatch_with_control_clicks(
+        &mut self,
+        event: PlatformInput,
+        cx: &mut App,
+    ) -> DispatchEventResult {
         let Some(state) = self.control_clicks.get_mut() else {
             return self.dispatch_scoped_event(event, cx);
         };

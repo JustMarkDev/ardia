@@ -106,14 +106,15 @@ pub(crate) fn composes(window: &WindowsWindow) -> bool {
 }
 
 /// Forwarded to by `WindowsWindow::draw_composed`.
-pub(crate) fn draw_composed(window: &WindowsWindow, scene: ComposedScene<'_>) {
+pub(crate) fn draw_composed(window: &WindowsWindow, scene: ComposedScene<'_>) -> bool {
     let background_appearance = window.state.background_appearance.get();
     draw(
         &mut window.state.renderer.borrow_mut(),
         scene,
         background_appearance,
     )
-    .log_err();
+    .log_err()
+    .unwrap_or(false)
 }
 
 /// Forwarded to by `WindowsWindow::enable_window_composition`.
@@ -250,12 +251,12 @@ fn draw(
     renderer: &mut DirectXRenderer,
     scene: ComposedScene<'_>,
     background_appearance: WindowBackgroundAppearance,
-) -> Result<()> {
+) -> Result<bool> {
     let Some(base_surface) = renderer.fast_composition.base else {
         return renderer.draw(scene.scene(), background_appearance);
     };
     if renderer.skip_draws || !crate::fast::device_recovery::can_draw(renderer) {
-        return Ok(());
+        return Ok(false);
     }
 
     let whole_scene = whole_scene_layer(scene.scene(), scene.layers());
@@ -285,9 +286,10 @@ fn draw(
     for resources in renderer.fast_composition.overlays.values() {
         unsafe { resources.swap_chain.Present(0, DXGI_PRESENT(0)) }
             .ok()
-            .context("presenting GPUI composition swap chain")?;
+            .context("presenting GPUI composition swap chain")
+            .log_err();
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Exchanges the window's render target view with `surface`'s.

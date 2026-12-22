@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use ardia_profile::expect::{
-    self, Handoff, Kind, PlatformFocus, PresentPath, Presenting, Renderer, Surface, Token,
+    self, Handoff, Kind, PlatformFocus, PresentPath, Presenting, Renderer, StalledWith, Surface,
+    Token,
 };
 use gpui::{AnyWindowHandle, App, Window};
 
@@ -58,6 +59,14 @@ pub fn refresh(window: &Window) {
             drawables_parked: platform.drawables_parked,
             pending_presents: platform.pending_presents,
             renderer: platform.renderer.map(renderer),
+            stall_recoveries: platform
+                .renderer
+                .map_or(0, |renderer| renderer.stall_recoveries),
+            stalled_with: StalledWith::from_bits(
+                platform
+                    .renderer
+                    .map_or(0, |renderer| renderer.stalled_with.0),
+            ),
         };
         health.focus.gpui_active = active;
     });
@@ -92,6 +101,14 @@ pub fn refresh_before_deadline(handle: AnyWindowHandle, kind: Kind, cx: &mut App
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_stall_flag_names_match_gpuis() {
+        assert_eq!(
+            gpui::StallFlags::NAMES,
+            ardia_profile::expect::STALL_FLAG_NAMES
+        );
+    }
     use ardia_profile::expect::Category;
     use gpui::{IntoElement, Render, TestAppContext, div};
 

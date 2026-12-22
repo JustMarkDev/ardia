@@ -508,11 +508,11 @@ impl DirectXRenderer {
         &mut self,
         scene: &Scene,
         background_appearance: WindowBackgroundAppearance,
-    ) -> Result<()> {
-        if let Some(frame) = self.render_frame(scene, background_appearance, &|_| false)? {
-            self.present_frame(frame)?;
-        }
-        Ok(())
+    ) -> Result<bool> {
+        let Some(frame) = self.render_frame(scene, background_appearance, &|_| false)? else {
+            return Ok(false);
+        };
+        Ok(self.present_frame(frame)?.presented)
     }
 
     pub(crate) fn present_frame(&mut self, frame: RenderedFrame) -> Result<PresentedFrame> {

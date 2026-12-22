@@ -205,7 +205,7 @@ pub(super) fn run() {
             (!(40. ..60.).contains(&x)).then(|| NativeViewId::for_test((x / 200.) as u64))
         }));
         scene.finish();
-        assert!(window.draw(&scene));
+        assert!(drawn(&*window, &scene));
         assert!(run_main_queue_until(|| {
             window.debug_state()["renderer"]["deferred_presents_pending"] == 0
         }));

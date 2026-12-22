@@ -1,5 +1,6 @@
 use super::{FrameSource, MacWindowState, present_mode::Presentation, renderer::Renderer};
-use gpui::RendererHealth;
+use gpui::{RendererHealth, StallFlags};
+use std::sync::atomic::Ordering;
 
 pub(super) const CV_DISPLAY_LINK: &str = "cv_display_link";
 
@@ -24,6 +25,37 @@ fn cv_display_link_attached(source: &FrameSource) -> bool {
 
 fn presents_with_transaction(renderer: &Renderer) -> bool {
     renderer.presents_in_transaction()
+}
+
+pub(super) fn may_recover(state: &MacWindowState) -> bool {
+    !state.closed.load(Ordering::Acquire)
+        && !state.in_frame_callback
+        && !state.in_commit_frame
+        && state.request_frame_callback.is_some()
+        && !state.drawable_parking.is_parked()
+        && state.is_occlusion_visible()
+}
+
+pub(super) fn stall_flags(state: &MacWindowState) -> StallFlags {
+    let metal = match &state.frame_source {
+        FrameSource::Metal(frames) => Some(frames),
+        FrameSource::DisplayLink(_) => None,
+    };
+    StallFlags::from_set([
+        state.frame_source_attached(),
+        metal.is_some_and(|frames| frames.is_paused()),
+        state.frame_demand.pending(),
+        metal.is_some_and(|frames| frames.is_in_gesture_mode()),
+        state.pending_material_motion,
+        presents_with_transaction(&state.renderer),
+        state.renderer.uses_chrome_surfaces(),
+        state.renderer.chrome_surfaces_bound(),
+        state
+            .deferred_present_delivery
+            .as_ref()
+            .is_some_and(|delivery| delivery.is_observing_commit()),
+        !state.deferred_presents.is_empty(),
+    ])
 }
 
 fn saturated(count: usize) -> u32 {
@@ -54,6 +86,8 @@ pub(super) fn of(state: &MacWindowState) -> RendererHealth {
         composited_frames: state.renderer.composited_frames(),
         composited_live: saturated(state.composited_groups.keys().len()),
         composited_placed: saturated(state.composited_groups.placed_keys().len()),
+        stall_recoveries: state.stall_recoveries,
+        stalled_with: state.stalled_with,
     }
 }
 
@@ -66,6 +100,8 @@ fn json(health: &RendererHealth) -> serde_json::Value {
         "uses_chrome_surfaces": health.uses_chrome_surfaces,
         "chrome_surfaces_bound": health.chrome_surfaces_bound,
         "observing_commit": health.observing_commit,
+        "stall_recoveries": health.stall_recoveries,
+        "stalled_with": health.stalled_with.names().collect::<Vec<_>>(),
     })
 }
 
@@ -142,6 +178,27 @@ mod tests {
         assert_eq!(renderer["health"]["chrome_surfaces_bound"], true);
         assert!(renderer["layer"].is_null());
         assert_eq!(renderer.as_object().map(serde_json::Map::len), Some(2));
+    }
+
+    #[test]
+    fn stall_flags_name_only_the_flags_that_were_set() {
+        let mut set = [false; 10];
+        assert_eq!(StallFlags::from_set(set).names().count(), 0);
+        set[1] = true;
+        set[2] = true;
+        set[7] = true;
+        assert_eq!(
+            StallFlags::from_set(set).names().collect::<Vec<_>>(),
+            [
+                "display_link_paused",
+                "frame_demand_pending",
+                "chrome_surfaces_bound"
+            ]
+        );
+        assert_eq!(
+            StallFlags::from_set([true; 10]).names().collect::<Vec<_>>(),
+            StallFlags::NAMES
+        );
     }
 
     #[test]

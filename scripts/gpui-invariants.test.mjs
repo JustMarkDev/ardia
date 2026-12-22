@@ -156,6 +156,108 @@ test("app tests never sync to an invented absolute folder, since the Linux watch
   assert.deepEqual(tests.filter((path) => invented.test(read(path))), []);
 });
 
+test("every way input reaches a GPUI window runs the frame-stall recovery once it has been dispatched", () => {
+  const gpui = "third_party/gpui/gpui/src";
+  const callers = new Set();
+  for (const path of rust(gpui)) {
+    for (const { name, body } of rustFns(production(read(path)))) {
+      if (/\.dispatch_scoped_event\s*\(/.test(body)) callers.add(name);
+    }
+  }
+  assert.deepEqual(
+    [...callers].sort(),
+    ["dispatch_event", "dispatch_with_control_clicks"],
+    "input dispatched any other way skips recover_stalled_frames; route it through Window::dispatch_event or dispatch_platform_event",
+  );
+  const body = (path, name) => rustFns(production(read(path))).find((fn) => fn.name === name)?.body ?? "";
+  for (const [path, name] of [[`${gpui}/window.rs`, "dispatch_event"], [`${gpui}/window/control_click.rs`, "dispatch_platform_event"]]) {
+    assert.match(body(path, name), /\.dispatch_(?:scoped_event|with_control_clicks)\s*\([\s\S]*\brecover_stalled_frames\s*\(/, `${path}::${name}`);
+  }
+  for (const path of [`${gpui}/fast/misc/reentrant_window.rs`]) {
+    const code = production(read(path));
+    assert.doesNotMatch(code, /\.dispatch_scoped_event\s*\(/, path);
+    assert.match(code, /\.dispatch_platform_event\s*\(/, `${path}: platform input reaches the window through dispatch_platform_event`);
+  }
+  const platform = production(read(`${gpui}/platform.rs`));
+  const handler = platform.slice(platform.indexOf("impl PlatformInputHandler {"));
+  const methods = rustFns(handler.slice(0, handler.indexOf("\n}\n")));
+  for (const name of ["replace_text_in_range", "replace_and_mark_text_in_range", "unmark_text", "paste"]) {
+    const method = methods.find((fn) => fn.name === name);
+    assert.ok(method, `PlatformInputHandler::${name}`);
+    assert.match(method.body, /\brecover_stalled_frames\s*\(/, `input method text through PlatformInputHandler::${name} must reach the frame-stall recovery`);
+  }
+});
+
+test("a release build never reads ARDIA_GPUI_DEBUG_STALL, so an inherited variable can't freeze a shipped window", () => {
+  const stall = "third_party/gpui/gpui_macos/src/window/debug_stall.rs";
+  const text = withoutComments(read(stall));
+  assert.match(text, /#\[cfg\(debug_assertions\)\]\s*const DEBUG_STALL_ENV\b/, `${stall}: the variable name exists only in debug builds`);
+  assert.match(
+    text,
+    /#\[cfg\(debug_assertions\)\]\s*pub\(super\) fn from_env\(\) -> Self \{[^}]*std::env::var\(DEBUG_STALL_ENV\)/,
+    `${stall}: only the debug-build from_env reads the environment`,
+  );
+  assert.match(
+    text,
+    /#\[cfg\(not\(debug_assertions\)\)\]\s*pub\(super\) fn from_env\(\) -> Self \{\s*Self::default\(\)\s*\}/,
+    `${stall}: a release build starts with the stall off`,
+  );
+  assert.equal((text.match(/std::env::var/g) ?? []).length, 1, `${stall}: one environment read, under cfg(debug_assertions)`);
+  for (const path of rust("third_party/gpui").filter((path) => path !== stall)) {
+    assert.doesNotMatch(read(path), /ARDIA_GPUI_DEBUG_STALL/, `${path}: read the debug stall only through debug_stall.rs`);
+  }
+  for (const [profile, body] of read("Cargo.toml").split(/^\[profile\./m).slice(1).map((part) => [part.split("]")[0], part])) {
+    if (profile === "release" || profile === "ci-package") {
+      assert.doesNotMatch(body, /debug-assertions\s*=\s*true/, `Cargo.toml [profile.${profile}] keeps debug assertions off`);
+    }
+  }
+});
+
+test("a macOS frame-source restart counts only when a frame source is running, not when a display link failed to subscribe", () => {
+  const window = "third_party/gpui/gpui_macos/src/window.rs";
+  const text = withoutComments(read(window));
+  const recover = text.match(/fn recover_frame_source\(&self\) -> bool \{[\s\S]*?\n    \}\n/)?.[0] ?? "";
+  assert.match(recover, /let armed = lock\.frame_source_running\(\) \|\| lock\.commit_request\.is_pending\(\);/, `${window}: recover_frame_source arms on a running source`);
+  assert.doesNotMatch(recover, /frame_source_attached/, `${window}: an attached CVDisplayLink whose subscribe failed isn't a restart`);
+  const running = text.match(/fn frame_source_running\(&self\) -> bool \{[\s\S]*?\n    \}\n/)?.[0] ?? "";
+  assert.match(running, /WindowFrameSource::is_running/, `${window}: a CVDisplayLink runs only once it holds a registration`);
+});
+
+test("a Windows draw that renders or presents no frame never reports it as shown, so the window keeps owing that present", () => {
+  const window = "third_party/gpui/gpui_windows/src/window.rs";
+  const draw = withoutComments(read(window)).match(/fn draw\(&self, scene: &Scene\) -> bool \{[\s\S]*?\n    \}\n/)?.[0] ?? "";
+  assert.match(draw, /Some\(None\) => false,/, `${window}: a skipped frame isn't presented`);
+  assert.doesNotMatch(draw, /=> true,/, `${window}: no arm of draw reports a present it didn't make`);
+  const renderer = "third_party/gpui/gpui_windows/src/directx_renderer.rs";
+  assert.match(
+    withoutComments(read(renderer)),
+    /pub\(crate\) fn draw\([^)]*\) -> Result<bool> \{[^}]*return Ok\(false\);\s*\};\s*Ok\(self\.present_frame\(frame\)\?\.presented\)/,
+    `${renderer}: draw reports a skipped or refused frame as not shown`,
+  );
+  const composition = "third_party/gpui/gpui_windows/src/fast/composition.rs";
+  assert.doesNotMatch(withoutComments(read(composition)), /\.map\(\|\(\)\| true\)/, `${composition}: a composed draw passes the base draw's result through`);
+});
+
+test("macOS attached tests wait for a drawable before asserting a draw, and wait for events instead of a short budget", () => {
+  const attached = "third_party/gpui/gpui_platform/tests/attached_macos.rs";
+  const files = [attached, ...rust("third_party/gpui/gpui_platform/tests/macos")];
+  const poolCheck = "own_window_fades_a_material_and_its_content_as_one_layer";
+  for (const path of files) {
+    const fns = rustFns(withoutComments(read(path))).filter((fn) => fn.name !== poolCheck);
+    assert.doesNotMatch(
+      fns.map((fn) => fn.body).join("\n"),
+      /assert!\(\s*[a-z_]+\.draw\(/,
+      `${path}: assert a draw through drawn(), which waits for its drawable first; a draw that finds the fetch still out is skipped`,
+    );
+  }
+  const text = withoutComments(read(attached));
+  const until = text.match(/fn run_main_queue_until\([^)]*\)[^{]*\{[\s\S]*?\n    \}\n/)?.[0] ?? "";
+  assert.match(until, /HANG_GUARD/, `${attached}: run_main_queue_until waits for its event behind a hang guard`);
+  assert.doesNotMatch(until, /for _ in 0\.\./, `${attached}: run_main_queue_until has no fixed number of turns`);
+  const drawn = text.match(/fn drawn\([^)]*\)[^{]*\{[\s\S]*?\n    \}\n/)?.[0] ?? "";
+  assert.match(drawn, /wait_for_drawable\(window\)[\s\S]*window\.draw\(scene\)/, `${attached}: drawn() waits for the drawable, then draws`);
+});
+
 test("sliding snapshots key PiP badges by tab instead of disabling reuse globally", () => {
   for (const path of rust("crates")) {
     const text = read(path);

@@ -460,8 +460,11 @@ pub enum PlatformCompositionSurfaceContent {
 
 /// What `PlatformWindow::draw_composed` does on a platform without
 /// composition: draws the whole scene on the window's one surface.
-pub(crate) fn draw_uncomposed<W: PlatformWindow + ?Sized>(window: &W, scene: ComposedScene<'_>) {
-    let _submitted = window.draw(scene.scene());
+pub(crate) fn draw_uncomposed<W: PlatformWindow + ?Sized>(
+    window: &W,
+    scene: ComposedScene<'_>,
+) -> bool {
+    window.draw(scene.scene())
 }
 
 /// What the `PlatformWindow` composition methods return on a platform
@@ -1706,8 +1709,7 @@ fn present_window(window: &mut Window, popups: Option<&[Range<usize>]>) -> bool 
         scene,
         layers,
         &window.rendered_frame.fast_composition_input,
-    ));
-    true
+    ))
 }
 
 /// Visibility and ancestor clips come from the existing managed surface tree.
@@ -2669,6 +2671,55 @@ pub(crate) mod tests {
             assert_eq!(ids, [base]);
         }
         assert_eq!(builds.get(), 1, "the badge is drawn again from last frame");
+    }
+
+    #[crate::test]
+    fn a_split_frame_is_submitted_only_when_the_platform_draws_its_base(cx: &mut TestAppContext) {
+        let window = cx.add_window(|window, cx| {
+            let mut state = window.fast_composition.0.borrow_mut();
+            state.enabled = true;
+            let overlay = state.overlay_surface;
+            drop(state);
+            Panel {
+                badge: cx.new(|_| Badge {
+                    overlay,
+                    builds: Rc::new(Cell::new(0)),
+                }),
+            }
+        });
+        cx.update_window(window.into(), |_, window, _| {
+            let mut state = window.fast_composition.0.borrow_mut();
+            let overlay = state.overlay_surface;
+            let id = state
+                .tree
+                .insert(CompositionSurfaceKind::Native, None)
+                .unwrap();
+            state.tree.place_below(id, overlay).unwrap();
+            let surface = Rc::new(ManagedPlatformSurface::new(test_platform_surface(), &state));
+            state.platform_surfaces.insert(id, surface);
+        })
+        .unwrap();
+        let platform_window = cx.test_window(window.into());
+        let present = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                assert!(
+                    window.fast_composition.0.borrow().splits(),
+                    "the frame is split"
+                );
+                super::present(window)
+            })
+            .unwrap()
+        };
+        assert!(present(cx), "a split frame the platform draws is submitted");
+        platform_window.set_skips_draws(true);
+        assert!(
+            !present(cx),
+            "a split frame whose base draw the platform refuses is not submitted"
+        );
+        platform_window.set_skips_draws(false);
+        assert!(present(cx), "it is submitted again once the platform draws");
     }
 
     /// Lays what it holds onto `surface` as it is prepainted and painted, as

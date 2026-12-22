@@ -64,6 +64,8 @@ pub(super) struct Acquisition<T = Acquired> {
     mailbox: Mailbox<T>,
     budget: MainDrawableBudget,
     prefetched: Rc<Cell<Option<Prefetched<T>>>>,
+    #[cfg(feature = "test-support")]
+    gate: FetchGate,
 }
 
 impl<T> Default for Acquisition<T> {
@@ -72,7 +74,32 @@ impl<T> Default for Acquisition<T> {
             mailbox: Default::default(),
             budget: MainDrawableBudget::default(),
             prefetched: Rc::default(),
+            #[cfg(feature = "test-support")]
+            gate: FetchGate::default(),
         }
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone, Default)]
+pub(super) struct FetchGate(Arc<(Mutex<bool>, Condvar)>);
+
+#[cfg(feature = "test-support")]
+impl FetchGate {
+    fn pass(&self) {
+        let mut held = self.0.0.lock();
+        while *held {
+            self.0.1.wait(&mut held);
+        }
+    }
+
+    fn hold(&self) {
+        *self.0.0.lock() = true;
+    }
+
+    pub(super) fn release(&self) {
+        *self.0.0.lock() = false;
+        self.0.1.notify_all();
     }
 }
 
@@ -185,12 +212,61 @@ impl Acquisition {
             return Some(prefetch);
         }
         let worker = LayerRequest(layer.retain());
+        #[cfg(feature = "test-support")]
+        let gate = self.gate.clone();
         Some(Prefetched {
             layer: layer.retain(),
             size,
             format,
-            request: self.start(move || worker.acquire())?,
+            request: self.start(move || {
+                #[cfg(feature = "test-support")]
+                gate.pass();
+                worker.acquire()
+            })?,
         })
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn hold_fetches(&self) -> FetchGate {
+        self.cancel_prefetch();
+        self.gate.hold();
+        self.gate.clone()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(super) fn wait_for_fetch(&self, layer: &CAMetalLayer, deadline: Instant) -> Option<bool> {
+        loop {
+            {
+                let mut slot = self.mailbox.0.lock();
+                while matches!(*slot, Slot::Pending | Slot::Abandoned) {
+                    if self.mailbox.1.wait_until(&mut slot, deadline).timed_out() {
+                        return None;
+                    }
+                }
+            }
+            if let Some(ticket) = self.prefetched.take() {
+                let usable = std::ptr::eq(&*ticket.layer, layer)
+                    && ticket.size == layer.drawableSize()
+                    && ticket.format == layer.pixelFormat();
+                let fetched = matches!(
+                    &*self.mailbox.0.lock(),
+                    Slot::Ready(Some(Acquired(Some(_))))
+                );
+                if usable {
+                    self.prefetched.set(Some(ticket));
+                    return Some(fetched);
+                }
+                drop(ticket);
+                continue;
+            }
+            if self
+                .request(layer)
+                .map(|ticket| self.prefetched.set(Some(ticket)))
+                .is_none()
+            {
+                return Some(false);
+            }
+        }
     }
 
     #[cfg(test)]
@@ -287,6 +363,52 @@ fn notify_deferred_frame(window_state: &Mutex<MacWindowState>) {
 
 const MAX_DEFERRED_DRAWABLES: usize = 3;
 
+pub(super) enum Fetch<'a> {
+    Layer(&'a CAMetalLayer),
+    Skip {
+        drawable: FrameDrawable,
+        cancel: bool,
+    },
+}
+
+pub(super) fn layer_to_fetch(state: &MacWindowState) -> Fetch<'_> {
+    let continuing_gesture = state.in_frame_callback
+        && matches!(&state.frame_source, super::FrameSource::Metal(frames) if !frames.is_attached());
+    if state.renderer.is_display_link_attached() {
+        return Fetch::Skip {
+            drawable: FrameDrawable::Supplied,
+            cancel: true,
+        };
+    }
+    if continuing_gesture {
+        return Fetch::Skip {
+            drawable: FrameDrawable::Unavailable,
+            cancel: false,
+        };
+    }
+    if state.deferred_presents.len() >= MAX_DEFERRED_DRAWABLES
+        || (state.in_frame_callback && !state.deferred_presents.is_empty())
+    {
+        return Fetch::Skip {
+            drawable: FrameDrawable::Unavailable,
+            cancel: true,
+        };
+    }
+    let Some(layer) = state.renderer.layer() else {
+        return Fetch::Skip {
+            drawable: FrameDrawable::Supplied,
+            cancel: true,
+        };
+    };
+    if is_bound_to_retiring_link(layer) {
+        return Fetch::Skip {
+            drawable: FrameDrawable::Unavailable,
+            cancel: true,
+        };
+    }
+    Fetch::Layer(layer)
+}
+
 pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawable {
     let (request, deadline, startup) = {
         let state = window_state.lock();
@@ -307,27 +429,15 @@ pub(super) fn next_drawable(window_state: &Mutex<MacWindowState>) -> FrameDrawab
         state
             .composited_groups
             .set_deadline(now + wait, continuing_gesture);
-        if state.renderer.is_display_link_attached() {
-            state.drawable_acquisition.cancel_prefetch();
-            return FrameDrawable::Supplied;
-        }
-        if continuing_gesture {
-            return FrameDrawable::Unavailable;
-        }
-        if state.deferred_presents.len() >= MAX_DEFERRED_DRAWABLES
-            || (state.in_frame_callback && !state.deferred_presents.is_empty())
-        {
-            state.drawable_acquisition.cancel_prefetch();
-            return FrameDrawable::Unavailable;
-        }
-        let Some(layer) = state.renderer.layer() else {
-            state.drawable_acquisition.cancel_prefetch();
-            return FrameDrawable::Supplied;
+        let layer = match layer_to_fetch(&state) {
+            Fetch::Layer(layer) => layer,
+            Fetch::Skip { drawable, cancel } => {
+                if cancel {
+                    state.drawable_acquisition.cancel_prefetch();
+                }
+                return drawable;
+            }
         };
-        if is_bound_to_retiring_link(layer) {
-            state.drawable_acquisition.cancel_prefetch();
-            return FrameDrawable::Unavailable;
-        }
         (
             state.drawable_acquisition.frame_request(layer),
             now + main_wait,

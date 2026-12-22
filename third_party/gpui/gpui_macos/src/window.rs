@@ -91,6 +91,9 @@ pub(crate) mod hosted;
 pub(crate) mod key_appearance;
 pub(crate) mod layout_writes;
 use layout_writes::Writer;
+mod debug_stall;
+#[cfg(test)]
+mod frame_liveness;
 pub mod glass_controls;
 mod liquid_glass;
 pub(crate) mod native_views;
@@ -846,6 +849,9 @@ pub(crate) struct MacWindowState {
     pending_drawable_size: Option<Size<DevicePixels>>,
     zoom_drawable_size: Option<Size<DevicePixels>>,
     link_frames_deferred_for_groups: u64,
+    stall_recoveries: u64,
+    stalled_with: gpui::StallFlags,
+    debug_stall: debug_stall::DebugStall,
     deferred_presents:
         deferred_presents::DeferredPresents<renderer::DeferredPresent, native_views::Layout>,
     deferred_present_delivery: Option<deferred_presents::DeferredPresentDelivery>,
@@ -2034,6 +2040,9 @@ impl MacWindow {
                 pending_drawable_size: None,
                 zoom_drawable_size: None,
                 link_frames_deferred_for_groups: 0,
+                stall_recoveries: 0,
+                stalled_with: gpui::StallFlags::default(),
+                debug_stall: debug_stall::DebugStall::from_env(),
                 deferred_presents: Default::default(),
                 deferred_present_delivery: None,
                 cached_view_frame: Cell::new(None),
@@ -2268,6 +2277,11 @@ impl MacWindow {
         if this.keeps_drawables_parked() {
             this.unpresented_frames = 0;
             self.place_native_views_unseen(this, scene);
+            return false;
+        }
+        if this.debug_stall.refuses_present() {
+            this.frame_drawable_discarded |= this.in_frame_callback;
+            this.unpresented_frames = this.unpresented_frames.saturating_add(1);
             return false;
         }
         let groups = scene.composited_groups();
@@ -2534,6 +2548,7 @@ impl MacWindow {
             }
         };
         if drew {
+            this.debug_stall.presented();
             this.commit_frame_drew |= this.in_commit_frame;
             this.pending_drawable_size = None;
             crate::fast::anchored_popup::drawn(&this);
@@ -3666,6 +3681,27 @@ impl PlatformWindow for MacWindow {
         self.0.lock().native_views.key_down_before_callback = Some(callback);
     }
 
+    fn recover_frame_source(&self) -> bool {
+        let mut lock = self.0.lock();
+        if !renderer_health::may_recover(&lock) {
+            return false;
+        }
+        let stalled_with = renderer_health::stall_flags(&lock);
+        lock.exit_gesture_mode();
+        lock.deferred_presents.invalidate_geometry();
+        lock.renderer.release_chrome_surfaces();
+        lock.frame_demand.request();
+        lock.stop_display_link();
+        lock.start_display_link(&self.0);
+        let armed = lock.frame_source_running() || lock.commit_request.is_pending();
+        if armed {
+            lock.stalled_with = stalled_with;
+            lock.stall_recoveries += 1;
+            lock.debug_stall.recovered();
+        }
+        armed
+    }
+
     fn liquid_glass_available(&self) -> bool {
         liquid_glass::liquid_glass_available()
     }
@@ -3775,7 +3811,7 @@ impl PlatformWindow for MacWindow {
         native_views::reveal(&self.0, id)
     }
 
-    fn draw_composed(&self, scene: gpui::ComposedScene<'_>) {
+    fn draw_composed(&self, scene: gpui::ComposedScene<'_>) -> bool {
         crate::fast::composition::draw_composed(self, scene)
     }
 
@@ -4687,6 +4723,45 @@ fn test_window_state(window: &dyn PlatformWindow) -> Result<Rc<Mutex<MacWindowSt
 }
 
 #[cfg(feature = "test-support")]
+pub struct DrawableFetchHold(frame_drawable::FetchGate);
+
+#[cfg(feature = "test-support")]
+impl Drop for DrawableFetchHold {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn hold_drawable_fetches(window: &dyn PlatformWindow) -> Result<DrawableFetchHold> {
+    Ok(DrawableFetchHold(
+        test_window_state(window)?
+            .lock()
+            .drawable_acquisition
+            .hold_fetches(),
+    ))
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn wait_for_drawable(window: &dyn PlatformWindow) -> Result<()> {
+    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
+    let state = test_window_state(window)?;
+    let state = state.lock();
+    let frame_drawable::Fetch::Layer(layer) = frame_drawable::layer_to_fetch(&state) else {
+        return Ok(());
+    };
+    let layer = layer.retain();
+    match state
+        .drawable_acquisition
+        .wait_for_fetch(&layer, std::time::Instant::now() + HANG_GUARD)
+    {
+        Some(true) => Ok(()),
+        Some(false) => anyhow::bail!("the layer gave no drawable"),
+        None => anyhow::bail!("the drawable fetch never finished"),
+    }
+}
+
+#[cfg(feature = "test-support")]
 pub(crate) fn stall_gpu_queue(window: &dyn PlatformWindow) -> Result<renderer::GpuQueueStall> {
     test_window_state(window)?.lock().renderer.stall_gpu_queue()
 }
@@ -5341,6 +5416,15 @@ impl MacWindowState {
             FrameSource::Metal(frames) => frames.is_attached(),
             FrameSource::DisplayLink(source) => {
                 source.as_ref().is_some_and(WindowFrameSource::is_attached)
+            }
+        }
+    }
+
+    fn frame_source_running(&self) -> bool {
+        match &self.frame_source {
+            FrameSource::Metal(frames) => frames.is_attached(),
+            FrameSource::DisplayLink(source) => {
+                source.as_ref().is_some_and(WindowFrameSource::is_running)
             }
         }
     }

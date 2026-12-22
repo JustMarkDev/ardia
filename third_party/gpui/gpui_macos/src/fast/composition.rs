@@ -1029,13 +1029,13 @@ extern "C" fn dealloc_overlay_view(this: &AnyObject, _: Sel) {
     }
 }
 
-pub(crate) fn draw_composed(window: &MacWindow, scene: ComposedScene<'_>) {
+pub(crate) fn draw_composed(window: &MacWindow, scene: ComposedScene<'_>) -> bool {
     let window_state = &window.0;
     let base_surface = window_state.lock().fast_composition.base_surface;
     let Some(base_surface) = base_surface else {
-        gpui::PlatformWindow::draw(window, scene.scene());
-        return;
+        return gpui::PlatformWindow::draw(window, scene.scene());
     };
+    let mut base_submitted = None;
     let whole_scene = whole_scene_layer(scene.scene(), scene.layers());
     for (layer_index, layer) in scene.layers().iter().enumerate() {
         let replayed;
@@ -1048,12 +1048,12 @@ pub(crate) fn draw_composed(window: &MacWindow, scene: ComposedScene<'_>) {
                 }
                 Err(error) => {
                     log::error!("replaying AppKit composition scene: {error:#}");
-                    return;
+                    return base_submitted.unwrap_or(false);
                 }
             },
         };
         if layer.surface == base_surface {
-            gpui::PlatformWindow::draw(window, surface_scene);
+            base_submitted = Some(gpui::PlatformWindow::draw(window, surface_scene));
         } else {
             let mut lock = window_state.lock();
             let state = &mut *lock;
@@ -1083,6 +1083,7 @@ pub(crate) fn draw_composed(window: &MacWindow, scene: ComposedScene<'_>) {
         }
     }
     unsafe { follow_native_cursor_now(window_state) };
+    base_submitted.unwrap_or(true)
 }
 
 #[cfg(test)]

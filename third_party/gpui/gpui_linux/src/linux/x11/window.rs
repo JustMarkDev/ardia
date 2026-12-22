@@ -2138,12 +2138,13 @@ impl PlatformWindow for X11Window {
         self.0.native_views.set_input(steps);
     }
 
-    fn draw_composed(&self, scene: gpui::ComposedScene<'_>) {
+    fn draw_composed(&self, scene: gpui::ComposedScene<'_>) -> bool {
         let full_scene = scene.scene();
-        crate::fast::composition::x11::draw_composed(self, scene);
+        let submitted = crate::fast::composition::x11::draw_composed(self, scene);
         self.0
             .native_views
             .scene_drawn(full_scene, self.scale_factor());
+        submitted
     }
 
     fn set_native_view_corner_radius(&self, id: gpui::NativeViewId, radii: gpui::Corners<Pixels>) {

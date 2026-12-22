@@ -15,6 +15,40 @@ pub struct Presenting {
     pub drawables_parked: bool,
     pub pending_presents: u32,
     pub renderer: Option<Renderer>,
+    pub stall_recoveries: u64,
+    pub stalled_with: StalledWith,
+}
+
+pub const STALL_FLAG_NAMES: [&str; 10] = [
+    "display_link_attached",
+    "display_link_paused",
+    "frame_demand_pending",
+    "gesture_mode",
+    "pending_material_motion",
+    "presents_with_transaction",
+    "uses_chrome_surfaces",
+    "chrome_surfaces_bound",
+    "observing_commit",
+    "deferred_presents_pending",
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StalledWith(pub u16);
+
+impl StalledWith {
+    pub const ALL: Self = Self((1 << STALL_FLAG_NAMES.len()) - 1);
+
+    pub fn from_bits(bits: u16) -> Self {
+        Self(bits & Self::ALL.0)
+    }
+
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        STALL_FLAG_NAMES
+            .into_iter()
+            .enumerate()
+            .filter(move |(bit, _)| self.0 & (1 << bit) != 0)
+            .map(|(_, name)| name)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -249,6 +283,11 @@ fn describe(row: &Row, now_ns: u64) -> Map<String, Value> {
             "pending_presents".into(),
             presenting.pending_presents.into(),
         ),
+        (
+            "stall_recoveries".into(),
+            presenting.stall_recoveries.into(),
+        ),
+        ("stalled_with".into(), presenting.stalled_with.0.into()),
         ("first_frame_drawn".into(), drawn.into()),
         ("frame_count".into(), row.frames.count.into()),
         ("last_frame_age_ms".into(), last_frame_age_ms.into()),

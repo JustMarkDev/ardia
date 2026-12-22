@@ -13,7 +13,7 @@ const MS: u64 = 1_000_000;
 const T0: u64 = 1_000 * MS;
 const ON: Delivery<'static> = Delivery::On("epoch");
 
-const STUCK_FIELDS: [&str; 17] = [
+const STUCK_FIELDS: [&str; 19] = [
     "kind",
     "stage",
     "held_bucket_ms",
@@ -31,6 +31,8 @@ const STUCK_FIELDS: [&str; 17] = [
     "frame_count",
     "last_frame_age_ms",
     "queued_keys",
+    "stall_recoveries",
+    "stalled_with",
 ];
 
 fn sharing() -> Watchdog {
@@ -703,5 +705,48 @@ fn renderer_detail_reaches_debug_windows_but_never_the_app_stuck_event() {
     assert!(
         !stuck.contains_key("renderer"),
         "app_stuck keeps its existing fields"
+    );
+}
+
+#[test]
+fn a_stall_reports_its_flags_as_a_number_that_every_flag_fits_in() {
+    let mut watchdog = sharing();
+    watchdog.window_opened(5, Category::Main, T0);
+    for (bits, names) in [
+        (
+            0b10_0000_0110,
+            vec![
+                "display_link_paused",
+                "frame_demand_pending",
+                "deferred_presents_pending",
+            ],
+        ),
+        (StalledWith::ALL.0, STALL_FLAG_NAMES.to_vec()),
+        (0, vec![]),
+    ] {
+        watchdog.health.update(5, |health| {
+            health.presenting.stall_recoveries = 2;
+            health.presenting.stalled_with = StalledWith::from_bits(bits);
+        });
+        let row = watchdog.health.snapshot(5, T0).unwrap();
+        let mut sent = row.clone();
+        sent.remove("category");
+        only_allowed_fields(&sent);
+        assert_eq!(row["stall_recoveries"], 2);
+        assert_eq!(
+            row["stalled_with"], bits,
+            "the whole set survives as one number"
+        );
+        assert_eq!(
+            StalledWith::from_bits(bits).names().collect::<Vec<_>>(),
+            names
+        );
+        assert_eq!(watchdog.health.all(T0)[0]["stalled_with"], bits);
+    }
+    assert_eq!(StalledWith::ALL.0, 0b11_1111_1111);
+    assert_eq!(
+        StalledWith::from_bits(u16::MAX),
+        StalledWith::ALL,
+        "unknown bits are dropped"
     );
 }
