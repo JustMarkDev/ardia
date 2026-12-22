@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { APP_LIBS, APP_SOURCES, HISTORY_SOURCE } from "../../apps/site/src/data/telemetry.ts";
+import { CRASHED_VERSION, compareBuilds, comparisonSql, formatComparison, nightliesSql, previousNightly } from "./release-baseline.mjs";
 
 export const USAGE = `usage: node scripts/agent/release-health.mjs --version <ver> [options]
 
@@ -16,13 +17,17 @@ Runs event-indexed queries against telemetry.events via scripts/telemetry-sql.mj
   --max-crash-rate <pct>  max $exception crashes per 100 launches before ALERT (default: 2)
   --max-freeze-rate <pct> max app_freeze events per 100 launches before ALERT (default: 10)
   --min-launches <n>      minimum launches before judging HEALTHY (default: 10)
+  --against <ver>         judge by an earlier version instead of the fixed limits: "previous" takes the nightly before.
+                          Compares, per OS, the share of people who froze or crashed in the same number of hours after
+                          each version came out (--since at most), and alerts only on a rise too big to be chance.
+                          A version came out when 25 people first opened it within an hour
   --strict                exit 2 instead of 0 on INSUFFICIENT_DATA
   --json                  print machine-readable JSON instead of text
   -h, --help              show this help text
 
 Exits:
   0  HEALTHY (or INSUFFICIENT_DATA without --strict)
-  1  ALERT (crash or freeze rate breached threshold)
+  1  ALERT (crash or freeze rate breached threshold, or worse than --against)
   2  invalid arguments, query failure, or INSUFFICIENT_DATA with --strict`;
 
 export const VERSION_PATTERN = /^[0-9A-Za-z._-]+$/;
@@ -100,6 +105,7 @@ export function parseCliArgs(argv) {
       "max-crash-rate": { type: "string" },
       "max-freeze-rate": { type: "string" },
       "min-launches": { type: "string" },
+      against: { type: "string" },
       strict: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
@@ -111,8 +117,11 @@ export function parseCliArgs(argv) {
   if (values.help) {
     return { help: true };
   }
+  const limits = ["max-crash-rate", "max-freeze-rate", "min-launches"].filter((name) => values[name] !== undefined);
+  if (values.against !== undefined && limits.length) throw new Error(`--against replaces the fixed limits, so it can't be used with --${limits[0]}`);
   return {
     help: false,
+    ...(values.against === undefined ? {} : { against: validateVersion(values.against) }),
     version: validateVersion(values.version),
     sinceHours: parseSinceHours(values.since),
     maxCrashRatePct: parseRate(values["max-crash-rate"], "--max-crash-rate", DEFAULT_MAX_CRASH_RATE),
@@ -127,7 +136,6 @@ export function buildQueries({ version, sinceHours = DEFAULT_SINCE_HOURS }) {
   const safeVersion = validateVersion(version);
   const safeHours = parseSinceHours(sinceHours);
   const windowClause = `timestamp > now() - INTERVAL ${safeHours} HOUR`;
-  const crashVersionExpr = "multiIf(properties['crashed_version'] != '', properties['crashed_version'], properties['source'] = 'native_crash', 'unknown', properties['$app_version'])";
 
   return [
     [
@@ -138,7 +146,7 @@ export function buildQueries({ version, sinceHours = DEFAULT_SINCE_HOURS }) {
     [
       "SELECT count() AS crashes, uniqExact(distinct_id) AS affected_users",
       "FROM telemetry.events",
-      `WHERE event = '$exception' AND ${APP_FILTER} AND ${crashVersionExpr} = '${safeVersion}' AND ${windowClause}`,
+      `WHERE event = '$exception' AND ${APP_FILTER} AND ${CRASHED_VERSION} = '${safeVersion}' AND ${windowClause}`,
     ].join(" "),
     [
       "SELECT replaceRegexpAll(properties['$exception_types'], '[\\r\\n\\t]+', ' ') AS type,",
@@ -146,7 +154,7 @@ export function buildQueries({ version, sinceHours = DEFAULT_SINCE_HOURS }) {
       "replaceRegexpAll(properties['source'], '[\\r\\n\\t]+', ' ') AS mechanism,",
       "count() AS crashes, uniqExact(distinct_id) AS affected_users",
       "FROM telemetry.events",
-      `WHERE event = '$exception' AND ${APP_FILTER} AND ${crashVersionExpr} = '${safeVersion}' AND ${windowClause}`,
+      `WHERE event = '$exception' AND ${APP_FILTER} AND ${CRASHED_VERSION} = '${safeVersion}' AND ${windowClause}`,
       "GROUP BY type, message, mechanism",
       "ORDER BY crashes DESC, affected_users DESC",
       "LIMIT 10",
@@ -160,6 +168,7 @@ export function buildQueries({ version, sinceHours = DEFAULT_SINCE_HOURS }) {
 }
 
 export function parseTelemetrySqlOutput(stdout, expectedSections) {
+  if (expectedSections === 1 && !String(stdout).trim()) return [[]];
   const sections = Array.from({ length: expectedSections }, () => null);
   let current = -1;
   for (const rawLine of String(stdout).split(/\r?\n/)) {
@@ -454,6 +463,17 @@ export async function checkReleaseHealth(options, { runner = runTelemetrySql } =
   return evaluateHealth(metrics, options);
 }
 
+export async function checkAgainst({ version, against, sinceHours, strict = false }, { runner = runTelemetrySql } = {}) {
+  const ask = async (sql) => {
+    const query = sql.replace(/\s+/g, " ");
+    const result = await runner([query]);
+    return (typeof result === "string" ? parseTelemetrySqlOutput(result, 1) : result)[0];
+  };
+  const earlier = against === "previous" ? previousNightly(await ask(nightliesSql(APP_FILTER)), version) : against;
+  const compared = compareBuilds(await ask(comparisonSql(version, earlier, sinceHours, APP_FILTER)), { version, against: earlier });
+  return { ...compared, exitCode: compared.verdict === "ALERT" ? 1 : compared.verdict === "INSUFFICIENT_DATA" && strict ? 2 : 0 };
+}
+
 export async function runCli(argv, { runner = runTelemetrySql, stdout = (text) => process.stdout.write(`${text}\n`), stderr = (text) => process.stderr.write(`${text}\n`) } = {}) {
   let options;
   try {
@@ -467,8 +487,8 @@ export async function runCli(argv, { runner = runTelemetrySql, stdout = (text) =
     return 0;
   }
   try {
-    const result = await checkReleaseHealth(options, { runner });
-    stdout(options.json ? JSON.stringify(result, null, 2) : formatReport(result));
+    const result = await (options.against ? checkAgainst : checkReleaseHealth)(options, { runner });
+    stdout(options.json ? JSON.stringify(result, null, 2) : (options.against ? formatComparison : formatReport)(result));
     return result.exitCode;
   } catch (error) {
     stderr(`error: ${error.message}`);
