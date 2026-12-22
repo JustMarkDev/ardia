@@ -643,11 +643,36 @@ delete_branch() { git push -q --no-verify origin --delete "$branch" >/dev/null 2
 
 dispatch_downloads=()
 [[ -n "$downloads" ]] && dispatch_downloads=(-f "inputs[downloads]=$downloads")
-dispatch=$(gh api -X POST "repos/{owner}/{repo}/actions/workflows/agent-check.yml/dispatches" \
-  -f ref=main -f "inputs[sha]=$commit" -f "inputs[nonce]=$nonce" -f "inputs[command]=$command_line" \
-  -f "inputs[artifact]=$artifact" -f "inputs[runner]=$runner" ${dispatch_downloads[@]+"${dispatch_downloads[@]}"} -F return_run_details=true 2>&1)
+start_run() {
+  gh api -i -X POST "repos/{owner}/{repo}/actions/workflows/agent-check.yml/dispatches" \
+    -f ref=main -f "inputs[sha]=$commit" -f "inputs[nonce]=$nonce" -f "inputs[command]=$command_line" \
+    -f "inputs[artifact]=$artifact" -f "inputs[runner]=$runner" ${dispatch_downloads[@]+"${dispatch_downloads[@]}"} -F return_run_details=true 2>&1
+}
+limited_until() {
+  printf '%s\n' "$1" | tr -d '\r' | awk -v now="$(date +%s)" -F ': ' '
+    /^HTTP\/[0-9.]+ (403|429)/ { refused = 1 }
+    tolower($1) == "x-ratelimit-remaining" { left = $2 }
+    tolower($1) == "x-ratelimit-reset" { reset = $2 }
+    tolower($1) == "retry-after" { retry = now + $2 }
+    END { if (refused && retry) print retry; else if (refused && left == "0") print reset }'
+}
+clock() { date -r "$1" +%H:%M 2>/dev/null || date -d "@$1" +%H:%M; }
+limit_deadline=$(($(date +%s) + timeout))
+shortest=1
+while :; do
+  dispatch=$(start_run)
+  until_s=$(limited_until "$dispatch")
+  [[ "$until_s" =~ ^[0-9]+$ ]] || break
+  soonest=$(($(date +%s) + shortest))
+  shortest=$((shortest * 2))
+  ((until_s >= soonest)) || until_s=$soonest
+  ((until_s < limit_deadline)) || break
+  say "GitHub's rate limit is used up until $(clock "$until_s"); the CI run starts then"
+  while (($(date +%s) <= until_s)); do sleep 1; done
+done
+dispatch=$(printf '%s\n' "$dispatch" | tr -d '\r' | awk '/^HTTP\// { head = 1 } !head { print } /^$/ { head = 0 }')
 run_id=$(printf '%s' "$dispatch" | sed -n 's/.*"workflow_run_id":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | awk 'NR == 1')
-if [[ -z "$run_id" ]]; then
+if [[ -z "$run_id" && -z "$until_s" ]]; then
   for _ in $(seq 1 20); do
     run_id=$(gh api "repos/{owner}/{repo}/actions/workflows/agent-check.yml/runs?event=workflow_dispatch&per_page=30" \
       --jq ".workflow_runs[] | select(.display_title | contains(\"$nonce\")) | .id" 2>/dev/null | awk 'NR == 1')
