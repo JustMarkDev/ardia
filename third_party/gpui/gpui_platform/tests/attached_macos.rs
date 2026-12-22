@@ -96,6 +96,10 @@ mod macos {
             println!("attached_macos: keyboard checks passed");
             return;
         }
+        if std::env::args().any(|arg| arg == "--refused-link") {
+            a_first_frame_whose_link_cannot_start_is_served_when_its_drawable_lands();
+            return;
+        }
         if std::env::args().any(|arg| arg == "--cv-display-link") {
             cv_display_link_fallback_renders_and_handles_occlusion();
             a_frame_moves_the_traffic_lights_as_it_presents(113);
@@ -207,6 +211,16 @@ mod macos {
             .status()
             .expect("the CVDisplayLink check runs");
         assert!(fallback.success());
+        a_hidden_first_frame_stays_quiet_after_its_drawable_lands();
+        let shown = std::env::temp_dir().join(format!("gpui-refused-link-{}", std::process::id()));
+        let refused = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--refused-link")
+            .env("ARDIA_FRAME_TAP", &shown)
+            .env("ARDIA_BACKGROUND", "1")
+            .status()
+            .expect("the refused-link check runs");
+        let _ = std::fs::remove_dir_all(&shown);
+        assert!(refused.success());
         own_window_tears_down_with_its_glass();
         own_window_presents_material_changes_with_the_transaction();
         moving_chrome_uses_one_presentation_clock();
@@ -3482,6 +3496,103 @@ mod macos {
         let bound: Bool = unsafe { msg_send![surface, isKindOfClass: class!(IOSurface)] };
         assert!(bound.as_bool(), "Metal still queued at native layout");
         surface
+    }
+
+    fn first_frame_scene() -> Scene {
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(scaled(20., 20., 40., 40.), gpui::red()));
+        scene.finish();
+        scene
+    }
+
+    fn first_frame_window(id: u64) -> (Rc<dyn PlatformWindow>, Rc<Cell<usize>>, Rc<Cell<usize>>) {
+        let platform = MacPlatform::new_attached();
+        let window: Rc<dyn PlatformWindow> = platform
+            .open_window(
+                WindowHandle::<Blank>::new(WindowId::from(id)).into(),
+                window_params(None),
+            )
+            .expect("a window")
+            .into();
+        let requested = Rc::new(Cell::new(0));
+        let presented = Rc::new(Cell::new(0));
+        window.on_request_frame(Box::new({
+            let window = Rc::downgrade(&window);
+            let requested = requested.clone();
+            let presented = presented.clone();
+            move |request| {
+                requested.set(requested.get() + 1);
+                let window = window.upgrade().unwrap();
+                if request.require_presentation && window.draw(&first_frame_scene()) {
+                    presented.set(presented.get() + 1);
+                }
+            }
+        }));
+        (window, requested, presented)
+    }
+
+    fn a_first_frame_whose_link_cannot_start_is_served_when_its_drawable_lands() {
+        let (window, requested, presented) = first_frame_window(145);
+        assert_eq!(window.debug_state()["films_while_hidden"], true);
+        gpui_macos::refuse_display_links(&*window).expect("refuse the link");
+        let hold = gpui_macos::hold_drawable_fetches(&*window).expect("hold the fetch");
+        assert!(
+            !window.draw_first_frame(&first_frame_scene()),
+            "the first frame finds its drawable still out: {}",
+            window.debug_state()
+        );
+        assert_eq!(window.debug_state()["frame_source"]["attached"], false);
+        assert_eq!(presented.get(), 0);
+        drop(hold);
+        assert!(
+            run_main_queue_until(|| presented.get() == 1),
+            "the landed drawable serves the first frame without input: requested {}, {}",
+            requested.get(),
+            window.debug_state()
+        );
+        let served = requested.get();
+        run_main_queue(0.25);
+        assert_eq!(
+            requested.get(),
+            served,
+            "nothing more is asked once it is shown"
+        );
+    }
+
+    fn hidden_first_frame(id: u64, fallback: bool) -> (usize, usize, u32) {
+        let (window, requested, presented) = first_frame_window(id);
+        assert!(
+            run_main_queue_until(|| window.debug_state()["occlusion_state_visible"] == false),
+            "the window settles hidden: {}",
+            window.debug_state()
+        );
+        if !fallback {
+            gpui_macos::switch_off_frame_fallback(&*window).expect("switch the fallback off");
+        }
+        let hold = gpui_macos::hold_drawable_fetches(&*window).expect("hold the fetch");
+        assert!(!window.draw_first_frame(&first_frame_scene()));
+        drop(hold);
+        gpui_macos::wait_for_drawable(&*window).expect("the fetch lands");
+        run_main_queue(0.25);
+        let served = gpui_macos::frame_fallback_served(&*window).expect("the fallback's count");
+        (requested.get(), presented.get(), served)
+    }
+
+    fn a_hidden_first_frame_stays_quiet_after_its_drawable_lands() {
+        let with = hidden_first_frame(146, true);
+        let without = hidden_first_frame(147, false);
+        println!(
+            "attached_macos: hidden first frame (requested, presented, served by the fallback): with {with:?}, without {without:?}"
+        );
+        assert_eq!(
+            with.2, 0,
+            "the fallback serves no frame in a window nobody can see"
+        );
+        assert_eq!(
+            (with.0, with.1),
+            (without.0, without.1),
+            "the fallback adds no frame to a hidden window"
+        );
     }
 
     fn a_draw_while_its_drawable_is_still_being_fetched_draws_nothing_until_it_lands() {

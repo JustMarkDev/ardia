@@ -81,6 +81,8 @@ pub(crate) mod external_drag_source;
 use external_drag_source::ExternalDragSource;
 mod drawable_budget;
 mod external_drop;
+mod fetch_landing;
+mod fetch_service;
 mod first_frame;
 mod frame_drawable;
 #[cfg(test)]
@@ -92,6 +94,8 @@ pub(crate) mod key_appearance;
 pub(crate) mod layout_writes;
 use layout_writes::Writer;
 mod debug_stall;
+#[cfg(test)]
+mod first_frame_liveness;
 #[cfg(test)]
 mod frame_liveness;
 pub mod glass_controls;
@@ -766,6 +770,8 @@ pub(crate) struct MacWindowState {
     commit_request: commit_request::CommitRequest,
     input_latency_callback: Option<Box<dyn FnMut(InputLatencySample)>>,
     input_latency_delivery: Option<InputLatencyDelivery>,
+    fetch_service: fetch_service::FetchService,
+    fetch_landed: Option<fetch_landing::FetchLanded>,
     pub(crate) event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
     activate_callback: Option<Box<dyn FnMut(bool)>>,
     idle_park_callback: Option<Box<dyn FnMut()>>,
@@ -843,6 +849,12 @@ pub(crate) struct MacWindowState {
     traffic_light_watch: Option<traffic_lights::TrafficLightWatch>,
     state_handle: Weak<Mutex<MacWindowState>>,
     films_while_hidden: bool,
+    #[cfg(feature = "test-support")]
+    refuses_display_links: bool,
+    #[cfg(feature = "test-support")]
+    frame_fallback_off: bool,
+    #[cfg(feature = "test-support")]
+    frame_fallback_served: u32,
     unpresented_frames: u32,
     unavailable_drawables: u64,
     layouts_held_for_present: u64,
@@ -1400,6 +1412,10 @@ impl MacWindowState {
 
     fn attach_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
         if self.closed.load(Ordering::Acquire) || !self.is_occlusion_visible() {
+            return;
+        }
+        #[cfg(feature = "test-support")]
+        if self.refuses_display_links {
             return;
         }
         let screen: *mut AnyObject = unsafe { msg_send![self.native_window, screen] };
@@ -1960,6 +1976,8 @@ impl MacWindow {
                 commit_request: commit_request::CommitRequest::default(),
                 input_latency_callback: None,
                 input_latency_delivery: None,
+                fetch_service: fetch_service::FetchService::default(),
+                fetch_landed: None,
                 event_callback: None,
                 activate_callback: None,
                 idle_park_callback: None,
@@ -2034,6 +2052,12 @@ impl MacWindow {
                 traffic_light_watch: None,
                 state_handle: Weak::new(),
                 films_while_hidden,
+                #[cfg(feature = "test-support")]
+                refuses_display_links: false,
+                #[cfg(feature = "test-support")]
+                frame_fallback_off: false,
+                #[cfg(feature = "test-support")]
+                frame_fallback_served: 0,
                 unpresented_frames: 0,
                 unavailable_drawables: 0,
                 layouts_held_for_present: 0,
@@ -2055,6 +2079,12 @@ impl MacWindow {
                 cached_is_active: Cell::new(None),
             }));
             state.lock().state_handle = Rc::downgrade(&state);
+            {
+                let landed = fetch_landing::FetchLanded::new(Rc::downgrade(&state));
+                let mut lock = state.lock();
+                lock.drawable_acquisition.notify_landings(landed.notifier());
+                lock.fetch_landed = Some(landed);
+            }
             let mut window = Self(state, marker);
             {
                 let delivery =
@@ -2549,6 +2579,7 @@ impl MacWindow {
         };
         if drew {
             this.debug_stall.presented();
+            this.fetch_service.presented();
             this.commit_frame_drew |= this.in_commit_frame;
             this.pending_drawable_size = None;
             crate::fast::anchored_popup::drawn(&this);
@@ -2710,6 +2741,7 @@ impl Drop for MacWindow {
         this.renderer.set_display_link_attached(false);
         this.renderer.destroy();
         drop(this.input_latency_delivery.take());
+        drop(this.fetch_landed.take());
         this.input_latency_callback = None;
         this.stop_deferred_presents();
         let detached = this.host.as_mut().and_then(hosted::Host::detach);
@@ -3635,6 +3667,9 @@ impl PlatformWindow for MacWindow {
             lock.frame_demand.request();
         }
         lock.start_display_link(&self.0);
+        if !drew {
+            fetch_landing::arm_without_link(&mut lock);
+        }
         drew
     }
 
@@ -4743,6 +4778,26 @@ pub(crate) fn hold_drawable_fetches(window: &dyn PlatformWindow) -> Result<Drawa
 }
 
 #[cfg(feature = "test-support")]
+pub(crate) fn refuse_display_links(window: &dyn PlatformWindow) -> Result<()> {
+    let state = test_window_state(window)?;
+    let mut lock = state.lock();
+    lock.refuses_display_links = true;
+    lock.stop_display_link();
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn switch_off_frame_fallback(window: &dyn PlatformWindow) -> Result<()> {
+    test_window_state(window)?.lock().frame_fallback_off = true;
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn frame_fallback_served(window: &dyn PlatformWindow) -> Result<u32> {
+    Ok(test_window_state(window)?.lock().frame_fallback_served)
+}
+
+#[cfg(feature = "test-support")]
 pub(crate) fn wait_for_drawable(window: &dyn PlatformWindow) -> Result<()> {
     const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
     let state = test_window_state(window)?;
@@ -5543,6 +5598,7 @@ extern "C" fn window_did_change_occlusion_state(this: &AnyObject, _: Sel, _: *mu
             request_unparked_frame(&window_state);
         }
         window_state.lock().start_display_link(&window_state);
+        fetch_landing::shown_without_link(&window_state);
     } else {
         lock.exit_gesture_mode();
         lock.stop_display_link();
@@ -5829,6 +5885,7 @@ extern "C" fn window_did_change_screen(this: &AnyObject, _: Sel, _: *mut AnyObje
         lock.start_display_link(&window_state);
     }
     drop(lock);
+    fetch_landing::shown_without_link(&window_state);
     update_window_scale_factor(
         &window_state,
         layout_writes::in_layout_or_display_callback(),
@@ -6139,6 +6196,9 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
             .after_discrete_frame(wants_more, std::time::Instant::now());
         if route == present_mode::FrameRoute::DisplayLink {
             lock.start_display_link(window_state);
+        }
+        if wants_more {
+            fetch_landing::arm_without_link(&mut lock);
         }
         drop(lock);
         native_views::check_pointer_after_frame(window_state);

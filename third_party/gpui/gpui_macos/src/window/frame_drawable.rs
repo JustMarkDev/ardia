@@ -10,7 +10,17 @@ use gpui_apple::display_link::is_bound_to_retiring_link;
 use objc2::{Message, rc::Retained};
 use objc2_quartz_core::CAMetalLayer;
 use parking_lot::{Condvar, Mutex};
-use std::{cell::Cell, panic::AssertUnwindSafe, rc::Rc, sync::Arc, task::Poll, time::Instant};
+use std::{
+    cell::Cell,
+    panic::AssertUnwindSafe,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::Poll,
+    time::Instant,
+};
 
 pub(super) use gpui_apple::drawable::Drawable;
 
@@ -64,8 +74,25 @@ pub(super) struct Acquisition<T = Acquired> {
     mailbox: Mailbox<T>,
     budget: MainDrawableBudget,
     prefetched: Rc<Cell<Option<Prefetched<T>>>>,
+    landing: Landing,
     #[cfg(feature = "test-support")]
     gate: FetchGate,
+}
+
+#[derive(Clone, Default)]
+struct Landing {
+    wanted: Arc<AtomicBool>,
+    notify: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Landing {
+    fn landed(&self) {
+        if let Some(notify) = &self.notify
+            && self.wanted.swap(false, Ordering::AcqRel)
+        {
+            notify();
+        }
+    }
 }
 
 impl<T> Default for Acquisition<T> {
@@ -74,6 +101,7 @@ impl<T> Default for Acquisition<T> {
             mailbox: Default::default(),
             budget: MainDrawableBudget::default(),
             prefetched: Rc::default(),
+            landing: Landing::default(),
             #[cfg(feature = "test-support")]
             gate: FetchGate::default(),
         }
@@ -159,11 +187,23 @@ impl<T: Send + 'static> Acquisition<T> {
         matches!(*self.mailbox.0.lock(), Slot::Pending | Slot::Abandoned)
     }
 
+    pub(super) fn notify_landings(&mut self, notify: Arc<dyn Fn() + Send + Sync>) {
+        self.landing.notify = Some(notify);
+    }
+
+    pub(super) fn want_landing(&self) {
+        self.landing.wanted.store(true, Ordering::Release);
+        if !self.is_pending() {
+            self.landing.landed();
+        }
+    }
+
     fn start(&self, acquire: impl FnOnce() -> T + Send + 'static) -> Option<Request<T>> {
         if !self.mailbox.0.lock().start() {
             return None;
         }
         let mailbox = self.mailbox.clone();
+        let landing = self.landing.clone();
         let request = Request(Some(mailbox.clone()));
         let queue = DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(
             DispatchQoS::UserInteractive,
@@ -173,6 +213,7 @@ impl<T: Send + 'static> Acquisition<T> {
             let unused = mailbox.0.lock().complete(result);
             mailbox.1.notify_one();
             drop(unused);
+            landing.landed();
         });
         Some(request)
     }
