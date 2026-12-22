@@ -63,6 +63,7 @@ impl AppCoordinator {
         Launch { manager, active }: Launch,
     ) {
         manager.start_journal_watch();
+        manager.hold_until_launch_is_saved();
         let previous = self.plugins_v3.lock().replace(Arc::clone(&manager));
         if let Some(previous) = previous {
             previous.shutdown();

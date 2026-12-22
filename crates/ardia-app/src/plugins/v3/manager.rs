@@ -104,7 +104,7 @@ pub struct Manager {
     book: Mutex<GrantBook>,
     plugins: Mutex<BTreeMap<String, Entry>>,
     lifecycle: Mutex<()>,
-    launch_file: Mutex<()>,
+    launch: safe::LaunchGate,
     stopped: AtomicBool,
     pending_work: AtomicUsize,
     folder_watch: Mutex<Option<Arc<crate::folder_watch::FolderWatcher>>>,
@@ -179,7 +179,7 @@ impl Manager {
             book: Mutex::new(book),
             plugins: Mutex::new(BTreeMap::new()),
             lifecycle: Mutex::new(()),
-            launch_file: Mutex::new(()),
+            launch: safe::LaunchGate::default(),
             stopped: AtomicBool::new(false),
             pending_work: AtomicUsize::new(0),
             folder_watch: Mutex::new(None),
@@ -504,7 +504,7 @@ impl Manager {
         if self.refuses_in_safe_mode() {
             return Err(super::safe_mode::SAFE_MODE_ON.into());
         }
-        if self.is_running(id) {
+        if self.is_running(id) || self.launch.waiting() {
             return Ok(());
         }
         let started = Instant::now();

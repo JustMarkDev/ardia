@@ -269,6 +269,7 @@ fn begin_launch(manager: &Arc<Manager>, decision: safe_mode::LaunchDecision) -> 
 }
 
 pub fn start_in_background(manager: &Arc<Manager>, decision: safe_mode::LaunchDecision) {
+    let waiting = manager;
     let manager = Arc::clone(manager);
     let spawned = crate::counted::thread_under(
         "ardia-plugins-v3-start",
@@ -281,6 +282,7 @@ pub fn start_in_background(manager: &Arc<Manager>, decision: safe_mode::LaunchDe
         },
     );
     if spawned.is_err() {
+        waiting.release_launch();
         log::warn!(target: "ardia_app::plugins::v3", "couldn't start programmable plugins");
     }
 }

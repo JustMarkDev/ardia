@@ -131,6 +131,29 @@ fn no_plugin_starts_before_the_crash_guard_has_saved_the_launch() {
 }
 
 #[test]
+fn a_plugin_that_changes_right_after_launch_waits_for_the_crash_guard() {
+    let data = tempfile::tempdir().unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let next = approved(data.path(), config.path());
+    let manifest = data.path().join("Plugins").join(PLUGIN).join("plugin.json");
+    let good = std::fs::read(&manifest).unwrap();
+    next.hold_until_launch_is_saved();
+    let held = next.hold_launch_file();
+    super::start_in_background(&next, decided_now(data.path()));
+    std::fs::write(&manifest, "{").unwrap();
+    next.rediscover();
+    std::fs::write(&manifest, good).unwrap();
+    next.rediscover();
+    assert!(!next.is_running(PLUGIN));
+    assert_eq!(next.enable(PLUGIN), Ok(()));
+    assert!(!next.is_running(PLUGIN));
+    assert!(!crash_guard::path(data.path()).exists());
+    drop(held);
+    assert!(runs_within_the_wait(&next));
+    next.shutdown();
+}
+
+#[test]
 fn a_quit_before_the_launch_is_saved_leaves_nothing_to_count() {
     let data = tempfile::tempdir().unwrap();
     let config = tempfile::tempdir().unwrap();
