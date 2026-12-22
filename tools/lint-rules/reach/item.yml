@@ -1,0 +1,30 @@
+id: reach-item
+language: rust
+severity: hint
+message: "function, or an item that gives one its type"
+ignores:
+  - third_party/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/benches/**
+  - crates/**/examples/**
+  - crates/**/proofs/**
+  - crates/**/mock.rs
+  - crates/**/mock/**
+rule:
+  any:
+    - kind: function_item
+    - kind: impl_item
+    - kind: trait_item
+    - kind: struct_item
+    - kind: enum_item
+  not:
+    any:
+      - matches: in-test-code
+      - follows:
+          stopBy:
+            not:
+              kind: attribute_item
+          kind: attribute_item
+          regex: ^#\[cfg\(any\(test,\s*feature\s*=\s*"test-

@@ -1,0 +1,22 @@
+id: reach-module
+language: rust
+severity: hint
+message: "module or import"
+ignores:
+  - third_party/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/benches/**
+  - crates/**/examples/**
+  - crates/**/proofs/**
+  - crates/**/mock.rs
+  - crates/**/mock/**
+rule:
+  any:
+    - kind: use_declaration
+    - kind: mod_item
+      not:
+        has:
+          field: body
+          kind: declaration_list

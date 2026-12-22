@@ -8,7 +8,7 @@ scripts/check-fast.sh              # pattern rules, render reach, clippy, rustfm
 scripts/check-fast.sh --no-clippy  # the pattern layers only (a few seconds)
 scripts/check-fast.sh --all-files  # rustfmt every .rs file under crates/, not only changed ones
 scripts/lint-patterns.sh --test    # the ast-grep rules alone, after their own snippet tests
-node scripts/lint-render-reach.mjs --depth 6
+node scripts/lint-render-reach.mjs # main-thread code that can reach a blocking call
 ```
 
 The final merge check runs `scripts/check-fast.sh` before the tests. Every PR runs the pattern rules too: `scripts/gpui-checks.sh lint` (`scripts/lint-patterns.sh --test`) is a step of the GPUI crates job, so an error-level finding fails CI.
@@ -88,21 +88,61 @@ entity or task that owns it. Only an id generator, a cache keyed by its inputs, 
 
 ### Render reach
 
-`scripts/lint-render-reach.mjs` follows same-crate calls (`f()`, `self.f()`, `Self::f()`, `crate::..::f()`) from every
-`render`, `render_root` and `open_*window*` function and every function that takes `&mut App`, `&mut Window` or
-`&mut Context<..>`, four levels deep by default. It follows listener and foreground (`cx.spawn`) closures and skips
-closures handed to `background_spawn`, `background_executor().spawn`, `thread::spawn`, a thread `Builder`,
-`counted::thread_under`, `unblock` or `spawn_blocking`. A call to a name the caller binds as a parameter or `let` is not
-followed. Blocking sites are the `blocking-call` util: file and socket I/O, `sync_all`/`sync_data`, `OpenOptions..open`,
-`Path::new(..).exists()/is_file()/is_dir()`, `try_exists`, keychain calls, channel waits, `block_on`, sleeps and
-`Command::output()/status()`. `scripts/gpui-checks.sh lint` runs it in CI, so it fails the GPUI lint job when a
-blocking call is reachable. It parses the tree once (`tools/lint-rules/reach-sgconfig.yml`
-runs its four rules in one ast-grep pass). It is a name-based approximation of a call graph: a name
-with more than four definitions in the crate isn't followed, and trait dispatch isn't seen. Accepted findings go into
-`tools/lint-rules/reach-allow.txt` as `<file>::<function> <reason>`; on a full scan an entry that matches nothing fails
-the run, so the list only shrinks. dylint was weighed for a MIR call-graph lint and
-not used: it needs a nightly toolchain next to the pinned 1.100, rebuilds the workspace under that toolchain on every
-run (minutes, not seconds) and tracks rustc internals that change every six weeks.
+`scripts/lint-render-reach.mjs` finds file, keychain, network and other blocking calls that main-thread code can reach.
+It starts from main-thread functions, follows their calls through every crate under `crates/` to any depth, and prints
+the full call chain. `scripts/gpui-checks.sh lint` runs it in CI, so a new one fails the GPUI lint job.
+
+**Where it starts.** `render`, `render_root` and `open_*window*` functions, functions that take `&mut App`, `&mut Window`
+or `&mut Context<..>`, every method in `coordinator/ui_host.rs`, and every `AppCoordinator` method, except one that is
+only called from background closures.
+
+**What it follows.** Function paths, through imports, re-exports, `#[path]` modules and `include!`. Methods, when the
+receiver's type can be read from a field, a parameter, a variable, a closure or match binding, or what another function
+returns. If the type is unknown, it follows the method only when one type in the workspace has a method with that name and
+number of arguments. A closure counts as part of the function that creates it. It drops chains that would need two operating systems at once, such as `macos.rs` calling `linux.rs`.
+
+**What it skips.** Test code, and closures handed to another thread. `tools/lint-rules/utils/background-arguments.yml`
+lists the functions that do that. Add a new helper there when you write one, after checking that it never runs the closure
+on the caller's thread.
+
+**What counts as blocking.** The `blocking-call` util, shared with the pattern rules, plus `blocking-call-on-value`, which
+only this check uses: `path.exists()`, `file.metadata()`, `write_all`, `child.wait()`, `thread.join()` and similar. A
+`status()` or `output()` counts only on a command, `is_file()` doesn't count on metadata already read, and nothing
+followed by `.await` counts.
+
+**Accepted calls** live in `tools/lint-rules/reach-allow.txt`, one line per function:
+
+```
+<file>::<function> <calls> <reason>
+crates/ardia-app/src/report.rs::files_of metadata*2 small draft files of the problem report the person is writing (#13501)
+```
+
+`<calls>` names every blocking call in that function. The list must match exactly on a full scan. A new call in a listed
+function fails, and so does an entry or a call that is gone, so remove what you fixed. The error prints the function's
+current calls. Prefer moving the work to a worker over adding an entry; an entry needs a reason or an issue.
+
+```sh
+node scripts/lint-render-reach.mjs                          # the check, about 5 seconds
+node scripts/lint-render-reach.mjs --from official_plugins  # everything one function reaches, accepted or not
+node --test scripts/lint-render-reach.test.mjs              # small fixture crates run through the real script
+```
+
+**What it can't see:**
+
+- A new main-thread caller of a function that is already accepted. The entry covers the function, whoever calls it.
+- Calls inside macros, such as `format!(.., read(path))`.
+- Functions passed by name, such as `.map(load)`, and work done by a `Drop`.
+- Jobs that `run_off_main` runs on the caller's thread, which it does only when no worker thread can be started or the app
+  has no spawner yet.
+- A method whose receiver has an unknown type, if several types share its name or it is a common name such as `get` or
+  `load` (`standardMethods` in the script).
+- Main-thread entry points outside the list above, such as Objective-C delegate methods.
+- Locks held by a worker, and slow work that isn't a blocking call.
+- Two types with the same name in one crate: it follows both.
+
+It reads names and types from the source and isn't a compiler. dylint was weighed for a MIR call-graph lint and not used:
+it needs a nightly toolchain next to the pinned 1.100, rebuilds the workspace under that toolchain on every run (minutes,
+not seconds) and tracks rustc internals that change every six weeks.
 
 ## 2. Clippy
 

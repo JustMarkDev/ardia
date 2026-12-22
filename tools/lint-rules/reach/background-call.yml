@@ -1,0 +1,16 @@
+id: reach-background-call
+language: rust
+severity: hint
+message: "arguments of a call that starts background work"
+ignores:
+  - third_party/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/benches/**
+  - crates/**/examples/**
+  - crates/**/proofs/**
+  - crates/**/mock.rs
+  - crates/**/mock/**
+rule:
+  matches: background-arguments

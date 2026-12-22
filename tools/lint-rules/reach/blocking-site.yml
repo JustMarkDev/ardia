@@ -6,10 +6,13 @@ ignores:
   - third_party/**
   - crates/**/tests/**
   - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/benches/**
+  - crates/**/examples/**
+  - crates/**/proofs/**
+  - crates/**/mock.rs
+  - crates/**/mock/**
 rule:
-  all:
+  any:
     - matches: blocking-call
-    - not:
-        matches: in-background-closure
-    - not:
-        matches: in-test-code
+    - matches: blocking-call-on-value

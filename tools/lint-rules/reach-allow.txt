@@ -1,20 +1,277 @@
-crates/ardia-app/src/control_peer/macos/own_code.rs::signed_for_distribution a OnceLock caches the answer and only scratch test instances ask, through the menu and dialog test hooks
-crates/ardia-app/src/menu_test.rs::prompt_answer the scripted prompt answer file exists only in scratch test instances that set the appDialog test key
-crates/ardia-app/src/menu_test.rs::confirm_answer_titled the scripted confirm answer file exists only in scratch test instances that set the appDialog test key
-crates/ardia-app/src/plugins/v3/image_loader/file.rs::load_bounded_file_bytes runs inside the future Asset::load returns, which GPUI polls on its background executor
-crates/ardia-app/src/recorder/macos.rs::make_writer one unlink of Ardia's own scratch recording file when the user starts a recording, beside the AVAssetWriter AppKit needs on the main thread
-crates/ardia-ui/src/import/mod.rs::import_safari_export one stat of the path the user just picked in the open panel, before the import moves to its worker
-crates/ardia-ui/src/onboarding/mod.rs::refresh_tiles a stat per known browser bundle when the import source list changes, at most once per host import signal
-crates/ardia-app/src/automation_rules.rs::stamp_of one stat of the approvals file when the user approves or removes an automation rule in Settings
-crates/ardia-app/src/automations.rs::recent_link_apps one stat of link-sources.json while the Settings Automations page builds its app picker; the file is read only after it changed (#13194)
-crates/ardia-app/src/bookmark_actions.rs::export_bookmarks_of one write to the file the user just picked in the save panel (#13194)
-crates/ardia-app/src/ipc_wire.rs::answer_parsed a name match only: share_tab_with calls AppCoordinator::answer_request, not the socket thread's answer_request that waits here
-crates/ardia-app/src/meadow/mod.rs::write_page writes the bundled page once, when the user opens it
-crates/ardia-app/src/remote_control_host/store.rs::load_store read once per launch, when the user turns program control or its plugin on (#13194)
-crates/ardia-app/src/report_local.rs::app_files lists Ardia's own reports when the user exports a local copy in Settings (#13194)
-crates/ardia-app/src/report_local.rs::collect reads Ardia's own reports when the user exports a local copy in Settings (#13194)
-crates/ardia-app/src/settings_services.rs::export_bookmarks_for_settings one write to the file the user just picked in the save panel (#13194)
-crates/ardia-app/src/settings_services.rs::export_local_copy writes the local copy the user asked for in Settings (#13194)
-crates/ardia-app/src/settings_services.rs::reset_install_id removes Ardia's own local report folder when the user resets the install ID in Settings
-crates/ardia-app/src/settings_services.rs::import_passwords_csv reads the CSV the user just picked in the open panel (#13194)
-crates/ardia-app/src/system_probe/linux.rs::is_flatpak one stat of /.flatpak-info, an in-memory file of the sandbox
+crates/ardia-app/src/adopt/counts.rs::data_dir_key canonicalize prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/adopt/counts.rs::record create_dir_all+remove_file*2+rename+write_all counts a refused move of the profile, once per answer (#13501)
+crates/ardia-app/src/adopt/files.rs::open_regular metadata counts a refused move of the profile, once per answer (#13501)
+crates/ardia-app/src/adopt/files.rs::read_regular read_to_end counts a refused move of the profile, once per answer (#13501)
+crates/ardia-app/src/adopt/files.rs::real_dir symlink_metadata counts a refused move of the profile, once per answer (#13501)
+crates/ardia-app/src/adopt/platform/non_unix.rs::create_new open counts a refused move of the profile, once per answer (#13501)
+crates/ardia-app/src/adopt/platform/non_unix.rs::open_read open counts a refused move of the profile, once per answer (#13501)
+crates/ardia-app/src/adopt/platform/unix.rs::create_new open counts a refused move of the profile, once per answer (#13501)
+crates/ardia-app/src/adopt/platform/unix.rs::open_read open counts a refused move of the profile, once per answer (#13501)
+crates/ardia-app/src/app_commands.rs::save_release_notes_in_background join joins the save only under cfg!(test); the app leaves it running
+crates/ardia-app/src/automation_rules.rs::stamp_of metadata one stat of the approvals file when the user approves or removes an automation rule in Settings
+crates/ardia-app/src/automations.rs::recent_link_apps metadata one stat of link-sources.json while the Settings Automations page builds its app picker; the file is read only after it changed (#13194)
+crates/ardia-app/src/bookmark_actions.rs::export_bookmarks_of write one write to the file the user just picked in the save panel (#13194)
+crates/ardia-app/src/calendar/source.rs::raw read reads the calendar fixture, which only test instances use
+crates/ardia-app/src/close_warnings/dialog_test.rs::test_answer read_to_string+remove_file+rename+write the scripted answer file exists only in scratch test instances that set the appDialog test key
+crates/ardia-app/src/content_blocker/mod.rs::bundled_extension_in is_file one small read inside Ardia's own app bundle at launch (#13501)
+crates/ardia-app/src/content_blocker/mod.rs::bundled_version read_to_string one small read inside Ardia's own app bundle at launch (#13501)
+crates/ardia-app/src/content_blocker/scripts.rs::getrandom_bytes open+read_exact reads a few random bytes from /dev/urandom, which is in memory, once
+crates/ardia-app/src/context_menu_share.rs::remove_share_folder read_dir+remove_dir+remove_file+symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
+crates/ardia-app/src/context_menu_share.rs::remove_stale_owners read_dir+remove_dir+symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
+crates/ardia-app/src/context_menu_share.rs::save_image remove_file copies the image and cleans up old copies when the person shares it (#13501)
+crates/ardia-app/src/context_menu_share.rs::share_folders read_dir+symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
+crates/ardia-app/src/context_menu_share.rs::share_from_tab_menu remove_file*2 copies the image and cleans up old copies when the person shares it (#13501)
+crates/ardia-app/src/context_menu_share/macos.rs::clone_checked open+remove_file+symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
+crates/ardia-app/src/context_menu_share/unix.rs::copy_staged open copies the image and cleans up old copies when the person shares it (#13501)
+crates/ardia-app/src/context_menu_share/unix.rs::private_dir symlink_metadata copies the image and cleans up old copies when the person shares it (#13501)
+crates/ardia-app/src/context_menu_share/unix.rs::staged_image symlink_metadata*2 copies the image and cleans up old copies when the person shares it (#13501)
+crates/ardia-app/src/control_approvals.rs::save open+remove_file+rename+sync_all+write_all saves the approval when the person lets a program control Ardia (#13501)
+crates/ardia-app/src/control_peer/linux.rs::named_path read_link one readlink in /proc, which is in memory, once per launch
+crates/ardia-app/src/control_peer/macos.rs::guest SecCodeCopyGuestWithAttributes asks macOS whether the program is still running when the person answers its request (#13501)
+crates/ardia-app/src/control_peer/macos.rs::resolve_code_checked SecCodeCopySigningInformation+SecCodeCopyStaticCode reads Ardia's own code signature once per launch
+crates/ardia-app/src/control_peer/macos.rs::static_path SecCodeCopyPath reads Ardia's own code signature once per launch
+crates/ardia-app/src/control_peer/macos/own_code.rs::resolve_self SecCodeCopySelf reads Ardia's own code signature once per launch
+crates/ardia-app/src/control_peer/macos/own_code.rs::signed_for_distribution SecCodeCopySelf a OnceLock caches the answer and only scratch test instances ask, through the menu and dialog test hooks
+crates/ardia-app/src/coordinator/launch.rs::start_plugins join launch waits for the plugin loader that already started on a worker (#13501)
+crates/ardia-app/src/dev_hot_tokens/macos.rs::open_for_events open opens the watched theme file only in development builds
+crates/ardia-app/src/download_watch.rs::keep_downloads_in create_dir_all creates the downloads folder if it is missing (#13501)
+crates/ardia-app/src/extension_package.rs::open canonicalize+is_dir reads each extension's manifest and messages for the extension settings (#13501)
+crates/ardia-app/src/extension_package.rs::read_path_bounded symlink_metadata reads each extension's manifest and messages for the extension settings (#13501)
+crates/ardia-app/src/extensions.rs::save create_new+remove_file+rename+write_all reads the last extension count once, and saves it when it changes (#13501)
+crates/ardia-app/src/extensions.rs::saved read_to_string reads the last extension count once, and saves it when it changes (#13501)
+crates/ardia-app/src/file_arms/mod.rs::finish remove_dir_all folders for files a control client picked, which only control sessions use (#13501)
+crates/ardia-app/src/file_arms/paths.rs::private_folder create_dir_all folders for files a control client picked, which only control sessions use (#13501)
+crates/ardia-app/src/file_arms/paths.rs::remove_empty_dir remove_dir folders for files a control client picked, which only control sessions use (#13501)
+crates/ardia-app/src/folder_watch/backend.rs::flush recv_timeout runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-app/src/global_hotkey/windows.rs::start recv waits for the new shortcut thread to send its id, once
+crates/ardia-app/src/history_sync.rs::history_worker block_on waits only in tests that have no spawner; the app awaits the worker
+crates/ardia-app/src/idle_profiles/folders.rs::dir_identity_match canonicalize*2+metadata*2 compares two profile folders before profiles share data (#13501)
+crates/ardia-app/src/import/discovery.rs::firefox_profiles is_dir lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-app/src/import/discovery.rs::inside_root canonicalize*2 lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-app/src/import/paths.rs::resolves_inside canonicalize lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-app/src/import/paths.rs::windows_package_folder canonicalize*2+is_dir*2+read_dir+symlink_metadata lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-app/src/installed_apps/shims.rs::modified_at metadata lists the installed web apps when a link may belong to one; #13206 already took it off the address bar (#13501)
+crates/ardia-app/src/installed_apps/shims.rs::read_app_shim_profiles read_to_string lists the installed web apps when a link may belong to one; #13206 already took it off the address bar (#13501)
+crates/ardia-app/src/installed_apps/shims.rs::read_shim_plist read_to_string lists the installed web apps when a link may belong to one; #13206 already took it off the address bar (#13501)
+crates/ardia-app/src/installed_apps/shims.rs::scan read_dir lists the installed web apps when a link may belong to one; #13206 already took it off the address bar (#13501)
+crates/ardia-app/src/ipc/unix/folder.rs::ancestor_problem canonicalize+symlink_metadata prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/ipc/unix/folder.rs::bind_privately remove_dir+remove_file+rename+set_permissions prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/ipc/unix/folder.rs::claim_locked connect+remove_file+symlink_metadata prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/ipc/unix/folder.rs::folder_problem metadata prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/ipc/unix/folder.rs::identity symlink_metadata prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/ipc/unix/folder.rs::only_owner_can_read metadata prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/ipc/unix/folder.rs::open_lock_file open prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/ipc/unix/macos.rs::repair_owned_lock_mode symlink_metadata prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/ipc_pipe.rs::publish_slots create_new+remove_file+rename+write_all prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/meadow/mod.rs::write_page create_dir_all+read_to_string+write writes the bundled page once, when the user opens it
+crates/ardia-app/src/menu_test.rs::answer read_to_string+remove_file+rename+write the scripted answer file exists only in scratch test instances that set the appDialog test key
+crates/ardia-app/src/menu_test.rs::confirm_answer_titled read_to_string+remove_file+rename+write the scripted confirm answer file exists only in scratch test instances that set the appDialog test key
+crates/ardia-app/src/menu_test.rs::prompt_answer read_to_string+remove_file+rename+write the scripted prompt answer file exists only in scratch test instances that set the appDialog test key
+crates/ardia-app/src/middle_click_autoscroll.rs::remember metadata+remove_file+write one marker file, when the person changes the setting (#13501)
+crates/ardia-app/src/native_ui/shell/helpers.rs::reap_held wait a false match: reap_later runs this closure on its own thread
+crates/ardia-app/src/native_ui/shell/unix.rs::open_folder_with block_on+wait*2 a false match: runs in the closure reveal_with hands to its own thread
+crates/ardia-app/src/native_ui/shell/unix.rs::safe_step_chain symlink_metadata checks that the system's own open tool is safe to run (#13501)
+crates/ardia-app/src/native_ui/shell/unix.rs::safe_tool_file_under canonicalize+metadata+symlink_metadata checks that the system's own open tool is safe to run (#13501)
+crates/ardia-app/src/native_ui/shell/unix.rs::safe_tool_folder_under canonicalize+metadata checks that the system's own open tool is safe to run (#13501)
+crates/ardia-app/src/native_ui/shell/windows.rs::reveal_in_explorer symlink_metadata one check of the file before it is shown in Explorer (#13501)
+crates/ardia-app/src/net.rs::send block_on the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-app/src/new_tab_pages.rs::store_folder read_dir reads each extension's manifest and messages for the extension settings (#13501)
+crates/ardia-app/src/ntp_extras.rs::initial_extras_for_dir exists one check for the sharing file when the person changes the setting (#13501)
+crates/ardia-app/src/os_secrets/sealed_folder.rs::read_sealed is_file+metadata+open+read_to_end the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-app/src/os_secrets/sealed_folder.rs::remove_sealed remove_file the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-app/src/os_secrets/secret_service.rs::run block_on the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-app/src/plugins/after_update.rs::take_quit_stops remove_file one unlink of a plugin marker at launch or quit (#13501)
+crates/ardia-app/src/plugins/folders.rs::read_regular_capped metadata+open+read_to_end reads small plugin records when the person turns on, installs or removes a plugin, and at launch and quit (#13501)
+crates/ardia-app/src/plugins/official.rs::archive_present symlink_metadata checks the plugin's archive when the person installs or turns on an official plugin (#13501)
+crates/ardia-app/src/plugins/official.rs::lock open removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/official.rs::remove symlink_metadata*2 removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/official/archive.rs::gunzip metadata+read_exact+write_all checks the plugin's archive when the person installs or turns on an official plugin (#13501)
+crates/ardia-app/src/plugins/official/archive.rs::read_exactly read_exact checks the plugin's archive when the person installs or turns on an official plugin (#13501)
+crates/ardia-app/src/plugins/official/extract.rs::anonymous_file open+remove_file checks the plugin's archive when the person installs or turns on an official plugin (#13501)
+crates/ardia-app/src/plugins/official/extract.rs::beneath canonicalize*2 checks the plugin's archive when the person installs or turns on an official plugin (#13501)
+crates/ardia-app/src/plugins/official/extract.rs::bytes write_all checks the plugin's archive when the person installs or turns on an official plugin (#13501)
+crates/ardia-app/src/plugins/official/extract.rs::file open checks the plugin's archive when the person installs or turns on an official plugin (#13501)
+crates/ardia-app/src/plugins/official/extract.rs::sha256_file metadata+open checks an official plugin's files when the person turns it on (#13501)
+crates/ardia-app/src/plugins/official/extract.rs::snapshot metadata+open+write_all checks the plugin's archive when the person installs or turns on an official plugin (#13501)
+crates/ardia-app/src/plugins/official/tree.rs::discard remove_dir_all+rename+symlink_metadata removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/official/tree.rs::tree_pinned_as read_dir+symlink_metadata checks an official plugin's files when the person turns it on (#13501)
+crates/ardia-app/src/plugins/official/tree.rs::tree_stamp read_dir+symlink_metadata*2 checks an official plugin's files when the person turns it on (#13501)
+crates/ardia-app/src/plugins/official/tree.rs::unseal read_dir+symlink_metadata removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/official/unix.rs::remove_sealed_file remove_file removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/os_fs.rs::is_real_folder symlink_metadata removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::bin_lock open removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::is_leased read_dir+remove_file removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::lock_file open removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::names read_dir removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::older_than symlink_metadata removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::open canonicalize+metadata*2+symlink_metadata removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::places_for canonicalize removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::remove read_dir removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::remove_holding remove_file removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::resolved canonicalize+symlink_metadata removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs.rs::sweep_locked read_dir removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs/os.rs::others_can_write metadata removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs/os.rs::owned_folder metadata*2 removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs/os.rs::private_folder symlink_metadata*2 removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs/os.rs::read_launcher metadata+open+read_link+symlink_metadata removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs/os.rs::trusted_ancestor metadata*2 removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/programs/os.rs::without_links symlink_metadata*2 removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/records.rs::forget_record read_to_string removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/secrets/linux.rs::delete clear removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/secrets/linux.rs::get lookup removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/secrets/linux.rs::set store removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/secrets/macos.rs::delete delete_generic_password removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/secrets/macos.rs::get delete_generic_password removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/secrets/macos.rs::get_from get_generic_password removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/secrets/macos.rs::set set_generic_password removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/v3/crash_guard.rs::mark_healthy remove_file one unlink of a plugin marker at launch or quit (#13501)
+crates/ardia-app/src/plugins/v3/discovery.rs::broken is_dir removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/v3/discovery.rs::listed is_dir+read_dir removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/v3/event_journal.rs::flush_until recv_timeout runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-app/src/plugins/v3/event_journal.rs::open metadata+open reads the plugin event journal at launch, only when plugins aren't already loading on a worker (#13501)
+crates/ardia-app/src/plugins/v3/extension_access.rs::permissions metadata+open+read_to_end reads the plugin's extension files when the person changes its access (#13501)
+crates/ardia-app/src/plugins/v3/image_loader/file.rs::load_bounded_file_bytes metadata+open+read_to_end runs inside the future Asset::load returns, which GPUI polls on its background executor
+crates/ardia-app/src/plugins/v3/manager_delivery.rs::uninstall_official_locked remove_dir_all removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/v3/manager_ops.rs::shutdown recv_timeout runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-app/src/plugins/v3/manager_ops.rs::uninstall_locked is_dir+remove_dir_all removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/v3/programs.rs::unlink exists removing a plugin, after the person confirms it (#13501)
+crates/ardia-app/src/plugins/v3/staging.rs::inside canonicalize*2 reads the plugin's extension files when the person changes its access (#13501)
+crates/ardia-app/src/plugins/v3/staging.rs::refuse_link symlink_metadata reads the plugin's extension files when the person changes its access (#13501)
+crates/ardia-app/src/private_folder.rs::ensure create_dir_all prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/private_folder.rs::swappable_by_others symlink_metadata prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/private_folder.rs::tighten metadata prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-app/src/recorder/macos.rs::make_writer remove_file one unlink of Ardia's own scratch recording file when the user starts a recording, beside the AVAssetWriter AppKit needs on the main thread
+crates/ardia-app/src/remote_control_host/store.rs::load_store read read once per launch, when the user turns program control or its plugin on (#13194)
+crates/ardia-app/src/report.rs::ensure_draft_dir create_dir_all+is_dir small draft files of the problem report the person is writing (#13501)
+crates/ardia-app/src/report.rs::files_of metadata*2 small draft files of the problem report the person is writing (#13501)
+crates/ardia-app/src/report.rs::install_id read small draft files of the problem report the person is writing (#13501)
+crates/ardia-app/src/report.rs::remove_quietly remove_file small draft files of the problem report the person is writing (#13501)
+crates/ardia-app/src/report.rs::reset remove_dir_all small draft files of the problem report the person is writing (#13501)
+crates/ardia-app/src/report.rs::restore_draft_once exists small draft files of the problem report the person is writing (#13501)
+crates/ardia-app/src/saved_history.rs::generation_of read_to_string the saved Back history check when a tab's page is made; the fix for #13392 removes it for new tabs
+crates/ardia-app/src/saved_history.rs::restore_saved_history metadata the saved Back history check when a tab's page is made; the fix for #13392 removes it for new tabs
+crates/ardia-app/src/saved_history.rs::retire_history_file remove_file+rename+symlink_metadata renames or deletes one saved history file after its tab came back under a new id (#13501)
+crates/ardia-app/src/secrets.rs::for_instance keychain opens the keychain item for live accounts once at launch (#13501)
+crates/ardia-app/src/secrets.rs::for_launch keychain opens the keychain item for live accounts once at launch (#13501)
+crates/ardia-app/src/secrets/linux.rs::delete clear the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-app/src/secrets/linux.rs::read lookup the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-app/src/secrets/linux.rs::set store the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-app/src/secrets/macos.rs::delete delete_generic_password the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-app/src/secrets/macos.rs::read get_generic_password the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-app/src/secrets/macos.rs::set set_generic_password the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-app/src/settings_services.rs::export_bookmarks_for_settings write one write to the file the user just picked in the save panel (#13194)
+crates/ardia-app/src/settings_services.rs::import_passwords_csv read_to_string reads the CSV the user just picked in the open panel (#13194)
+crates/ardia-app/src/system_probe/linux.rs::is_flatpak exists one stat of /.flatpak-info, an in-memory file of the sandbox
+crates/ardia-app/src/system_probe/linux_login.rs::create_temp_autostart_file open writes the login entry when the person changes the setting (#13501)
+crates/ardia-app/src/system_probe/linux_login.rs::is_executable_file metadata*2 writes the login entry when the person changes the setting (#13501)
+crates/ardia-app/src/system_probe/linux_login.rs::linux_set_open_at_login_in canonicalize+create_dir_all+remove_file*3+rename+sync_all+write_all writes the login entry when the person changes the setting (#13501)
+crates/ardia-app/src/system_state/linux.rs::power_state read_dir reads /proc and /sys, which are in memory, when the system state isn't being watched
+crates/ardia-app/src/webkit/notifications.rs::settle remove_file removes a notification's temporary icon (#13501)
+crates/ardia-content-rules/src/lib.rs::read_settings read reads the saved Back history when a WebKit tab opens or is duplicated (#13501)
+crates/ardia-fs/src/atomic/platform/mod.rs::directory_path read_link reads each extension's manifest and messages for the extension settings (#13501)
+crates/ardia-fs/src/beneath.rs::replace sync_all+write_all part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-fs/src/beneath_windows.rs::checked_file GetFileType part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-fs/src/beneath_windows.rs::dispose SetFileInformationByHandle part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-fs/src/beneath_windows.rs::entry ReOpenFile+metadata part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-fs/src/beneath_windows.rs::file_identity GetFileInformationByHandleEx part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-fs/src/beneath_windows.rs::file_stamp GetFileInformationByHandleEx+metadata checks the plugin's archive when the person installs or turns on an official plugin (#13501)
+crates/ardia-fs/src/beneath_windows.rs::metadata_at metadata part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-fs/src/beneath_windows.rs::open_for_security open removing a plugin, after the person confirms it (#13501)
+crates/ardia-fs/src/beneath_windows.rs::open_root metadata+open part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-fs/src/beneath_windows.rs::rename_entry sleep part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-fs/src/beneath_windows.rs::reparse_tag GetFileInformationByHandleEx part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-fs/src/beneath_windows.rs::write_atomic sync_all+write_all part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-fs/src/durable.rs::create_folders create_dir_all+is_dir+remove_dir reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable.rs::execute remove_file+write_all reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable.rs::publish remove_file reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable.rs::read_bounded read_to_end reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable.rs::stage_backup remove_file+sync_all+write_all reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable/other.rs::new_file open reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable/other.rs::replace rename reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable/unix.rs::new_file open reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable/unix.rs::replace rename reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable/unix.rs::sync_folder open+sync_all runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-fs/src/durable/windows.rs::new_file open reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable/windows.rs::rename_over_readers SetFileInformationByHandle reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/durable/windows.rs::replace sync_all reads or repairs the hook approvals file when a link is decided; the fix for #13392 moves it
+crates/ardia-fs/src/fs_modes/non_unix.rs::set_file_mode metadata checks the plugin's archive when the person installs or turns on an official plugin (#13501)
+crates/ardia-fs/src/fs_modes/non_unix.rs::set_mode metadata+set_permissions removing a plugin, after the person confirms it (#13501)
+crates/ardia-fs/src/fs_modes/unix.rs::set_mode set_permissions removing a plugin, after the person confirms it (#13501)
+crates/ardia-fs/src/opened_file.rs::open metadata reads the program approvals before an approved program goes on (#13501)
+crates/ardia-fs/src/opened_file.rs::read_limited metadata+read_to_end reads the program approvals before an approved program goes on (#13501)
+crates/ardia-fs/src/opened_file/non_unix.rs::open open+symlink_metadata reads the program approvals before an approved program goes on (#13501)
+crates/ardia-fs/src/opened_file/unix.rs::open open reads the program approvals before an approved program goes on (#13501)
+crates/ardia-fs/src/posix/text.rs::read_lossy read reads /proc and /sys, which are in memory, when the system state isn't being watched
+crates/ardia-fs/src/windows_cloud.rs::hydrate_cloud_placeholder open saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-import-readers/src/firefox.rs::session_file metadata lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/firefox.rs::session_problem metadata lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/lib.rs::open_regular metadata lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/lib.rs::read_regular read_to_end lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/platform/macos/safari.rs::has_access exists+open one check that Safari's folder can be read, while importing (#13501)
+crates/ardia-import-readers/src/platform/unix.rs::open open lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/platform/unsupported.rs::open open lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/platform/windows.rs::open open lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/sqlite.rs::bounded_copy_chunks write_all lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/sqlite.rs::copying_to is_file+remove_dir_all*4+symlink_metadata lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/sqlite.rs::private_file open lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/zen.rs::places_workspaces exists lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/zen.rs::session_files read_dir lists and reads the other browser's profiles before the import worker starts (#13501)
+crates/ardia-import-readers/src/zip.rs::extract read_to_end reads the plugin's extension files when the person changes its access (#13501)
+crates/ardia-shell/src/runtime.rs::barrier recv_timeout waits, with a time limit, for a plugin view to finish its work (#13501)
+crates/ardia-state/src/downloads/unix.rs::without_following symlink_metadata one check of the file when a download ends (#13501)
+crates/ardia-state/src/downloads/windows.rs::of_file metadata one check of the file when a download ends (#13501)
+crates/ardia-state/src/downloads/windows.rs::opened open one check of the file when a download ends (#13501)
+crates/ardia-state/src/persistence/mod.rs::create_private_root is_dir prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-state/src/persistence/mod.rs::keep_aside_with open*3+remove_file*3+sync_all*2 saving who sent a link; #13381 moves it to a worker and removes this entry
+crates/ardia-state/src/persistence/mod.rs::open_regular metadata+open small draft files of the problem report the person is writing (#13501)
+crates/ardia-state/src/persistence/mod.rs::publish_staged_new_with remove_file*2 saving who sent a link; #13381 moves it to a worker and removes this entry
+crates/ardia-state/src/persistence/mod.rs::read read_to_end small draft files of the problem report the person is writing (#13501)
+crates/ardia-state/src/persistence/mod.rs::write_atomic open+remove_file+rename+sync_all+write_all prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-state/src/persistence/sync_folder.rs::sync_dir open+sync_all prepares the control socket's folder or pipe once at launch (#13501)
+crates/ardia-sync/src/host.rs::answer_unless_quitting recv_timeout a false match: only reached through the edit closure of queue_setting_edit, which runs on the sync settings thread
+crates/ardia-sync/src/lib.rs::shutdown_by sleep runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-sync/src/store/durable.rs::acquire create_dir_all+open locks the sync store when the person changes what syncs while sync isn't running (#13501)
+crates/ardia-sync/src/store/durable.rs::create_dir create_dir_all the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-sync/src/store/durable.rs::list read_dir saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-sync/src/store/durable.rs::open_any metadata+open runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-sync/src/store/durable.rs::open_regular metadata saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-sync/src/store/durable.rs::present symlink_metadata runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-sync/src/store/durable.rs::read_open read_to_end runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-sync/src/store/durable.rs::remove remove_file saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-sync/src/store/durable.rs::remove_dir_all remove_dir_all saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-sync/src/store/durable.rs::rename rename the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-sync/src/store/durable.rs::write_tmp write the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-sync/src/store/durable/flush_folder.rs::flush_dir open flushes a saved sync choice or secret to the disk (#13501)
+crates/ardia-sync/src/store/durable/flush_folder.rs::open_to_flush open flushes a saved sync choice or secret to the disk (#13501)
+crates/ardia-sync/src/store/durable/macos.rs::full_fsync sync_all runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-sync/src/store/durable/non_unix.rs::open_without_following open+symlink_metadata saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-sync/src/store/durable/sync.rs::full_fsync sync_all the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-sync/src/store/durable/unix.rs::open_without_following open saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-sync/src/store/durable/windows.rs::flush_dir open+sync_all the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-sync/src/store/durable/windows.rs::open_to_flush open the keychain or network wait of connecting a live account; nothing in the app sends that command today (#13501)
+crates/ardia-sync/src/store/migrate.rs::may_hold_data symlink_metadata saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-sync/src/store/migrate.rs::read_as_a_part symlink_metadata saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-sync/src/store/migrate.rs::size_on_disk symlink_metadata saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-sync/src/store/migrate.rs::unread_identity symlink_metadata saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-sync/src/store/mod.rs::registry_key canonicalize saves what the person chose to sync while sync isn't running (#13501)
+crates/ardia-telemetry/src/client.rs::enqueue_by sleep runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-telemetry/src/client.rs::persist_now recv_timeout runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-telemetry/src/client.rs::shutdown_by recv_timeout runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-telemetry/src/client.rs::shutdown_within recv_timeout runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-telemetry/src/native_crash/runs.rs::note_still_running open updates one small file's time when a page's process crashes (#13501)
+crates/ardia-ui/src/import/mod.rs::import_safari_export is_dir one stat of the path the user just picked in the open panel, before the import moves to its worker
+crates/ardia-ui/src/onboarding/mod.rs::refresh_tiles exists a stat per known browser bundle when the import source list changes, at most once per host import signal
+crates/ardia-ui/src/settings/extras.rs::password_app_needs_pairing exists looks for the password app and its small list of allowed browsers (#13501)
+crates/ardia-ui/src/settings/extras.rs::read_allowed_browsers metadata+open+read_to_end+symlink_metadata looks for the password app and its small list of allowed browsers (#13501)
+crates/ardia-ui/src/window/page_overlays.rs::dropped_file_entries metadata checks the files the person dropped on the window (#13501)
+crates/ardia-ui/src/window/page_overlays.rs::read_small_regular_file metadata+open+read_to_end checks the files the person dropped on the window (#13501)
+crates/ardia-webkit/src/certs.rs::load read+read_to_end one small WebKit settings file, read once and then kept in memory (#13501)
+crates/ardia-webkit/src/certs.rs::read_saved read part of clearing browsing data, when the person asks for it (#13501)
+crates/ardia-webkit/src/downloads/macos/destination.rs::drop_staging remove_dir_all deletes a cancelled download's temporary folder (#13501)
+crates/ardia-webkit/src/page_safety.rs::history_still_current exists reads the saved Back history when a WebKit tab opens or is duplicated (#13501)
+crates/ardia-webkit/src/page_safety.rs::restorable_snapshot read_to_string reads the saved Back history when a WebKit tab opens or is duplicated (#13501)
+crates/ardia-webkit/src/page_safety.rs::saved_by recv_timeout+sleep runs at quit, with a time limit, so nothing saved is lost
+crates/ardia-webkit/src/page_safety.rs::saved_history exists+is_file reads the saved Back history when a WebKit tab opens or is duplicated (#13501)
+crates/ardia-webkit/src/page_safety.rs::take_copied_history exists reads the saved Back history when a WebKit tab opens or is duplicated (#13501)
+crates/ardia-webkit/src/site_data.rs::with_ledger read_to_string one small WebKit settings file, read once and then kept in memory (#13501)
+crates/ardia-webkit/src/site_settings/macos.rs::rule_store create_dir_all one small WebKit settings file, read once and then kept in memory (#13501)

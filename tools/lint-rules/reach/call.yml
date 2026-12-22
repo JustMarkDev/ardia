@@ -1,0 +1,47 @@
+id: reach-call
+language: rust
+severity: hint
+message: "name of a called function or method"
+ignores:
+  - third_party/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/benches/**
+  - crates/**/examples/**
+  - crates/**/proofs/**
+  - crates/**/mock.rs
+  - crates/**/mock/**
+rule:
+  any:
+    - kind: identifier
+    - kind: field_identifier
+  not:
+    not:
+      matches: callee
+utils:
+  callee:
+    any:
+      - kind: identifier
+        any:
+          - matches: called
+          - inside:
+              kind: scoped_identifier
+              field: name
+              matches: called
+      - kind: field_identifier
+        inside:
+          kind: field_expression
+          field: field
+          matches: called
+  called:
+    any:
+      - inside:
+          kind: call_expression
+          field: function
+      - inside:
+          kind: generic_function
+          field: function
+          inside:
+            kind: call_expression
+            field: function

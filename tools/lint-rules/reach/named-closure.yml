@@ -1,0 +1,21 @@
+id: reach-named-closure
+language: rust
+severity: hint
+message: "closure kept in a variable"
+ignores:
+  - third_party/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/benches/**
+  - crates/**/examples/**
+  - crates/**/proofs/**
+  - crates/**/mock.rs
+  - crates/**/mock/**
+rule:
+  any:
+    - kind: closure_expression
+    - kind: async_block
+  inside:
+    kind: let_declaration
+    field: value

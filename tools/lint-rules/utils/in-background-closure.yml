@@ -1,22 +1,21 @@
 id: in-background-closure
 language: rust
 rule:
-  inside:
-    stopBy: end
-    any:
-      - kind: closure_expression
-      - kind: async_block
-    inside:
-      kind: arguments
-      inside:
-        kind: call_expression
-        has:
-          field: function
-          any:
-            - regex: background_spawn$
-            - regex: background_executor\(\)\s*\.spawn$
-            - regex: (^|::)thread::spawn$
-            - regex: thread::Builder[\s\S]*\.spawn$
-            - regex: (^|::)(unblock|spawn_blocking|thread_under|spawn_named|spawn_worker)$
-            - regex: \.spawn_scoped$
-            - regex: (^|::)scope$
+  not:
+    not:
+      any:
+        - inside:
+            matches: background-arguments
+        - inside:
+            kind: block
+            inside:
+              matches: background-arguments
+        - inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: (^Box::new|scheduling::background)$
+              inside:
+                matches: background-arguments
