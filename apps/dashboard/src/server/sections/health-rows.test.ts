@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CRASHED_VERSION_SQL } from "../../lib/crash-version.ts";
-import { VERSION } from "../regressions.ts";
+import { versionSql } from "../regressions.ts";
 import { earliestVersions, healthVersionRows } from "./health-rows.ts";
 
 test("a crash credited to a version with no usage in the window still gets a row, with no rate", () => {
@@ -28,7 +28,7 @@ test("a crash credited to a version with no usage in the window still gets a row
 
 test("a crash with no version is never credited to the build that sent it", () => {
   assert.match(CRASHED_VERSION_SQL, /LogAttributes\['source'\] = 'native_crash', 'unknown', toString\(AppVersion\)\)$/);
-  assert.ok(VERSION.includes(CRASHED_VERSION_SQL));
+  assert.ok(versionSql(new Map()).includes(CRASHED_VERSION_SQL));
 });
 
 test("an unknown version sorts last and is never where a crash began", () => {

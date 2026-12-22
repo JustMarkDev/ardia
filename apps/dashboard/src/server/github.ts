@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { isDev, serverEnv } from "./env";
+import { isDev, serverEnv } from "./env.ts";
 
-const REPO = "ardia-browser/ardia";
+export const REPO = "ardia-browser/ardia";
 const TTL_MS = 10 * 60_000;
 const DAY_MS = 86_400_000;
 
@@ -46,7 +46,7 @@ function token(): Promise<string | undefined> {
   return devToken;
 }
 
-export async function gh(path: string, accept = "application/vnd.github+json") {
+export async function gh(path: string, accept = "application/vnd.github+json", timeoutMs = 20_000) {
   const auth = await token();
   const res = await fetch(`https://api.github.com/${path}`, {
     headers: {
@@ -55,7 +55,7 @@ export async function gh(path: string, accept = "application/vnd.github+json") {
       "X-GitHub-Api-Version": "2022-11-28",
       ...(auth ? { Authorization: `Bearer ${auth}` } : {}),
     },
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`GitHub ${res.status} on ${path.split("?")[0]}`);
   return { body: (await res.json()) as unknown, remaining: Number(res.headers.get("x-ratelimit-remaining") ?? NaN) };

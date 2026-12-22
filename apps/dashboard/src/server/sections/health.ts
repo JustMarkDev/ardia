@@ -1,6 +1,7 @@
-import { CRASHED_VERSION_SQL } from "../../lib/crash-version";
+import { crashedVersionSql } from "../../lib/crash-version";
 import { DATA_START_MS, windowFor, type RangeKey } from "../../lib/range";
 import { compareVersions } from "../../lib/versions";
+import { buildVersions } from "../build-versions";
 import { num, query, str } from "../clickhouse";
 import { APP_EVENTS_SQL, OTEL_APP_SOURCE, at, otelDateSpan, otelLogs } from "../sql";
 import { earliestVersions, healthVersionRows } from "./health-rows";
@@ -16,6 +17,7 @@ const VALUE = `substring(coalesce(nullIf(JSONExtractString(LogAttributes['$excep
 export async function healthVersions(range: RangeKey, signal?: AbortSignal) {
   const w = windowFor(range);
   const version = `if(AppVersion = '', 'unknown', toString(AppVersion)) AS v`;
+  const { builds, problem: buildsProblem } = await buildVersions();
   const [usage, crashes] = await Promise.all([
     query(
       `SELECT v, uniq(DistinctId), countIf(launched), countIf(unclean), uniqIf(DistinctId, unclean), countIf(all_launched)
@@ -32,7 +34,7 @@ export async function healthVersions(range: RangeKey, signal?: AbortSignal) {
       signal,
     ),
     query(
-      `SELECT ${CRASHED_VERSION_SQL} AS v, ${MECHANISM} = 'native_crash' AS native, ${TYPE} AS type,
+      `SELECT ${crashedVersionSql(builds)} AS v, ${MECHANISM} = 'native_crash' AS native, ${TYPE} AS type,
          if(native, arrayStringConcat(arraySlice(arrayCompact(arrayMap(${FRAME_NAME}, ${OWN_FRAMES})), 1, 3), ' ← '), ${VALUE}) AS signature,
          count(), countIf(Timestamp >= ${at(w.start)}), uniq(DistinctId), uniqIf(DistinctId, Timestamp >= ${at(w.start)}),
          min(toUnixTimestamp64Milli(Timestamp)), max(toUnixTimestamp64Milli(Timestamp)),
@@ -117,6 +119,7 @@ export async function healthVersions(range: RangeKey, signal?: AbortSignal) {
 
   return {
     start: w.start,
+    buildsProblem,
     users: total ? num(total[1]) : 0,
     launches: total ? num(total[2]) : 0,
     unclean: total ? num(total[3]) : 0,

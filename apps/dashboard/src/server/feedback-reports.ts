@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+import { crashedVersionSql } from "../lib/crash-version";
 import { identityOf } from "../lib/identity";
+import { buildVersions } from "./build-versions";
 import { num, query, str, type QueryParams } from "./clickhouse";
 import { isDev, serverEnv } from "./env";
 import { feedbackFileBases } from "./feedback-files";
@@ -170,6 +172,7 @@ async function histories(people: string[], since: number, signal?: AbortSignal):
   const ids = people.filter((p) => /^[\w-]{6,64}$/.test(p));
   if (!ids.length) return out;
   const params = { ids: ids.join(",") };
+  const { builds } = await buildVersions();
   const [versions, exceptions] = await Promise.all([
     query(
       `SELECT DistinctId, groupUniqArray(toString(AppVersion)) FROM ${otelLogs(since)}
@@ -180,7 +183,7 @@ async function histories(people: string[], since: number, signal?: AbortSignal):
       params,
     ),
     query(
-      `SELECT DistinctId, toUnixTimestamp64Milli(Timestamp), if(LogAttributes['crashed_version'] != '', LogAttributes['crashed_version'], toString(AppVersion)), ${EXCEPTION_TYPE}
+      `SELECT DistinctId, toUnixTimestamp64Milli(Timestamp), ${crashedVersionSql(builds)}, ${EXCEPTION_TYPE}
        FROM ${otelLogs(since - 86_400_000)}
        WHERE Event = '$exception' AND ${OTEL_VALID} AND DistinctId IN splitByChar(',', {ids:String}) AND ${otelDateSpan(since - 86_400_000)}
        ORDER BY Timestamp

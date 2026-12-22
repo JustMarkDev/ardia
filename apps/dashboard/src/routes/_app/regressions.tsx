@@ -95,6 +95,7 @@ function RegressionsPage() {
           ) : null}
         </div>
       </PageHeader>
+      {d?.buildsProblem ? <p className="text-xs text-muted-foreground">{d.buildsProblem}</p> : null}
 
       <Card className="grid grid-cols-2 gap-x-4 gap-y-5 px-4 py-4 shadow-none sm:grid-cols-4 sm:px-5">
         <Loaded query={query} skeleton={<StatsSkeleton count={4} />} className="contents">

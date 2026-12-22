@@ -147,6 +147,41 @@ test("a crash belongs to the version that crashed, and rates count everyone seen
   assert.ok(crashed.includes(`SELECT ${version} AS build`) && crashed.includes(`WHERE ${rows}`), "whoever counts as crashed on a build is one of its people");
 });
 
+test("crashes and the people who had them are both picked and named by build ID", () => {
+  const builds = new Map([["a12873d9-0b4f-311a-8f79-151809b3966a", "0.2.53-nightly.2"]]);
+  for (const sql of [crashesSql, peopleSql]) {
+    const byBuild = sql(["0.2.53-nightly.3"], 24, builds);
+    assert.equal(byBuild.split("transform(").length, 3, "named and picked");
+    assert.match(byBuild, /AND transform\(.*\) IN \('0\.2\.53-nightly\.3'\)/);
+  }
+});
+
+test("a crash whose report names a newer version counts for the build that ran, and says so", async () => {
+  const [now, was, id] = ["0.2.53-nightly.3", "0.2.53-nightly.2", "a12873d9-0b4f-311a-8f79-151809b3966a"];
+  const asked = [];
+  const answers = [
+    [/GROUP BY app_version$/, [[now, "100"], [was, "100"]]],
+    [/^SELECT DISTINCT app_version/, [[now], [was], ["0.2.52"]]],
+    [/ AS ran, count/, [[now, was, "1", "1"], ["unknown", was, "2", "1"]]],
+    [/./, []],
+  ];
+  const query = async (sql) => {
+    asked.push(sql);
+    return answers.find(([match]) => match.test(sql))[1];
+  };
+  const resolver = async (versions) => {
+    assert.deepEqual(versions, [now, was, "0.2.52"]);
+    return new Map([[id, was]]);
+  };
+  const found = await topCauses({ query, resolver });
+  const byBuild = asked.filter((sql) => sql.includes(`['${id}'], ['${was}']`));
+  assert.equal(byBuild.length, 3, "the crashes, the people and the mismatches all go by build ID");
+  const text = report(found);
+  assert.match(text, /1 crash from 0\.2\.53-nightly\.2 by build ID, though the report says 0\.2\.53-nightly\.3/);
+  assert.match(text, /2 crashes from 0\.2\.53-nightly\.2 by build ID, though the report says unknown/);
+  assert.match(report(await topCauses({ query })), /No published build IDs were read/);
+});
+
 test("how a page ended is not why it ended", () => {
   assert.equal(failureCause({ event: "page_process_gone", reason: "killed" }).actionable, false);
   assert.equal(failureCause({ event: "page_process_gone", reason: "launchFailed" }).actionable, true);

@@ -45,6 +45,7 @@ function ErrorsPage() {
           </Label>
         </div>
       </PageHeader>
+      {exceptions.data?.buildsProblem ? <p className="text-xs text-muted-foreground">{exceptions.data.buildsProblem}</p> : null}
 
       <Card className="px-4 py-4 shadow-none sm:px-5">
         <Loaded query={exceptions} skeleton={<div className="grid grid-cols-2 gap-x-4 gap-y-5 lg:grid-cols-4"><StatsSkeleton count={4} /></div>}>
@@ -197,6 +198,7 @@ function GroupDetail({ group }: { group: Group }) {
             <div className="flex flex-wrap gap-x-5 gap-y-1 text-muted-foreground">
               <span className="text-foreground">{formatDateTime(o.at)}</span>
               {o.version ? <span className="font-mono">{o.version}</span> : null}
+              {o.reported ? <span>by its build ID; the report says {o.reported}</span> : null}
               {o.person && group.where !== "site" ? <PersonInline id={o.person} /> : null}
               {o.platform ? <span>{o.platform}</span> : null}
               {o.level ? <span>{o.level}</span> : null}

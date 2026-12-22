@@ -33,6 +33,7 @@ function HealthPage() {
         title="Health"
         description={`${rangeSentence(range)}. Opt-in app telemetry: unclean exits come from the next launch's report on the previous session, crashes from the crash reporter. Rates are per opted-in user, so they're a sample.`}
       />
+      {health.data?.buildsProblem ? <p className="text-xs text-muted-foreground">{health.data.buildsProblem}</p> : null}
       <Card className="grid grid-cols-2 gap-x-4 gap-y-5 px-4 py-4 shadow-none sm:grid-cols-3 sm:px-5 xl:grid-cols-5">
         <Loaded query={health} skeleton={<StatsSkeleton count={5} />} className="contents">
           {(h) => <Summary h={h} />}

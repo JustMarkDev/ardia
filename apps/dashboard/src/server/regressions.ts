@@ -1,7 +1,8 @@
-import { CRASHED_VERSION_SQL } from "../lib/crash-version.ts";
+import { crashedVersionSql, type BuildVersions } from "../lib/crash-version.ts";
 import { identityOf } from "../lib/identity";
 import { THRESHOLDS } from "../lib/thresholds";
 import { compareVersions, isNightly } from "../lib/versions";
+import { buildVersions } from "./build-versions";
 import { num, query, str } from "./clickhouse";
 import { OTEL_APP_SOURCE, otelLogs, otelRecentDays } from "./sql";
 
@@ -50,12 +51,12 @@ const USABLE = "toFloat64OrZero(LogAttributes['usable_ms'])";
 const WARM_LAUNCH = "(LogAttributes['first_of_version'] = 'false' AND LogAttributes['cold'] != 'true')";
 const FIRST_COLD_LAUNCH = "(LogAttributes['first_of_version'] = 'false' AND LogAttributes['cold_nth'] = '1')";
 const STORE_WRITE = "toFloat64OrZero(if(LogAttributes['write_p95_ms'] != '', LogAttributes['write_p95_ms'], LogAttributes['write_ms_p95']))";
-export const VERSION = `if(Event = '$exception', ${CRASHED_VERSION_SQL}, toString(AppVersion))`;
+export const versionSql = (builds: BuildVersions) => `if(Event = '$exception', ${crashedVersionSql(builds)}, toString(AppVersion))`;
 
-const samples = () => `
+const samples = (builds: BuildVersions) => `
   SELECT v, DistinctId AS distinct_id, t.1 AS metric, t.2 AS x
   FROM (
-    SELECT ${VERSION} AS v, DistinctId,
+    SELECT ${versionSql(builds)} AS v, DistinctId,
       arrayJoin(multiIf(
         Event = 'perf_journeys', [('j2', toFloat64OrZero(LogAttributes['j2_typeable_p95'])), ('j3', toFloat64OrZero(LogAttributes['j3_total_p95'])), ('j4', toFloat64OrZero(LogAttributes['j4_fcp_p95']))],
         Event = 'perf_launch', [('launch_warm', if(${WARM_LAUNCH} AND ${USABLE} < 600000, ${USABLE}, 0)), ('launch_cold1', if(${FIRST_COLD_LAUNCH} AND ${USABLE} < 600000, ${USABLE}, 0))],
@@ -70,7 +71,7 @@ const samples = () => `
     FROM ${otelLogs(Date.now() - LOOKBACK_DAYS * 86_400_000)}
     WHERE ${OTEL_APP_SOURCE} AND ${otelRecentDays(LOOKBACK_DAYS)}
       AND Event IN ('perf_journeys', 'perf_launch', 'perf_memory', 'telemetry_local_store', 'app_launched', '$exception', 'page_process_gone')
-      AND (AppVersion IN ({latest:String}, {previous:String}) OR (Event = '$exception' AND LogAttributes['crashed_version'] IN ({latest:String}, {previous:String})))
+      AND (AppVersion IN ({latest:String}, {previous:String}) OR (Event = '$exception' AND ${crashedVersionSql(builds)} IN ({latest:String}, {previous:String})))
   )
   WHERE v IN ({latest:String}, {previous:String}) AND t.2 > 0`;
 
@@ -113,12 +114,13 @@ export async function getRegressions(input: { channel: Channel; latest?: string;
   const latest = input.latest && known.has(input.latest) ? input.latest : versions[0]?.version ?? null;
   const older = versions.filter((v) => latest && compareVersions(v.version, latest) < 0);
   const previous = input.previous && known.has(input.previous) && latest && compareVersions(input.previous, latest) < 0 ? input.previous : older[0]?.version ?? null;
-  if (!latest || !previous) return { channel: input.channel, versions, latest, previous, sessions: { latest: 0, previous: 0 }, people: { latest: 0, previous: 0 }, rows: [] as RegressionRow[] };
+  if (!latest || !previous) return { channel: input.channel, versions, latest, previous, buildsProblem: "", sessions: { latest: 0, previous: 0 }, people: { latest: 0, previous: 0 }, rows: [] as RegressionRow[] };
 
   const params = { latest, previous };
+  const { builds, problem: buildsProblem } = await buildVersions();
   const [byVersion, byPerson] = await Promise.all([
-    query(`SELECT v, metric, count(), quantiles(0.5, 0.95)(x), uniq(distinct_id) FROM (${samples()}) GROUP BY v, metric`, signal, undefined, params),
-    query(`SELECT metric, distinct_id, count(), quantiles(0.5, 0.95)(x) FROM (${samples()}) WHERE v = {latest:String} GROUP BY metric, distinct_id`, signal, undefined, params),
+    query(`SELECT v, metric, count(), quantiles(0.5, 0.95)(x), uniq(distinct_id) FROM (${samples(builds)}) GROUP BY v, metric`, signal, undefined, params),
+    query(`SELECT metric, distinct_id, count(), quantiles(0.5, 0.95)(x) FROM (${samples(builds)}) WHERE v = {latest:String} GROUP BY metric, distinct_id`, signal, undefined, params),
   ]);
 
   const cell = (v: string, metric: string) => {
@@ -187,6 +189,7 @@ export async function getRegressions(input: { channel: Channel; latest?: string;
   });
 
   return {
+    buildsProblem,
     channel: input.channel,
     versions,
     latest,
