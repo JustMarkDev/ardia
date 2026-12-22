@@ -727,7 +727,7 @@ fn tell_safe_mode(on: bool, cx: &mut App) {
 fn latch(cx: &mut App) {
     inspection::reset(cx);
     edit(cx, SlotTable::latch);
-    crate::keybindings::plugins::cancel_pending(cx);
+    crate::keybindings::plugins::cancel_pending(None, cx);
 }
 
 fn unlatch(cx: &mut App) -> bool {

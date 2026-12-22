@@ -19,10 +19,10 @@ fn appkit_shortcut(shortcut: &shortcuts::Shortcut) -> Shortcut {
 }
 
 pub fn apply_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
-    apply_shortcuts_on(bar, map, &ShiftLayer::us());
+    apply_shortcuts_on(bar, map, &ShiftLayer::us(), false);
 }
 
-fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
+fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap, windowless: bool) {
     use ardia_engine::macos::menu::MenuItem;
 
     fn walk(
@@ -30,6 +30,7 @@ fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
         map: &ShortcutMap,
         seen: &mut HashSet<String>,
         listed: &mut HashSet<String>,
+        windowless: bool,
     ) {
         let mut aliases = Vec::new();
         for item in items.iter_mut() {
@@ -48,7 +49,7 @@ fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
                     &mut standard.shortcut,
                 ),
                 MenuItem::Submenu(menu) => {
-                    walk(&mut menu.items, map, seen, listed);
+                    walk(&mut menu.items, map, seen, listed, windowless);
                     continue;
                 }
                 MenuItem::Separator => continue,
@@ -57,9 +58,13 @@ fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
                 continue;
             };
             listed.insert(id.clone());
-            *primary = keys.first().map(appkit_shortcut);
-            if keys.len() > 1 && seen.insert(id) {
-                aliases.extend(keys[1..].iter().map(|key| {
+            let aliases_needed = keys.len() > 1 && seen.insert(id.clone());
+            let mut menu_keys = keys.iter().filter(|key| {
+                windowless || !crate::mac_switcher_keys::option_character_command(&id, key)
+            });
+            *primary = menu_keys.next().map(appkit_shortcut);
+            if aliases_needed {
+                aliases.extend(menu_keys.map(|key| {
                     let mut alias = item.clone();
                     match &mut alias {
                         MenuItem::Command(command) => {
@@ -84,7 +89,7 @@ fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
     let mut seen = HashSet::new();
     let mut listed = HashSet::new();
     for menu in &mut bar.menus {
-        walk(&mut menu.items, map, &mut seen, &mut listed);
+        walk(&mut menu.items, map, &mut seen, &mut listed, windowless);
     }
     let mut taken: Vec<Shortcut> = bar
         .commands()
@@ -107,6 +112,9 @@ fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
             continue;
         }
         for key in map.bindings(id) {
+            if !windowless && crate::mac_switcher_keys::option_character_command(id, key) {
+                continue;
+            }
             let shortcut = appkit_shortcut(key);
             if taken.contains(&shortcut) {
                 continue;
@@ -130,8 +138,13 @@ fn apply_resolved_shortcuts(bar: &mut MenuBar, map: &ShortcutMap) {
     }
 }
 
-pub fn apply_shortcuts_on(bar: &mut MenuBar, map: &ShortcutMap, layer: &ShiftLayer) {
-    apply_resolved_shortcuts(bar, map);
+pub fn apply_shortcuts_on(
+    bar: &mut MenuBar,
+    map: &ShortcutMap,
+    layer: &ShiftLayer,
+    windowless: bool,
+) {
+    apply_resolved_shortcuts(bar, map, windowless);
     add_shift_aliases(bar, layer);
 }
 

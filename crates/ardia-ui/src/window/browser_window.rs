@@ -286,18 +286,19 @@ fn plugin_key_interceptor(
     cx: &mut Context<BrowserWindowView>,
 ) -> Subscription {
     let me = window.window_handle().window_id();
-    let intercepted = {
-        let window_id = window_id.clone();
-        cx.intercept_keystrokes(move |event, window, cx| {
-            if !event.is_held && take_plugin_key(me, &window_id, &event.keystroke, window, cx) {
-                cx.stop_propagation();
-            }
-        })
-    };
+    let id = window_id.clone();
+    let intercepted = cx.intercept_keystrokes(move |event, window, cx| {
+        if !event.is_held && take_plugin_key(me, &id, &event.keystroke, window, cx) {
+            cx.stop_propagation();
+        }
+    });
     let before_page = cx.take_keys_before_native_views(move |event, window, cx| {
         !event.is_held && take_plugin_key(me, &window_id, &event.keystroke, window, cx)
     });
-    Subscription::join(intercepted, before_page)
+    let interrupted = window.on_key_sequence_interrupted(move |_, cx| {
+        keybindings::plugins::cancel_pending(Some(me), cx);
+    });
+    Subscription::join(Subscription::join(intercepted, before_page), interrupted)
 }
 
 fn take_plugin_key(

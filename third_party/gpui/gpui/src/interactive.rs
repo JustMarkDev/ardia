@@ -922,6 +922,8 @@ pub enum PlatformInput {
     KeyDown(KeyDownEvent),
     /// A key was released.
     KeyUp(KeyUpEvent),
+    #[allow(missing_docs)]
+    KeySequenceInterrupted,
     /// The keyboard modifiers were changed.
     ModifiersChanged(ModifiersChangedEvent),
     /// The mouse was pressed.
@@ -954,6 +956,7 @@ pub enum PlatformInput {
 impl PlatformInput {
     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
         match self {
+            PlatformInput::KeySequenceInterrupted => None,
             PlatformInput::KeyDown { .. } => None,
             PlatformInput::KeyUp { .. } => None,
             PlatformInput::ModifiersChanged { .. } => None,
@@ -974,6 +977,7 @@ impl PlatformInput {
 
     pub(crate) fn keyboard_event(&self) -> Option<&dyn Any> {
         match self {
+            PlatformInput::KeySequenceInterrupted => None,
             PlatformInput::KeyDown(event) => Some(event),
             PlatformInput::KeyUp(event) => Some(event),
             PlatformInput::ModifiersChanged(event) => Some(event),
@@ -996,6 +1000,7 @@ impl PlatformInput {
     /// telemetry.
     pub fn kind_name(&self) -> &'static str {
         match self {
+            PlatformInput::KeySequenceInterrupted => "key_sequence_interrupted",
             PlatformInput::KeyDown(_) => "key_down",
             PlatformInput::KeyUp(_) => "key_up",
             PlatformInput::ModifiersChanged(_) => "modifiers_changed",

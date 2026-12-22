@@ -1398,6 +1398,14 @@ fn settings_search_finds_commands_and_counts_usage(cx: &mut TestAppContext) {
 #[cfg(target_os = "macos")]
 fn mac_settings_search_filters_shortcuts_lists_app_menu_and_reveals_rows(cx: &mut TestAppContext) {
     let mut s = Win::settings_on(cx, "settings-pane:Shortcuts");
+    s.click("settings-search");
+    assert!(s.update(|v, window, cx| v.search.read(cx).is_focused(window)));
+    s.click("shortcuts-key-search");
+    assert!(s.read(|v| v.key_searching));
+    assert!(!s.update(|v, window, cx| v.search.read(cx).is_focused(window)));
+    s.keys("alt-l");
+    assert!(s.read(|v| !v.key_searching && v.shortcut_query == "⌥L"));
+    assert!(s.update(|v, _, cx| v.search_text(cx).is_empty()));
     s.click("shortcuts-key-search");
     assert!(s.read(|v| v.key_searching));
     s.keys("cmd-t");

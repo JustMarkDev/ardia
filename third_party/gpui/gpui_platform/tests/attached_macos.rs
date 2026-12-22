@@ -91,6 +91,11 @@ mod macos {
         unsafe {
             let _: () = msg_send![app, setDelegate: &*host_delegate];
         }
+        if std::env::args().any(|arg| arg == "--keyboard") {
+            keyboard_checks();
+            println!("attached_macos: keyboard checks passed");
+            return;
+        }
         if std::env::args().any(|arg| arg == "--cv-display-link") {
             cv_display_link_fallback_renders_and_handles_occlusion();
             a_frame_moves_the_traffic_lights_as_it_presents(113);
@@ -225,14 +230,18 @@ mod macos {
         a_deferred_gesture_frame_looks_for_the_pointer_as_it_presents();
         own_window_renders_its_last_scene_to_an_image();
         own_deep_color_window_draws_half_floats_without_edr();
+        keyboard_checks();
+        html_only_clipboard_reads_as_plain_text_on_the_main_thread();
+        println!("attached_macos: all checks passed");
+    }
+
+    fn keyboard_checks() {
         unhandled_text_commands_come_back_as_their_key_once();
         a_held_escape_comes_back_from_cancel_operation_still_held();
         command_key_equivalents_reach_the_keymap_before_text_commands();
-        option_delete_reaches_a_focused_page_as_its_key();
+        option_keys_reach_a_focused_page_editor();
         option_letters_reach_the_input_method_after_the_keymap_declines_them();
         a_key_down_follows_only_its_own_declined_key_equivalent();
-        html_only_clipboard_reads_as_plain_text_on_the_main_thread();
-        println!("attached_macos: all checks passed");
     }
 
     const FILM_HIDDEN_ARG: &str = "--film-hidden=";
@@ -3118,25 +3127,7 @@ mod macos {
         };
         INSERTED.with_borrow_mut(Vec::clear);
 
-        let option_s = unsafe {
-            let typed = ns_string(c"\xc3\x9f");
-            let plain = ns_string(c"s");
-            let window_number: isize = msg_send![&*host_window, windowNumber];
-            let event: *mut AnyObject = msg_send![
-                class!(NSEvent),
-                keyEventWithType: 10usize,
-                location: Point { x: 0., y: 0. },
-                modifierFlags: 1usize << 19,
-                timestamp: 0f64,
-                windowNumber: window_number,
-                context: ptr::null_mut::<AnyObject>(),
-                characters: &*typed,
-                charactersIgnoringModifiers: &*plain,
-                isARepeat: Bool::NO,
-                keyCode: 1u16
-            ];
-            Retained::retain(event).expect("a key event")
-        };
+        let option_s = option_key_event(&host_window, c"s", c"\xc3\x9f", 1);
         let performed: Bool = unsafe { msg_send![gpui_view, performKeyEquivalent: &*option_s] };
         assert!(!performed.as_bool(), "no binding takes Option+S");
         unsafe {
@@ -3156,8 +3147,18 @@ mod macos {
         drain_window_teardown(platform.as_ref());
     }
 
-    fn option_key_event(window: &AnyObject, key: &CStr, key_code: u16) -> Retained<AnyObject> {
-        let characters = ns_string(key);
+    fn option_delete_event(window: &AnyObject) -> Retained<AnyObject> {
+        option_key_event(window, c"\x7f", c"\x7f", 51)
+    }
+
+    fn option_key_event(
+        window: &AnyObject,
+        key: &CStr,
+        typed: &CStr,
+        key_code: u16,
+    ) -> Retained<AnyObject> {
+        let characters = ns_string(typed);
+        let plain = ns_string(key);
         unsafe {
             let window_number: isize = msg_send![window, windowNumber];
             let event: *mut AnyObject = msg_send![
@@ -3169,7 +3170,7 @@ mod macos {
                 windowNumber: window_number,
                 context: ptr::null_mut::<AnyObject>(),
                 characters: &*characters,
-                charactersIgnoringModifiers: &*characters,
+                charactersIgnoringModifiers: &*plain,
                 isARepeat: Bool::NO,
                 keyCode: key_code
             ];
@@ -3213,13 +3214,13 @@ mod macos {
         };
         TEXT_COMMANDS.with_borrow_mut(Vec::clear);
 
-        let first = option_key_event(&host_window, c"\x7f", 51);
+        let first = option_delete_event(&host_window);
         let performed: Bool = unsafe { msg_send![gpui_view, performKeyEquivalent: &*first] };
         assert!(
             performed.as_bool(),
             "a binding takes the first Option+Delete"
         );
-        let later = option_key_event(&host_window, c"\x7f", 51);
+        let later = option_delete_event(&host_window);
         unsafe {
             let _: () = msg_send![gpui_view, keyDown: &*later];
         }
@@ -3232,7 +3233,7 @@ mod macos {
         bound.set(false);
         keys.borrow_mut().clear();
         TEXT_COMMANDS.with_borrow_mut(Vec::clear);
-        let declined = option_key_event(&host_window, c"\x7f", 51);
+        let declined = option_delete_event(&host_window);
         let performed: Bool = unsafe { msg_send![gpui_view, performKeyEquivalent: &*declined] };
         if !performed.as_bool() {
             unsafe {
@@ -3260,14 +3261,18 @@ mod macos {
         }
     }
 
-    fn option_delete_reaches_a_focused_page_as_its_key() {
+    fn option_keys_reach_a_focused_page_editor() {
         let platform = MacPlatform::new_attached();
         let host_window = host_window(forwarding_window_class());
         let (window, gpui_view) = open_hosted(&platform, 83, &host_window, None);
         let keys = Rc::new(RefCell::new(Vec::new()));
+        let (interruptions, mut interrupt) = counter();
         window.on_input(Box::new({
             let keys = keys.clone();
             move |input| {
+                if matches!(input, PlatformInput::KeySequenceInterrupted) {
+                    interrupt();
+                }
                 if let PlatformInput::KeyDown(key_down) = input {
                     keys.borrow_mut().push(key_down.keystroke.key.clone());
                 }
@@ -3320,7 +3325,7 @@ mod macos {
         };
         TEXT_COMMANDS.with_borrow_mut(Vec::clear);
 
-        let option_delete = option_key_event(&host_window, c"\x7f", 51);
+        let option_delete = option_delete_event(&host_window);
         let performed: Bool =
             unsafe { msg_send![gpui_view, performKeyEquivalent: &*option_delete] };
         assert!(
@@ -3354,6 +3359,43 @@ mod macos {
         unsafe {
             method_setImplementation(do_command, ORIGINAL_DO_COMMAND.get());
         }
+
+        let (shortcuts, mut take_shortcut) = counter();
+        window.on_key_down_before_native_view(Box::new(move |event| {
+            if event.keystroke.modifiers.alt {
+                take_shortcut();
+                return true;
+            }
+            false
+        }));
+        let press_option_l = || unsafe {
+            let event = option_key_event(&host_window, c"l", c"@", 37);
+            let performed: Bool = msg_send![&*host_window, performKeyEquivalent: &*event];
+            performed.as_bool()
+        };
+        assert!(
+            press_option_l(),
+            "the editor gets the key before the main menu"
+        );
+        assert_eq!(text_view_string(&page), "hello @");
+        assert_eq!(shortcuts.get(), 0, "the editor gets the character first");
+        assert_eq!(interruptions.get(), 1, "typing interrupts a pending chord");
+        assert_eq!(
+            *keys.borrow(),
+            ["backspace"],
+            "the editor's character never reaches the keymap"
+        );
+
+        unsafe {
+            let _: () = msg_send![&*page, setEditable: Bool::NO];
+        }
+        let first_responder: *mut AnyObject = unsafe { msg_send![&*host_window, firstResponder] };
+        assert!(ptr::eq(first_responder, &*page));
+        assert!(press_option_l());
+        assert_eq!(shortcuts.get(), 1, "the read-only page leaves the shortcut");
+        assert_eq!(interruptions.get(), 1, "the shortcut can finish a chord");
+        assert_eq!(text_view_string(&page), "hello @");
+
         drop(attachment);
         drop(window);
         drain_window_teardown(platform.as_ref());

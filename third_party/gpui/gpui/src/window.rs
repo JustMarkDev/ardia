@@ -2711,6 +2711,7 @@ pub struct Window {
     pending_modifier: ModifierState,
     last_key_down_held: Option<bool>,
     pub(crate) pending_input_observers: SingleSubscriberSet<AnyObserver>,
+    key_sequence_interruptions: SingleSubscriberSet<AnyObserver>,
     prompt: Option<RenderablePromptHandle>,
     pub(crate) client_inset: Option<Pixels>,
     pub(crate) client_corner_radii: Corners<Pixels>,
@@ -4105,6 +4106,7 @@ impl Window {
             pending_modifier: ModifierState::default(),
             last_key_down_held: None,
             pending_input_observers: SingleSubscriberSet::new(),
+            key_sequence_interruptions: SingleSubscriberSet::new(),
             prompt: None,
             client_inset: None,
             client_corner_radii: Corners::default(),
@@ -10581,6 +10583,14 @@ impl Window {
                 self.track_pointer(back.start_position);
                 PlatformInput::BackGesture(back)
             }
+            PlatformInput::KeySequenceInterrupted => {
+                self.pending_modifier.saw_other_input = true;
+                self.clear_pending_keystrokes(cx);
+                self.key_sequence_interruptions
+                    .clone()
+                    .retain(|callback| callback(self, cx));
+                event
+            }
             PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_) => event,
         };
         crate::fast::dependencies::AmbientInput::stamp_changes(ambient, self, cx);
@@ -11335,6 +11345,18 @@ impl Window {
         if self.pending_input.take().is_some() {
             self.defer_pending_input_changed(cx);
         }
+    }
+
+    #[allow(missing_docs)]
+    pub fn on_key_sequence_interrupted(
+        &self,
+        mut callback: impl FnMut(&mut Window, &mut App) + 'static,
+    ) -> Subscription {
+        self.key_sequence_interruptions
+            .insert(Box::new(move |window, cx| {
+                callback(window, cx);
+                true
+            }))
     }
 
     /// Returns pending input that can still complete a multi-stroke key binding. Input left over

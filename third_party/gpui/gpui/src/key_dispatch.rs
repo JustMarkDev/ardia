@@ -2186,6 +2186,20 @@ mod tests {
     }
 
     #[crate::test]
+    fn interrupted_key_sequence_drops_the_prefix_without_replaying_it(cx: &mut TestAppContext) {
+        let (cx, action_count, _) = setup_pending_input_timeout_test(cx);
+        simulate_pending_binding(cx);
+        cx.update(|window, cx| {
+            assert!(window.has_pending_keystrokes());
+            window.dispatch_event(PlatformInput::KeySequenceInterrupted, cx);
+            assert!(!window.has_pending_keystrokes());
+        });
+        cx.executor().advance_clock(crate::PENDING_INPUT_TIMEOUT);
+        cx.run_until_parked();
+        assert_eq!(action_count.get(), 0);
+    }
+
+    #[crate::test]
     fn test_clearing_pending_input_invalidates_timeout_pause(cx: &mut TestAppContext) {
         let (cx, action_count, secondary_action_count) = setup_pending_input_timeout_test(cx);
         simulate_pending_binding(cx);

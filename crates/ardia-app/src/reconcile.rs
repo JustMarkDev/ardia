@@ -5772,10 +5772,11 @@ mod tests {
                         &h.app.store().snapshot(),
                         &h.window,
                         event,
+                        ardia_ui::keybindings::PageKeyReach::Reserved,
                         || true,
                     );
                     assert_eq!(
-                        in_devtools,
+                        in_devtools.as_deref(),
                         (taken && event.key_code == f8).then_some("copyUrl")
                     );
                 }
@@ -5801,6 +5802,46 @@ mod tests {
                 preflight(&rebound, shortcut.is_some());
             }
         }
+    }
+
+    #[test]
+    fn mac_page_option_shortcut_waits_for_an_unclaimed_key_when_editing_is_unknown() {
+        use ardia_engine::{HostPolicy, KeyEvent, Modifiers};
+        use ardia_state::shortcuts::Shortcut;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Mac, false);
+        let window = h.app.engine_window(&h.window).unwrap();
+        let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+        let event = KeyEvent {
+            key_code: 37,
+            characters: "@".into(),
+            characters_ignoring_modifiers: "l".into(),
+            modifiers: Modifiers::OPTION,
+            ..KeyEvent::default()
+        };
+        h.app
+            .dispatch_action(Action::SetShortcut {
+                id: "toggleSidebar".into(),
+                shortcut: Shortcut::parse_glyphs("⌥L"),
+            })
+            .unwrap();
+        h.pump_all();
+        h.app.take_effects();
+        assert_eq!(ardia_ui::UiHost::page_editing_text(&*h.app, &h.tab), None);
+        assert!(!policy.pre_handle_key(window, &event));
+        assert!(h.app.take_effects().is_empty());
+        assert!(policy.handle_key(window, &event));
+        assert!(matches!(h.app.take_effects().as_slice(),
+            [ShellEffect::RunCommand { command, .. }] if command == "toggleSidebar"
+        ));
+        assert!(!policy.handle_key(
+            window,
+            &KeyEvent {
+                modifiers: Modifiers::COMMAND,
+                ..event
+            }
+        ));
     }
 
     #[test]
@@ -5900,12 +5941,42 @@ mod tests {
                 .unwrap();
             assert!(!pre_handle(), "the disabled binding stays with the link");
             h.app
+                .dispatch_action(Action::SetShortcut {
+                    id: "returnToPinnedUrl".into(),
+                    shortcut: ardia_state::shortcuts::Shortcut::parse_glyphs("⌥L"),
+                })
+                .unwrap();
+            let option = KeyEvent {
+                key_code: 37,
+                characters: "@".into(),
+                characters_ignoring_modifiers: "l".into(),
+                modifiers: Modifiers::OPTION,
+                ..KeyEvent::default()
+            };
+            focus_link(&tab, "child", false);
+            assert!(!ardia_engine::HostPolicy::pre_handle_key(
+                &policy,
+                engine_window,
+                &option
+            ));
+            assert!(ardia_engine::HostPolicy::handle_key(
+                &policy,
+                engine_window,
+                &option
+            ));
+            h.app
+                .dispatch_action(Action::ReturnToPinnedUrl { tab: tab.clone() })
+                .unwrap();
+            visit("https://mail.test/#inbox");
+            assert!(!ardia_engine::HostPolicy::handle_key(
+                &policy,
+                engine_window,
+                &option
+            ));
+            h.app
                 .dispatch_action(Action::ResetShortcut {
                     id: "returnToPinnedUrl".into(),
                 })
-                .unwrap();
-            h.app
-                .dispatch_action(Action::ReturnToPinnedUrl { tab })
                 .unwrap();
         }
     }

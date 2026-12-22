@@ -1436,6 +1436,19 @@ fn a_key_after_a_finished_plugin_prefix_stays_with_the_focused_page(cx: &mut Tes
         vec!["demo.go".to_owned()],
         "the finished prefix still runs"
     );
+    assert!(cx.simulate_key_down_before_native_view(window, key_down("ctrl-alt-g")));
+    opened
+        .handle
+        .update(cx, |_, window, cx| {
+            window.dispatch_event(gpui::PlatformInput::KeySequenceInterrupted, cx);
+            assert!(cx.global::<PluginKeymapRegistry>().pending().is_empty());
+        })
+        .expect("the window is open");
+    assert!(
+        !cx.simulate_key_down_before_native_view(window, key_down("t")),
+        "typing in the editor broke the chord"
+    );
+    assert_eq!(fired.lock().len(), 1, "the cancelled prefix never runs");
     cx.update(|cx| {
         cx.global_mut::<PluginKeymapRegistry>()
             .unregister_owner("plugin:demo")

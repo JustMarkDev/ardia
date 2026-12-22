@@ -6,6 +6,7 @@ use ardia_engine::{
 };
 use ardia_state::WindowId;
 use ardia_state::windows::WindowKind;
+use ardia_ui::keybindings::PageKeyReach;
 
 use crate::coordinator::AppCoordinator;
 use crate::maps::ProfileOwner;
@@ -104,7 +105,7 @@ impl HostPolicy for AppPolicy {
     fn pre_handle_key(&self, window: EngineWindowId, event: &ardia_engine::KeyEvent) -> bool {
         self.coordinator.upgrade().is_some_and(|coordinator| {
             coordinator.take_mac_safe_mode_key(window, event)
-                || coordinator.take_mac_page_key(window, event)
+                || coordinator.take_mac_page_key(window, event, PageKeyReach::Reserved)
                 || coordinator.take_linux_page_shortcut(window, event)
         })
     }
@@ -116,11 +117,7 @@ impl HostPolicy for AppPolicy {
         if is_unmodified_escape(coordinator.backend(), event) {
             return coordinator.handle_unclaimed_escape(window);
         }
-        coordinator.run_page_key(
-            window,
-            event,
-            ardia_ui::keybindings::PageKeyReach::Unhandled,
-        )
+        coordinator.run_page_key(window, event, PageKeyReach::Unhandled)
     }
 
     fn window_should_close(&self, window: EngineWindowId) -> bool {
@@ -312,6 +309,7 @@ impl AppCoordinator {
         &self,
         engine_window: EngineWindowId,
         event: &ardia_engine::KeyEvent,
+        reach: PageKeyReach,
     ) -> bool {
         use ardia_engine::{EngineBackend, KeyEventKind};
 
@@ -329,13 +327,13 @@ impl AppCoordinator {
             return false;
         }
         let Some(command) =
-            crate::mac_switcher_keys::mac_page_command(self, &state, &window, event, || {
+            crate::mac_switcher_keys::mac_page_command(self, &state, &window, event, reach, || {
                 self.docked_devtools_focused(engine_window)
             })
         else {
             return false;
         };
-        if kind == WindowKind::LittleArdia && !ardia_ui::little_ardia::handles_command(command) {
+        if kind == WindowKind::LittleArdia && !ardia_ui::little_ardia::handles_command(&command) {
             return false;
         }
         if command.starts_with("tabSwitcher:") {
@@ -344,7 +342,7 @@ impl AppCoordinator {
         self.effect(crate::coordinator::ShellEffect::RunCommand {
             window,
             window_number: None,
-            command: command.to_owned(),
+            command,
             mouse_flags: None,
         });
         true
@@ -385,27 +383,26 @@ impl AppCoordinator {
             }
             return false;
         }
-        self.run_page_key(
-            engine_window,
-            event,
-            ardia_ui::keybindings::PageKeyReach::Reserved,
-        )
+        self.run_page_key(engine_window, event, PageKeyReach::Reserved)
     }
 
     fn run_page_key(
         &self,
         engine_window: EngineWindowId,
         event: &ardia_engine::KeyEvent,
-        reach: ardia_ui::keybindings::PageKeyReach,
+        reach: PageKeyReach,
     ) -> bool {
         use ardia_engine::EngineBackend;
         use ardia_state::shortcuts::Platform;
-        use ardia_ui::keybindings::PageKeyReach;
 
         let platform = match self.backend() {
             EngineBackend::Windows => Platform::Windows,
             EngineBackend::Linux => Platform::Linux,
-            EngineBackend::Mac | EngineBackend::Mock => return false,
+            EngineBackend::Mac => {
+                return event.modifiers.contains(ardia_engine::Modifiers::OPTION)
+                    && self.take_mac_page_key(engine_window, event, reach);
+            }
+            EngineBackend::Mock => return false,
         };
         let keys = crate::linux_page_keys::keystrokes(event);
         if keys.is_empty() {

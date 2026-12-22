@@ -258,7 +258,6 @@
     "crates/ardia-ui/src/keybindings.rs SAFE_MODE_KEYS",
     "crates/ardia-ui/src/keybindings.rs command_bindings",
     "crates/ardia-ui/src/keybindings.rs fixed_bindings",
-    "crates/ardia-ui/src/keybindings.rs handled_by_platform",
     "crates/ardia-ui/src/keybindings.rs primary_modifiers",
     "crates/ardia-ui/src/keybindings.rs resolve_bindings",
     "crates/ardia-ui/src/lib.rs open_onboarding_window",

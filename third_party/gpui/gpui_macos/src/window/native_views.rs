@@ -3283,7 +3283,9 @@ pub(super) unsafe fn route_send_event(
         reclaim_root_input_before_key_down(&window_state, this, event);
         if let Some(key_down) = key_down_for_native_view(&window_state, this, event) {
             let key_code: u16 = msg_send![event, keyCode];
-            if offer_key_down_before_native_view(&window_state, key_down) {
+            if native_editor_accepts_option(this, &key_down) {
+                pass_input_to_gpui(&window_state, PlatformInput::KeySequenceInterrupted);
+            } else if offer_key_down_before_native_view(&window_state, key_down) {
                 note_key_taken_before_view(&window_state, key_code, true);
                 return;
             }
@@ -3656,6 +3658,22 @@ unsafe fn key_down_for_native_view(
     }
 }
 
+fn native_editor_accepts_option(window: &AnyObject, event: &KeyDownEvent) -> bool {
+    let key = &event.keystroke;
+    if !key.modifiers.alt || !crate::fast::ime_key::printable(key) {
+        return false;
+    }
+    unsafe {
+        let responder: *mut AnyObject = msg_send![window, firstResponder];
+        let responds: Bool = msg_send![responder, respondsToSelector: sel!(inputContext)];
+        if !responds.as_bool() {
+            return false;
+        }
+        let context: *mut AnyObject = msg_send![responder, inputContext];
+        !context.is_null()
+    }
+}
+
 /// Records whether GPUI took the press of a key ahead of the native view,
 /// which decides where the key's release goes.
 fn note_key_taken_before_view(
@@ -3766,7 +3784,9 @@ pub(super) unsafe fn route_perform_key_equivalent(
             return call_super();
         };
         let delivering_key_down = window_state.lock().native_views.delivering_key_down;
+        let editing = native_editor_accepts_option(this, &key_down);
         if !delivering_key_down
+            && !editing
             && offer_key_down_before_native_view(&window_state, key_down.clone())
         {
             let key_code: u16 = msg_send![event, keyCode];
@@ -3785,8 +3805,15 @@ pub(super) unsafe fn route_perform_key_equivalent(
             performed = call_super();
         }
         window_state.lock().native_views.routing_key_equivalent = false;
+        if editing && performed.as_bool() && !delivering_key_down {
+            pass_input_to_gpui(&window_state, PlatformInput::KeySequenceInterrupted);
+        }
         if performed.as_bool() || delivering_key_down {
             return performed;
+        }
+        if editing {
+            let _: () = msg_send![this, sendEvent: event];
+            return Bool::YES;
         }
 
         // No view performed it. For a web view that means the page has already
