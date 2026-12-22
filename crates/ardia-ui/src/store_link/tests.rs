@@ -1,10 +1,11 @@
-use super::{ChangeSender, StoreChange, scoped_changes_after};
+use super::{ChangeSender, StoreChange, StoreLink, scoped_changes_after};
 use ardia_state::persistence::session::{LoadOptions, SessionData};
 use ardia_state::windows::WindowKind;
 use ardia_state::{
     Action, BrowserState, BrowserStore, ChangeSet, IdGen, Interest, TabId, Topics, Update, WindowId,
 };
 use futures::{FutureExt as _, Stream, StreamExt as _};
+use gpui::{Context, Entity, IntoElement, Render, Styled as _, TestAppContext, Window, div};
 use std::sync::Arc;
 
 fn store() -> BrowserStore {
@@ -250,4 +251,55 @@ fn a_view_built_from_an_older_revision_still_gets_the_full_push() {
     assert!(changes.next().now_or_never().is_none());
     let (_legacy, mut legacy) = scoped_changes_after(&store, Interest::Topics(Topics::ALL), None);
     assert_eq!(take(&mut legacy).topics, Topics::ALL);
+}
+
+struct Listening {
+    heard: Vec<u64>,
+    _link: StoreLink,
+}
+
+impl Render for Listening {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+struct Beside(Entity<Listening>);
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().w(gpui::px(self.0.read(cx).heard.len() as f32))
+    }
+}
+
+#[gpui::test]
+fn a_window_keeps_hearing_changes_after_another_window_that_drew_its_view_closes(
+    cx: &mut TestAppContext,
+) {
+    let store = store();
+    let listening = cx.add_window(|window, cx| Listening {
+        heard: Vec::new(),
+        _link: StoreLink::scoped(
+            &store,
+            Interest::Topics(Topics::ALL),
+            window,
+            cx,
+            |view: &mut Listening, change, _, _| view.heard.push(change.revision),
+        ),
+    });
+    cx.run_until_parked();
+    let view = listening.root(cx).expect("the window is open");
+    let beside = cx.add_window(|_, _| Beside(view.clone()));
+    cx.run_until_parked();
+    beside
+        .update(cx, |_, window, _| window.remove_window())
+        .expect("the other window is open");
+    cx.run_until_parked();
+
+    for _ in 0..2 {
+        store.replace((*store.snapshot()).clone());
+        cx.run_until_parked();
+        let last = view.read_with(cx, |view, _| view.heard.last().copied());
+        assert_eq!(last, Some(store.revision()));
+    }
 }
