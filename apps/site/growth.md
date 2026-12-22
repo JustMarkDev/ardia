@@ -201,7 +201,8 @@ owner's Mac ──▶ ardia.dev/_ch/ (read-only ClickHouse user)   ardia.dev/_re
     process, read from macOS's `Chromium Helper*.ips` reports of this copy's helpers; the process type comes from the
     crashed process's main thread name, `CrRendererMain`, `CrGpuMain`, `CrUtilityMain`). New fields: `crash_process`
     (`browser`, `renderer`, `gpu`, `utility`, `alerts`, `plugin`), `crashed_version` and `crashed_build` (the app version
-    that crashed, which is the previous one when the report is found after an update; empty for helpers),
+    that crashed, which is the previous one when the report is found after an update; on a Mac from the note Ardia
+    keeps at launch, since macOS's report can name a newer one; `crashed_build` is empty for helpers),
     `crashed_engine_version` (helpers), `crash_termination` (`SIGNAL`, `CODESIGNING`…), and since #2371
     `crash_termination_code` (the report's termination code: the signal number for `SIGNAL`),
     `crash_termination_indicator` (the system's indicator as a fixed kind, its trailing code dropped: `trace_trap`,

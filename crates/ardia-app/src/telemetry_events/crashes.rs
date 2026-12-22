@@ -39,7 +39,6 @@ pub fn crash_owner() -> ardia_telemetry::native_crash::Owner {
         executable,
         bundle,
         bundle_id: plist_string(&plist, "CFBundleIdentifier").unwrap_or_default(),
-        version: plist_string(&plist, "CFBundleShortVersionString"),
         executable_uuid: running_image_uuid(),
         helpers,
     }
@@ -73,7 +72,11 @@ pub fn crash_database(os: OsKind, profile: &Path, dump_location: Option<&Path>) 
 
 pub fn note_this_run(data_dir: &Path) {
     if let Some(started) = super::process_start_ms() {
-        native_crash::note_run(data_dir, std::process::id(), started);
+        let ran = native_crash::Ran {
+            version: Some(crate::cli::current_app_version()),
+            build: crate::updater::running_build(),
+        };
+        native_crash::note_run(data_dir, std::process::id(), started, &ran);
     }
 }
 

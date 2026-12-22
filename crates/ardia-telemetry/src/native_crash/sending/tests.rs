@@ -22,7 +22,12 @@ fn a_mac_report_read_again_after_a_full_queue_keeps_its_id() {
             .expect("time");
     }
     crate::client::tests::with_a_stopped_worker(|client, fill_all_but, sent| {
-        crate::native_crash::note_run(client.data_dir(), 700, 1_797_900_468_876);
+        crate::native_crash::note_run(
+            client.data_dir(),
+            700,
+            1_797_900_468_876,
+            &Default::default(),
+        );
         let consent = crate::consent_now();
         let report = || {
             report_new(client, &owner, dir.path(), consent.as_ref(), &|_| {

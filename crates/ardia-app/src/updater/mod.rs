@@ -108,6 +108,10 @@ pub fn build_configured_peek() -> bool {
     configured_from(platform::info_string_peek)
 }
 
+pub fn running_build() -> Option<String> {
+    platform::info_string_peek("CFBundleVersion")
+}
+
 fn configured_from(info: impl Fn(&str) -> Option<String>) -> bool {
     let feed = Updater::feed_override()
         .or_else(|| info("SUFeedURL"))
