@@ -1,9 +1,12 @@
 package com.ardia.android.media
 
+import androidx.compose.ui.graphics.ImageBitmap
 import com.ardia.android.testing.HttpsSite
+import com.ardia.android.ui.PageImageCache
 import com.ardia.browser.SystemTrust
 import com.ardia.design.HttpFaviconFetcher
 import java.io.File
+import java.lang.reflect.Proxy
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -15,7 +18,9 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import okhttp3.Dns
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,7 +46,15 @@ class MediaCardArtworkTest {
     }
 
     @Test
-    fun cardArtworkNeverLeavesHttps() {
+    fun theMiniPlayerLoadsArtworkOverHttpsOnly() {
+        assertTrue("PageImageCache { HttpFaviconFetcher(httpsOnly = true) }" in sources.getValue("Pieces.kt").substringAfter("class ArtworkCache(").substringBefore("\n}\n"))
+        val player = sources.getValue("MiniPlayer.kt")
+        assertTrue("FaviconCache.cachedArtwork(it, longestSide, isPrivate)" in player && "FaviconCache.loadArtwork(art, longestSide, isPrivate)" in player)
+        assertFalse(Regex("""FaviconCache\.(?:load|cached)\(""").containsMatchIn(player))
+    }
+
+    @Test
+    fun artworkNeverLeavesHttps() {
         val plainRequests = AtomicInteger()
         val plain = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
         val secure = HttpsSite("art.example") { path ->
@@ -75,13 +88,17 @@ class MediaCardArtworkTest {
             override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket = throw UnsupportedOperationException()
         }
         val trust = SystemTrust { secure.authorities("system:0" to "person") }
-        fun fetched(httpsOnly: Boolean, address: String): String? =
-            runBlocking { HttpFaviconFetcher(names = names, sockets = sockets, httpsOnly = httpsOnly, builder = trust::client).fetch(address)?.decodeToString() }
+        fun fetcher(httpsOnly: Boolean) = HttpFaviconFetcher(names = names, sockets = sockets, httpsOnly = httpsOnly, builder = trust::client)
+        fun fetched(httpsOnly: Boolean, address: String): String? = runBlocking { fetcher(httpsOnly).fetch(address)?.decodeToString() }
+        val image = Proxy.newProxyInstance(ImageBitmap::class.java.classLoader, arrayOf(ImageBitmap::class.java)) { _, _, _ -> null } as ImageBitmap
+        val player = PageImageCache({ _, _ -> image }) { fetcher(httpsOnly = true) }
         plain.use {
             secure.use {
                 assertEquals("secure", fetched(httpsOnly = true, "https://art.example/moved"))
                 assertNull(fetched(httpsOnly = true, "https://art.example/downgraded"))
                 assertNull(fetched(httpsOnly = true, "http://art.example/plain"))
+                assertSame(image, runBlocking { player.load("https://art.example/moved", 96) })
+                assertNull(runBlocking { player.load("https://art.example/downgraded", 96) })
                 assertEquals(0, plainRequests.get())
                 assertEquals("favicons keep following", "plain", fetched(httpsOnly = false, "https://art.example/downgraded"))
             }

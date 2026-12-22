@@ -262,6 +262,45 @@ class PageImageCacheTest {
         assertSame(image, cache.load(url, 96))
     }
 
+    private val artwork = ArtworkCache {
+        PageImageCache({ _, _ -> image.also { decoded.incrementAndGet() } }) { HttpFaviconFetcher(names = web.names, sockets = web.sockets, timeoutMillis = 30_000) }
+    }
+
+    @Test
+    fun incognitoArtworkIsForgottenWithItsSessionAndNeverSharedWithRegularTabs() = runBlocking {
+        val missing = "http://icons.example/none"
+        fun asked() = web.requested.count { it == "icons.example/none" }
+        repeat(2) { assertNull(artwork.load(missing, 96, isPrivate = true)) }
+        assertEquals("Incognito remembers within its session", 1, asked())
+        assertNull(artwork.load(missing, 96, isPrivate = false))
+        assertEquals("a regular tab learns nothing from it", 2, asked())
+        artwork.privateBrowsingEnded()
+        assertNull(artwork.load(missing, 96, isPrivate = true))
+        assertEquals("a new session starts empty", 3, asked())
+        assertNull(artwork.load(missing, 96, isPrivate = false))
+        assertEquals("regular tabs keep theirs", 3, asked())
+    }
+
+    @Test
+    fun endingIncognitoStopsItsArtworkAndLeavesRegularArtworkLoading() = runBlocking {
+        for (name in listOf("private.png", "regular.png")) web.serve("icons.example/$name", icon)
+        val held = listOf("private.png", "regular.png").associateWith { web.hold("icons.example/$it") }
+        val incognito = async(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { artwork.load("http://icons.example/private.png", 96, isPrivate = true) }
+        val regular = async(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { artwork.load("http://icons.example/regular.png", 96, isPrivate = false) }
+        for (request in held.values) assertTrue(request.arrived.await(5, TimeUnit.SECONDS))
+        artwork.privateBrowsingEnded()
+        withTimeout(5_000) { assertNull(incognito.await()) }
+        for (request in held.values) request.release.countDown()
+        withTimeout(5_000) { assertSame(image, regular.await()) }
+        assertEquals(1, decoded.get())
+    }
+
+    @Test
+    fun endingIncognitoReachesTheMiniPlayersArtwork() {
+        val source = File("src/main/kotlin/com/ardia/android/ui/Pieces.kt").readText().substringAfter("object FaviconCache {").substringBefore("\n}\n")
+        assertTrue("artwork.privateBrowsingEnded()" in source.substringAfter("fun privateBrowsingEnded()").substringBefore("suspend fun clear"))
+    }
+
     @Test
     fun aTemporaryRefusalIsAskedAgainAndAMissingIconIsNot() = runBlocking {
         for (status in listOf("408 Request Timeout", "429 Too Many Requests", "503 Service Unavailable")) {

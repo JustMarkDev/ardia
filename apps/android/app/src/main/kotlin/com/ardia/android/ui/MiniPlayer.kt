@@ -273,10 +273,10 @@ fun MiniPlayerBeside(browser: Browser, view: MiniPlayerView, visible: Boolean) {
 private fun Artwork(media: PageMediaSessionItem, tab: Tab?, size: Dp, shape: Shape) {
     val scheme = MaterialTheme.colorScheme
     val art = MiniPlayerRules.artwork(media)
-    val isPrivate = tab?.isPrivate != false
+    val isPrivate = media.isPrivate || tab?.isPrivate != false
     val longestSide = with(LocalDensity.current) { size.roundToPx() * 2 }
-    var image by remember(art, longestSide, isPrivate) { mutableStateOf<ImageBitmap?>(art?.let { FaviconCache.cached(it, longestSide, isPrivate) }) }
-    LaunchedEffect(art, longestSide, isPrivate) { if (art != null && image == null) image = FaviconCache.load(art, longestSide, isPrivate) }
+    var image by remember(art, longestSide, isPrivate) { mutableStateOf<ImageBitmap?>(art?.let { FaviconCache.cachedArtwork(it, longestSide, isPrivate) }) }
+    LaunchedEffect(art, longestSide, isPrivate) { if (art != null && image == null) image = FaviconCache.loadArtwork(art, longestSide, isPrivate) }
     Box(Modifier.size(size).clip(shape).background(scheme.onSurface.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
         val shown = image
         if (shown != null) {
