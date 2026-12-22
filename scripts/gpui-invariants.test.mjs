@@ -26,7 +26,7 @@ const withoutCommentsCache = new Map();
 const withoutComments = (text) => {
   let clean = withoutCommentsCache.get(text);
   if (clean === undefined) {
-    clean = text.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+    clean = text.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
       (token) => token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token);
     withoutCommentsCache.set(text, clean);
   }
@@ -75,7 +75,7 @@ const production = (text) => {
   const cached = productionCache.get(text);
   if (cached !== undefined) return cached;
   const code = withoutComments(text);
-  const literal = /\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g;
+  const literal = /\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\n])'/g;
   const blank = code.replace(literal, (token) => token.replace(/[^\n]/g, " "));
   let kept = "";
   let from = 0;
@@ -1239,7 +1239,7 @@ function threadImports(code) {
 }
 
 function threadTimers(source) {
-  const code = production(source).replace(/"(?:\\.|[^"\\])*"/g, '""');
+  const code = production(source).replace(/"(?:\\[\s\S]|[^"\\])*"/g, '""');
   const { threadModules, spawnNames, builderNames, sleepNames } = threadImports(code);
   const mods = threadModules.join("|");
   const builders = ["Builder", ...builderNames].join("|");
@@ -1295,7 +1295,7 @@ test("app and UI timers and loops never add a dedicated worker thread", () => {
 });
 
 function threadSleeps(source) {
-  const code = production(source).replace(/"(?:\\.|[^"\\])*"/g, '""');
+  const code = production(source).replace(/"(?:\\[\s\S]|[^"\\])*"/g, '""');
   const { threadModules, spawnNames, builderNames, sleepNames } = threadImports(code);
   const mods = threadModules.join("|");
   const bare = (names) => names.map((name) => String.raw`(?<![.:])\b${name}\s*\(`);
@@ -1313,6 +1313,9 @@ test("production code drops test modules at any indent", () => {
   const source = "fn live() {}\nmod inner {\n    #[cfg(test)]\n    mod tests {\n        fn t() { sleep(); }\n    }\n}\n";
   assert.ok(!production(source).includes("sleep"));
   assert.ok(production(source).includes("fn live"));
+  const continued = 'fn live() {}\n#[cfg(test)]\nmod tests {\n    const SQL: &str = "a \\\n        }} // b";\n    fn t() { sleep(); }\n}\nfn after() {}\n';
+  assert.ok(!production(continued).includes("sleep"), "a string continued on the next line doesn't end the test module early");
+  assert.ok(production(continued).includes("fn after"));
 });
 
 test("app and UI files that spawn threads keep their thread::sleep budget", () => {
@@ -1768,7 +1771,7 @@ test("the file icon cache reads time only from the app's injected clock", () => 
 });
 
 const ownedElementState = /(?:\.|\bWindow::)with_(?:optional_)?element_state\s*(?:::<[\s\S]*?>)?\s*\(/;
-const rustLiteral = /\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g;
+const rustLiteral = /\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\n])'/g;
 const ownedElementStateCalls = (text) => ownedElementState.test(production(text).replace(rustLiteral, (token) => token.replace(/[^\n]/g, " ")));
 
 test("GPUI draws borrow element state in place instead of moving it out and back", () => {
@@ -2373,7 +2376,7 @@ test("the corner plate rule rejects the raw page-top anchors it targets", () => 
 });
 
 function unbudgetedRows(source, horizontalByDefault = false) {
-  const code = production(source).replace(/"(?:\\.|[^"\\])*"/g, '""');
+  const code = production(source).replace(/"(?:\\[\s\S]|[^"\\])*"/g, '""');
   return [...code.matchAll(/\bdiv\(\)/g)].flatMap((match) => {
     let end = match.index + match[0].length;
     const methods = new Set();
@@ -2405,7 +2408,7 @@ test("sidebar and toolbar rows reserve width or clip horizontal overflow", () =>
 
 const opaqueWhite = new RegExp(String.raw`^(?:(?:(?:::)?gpui::)?(?:(?:Hsla::)?white\(\)|rgb\(\s*0x[fF]{6}\s*\)|rgba\(\s*0x[fF]{8}\s*\))|(?:(?:crate::primitives::theme_bridge::)?hsla\(\s*)?(?:(?:ardia_theme::)?RgbaColor::WHITE)(?:\s*,?\s*\))?)(?:\.into\(\))?$`);
 const surfaceCalls = /\.(?:bg|attach|set_background)\s*\(/g;
-const rustLiterals = /\bb?r(#*)"[\s\S]*?"\1|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\\n])'/g;
+const rustLiterals = /\bb?r(#*)"[\s\S]*?"\1|b?"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\.|[^'\\\n])'/g;
 const letHeads = /\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;]*)?=(?![=>])/g;
 const assignments = /(?<![\w.:])(\w+)\s*=(?![=>])/g;
 
@@ -2873,7 +2876,7 @@ const blankLiteralsCache = new Map();
 const blankLiterals = (code) => {
   let blanked = blankLiteralsCache.get(code);
   if (blanked === undefined) {
-    blanked = code.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g,
+    blanked = code.replace(/\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\n])'/g,
       (token) => token.replace(/[^\n]/g, " "));
     blankLiteralsCache.set(code, blanked);
   }

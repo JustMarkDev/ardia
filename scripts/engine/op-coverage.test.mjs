@@ -48,14 +48,14 @@ const OUT_OF_SCOPE_TAB_HANDLERS = {
 
 const stripComments = (text) =>
   text.replace(
-    /\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+    /\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
     (token) => (token.startsWith("/") ? token.replace(/[^\n]/g, " ") : token),
   );
 
 const production = (text) => {
   const code = stripComments(text);
   const blank = code.replace(
-    /\bb?r(#*)"[\s\S]*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])'/g,
+    /\bb?r(#*)"[\s\S]*?"\1|"(?:\\[\s\S]|[^"\\])*"|'(?:\\.|[^'\\\n])'/g,
     (token) => token.replace(/[^\n]/g, " "),
   );
   const modTest =
