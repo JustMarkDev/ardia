@@ -1,0 +1,12 @@
+id: usage-client-unlimited-send
+language: rust
+severity: error
+message: "[ardia perf] usage data must never hold up its caller: this send waits without a limit while the queue is full"
+note: "Drop and count it with deliver, give it a deadline with ask_by or enqueue_by, or put timers and schedules in the added list."
+files:
+  - crates/ardia-telemetry/src/client.rs
+rule:
+  all:
+    - pattern: $C.tx.send($$$)
+    - not:
+        matches: in-test-code

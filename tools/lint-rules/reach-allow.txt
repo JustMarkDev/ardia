@@ -344,10 +344,9 @@ crates/ardia-sync/src/store/writer.rs::read_snapshot from open read_up_to opens,
 crates/ardia-sync/src/store/writer.rs::read_snapshot from read_doc_once read_up_to at quit, saves sync's state; the deadline doesn't cover the disk flush (#13501)
 crates/ardia-sync/src/store/writer.rs::sweep_legacy from compact list+remove_dir_all opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
 crates/ardia-sync/src/vault_cloud/windows.rs::new from ubiquity hydrate_cloud_placeholder opens, migrates and saves the sync store when a choice can't wait for the sync engine: while quitting, or when its thread can't start (#13501)
-crates/ardia-telemetry/src/client.rs::enqueue_by from shutdown_by sleep at quit, waits for the usage worker for at most 3 s
-crates/ardia-telemetry/src/client.rs::persist_now from end_session recv_timeout at quit, 1 s for the answer; the send before it has no limit while the queue is full (#13501)
-crates/ardia-telemetry/src/client.rs::shutdown_by from shutdown_within recv_timeout at quit, waits for the usage worker for at most 3 s
-crates/ardia-telemetry/src/client.rs::shutdown_within from shutdown recv_timeout at quit, waits for the usage worker for at most 3 s
+crates/ardia-telemetry/src/client.rs::ask_by from persist_by recv_timeout at quit, waits for the usage worker for at most 1 s, room in the queue included
+crates/ardia-telemetry/src/client.rs::ask_by from shutdown_by recv_timeout at quit, waits for the usage worker for at most 3 s, room in the queue included
+crates/ardia-telemetry/src/client.rs::enqueue_by from ask_by sleep at quit, waits for room in the queue inside the same limit as the answer
 crates/ardia-telemetry/src/native_crash/runs.rs::note_still_running from crates/ardia-app/src/telemetry_events/crashes.rs::note_still_running open updates one small file's time when a page's process crashes (#13501)
 crates/ardia-telemetry/src/store.rs::write_atomic from crates/ardia-telemetry/src/client.rs::write_saved_now replace the usage worker writes this; the main thread only after that worker has gone
 crates/ardia-ui/src/import/mod.rs::import_safari_export from choose_safari_zip is_dir one check of the path the person picked, before the import moves to its worker (#13501)

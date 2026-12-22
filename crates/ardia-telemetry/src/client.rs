@@ -40,6 +40,7 @@ const FIRST_BACKOFF: Duration = Duration::from_secs(30);
 const PERSIST_DELAY: Duration = Duration::from_secs(2);
 const CHANNEL_CAPACITY: usize = 4096;
 const QUIT_SAVE_DEADLINE: Duration = Duration::from_secs(1);
+const LONGEST_STOP: Duration = Duration::from_secs(60);
 pub const LOCAL_KEEP_DAYS: i64 = 7;
 pub use crate::local::COUNT_EVENTS;
 
@@ -209,7 +210,6 @@ enum Msg {
     SaveChoice,
     PeriodChanged,
     Flush(Option<SyncSender<()>>),
-    Schedule(Duration),
     Posted {
         generation: u64,
         status: u16,
@@ -217,11 +217,7 @@ enum Msg {
     Persist {
         ack: Option<SyncSender<bool>>,
     },
-    Timer {
-        first: Duration,
-        every: Option<Duration>,
-        hook: TimerHook,
-    },
+    WorkAdded,
     State(SyncSender<DevState>),
     LocalReading(SyncSender<(LocalReading, u64)>),
     ClearLocal(SyncSender<()>),
@@ -240,6 +236,7 @@ pub struct Client {
     history: RwLock<deferred::History>,
     upcoming_id: Mutex<Option<String>>,
     tx: SyncSender<Msg>,
+    added: Mutex<Added>,
     send: SendRule,
     poster: Option<Arc<dyn Poster>>,
     continuing: bool,
@@ -325,6 +322,7 @@ fn build(config: Config) -> (Arc<Client>, Receiver<Msg>) {
         history: RwLock::default(),
         upcoming_id: Mutex::new(None),
         tx,
+        added: Mutex::default(),
         send,
         poster: config.poster,
         continuing: config.continuing,
@@ -390,15 +388,15 @@ fn schedule_watch_check(client: &Arc<Client>) {
         return;
     };
     let watched = Arc::downgrade(client);
-    let _ = client.tx.send(Msg::Timer {
-        first: delay,
-        every: None,
-        hook: TimerHook::Rescheduling(Arc::new(move || {
+    client.add_timer(
+        delay,
+        None,
+        TimerHook::Rescheduling(Arc::new(move || {
             let client = watched.upgrade()?;
             client.check_watch(now_ms());
             client.watch_check_delay(now_ms())
         })),
-    });
+    );
 }
 
 impl Client {
@@ -747,9 +745,7 @@ impl Client {
         if ON_WORKER.try_with(std::cell::Cell::get).unwrap_or(false) {
             return None;
         }
-        let (ask, answer) = mpsc::sync_channel(1);
-        self.tx.send(Msg::LocalReading(ask)).ok()?;
-        answer.recv_timeout(Duration::from_secs(3)).ok()
+        self.ask_by(Msg::LocalReading, Instant::now() + Duration::from_secs(3))
     }
 
     fn deliver(&self, msg: Msg) -> bool {
@@ -936,17 +932,31 @@ impl Client {
         self.tx.try_send(Msg::Flush(Some(ack))).is_ok() && done.recv_timeout(deadline).is_ok()
     }
 
+    fn add_timer(&self, first: Duration, every: Option<Duration>, hook: TimerHook) {
+        self.added.lock().timers.push(Timer {
+            due: Instant::now() + first,
+            every,
+            hook,
+        });
+        self.wake();
+    }
+
+    fn schedule(&self, delay: Duration) {
+        self.added.lock().schedules.push(delay);
+        self.wake();
+    }
+
+    fn wake(&self) {
+        let _ = self.tx.try_send(Msg::WorkAdded);
+    }
+
     pub fn every(
         &self,
         first: Duration,
         every: Option<Duration>,
         hook: impl Fn() + Send + Sync + 'static,
     ) {
-        let _ = self.tx.send(Msg::Timer {
-            first,
-            every,
-            hook: TimerHook::Plain(Arc::new(hook)),
-        });
+        self.add_timer(first, every, TimerHook::Plain(Arc::new(hook)));
     }
 
     pub fn rescheduling(
@@ -954,11 +964,7 @@ impl Client {
         first: Duration,
         hook: impl Fn() -> Option<Duration> + Send + Sync + 'static,
     ) {
-        let _ = self.tx.send(Msg::Timer {
-            first,
-            every: None,
-            hook: TimerHook::Rescheduling(Arc::new(hook)),
-        });
+        self.add_timer(first, None, TimerHook::Rescheduling(Arc::new(hook)));
     }
 
     pub fn every_with_local_reading(
@@ -967,11 +973,7 @@ impl Client {
         every: Option<Duration>,
         hook: impl Fn(LocalReading, u64, Option<Consent>) + Send + Sync + 'static,
     ) {
-        let _ = self.tx.send(Msg::Timer {
-            first,
-            every,
-            hook: TimerHook::WithLocalReading(Arc::new(hook)),
-        });
+        self.add_timer(first, every, TimerHook::WithLocalReading(Arc::new(hook)));
     }
 
     pub fn upcoming_install_id(&self) -> String {
@@ -1097,7 +1099,7 @@ impl Client {
                     ("sessionId".to_owned(), json!(self.session_id())),
                 ]));
             }
-            let _ = self.tx.send(Msg::Schedule(Duration::from_secs(2)));
+            self.schedule(Duration::from_secs(2));
             return ClientSession {
                 previous: PreviousSession::Clean,
                 updated_from: None,
@@ -1150,7 +1152,7 @@ impl Client {
         } else {
             10
         };
-        let _ = self.tx.send(Msg::Schedule(Duration::from_secs(delay)));
+        self.schedule(Duration::from_secs(delay));
         ClientSession {
             previous,
             updated_from,
@@ -1168,7 +1170,11 @@ impl Client {
             ("sessionId".to_owned(), Value::Null),
             ("lastQuitAt".to_owned(), json!(now_ms())),
         ]));
-        self.persist_now(QUIT_SAVE_DEADLINE)
+        let saved = self.persist_now(QUIT_SAVE_DEADLINE);
+        if !saved {
+            log::warn!("the end of the session wasn't recorded in time");
+        }
+        saved
     }
 
     pub fn end_session_by(&self, deadline: std::time::Instant) -> bool {
@@ -1196,12 +1202,19 @@ impl Client {
         self.gate.write(work)
     }
 
-    pub fn persist_by(&self, deadline: std::time::Instant) -> bool {
-        let (ack, landed) = mpsc::sync_channel(1);
-        self.enqueue_by(Msg::Persist { ack: Some(ack) }, deadline)
-            && landed
-                .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-                .unwrap_or(false)
+    pub fn persist_by(&self, deadline: Instant) -> bool {
+        self.ask_by(|ack| Msg::Persist { ack: Some(ack) }, deadline)
+            .unwrap_or(false)
+    }
+
+    fn ask_by<T>(&self, ask: impl FnOnce(SyncSender<T>) -> Msg, deadline: Instant) -> Option<T> {
+        let (answer, answered) = mpsc::sync_channel(1);
+        if !self.enqueue_by(ask(answer), deadline) {
+            return None;
+        }
+        answered
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .ok()
     }
 
     fn enqueue_by(&self, message: Msg, deadline: Instant) -> bool {
@@ -1222,23 +1235,14 @@ impl Client {
         }
     }
 
-    pub fn persist_now(&self, deadline: Duration) -> bool {
-        let (ack, landed) = mpsc::sync_channel(1);
-        if self.tx.send(Msg::Persist { ack: Some(ack) }).is_err() {
-            return false;
-        }
-        landed.recv_timeout(deadline).unwrap_or(false)
+    pub fn persist_now(&self, wait: Duration) -> bool {
+        self.persist_by(Instant::now() + wait)
     }
 
     pub fn dev_state(&self) -> DevState {
-        let (ask, answer) = mpsc::sync_channel(1);
-        let mut state = if self.tx.send(Msg::State(ask)).is_ok() {
-            answer
-                .recv_timeout(Duration::from_secs(2))
-                .unwrap_or_default()
-        } else {
-            DevState::default()
-        };
+        let mut state = self
+            .ask_by(Msg::State, Instant::now() + Duration::from_secs(2))
+            .unwrap_or_default();
         state.dropped_while_off = self.dropped_while_off.load(Ordering::Relaxed);
         state.dropped_full = self.dropped_full.load(Ordering::Relaxed);
         state.requests = self.requests.load(Ordering::Relaxed);
@@ -1247,11 +1251,7 @@ impl Client {
     }
 
     fn shutdown_by(&self, deadline: Instant) -> bool {
-        let (ack, done) = mpsc::sync_channel(1);
-        self.enqueue_by(Msg::Shutdown(ack), deadline)
-            && done
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .unwrap_or(false)
+        self.ask_by(Msg::Shutdown, deadline).unwrap_or(false)
     }
 
     fn shutdown(&self) {
@@ -1259,13 +1259,7 @@ impl Client {
     }
 
     fn shutdown_within(&self, wait: Duration) -> bool {
-        match Instant::now().checked_add(wait) {
-            Some(deadline) => self.shutdown_by(deadline),
-            None => {
-                let (ack, done) = mpsc::sync_channel(1);
-                self.tx.send(Msg::Shutdown(ack)).is_ok() && done.recv_timeout(wait).unwrap_or(false)
-            }
-        }
+        self.shutdown_by(Instant::now() + wait.min(LONGEST_STOP))
     }
 }
 
@@ -1326,6 +1320,12 @@ struct Timer {
     due: Instant,
     every: Option<Duration>,
     hook: TimerHook,
+}
+
+#[derive(Default)]
+struct Added {
+    timers: Vec<Timer>,
+    schedules: Vec<Duration>,
 }
 
 struct Worker {
@@ -1444,6 +1444,7 @@ impl Worker {
         self.load_queue();
         self.local.prune(now_ms());
         loop {
+            self.take_added();
             let next = [
                 self.flush_due,
                 self.persist_due,
@@ -1473,6 +1474,14 @@ impl Worker {
                 break;
             }
             self.run_due();
+        }
+    }
+
+    fn take_added(&mut self) {
+        let added = std::mem::take(&mut *self.client.added.lock());
+        self.timers.extend(added.timers);
+        for delay in added.schedules {
+            self.schedule_flush(delay);
         }
     }
 
@@ -1587,7 +1596,6 @@ impl Worker {
                     }
                 }
             }
-            Msg::Schedule(delay) => self.schedule_flush(delay),
             Msg::Posted { generation, status } => self.posted(generation, status),
             Msg::Persist { ack } => {
                 let landed = self.persist();
@@ -1596,11 +1604,7 @@ impl Worker {
                     let _ = ack.send(landed);
                 }
             }
-            Msg::Timer { first, every, hook } => self.timers.push(Timer {
-                due: Instant::now() + first,
-                every,
-                hook,
-            }),
+            Msg::WorkAdded => self.take_added(),
             Msg::State(answer) => {
                 let _ = answer.send(DevState {
                     queued_events: self.events.len(),
@@ -2382,25 +2386,99 @@ pub(crate) mod tests {
         queue_event(&mut h, "translate_used");
         let first = consent::consent_now();
         let client = h.client.clone();
-        h.worker.handle(Msg::Timer {
-            first: Duration::ZERO,
-            every: None,
-            hook: TimerHook::Plain(Arc::new(move || {
-                client.replace_install_id();
-            })),
+        h.client.every(Duration::ZERO, None, move || {
+            client.replace_install_id();
         });
         let seen = Arc::new(Mutex::new(None));
         let record = seen.clone();
-        h.worker.handle(Msg::Timer {
-            first: Duration::ZERO,
-            every: None,
-            hook: TimerHook::WithLocalReading(Arc::new(move |_, bytes, consent| {
+        h.client
+            .every_with_local_reading(Duration::ZERO, None, move |_, bytes, consent| {
                 *record.lock() = Some((bytes, consent));
-            })),
-        });
+            });
+        h.worker.take_added();
         h.worker.run_due();
         let (bytes, consent) = seen.lock().clone().expect("hook ran");
         assert!(bytes == 0 || consent == first);
+    }
+
+    fn with_a_full_queue(
+        call: impl FnOnce(&Client) + Send + 'static,
+        check: impl FnOnce(&mut Harness),
+    ) {
+        let _serial = consent::TEST_PERIOD.lock();
+        let mut h = harness(true);
+        while h.client.tx.try_send(Msg::Flush(None)).is_ok() {}
+        let client = h.client.clone();
+        let (done, finished) = mpsc::channel();
+        let caller = std::thread::spawn(move || {
+            call(&client);
+            let _ = done.send(());
+        });
+        let returned = finished.recv_timeout(Duration::from_secs(60)).is_ok();
+        while h._messages.try_recv().is_ok() {}
+        let _ = caller.join();
+        assert!(returned, "the caller waited for a full queue");
+        check(&mut h);
+    }
+
+    #[test]
+    fn a_full_queue_never_holds_a_caller_past_its_limit() {
+        with_a_full_queue(
+            |client| {
+                assert!(!client.persist_now(Duration::from_millis(20)));
+                assert!(client.local_reading().is_none());
+                assert_eq!(client.dev_state().queued_events, 0);
+            },
+            |_| {},
+        );
+    }
+
+    #[test]
+    fn a_session_end_that_misses_its_limit_says_so() {
+        with_a_full_queue(|client| assert!(!client.end_session()), |_| {});
+    }
+
+    #[test]
+    fn a_full_queue_loses_no_timer_and_no_first_upload_and_counts_no_lost_event() {
+        with_a_full_queue(
+            |client| {
+                client.every(Duration::ZERO, None, || {});
+                client.rescheduling(Duration::ZERO, || None);
+                client.every_with_local_reading(Duration::ZERO, None, |_, _, _| {});
+                client.schedule(Duration::from_secs(2));
+            },
+            |h| {
+                assert!(h.worker.flush_due.is_none());
+                h.worker.take_added();
+                assert_eq!(h.worker.timers.len(), 3);
+                assert!(h.worker.flush_due.is_some());
+                assert_eq!(h.client.dropped_full.load(Ordering::Relaxed), 0);
+            },
+        );
+    }
+
+    #[test]
+    fn a_timer_added_while_the_worker_sleeps_still_runs() {
+        let _serial = consent::TEST_PERIOD.lock();
+        let Harness {
+            _dir,
+            client,
+            worker,
+            _messages: messages,
+            ..
+        } = harness(false);
+        let running = std::thread::spawn(move || worker.run(messages));
+        let asked = client.ask_by(Msg::State, Instant::now() + Duration::from_secs(60));
+        assert!(asked.is_some());
+        std::thread::sleep(Duration::from_millis(50));
+        let (ran, waiting) = mpsc::channel();
+        client.every(Duration::ZERO, None, move || {
+            let _ = ran.send(());
+        });
+        let fired = waiting.recv_timeout(Duration::from_secs(60)).is_ok();
+        client.shutdown_within(Duration::from_secs(60));
+        running.join().unwrap();
+        assert!(fired, "nothing woke the sleeping worker");
     }
 
     #[test]

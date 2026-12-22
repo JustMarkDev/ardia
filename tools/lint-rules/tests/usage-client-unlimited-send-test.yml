@@ -1,0 +1,7 @@
+id: usage-client-unlimited-send
+valid:
+  - "fn flush(&self) { self.deliver(Msg::Flush(None)); }"
+  - "fn add(&self) { let _ = self.tx.try_send(Msg::WorkAdded); }"
+invalid:
+  - "fn persist(&self) { let _ = self.tx.send(Msg::Persist { ack: None }); }"
+  - "fn watch(client: &Client) { let _ = client.tx.send(Msg::Schedule(delay)); }"
