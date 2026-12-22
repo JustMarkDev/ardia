@@ -62,9 +62,9 @@ export function linuxEnvironment(env, display, base = process.env) {
 }
 
 const restrictsUserNamespaces = () => existsSync(USER_NAMESPACES) && readFileSync(USER_NAMESPACES, "utf8").trim() === "1";
-const exited = (child) => child.exitCode !== null || child.signalCode !== null;
+export const exited = (child) => child.exitCode !== null || child.signalCode !== null;
 
-function whenPrinted(child, stream, pattern, what, timeoutMs = 15_000) {
+export function whenPrinted(child, stream, pattern, what, timeoutMs = 15_000) {
   return new Promise((resolve, reject) => {
     let text = "";
     const timer = setTimeout(() => reject(new Error(`${what} wasn't ready after ${timeoutMs / 1000} s: ${text.slice(-400)}`)), timeoutMs);
@@ -81,7 +81,7 @@ function whenPrinted(child, stream, pattern, what, timeoutMs = 15_000) {
   });
 }
 
-async function stop(child, signal, timeoutMs = 10_000) {
+export async function stop(child, signal, timeoutMs = 10_000) {
   if (exited(child)) return;
   const gone = new Promise((resolve) => child.once("exit", resolve));
   child.kill(signal);

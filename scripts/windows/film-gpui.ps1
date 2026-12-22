@@ -3,7 +3,8 @@ param(
   [Parameter(Mandatory = $true)][string]$Plan,
   [Parameter(Mandatory = $true)][string]$Scenario,
   [Parameter(Mandatory = $true)][ValidateSet("before", "after")][string]$Side,
-  [Parameter(Mandatory = $true)][string]$Out
+  [Parameter(Mandatory = $true)][string]$Out,
+  [switch]$Live
 )
 
 $ErrorActionPreference = "Stop"
@@ -127,6 +128,18 @@ function Ask([string]$method, $params) {
 $names = @{ ctrl = 0x11; shift = 0x10; alt = 0x12; win = 0x5B; enter = 0x0D; escape = 0x1B; tab = 0x09; space = 0x20; up = 0x26; down = 0x28; left = 0x25; right = 0x27; delete = 0x2E; backspace = 0x08; comma = 0xBC; period = 0xBE; slash = 0xBF }
 1..12 | ForEach-Object { $names["f$_"] = 0x6F + $_ }
 function Keys([string]$chord) { [uint16[]]@($chord.ToLower() -split "\+" | ForEach-Object { if ($names.ContainsKey($_)) { $names[$_] } elseif ($_ -match "^[a-z0-9]$") { [int][char]$_.ToUpper() } else { throw "no key called $_" } }) }
+function Next-Step {
+  $steps
+  if (-not $Live) { return }
+  $asked = New-Object System.IO.StreamReader ([Console]::OpenStandardInput()), $utf8
+  while ($true) {
+    $line = $asked.ReadLineAsync()
+    while (-not $line.IsCompleted) { Rest 10 }
+    if ($null -eq $line.Result -or $line.Result.Trim() -eq "stop") { return }
+    , ($line.Result.Trim() -split "\s+", 2)
+    Write-Host "step done"
+  }
+}
 function Shot([string]$name) {
   $bitmap = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
@@ -138,7 +151,8 @@ $recorder = $null
 $failure = $null
 try {
   $env:ARDIA_DATA_DIR = $dataDir; $env:RUST_LOG = "info"; $env:RUST_BACKTRACE = "1"
-  $script:proc = Start-Process $exe -ArgumentList "--no-onboarding" -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput (Join-Path $outRoot "stdout.log") -RedirectStandardError (Join-Path $outRoot "stderr.log") -PassThru
+  $noInput = New-Item -ItemType File -Force -Path (Join-Path $dataDir "no-input")
+  $script:proc = Start-Process $exe -RedirectStandardInput $noInput.FullName -ArgumentList "--no-onboarding" -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput (Join-Path $outRoot "stdout.log") -RedirectStandardError (Join-Path $outRoot "stderr.log") -PassThru
   $null = $script:proc.Handle
   Say "starting"
   Connect-Control
@@ -153,10 +167,11 @@ try {
   Rest 2500
   $start = New-Object System.Diagnostics.ProcessStartInfo "ffmpeg", "-hide_banner -loglevel warning -y -f gdigrab -framerate 30 -draw_mouse 1 -i desktop -c:v libx264 -preset ultrafast -crf 18 -pix_fmt yuv420p `"$(Join-Path $outRoot "$Side.mp4")`""
   $start.UseShellExecute = $false; $start.RedirectStandardInput = $true
+  $start.WorkingDirectory = $outRoot; $start.Environment["FFREPORT"] = "file=$Side-ffmpeg.log:level=32"
   $recorder = [System.Diagnostics.Process]::Start($start)
   Rest 1500
-  foreach ($step in $steps) {
-    $verb, $rest = $step
+  Next-Step | ForEach-Object {
+    $verb, $rest = $_
     switch ($verb) {
       "setting" { }
       "note" { Say $rest }

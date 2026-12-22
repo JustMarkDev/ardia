@@ -15,6 +15,8 @@
 // ffmpeg, and always runs scripts/lib/launchservices.sh forget before removing scratch directories.
 // On Linux --before and --after take a .tar.xz package or its extracted folder; each side runs on a private Xvfb
 // screen that ffmpeg records. Blank footage, solid black in light mode and a pair where nothing moves all fail.
+// On Windows they take a -setup.exe with its .sha256 beside it, or a copy of the installed folder; it runs only on a GitHub-hosted
+// runner, where scripts/windows/film-gpui.ps1 records the desktop. .agents/guides/verification.md has the command.
 // Keyframes past the last written frame (a static ending) are taken from that last frame, never dropped.
 //
 // --before main films the prebuilt ~/ardia-warm/main.app (ARDIA_WARM_MAIN_APP moves it) without building anything,
