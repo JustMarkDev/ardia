@@ -180,6 +180,7 @@ chromium chromium-page-window-drag-listeners.patch mac
 chromium chromium-ardia-container-partitions.patch
 chromium chromium-adaptive-dark-web-content.patch
 chromium chromium-hidden-document-pip-focus.patch
+chromium chromium-pip-document-observer-ends-with-its-window.patch
 chromium chromium-extension-tab-opener.patch
 chromium chromium-extension-tab-activation.patch linux
 chromium chromium-user-script-listener-per-profile.patch
