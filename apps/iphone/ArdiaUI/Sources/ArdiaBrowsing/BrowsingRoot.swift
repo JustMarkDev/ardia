@@ -68,6 +68,7 @@ public struct BrowsingRoot: View {
       session.didReceiveMemoryWarning()
     }
     .onDisappear { session.parkLive(owner: liveOwner) }
+    .onChange(of: model.swipesByUse) { frozenOrder = nil }
     .onChange(of: model.shell.surface) { _, surface in
       if surface != .browsing {
         frozenOrder = nil
@@ -95,7 +96,7 @@ public struct BrowsingRoot: View {
     case .folded: geometry.foldedPageBottomSlot
     case .expanded: geometry.pageBottomSlot
     }
-    let tabs = drag.tabs(for: model.tabs)
+    let tabs = drag.tabs(for: model.tabs, byUse: model.swipesByUse)
     let line = tabs.line(isPrivate: core.isPrivate, frozen: frozenOrder, scope: model.spaceScope, selectedId: core.id)
     let index = line.firstIndex { $0.id == core.id } ?? 0
     let shown = shownTab(line: line, index: index) ?? tab
@@ -394,6 +395,15 @@ public struct BrowsingRoot: View {
     model.haptics.end(&drag.threshold, committed: steps != 0)
     guard steps != 0, let target = neighbour(line: line, index: index, step: steps) else { return }
     if line.indices.contains(index) { session.captureLiveSnapshot(for: line[index].id) }
+    select(target, keeping: line)
+  }
+
+  private func step(to target: CoreTab, line: [CoreTab]) {
+    pager.reset()
+    select(target, keeping: line)
+  }
+
+  private func select(_ target: CoreTab, keeping line: [CoreTab]) {
     drag.committedID = target.id
     model.selectTab(id: target.id)
     guard model.selectedTab?.id == target.id else {
@@ -454,8 +464,8 @@ public struct BrowsingRoot: View {
         session.downloads.markFailuresSeen()
         model.present(.library(.downloads), from: .downloads)
       },
-      previousTab: { if let previous = neighbour(line: line, index: index, step: -1) { model.selectTab(id: previous.id) } },
-      nextTab: { if let next = neighbour(line: line, index: index, step: 1) { model.selectTab(id: next.id) } }
+      previousTab: { if let previous = neighbour(line: line, index: index, step: -1) { step(to: previous, line: line) } },
+      nextTab: { if let next = neighbour(line: line, index: index, step: 1) { step(to: next, line: line) } }
     )
   }
 
@@ -561,11 +571,13 @@ final class BarDrag {
   var committedID: String?
   private var snapshot: CoreTabsSnapshot?
   private var cached = BarTabs.empty
+  private var cachedByUse = false
 
-  func tabs(for snapshot: CoreTabsSnapshot) -> BarTabs {
-    if snapshot != self.snapshot {
+  func tabs(for snapshot: CoreTabsSnapshot, byUse: Bool) -> BarTabs {
+    if snapshot != self.snapshot || byUse != cachedByUse {
       self.snapshot = snapshot
-      cached = BarTabs(snapshot)
+      cachedByUse = byUse
+      cached = BarTabs(snapshot, byUse: byUse)
     }
     return cached
   }

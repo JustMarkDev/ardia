@@ -6,6 +6,16 @@ nonisolated enum SwipeOrder {
     return tabs.filter { $0.id == selectedId || scope.contains($0) }
   }
 
+  static func byUse(_ tabs: [CoreTab], selectedId: String?) -> [CoreTab] {
+    tabs.enumerated()
+      .sorted { lhs, rhs in
+        let last = (lhs.element.id == selectedId, rhs.element.id == selectedId)
+        if last.0 != last.1 { return last.1 }
+        return (lhs.element.lastActiveMs, lhs.offset) < (rhs.element.lastActiveMs, rhs.offset)
+      }
+      .map(\.element)
+  }
+
   static let recentLimit = 8
 
   static func recent(_ byRecency: [CoreTab], excluding id: String, scope: SpaceScope) -> [CoreTab] {

@@ -7,6 +7,12 @@ import Testing
     CoreTab(id: id, url: "https://\(id).example", title: id, isPrivate: false, lastActiveMs: lastActive)
   }
 
+  @Test func `bar swipes go from the least recently used tab to the current one, and ties keep tab order`() {
+    let tabs = [Self.tab("a", 9), Self.tab("b", 2), Self.tab("c", 2), Self.tab("d", 5)]
+    #expect(SwipeOrder.byUse(tabs, selectedId: "d").map(\.id) == ["b", "c", "a", "d"])
+    #expect(SwipeOrder.byUse(tabs, selectedId: nil).map(\.id) == ["b", "c", "d", "a"])
+  }
+
   @Test func `a run of swipes keeps the line it started with, drops closed tabs and adds new ones at the end`() {
     let live = [Self.tab("b", 1), Self.tab("c", 2), Self.tab("a", 3)]
     #expect(SwipeOrder.line(live, frozen: nil).map(\.id) == ["b", "c", "a"])

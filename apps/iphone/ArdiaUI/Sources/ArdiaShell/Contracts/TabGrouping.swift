@@ -39,6 +39,15 @@ nonisolated public enum TabGroupLayout {
     }
   }
 
+  public static func arranged(_ tabIDs: [String], groups: [TabGroupEntry], atLastMember: Bool) -> [TabGroupSlot] {
+    guard atLastMember else { return arranged(tabIDs, groups: groups) }
+    return arranged(tabIDs.reversed(), groups: groups).reversed().map { slot in
+      var group = slot.group
+      group?.tabIDs.reverse()
+      return TabGroupSlot(tabID: slot.tabID, group: group)
+    }
+  }
+
   public static func arranged(_ tabIDs: [String], groups: [TabGroupEntry]) -> [TabGroupSlot] {
     let scoped = scoped(groups, to: tabIDs)
     var groupOf: [String: TabGroupEntry] = [:]

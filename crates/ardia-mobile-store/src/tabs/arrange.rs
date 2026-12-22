@@ -63,7 +63,8 @@ impl TabsData {
             .collect()
     }
 
-    fn use_order(&self) -> Vec<Tab> {
+    #[must_use]
+    pub fn stack_order(&self) -> Vec<Tab> {
         let all: Vec<&Tab> = self.space_tabs().chain(self.privates.iter()).collect();
         recency_order(&all, self.selected_id.as_deref())
     }
@@ -72,7 +73,7 @@ impl TabsData {
     pub fn tab_before(&self, id: &str) -> Option<Tab> {
         let closing_private = self.find(id).is_some_and(|t| t.is_private);
         let others: Vec<Tab> = self
-            .use_order()
+            .stack_order()
             .into_iter()
             .filter(|t| t.id != id)
             .collect();

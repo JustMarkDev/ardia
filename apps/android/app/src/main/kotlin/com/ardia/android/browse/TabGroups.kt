@@ -7,6 +7,19 @@ data class GroupSlot(val tab: Tab, val group: TabGroup?) {
     val startsGroup: Boolean get() = group?.tabIds?.firstOrNull() == tab.id
 }
 
+class StackOrder {
+    private var visit: Any? = null
+    private var shown = emptyList<String>()
+
+    fun arrange(visit: Any, tabs: List<Tab>, groups: List<TabGroup>): List<Tab> {
+        if (visit != this.visit) shown = tabs.map { it.id }
+        this.visit = visit
+        val arranged = TabGroupLayout.stacked(SwipeLine.frozen(tabs, shown) { it.id }, groups).map { it.tab }
+        shown = arranged.map { it.id }
+        return arranged
+    }
+}
+
 object TabGroupLayout {
     fun scoped(groups: List<TabGroup>, tabIds: List<String>): List<TabGroup> = groups.mapNotNull { group ->
         val members = group.tabIds.toSet()
@@ -33,9 +46,14 @@ object TabGroupLayout {
         return slots
     }
 
-    fun deck(tabs: List<Tab>, groups: List<TabGroup>, query: String): List<GroupSlot> {
+    fun stacked(tabs: List<Tab>, groups: List<TabGroup>): List<GroupSlot> =
+        arranged(tabs.asReversed(), groups).asReversed()
+            .map { it.copy(group = it.group?.let { group -> group.copy(tabIds = group.tabIds.reversed()) }) }
+
+    fun deck(tabs: List<Tab>, groups: List<TabGroup>, query: String, atLastMember: Boolean = false): List<GroupSlot> {
+        val slots = if (atLastMember) stacked(tabs, groups) else arranged(tabs, groups)
         val needle = query.trim().lowercase()
-        return arranged(tabs, groups).filter { slot ->
+        return slots.filter { slot ->
             if (needle.isEmpty()) {
                 slot.group?.collapsed != true
             } else {

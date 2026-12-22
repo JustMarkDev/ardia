@@ -1,6 +1,7 @@
 nonisolated public enum DeckAction: Hashable, Sendable {
   case select(id: String)
   case close(ids: [String])
+  case closeCurrent(id: String, next: String)
   case closeAll
   case closeAllPrivate
   case reopenLastClosed

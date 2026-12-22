@@ -111,6 +111,9 @@ public final class ShellDeckSource: DeckSource {
       guard model.tabs.tabs.contains(where: { $0.id == id }) else { return false }
       model.selectTab(id: id)
       return true
+    case .closeCurrent(let id, let next):
+      _ = try? model.core.apply(.select(id: next), nowMs: wallClockMs())
+      return !close(ids: [id]).isEmpty
     case .close(let ids):
       return !close(ids: ids).isEmpty
     case .closeAll:

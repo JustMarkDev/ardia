@@ -991,6 +991,9 @@ async fn deck_snapshot_matches_snapshot_and_deck_order_in_one_read() {
     let snapshot = tabs.snapshot();
     assert_eq!(deck.revision, snapshot.revision);
     assert_eq!(deck.order, tabs.deck_order());
+    let stack: Vec<String> = tabs.stack_order().into_iter().map(|t| t.id).collect();
+    assert_eq!(deck.stack, stack);
+    assert_eq!(deck.stack.last(), Some(&first.id));
     assert_eq!(deck.order.len(), 2);
     assert_eq!(deck.selected_id, snapshot.selected_id);
     assert_eq!(deck.can_reopen, snapshot.can_reopen);

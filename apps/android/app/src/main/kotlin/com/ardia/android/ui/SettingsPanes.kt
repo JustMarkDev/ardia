@@ -198,6 +198,7 @@ internal fun TabsPane(browser: Browser) {
     val showGrid: (Boolean) -> Unit = { next ->
         if (next != grid) {
             browser.store.setFlag(SettingKey.DECK_GRID, next)
+            browser.layoutChanged()
             if (next) NativeTelemetry.countPublic(Counted.DeckGridShown, browser.incognito.value)
         }
     }
@@ -229,7 +230,7 @@ internal fun TabsPane(browser: Browser) {
 }
 
 private fun exportOpenTabs(context: Context, browser: Browser) {
-    val urls = browser.visibleTabs(privately = false).map { it.url }.filter { it.startsWith("https://") || it.startsWith("http://") }
+    val urls = browser.visibleTabs(privately = false).sortedBy { it.position }.map { it.url }.filter { it.startsWith("https://") || it.startsWith("http://") }
     if (urls.isEmpty()) {
         browser.notice("No Open Tabs")
         return

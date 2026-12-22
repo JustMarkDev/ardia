@@ -2,6 +2,7 @@ import ArdiaShell
 
 nonisolated public struct DeckSnapshot: Hashable, Sendable {
   public var tabs: [DeckTab]
+  public var stack: [String]
   public var selectedId: String?
   public var spaces: [DeckSpace]
   public var currentSpaceId: String?
@@ -14,6 +15,7 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
 
   public init(
     tabs: [DeckTab] = [],
+    stack: [String] = [],
     selectedId: String? = nil,
     spaces: [DeckSpace] = [],
     currentSpaceId: String? = nil,
@@ -25,6 +27,7 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
     groups: [TabGroupEntry] = []
   ) {
     self.tabs = tabs
+    self.stack = stack
     self.selectedId = selectedId
     self.spaces = spaces
     self.currentSpaceId = currentSpaceId
@@ -56,6 +59,15 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
       let wanted = space ?? currentSpace?.id
       return tabs.filter { !$0.isPrivate && (spaces.isEmpty || ($0.spaceId ?? spaces.first?.id) == wanted) }
     }
+  }
+
+  public func arranged(by order: [String]) -> DeckSnapshot {
+    let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+    var arranged = self
+    arranged.tabs = tabs.enumerated()
+      .sorted { (place[$0.element.id] ?? order.count, $0.offset) < (place[$1.element.id] ?? order.count, $1.offset) }
+      .map(\.element)
+    return arranged
   }
 
   public var privateCount: Int { tabs.count(where: \.isPrivate) }

@@ -25,7 +25,9 @@ public struct DeckWarmup: ViewModifier {
         guard width > 0 else { return }
         try? await Task.sleep(for: Self.idle)
         guard !Task.isCancelled else { return }
-        let ids = Self.neighbors(of: selectedId, in: controller.source.snapshot.tabs)
+        let snapshot = controller.source.snapshot
+        let shown = controller.deck.layout == .stack ? snapshot.arranged(by: snapshot.stack) : snapshot
+        let ids = Self.neighbors(of: selectedId, in: shown.tabs)
         let thumbnails = controller.thumbnails
         let pixels = Int(width * DeckGeometry.Arc.cardWidthRatio * displayScale)
         for id in ids {

@@ -427,6 +427,11 @@ impl Tabs {
     }
 
     #[must_use]
+    pub fn stack_order(&self) -> Vec<Tab> {
+        self.inner.store.stack_order()
+    }
+
+    #[must_use]
     pub fn deck_snapshot(&self) -> TabsDeck {
         self.inner.store.deck()
     }

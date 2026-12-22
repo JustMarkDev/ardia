@@ -417,6 +417,7 @@ impl Store {
         TabsDeck {
             revision: self.revision.load(Ordering::Acquire),
             order: data.deck_order(),
+            stack: data.stack_order().into_iter().map(|t| t.id).collect(),
             selected_id: data.selected_id.clone(),
             can_reopen: !data.undo.is_empty(),
             spaces: data.spaces.clone(),
@@ -432,6 +433,11 @@ impl Store {
     #[must_use]
     pub fn deck_order(&self) -> Vec<Tab> {
         self.tabs.read().deck_order()
+    }
+
+    #[must_use]
+    pub fn stack_order(&self) -> Vec<Tab> {
+        self.tabs.read().stack_order()
     }
 
     pub fn receive_tabs(&self, incoming: &[IncomingTab], now: i64) -> StoreResult<TabsOutcome> {

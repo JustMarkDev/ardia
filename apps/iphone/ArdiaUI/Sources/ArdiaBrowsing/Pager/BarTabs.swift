@@ -11,10 +11,11 @@ struct BarTabs: Hashable {
   let incognito: [CoreTab]
   private let recent: [CoreTab]
 
-  init(_ snapshot: CoreTabsSnapshot) {
+  init(_ snapshot: CoreTabsSnapshot, byUse: Bool = false) {
     revision = snapshot.revision
-    regular = snapshot.tabs.filter { !$0.isPrivate }
-    incognito = snapshot.tabs.filter(\.isPrivate)
+    let line = byUse ? SwipeOrder.byUse(snapshot.tabs, selectedId: snapshot.selectedId) : snapshot.tabs
+    regular = line.filter { !$0.isPrivate }
+    incognito = line.filter(\.isPrivate)
     recent = snapshot.tabs.sorted { $0.lastActiveMs > $1.lastActiveMs }
   }
 

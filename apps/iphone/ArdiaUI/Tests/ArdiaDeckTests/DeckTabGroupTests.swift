@@ -26,6 +26,13 @@ struct DeckTabGroupTests {
     #expect(TabGroupLayout.scoped([group], to: ["a", "c"]).isEmpty)
   }
 
+  @Test func `in a stack, a group sits at its most recent member so the current tab stays on top`() {
+    let group = TabGroupEntry(id: "g", name: "G", tabIDs: ["d", "b"])
+    let slots = TabGroupLayout.arranged(["a", "b", "c", "d"], groups: [group], atLastMember: true)
+    #expect(slots.map(\.tabID) == ["a", "c", "b", "d"])
+    #expect(slots.map(\.startsGroup) == [false, false, true, false])
+  }
+
   @Test func `a rejected group submission reports the failure`() throws {
     let (app, _, deck) = Self.fixture()
     let editor = DeckGroupEditor.create(tabIDs: ["closed"], suggested: "News")

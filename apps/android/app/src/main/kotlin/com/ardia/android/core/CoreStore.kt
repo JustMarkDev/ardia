@@ -169,13 +169,14 @@ class CoreStore internal constructor(
     }
 
     @Volatile
-    private var deckOrderCache: Pair<ULong, List<Tab>>? = null
+    private var deckOrderCache: Triple<ULong, Boolean, List<Tab>>? = null
 
     fun deckOrderFor(snapshot: TabsSnapshot): List<Tab> {
+        val grid = flag(SettingKey.DECK_GRID)
         val cached = deckOrderCache
-        if (cached != null && cached.first == snapshot.revision) return cached.second
-        val ordered = runCatching { tabs.deckOrder() }.getOrElse { return snapshot.open + snapshot.privates }
-        deckOrderCache = snapshot.revision to ordered
+        if (cached != null && cached.first == snapshot.revision && cached.second == grid) return cached.third
+        val ordered = runCatching { if (grid) tabs.deckOrder() else tabs.stackOrder() }.getOrElse { return snapshot.open + snapshot.privates }
+        deckOrderCache = Triple(snapshot.revision, grid, ordered)
         return ordered
     }
 

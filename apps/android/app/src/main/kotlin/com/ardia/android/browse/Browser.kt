@@ -514,10 +514,15 @@ class Browser(
         return true
     }
 
-    fun closeTab(id: String) {
+    fun layoutChanged() {
+        frozenSwipeState.value = null
+    }
+
+    fun closeTab(id: String, next: String? = null) {
         if (peekState.value?.sourceTabId == id) endPeek(lingers = false)
         val wasSelected = store.snapshot.value.selectedId == id
         val tab = tab(id)
+        if (wasSelected && next != null) store.apply(TabAction.Select(next))
         store.apply(TabAction.Close(id))
         forgetPage(id)
         pictures.forget(id)

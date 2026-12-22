@@ -146,6 +146,16 @@ fn selecting_keeps_the_deck_in_tab_order() {
     select(&mut data, &private.id, 7);
     select(&mut data, &a.id, 8);
     assert_eq!(ids(&data), before);
+    let stack: Vec<String> = data.stack_order().into_iter().map(|t| t.id).collect();
+    assert_eq!(
+        stack,
+        vec![
+            before[2].clone(),
+            b.id.clone(),
+            private.id.clone(),
+            a.id.clone()
+        ]
+    );
 }
 
 #[test]
