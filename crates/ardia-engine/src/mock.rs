@@ -1374,34 +1374,6 @@ impl BrowserEngine for MockBrowserEngine {
         Reply::ok(id)
     }
 
-    fn delete_profile(&self, profile: EngineProfileId) -> Reply<bool> {
-        let mut events = Vec::new();
-        let deleted = {
-            let mut state = self.state.lock();
-            if state.default_profile == Some(profile) {
-                false
-            } else if state.profile(profile).is_err() {
-                return Reply::err(EngineError::UnknownProfile(profile));
-            } else {
-                let tabs: Vec<EngineTabId> = state
-                    .tabs
-                    .iter()
-                    .filter(|(_, t)| !t.info.closed && t.info.profile == Some(profile))
-                    .map(|(id, _)| *id)
-                    .collect();
-                for tab in tabs {
-                    state.remove_tab(tab, &mut events);
-                }
-                if let Some(entry) = state.profiles.get_mut(&profile) {
-                    entry.info.destroyed = true;
-                }
-                true
-            }
-        };
-        self.publish_all(events);
-        Reply::ok(deleted)
-    }
-
     fn profile_info(&self, profile: EngineProfileId) -> EngineResult<ProfileInfo> {
         let state = self.state.lock();
         if let Some(error) = state.profile_info_errors.get(&profile) {
@@ -3058,14 +3030,18 @@ mod tests {
         assert_eq!(engine.sleep_idle_profile(work, &[]), Ok(Some("tab".into())));
         assert_eq!(engine.sleep_idle_profile(work, &[tab]), Ok(None));
         assert_eq!(engine.unload_idle_profile(work), Ok("busy".into()));
-        assert_eq!(block_on(engine.delete_profile(work)), Ok(true));
+        let delete = |folder: &str| {
+            let args = json!({ "folder": folder }).to_string();
+            block_on(engine.call_service("ac_profile_data_delete", "", &args))
+        };
+        assert!(delete("profile 1").is_err());
+        assert_eq!(delete("Profile 1"), Ok(json!({ "deleted": true })));
         assert_eq!(engine.tab_info(tab), Err(EngineError::UnknownTab(tab)));
         assert_eq!(
             engine.profile_info(work),
             Err(EngineError::UnknownProfile(work))
         );
-        let default = engine.default_profile().unwrap();
-        assert_eq!(block_on(engine.delete_profile(default)), Ok(false));
+        assert!(delete("Default").is_err());
     }
 
     #[test]

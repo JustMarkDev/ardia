@@ -67,6 +67,7 @@
  "Switching tabs…": "切换标签页…",
  "Tab containers aren’t available on this system yet.": "此系统暂不支持标签页容器。",
  "These sites stay awake and don’t trigger busy tab warnings.": "这些网站不会休眠，也不会触发标签页繁忙警告。",
+ "This Profile will be removed from Ardia, but its browsing data stays on this computer. This action cannot be undone.": "此个人资料将从 Ardia 中移除，但其浏览数据会保留在这台电脑上。此操作无法撤销。",
  "This card will no longer be offered at checkout.": "结账时将不再提供这张卡。",
  "This removes all custom keyboard and mouse shortcuts ({count}), including hidden ones.": "将移除全部 {count} 项自定义键盘和鼠标快捷键，包括当前隐藏的快捷键。",
  "This rule drops the link, so nothing opens.": "此规则会忽略链接，不会打开任何页面。",

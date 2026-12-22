@@ -39,19 +39,6 @@ pub(crate) trait WireTransport {
     ) -> EngineResult<R> {
         typed(self.wire_sync(target, request)?, op, Self::DESKTOP_WIRE)
     }
-
-    fn wire_async_field<R: DeserializeOwned + Send + 'static>(
-        &self,
-        target: WireTarget,
-        op: &'static str,
-        key: &'static str,
-        request: Value,
-    ) -> Reply<R> {
-        let desktop = Self::DESKTOP_WIRE;
-        self.wire_async(target, request, move |answer| {
-            field(&answer, key, op, desktop)
-        })
-    }
 }
 
 pub(crate) fn typed<T: DeserializeOwned>(
@@ -212,11 +199,6 @@ macro_rules! delegate_wire_engine_methods {
         fn end_tracing(&self, keep: bool) -> Reply<Option<String>> {
             self.call_service("ac_tracing_end", "", &serde_json::json!({ "keep": keep }).to_string())
                 .field("path")
-        }
-
-        fn delete_profile(&self, profile: EngineProfileId) -> Reply<bool> {
-            use crate::wire_engine::{WireTarget::Profile, WireTransport};
-            self.wire_async_field(Profile(profile), "delete", "deleted", serde_json::json!({ "op": "delete" }))
         }
 
         fn clear_browsing_data(

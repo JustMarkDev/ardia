@@ -7,7 +7,7 @@ use ardia_theme::profile_theme::ProfileTheme;
 use serde_json::{Value, json};
 
 use super::kit::{
-    act, ask_for_caller, bad, didnt, expect, later, now, or_done, profile_arg, refused,
+    act, ask_for_caller, bad, didnt, expect, failed, later, now, or_done, profile_arg, refused,
 };
 use super::schema;
 use super::table::{Done, SocketMethod, method};
@@ -320,12 +320,16 @@ fn delete(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
         .get(&id)
         .map(|p| p.name.clone())
         .unwrap_or_default();
+    let stays = c.profile_data_stays(&id);
     let serving = Serving::new(c, connection, "profiles.delete");
     later(c, done, async move {
+        let stays = stays
+            .await
+            .map_err(|_| failed(crate::ipc::LEFT_BEFORE_ANSWER))?;
         let (c, yes) = ask_for_caller(
             &serving,
             &window,
-            ardia_ui::settings::delete_profile_question(&name),
+            ardia_ui::settings::delete_profile_question(&name, stays),
             format!("Profile {id} wasn't deleted"),
         )
         .await?;

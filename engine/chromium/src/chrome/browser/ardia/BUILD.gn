@@ -128,6 +128,8 @@ ardia_sources = [
   "ac_passwords_logins.cc",
   "ac_passwords_replace.cc",
   "ac_process.cc",
+  "ac_profile_deletion.cc",
+  "ac_profile_deletion.h",
   "ac_reauth.h",
   "ac_registrable_domains.cc",
   "ac_scripts_policy.cc",

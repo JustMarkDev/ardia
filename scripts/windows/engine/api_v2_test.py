@@ -110,6 +110,7 @@ class WindowsApiV2Tests(unittest.TestCase):
         find_loaded = method_body(self.profiles, 'Profile* FindLoadedProfile(')
         self.assertIn('ParseDesktopProfile(', find_loaded)
         self.assertIn('DesktopProfilePath(manager, *parsed)', find_loaded)
+        self.assertIn('IsProfileDeletionPending(path)', find_loaded)
         self.assertNotIn('parsed.directory.empty()', find_loaded)
 
         self.assertIn('Host::Get()->IsAutomationBrowser(browser)', self.host_visibility)

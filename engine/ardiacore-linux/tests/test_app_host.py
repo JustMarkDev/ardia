@@ -741,6 +741,7 @@ int main() {
         )
 
         patch = (REPO / 'engine/patches/chromium-ardia-linux-layer.patch').read_text()
+        self.assertIn('ardia::AddLinuxParts(this);', patch)
         self.assertIn('ardia::PrepareLinuxHost();', patch)
         self.assertIn('ardia::StartLinuxHost();', patch)
         self.assertIn('ardia::StopLinuxHost();', patch)

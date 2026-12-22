@@ -126,11 +126,6 @@
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling state query"
     },
-    "profile.delete": {
-      "status": "tracked",
-      "issue": 6645,
-      "reason": "Profile deletion op is not wired in DispatchDesktopProfileOp"
-    },
     "profile.sleepIdleProfile": {
       "status": "tracked",
       "issue": 13142,
@@ -417,11 +412,6 @@
     "engine.videoUpscalingState": {
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling state query"
-    },
-    "profile.delete": {
-      "status": "tracked",
-      "issue": 7540,
-      "reason": "Profile deletion op is not wired in DispatchDesktopProfileOp"
     },
     "profile.sleepIdleProfile": {
       "status": "tracked",

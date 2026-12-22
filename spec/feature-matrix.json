@@ -227,12 +227,11 @@
       "title": "Spaces / Profiles",
       "core": "ardia-sync-merge, ardia-mobile-store",
       "macos": "shared",
-      "windows": "tracked:#7540",
-      "linux": "tracked:#6645",
+      "windows": "tracked:#13142",
+      "linux": "tracked:#13142",
       "iphone": "shared",
       "android": "shared",
       "needs": [
-        "op:profile.delete",
         "op:profile.unloadIdleProfile"
       ]
     },

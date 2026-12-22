@@ -2603,6 +2603,12 @@ impl UiHost for MockUiHost {
         receiver
     }
 
+    fn profile_data_stays(&self, profile: &ProfileId) -> futures::channel::oneshot::Receiver<bool> {
+        let (answer, reply) = futures::channel::oneshot::channel();
+        let _ = answer.send(self.store.snapshot().engine_profile(profile).is_empty());
+        reply
+    }
+
     fn confirm_attached(
         &self,
         window: &mut gpui::Window,

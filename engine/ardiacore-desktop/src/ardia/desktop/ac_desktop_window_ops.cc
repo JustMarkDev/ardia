@@ -17,6 +17,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
+#include "chrome/browser/ardia/ac_profile_deletion.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -281,7 +282,8 @@ Profile* FindLoadedDesktopProfile(std::string_view name,
   }
   const base::FilePath path = DesktopProfilePath(manager, *parsed);
   Profile* loaded = manager->GetProfileByPath(path);
-  if (!loaded || loaded->ShutdownStarted()) {
+  if (!loaded || loaded->ShutdownStarted() ||
+      ardia::IsProfileDeletionPending(path)) {
     return nullptr;
   }
   if (!parsed->off_the_record) {

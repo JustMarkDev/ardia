@@ -4,6 +4,7 @@ use ardia_shell::{HostModule, Signature};
 use serde_json::{Value, json};
 
 use super::{PluginCtx, STOPPED, options_arg, text_arg};
+use crate::idle_profiles::DELETE_PROFILE_DATA;
 
 pub const MODULE: &str = "ardia/engine";
 
@@ -18,6 +19,11 @@ fn valid_service(name: &str) -> bool {
 pub(crate) fn service_refusal(service: &str) -> Option<String> {
     if !valid_service(service) {
         return Some("service must be an engine service name".into());
+    }
+    if service == DELETE_PROFILE_DATA {
+        return Some(format!(
+            "{service} isn't available to plugins; profiles.delete asks the person and deletes a profile"
+        ));
     }
     None
 }

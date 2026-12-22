@@ -166,6 +166,8 @@
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 #include "chrome/browser/ardia/public/ac_engine.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
+#include "chrome/browser/ardia/ac_profile_deletion.h"
+#include "chrome/browser/chrome_browser_main.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
 #include "chrome/browser/devtools/devtools_window.h"
@@ -9044,6 +9046,11 @@ Presenter* FindPresenter(content::WebContents* source) {
   return nullptr;
 }
 
+}
+
+void AddLinuxParts(ChromeBrowserMainParts* parts) {
+  parts->AddParts(std::make_unique<ProfileDeletionParts>(
+      ardiacore::LinuxProfileDeletionHost()));
 }
 
 void PrepareLinuxHost() {

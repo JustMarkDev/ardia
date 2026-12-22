@@ -699,13 +699,13 @@ pub trait UiHost: Send + Sync + 'static {
         ardia_state::ntp_extras::NtpExtras::default()
     }
 
-    fn change_ntp_extras(&self, change: ardia_state::ntp_extras::NtpExtrasChange) {
-        let _ = change;
-    }
+    fn change_ntp_extras(&self, _change: ardia_state::ntp_extras::NtpExtrasChange) {}
 
     fn export_bookmarks(&self, window_id: WindowId, profile_id: ProfileId) {
         let _ = (window_id, profile_id);
     }
+
+    fn profile_data_stays(&self, profile: &ProfileId) -> futures::channel::oneshot::Receiver<bool>;
 
     fn confirm_attached(
         &self,

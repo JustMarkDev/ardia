@@ -3245,12 +3245,6 @@ extern "C" ArdiaBridgeStatus ardia_bridge_profile_async(uint64_t profileId, cons
                             if (offTheRecord) [done finish:@{@"profile" : @(HeldProfileIdent(offTheRecord))}];
                             else [done fail:error ?: @"the private profile didn't open"];
                           }];
-    } else if ([op isEqualToString:@"delete"]) {
-      [engine deleteProfile:profile
-                 completion:^(BOOL deleted) {
-                   if (deleted) [Profiles() drop:profileId];
-                   [done finish:@{@"deleted" : @(deleted)}];
-                 }];
     } else if ([op isEqualToString:@"clearBrowsingData"]) {
       id since = args[@"sinceMs"];
       NSDate *date = [since isKindOfClass:NSNumber.class] ? [NSDate dateWithTimeIntervalSince1970:[since doubleValue] / 1000] : nil;

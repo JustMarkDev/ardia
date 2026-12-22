@@ -245,8 +245,8 @@ class BrowserLifetime(unittest.TestCase):
             closing, 'void WindowHost::FinishWidgetClose', 'void WindowHost::CloseBrowserlessWindows')
         self.assertIn('widget_->CloseNow()', finish_close)
         self.assertIn('active_profile_keep_alive_.reset()', finish_close)
-        self.assertIn('WindowHost::ReleaseProfileKeepAlives(chrome_profile)', section(
-            mac, '- (void)deleteProfile:', '- (void)releaseProfile:'))
+        self.assertIn('WindowHost::ReleaseProfileKeepAlives(profile)', section(
+            mac, 'class MacDeletionHost', 'MacProfileDeletionHost()'))
         self.assertIn('WindowHost::ReleaseAllProfileKeepAlives()', section(
             mac, 'void OnEngineShuttingDown()', 'void OnSessionEnding()'))
         idle = (CORE / 'ardiacore_engine_idle_profiles.mm').read_text()

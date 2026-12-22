@@ -28,6 +28,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/ardia/ac_engine.h"
+#include "chrome/browser/ardia/ac_profile_deletion.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/component_loader.h"
 #include "chrome/browser/image_fetcher/image_decoder_impl.h"
@@ -264,6 +265,10 @@ void ResolveDesktopProfile(std::string_view name,
     return;
   }
   const base::FilePath path = DesktopProfilePath(manager, *parsed);
+  if (ardia::IsProfileDeletionPending(path)) {
+    std::move(done).Run(nullptr);
+    return;
+  }
   if (parsed->off_the_record && !create_otr_if_needed) {
     const std::string_view session_key =
         session_name.empty() ? name : std::string_view(session_name);
@@ -299,7 +304,7 @@ void ResolveDesktopProfile(std::string_view name,
     std::move(finish).Run(loaded);
     return;
   }
-  manager->CreateProfileAsync(path, std::move(finish));
+  ardia::LoadProfileUnlessDeleted(path, std::move(finish));
 }
 
 std::optional<CheckedDesktopComponentExtension> BundledComponentExtension(

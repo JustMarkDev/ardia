@@ -3340,6 +3340,21 @@
       "detected": false
     },
     {
+      "id": "native:profile-deletion",
+      "source": "native",
+      "guard": "Deleting a profile's data on macOS, Linux and Windows: DeleteProfileData takes one plain folder name, finds it in Chromium's own profile record (ProfileAttributesStorage) and deletes only that record's path. It refuses the initial profile, a folder outside the user data folder, a link, and a folder with no record. The folder is saved in Local State before anything is removed and stays there until a later launch finds it gone, and no host loads a profile whose deletion is pending. The answer is deleted only when the folder is gone.",
+      "checks": [
+        "engine/chromium/src/chrome/browser/ardia/ac_profile_deletion.cc#MayDelete",
+        "engine/chromium/src/chrome/browser/ardia/ac_profile_deletion.cc#RecordedPath",
+        "engine/chromium/src/chrome/browser/ardia/ac_profile_deletion.cc#KeepUntilGone",
+        "engine/chromium/src/chrome/browser/ardia/ac_profile_deletion.cc#LoadProfileUnlessDeleted",
+        "engine/chromium/src/chrome/browser/ardia/tests/test_profile_deletion.py#test_the_default_profile_links_and_unrecorded_folders_are_refused",
+        "engine/chromium/src/chrome/browser/ardia/tests/test_profile_deletion.py#test_a_locked_folder_is_retried_at_every_launch_and_never_loads",
+        "crates/ardia-app/src/idle_profiles.rs#deleting_an_unopened_profile_asks_for_its_own_folder_and_says_what_stays"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:child-process-arguments",
       "source": "native",
       "guard": "The macOS app reads the arguments of its own direct children (proc_listpids by parent, rechecked by parent pid and start time) through sysctl KERN_PROCARGS2: argv_of keeps only argv[0..argc] from the NUL-separated buffer and drops the executable path and the environment, so a path or an environment value can never read as a switch; a short, truncated or malformed buffer, a zero or negative argc, or a failed read gives nothing and isn't cached, so the next tick reads that child again. gpu_access::reading_of matches whole switches after argv[0] and takes a GPU helper only with --type=gpu-process and a numeric --gpu-recent-crash-count; the result only shows a notice and counts numbers",

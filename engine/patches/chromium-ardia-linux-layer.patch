@@ -27,7 +27,17 @@
  #include "chrome/browser/active_use_util.h"
  #include "chrome/browser/after_startup_task_utils.h"
  #include "chrome/browser/browser_features.h"
-@@ -1735,6 +1739,9 @@ void ChromeBrowserMainParts::PostProfileInit(Profile* profile,
+@@ -1563,6 +1567,9 @@ int ChromeBrowserMainParts::PreMainMessageLoopRun() {
+ 
+ void ChromeBrowserMainParts::PreProfileInit() {
+   TRACE_EVENT0("startup", "ChromeBrowserMainParts::PreProfileInit");
++#if BUILDFLAG(IS_LINUX)
++  ardia::AddLinuxParts(this);
++#endif
+ 
+   media::AudioManager::SetGlobalAppName(
+       l10n_util::GetStringUTF8(IDS_SHORT_PRODUCT_NAME));
+@@ -1735,6 +1742,9 @@ void ChromeBrowserMainParts::PostProfileInit(Profile* profile,
  
  void ChromeBrowserMainParts::PreBrowserStart() {
    TRACE_EVENT0("startup", "ChromeBrowserMainParts::PreBrowserStart");
@@ -37,7 +47,7 @@
    for (auto& chrome_extra_part : chrome_extra_parts_) {
      chrome_extra_part->PreBrowserStart();
    }
-@@ -1762,6 +1769,9 @@ void ChromeBrowserMainParts::PreBrowserStart() {
+@@ -1762,6 +1772,9 @@ void ChromeBrowserMainParts::PreBrowserStart() {
  
  void ChromeBrowserMainParts::PostBrowserStart() {
    TRACE_EVENT0("startup", "ChromeBrowserMainParts::PostBrowserStart");
@@ -47,7 +57,7 @@
    for (auto& chrome_extra_part : chrome_extra_parts_) {
      chrome_extra_part->PostBrowserStart();
    }
-@@ -2267,6 +2277,9 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
+@@ -2267,6 +2280,9 @@ void ChromeBrowserMainParts::PostMainMessageLoopRun() {
  
    web_usb_detector_.reset();
  

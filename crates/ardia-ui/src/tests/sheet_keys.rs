@@ -361,7 +361,7 @@ fn delete_profile_starts_on_cancel_and_escape_cancels_even_after_tab(cx: &mut Te
             crate::prompt_confirmation(
                 window,
                 cx,
-                &crate::settings::delete_profile_question("Debug"),
+                &crate::settings::delete_profile_question("Debug", false),
             )
         });
         let cancel = ring(cx, window).expect("Cancel starts focused");
@@ -382,7 +382,7 @@ fn cancelling_delete_profile_does_not_click_the_settings_behind_it(cx: &mut Test
         crate::prompt_confirmation(
             window,
             cx,
-            &crate::settings::delete_profile_question("Debug"),
+            &crate::settings::delete_profile_question("Debug", false),
         )
     });
     let mut visual = VisualTestContext::from_window(handle.into(), cx);
@@ -404,7 +404,7 @@ fn the_browser_delete_profile_prompt_preserves_the_cancel_index(cx: &mut TestApp
     cx.update(crate::alert::install_prompt_builder);
     let browser = Browser::open(cx);
     let mut answer = browser.update(cx, |_, window, cx| {
-        let question = crate::settings::delete_profile_question("Debug");
+        let question = crate::settings::delete_profile_question("Debug", false);
         crate::host::confirmation_prompt(
             question.destructive,
             &question.message,
@@ -429,6 +429,11 @@ fn delete_profile_translates_the_question_around_the_profile_name(cx: &mut TestA
         let question = crate::settings::delete_profile_question_on(
             ardia_state::platform::Platform::Linux,
             "Debug {name}",
+            true,
+        );
+        assert_eq!(
+            crate::i18n::tr(&question.message),
+            "此个人资料将从 Ardia 中移除，但其浏览数据会保留在这台电脑上。此操作无法撤销。"
         );
         assert_eq!(question.title, "要删除“Debug {name}”吗？");
         let mut answer = handle.with_view(cx, |_, window, cx| {

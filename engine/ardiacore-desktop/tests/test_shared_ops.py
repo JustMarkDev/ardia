@@ -1076,6 +1076,7 @@ class Image {
     'chrome/common/chrome_isolated_world_ids.h': '#pragma once\n#define ISOLATED_WORLD_ID_CHROME_INTERNAL 1\n',
     'chrome/browser/ardia/ac_sensitive_args.h': '#pragma once\n#include <string>\nnamespace ardia { struct Secret { std::string v; const std::string& value() const { return v; } }; }\n',
     'chrome/browser/ardia/ac_engine.h': '#ifndef AC_ENGINE_H_\n#define AC_ENGINE_H_\n#endif\n',
+    'chrome/browser/ardia/ac_profile_deletion.h': '#pragma once\n#include "base/files/file_path.h"\nnamespace ardia { inline bool g_deleting = false; inline bool IsProfileDeletionPending(const base::FilePath&) { return g_deleting; } }\n',
     'chrome/browser/ardia/ac_container_partitions.h': r'''
 #ifndef AC_CONTAINER_PARTITIONS_H_
 #define AC_CONTAINER_PARTITIONS_H_
@@ -2348,6 +2349,7 @@ TEST_MAIN = r'''
 #include "ardia/desktop/ac_desktop_tab_calls.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
 #include "ardia/desktop/ac_desktop_window_ops.h"
+#include "chrome/browser/ardia/ac_profile_deletion.h"
 #include "base/base64.h"
 #include "base/functional/bind.h"
 #include "base/pickle.h"
@@ -2459,6 +2461,10 @@ void TestWindowOps() {
     assert(res && res->is_dict() && res->GetDict().FindInt("id") == 505);
     auto missing = DispatchDesktopWindowOp("chromeWindowId", args, 99, hooks);
     assert(missing && missing->is_dict() && missing->GetDict().FindInt("id") == -1);
+    ardia::g_deleting = true;
+    auto deleting = DispatchDesktopWindowOp("chromeWindowId", args, 10, hooks);
+    assert(deleting && deleting->GetDict().FindInt("id") == -1);
+    ardia::g_deleting = false;
   }
 
   {
