@@ -53,6 +53,13 @@ test("a link that was cut short is finished before anything loads from it", () =
   assert.equal(links, 1);
 });
 
+test("nothing loads from a cut-short link that can't be finished", () => {
+  const { root, install } = checkout();
+  install("tool");
+  writeFileSync(join(root, "node_modules", ".ardia-linked-deps.json"), JSON.stringify({ state: "linking" }));
+  assert.throws(() => requirePackage("tool", { root, link: () => "no cached install" }), /are incomplete and couldn't be finished; run scripts\/agent\/worktree-setup .+\nno cached install/);
+});
+
 test("a package that can't be linked names the fix and why; an error inside a package comes through as it is", () => {
   const { root, install } = checkout();
   assert.throws(() => requirePackage("tool", { root, link: () => "no cached install" }), /tool isn't installed in .+; run scripts\/agent\/worktree-setup .+\nno cached install/);
