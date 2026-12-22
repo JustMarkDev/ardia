@@ -148,10 +148,7 @@ mod tests {
     fn a_freeze_sends_its_frames_beside_its_properties_not_among_them() {
         let mut fields = Map::new();
         fields.insert("freeze_ms".into(), 500.into());
-        fields.insert(
-            "freeze_frames".into(),
-            serde_json::json!([{"module": "Ardia"}]),
-        );
+        fields.insert("freeze_frames".into(), "A100 s300".into());
         fields.insert("freeze_images".into(), serde_json::json!([]));
         fields.insert("freeze_system_cache".into(), Value::Null);
         let raw = take_freeze_raw(&mut fields);
@@ -160,7 +157,7 @@ mod tests {
             raw.keys().collect::<Vec<_>>(),
             ["freeze_frames", "freeze_images", "freeze_system_cache"]
         );
-        assert_eq!(raw["freeze_frames"][0]["module"], "Ardia");
+        assert_eq!(raw["freeze_frames"], "A100 s300");
     }
 
     #[test]

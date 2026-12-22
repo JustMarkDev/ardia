@@ -9,15 +9,12 @@ use crate::{
     main_loop_waiting, main_loop_woke, mark_main_thread, now_ns, record, report, runloop,
 };
 
-const FREEZE_FIELDS: [&str; 13] = [
+const FREEZE_FIELDS: [&str; 10] = [
     "action_in_flight",
     "activity",
-    "freeze_duration",
     "freeze_ms",
     "freeze_ongoing",
-    "freeze_thread",
     "input_ago_ms",
-    "input_wait_ms",
     "last_action",
     "last_action_ago_ms",
     "last_activity",
@@ -149,19 +146,38 @@ fn a_freeze_still_running_after_ten_seconds_sends_the_same_fields_with_its_sampl
         now_ns(),
         freeze::Captured {
             app_active: None,
-            samples: Some(0),
+            samples: Some(1),
             stack: freeze::Stack::EMPTY,
             late_stack: freeze::Stack::EMPTY,
+            wait: Some(freeze::cause::WaitKind::Lock),
+            leaf_samples: Some(1),
+            load: freeze::load::Load {
+                main_cpu_pct: Some(3),
+                machine_cpu_pct: Some(40),
+                page_ins: Some(0),
+            },
         },
     );
     let events = telemetry.tick(Some("a"), started + ms(1), TELEMETRY_INTERVAL);
     assert_eq!(events.len(), 1);
     let (name, fields) = &events[0];
     assert_eq!(*name, "app_freeze");
-    let mut want: Vec<&str> = FREEZE_FIELDS.into_iter().chain(["samples"]).collect();
+    let mut want: Vec<&str> = FREEZE_FIELDS
+        .into_iter()
+        .chain([
+            "samples",
+            "wait",
+            "cause",
+            "main_cpu_pct",
+            "machine_cpu_pct",
+        ])
+        .collect();
     want.sort_unstable();
     assert_eq!(keys(fields), want);
     assert_eq!(fields["freeze_ongoing"], json!(true));
+    assert_eq!(fields["wait"], json!("lock"));
+    assert_eq!(fields["main_cpu_pct"], json!(3));
+    assert_eq!(fields["machine_cpu_pct"], json!(40));
     assert_eq!(fields["last_activity"], json!("none"));
     assert_eq!(fields["unmeasured_ms"], json!(10_000));
     assert_eq!(fields["input_ago_ms"], Value::Null);

@@ -128,6 +128,9 @@ pub(crate) fn main_still_busy(since_ns: u64, now_ns: u64, captured: freeze::Capt
         samples: captured.samples,
         stack: captured.stack,
         late_stack: captured.late_stack,
+        wait: captured.wait,
+        leaf_samples: captured.leaf_samples,
+        load: captured.load,
         ongoing: true,
         ..Hang::default()
     };

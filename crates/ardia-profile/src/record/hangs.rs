@@ -10,6 +10,8 @@ use super::{
     PERIOD_LONGEST_STALL_US, PERIOD_ROTATION, PERIOD_STARTED_NS, PERIOD_WRITERS, in_period, now_ns,
     on_main,
 };
+use crate::freeze::cause::WaitKind;
+use crate::freeze::load::Load;
 use crate::freeze::{self, Stack};
 use crate::trace;
 
@@ -34,6 +36,9 @@ pub struct Hang {
     pub samples: Option<u8>,
     pub stack: Stack,
     pub late_stack: Stack,
+    pub wait: Option<WaitKind>,
+    pub leaf_samples: Option<u8>,
+    pub load: Load,
     pub ongoing: bool,
     pub last_activity: &'static str,
     pub unmeasured_ms: u64,
@@ -54,6 +59,9 @@ impl Default for Hang {
             samples: None,
             stack: Stack::EMPTY,
             late_stack: Stack::EMPTY,
+            wait: None,
+            leaf_samples: None,
+            load: Load::default(),
             ongoing: false,
             last_activity: "none",
             unmeasured_ms: 0,
@@ -146,7 +154,12 @@ fn stall(at_ns: u64, us: u64, culprit: &'static str, period: Option<u64>) {
         app_active: captured.as_ref().and_then(|taken| taken.app_active),
         samples: captured.as_ref().and_then(|taken| taken.samples),
         stack: captured.as_ref().map_or(Stack::EMPTY, |taken| taken.stack),
-        late_stack: captured.map_or(Stack::EMPTY, |taken| taken.late_stack),
+        late_stack: captured
+            .as_ref()
+            .map_or(Stack::EMPTY, |taken| taken.late_stack),
+        wait: captured.as_ref().and_then(|taken| taken.wait),
+        leaf_samples: captured.as_ref().and_then(|taken| taken.leaf_samples),
+        load: captured.map_or_else(Load::default, |taken| taken.load),
         ..Hang::default()
     };
     if eventful {

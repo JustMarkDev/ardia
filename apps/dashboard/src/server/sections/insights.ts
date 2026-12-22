@@ -239,7 +239,7 @@ export async function executiveInsights(range: RangeKey, signal?: AbortSignal) {
       id: `freeze-top-${top.signature.slice(0, 16)}`,
       category: "Performance",
       tone: freezes.freezes >= 500 ? "warning" : "discovery",
-      headline: `Top freeze hits ${top.people.toLocaleString("en-US")} users (${top.activity || top.thread || "main"})`,
+      headline: `Top freeze hits ${top.people.toLocaleString("en-US")} users (${top.cause || top.activity || "main"})`,
       metric: `${topMin.toLocaleString("en-US")} min frozen`,
       detail: `${freezes.freezes.toLocaleString("en-US")} freezes in the last 7 days; the top signature accounts for ${top.freezes.toLocaleString("en-US")} of them${top.latestVersion ? ` (newest affected version ${top.latestVersion})` : ""}.`,
       evidence: top.topFrames[0] ?? top.signature,

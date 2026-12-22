@@ -298,17 +298,17 @@ SafeMs = [
 
 [app_freeze]
 SafeEnum = [
-  "action_in_flight", "activity", "app_active", "freeze_duration", "freeze_ongoing", "freeze_thread",
-  "last_action", "last_activity", "layout", "memory_pressure", "on_battery", "sync_on", "thermal", "uptime",
+  "action_in_flight", "activity", "app_active", "cause", "freeze_ongoing", "last_action", "last_activity",
+  "layout", "memory_pressure", "on_battery", "sync_on", "thermal", "uptime", "wait",
 ]
 SafeMs = [
   "freeze_ms", "input_ago_ms", "input_wait_ms", "last_action_ago_ms", "unmeasured_ms",
 ]
 SafeCount = [
-  "samples", "tabs_floor", "windows",
+  "leaf_samples", "machine_cpu_pct", "main_cpu_pct", "page_ins", "samples", "tabs_floor", "windows",
 ]
 HashedBucket = [
-  "late_signature", "late_top_signature", "signature", "top_signature",
+  "signature",
 ]
 Diagnostic = [
   "freeze_frames", "freeze_images", "freeze_late_frames", "freeze_system_cache",

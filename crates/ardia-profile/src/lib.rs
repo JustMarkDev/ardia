@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+pub use freeze::cause::{WaitKind, cause_names};
+pub use freeze::load::Load;
 pub use freeze::{
     Frame, Image, MAX_FRAMES, RAW_FIELDS as FREEZE_RAW_FIELDS, Stack, set_app_active,
 };
@@ -941,10 +943,7 @@ pub(crate) mod tests {
         let events = telemetry.tick(Some("a"), on_at + TELEMETRY_INTERVAL, TELEMETRY_INTERVAL);
         let names: Vec<_> = events.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ["app_freeze", "perf_gpui", "perf_omnibox"]);
-        check_fields(
-            &events[0].1,
-            json!({ "freeze_duration": "400ms_1s", "activity": "omnibox_query" }),
-        );
+        check_fields(&events[0].1, json!({ "activity": "omnibox_query" }));
         check_fields(
             &events[1].1,
             json!({ "main_stall_500ms_1s": 1, "main_stall_250_500ms": 0 }),

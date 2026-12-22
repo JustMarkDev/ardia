@@ -7,7 +7,6 @@ import type { SectionData } from "@/server/sections";
 type Freezes = SectionData<"performance.freezes">;
 type Signature = Freezes["signatures"][number];
 
-const THREAD: Record<string, string> = { main: "Main thread", js: "Interface (JS)" };
 
 function Signatures({ data }: { data: Freezes }) {
   if (!data.signatures.length) return <p className="text-sm text-muted-foreground">No freezes reported in the last 7 days.</p>;
@@ -38,7 +37,7 @@ function Signatures({ data }: { data: Freezes }) {
               );
             },
           },
-          { key: "thread", header: "Thread", cell: (s: Signature) => THREAD[s.thread] ?? s.thread },
+          { key: "cause", header: "Cause", cell: (s: Signature) => [s.cause, s.wait].filter(Boolean).join(" · ") || "–" },
           { key: "activity", header: "Job", cell: (s: Signature) => (s.activity && s.activity !== "none" ? s.activity : "–") },
           { key: "people", header: "People", align: "right", sort: (s: Signature) => s.people, cell: (s: Signature) => formatExact(s.people) },
           { key: "freezes", header: "Freezes", align: "right", sort: (s: Signature) => s.freezes, cell: (s: Signature) => formatExact(s.freezes) },

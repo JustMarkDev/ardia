@@ -38,7 +38,7 @@ test("SQL, OTel, map helpers and template substitutions cannot silently read mis
   assert.equal(checkQuery(schema, ops, "SELECT JSON_VALUE(properties, '$.launch_ms'), e.properties.`launch_ms` WHERE e.event = 'perf_launch'"), 2);
   assert.equal(checkQuery(schema, ops, "const field = 'launch_ms'; SELECT properties['${field}'] WHERE event = 'perf_launch'"), 1);
   assert.throws(() => checkQuery(schema, ops, "SELECT LogAttributes['$session_id'] WHERE Event = 'daily_active'"), /session_id/);
-  assert.equal(checkQuery(schema, "scripts/symbols/job.mjs", read("scripts/symbols/job.mjs")), 6);
+  assert.equal(checkQuery(schema, "scripts/symbols/job.mjs", read("scripts/symbols/job.mjs")), 7);
 });
 
 test("renaming a real emitter cannot leave a plausible but stale manifest", () => {

@@ -351,15 +351,29 @@ fn top_apps_at_launch_reports_counts_and_the_merge_marker() {
 
 #[test]
 fn a_freeze_keeps_the_signature_its_stack_gave_and_names_none_without_one() {
-    let mut sampled = Map::from_iter([
-        ("freeze_thread".to_owned(), json!("main")),
-        ("signature".to_owned(), json!("sig_0123abcd")),
-    ]);
+    let mut sampled = Map::from_iter([("signature".to_owned(), json!("sig_0123abcd"))]);
     freeze_context(&mut sampled);
     assert_eq!(sampled["signature"], "sig_0123abcd");
-    let mut unsampled = Map::from_iter([("freeze_thread".to_owned(), json!("main"))]);
+    let mut unsampled = Map::new();
     freeze_context(&mut unsampled);
     assert_eq!(unsampled["signature"], "none_main");
+}
+
+#[test]
+fn every_wait_and_cause_a_freeze_can_send_is_a_plain_word_the_field_notes_list() {
+    let notes = &ardia_telemetry::schema::port_fields().port_only;
+    let listed = |field: &str, value: &str| {
+        value.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+            && notes[field]
+                .split([' ', ',', ';', ':'])
+                .any(|word| word == value)
+    };
+    for wait in ardia_profile::WaitKind::ALL {
+        assert!(listed("app_freeze.wait", wait.name()), "{}", wait.name());
+    }
+    for cause in ardia_profile::cause_names() {
+        assert!(listed("app_freeze.cause", cause), "{cause}");
+    }
 }
 
 #[test]
@@ -548,9 +562,26 @@ fn the_cross_os_gap_list_names_only_fields_the_shared_builders_send() {
         None,
         |at| at,
     );
+    let freeze = ardia_profile::report::freeze_event(
+        &ardia_profile::Hang {
+            samples: Some(1),
+            leaf_samples: Some(1),
+            stack: ardia_profile::Stack::from_frames(&[ardia_profile::Frame {
+                image: ardia_profile::Image::Ardia,
+                offset: 1,
+            }]),
+            load: ardia_profile::Load {
+                page_ins: Some(1),
+                ..ardia_profile::Load::default()
+            },
+            ..ardia_profile::Hang::default()
+        },
+        Duration::from_secs(60),
+    );
     for key in gaps.fields.keys() {
         let (event, field) = key.split_once('.').expect("event.field");
         let built = checked.contains(key)
+            || (event == "app_freeze" && freeze.contains_key(field))
             || (event == "perf_launch"
                 && (launch_properties(&LaunchInput {
                     t0: 0,

@@ -41,7 +41,13 @@ export function crashFrames(exceptionListJson) {
   return list.flatMap((entry) => (Array.isArray(entry?.stacktrace?.frames) ? entry.stacktrace.frames : []));
 }
 
+const COMPACT = /^[ACso][0-9a-f]{1,13}( [ACso][0-9a-f]{1,13})*$/;
+const COMPACT_IMAGES = { A: "Ardia", C: "Chromium Framework", s: "system", o: "other" };
+
 export function freezeFrames(framesJson) {
+  if (typeof framesJson === "string" && COMPACT.test(framesJson)) {
+    return framesJson.split(" ").map((word) => ({ module: COMPACT_IMAGES[word[0]], image_offset: `0x${word.slice(1)}` })).reverse();
+  }
   const list = typeof framesJson === "string" ? parse(framesJson) : framesJson;
   return Array.isArray(list) ? list : [];
 }
@@ -63,7 +69,7 @@ export function wantedFrames(rows) {
   const wanted = new Map();
   for (const row of rows) {
     const images = imageUuids(row.images);
-    const frames = row.kind === "freeze" ? freezeFrames(row.frames) : crashFrames(row.frames);
+    const frames = row.kind === "freeze" ? [...freezeFrames(row.frames), ...freezeFrames(row.late_frames)] : crashFrames(row.frames);
     for (const frame of nativeFrames(frames, images)) wanted.set(frameKey(frame.uuid, frame.offset), frame);
   }
   return [...wanted.values()];

@@ -127,7 +127,7 @@ fn a_stretch_ending_before_ten_seconds_cancels_that_wait_and_the_next_stretch_ar
     assert_eq!(
         backend.last_arm_ns.load(Ordering::SeqCst),
         MARK_NS,
-        "the next stretch is sampled from its own 400 ms mark"
+        "the next stretch is sampled from its own mark"
     );
 }
 

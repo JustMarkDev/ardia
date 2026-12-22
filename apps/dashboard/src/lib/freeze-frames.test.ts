@@ -36,6 +36,18 @@ test("own frames carry their image's UUID and offset, so they can be named", () 
   assert.deepEqual(unnamed([...top, ...top]).length, 2);
 });
 
+test("compact frames, sent innermost first, read the same as the older frame objects", () => {
+  const images = JSON.stringify([{ name: "Ardia", uuid: APP }, { name: "Chromium Framework", uuid: ENGINE }]);
+  const older = JSON.stringify([
+    { function: "Chromium Framework + 0x318e860", module: "Chromium Framework", image_offset: "0x318e860" },
+    { function: "Ardia + 0x327180", module: "Ardia", image_offset: "0x327180" },
+    { function: "system + 0x10", module: "system", image_offset: "0x10" },
+  ]);
+  assert.deepEqual(topOwnFrames("s10 A327180 C318e860", images), topOwnFrames(older, images));
+  assert.equal(topOwnFrames("A327180", images)[0]?.offset, 0x327180);
+  for (const broken of ["", "A", "x10", "A10  C20", "A10 C20'", "A" + "f".repeat(14)]) assert.deepEqual(topOwnFrames(broken, images), []);
+});
+
 test("frames without a known image, or with a malformed offset, stay raw and aren't looked up", () => {
   const images = imageUuids(JSON.stringify([{ name: "Ardia", uuid: "not-a-uuid" }, { name: "Chromium Framework", uuid: ENGINE }]));
   assert.equal(images.size, 1);

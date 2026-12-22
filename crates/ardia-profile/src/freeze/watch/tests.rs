@@ -1,3 +1,4 @@
+mod causes;
 mod state_space;
 mod timers;
 
@@ -17,6 +18,8 @@ struct Fake {
     replies: Vec<Taken>,
     addresses: Vec<u64>,
     calls: usize,
+    wait: Option<WaitKind>,
+    reading: Reading,
 }
 
 impl Fake {
@@ -25,6 +28,8 @@ impl Fake {
             replies: Vec::new(),
             addresses: addresses.to_vec(),
             calls: 0,
+            wait: None,
+            reading: Reading::default(),
         }
     }
 }
@@ -41,8 +46,13 @@ impl Sampler for Fake {
             for address in &self.addresses {
                 out.push(*address);
             }
+            out.wait = self.wait;
         }
         reply
+    }
+
+    fn reading(&self) -> Reading {
+        self.reading
     }
 }
 
@@ -89,13 +99,13 @@ fn fnv1a_matches_the_published_vectors() {
 }
 
 #[test]
-fn a_stretch_is_sampled_at_400_ms_then_every_100_ms_three_times_then_whenever_it_doubles() {
+fn a_stretch_is_sampled_at_300_ms_then_every_100_ms_three_times_then_whenever_it_doubles() {
     let _guard = setup();
     sampling_for_tests(true);
     let since = began();
-    let mark = since + 400 * MS;
+    let mark = since + 300 * MS;
     let mut fake = Fake::with(&[0x1100, 0x1200]);
-    assert_eq!(turn(since + 399 * MS, &mut fake), Wait::Until(mark));
+    assert_eq!(turn(since + 299 * MS, &mut fake), Wait::Until(mark));
     assert_eq!(fake.calls, 0);
     assert_eq!(turn(mark, &mut fake), Wait::Until(mark + 100 * MS));
     assert_eq!(
@@ -109,11 +119,11 @@ fn a_stretch_is_sampled_at_400_ms_then_every_100_ms_three_times_then_whenever_it
     );
     assert_eq!(
         turn(mark + 200 * MS, &mut fake),
-        Wait::Until(since + 1_200 * MS)
+        Wait::Until(since + 1_000 * MS)
     );
     assert_eq!(
         turn(mark + 300 * MS, &mut fake),
-        Wait::Until(since + 1_200 * MS)
+        Wait::Until(since + 1_000 * MS)
     );
     assert_eq!(fake.calls, MAX_SAMPLES);
     record::main_busy_ended(since + 700 * MS);
@@ -161,7 +171,7 @@ fn a_600_ms_stretch_while_inactive_reports_app_active_false() {
 }
 
 #[test]
-fn the_activity_at_the_400_ms_mark_wins_over_what_changed_after_it() {
+fn the_activity_at_the_first_sample_wins_over_what_changed_after_it() {
     let _guard = setup();
     sampling_for_tests(true);
     set_app_active(false);
@@ -217,19 +227,7 @@ fn a_hang_with_sampled_own_frames_gets_a_sig_signature_and_its_frames() {
     );
     assert_eq!(event["signature"], Value::String(expected));
     assert_eq!(event["samples"], 1);
-    let frames = event["freeze_frames"].as_array().expect("frames");
-    let modules: Vec<_> = frames
-        .iter()
-        .map(|frame| frame["module"].as_str().unwrap_or_default())
-        .collect();
-    assert_eq!(
-        modules,
-        ["Ardia", "other", "system", "Chromium Framework", "Ardia"]
-    );
-    assert_eq!(frames[4]["image_offset"], "0x100");
-    assert_eq!(frames[4]["in_app"], true);
-    assert_eq!(frames[2]["in_app"], false);
-    assert_eq!(frames[2]["image_offset"], "0x300");
+    assert_eq!(event["freeze_frames"], "A100 C200 s300 o0 A400");
     assert_eq!(
         event["freeze_images"],
         json!([
@@ -529,6 +527,9 @@ fn a_live_report_never_takes_the_next_stretchs_input_wait_or_culprit() {
         samples: Some(3),
         stack: Stack::EMPTY,
         late_stack: Stack::EMPTY,
+        wait: None,
+        leaf_samples: None,
+        load: Load::default(),
     };
     record::main_busy_ended(first + 500 * MS);
     record::take_queued_hangs();
@@ -596,7 +597,7 @@ fn a_freeze_whose_first_samples_all_missed_keeps_its_late_sample_as_its_stack() 
             .as_str()
             .is_some_and(|s| s.starts_with("sig_"))
     );
-    assert_eq!(event["freeze_frames"][0]["image_offset"], json!("0x100"));
+    assert_eq!(event["freeze_frames"], "A100");
 }
 
 #[test]
@@ -615,16 +616,10 @@ fn a_freeze_whose_culprit_starts_after_the_first_samples_still_names_it_in_its_l
     assert_eq!(hang.stack.frames()[0].offset, 0x100);
     assert_eq!(hang.late_stack.frames()[0].offset, 0x300);
     let event = crate::report::freeze_event(&hang, std::time::Duration::from_secs(60));
-    assert_ne!(event["signature"], event["late_signature"]);
-    assert!(
-        event["late_signature"]
-            .as_str()
-            .is_some_and(|s| s.starts_with("sig_"))
-    );
-    assert_eq!(
-        event["freeze_late_frames"][2]["image_offset"],
-        json!("0x300")
-    );
+    assert_eq!(event["freeze_frames"], "A100");
+    assert_eq!(event["freeze_late_frames"], "A300 A400 A500");
+    assert_eq!(event["leaf_samples"], 2);
+    assert_eq!(event["cause"], "app_code");
 }
 
 #[test]

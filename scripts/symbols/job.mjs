@@ -24,7 +24,8 @@ ORDER BY (uuid, offset)`;
 const EVENTS_SQL = `SELECT DISTINCT
     if(event = 'app_freeze', 'freeze', 'crash') AS kind,
     if(event = 'app_freeze', properties['freeze_images'], properties['crash_images']) AS images,
-    if(event = 'app_freeze', properties['freeze_frames'], properties['$exception_list']) AS frames
+    if(event = 'app_freeze', properties['freeze_frames'], properties['$exception_list']) AS frames,
+    if(event = 'app_freeze', properties['freeze_late_frames'], '') AS late_frames
 FROM telemetry.events
 WHERE event IN ('app_freeze', '$exception')
   AND timestamp >= now() - INTERVAL {days:UInt32} DAY

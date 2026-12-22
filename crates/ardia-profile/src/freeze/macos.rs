@@ -1,6 +1,6 @@
 use std::ffi::{CStr, c_void};
 use std::mem::size_of;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use libc::{kern_return_t, mach_port_t};
 use mach2::dyld::{_dyld_get_image_header, _dyld_get_image_name, _dyld_image_count};
@@ -10,6 +10,7 @@ use mach2::thread_act::{thread_get_state, thread_resume, thread_suspend};
 use mach2::traps::mach_task_self;
 use mach2::vm::mach_vm_read_overwrite;
 
+use super::load::{Machine, Reading};
 use super::stacks::set_images;
 use super::stacks::walk::walk;
 use super::watch::{RawStack, Sampler, Taken, Unsampled, WatchBackend, worker};
@@ -249,17 +250,7 @@ impl MainThread {
     }
 
     fn suspended(&self) -> bool {
-        let mut info: libc::thread_basic_info = unsafe { std::mem::zeroed() };
-        let mut count = libc::THREAD_BASIC_INFO_COUNT;
-        let described: kern_return_t = unsafe {
-            libc::thread_info(
-                self.port,
-                libc::THREAD_BASIC_INFO as libc::thread_flavor_t,
-                (&raw mut info).cast(),
-                &mut count,
-            )
-        };
-        described != KERN_SUCCESS || info.suspend_count > 0
+        basic_info(self.port).is_none_or(|info| info.suspend_count > 0)
     }
 
     fn sample(&self, out: &mut RawStack) -> bool {
@@ -305,12 +296,102 @@ impl Sampler for MainThread {
 }
 
 static STARTED: AtomicBool = AtomicBool::new(false);
+static MAIN_PORT: AtomicU32 = AtomicU32::new(0);
+
+fn basic_info(port: mach_port_t) -> Option<libc::thread_basic_info> {
+    let mut info: libc::thread_basic_info = unsafe { std::mem::zeroed() };
+    let mut count = libc::THREAD_BASIC_INFO_COUNT;
+    let described: kern_return_t = unsafe {
+        libc::thread_info(
+            port,
+            libc::THREAD_BASIC_INFO as libc::thread_flavor_t,
+            (&raw mut info).cast(),
+            &mut count,
+        )
+    };
+    (described == KERN_SUCCESS).then_some(info)
+}
+
+fn main_cpu_ns(port: mach_port_t) -> Option<u64> {
+    let info = basic_info(port)?;
+    [info.user_time, info.system_time]
+        .into_iter()
+        .try_fold(0_u64, |sum, time| {
+            let seconds = u64::try_from(time.seconds).ok()?;
+            let micros = u64::try_from(time.microseconds).ok()?;
+            Some(sum + seconds * 1_000_000_000 + micros * 1_000)
+        })
+}
+
+const HOST_CPU_LOAD_INFO: i32 = 3;
+const CPU_STATES: usize = 4;
+const CPU_STATE_IDLE: usize = 2;
+
+unsafe extern "C" {
+    fn mach_host_self() -> mach_port_t;
+    fn host_statistics(
+        host: mach_port_t,
+        flavor: i32,
+        info: *mut i32,
+        count: *mut u32,
+    ) -> kern_return_t;
+}
+
+fn machine() -> Option<Machine> {
+    static HOST: std::sync::OnceLock<mach_port_t> = std::sync::OnceLock::new();
+    let host = *HOST.get_or_init(|| unsafe { mach_host_self() });
+    let mut ticks = [0_u32; CPU_STATES];
+    let mut count = CPU_STATES as u32;
+    let read = unsafe {
+        host_statistics(
+            host,
+            HOST_CPU_LOAD_INFO,
+            ticks.as_mut_ptr().cast(),
+            &mut count,
+        )
+    };
+    let total = ticks.iter().map(|tick| u64::from(*tick)).sum::<u64>();
+    (read == KERN_SUCCESS).then(|| Machine {
+        busy: total - u64::from(ticks[CPU_STATE_IDLE]),
+        total,
+    })
+}
+
+fn page_ins() -> Option<u64> {
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    let read = unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } == 0;
+    read.then(|| u64::try_from(usage.ru_majflt).ok()).flatten()
+}
+
+pub(super) fn reading() -> Reading {
+    match MAIN_PORT.load(Ordering::Acquire) {
+        0 => Reading::default(),
+        port => Reading {
+            main_cpu_ns: main_cpu_ns(port),
+            machine: machine(),
+            page_ins: page_ins(),
+        },
+    }
+}
+
+pub(super) fn symbol(address: u64) -> Option<&'static str> {
+    let mut found: libc::Dl_info = unsafe { std::mem::zeroed() };
+    let named = unsafe { libc::dladdr(address as *const c_void, &mut found) } != 0;
+    (named && !found.dli_sname.is_null())
+        .then(|| unsafe { CStr::from_ptr(found.dli_sname) })?
+        .to_str()
+        .ok()
+}
 
 pub(crate) fn start() -> bool {
     if STARTED.swap(true, Ordering::AcqRel) {
         return false;
     }
-    match MainThread::current() {
+    let main = MainThread::current();
+    if let Some(main) = &main {
+        MAIN_PORT.store(main.port, Ordering::Release);
+    }
+    match main {
         Some(main) => worker::spawn(main, WatchKq::new()),
         None => worker::spawn(Unsampled, WatchKq::new()),
     }

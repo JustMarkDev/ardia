@@ -1,8 +1,13 @@
 #[path = "../freeze"]
 pub(super) mod freeze {
+    #[path = "cause.rs"]
+    pub(crate) mod cause;
     #[path = "lazy_timer.rs"]
     mod lazy_timer;
-    #[path = "portable.rs"]
+    #[path = "load.rs"]
+    pub(crate) mod load;
+    #[cfg_attr(windows, path = "windows.rs")]
+    #[cfg_attr(not(windows), path = "linux.rs")]
     mod platform;
     #[cfg(test)]
     #[path = "stacks.rs"]

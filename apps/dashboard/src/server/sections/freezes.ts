@@ -10,7 +10,8 @@ export type FreezeSignature = {
   people: number;
   freezes: number;
   frozenMs: number;
-  thread: string;
+  cause: string;
+  wait: string;
   activity: string;
   latestVersion: string;
   topFrames: string[];
@@ -27,7 +28,8 @@ export async function freezesBySignature(signal?: AbortSignal) {
          uniqExact(DistinctId) AS people,
          count() AS freezes,
          sum(toUInt64OrZero(LogAttributes['freeze_ms'])) AS frozen_ms,
-         topK(1)(LogAttributes['freeze_thread'])[1] AS thread,
+         topKIf(1)(LogAttributes['cause'], LogAttributes['cause'] != '')[1] AS cause,
+         topKIf(1)(LogAttributes['wait'], LogAttributes['wait'] != '')[1] AS wait,
          topK(1)(LogAttributes['activity'])[1] AS activity,
          groupUniqArray(64)(toString(AppVersion)) AS versions,
          argMax(LogAttributes['freeze_frames'], Timestamp) AS frames,
@@ -46,16 +48,17 @@ export async function freezesBySignature(signal?: AbortSignal) {
       signal,
     ),
   ]);
-  const tops = rows.map((r) => topOwnFrames(str(r[7]), str(r[8])));
+  const tops = rows.map((r) => topOwnFrames(str(r[8]), str(r[9])));
   const names = await frameNames(tops.flat(), signal);
   const signatures: FreezeSignature[] = rows.map((r, i) => ({
     signature: str(r[0]),
     people: num(r[1]),
     freezes: num(r[2]),
     frozenMs: num(r[3]),
-    thread: str(r[4]),
-    activity: str(r[5]),
-    latestVersion: newestVersion(r[6]),
+    cause: str(r[4]),
+    wait: str(r[5]),
+    activity: str(r[6]),
+    latestVersion: newestVersion(r[7]),
     topFrames: tops[i]!.map((f) => frameLabel(f, names)),
     rawFrames: tops[i]!.map((f) => f.raw),
     named: tops[i]!.some((f) => frameName(f, names)),

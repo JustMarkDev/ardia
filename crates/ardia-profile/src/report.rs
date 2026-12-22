@@ -397,15 +397,6 @@ pub fn omnibox_event(previous: &Totals, now: &Totals) -> Option<Map<String, Valu
     Some(fields)
 }
 
-const FREEZE_DURATIONS: [(u64, &str); 6] = [
-    (1_000, "400ms_1s"),
-    (2_000, "1_2s"),
-    (5_000, "2_5s"),
-    (10_000, "5_10s"),
-    (30_000, "10_30s"),
-    (u64::MAX, "over_30s"),
-];
-
 const UPTIMES: [(u64, &str); 5] = [
     (5, "under_5m"),
     (60, "5_60m"),
@@ -425,14 +416,11 @@ fn bucket(table: &[(u64, &'static str)], value: u64) -> &'static str {
 pub fn freeze_event(hang: &Hang, uptime: Duration) -> Map<String, Value> {
     let freeze_ms = hang.us / 1_000;
     let mut fields = Map::new();
-    fields.insert("freeze_thread".into(), "main".into());
-    fields.insert(
-        "freeze_duration".into(),
-        bucket(&FREEZE_DURATIONS, freeze_ms).into(),
-    );
     fields.insert("freeze_ms".into(), freeze_ms.into());
     fields.insert("freeze_ongoing".into(), hang.ongoing.into());
-    fields.insert("input_wait_ms".into(), (hang.input_wait_us / 1_000).into());
+    if hang.input_wait_us >= 1_000 {
+        fields.insert("input_wait_ms".into(), (hang.input_wait_us / 1_000).into());
+    }
     fields.insert("action_in_flight".into(), hang.action_in_flight.into());
     fields.insert(
         "activity".into(),
@@ -453,12 +441,7 @@ pub fn freeze_event(hang: &Hang, uptime: Duration) -> Map<String, Value> {
     );
     fields.insert("last_action_ago_ms".into(), hang.last_action_ago_ms.into());
     fields.insert("input_ago_ms".into(), hang.input_ago_ms.into());
-    crate::freeze::describe(
-        hang.app_active,
-        hang.samples,
-        [&hang.stack, &hang.late_stack],
-        &mut fields,
-    );
+    crate::freeze::describe(hang, &mut fields);
     fields
 }
 

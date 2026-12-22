@@ -125,7 +125,7 @@ The Site page's **Where they clicked Download** panel splits `download_clicked` 
 ## Freezes
 
 Performance › Freezes reads `app_freeze` over the last 7 days, grouped by `signature`: people (`uniqExact(distinct_id)`),
-freezes (`count()`), time frozen (`sum(freeze_ms)`), the most common thread and job, the latest version, and the top
+freezes (`count()`), time frozen (`sum(freeze_ms)`), the most common cause (`cause` and `wait`, from 0.2.53) and job, the latest version, and the top
 three frames from Ardia's own images. Frames read as function names wherever the build's symbols are published; hover
 a place to see each name with its raw offset. The summary line says how many places are named. The names come from
 `sandbox.ardia_frame_symbols`, which the hourly frame-naming job fills (`.agents/guides/symbolication.md`). Errors names the native

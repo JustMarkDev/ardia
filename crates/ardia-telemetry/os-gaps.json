@@ -63,6 +63,17 @@
       "linux": "tracked:#12383",
       "windows": "tracked:#12383"
     },
+    "app_freeze.cause": {
+      "linux": "The cause is read from the names of the macOS functions on the stuck stack. Linux samples which system call the main thread waits in (wait) and takes no stack.",
+      "windows": "The cause is read from the names of the macOS functions on the stuck stack. Windows samples which system call the main thread waits in (wait) and takes no stack."
+    },
+    "app_freeze.leaf_samples": {
+      "linux": "Counts samples that stopped at the same address, and Linux takes no stack to compare.",
+      "windows": "Counts samples that stopped at the same address, and Windows keeps only the kind of wait."
+    },
+    "app_freeze.page_ins": {
+      "windows": "Windows only counts every fault, soft ones included (PageFaultCount), not the ones that read from disk."
+    },
     "page_process_gone.memory_pressure": {
       "linux": "tracked:#12383",
       "windows": "tracked:#12383"

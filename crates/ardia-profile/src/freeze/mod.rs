@@ -7,6 +7,9 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 
+use cause::WaitKind;
+use load::Load;
+
 pub const MAX_FRAMES: usize = 32;
 pub const RAW_FIELDS: [&str; 4] = [
     "freeze_frames",
@@ -65,8 +68,7 @@ impl Stack {
         frames: [NO_FRAME; MAX_FRAMES],
     };
 
-    #[cfg(test)]
-    pub(crate) fn from_frames(frames: &[Frame]) -> Self {
+    pub fn from_frames(frames: &[Frame]) -> Self {
         let mut stack = Self::EMPTY;
         for frame in frames.iter().take(MAX_FRAMES) {
             stack.frames[usize::from(stack.len)] = *frame;
@@ -150,6 +152,9 @@ pub(crate) struct Captured {
     pub samples: Option<u8>,
     pub stack: Stack,
     pub late_stack: Stack,
+    pub wait: Option<WaitKind>,
+    pub leaf_samples: Option<u8>,
+    pub load: Load,
 }
 
 fn fnv1a(text: &str) -> u32 {
@@ -198,47 +203,24 @@ pub fn signature(thread: &str, stack: &Stack, images: &Images) -> String {
     }
 }
 
-pub fn top_signature(thread: &str, stack: &Stack, images: &Images) -> String {
-    let top: Vec<String> = stack
-        .frames()
-        .iter()
-        .take(SIGNATURE_FRAMES)
-        .map(|frame| {
-            format!(
-                "{}@{}+{:x}",
-                frame.image.name(),
-                build_of(images, frame.image),
-                frame.offset
-            )
-        })
-        .collect();
-    format!("top_{:08x}", fnv1a(&format!("{thread}|{}", top.join("|"))))
+const fn letter(image: Image) -> char {
+    match image {
+        Image::Ardia => 'A',
+        Image::Chromium => 'C',
+        Image::System => 's',
+        Image::Other => 'o',
+    }
 }
 
-fn frames_json(stack: &Stack) -> Value {
-    Value::Array(
-        stack
-            .frames()
-            .iter()
-            .rev()
-            .map(|frame| {
-                let name = frame.image.name();
-                let offset = format!("0x{:x}", frame.offset);
-                json!({
-                    "platform": "custom",
-                    "lang": "native",
-                    "function": format!("{name} + {offset}"),
-                    "module": name,
-                    "filename": name,
-                    "lineno": Value::Null,
-                    "colno": Value::Null,
-                    "resolved": false,
-                    "in_app": frame.image.is_own(),
-                    "image_offset": offset,
-                })
-            })
-            .collect(),
-    )
+pub fn frames_text(stack: &Stack) -> String {
+    let mut text = String::with_capacity(stack.frames().len() * 10);
+    for frame in stack.frames() {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        let _ = write!(text, "{}{:x}", letter(frame.image), frame.offset);
+    }
+    text
 }
 
 fn images_json(stacks: [&Stack; 2], images: &Images) -> Value {
@@ -259,45 +241,56 @@ fn images_json(stacks: [&Stack; 2], images: &Images) -> Value {
     )
 }
 
-pub(crate) fn describe(
-    app_active: Option<bool>,
-    samples: Option<u8>,
-    stacks: [&Stack; 2],
-    fields: &mut Map<String, Value>,
-) {
-    if let Some(active) = app_active {
+fn symbol_at(images: &Images, offset: u64) -> Option<&'static str> {
+    platform::symbol(images.system?.low.checked_add(offset)?)
+}
+
+pub(crate) fn describe(hang: &crate::Hang, fields: &mut Map<String, Value>) {
+    if let Some(active) = hang.app_active {
         fields.insert("app_active".into(), active.into());
     }
-    let Some(samples) = samples else {
+    let Some(samples) = hang.samples else {
         return;
     };
     fields.insert("samples".into(), samples.into());
-    let [stack, late] = stacks;
-    if stack.is_empty() {
+    let images = images();
+    let decisive = if hang.late_stack.is_empty() {
+        &hang.stack
+    } else {
+        &hang.late_stack
+    };
+    let found = cause::classify(decisive, |offset| symbol_at(&images, offset));
+    let wait = found.wait.or(hang.wait).map(|wait| hang.load.settle(wait));
+    fields.insert("wait".into(), wait.map(WaitKind::name).into());
+    fields.insert("cause".into(), found.cause.into());
+    fields.insert("main_cpu_pct".into(), hang.load.main_cpu_pct.into());
+    fields.insert("machine_cpu_pct".into(), hang.load.machine_cpu_pct.into());
+    if let Some(count) = hang.load.page_ins.filter(|count| *count > 0) {
+        fields.insert("page_ins".into(), count.into());
+    }
+    if hang.stack.is_empty() {
         return;
     }
-    let images = images();
-    fields.insert("signature".into(), signature("main", stack, &images).into());
+    fields.insert("leaf_samples".into(), hang.leaf_samples.into());
+    let stacks = [&hang.stack, &hang.late_stack];
     fields.insert(
-        "top_signature".into(),
-        top_signature("main", stack, &images).into(),
+        "signature".into(),
+        signature("main", &hang.stack, &images).into(),
     );
-    fields.insert("freeze_frames".into(), frames_json(stack));
-    if !late.is_empty() {
+    fields.insert("freeze_frames".into(), frames_text(&hang.stack).into());
+    if !hang.late_stack.is_empty() && hang.late_stack != hang.stack {
         fields.insert(
-            "late_signature".into(),
-            signature("main", late, &images).into(),
+            "freeze_late_frames".into(),
+            frames_text(&hang.late_stack).into(),
         );
-        fields.insert(
-            "late_top_signature".into(),
-            top_signature("main", late, &images).into(),
-        );
-        fields.insert("freeze_late_frames".into(), frames_json(late));
     }
     fields.insert("freeze_images".into(), images_json(stacks, &images));
-    let in_system = stacks
-        .iter()
-        .any(|stack| stack.frames().iter().any(|frame| frame.image == Image::System));
+    let in_system = stacks.iter().any(|stack| {
+        stack
+            .frames()
+            .iter()
+            .any(|frame| frame.image == Image::System)
+    });
     fields.insert(
         "freeze_system_cache".into(),
         match images.system {

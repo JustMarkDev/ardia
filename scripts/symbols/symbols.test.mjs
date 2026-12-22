@@ -111,6 +111,13 @@ test("names go to the Swift and C++ demanglers that are there, and stay as they 
   assert.deepEqual(demangle(names, NO_DEMANGLERS), ["$s5Ardia1AC", "_ZN4base5ValueD2Ev", "___ZN4base1FEv_block_invoke_2", "-[Foo bar:]", "__49+[Foo baz]_block_invoke", "main"]);
 });
 
+test("compact freeze frames, and a longer freeze's late ones, are named like the older frame objects", () => {
+  const images = JSON.stringify([{ name: "Chromium Framework", uuid: ENGINE_UUID }]);
+  assert.deepEqual(freezeFrames("s10 C318e860"), [{ module: "Chromium Framework", image_offset: "0x318e860" }, { module: "system", image_offset: "0x10" }]);
+  assert.deepEqual(wantedFrames([{ kind: "freeze", images, frames: "s10 C318e860", late_frames: "C45d4" }]).map((f) => f.offset), [0x318e860, 0x45d4]);
+  for (const broken of ["C", "Cxyz", "C10;", "q10"]) assert.deepEqual(freezeFrames(broken), []);
+});
+
 test("frames are read from crash and freeze events, keyed by their image's UUID", () => {
   const images = imageUuids(JSON.stringify([{ name: "Ardia", uuid: APP_UUID.toUpperCase() }, { name: "Chromium Framework", uuid: ENGINE_UUID }, { name: "bad", uuid: "nope" }, { name: 3, uuid: OTHER_UUID }]));
   assert.deepEqual([...images], [["Ardia", APP_UUID], ["Chromium Framework", ENGINE_UUID]]);

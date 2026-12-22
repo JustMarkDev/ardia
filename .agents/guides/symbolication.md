@@ -7,16 +7,16 @@ symbols are published.
 
 ## Where a freeze's frames come from
 
-`ardia-profile` samples `app_freeze` on the Mac. `freeze/watch.rs` schedules samples, `freeze/macos.rs` reads
+`ardia-profile` samples `app_freeze` stacks on the Mac. `freeze/watch.rs` schedules samples, `freeze/macos.rs` reads
 the main thread and dyld images, and `freeze/walk.rs` follows the frame pointers. `freeze/mod.rs` resolves
 the saved addresses and builds the event signature.
 
 - A watchdog thread wakes when the main run loop goes busy (`runloop.rs` → `freeze::busy_began`) and sleeps until the
-  busy stretch reaches the 400 ms event floor. It then suspends the main thread up to 3 times, 100 ms apart, reads its
-  registers and walks the frame-pointer chain (24 frames at most). It never allocates or locks while the thread is
+  busy stretch reaches 300 ms, 100 ms before the event floor, because the system may fire its timer late. It then suspends the main thread up to 3 times, 100 ms apart, reads its
+  registers and walks the frame-pointer chain (32 frames at most). It never allocates or locks while the thread is
   suspended, and it takes no sample with a debugger attached.
 - The stretch's first sample taken after the stretch began is the one the event keeps, on the `Hang` (`stack`),
-  with `samples` (how many of the 3 landed) and `app_active` (`NSApp.isActive` at the 400 ms mark, from
+  with `samples` (how many of the 3 landed) and `app_active` (`NSApp.isActive` at the 300 ms mark, from
   `DidBecomeActive`/`DidResignActive`). Those notifications are delivered by the main thread, so a switch made while
   it is frozen is only seen once it runs again: `app_active` is the state the freeze began in (the last change the
   main thread handled), not a live read. A freeze the watchdog could not sample (a debugger was attached, every
@@ -26,6 +26,18 @@ the saved addresses and builds the event signature.
   (the `Ardia` executable, `Chromium Framework`, and the dyld shared cache's start address and length). Only `Ardia`
   and `Chromium Framework` get a UUID in `freeze_images`; a frame in the shared cache is `system + offset` and the
   cache's UUID goes in `freeze_system_cache`, because the cache's symbols are not ours to publish.
+- `freeze_frames` is one short word per frame, innermost first: `s547c20 C2d442c A327180` is `system + 0x547c20`, then
+  `Chromium Framework + 0x2d442c`, then `Ardia + 0x327180`. Builds up to 0.2.53-nightly.3 sent the outermost first, as
+  objects in the crash reports' shape; every reader takes both. `freeze_late_frames` is the newest sample of a longer
+  freeze, sent when it differs from the first.
+- `wait` says what the main thread was doing at the newest sample and `cause` says which kind of work held it. Both are
+  closed lists in `freeze/cause.rs`, worked out on the reporter thread from the names of the macOS functions between the
+  leaf and our own first frame (`dladdr`). The names stay on the Mac. Linux reads `wait` from
+  `/proc/self/task/<tid>/syscall` and Windows from the system call stub the main thread is stopped in; neither takes a
+  stack, so `cause` is empty there.
+- `main_cpu_pct`, `machine_cpu_pct` and `page_ins` cover the time from the first sample to the freeze's end
+  (`freeze/load.rs`), and are empty when that is under 50 ms. They split a `cpu` leaf whose thread barely ran into
+  `page_in` (reading memory back from disk) and `starved` (every processor busy elsewhere).
 - `signature` is `sig_<hash>` of the thread and the top 3 frames in our own images (UUID and offset, so a rebuild
   makes a new signature). With no own frame, or no sample, it stays `none_main`.
 

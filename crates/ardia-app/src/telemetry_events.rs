@@ -272,14 +272,9 @@ pub fn freeze_context(fields: &mut Map<String, Value>) {
         "on_battery".into(),
         json!(crate::system_state::read().on_battery),
     );
-    let thread = fields
-        .get("freeze_thread")
-        .and_then(Value::as_str)
-        .unwrap_or("main")
-        .to_owned();
     fields
         .entry("signature")
-        .or_insert_with(|| json!(format!("none_{thread}")));
+        .or_insert_with(|| json!("none_main"));
 }
 
 pub fn note_sync_status(was: (bool, bool), now: (bool, bool)) {
