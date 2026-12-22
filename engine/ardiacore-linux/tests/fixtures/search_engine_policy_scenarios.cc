@@ -24,13 +24,6 @@ void Validation() {
   assert(!engines::Validate(Request("Søk", "søk", "HTTP://example.no/?q=%s")));
   assert(Rejected(Request("", "k", "https://example.com/?q=%s"), "name is required"));
   assert(Rejected(Request("   ", "k", "https://example.com/?q=%s"), "name is required"));
-  assert(!engines::Validate(Request(std::string(256, 'a'), "k", "https://example.com/?q=%s")));
-  assert(Rejected(Request(std::string(257, 'a'), "k", "https://example.com/?q=%s"), "longer than 256"));
-  std::string accented;
-  for (int i = 0; i < 256; ++i) accented += "é";
-  assert(!engines::Validate(Request(accented, "k", "https://example.com/?q=%s")));
-  assert(Rejected(Request(accented + "é", "k", "https://example.com/?q=%s"), "name is longer"));
-  assert(Rejected(Request("A", std::string(257, 'k'), "https://example.com/?q=%s"), "keyword is longer"));
   assert(Rejected(Request("A\tB", "k", "https://example.com/?q=%s"), "name contains control"));
   assert(Rejected(Request("A\x7f", "k", "https://example.com/?q=%s"), "name contains control"));
   assert(Rejected(Request("A\xc2\x85", "k", "https://example.com/?q=%s"), "name contains control"));
@@ -40,9 +33,6 @@ void Validation() {
   assert(Rejected(Request("A", "k", "file:///tmp/%s"), "http:// or https://"));
   assert(Rejected(Request("A", "k", "https:///?q=%s"), "name a host"));
   assert(Rejected(Request("A", "k", "https://example.com/?q="), "must contain %s"));
-  const std::string base = "https://example.com/?q=%s&pad=";
-  assert(!engines::Validate(Request("A", "k", base + std::string(2048 - base.size(), 'x'))));
-  assert(Rejected(Request("A", "k", base + std::string(2049 - base.size(), 'x')), "longer than 2048"));
 }
 
 void Templates() {
@@ -66,6 +56,34 @@ std::vector<engines::Engine> ChromeList(bool with_owned) {
   };
   if (with_owned) list.push_back({"Kagi", "kagi.com", true, true});
   return list;
+}
+
+void SavedProviders() {
+  for (const bool over_limit : {false, true}) {
+    const size_t length = over_limit ? 257 : 256;
+    const size_t bytes = over_limit ? 2049 : 2048;
+    const std::string host = over_limit ? "example.org" : "example.net";
+    const std::string site = "https://" + host + "/?q=";
+    auto check = [&](const std::string& name, const std::string& keyword, const std::string& suffix) {
+      const auto request = Request(name, keyword, site + "%s" + suffix);
+      assert(!engines::Validate(request));
+      assert(engines::ValidateLegacyLengths(request).has_value() == over_limit);
+      const auto plan = engines::Decide(request, engines::HostOf(request.url), ChromeList(true), false);
+      assert(plan.step == engines::Step::kUpdateOwned);
+      assert(engines::ChromeTemplate(request.url) == site + "{searchTerms}" + suffix);
+    };
+    std::string unicode;
+    for (size_t i = 0; i < length; ++i) unicode += over_limit ? "î" : "ș";
+    for (const auto& label : {std::string(length, 'a'), unicode}) {
+      check(label, "ex", "&name=" + std::to_string(length));
+      check("Example", label, "&key=" + std::to_string(length));
+    }
+    for (const char* filter : {"", "é"}) {
+      std::string suffix = "&count=" + std::to_string(bytes) + "&filter=" + filter;
+      suffix.resize(bytes - site.size() - 2, 'x');
+      check("Example", "ex", suffix);
+    }
+  }
 }
 
 void Decisions() {
@@ -112,6 +130,7 @@ void Decisions() {
 int main() {
   Validation();
   Templates();
+  SavedProviders();
   Decisions();
   std::puts("search engine policy scenarios passed");
 }

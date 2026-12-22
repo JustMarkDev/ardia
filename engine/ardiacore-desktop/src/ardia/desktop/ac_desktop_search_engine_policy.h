@@ -105,14 +105,18 @@ inline std::string HostOf(std::string_view url) {
   return host;
 }
 
-inline std::optional<std::string> Validate(const Request& request) {
-  if (Blank(request.name)) return "A search engine name is required";
+inline std::optional<std::string> ValidateLegacyLengths(const Request& request) {
   if (CodePoints(request.name) > kMaxNameLength) return "The search engine name is longer than 256 characters";
   if (CodePoints(request.keyword) > kMaxKeywordLength) return "The search engine keyword is longer than 256 characters";
+  if (request.url.size() > kMaxUrlLength) return "The search engine URL is longer than 2048 bytes";
+  return std::nullopt;
+}
+
+inline std::optional<std::string> Validate(const Request& request) {
+  if (Blank(request.name)) return "A search engine name is required";
   if (HasControlCharacters(request.name)) return "The search engine name contains control characters";
   if (HasControlCharacters(request.keyword)) return "The search engine keyword contains control characters";
   if (request.url.empty()) return std::nullopt;
-  if (request.url.size() > kMaxUrlLength) return "The search engine URL is longer than 2048 characters";
   if (HasControlCharacters(request.url)) return "The search engine URL contains control characters";
   if (!IsHttpUrl(request.url) || HostOf(request.url).empty()) {
     return "The search engine URL must start with http:// or https:// and name a host";
