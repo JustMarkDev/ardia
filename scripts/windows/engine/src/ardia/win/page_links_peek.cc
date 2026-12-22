@@ -9,11 +9,21 @@
 #include "base/logging.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "ui/gfx/geometry/point_f.h"
 #include "url/origin.h"
 
 namespace ardia_win {
 
 using namespace links;
+
+namespace {
+
+float PixelScale(content::RenderWidgetHostView* view) {
+  const float scale = view ? view->GetDeviceScaleFactor() : 0;
+  return scale > 0 ? scale : 1;
+}
+
+}
 
 void PageLinks::PeekLink(const base::DictValue& data,
                          content::GlobalRenderFrameHostId frame_id,
@@ -62,23 +72,21 @@ void PageLinks::PeekLink(const base::DictValue& data,
     OpenWindow(std::move(payload));
     return;
   }
+  const float scale = PixelScale(GetWebContents().GetRenderWidgetHostView());
   gfx::PointF point = up.point;
   double x = 0;
   double y = 0;
   if (main && Finite(data, "x", &x) && Finite(data, "y", &y)) {
-    content::RenderWidgetHostView* view =
-        GetWebContents().GetRenderWidgetHostView();
-    const float scale =
-        view && view->GetDeviceScaleFactor() > 0 ? view->GetDeviceScaleFactor()
-                                                 : 1;
     point = gfx::PointF(x / scale, y / scale);
   }
+  point = ClampedToPage(point);
   base::DictValue payload;
   payload.Set("url", url.spec());
   payload.Set("disposition", "peek");
   payload.Set("userGesture", true);
   payload.Set("site", other_site);
-  payload.Set("point", PointValue(ClampedToPage(point)));
+  payload.Set("point", PointValue(point));
+  payload.Set("pixelPoint", PointValue(gfx::ScalePoint(point, scale)));
   OpenWindow(std::move(payload));
 }
 

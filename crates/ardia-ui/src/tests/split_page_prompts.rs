@@ -138,6 +138,86 @@ fn prompts_in_a_lower_pane_clear_its_own_toolbar(cx: &mut TestAppContext) {
     assert!(inside(prompt, lower));
 }
 
+#[gpui::test]
+fn a_peek_starts_at_the_click_in_the_pane_below_its_toolbar_at_any_scale(cx: &mut TestAppContext) {
+    for orientation in [Orientation::Horizontal, Orientation::Vertical] {
+        let (_clock, browser, first, second) = split_browser(cx, orientation);
+        let lower = orientation == Orientation::Vertical;
+        browser.view(cx, |view| {
+            let layout = view.layout.expect("laid out");
+            let page = layout.page();
+            let start = |source: Option<&TabId>, scale: f32, window_scale: f32| {
+                let before = crate::scale::current();
+                crate::scale::set(scale);
+                let peek = ardia_state::windows::PeekCard {
+                    tab_id: TabId::new("p"),
+                    source_tab_id: source.cloned(),
+                    click_px: Some([100.0, 50.0]),
+                };
+                let at = view.peek_start(&layout, page, &peek, window_scale);
+                crate::scale::set(before);
+                at.expect("a start point")
+            };
+            for (scale, window_scale) in [
+                (1.0, 1.0),
+                (1.0, 1.5),
+                (1.0, 2.0),
+                (1.25, 1.0),
+                (1.25, 1.5),
+                (1.25, 2.0),
+            ] {
+                let (x, y) = (100.0 / window_scale / scale, 50.0 / window_scale / scale);
+                for tab in [&first, &second] {
+                    let pane = view.active_pane(page, tab);
+                    let local = Rect::new(pane.x - page.x, pane.y - page.y, pane.w, pane.h);
+                    let listed = view.state.tab(tab.as_str()).expect("tab");
+                    let bar = crate::content::toolbar::PaneBadges::new(listed, false).bar_height(
+                        &view.state,
+                        &layout,
+                        local,
+                    );
+                    assert_eq!(bar > 0.0, lower && tab == &second);
+                    let [left, top] = start(Some(tab), scale, window_scale);
+                    assert!(
+                        (left - (pane.x + x)).abs() < 0.01,
+                        "{tab} at {scale}, {window_scale}"
+                    );
+                    assert!(
+                        (top - (pane.y + bar + y)).abs() < 0.01,
+                        "{tab} at {scale}, {window_scale}"
+                    );
+                }
+                let [left, top] = start(None, scale, window_scale);
+                assert!((left - (page.x + x)).abs() < 0.01 && (top - (page.y + y)).abs() < 0.01);
+            }
+        });
+    }
+}
+
+#[gpui::test]
+fn a_peek_from_a_full_screen_pane_starts_from_the_page_it_fills(cx: &mut TestAppContext) {
+    let (_clock, browser, _, second) = split_browser(cx, Orientation::Horizontal);
+    let update = PageUpdate {
+        fullscreen: Some(true),
+        ..PageUpdate::default()
+    };
+    browser.update_page(cx, &second, update);
+    browser.redraw(cx);
+    browser.view(cx, |view| {
+        let layout = view.layout.expect("laid out");
+        let page = layout.page();
+        let peek = ardia_state::windows::PeekCard {
+            tab_id: TabId::new("p"),
+            source_tab_id: Some(second.clone()),
+            click_px: Some([100.0, 50.0]),
+        };
+        let [left, top] = view.peek_start(&layout, page, &peek, 2.0).expect("a start");
+        let scale = crate::scale::current();
+        assert!((left - (page.x + 50.0 / scale)).abs() < 0.01);
+        assert!((top - (page.y + 25.0 / scale)).abs() < 0.01);
+    });
+}
+
 fn ask_camera(browser: &Browser, tab: &TabId, id: &str) {
     browser.host.set_site_page(
         tab.clone(),

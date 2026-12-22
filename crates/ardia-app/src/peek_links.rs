@@ -357,7 +357,11 @@ impl AppCoordinator {
         else {
             return;
         };
-        let Some((open, url)) = payload.get("data").and_then(engine_link_open) else {
+        let data = payload.get("data");
+        let click = data
+            .and_then(|data| data.get("pixelPoint"))
+            .and_then(|point| click_px(point, true));
+        let Some((open, url)) = data.and_then(engine_link_open) else {
             log::debug!("{engine_tab} asked for a window this app doesn't open from a link");
             return;
         };
@@ -368,7 +372,7 @@ impl AppCoordinator {
             EngineLinkOpen::Link(LinkAction::Split) if !self.in_front(&tab) => {
                 log::debug!("{tab} isn't in front any more, so its split link is dropped");
             }
-            EngineLinkOpen::Link(action) => self.open_link(tab, action, url, None),
+            EngineLinkOpen::Link(action) => self.open_link(tab, action, url, click),
             EngineLinkOpen::Window => self.open_link_window(&tab, url),
             EngineLinkOpen::Background => self.open_link_background(&tab, url),
         }
@@ -652,17 +656,22 @@ mod tests {
         }
 
         fn engine_asks_from(&self, source: &TabId, disposition: &str, url: &str) {
+            self.engine_sends(source, json!({ "url": url, "disposition": disposition, "userGesture": true, "site": false, "point": { "x": 4.0, "y": 5.0 } }));
+        }
+
+        fn engine_sends(&self, source: &TabId, data: Value) {
             let engine_tab = self.app.engine_tab(source).expect("the source tab is live");
-            self.engine
-                .emit(ardia_engine::EngineEvent::Service(ardia_engine::ServiceEvent {
+            self.engine.emit(ardia_engine::EngineEvent::Service(
+                ardia_engine::ServiceEvent {
                     topic: ENGINE_LINK_TOPIC.into(),
                     profile: None,
                     off_the_record: false,
                     payload: json!({
                         "tab": engine_tab.get(),
-                        "data": { "url": url, "disposition": disposition, "userGesture": true, "site": false, "point": { "x": 4.0, "y": 5.0 } }
+                        "data": data
                     }),
-                }));
+                },
+            ));
             self.pump();
         }
     }
@@ -686,6 +695,29 @@ mod tests {
             Some("https://source.example/"),
             "the page itself stays where it was"
         );
+    }
+
+    #[test]
+    fn a_peek_the_desktop_engine_opens_starts_from_the_click_in_window_pixels() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let live = Live::new("engine-peek-click");
+        for (sent, kept) in [
+            (Some(json!({ "x": 240.0, "y": 96.5 })), Some([240.0, 96.5])),
+            (Some(json!({ "x": -4.0, "y": 96.5 })), None),
+            (None, None),
+        ] {
+            let mut data = json!({ "url": "https://example.com/peeked", "disposition": "peek", "userGesture": true, "point": { "x": 160.0, "y": 64.0 } });
+            if let Some(sent) = sent {
+                data["pixelPoint"] = sent;
+            }
+            live.engine_sends(&live.tab, data);
+            let state = live.app.store().snapshot();
+            let peek = state
+                .window(live.window.as_str())
+                .and_then(|w| w.chrome.peek.clone())
+                .expect("a peek");
+            assert_eq!(peek.click_px, kept);
+        }
     }
 
     #[test]

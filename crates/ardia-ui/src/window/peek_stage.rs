@@ -1,15 +1,38 @@
 use std::rc::Rc;
 
+use ardia_state::windows::PeekCard;
 use ardia_state::{Action, Topics};
 use gpui::{Context, PinchEvent, Window};
 
 use crate::content::peek_motion::{DriveInput, PeekOutcome, PeekPhase, stage_input};
 use crate::content::peek_overlay::{PeekShown, peek_click_point};
+use crate::content::toolbar::PaneBadges;
 use crate::sidebar::motion_clock;
 use crate::window::browser_window::BrowserWindowView;
 use crate::window::layout::{ChromeLayout, Rect};
 
 impl BrowserWindowView {
+    pub(crate) fn peek_start(
+        &self,
+        layout: &ChromeLayout,
+        page: Rect,
+        peek: &PeekCard,
+        window_scale: f32,
+    ) -> Option<[f32; 2]> {
+        let source = peek
+            .source_tab_id
+            .as_ref()
+            .filter(|_| self.state.fullscreen_tab(self.window_id.as_str()).is_none())
+            .and_then(|tab| self.state.tab(tab.as_str()));
+        let clicked_in = source.map_or(page, |tab| {
+            let pane = self.active_pane(page, &tab.id);
+            let local = Rect::new(pane.x - page.x, pane.y - page.y, pane.w, pane.h);
+            let bar = PaneBadges::new(tab, false).bar_height(&self.state, layout, local);
+            Rect::new(pane.x, pane.y + bar, pane.w, (pane.h - bar).max(0.0))
+        });
+        peek_click_point(peek, clicked_in, window_scale * crate::scale::current())
+    }
+
     pub(crate) fn drive_peek(
         &mut self,
         layout: &ChromeLayout,
@@ -51,7 +74,7 @@ impl BrowserWindowView {
                 layout.frame.inset,
                 layout.frame.radius,
                 state.settings.peek_buttons,
-                peek_click_point(peek, page, window.scale_factor()),
+                self.peek_start(layout, page, peek, window.scale_factor()),
             )
         });
         let key = peek_tab

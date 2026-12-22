@@ -143,7 +143,7 @@
       "title": "Link Peek overlay",
       "core": "platform-native",
       "macos": "implemented",
-      "windows": "tracked:#7281",
+      "windows": "implemented",
       "linux": "tracked:#7265",
       "iphone": "implemented",
       "android": "implemented"
