@@ -4002,7 +4002,7 @@ test("Rust sparse checkouts include each job's actions, build inputs and cross-p
       "packages/sync/ios/Core/Wordlist.swift", "packages/phone/android/src/main/java/com/ardia/sync/core/Wordlist.kt"],
     "core-linux-exports": [...keys, "packages/core-rs/tests/check_exports.py"],
     "core-linux-boringssl": ["packages/core-rs/tests/boringssl/check.sh"],
-    "core-macos": [...imports, "packages/import/ios/Core/NetscapeBookmarks.swift"],
+    "core-macos": ["scripts/ci/core-smoke.sh", "packages/import/ios/Core/NetscapeBookmarks.swift"],
     "core-windows": [...keys, hostile],
     "linux-update-helper": [logo, "scripts/linux/update-helper-test.sh", "scripts/linux/arch/PKGBUILD", "scripts/linux/linux_formats_test.py",
       "packages/core-rs/crates/ardia-update-verify/src/main.rs"],
@@ -4206,15 +4206,22 @@ test("Rust smoke suites isolate outputs and report every failure in launch order
     assert.equal(result.status, 1, result.stdout + result.stderr);
     const groups = [...result.stdout.matchAll(/^::group::(\S+) \(exit \d+\)\nsuite=(\S+)/gm)];
     assert.deepEqual(groups.map((match) => match[1]), groups.map((match) => match[2]));
-    assert.match(result.stdout, /::group::import-netscape-LinuxNetscapeBookmarks /);
     assert.match(result.stdout, /::error::apple-core failed with exit code 17\n::group::apple-import \(exit 0\)/);
     if (platform === "linux") {
+      assert.match(result.stdout, /::group::import-netscape-LinuxNetscapeBookmarks /);
+      assert.match(result.stdout, /::group::import-netscape-RustNetscapeBookmarksThroughTheCAbi /);
+      assert.match(result.stdout, /::group::import-bookmarks-RustChromiumBookmarksThroughTheCAbi /);
+      assert.match(result.stdout, /::group::import-bookmarks-HostileInputsThroughTheCAbi /);
+      assert.doesNotMatch(result.stdout, /Swift(?:Netscape|Chromium)Bookmarks/);
       assert.match(result.stdout, /::error::windows-sign failed with exit code 23[\s\S]*::group::import-cpp-asan .*\n.*-fsanitize=address,undefined/);
       assert.match(result.stdout, /^rust,linux$/m);
+      assert.match(result.stdout, /^rust$/m);
     } else {
+      assert.match(result.stdout, /::group::import-netscape-SwiftNetscapeBookmarks /);
       assert.match(result.stdout, /::group::import-bookmarks-SwiftChromiumBookmarks /);
-      assert.match(result.stdout, /^rust,swift,linux$/m);
-      assert.match(result.stdout, /^rust,swift$/m);
+      assert.doesNotMatch(result.stdout, /LinuxNetscapeBookmarks|Rust(?:Netscape|Chromium)BookmarksThroughTheCAbi|HostileInputsThroughTheCAbi/);
+      assert.match(result.stdout, /^swift$/m);
+      assert.doesNotMatch(result.stdout, /^rust/m);
     }
   }
 });

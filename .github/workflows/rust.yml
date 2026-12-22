@@ -147,9 +147,6 @@ jobs:
             core_macos:
               - "packages/core-rs/**"
               - "packages/import/ios/Core/**"
-              - "packages/sync/tests/fixtures/**"
-              - "packages/sync/ios/Core/Wordlist.swift"
-              - "scripts/security/hostile-inputs.mjs"
               - ".github/workflows/rust.yml"
               - ".github/actions/tune-runner/**"
               - "scripts/ci/core-smoke.sh"
@@ -673,9 +670,6 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/actions/tune-runner/
-            /engine/ardiacore-linux/src/ardia/linux/ac_linux_import_formats.cc
-            /engine/ardiacore-linux/src/ardia/linux/ac_linux_import_formats.h
-            /engine/ardiacore-linux/tests/fixtures/import_base.h
             /packages/core-rs/
             /packages/import/ios/Core/
             /scripts/ci/core-smoke.sh
@@ -683,7 +677,6 @@ jobs:
             /scripts/ci/rustup.sh
             /scripts/ci/tune-runner.sh
             /scripts/lib/cargo-path.sh
-            /scripts/security/hostile-inputs.mjs
       - uses: ./.github/actions/tune-runner
       - id: rustup-key
         run: |
@@ -725,24 +718,9 @@ jobs:
         with:
           path: ${{ steps.rustup-key.outputs.path }}
           key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
-      - name: Apple and import static libraries
-        run: cargo build --locked --release -p ardia-import-ffi -p ardia-apple-ffi
-      - id: node
-        name: Probe preinstalled Node 24
-        run: |
-          for node in "$(command -v node || true)" "${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}"/node/24.*/arm64/bin/node "${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}"/node/24.*/x64/bin/node; do
-            if [[ -x "$node" && $("$node" -v) == v24.* ]]; then
-              echo "${node%/*}" >> "$GITHUB_PATH"
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
-      - if: steps.node.outputs.ready != 'true'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Apple smoke and Chromium/Netscape import cross-checks
+      - name: Apple static library
+        run: cargo build --locked --release -p ardia-apple-ffi
+      - name: Apple smoke and Swift import cross-checks
         run: bash ../../scripts/ci/core-smoke.sh macos
       - name: Record cached source timestamps
         if: ${{ steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}

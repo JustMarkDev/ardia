@@ -34,13 +34,23 @@ start() {
 imports() {
   local suite=$1 required=$2 file classes class
   file="tests/$suite/test_${suite//-/_}.py"
-  classes=$(python3 -I - "$file" <<'PY'
+  classes=$(python3 -I - "$file" "$required" <<'PY'
 import runpy
 import sys
 import unittest
 
+required = set(filter(None, sys.argv[2].split(",")))
 for name, value in runpy.run_path(sys.argv[1]).items():
-    if isinstance(value, type) and issubclass(value, unittest.TestCase):
+    if not (isinstance(value, type) and issubclass(value, unittest.TestCase)):
+        continue
+    plat = getattr(value, "platform", None)
+    if plat is not None:
+        if plat in required:
+            print(name)
+    elif name == "HostileInputsThroughTheCAbi":
+        if "rust" in required:
+            print(name)
+    else:
         print(name)
 PY
   )
@@ -53,6 +63,7 @@ PY
 case "$1" in
   linux)
     imports import-netscape rust,linux
+    imports import-bookmarks rust
     start linux-sync env ARDIA_REQUIRE_LINUX_CROSSCHECK=1 python3 -I tests/linux-sync/test_linux_sync.py -v
     start linux-update env ARDIA_REQUIRE_LINUX_CROSSCHECK=1 python3 -I tests/linux-update/test_linux_update.py -v
     start windows-update env ARDIA_REQUIRE_WINDOWS_CROSSCHECK=1 python3 -I tests/windows-update/test_windows_update.py -v
@@ -69,8 +80,8 @@ case "$1" in
     start import-cpp-asan c++ c++17 tests/cpp/import_smoke.cc import "${extra[@]}" "${sanitize[@]}"
     ;;
   macos)
-    imports import-netscape rust,swift,linux
-    imports import-bookmarks rust,swift
+    imports import-netscape swift
+    imports import-bookmarks swift
     extra=()
     ;;
   *) exit 64 ;;
