@@ -607,6 +607,10 @@ impl ImportBrowser {
         self.sidebar != ImportSidebar::None
     }
 
+    pub fn picks_spaces(&self) -> bool {
+        self.sidebar == ImportSidebar::Zen || (self.by_spaces() && !self.spaces().is_empty())
+    }
+
     pub fn spaces(&self) -> Vec<(&ImportBrowserProfile, &ImportSpace)> {
         self.profiles
             .iter()

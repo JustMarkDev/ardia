@@ -372,6 +372,47 @@ fn arc_spaces_are_picked_and_carried_in_the_plan(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn arc_without_readable_spaces_still_imports_its_profiles(cx: &mut TestAppContext) {
+    let mut browser = arc();
+    browser.kinds = vec!["bookmarks".into(), "tabs".into()];
+    browser.profiles[0].spaces.clear();
+    browser.profiles.push(ImportBrowserProfile {
+        id: "Profile 1".into(),
+        name: "Work".into(),
+        path: "/browsers/arc-work".into(),
+        ..Default::default()
+    });
+    let (host, handle) = open(cx, browser);
+    click(cx, handle, "import-start");
+    assert_eq!(stage(cx, handle), Stage::Profiles);
+    click(cx, handle, "import-profile:Profile 1");
+    click(cx, handle, "import-start");
+    let plan = last_plan(&host);
+    let picked: Vec<&str> = plan.profiles.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(picked, ["Default", "Profile 1"]);
+    assert!(plan.kinds.contains(&"bookmarks".to_owned()));
+}
+
+#[gpui::test]
+fn an_arc_profile_without_spaces_is_listed_beside_the_spaces(cx: &mut TestAppContext) {
+    let mut browser = arc();
+    browser.profiles.push(ImportBrowserProfile {
+        id: "Profile 1".into(),
+        name: "Work".into(),
+        path: "/browsers/arc-work".into(),
+        ..Default::default()
+    });
+    let (host, handle) = open(cx, browser);
+    click(cx, handle, "import-start");
+    click(cx, handle, "import-space:work");
+    click(cx, handle, "import-profile:Profile 1");
+    click(cx, handle, "import-start");
+    let plan = last_plan(&host);
+    assert_eq!(plan.spaces, ["home"]);
+    assert_eq!(plan.profiles.len(), 2);
+}
+
+#[gpui::test]
 fn closing_the_window_mid_import_cancels_it_and_forgets_the_key(cx: &mut TestAppContext) {
     let (host, handle) = open(cx, chrome());
     click(cx, handle, "import-start");

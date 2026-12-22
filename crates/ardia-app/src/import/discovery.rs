@@ -190,12 +190,49 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
     out
 }
 
-fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut [ImportBrowserProfile]) {
+const ARC_SIDEBAR_KINDS: [&str; 4] = ["spaces", "pinnedTabs", "tabs", "favorites"];
+
+pub fn only_in_sidebar(profile: &ImportBrowserProfile) -> bool {
+    !profile.kinds.is_empty()
+        && !profile
+            .kinds
+            .iter()
+            .any(|kind| kind != "tabs" && CHROMIUM_FILE_KINDS.contains(&kind.as_str()))
+}
+
+fn sidebar_only_profile(user_data: &Path, id: &str) -> ImportBrowserProfile {
+    use std::path::Component;
+    let mut parts = Path::new(id).components();
+    let one_folder = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
+    let folder = if one_folder { id } else { "Unknown Profile" };
+    ImportBrowserProfile {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        path: user_data.join(folder).to_string_lossy().into_owned(),
+        ..ImportBrowserProfile::default()
+    }
+}
+
+fn sidebar_profile_ids(
+    sidebar: &crate::import_readers::arc_sidebar::ArcSidebar,
+) -> std::collections::BTreeSet<&str> {
+    let spaces = sidebar.spaces.iter().map(|s| s.profile_id.as_str());
+    spaces
+        .chain(sidebar.favorites.keys().map(String::as_str))
+        .collect()
+}
+
+fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut Vec<ImportBrowserProfile>) {
     use crate::import_readers::arc_sidebar;
     let Some(folder) = arc_folder_of(user_data) else {
         return;
     };
     let sidebar = arc_sidebar::load(folder);
+    for id in sidebar.iter().flat_map(sidebar_profile_ids) {
+        if !profiles.iter().any(|p| p.id == id) {
+            profiles.push(sidebar_only_profile(user_data, id));
+        }
+    }
     let names: std::collections::HashMap<String, String> = sidebar
         .as_ref()
         .map(|s| {
@@ -233,6 +270,13 @@ fn attach_arc_spaces(home: &Path, user_data: &Path, profiles: &mut [ImportBrowse
         }
     }
     let Some(sidebar) = sidebar else {
+        if !crate::import_readers::confirmed_absent(&folder.join(arc_sidebar::SIDEBAR_FILE)) {
+            for profile in profiles {
+                for kind in ARC_SIDEBAR_KINDS {
+                    add_kind(&mut profile.kinds, kind);
+                }
+            }
+        }
         return;
     };
     for profile in profiles {

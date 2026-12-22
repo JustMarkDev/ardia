@@ -627,7 +627,7 @@ impl AppCoordinator {
         if usable.is_empty() {
             return (0, 0, None);
         }
-        let Some(window) = self.import_window(profile) else {
+        let Some(window) = self.window_for_tabs(profile, usable.len()) else {
             return (0, 0, None);
         };
         let mut groups = 0;

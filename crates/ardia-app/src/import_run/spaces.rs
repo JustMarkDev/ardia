@@ -223,6 +223,11 @@ impl AppCoordinator {
                 tile
             })
             .collect();
-        self.import_tab_list(profile, &tiles, None, false).len()
+        let before = self.bridge.lock().import_tabs_lost;
+        let made = self.import_tab_list(profile, &tiles, None, false).len();
+        let mut bridge = self.bridge.lock();
+        bridge.import_favorites_lost += bridge.import_tabs_lost - before;
+        bridge.import_tabs_lost = before;
+        made
     }
 }

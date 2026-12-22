@@ -55,6 +55,10 @@ fn spaces_wanted(plan: &ImportPlan, all: Vec<SpaceSuggestion>) -> Vec<SpaceSugge
         .collect()
 }
 
+fn only_in_sidebar(plan: &ImportPlan, profile: &ImportBrowserProfile) -> bool {
+    family(plan) == Family::Arc && crate::import::only_in_sidebar(profile)
+}
+
 fn by_spaces(plan: &ImportPlan) -> bool {
     definition(&plan.source_id)
         .is_some_and(|d| d.sidebar != ardia_ui::host_data::ImportSidebar::None)
@@ -203,7 +207,11 @@ fn read_chromium_favicons(
 ) {
     use crate::import_readers::{arc_extras, favicons};
     let pages = read_pages(read);
-    let mut found = favicons::chromium(&[Path::new(&profile.path)], &pages);
+    let mut found = if only_in_sidebar(plan, profile) {
+        Vec::new()
+    } else {
+        favicons::chromium(&[Path::new(&profile.path)], &pages)
+    };
     if family(plan) == Family::Arc
         && let (Some(arc), Some(sidebar)) = (arc_folder_of_plan(plan, home), sidebar)
     {
@@ -263,15 +271,25 @@ pub fn read_plan_reading(
             continue;
         }
         let tabs_key = key.as_ref().and_then(|k| k.as_ref().ok());
-        let mut read = read_chromium(plan, profile, cancel, tabs_key, asks);
+        let sidebar_only = only_in_sidebar(plan, profile);
+        let mut read = if sidebar_only {
+            ReadProfile {
+                name: profile.name.clone(),
+                ..ReadProfile::default()
+            }
+        } else {
+            read_chromium(plan, profile, cancel, tabs_key, asks)
+        };
         if cancel.load(Ordering::Acquire) {
             break;
         }
         read.color = None;
-        if let Some(key) = &key {
+        if let Some(key) = &key
+            && !sidebar_only
+        {
             read_secrets(plan, profile, key, cancel, &mut read);
         }
-        if wants(plan, "autofill") && !cancel.load(Ordering::Acquire) {
+        if wants(plan, "autofill") && !sidebar_only && !cancel.load(Ordering::Acquire) {
             read_autofill(plan, Path::new(&profile.path), tabs_key, cancel, &mut read);
         }
         if index + 1 == plan.profiles.len() || cancel.load(Ordering::Acquire) {
@@ -288,14 +306,24 @@ pub fn read_plan_reading(
                         .cloned()
                         .collect()
                 })
-                .ok_or_else(|| "No Arc sidebar data".to_owned());
+                .ok_or_else(|| ARC_SIDEBAR_UNREAD.to_owned());
+            if all.is_err() {
+                read.notes.push(ARC_SIDEBAR_UNREAD.to_owned());
+            }
             read.spaces = Some(all.map(|all| spaces_wanted(plan, all)));
         }
         if family(plan) == Family::Arc && wants(plan, "favorites") {
-            read.favorites = Some(Ok(arc
-                .as_ref()
-                .and_then(|sidebar| sidebar.favorites.get(&profile.id).cloned())
-                .unwrap_or_default()));
+            read.favorites = Some(
+                arc.as_ref()
+                    .map(|sidebar| {
+                        sidebar
+                            .favorites
+                            .get(&profile.id)
+                            .cloned()
+                            .unwrap_or_default()
+                    })
+                    .ok_or_else(|| ARC_SIDEBAR_UNREAD.to_owned()),
+            );
         }
         if family(plan) == Family::Arc && index == 0 {
             read_arc_extras(plan, home, arc.as_ref(), &mut read);
@@ -321,8 +349,10 @@ pub fn read_plan_reading(
             break;
         }
         read_chromium_favicons(plan, home, profile, arc.as_ref(), &mut read);
-        read.search_engine =
-            crate::import_readers::chromium_search_engine::read(Path::new(&profile.path));
+        if !sidebar_only {
+            read.search_engine =
+                crate::import_readers::chromium_search_engine::read(Path::new(&profile.path));
+        }
         out.push(read);
     }
     if let Some(Some(Ok(result))) = &dia {

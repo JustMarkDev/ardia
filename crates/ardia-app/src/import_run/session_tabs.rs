@@ -105,9 +105,11 @@ impl AppCoordinator {
                     url: None,
                     frame: None,
                 }) else {
+                    self.count_lost_tabs(source.len());
                     continue;
                 };
                 let Some(window) = outcome.window else {
+                    self.count_lost_tabs(source.len());
                     continue;
                 };
                 (window, outcome.tab)

@@ -25,7 +25,7 @@ impl AppCoordinator {
         if usable.is_empty() {
             return Vec::new();
         }
-        let Some(window) = self.import_window(profile) else {
+        let Some(window) = self.window_for_tabs(profile, usable.len()) else {
             return Vec::new();
         };
         self.insert_import_tabs(
@@ -139,7 +139,8 @@ impl AppCoordinator {
             })
         })
         .flatten();
-        let mut made = Vec::with_capacity(usable.len());
+        let wanted = usable.len();
+        let mut made = Vec::with_capacity(wanted);
         let result = self.store.dispatch_batch_with(|tx| {
             let mut loose = Vec::new();
             let mut panes: Vec<(String, Vec<ardia_state::TabId>)> = Vec::new();
@@ -214,12 +215,41 @@ impl AppCoordinator {
                     }
                 }
             }
+            #[cfg(test)]
+            self.refuse_batch_when_asked()?;
             finish(tx, &made)
         });
         if let Err(error) = result {
-            log::debug!("import batch failed: {error}");
-            return Vec::new();
+            log::warn!("import batch failed: {error}");
+            made.clear();
         }
+        self.count_lost_tabs(wanted - made.len());
         made
+    }
+
+    pub(crate) fn window_for_tabs(
+        &self,
+        profile: &ProfileId,
+        tabs: usize,
+    ) -> Option<ardia_state::WindowId> {
+        let window = self.import_window(profile);
+        if window.is_none() {
+            self.count_lost_tabs(tabs);
+        }
+        window
+    }
+
+    pub(super) fn count_lost_tabs(&self, lost: usize) {
+        self.bridge.lock().import_tabs_lost += lost;
+    }
+
+    #[cfg(test)]
+    fn refuse_batch_when_asked(&self) -> Result<(), ardia_state::ActionError> {
+        let mut bridge = self.bridge.lock();
+        if bridge.import_batches_refused == 0 {
+            return Ok(());
+        }
+        bridge.import_batches_refused -= 1;
+        Err(ardia_state::ActionError::Invalid("refused by a test"))
     }
 }

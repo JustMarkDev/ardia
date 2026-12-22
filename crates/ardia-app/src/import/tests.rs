@@ -1,5 +1,7 @@
 use super::*;
 
+mod arc_gone;
+
 #[cfg(unix)]
 mod unix;
 
