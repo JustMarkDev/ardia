@@ -60,6 +60,15 @@ test("both Helium's and upstream uBO's compiled stores pass, an empty or runaway
   assert.match(templateProblems(withStore(85.1)).join(), /uBO's store is 85\.1 MB, outside 25–85 MB/);
 });
 
+test("an app that ships uBO's compiled engine keeps no compiled lists, so its settled store is smaller", () => {
+  const seeded = (uboStoreMB, uboBlobsMB = 16.6) => ({ ...good, uboSeeded: true, sizes: { ...good.sizes, uboStoreMB, uboBlobsMB } });
+  assert.deepEqual(templateProblems(seeded(22)), []);
+  assert.match(templateProblems({ ...seeded(22), uboSeeded: false }).join(), /outside 25–85 MB/);
+  assert.match(templateProblems(seeded(17.9)).join(), /outside 18–85 MB/);
+  assert.match(templateProblems(seeded(22, 1.7)).join(), /blobs are 1\.7 MB, outside 15–40 MB/);
+  assert.deepEqual(sidesProblems([seeded(22), withStore(31.2)]), []);
+});
+
 test("sides straddling the Helium uBO switch pass, a half-seeded side is still refused", () => {
   assert.deepEqual(sidesProblems([good, withStore(36)]), []);
   assert.deepEqual(sidesProblems([withStore(65.5), withStore(49.1)]), []);

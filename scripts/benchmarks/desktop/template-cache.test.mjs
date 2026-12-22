@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { cloneTree, componentDrift, copyCachedTemplate, defaultCacheDir, pruneCache, sourceChanged, storePair, entryProblems, keyId, keyProblems, lookupTemplate, storeTemplate, templateKey, uboVersion } from "./template-cache.mjs";
+import { cloneTree, componentDrift, copyCachedTemplate, defaultCacheDir, pruneCache, sourceChanged, storePair, entryProblems, keyId, keyProblems, lookupTemplate, storeTemplate, templateKey, uboSeeded, uboVersion } from "./template-cache.mjs";
 import { componentsMismatch, componentsState, jointProblems, sidesProblems, templateProblems } from "./template-state.mjs";
 import { UBO_ID } from "./ubo-cache.mjs";
 
@@ -94,6 +94,14 @@ test("uBO's version comes from the bundled extension's manifest", withDir((dir) 
   mkdirSync(join(dir, "Ardia.app/Contents/Resources/Extensions/ublock"), { recursive: true });
   writeFileSync(join(dir, "Ardia.app/Contents/Resources/Extensions/ublock/manifest.json"), JSON.stringify({ version: "1.62.0" }));
   assert.equal(uboVersion(join(dir, "Ardia.app")), "1.62.0");
+}));
+
+test("an app ships uBO's compiled engine only when the seed file is in its bundle", withDir((dir) => {
+  const seed = join(dir, "Ardia.app/Contents/Resources/Extensions/ublock/ardia-seed");
+  mkdirSync(seed, { recursive: true });
+  assert.equal(uboSeeded(join(dir, "Ardia.app")), false);
+  writeFileSync(join(seed, "storage.json"), "{}");
+  assert.equal(uboSeeded(join(dir, "Ardia.app")), true);
 }));
 
 test("the two sides' templates must carry the same startup component versions", () => {
