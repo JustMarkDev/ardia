@@ -2,7 +2,8 @@
 # Runs a build, test, check or lint now: in a free cargo slot on this Mac, or else on the least loaded other Mac or CI.
 #
 #   scripts/agent/run [--check] [--wait SECS] [--as WHO] [--local | --ci] [--artifact PATH]
-#                     [--runner macos|ubuntu|windows|windows-arm] [--timeout SECS] -- <command> [args…]
+#                     [--runner macos|ubuntu|windows|windows-arm] [--download RUN_ID/NAME]… [--timeout SECS]
+#                     -- <command> [args…]
 #   scripts/agent/run -h | --help
 #
 # Local first: the command runs under `scripts/agent/locked cargo` (--check for fmt, clippy and test runs before a push)
@@ -39,6 +40,9 @@
 #   --artifact PATH  a repository-relative file or folder the command makes; a CI run sends it back to the same path
 #                    when it passes, a --host run (rsync) whatever its status if the command made or changed it;
 #                    target/… is read from that slot's CARGO_TARGET_DIR only when the command passes and wrote it.
+#   --download RUN_ID/NAME  an artifact of another run in this repository, such as 50951110938/linux-ci-bins-x64, that
+#                    CI puts in $AGENT_DOWNLOADS/RUN_ID/NAME before the command starts; give it once per artifact. It
+#                    always goes to CI, and the command itself never gets a GitHub token.
 #   --timeout SECS   how long to wait for the CI or --host run (default 5400). Run this with run_in_background.
 # The wait reads this Mac's shared CI status cache (scripts/agent/ci-status), so it costs no GitHub calls of its own;
 # only when the cache can't answer does it ask GitHub, after 60 s and then every 30 s (AC_RUN_FIRST_POLL, AC_RUN_POLL):
@@ -62,14 +66,14 @@ say() { printf 'run: %s\n' "$*" >&2; }
 here="$(cd "$(dirname "$0")" && pwd -P)"
 . "$here/../lib/current-copy.sh"
 refuse_old_copy "$0"
-check=0 wait="" as="${AC_LOCKED_AS:-}" mode=auto artifact="" runner=macos timeout=5400 host=""
+check=0 wait="" as="${AC_LOCKED_AS:-}" mode=auto artifact="" runner=macos timeout=5400 host="" downloads=""
 while [[ $# -gt 0 && "$1" != "--" ]]; do
   case "$1" in
     -h | --help) help ;;
     --check) check=1; shift ;;
     --local) mode=local; shift ;;
     --ci) mode=ci; shift ;;
-    --wait | --as | --artifact | --runner | --timeout | --host)
+    --wait | --as | --artifact | --runner | --timeout | --host | --download)
       [[ $# -ge 2 ]] || { say "$1 needs a value"; usage; }
       case "$1" in
         --host)
@@ -81,6 +85,10 @@ while [[ $# -gt 0 && "$1" != "--" ]]; do
         --artifact) artifact=$2 ;;
         --runner) runner=$2 ;;
         --timeout) timeout=$2 ;;
+        --download)
+          [[ "$2" =~ ^[0-9]{1,20}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$ ]] || { say "--download takes RUN_ID/NAME, like 50951110938/linux-ci-bins-x64"; usage; }
+          downloads="${downloads:+$downloads }$2"
+          ;;
       esac
       shift 2
       ;;
@@ -89,6 +97,10 @@ while [[ $# -gt 0 && "$1" != "--" ]]; do
 done
 [[ "${1:-}" == "--" ]] && shift
 [[ $# -gt 0 ]] || usage
+if [[ -n "$downloads" ]]; then
+  [[ $mode != local && -z "$host" ]] || { say "--download works only on CI, so it can't take --local or --host"; usage; }
+  mode=ci
+fi
 if [[ -n "$host" ]]; then
   [[ $mode == auto ]] || { say "--host can't go with --local or --ci"; usage; }
   mode=host
@@ -644,9 +656,11 @@ if ! push_error=$(push_snapshot) && ! push_error=$(push_snapshot); then
 fi
 delete_branch() { git push -q --no-verify origin --delete "$branch" >/dev/null 2>&1 || true; }
 
+dispatch_downloads=()
+[[ -n "$downloads" ]] && dispatch_downloads=(-f "inputs[downloads]=$downloads")
 dispatch=$(gh api -X POST "repos/{owner}/{repo}/actions/workflows/agent-check.yml/dispatches" \
   -f ref=main -f "inputs[sha]=$commit" -f "inputs[nonce]=$nonce" -f "inputs[command]=$command_line" \
-  -f "inputs[artifact]=$artifact" -f "inputs[runner]=$runner" -F return_run_details=true 2>&1)
+  -f "inputs[artifact]=$artifact" -f "inputs[runner]=$runner" ${dispatch_downloads[@]+"${dispatch_downloads[@]}"} -F return_run_details=true 2>&1)
 run_id=$(printf '%s' "$dispatch" | sed -n 's/.*"workflow_run_id":[[:space:]]*\([0-9][0-9]*\).*/\1/p' | awk 'NR == 1')
 if [[ -z "$run_id" ]]; then
   for _ in $(seq 1 20); do

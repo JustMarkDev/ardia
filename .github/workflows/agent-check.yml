@@ -27,6 +27,11 @@ on:
         type: choice
         options: [macos, ubuntu, windows, windows-arm]
         default: macos
+      downloads:
+        description: Artifacts of this repository's other runs, as RUN_ID/NAME separated by single spaces, put in $AGENT_DOWNLOADS/RUN_ID/NAME before the command starts
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -36,6 +41,9 @@ jobs:
     name: Command
     runs-on: ${{ inputs.runner == 'ubuntu' && 'ubuntu-24.04' || inputs.runner == 'windows' && 'windows-latest' || inputs.runner == 'windows-arm' && 'windows-11-arm' || 'macos-26' }}
     timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
     env:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
@@ -46,6 +54,7 @@ jobs:
       AGENT_NONCE: ${{ inputs.nonce }}
       AGENT_COMMAND: ${{ inputs.command }}
       AGENT_ARTIFACT: ${{ inputs.artifact }}
+      AGENT_DOWNLOAD_LIST: ${{ inputs.downloads }}
       AGENT_RUST_HOST: ${{ inputs.runner == 'windows' && 'x86_64-pc-windows-msvc' || inputs.runner == 'windows-arm' && 'aarch64-pc-windows-msvc' || '' }}
     defaults:
       run:
@@ -58,6 +67,18 @@ jobs:
           if [ -n "$AGENT_ARTIFACT" ]; then
             [[ "$AGENT_ARTIFACT" != /* && "$AGENT_ARTIFACT" != *..* ]] || { echo "::error::artifact must be a path inside the repository"; exit 1; }
           fi
+          if [ -n "$AGENT_DOWNLOAD_LIST" ]; then
+            one='[0-9]{1,20}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}'
+            [[ "$AGENT_DOWNLOAD_LIST" =~ ^$one(\ $one)*$ ]] || { echo "::error::downloads must be RUN_ID/NAME separated by single spaces"; exit 1; }
+          fi
+      - name: Download artifacts of other runs
+        if: inputs.downloads != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wanted in $AGENT_DOWNLOAD_LIST; do
+            gh run download "${wanted%%/*}" -R "$GITHUB_REPOSITORY" -n "${wanted#*/}" -D "$RUNNER_TEMP/agent-downloads/$wanted"
+          done
       - name: Line endings as committed
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
@@ -172,6 +193,8 @@ jobs:
           npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/ast-grep" @ast-grep/cli@0.51.3
           echo "$RUNNER_TEMP/ast-grep/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Run
+        env:
+          AGENT_DOWNLOADS: ${{ runner.temp }}/agent-downloads
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             exec dbus-run-session -- bash -c "printf ardia-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null && exec bash -c \"\$AGENT_COMMAND\""
