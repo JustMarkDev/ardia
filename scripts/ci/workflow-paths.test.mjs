@@ -3737,7 +3737,8 @@ test("Windows builds use their Cargo profile for both cache selection and prunin
     assert.doesNotMatch(JSON.stringify(steps), /rust-cache-save\/windows/);
     if (cpu === "arm64") {
       const tools = steps.findIndex((step) => step.run?.includes("Microsoft.VisualStudio.Component.VC.Tools.ARM64"));
-      assert.ok(tools > restore && tools < build);
+      const waitTools = steps.findIndex((step) => step.name === "Wait for MSVC ARM64 toolchain and redist");
+      assert.ok(tools >= 0 && tools < checkout && waitTools > restore && waitTools < build);
       assert.match(steps[tools].run, /libcmt\.lib[^]+vcruntime140\.dll/);
     }
     const prune = steps.findIndex((step) => step.run?.includes("gpui-tests.py prune-package"));
@@ -5471,4 +5472,30 @@ test("Engine CI and PGO blobless checkouts use sparse checkout covering every en
   const pgoMacRestore = pgoSteps.find((s) => s.run?.includes("artifact_store.py fetch-tree"));
   assert.match(pgoMacRestore.run, /--unpack-root "\$TREE"/);
   assert.match(pgoMacRestore.run, /--finish-preunpacked/);
+});
+
+test("Windows arm64 build overlaps MSVC ARM64 setup with checkout and Rust cache restore", (t) => {
+  const { steps } = YAML.parse(workflow("windows.yml")).jobs["gpui-arm64-build"];
+  const start = steps.findIndex((s) => s.name === "Start MSVC ARM64 toolchain and redist check");
+  const checkout = steps.findIndex((s) => s.uses?.startsWith("actions/checkout@"));
+  const envStep = steps.findIndex((s) => s.id === "env");
+  const waitStep = steps.findIndex((s) => s.name === "Wait for MSVC ARM64 toolchain and redist");
+  const build = steps.findIndex((s) => s.id === "build");
+  assert.ok(start >= 0 && start < checkout && checkout < envStep && envStep < waitStep && waitStep < build);
+  assert.equal(steps[start].if, "env.PACKAGE_BUILD == 'true'");
+  assert.equal(steps[waitStep].if, "env.PACKAGE_BUILD == 'true'");
+  assert.match(steps[start].run, /Microsoft\.VCToolsVersion\.default\.txt/);
+  assert.match(steps[start].run, /Microsoft\.VCRedistVersion\.default\.txt/);
+  assert.match(steps[start].run, /mv msvc-arm64\.status\.part msvc-arm64\.status/);
+  const dir = mkdtempSync(join(tmpdir(), "win-msvc-join-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "msvc-arm64.log"), "msvc check ok\n");
+  writeFileSync(join(dir, "msvc-arm64.status"), "0\n");
+  const ok = spawnSync("bash", ["-c", steps[waitStep].run], { encoding: "utf8", env: { ...process.env, RUNNER_TEMP: dir } });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /msvc check ok/);
+  writeFileSync(join(dir, "msvc-arm64.status"), "1\n");
+  const fail = spawnSync("bash", ["-c", steps[waitStep].run], { encoding: "utf8", env: { ...process.env, RUNNER_TEMP: dir } });
+  assert.equal(fail.status, 1);
+  assert.match(fail.stdout, /MSVC ARM64 toolchain setup failed/);
 });

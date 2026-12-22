@@ -1251,6 +1251,59 @@ jobs:
         run: |
           echo "::notice::Windows GPUI (arm64) skips runs without full Windows scope. Releases, full Windows changes and the full-ci label build Windows Arm64."
       - *start-build-defender
+      - name: Start MSVC ARM64 toolchain and redist check
+        if: env.PACKAGE_BUILD == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          rm -f msvc-arm64.status msvc-arm64.status.part msvc-arm64.log msvc-arm64.ps1 msvc-arm64-worker.sh
+          cat > msvc-arm64.ps1 <<'PS1'
+          $ErrorActionPreference = "Stop"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          if (-not $vs) { throw "vswhere found no Visual Studio installation" }
+          $armLib = $null
+          $toolsVerFile = Join-Path $vs "VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt"
+          if (Test-Path -LiteralPath $toolsVerFile -PathType Leaf) {
+            $toolsVer = ([string](Get-Content -LiteralPath $toolsVerFile -TotalCount 1)).Trim()
+            if ($toolsVer) {
+              $candidate = Join-Path $vs "VC\Tools\MSVC\$toolsVer\lib\arm64\libcmt.lib"
+              if (Test-Path -LiteralPath $candidate -PathType Leaf) { $armLib = $candidate }
+            }
+          }
+          if (-not $armLib) {
+            $armLib = Get-ChildItem -Path (Join-Path $vs "VC\Tools\MSVC") -Filter "libcmt.lib" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\lib\\arm64\\libcmt\.lib$' } | Select-Object -First 1
+          }
+          $armRedist = $null
+          $redistVerFile = Join-Path $vs "VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt"
+          if (Test-Path -LiteralPath $redistVerFile -PathType Leaf) {
+            $redistVer = ([string](Get-Content -LiteralPath $redistVerFile -TotalCount 1)).Trim()
+            if ($redistVer) {
+              $redistArm = Join-Path $vs "VC\Redist\MSVC\$redistVer\arm64"
+              if (Test-Path -LiteralPath $redistArm -PathType Container) {
+                $armRedist = Get-ChildItem -LiteralPath $redistArm -Filter "vcruntime140.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+              }
+            }
+          }
+          if (-not $armRedist) {
+            $armRedist = Get-ChildItem -Path (Join-Path $vs "VC\Redist\MSVC") -Filter "vcruntime140.dll" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\arm64\\' } | Select-Object -First 1
+          }
+          if (-not $armLib -or -not $armRedist) {
+            $installer = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vs_installer.exe"
+            Write-Host "Installing MSVC ARM64 cross-build tools and redist into $vs"
+            & $installer modify --installPath $vs --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.VC.Redist.14.Latest --quiet --norestart --wait
+            if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "vs_installer exited with $LASTEXITCODE" }
+            $global:LASTEXITCODE = 0
+          }
+          PS1
+          cat > msvc-arm64-worker.sh <<'BASH'
+          set -e
+          trap 'echo "$?" > msvc-arm64.status.part && mv msvc-arm64.status.part msvc-arm64.status' EXIT
+          exec > msvc-arm64.log 2>&1
+          pwsh -NoProfile -NonInteractive -File msvc-arm64.ps1
+          BASH
+          nohup bash msvc-arm64-worker.sh >/dev/null 2>&1 </dev/null &
       - *windows-git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
@@ -1283,22 +1336,16 @@ jobs:
       - *restore-verifier
       - *check-verifier
       - *restore-verifier-target
-      - name: Ensure MSVC ARM64 toolchain and redist
+      - name: Wait for MSVC ARM64 toolchain and redist
         if: env.PACKAGE_BUILD == 'true'
-        shell: pwsh
+        shell: bash
         run: |
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-          $vs = & $vswhere -latest -products * -property installationPath
-          if (-not $vs) { throw "vswhere found no Visual Studio installation" }
-          $armLib = Get-ChildItem -Path (Join-Path $vs "VC\Tools\MSVC") -Filter "libcmt.lib" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\lib\\arm64\\libcmt\.lib$' } | Select-Object -First 1
-          $armRedist = Get-ChildItem -Path (Join-Path $vs "VC\Redist\MSVC") -Filter "vcruntime140.dll" -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match '\\arm64\\' } | Select-Object -First 1
-          if (-not $armLib -or -not $armRedist) {
-            $installer = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vs_installer.exe"
-            Write-Host "Installing MSVC ARM64 cross-build tools and redist into $vs"
-            & $installer modify --installPath $vs --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.VC.Redist.14.Latest --quiet --norestart --wait
-            if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "vs_installer exited with $LASTEXITCODE" }
-            $global:LASTEXITCODE = 0
-          }
+          set -euo pipefail
+          status="$RUNNER_TEMP/msvc-arm64.status"
+          until [[ -f "$status" || $SECONDS -ge 900 ]]; do sleep 0.25; done
+          if [[ -f "$RUNNER_TEMP/msvc-arm64.log" ]]; then cat "$RUNNER_TEMP/msvc-arm64.log"; fi
+          [[ -f "$status" ]] || { echo "::error::MSVC ARM64 toolchain setup timed out"; exit 1; }
+          [[ $(<"$status") == 0 ]] || { echo "::error::MSVC ARM64 toolchain setup failed"; exit 1; }
       - name: Build ArdiaApp.dll and update verifier
         id: build
         if: env.PACKAGE_BUILD == 'true'
