@@ -144,3 +144,90 @@ fn a_resync_after_dropped_engine_events_refreshes_a_theme_color_whose_report_was
         .flatten();
     assert_eq!(theme, expected);
 }
+
+const ICON: &str = "https://a.example/new.svg";
+
+#[test]
+fn a_resync_after_dropped_engine_events_refreshes_the_icon_devtools_and_full_screen() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (world, tab, page) = hidden_page();
+    let listed = |world: &World| world.app.store().snapshot().tabs[&tab].clone();
+    world
+        .engine
+        .set_page_look(page, Some(ICON), None)
+        .expect("the page gets an icon");
+    world
+        .engine
+        .set_page_chrome(page, true, Some(true))
+        .expect("the page opens DevTools and goes full screen");
+    resync_after_dropped_events(&world);
+    assert_eq!(listed(&world).favicon.as_deref(), Some(ICON));
+    assert!(listed(&world).live.fullscreen);
+    assert!(world.app.devtools_open(&tab));
+
+    world
+        .engine
+        .set_page_chrome(page, false, Some(false))
+        .expect("the page closes DevTools and leaves full screen");
+    resync_after_dropped_events(&world);
+    assert!(!listed(&world).live.fullscreen);
+    assert!(!world.app.devtools_open(&tab));
+    assert_eq!(listed(&world).favicon.as_deref(), Some(ICON));
+}
+
+#[test]
+fn a_resync_keeps_what_an_engine_does_not_report() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (world, tab, page) = hidden_page();
+    let listed = |world: &World| world.app.store().snapshot().tabs[&tab].clone();
+    world.engine.emit(EngineEvent::FaviconChanged {
+        tab: page,
+        url: Some(ICON.into()),
+    });
+    world.pump();
+    world.app.dispatch_quietly(Action::UpdatePage {
+        tab: tab.clone(),
+        update: PageUpdate {
+            fullscreen: Some(true),
+            ..PageUpdate::default()
+        },
+    });
+    world
+        .engine
+        .set_page_look(page, None, None)
+        .expect("the engine knows no icon");
+    world
+        .engine
+        .set_page_chrome(page, false, None)
+        .expect("the engine reports no full screen");
+    resync_after_dropped_events(&world);
+    assert_eq!(listed(&world).favicon.as_deref(), Some(ICON));
+    assert!(listed(&world).live.fullscreen);
+}
+
+#[test]
+fn a_resync_before_a_new_site_commits_does_not_bring_the_old_icon_back() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (world, tab, page) = hidden_page();
+    world
+        .engine
+        .set_committed_page(page, "https://a.example/")
+        .expect("the old page");
+    world
+        .engine
+        .set_page_look(page, Some(ICON), None)
+        .expect("the old page's icon");
+    world
+        .engine
+        .set_page(page, "https://a.example/", false)
+        .expect("the old page shows");
+    resync_after_dropped_events(&world);
+    let icon = |world: &World| world.app.store().snapshot().tabs[&tab].favicon.clone();
+    assert_eq!(icon(&world).as_deref(), Some(ICON));
+    world
+        .engine
+        .set_page(page, "https://b.example/", true)
+        .expect("a new site starts loading");
+    resync_after_dropped_events(&world);
+    assert_eq!(icon(&world), None);
+}

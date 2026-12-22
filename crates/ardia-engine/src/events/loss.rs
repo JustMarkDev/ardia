@@ -1,3 +1,7 @@
+#[path = "loss/debug_switch.rs"]
+#[cfg(debug_assertions)]
+mod debug_switch;
+
 #[derive(Default)]
 pub(super) struct Loss {
     count: u64,
@@ -8,6 +12,15 @@ impl Loss {
     pub(super) fn record(&mut self, count: u64, resync: bool) {
         self.count = self.count.saturating_add(count);
         self.resync |= resync;
+    }
+
+    pub(super) fn staged(&mut self) -> bool {
+        #[cfg(debug_assertions)]
+        if debug_switch::losing_events() {
+            self.record(1, true);
+            return true;
+        }
+        false
     }
 
     pub(super) fn pending(&self) -> bool {

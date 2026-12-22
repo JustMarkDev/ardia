@@ -44,6 +44,7 @@ mod hidden_windows;
 mod host_info;
 #[path = "desktop_ops.rs"]
 mod ops;
+mod page_chrome;
 #[path = "desktop_window_flags.rs"]
 mod window_flags;
 
@@ -897,6 +898,7 @@ impl DesktopState {
                     profile: Some(profile),
                     zoom_factor: 1.0,
                     pinch_scale: 1.0,
+                    fullscreen: Some(false),
                     ..TabInfo::default()
                 },
                 phase: Phase::Opening {
@@ -1259,14 +1261,14 @@ impl DesktopShared {
         }
         match decode_bridge_value(&Value::Object(event)) {
             Some(mut decoded) => {
-                self.remember_prompt(&mut decoded);
+                self.remember(&mut decoded);
                 self.bus.publish(decoded);
             }
             None => self.reject("a bridge event its decoder refused"),
         }
     }
 
-    fn remember_prompt(&self, event: &mut EngineEvent) {
+    fn remember(&self, event: &mut EngineEvent) {
         let mut state = self.state.lock();
         match event {
             EngineEvent::PasswordPrompt { tab, prompt, .. } => {
@@ -1280,6 +1282,7 @@ impl DesktopShared {
                         matches!(prompt.state.as_str(), "save" | "update").then(|| prompt.clone());
                 }
             }
+            EngineEvent::DevToolsChanged { tab, open, .. } => state.note_dev_tools(*tab, *open),
             EngineEvent::AutofillPrompt { tab, prompt, .. } => {
                 if let Some(entry) = state.tabs.get_mut(tab) {
                     if !prompt.closed {
@@ -1454,6 +1457,9 @@ impl DesktopShared {
                         None => origin.is_some() && origin != entry.info.committed_origin,
                     };
                     if documents.is_some() || !committed.is_empty() {
+                        if origin != entry.info.committed_origin {
+                            entry.info.favicon_url = None;
+                        }
                         entry.info.committed_origin = origin.clone();
                         entry.info.document_origin = origin;
                     }
@@ -1502,10 +1508,7 @@ impl DesktopShared {
                         progress: entry.info.progress,
                     });
                 }
-                "favicon" => events.push(EngineEvent::FaviconChanged {
-                    tab,
-                    url: Some(text("url")).filter(|u| !u.is_empty()),
-                }),
+                "favicon" => events.push(entry.favicon_changed(tab, text("url"))),
                 "status" => events.push(EngineEvent::StatusText {
                     tab,
                     text: text("text"),
@@ -1545,11 +1548,13 @@ impl DesktopShared {
                     description: text("text"),
                 }),
                 "fullscreen" => {
+                    let fullscreen = flag("fullscreen");
+                    entry.info.fullscreen = Some(fullscreen);
                     if let Some(window) = window {
                         events.push(EngineEvent::FullscreenChanged {
                             window,
                             tab,
-                            fullscreen: flag("fullscreen"),
+                            fullscreen,
                         });
                     }
                 }
@@ -5989,6 +5994,48 @@ mod tests {
                 "{reply} is refused"
             );
         }
+    }
+
+    #[test]
+    fn tab_info_keeps_the_icon_devtools_and_full_screen_the_host_last_reported() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        let report = |name: &str, data: Value| {
+            send(
+                &host,
+                "tab",
+                json!({ "key": key, "name": name, "data": data }),
+            );
+        };
+        let devtools = |open: bool| {
+            send(
+                &host,
+                "bridge",
+                json!({ "event": "devToolsChanged", "key": key, "open": open }),
+            );
+        };
+        let shown = || {
+            let info = engine.tab_info(tab).unwrap();
+            (info.favicon_url, info.has_dev_tools, info.fullscreen)
+        };
+        assert_eq!(shown(), (None, false, Some(false)));
+        let icon = "https://a.example/icon.svg".to_owned();
+        let page = |site: &str, count: u32| {
+            json!({ "url": format!("https://{site}/"), "committedUrl": format!("https://{site}/"),
+                    "committedOrigin": format!("https://{site}"), "documentCount": count })
+        };
+        report("navigation", page("a.example", 1));
+        report("favicon", json!({ "url": icon }));
+        report("fullscreen", json!({ "fullscreen": true }));
+        devtools(true);
+        assert_eq!(shown(), (Some(icon.clone()), true, Some(true)));
+        report("navigation", page("a.example", 2));
+        assert_eq!(shown().0, Some(icon), "a page of the same site keeps it");
+        report("fullscreen", json!({ "fullscreen": false }));
+        devtools(false);
+        report("navigation", page("b.example", 3));
+        assert_eq!(shown(), (None, false, Some(false)));
     }
 
     #[test]

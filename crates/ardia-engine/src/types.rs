@@ -7,7 +7,9 @@ use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+mod container_id;
 mod tab_offer;
+pub use container_id::{MAX_CONTAINER_ID_BYTES, valid_container_id};
 pub use tab_offer::TabOffer;
 
 macro_rules! engine_id {
@@ -604,6 +606,7 @@ pub struct TabInfo {
     pub preferred_size: Size,
     pub media_capture_source_id: Option<String>,
     pub has_dev_tools: bool,
+    pub fullscreen: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -614,14 +617,6 @@ pub struct OpenTab {
     pub foreground: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub container: Option<String>,
-}
-
-pub const MAX_CONTAINER_ID_BYTES: usize = 128;
-
-pub fn valid_container_id(container: &str) -> bool {
-    !container.is_empty()
-        && container.len() <= MAX_CONTAINER_ID_BYTES
-        && !container.chars().any(char::is_control)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

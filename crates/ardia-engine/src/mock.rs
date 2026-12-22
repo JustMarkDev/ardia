@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 mod capture_fixtures;
 mod extension_tabs;
 pub mod navigation;
+mod page_chrome;
 mod services;
 
 use crate::BrowserEngine;

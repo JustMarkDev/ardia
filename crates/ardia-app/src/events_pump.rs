@@ -29,6 +29,7 @@ mod activation;
 mod downloads;
 mod new_tab_home;
 mod recovery;
+mod resync_page;
 
 use downloads::download_failure_reason;
 
@@ -1091,13 +1092,7 @@ impl AppCoordinator {
             }
             EngineEvent::DevToolsChanged { tab, open, .. } => {
                 if let Some(state_tab) = self.state_tab(tab) {
-                    let window = self.window_of(&state_tab);
-                    self.devtools_changed(&state_tab, open);
-                    self.forget_devtools_view(tab);
-                    if let Some(window) = window {
-                        self.touch(window);
-                    }
-                    self.signal.emit(ardia_ui::host_data::HostTopics::PAGE);
+                    self.devtools_moved(&state_tab, tab, open);
                 }
             }
             EngineEvent::FullscreenChanged {
@@ -3354,7 +3349,8 @@ impl AppCoordinator {
                 pinch_scale: _,
                 preferred_size: _,
                 media_capture_source_id: _,
-                has_dev_tools: _,
+                has_dev_tools,
+                fullscreen,
             } = &info;
             self.bridge.lock().note_first_page(
                 &tab,
@@ -3373,6 +3369,7 @@ impl AppCoordinator {
                     *zoom_factor,
                     crate::engine_zoom::ZoomReport::Resync,
                 );
+                self.resync_page_chrome(&tab, engine_tab, *has_dev_tools, *fullscreen);
             }
             let retired_by_document = self.store.read(|s| {
                 s.tab(tab.as_str())
@@ -3431,11 +3428,13 @@ impl AppCoordinator {
                         .then(|| theme_color.as_deref().and_then(RgbaColor::parse)),
                     ..PageUpdate::default()
                 };
+                self.resync_icon_left_behind(&tab, &info, &mut update);
                 self.reconcile_home_page_update(&tab, &mut update);
                 self.dispatch_quietly(Action::UpdatePage {
                     tab: tab.clone(),
                     update,
                 });
+                self.resync_icon(&tab, &info);
                 if was_opening {
                     self.note_committed_home_document(&tab, engine_tab, *committed_document_count);
                 }

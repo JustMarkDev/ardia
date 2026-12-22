@@ -775,7 +775,7 @@ impl QueueState {
     }
 
     fn insert(&mut self, mut event: EngineEvent, stamp: EventStamp) {
-        if self.finished {
+        if self.finished || self.loss.staged() {
             return;
         }
         let key = event.coalesce_key();

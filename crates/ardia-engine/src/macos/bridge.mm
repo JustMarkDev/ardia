@@ -211,6 +211,7 @@ static NSString *StageSharedImage(NSData *image) {
 @end
 
 namespace {
+const void *const kPageFullscreenKey = &kPageFullscreenKey;
 void ReplyForDelegateAttempt(uint64_t attempt, BOOL quit);
 }
 
@@ -1743,6 +1744,7 @@ static void RevealInsertedTab(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaC
 }
 
 - (void)window:(ArdiaCoreWindow *)window tab:(ArdiaCoreTab *)tab didChangeFullscreen:(BOOL)fullscreen {
+  objc_setAssociatedObject(tab, kPageFullscreenKey, @(fullscreen), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   Emit(@{@"event" : @"fullscreen", @"window" : @(WindowIdent(window)), @"tab" : @(TabIdent(tab)), @"fullscreen" : @(fullscreen)});
 }
 
@@ -2880,6 +2882,7 @@ NSDictionary *TabInfo(ArdiaCoreTab *tab) {
     @"preferredSize" : @{@"width" : @(preferred.width), @"height" : @(preferred.height)},
     @"mediaCaptureSourceId" : tab.mediaCaptureSourceId ?: NSNull.null,
     @"hasDevTools" : @(tab.devToolsView != nil),
+    @"fullscreen" : objc_getAssociatedObject(tab, kPageFullscreenKey) ?: @NO,
   };
 }
 

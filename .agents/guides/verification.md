@@ -169,6 +169,7 @@ The GPUI app (`crates/ardia-app/src/cli/mod.rs`) and engine (`ac_launch_switches
 - `ARDIA_BACKGROUND=1`: hidden test instance (background-only, layer `-1000000`, logged menus/panels).
 - `ARDIA_REMOTE_DEBUGGING_PORT=<port>`: DevTools/CDP port (scratch data dir only).
 - `ARDIA_MOCK_ENGINE=1` / `ARDIA_TEST_INPUT=1` / `ARDIA_FRAME_TAP=<dir>` / `ARDIACORE_FRAMEWORK=<path>`.
+- `ARDIA_DEBUG_LOSE_EVENTS_WHILE_FILE=<path>`: while that file exists, the app loses every engine event and refreshes from the engine, as after a full event queue. Debug builds only (`scripts/linux/build-gpui.sh app-lib --profile dev`); a release build never reads it.
 - `ARDIA_INSTANCE=<k=v,...>`: `chromiumSwitches`, `downloadsDir`, `updateFeed`, `allowAudio`, `allowOcclusion`, `releaseNotes`, `cliHome`, `cliBinDir`, `cliUrl`, `syncFolder`, `sharedFolders`, `importSourceDir`, `importSafariHome`, `officialPluginsFrom` (a folder of official plugin archives named as the catalog pins them; official installs and launch-time updates copy from it instead of downloading, still checked against the pinned SHA-256).
 - `ARDIA_SWITCHES=<name=on|off,...>`: kill switches and experiments (honored in every build).
 - `ARDIA_TRACE=<keys>`: `visibility`, `pip`, `pipZoom`, `trafficLights`, `profileGate`.
