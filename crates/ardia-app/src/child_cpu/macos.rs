@@ -399,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn one_shared_pass_reads_the_same_tree_as_the_separate_probes() {
+    fn one_shared_pass_reads_the_same_tree_as_the_separate_probes_and_only_pages_are_rows() {
         let mut child = std::process::Command::new("/bin/sleep")
             .arg("5")
             .spawn()
@@ -424,6 +424,15 @@ mod tests {
             "shared {shared_bytes} vs separate {separate_bytes}"
         );
         assert_eq!(take_shared_footprint(), None);
+        let endless_loop = |args: &[&str]| {
+            let mut command = std::process::Command::new("/bin/sh");
+            command.args(["-c", "while :; do :; done", "sh"]).args(args);
+            command
+        };
+        crate::platform::child_counters::assert_only_the_page_is_read(
+            &mut endless_loop(&["--type=renderer"]),
+            &mut endless_loop(&[]),
+        );
     }
 
     #[test]

@@ -69,7 +69,9 @@ pub fn argv_of(procargs: &[u8]) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::child_counters::{bytes_from_memory_counters, collect_descendants};
+    use crate::platform::child_counters::{
+        ProcessTimes, ProcessTree, bytes_from_memory_counters, collect_descendants, page_readings,
+    };
 
     #[test]
     fn only_page_renderers_are_watched() {
@@ -152,6 +154,72 @@ mod tests {
         let unread = SharedFootprint::hold(Some(7));
         drop(unread);
         assert_eq!(take_shared_footprint(), None);
+    }
+
+    const PAGE: &str = "ardia --type=renderer";
+
+    struct Processes(Vec<(u32, u32, u64, Option<&'static str>)>);
+
+    impl ProcessTree for Processes {
+        const MAX_DEPTH: u8 = 4;
+
+        fn edges(&self) -> Option<Vec<(u32, u32)>> {
+            Some(self.0.iter().map(|p| (p.0, p.1)).collect())
+        }
+
+        fn times(&self, pid: u32) -> Option<ProcessTimes> {
+            let found = self.0.iter().rfind(|p| p.0 == pid)?;
+            Some(ProcessTimes {
+                parent: found.1,
+                started: found.2,
+                cpu_ms: f64::from(pid) * 10.0,
+            })
+        }
+
+        fn command_line(&self, pid: u32) -> Option<String> {
+            let found = self.0.iter().rfind(|p| p.0 == pid)?;
+            found.3.map(str::to_owned)
+        }
+    }
+
+    fn pages_read(processes: Vec<(u32, u32, u64, Option<&'static str>)>) -> Option<Vec<i32>> {
+        let readings = page_readings(&Processes(processes), 1)?;
+        Some(readings.iter().map(|reading| reading.pid).collect())
+    }
+
+    #[test]
+    fn pages_are_read_below_the_browser_and_below_its_zygotes() {
+        assert_eq!(
+            pages_read(vec![
+                (1, 0, 100, Some("ardia")),
+                (2, 1, 101, Some("ardia --type=zygote")),
+                (3, 2, 102, Some("ardia --type=zygote")),
+                (4, 3, 103, Some(PAGE)),
+                (5, 1, 104, Some(PAGE)),
+                (6, 1, 105, Some("ardia --type=renderer --extension-process")),
+                (7, 1, 106, Some("ardia --type=gpu-process")),
+                (8, 1, 107, None),
+                (9, 88, 108, Some(PAGE)),
+            ]),
+            Some(vec![5, 4])
+        );
+    }
+
+    #[test]
+    fn a_process_that_took_over_an_old_number_is_not_read() {
+        assert_eq!(
+            pages_read(vec![(1, 0, 100, Some("ardia")), (5, 1, 99, Some(PAGE))]),
+            Some(vec![])
+        );
+        assert_eq!(
+            pages_read(vec![
+                (1, 0, 100, Some("ardia")),
+                (5, 1, 104, Some(PAGE)),
+                (5, 77, 200, Some(PAGE)),
+            ]),
+            Some(vec![])
+        );
+        assert_eq!(pages_read(vec![(5, 1, 104, Some(PAGE))]), None);
     }
 
     #[test]

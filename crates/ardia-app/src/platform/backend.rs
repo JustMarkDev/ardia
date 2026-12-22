@@ -3,8 +3,6 @@ pub(crate) mod account_secrets;
 #[cfg(test)]
 #[path = "../child_cpu/counters.rs"]
 pub(crate) mod child_counters;
-#[path = "../child_cpu/platform.rs"]
-pub(crate) mod child_cpu;
 #[path = "../import_readers/chromium_secrets/platform.rs"]
 pub(crate) mod chromium_secrets;
 #[path = "../cli/platform.rs"]

@@ -170,7 +170,6 @@ pub struct BusyBook {
     kept_tabs: HashSet<TabId>,
     warnings: HashMap<u64, Warning>,
     pub(crate) ticking: bool,
-    unsupported: bool,
     generation: u64,
     pub(crate) last_tick_at: Option<Millis>,
     watching: Option<bool>,
@@ -209,7 +208,7 @@ pub(crate) enum NextTick {
 
 impl BusyBook {
     pub(crate) fn next_tick_at(&self) -> NextTick {
-        if self.unsupported || self.ticking {
+        if self.ticking {
             return NextTick::Idle;
         }
         match self.due_at() {
@@ -450,7 +449,7 @@ impl AppCoordinator {
             let busy = &mut bridge.lifecycle.busy;
             busy.watching
                 .get_or_insert(state.settings.busy_tab_warnings);
-            if !watching || busy.unsupported || busy.ticking || !busy.due(now) {
+            if !watching || busy.ticking || !busy.due(now) {
                 return None;
             }
         }
@@ -462,7 +461,7 @@ impl AppCoordinator {
         let generation = {
             let mut bridge = self.bridge.lock();
             let busy = &mut bridge.lifecycle.busy;
-            if busy.unsupported || busy.ticking {
+            if busy.ticking {
                 return None;
             }
             busy.note_hidden(state, &shown, &bound, now);
@@ -536,18 +535,10 @@ impl AppCoordinator {
         generation: u64,
     ) -> Option<Vec<i32>> {
         let wanted = self.busy_still_wanted(generation);
-        let Some(readings) = readings else {
-            let mut bridge = self.bridge.lock();
-            bridge.lifecycle.busy.ticking = false;
-            if wanted {
-                bridge.lifecycle.busy.unsupported = true;
-            }
-            return None;
-        };
-        if !wanted {
+        let Some(readings) = readings.filter(|_| wanted) else {
             self.bridge.lock().lifecycle.busy.ticking = false;
             return None;
-        }
+        };
         let state = self.store().snapshot();
         let busy_pids = {
             let mut bridge = self.bridge.lock();
@@ -1564,6 +1555,29 @@ mod tests {
         assert_eq!(book.next_tick_at(), NextTick::At(900 + BUSY_TICK_MS));
         book.ticking = true;
         assert_eq!(book.next_tick_at(), NextTick::Idle);
+    }
+
+    #[test]
+    fn a_reading_that_fails_is_tried_again_on_the_next_tick() {
+        let world = World::new(1);
+        let now = ardia_state::store::now_ms() + 1;
+        {
+            let mut bridge = world.app.bridge.lock();
+            bridge.lifecycle.busy.last_tick_at = None;
+            bridge.lifecycle.busy.hidden_since.clear();
+        }
+        let state = world.app.store().snapshot();
+        assert!(world.app.begin_busy_tick(&state, now).is_none());
+        let first = now + BUSY_TICK_MS;
+        let generation = world.app.begin_busy_tick(&state, first).expect("due");
+        assert_eq!(world.app.settle_busy_tick(None, first, generation), None);
+        assert!(!world.app.bridge.lock().lifecycle.busy.ticking);
+        assert!(
+            world
+                .app
+                .begin_busy_tick(&state, first + QUIET_TICK_MS)
+                .is_some()
+        );
     }
 
     #[test]
