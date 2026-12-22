@@ -153,29 +153,22 @@ impl AppCoordinator {
                     1,
                 );
             }
-            if let Some(cleared) = cleared {
-                let ok = cleared.await;
-                if let Some(guard) = clear_guard.as_mut() {
-                    guard.finish(request.site_data, request.history);
-                }
-                ardia_telemetry::counts::add_for(
-                    consent.as_ref(),
-                    if ok.is_ok() && !held_back {
-                        "browsing_data_clears"
-                    } else {
-                        "browsing_data_clear_failures"
-                    },
-                    1,
-                );
-                if let Err(problem) = ok {
-                    log::warn!("browsing data wasn't cleared: {problem}");
-                    let _ = answer.send(false);
-                    return;
-                }
-            } else if let Some(guard) = clear_guard.as_mut() {
+            let engine_cleared = match cleared {
+                Some(cleared) => Some(
+                    cleared
+                        .await
+                        .inspect_err(|problem| {
+                            log::warn!("browsing data wasn't cleared: {problem}")
+                        })
+                        .is_ok(),
+                ),
+                None => None,
+            };
+            if let Some(guard) = clear_guard.as_mut() {
                 guard.finish(request.site_data, request.history);
             }
             if request.history
+                && engine_cleared != Some(false)
                 && let Some(me) = me.upgrade()
             {
                 me.dispatch_quietly(Action::ClearHistory {
@@ -184,7 +177,23 @@ impl AppCoordinator {
                     until: request.started_at,
                 });
             }
-            let _ = answer.send(!held_back);
+            let icons_cleared = match me.upgrade().map(|me| me.clear_stored_icons()) {
+                Some(cleared) => cleared.await.unwrap_or(false),
+                None => false,
+            };
+            let complete = engine_cleared != Some(false) && !held_back && icons_cleared;
+            if engine_cleared.is_some() {
+                ardia_telemetry::counts::add_for(
+                    consent.as_ref(),
+                    if complete {
+                        "browsing_data_clears"
+                    } else {
+                        "browsing_data_clear_failures"
+                    },
+                    1,
+                );
+            }
+            let _ = answer.send(complete);
         });
         reply
     }
