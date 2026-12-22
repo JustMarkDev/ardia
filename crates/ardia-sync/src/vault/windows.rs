@@ -5,6 +5,15 @@ use ardia_state::sync_engine::{
     sync_core::{is_tag, vault},
 };
 
+pub(crate) fn held(found: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::windows::fs::MetadataExt;
+    const OFFLINE: u32 = 0x0000_1000;
+    const RECALL_ON_OPEN: u32 = 0x0004_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    let away = found.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS);
+    (found.creation_time(), u64::from(away))
+}
+
 impl Vault {
     pub(super) fn open_chain(&self) -> std::io::Result<Folder> {
         Folder::open_read_only(&self.folder)?.folder_at(self.keys.chain_tag())

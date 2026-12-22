@@ -6015,9 +6015,13 @@ test("promised files and bare images reach both GPUI's hosted view and the page'
 });
 
 test("every sync cycle drains what Cocoa hands back to the sync thread (#13720)", () => {
-  const loop = functionBody(production(read("crates/ardia-sync/src/lib.rs")), "run_loop");
+  const loop = functionBody(production(read("crates/ardia-sync/src/folder_news.rs")), "run_loop");
   assert.match(loop, /ardia_platform::scheduling::drained\(\|\| me\.cycle\(false, job\)\);/);
   assert.equal(matches(loop, /\b(cycle)\b/g).length, 1, "no cycle runs outside the pool, however it is called");
+  const once = functionBody(production(read("crates/ardia-sync/src/lib.rs")), "run_cycle_now");
+  assert.match(once, /ardia_platform::scheduling::drained\(\|\| self\.cycle\(retiring, force_passwords\)\);/);
+  assert.equal(matches(once, /\b(cycle)\b/g).length, 1, "no cycle runs outside the pool, however it is called");
+  assert.match(functionBody(production(read("crates/ardia-platform/src/scheduling.rs")), "drained"), /crate::native::drained\(work\)/);
   assert.match(functionBody(production(read("crates/ardia-platform/src/macos/mod.rs")), "drained"), /objc2::rc::autoreleasepool\(\|_\| work\(\)\)/);
 });
 

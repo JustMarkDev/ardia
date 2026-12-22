@@ -21,6 +21,7 @@ use super::adapters::DeviceDetails;
 use super::keys::{FileKeyStore, KeyStore};
 use super::store::{Durable, RealFs};
 use super::vault::{PlainFolders, Ubiquity, Vault};
+use super::vault_parallel::NextStep;
 use super::{SYNC_FOLDERS_UNSUPPORTED, SyncEngine, SyncPlatformPolicy, TurnOnError};
 
 pub(super) struct Mac {
@@ -1453,25 +1454,28 @@ fn folder_change_merges_into_longer_deadlines_and_parallel_decrypt_keeps_sorted_
         s.running = true;
         s.due = Some(now + Duration::from_secs(30));
     }
-    machine.engine.note_folder_changed();
+    let reported = [pstr(&folder.path().join("arrived.nns"))];
+    machine.engine.note_folder_changed_paths(&reported);
+    let far_due = now + Duration::from_secs(30);
     {
         let mut s = machine.engine.schedule.lock();
-        assert_eq!(s.next_wake, super::NextWake::WatchDebounce);
         s.finish_run(true, now, true);
-        assert_eq!(
-            s.due,
-            Some(now + Duration::from_millis(super::FOLDER_WATCH_DEBOUNCE_MS))
+        let soon = now + Duration::from_millis(super::FOLDER_WATCH_DEBOUNCE_MS);
+        assert!(matches!(s.next_step(now), NextStep::Wait(Some(due)) if due == soon));
+        assert!(
+            matches!(s.next_step(soon), NextStep::LookAtFolder(changed) if changed.paths.contains(&reported[0]))
         );
+        assert!(matches!(s.next_step(soon), NextStep::Wait(Some(due)) if due == far_due));
     }
-    let far_due = Instant::now() + Duration::from_secs(30);
-    machine.engine.schedule.lock().due = Some(far_due);
-    machine
-        .engine
-        .exclusively(false, || machine.engine.note_folder_changed());
-    let after = machine.engine.schedule.lock();
-    assert_eq!(after.next_wake, super::NextWake::None);
-    assert!(after.due.is_some_and(|due| due < far_due));
-    drop(after);
+    machine.engine.exclusively(false, || {
+        machine.engine.note_folder_changed_paths(&reported)
+    });
+    {
+        let mut s = machine.engine.schedule.lock();
+        assert!(matches!(s.next_step(now), NextStep::Wait(Some(due)) if due < far_due));
+        s.forget_wakes();
+        assert!(matches!(s.next_step(far_due), NextStep::Wait(None)));
+    }
 
     let vault_dir = tmp();
     let (_, vault) = vault_at(vault_dir.path(), 42);

@@ -4,6 +4,7 @@ pub mod choices;
 mod cloud_folders;
 pub mod commits;
 mod drive;
+mod folder_news;
 pub mod host;
 pub mod keys;
 pub mod links;
@@ -688,7 +689,9 @@ impl SyncEngine {
         let schedule = Arc::clone(&self.schedule);
         let wake = Arc::clone(&self.wake);
         let spawned = std::thread::Builder::new().name("ardia-sync".into()).spawn(
-            ardia_platform::scheduling::background(move || run_loop(me, schedule, wake)),
+            ardia_platform::scheduling::background(move || {
+                folder_news::run_loop(me, schedule, wake)
+            }),
         );
         if let Err(problem) = spawned {
             log::warn!("[sync] the sync thread couldn't start: {problem}");
@@ -1019,18 +1022,21 @@ impl SyncEngine {
         {
             return;
         }
-        self.note_folder_changed();
+        self.note_folder_changed(paths);
     }
 
-    pub fn note_folder_changed(&self) {
+    fn note_folder_changed(&self, paths: &[String]) {
         if self.quitting.load(Ordering::Acquire)
             || self.stopping.load(Ordering::Acquire)
             || !self.enabled()
         {
             return;
         }
-        if self.schedule.lock().note_folder_changed(Instant::now()) {
-            ardia_telemetry::counts::count("sync_folder_watch_wakeups");
+        if self
+            .schedule
+            .lock()
+            .note_folder_changed(Instant::now(), paths)
+        {
             self.wake.notify_all();
         }
     }
@@ -1262,7 +1268,7 @@ impl SyncEngine {
     pub fn run_cycle_now(&self, retiring: bool, force_passwords: bool) {
         self.exclusively(false, || {
             let _span = ardia_profile::span(ardia_profile::Span::SyncCycle);
-            self.cycle(retiring, force_passwords);
+            ardia_platform::scheduling::drained(|| self.cycle(retiring, force_passwords));
         });
     }
 
@@ -2264,8 +2270,7 @@ impl SyncEngine {
         let _remote_edits = self.remote_edits.lock();
         {
             let mut schedule = self.schedule.lock();
-            schedule.due = None;
-            schedule.next_wake = NextWake::None;
+            schedule.forget_wakes();
         }
         let shown = self.inner.lock().doc.lock().folder.clone();
         let drive_account = shown
@@ -2369,8 +2374,7 @@ impl SyncEngine {
         self.memory.lock().clear();
         {
             let mut schedule = self.schedule.lock();
-            schedule.due = None;
-            schedule.next_wake = NextWake::None;
+            schedule.forget_wakes();
         }
         self.stopping.store(false, Ordering::Release);
         self.settle_settings_without_sync();
@@ -2958,51 +2962,6 @@ impl Drop for SyncEngine {
     fn drop(&mut self) {
         self.schedule.lock().stop = true;
         self.wake.notify_all();
-    }
-}
-
-fn run_loop(
-    engine: std::sync::Weak<SyncEngine>,
-    schedule_lock: Arc<Mutex<Schedule>>,
-    wake: Arc<Condvar>,
-) {
-    loop {
-        let (me, job) = {
-            let mut schedule = schedule_lock.lock();
-            loop {
-                if schedule.stop {
-                    return;
-                }
-                if schedule.running {
-                    wake.wait(&mut schedule);
-                    continue;
-                }
-                match schedule.due {
-                    Some(due) if due <= Instant::now() => break,
-                    Some(due) => {
-                        wake.wait_until(&mut schedule, due);
-                    }
-                    None => {
-                        wake.wait(&mut schedule);
-                    }
-                }
-            }
-            let Some(me) = engine.upgrade() else {
-                return;
-            };
-            schedule.due = None;
-            schedule.running = true;
-            let force = std::mem::take(&mut schedule.force_passwords);
-            schedule.next_wake = NextWake::None;
-            (me, force)
-        };
-        ardia_platform::scheduling::drained(|| me.cycle(false, job));
-        let mut schedule = schedule_lock.lock();
-        let enabled = me.inner.try_lock().is_none_or(|i| i.doc.lock().enabled);
-        schedule.finish_run(enabled, Instant::now(), true);
-        wake.notify_all();
-        drop(schedule);
-        drop(me);
     }
 }
 
