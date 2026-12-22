@@ -845,11 +845,18 @@ pub fn windows_caption_toolbar(
     maximized: bool,
     frame: WindowFrame,
     ink: CaptionInk,
+    plate: Hsla,
     close_with: CloseWith,
 ) -> Option<AnyElement> {
     let rect = layout.windows_strip?;
     let radius = layout.frame.radius;
     let strip = windows_caption_strip(maximized, frame, ink, close_with, radius)?;
+    let page = layout.page();
+    let covers_page = page.w > 0.0
+        && page.h > 0.0
+        && page.y < rect.y + rect.h
+        && page.x < rect.x + rect.w
+        && rect.x < page.x + page.w;
     Some(
         div()
             .debug_selector(|| "windows-caption-toolbar".into())
@@ -858,6 +865,11 @@ pub fn windows_caption_toolbar(
             .top(px(rect.y))
             .w(px(rect.w))
             .h(px(rect.h))
+            .when(covers_page, |this| {
+                this.bg(plate)
+                    .rounded_tr(px(radius))
+                    .child(crate::content::web_slot::page_hole(0.0))
+            })
             .child(strip)
             .into_any_element(),
     )
@@ -2592,6 +2604,63 @@ mod tests {
             "a full-screen page has none"
         );
         assert_eq!(page_full_screen.windows_strip, None);
+    }
+
+    #[test]
+    fn windows_caption_strip_follows_the_card_through_side_panel_and_dock_reservations() {
+        let _windows = Pinned::on(Platform::Windows);
+        use ardia_state::model::EffectiveLayout;
+        for kind in [EffectiveLayout::Sidebar, EffectiveLayout::TopStrip] {
+            let mut layout = hidden_layout(kind, 1.0, 0.0, true);
+            let before = layout.windows_strip.expect("the permanent caption strip");
+            let (_, side) = layout.reserve_docks_and_side_panels([220.0, 0.0, 0.0, 0.0], 320.0);
+            let side = side.expect("the side panel");
+            let strip = layout
+                .windows_strip
+                .expect("the strip after reserving the side panel");
+            assert_eq!(
+                strip.y, layout.card.y,
+                "{kind:?}: the strip keeps the card top"
+            );
+            assert_eq!(
+                strip.right(),
+                layout.card.right(),
+                "{kind:?}: the strip follows the card"
+            );
+            assert!(
+                strip.x < before.x,
+                "{kind:?}: the side panel moves the strip left"
+            );
+            assert!(
+                strip.right() <= side.x + 0.01,
+                "{kind:?}: {strip:?} clears {side:?}"
+            );
+            assert_eq!(
+                toolbar_corner_room(&layout, Platform::Windows, layout.card.w),
+                WINDOWS_STRIP_WIDTH,
+                "{kind:?}: the narrowed toolbar reserves the moved strip"
+            );
+
+            let mut top = hidden_layout(kind, 1.0, 0.0, true);
+            let (rails, _) = top.reserve_docks_and_side_panels([0.0, 0.0, 180.0, 0.0], 0.0);
+            let rail = rails[2].expect("the top rail");
+            let strip = top
+                .windows_strip
+                .expect("the strip after reserving the top rail");
+            assert_eq!(
+                strip.y, top.card.y,
+                "{kind:?}: the strip keeps the card top"
+            );
+            assert_eq!(
+                strip.right(),
+                top.card.right(),
+                "{kind:?}: the strip follows the card"
+            );
+            assert!(
+                strip.y >= rail.bottom() - 0.01,
+                "{kind:?}: {strip:?} clears {rail:?}"
+            );
+        }
     }
 
     #[test]

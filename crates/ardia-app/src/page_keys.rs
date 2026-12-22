@@ -272,7 +272,7 @@ fn scan_of(lparam: LPARAM) -> isize {
     (lparam >> 16) & 0x1FF
 }
 
-fn hosted_page_owner(target: HWND) -> Option<isize> {
+pub(crate) fn hosted_page_owner(target: HWND) -> Option<isize> {
     if target.is_null() {
         return None;
     }

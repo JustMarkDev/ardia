@@ -157,6 +157,8 @@ pub mod page_inert;
 pub mod page_keys;
 pub mod page_notifications;
 pub mod page_overlays;
+#[cfg(windows)]
+pub mod page_pointer;
 pub mod page_script;
 pub mod page_scroll_direction;
 pub mod page_swipe;

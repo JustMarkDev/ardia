@@ -4,6 +4,7 @@ use crate::window::caption_buttons::{WINDOWS_BUTTON_HEIGHT, WINDOWS_STRIP_WIDTH}
 use crate::window::motion::{Curve, Motion};
 
 pub const EDGE_BAND: f32 = 8.0;
+pub const NATIVE_TRIGGER_BAND: f32 = 12.0;
 pub const LEAVE_DELAY: Duration = Duration::from_millis(320);
 pub const OPEN_DURATION: Duration = Duration::from_millis(140);
 pub const CLOSE_DURATION: Duration = Duration::from_millis(110);

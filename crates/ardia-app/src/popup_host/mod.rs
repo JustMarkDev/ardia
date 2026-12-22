@@ -50,6 +50,14 @@ pub trait PopupHostBridge: PopupPolicy {
     ) {
     }
 
+    fn watch_pointer(
+        &self,
+        _owner: HostWindowHandle,
+        _handle: gpui::AnyWindowHandle,
+        _cx: &gpui::App,
+    ) {
+    }
+
     fn hold_page(&self, _app: &AppCoordinator, _window: &WindowId) {}
     fn release_page(&self, _window: &WindowId) {}
     fn forget_window(&self, _app: &AppCoordinator, _window: &WindowId) {}
@@ -146,6 +154,7 @@ pub fn app_window_surface(
     let owner = with_bridge(|host| {
         let owner = host.page_surface(window)?;
         host.watch_keys(owner, handle, cx);
+        host.watch_pointer(owner, handle, cx);
         Some(owner)
     })?;
     let size = window.viewport_size();

@@ -1001,8 +1001,8 @@ impl AppCoordinator {
                 top_radius,
             };
             match placement.try_update(Some(target), now, |target| {
-                let (radius, top_radius) = target
-                    .map_or((0.0, 0.0), |target| (target.radius, target.top_radius));
+                let (radius, top_radius) =
+                    target.map_or((0.0, 0.0), |target| (target.radius, target.top_radius));
                 engine.set_tab_slot_rounded(
                     engine_window,
                     tab,

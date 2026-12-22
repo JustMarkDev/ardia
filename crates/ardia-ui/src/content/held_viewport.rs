@@ -333,6 +333,7 @@ impl BrowserWindowView {
             card.x = r.points(left);
             card.w = r.points(right - left);
         }
+        layout.refresh_windows_strip();
         self.layout = Some(*layout);
         held
     }

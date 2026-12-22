@@ -127,7 +127,16 @@ impl ChromeLayout {
                 .max(crate::window::caption_buttons::corner_floor());
         }
         self.card.w = narrowed;
+        self.refresh_windows_strip();
         self.held.reserve_side_panel(undocked_room);
+    }
+
+    pub(crate) fn refresh_windows_strip(&mut self) {
+        self.windows_strip = if self.page_full_screen || self.uses_windows_caption_drawer() {
+            None
+        } else {
+            windows_toolbar_strip(self.card, self.window_frame)
+        };
     }
 
     fn reserve_dock_room_with_side_room(
@@ -177,6 +186,7 @@ impl ChromeLayout {
             inner_w,
             (card.h - top - bottom).max(0.0),
         );
+        self.refresh_windows_strip();
         if let Some(corner) = self.caption_corner.as_mut().filter(|at| at[1] >= card.y) {
             corner[0] = (corner[0] - (card.right() - self.card.right()))
                 .max(crate::window::caption_buttons::corner_floor());
@@ -254,9 +264,17 @@ impl ChromeLayout {
         })
     }
 
+    pub fn uses_windows_caption_drawer(&self) -> bool {
+        self.layout == EffectiveLayout::ArcSidebar
+            && self.toolbar_place != ToolbarPlace::AbovePage
+            && !self.window_frame.full_screen
+            && !self.page_full_screen
+            && crate::window::caption_buttons::platform() == Platform::Windows
+    }
+
     pub fn apply_caption_reveal(&mut self, progress: f32) {
         let progress = progress.clamp(0.0, 1.0);
-        let can_reveal = self.layout == EffectiveLayout::ArcSidebar && self.toolbar <= 0.0;
+        let can_reveal = self.uses_windows_caption_drawer();
         self.caption_reveal = if can_reveal { progress } else { 0.0 };
         if !can_reveal || progress <= 0.0 {
             return;
@@ -282,10 +300,7 @@ impl ChromeLayout {
     }
 
     pub fn caption_reveal_strip(&self) -> Option<Rect> {
-        if self.caption_reveal <= 0.0
-            || self.layout != EffectiveLayout::ArcSidebar
-            || self.toolbar > 0.0
-        {
+        if self.caption_reveal <= 0.0 || !self.uses_windows_caption_drawer() {
             return None;
         }
         let right = self.caption_reveal_right();

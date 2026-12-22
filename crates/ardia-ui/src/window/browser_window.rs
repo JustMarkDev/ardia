@@ -409,9 +409,10 @@ impl BrowserWindowView {
                         .max(crate::window::caption_drawer::EDGE_BAND)
                 });
         let now = crate::sidebar::motion_clock::now();
-        let captions_auto_hide = self.layout.as_ref().is_none_or(|layout| {
-            layout.layout == EffectiveLayout::ArcSidebar && layout.toolbar <= 0.0
-        });
+        let captions_auto_hide = self
+            .layout
+            .as_ref()
+            .is_none_or(|layout| layout.uses_windows_caption_drawer());
         let (zone_left, drawer_right) = self.layout.as_ref().map_or((0.0, width), |layout| {
             (layout.card.x, layout.caption_reveal_right())
         });
@@ -5460,9 +5461,7 @@ impl BrowserWindowView {
             && !frame.full_screen
             && !crate::window::caption_buttons::captions(control_platform, maximized, frame)
                 .is_empty();
-        let arc_caption_drawer = windows_captions
-            && layout.layout == EffectiveLayout::ArcSidebar
-            && layout.toolbar <= 0.0;
+        let arc_caption_drawer = windows_captions && layout.uses_windows_caption_drawer();
         let caption_progress = if arc_caption_drawer {
             let wanted = self.caption_drawer.active(now);
             let reduce = self.reduce_motion(cx);
@@ -6392,6 +6391,7 @@ impl BrowserWindowView {
                 maximized,
                 frame,
                 crate::window::caption_buttons::CaptionInk::of_palette(&p),
+                p.card,
                 crate::window::caption_buttons::closes_the_browser_window(&chrome),
             )
         } else {
