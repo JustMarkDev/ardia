@@ -1352,7 +1352,7 @@
     "thin"
    ]
   },
-  "default": "system",
+  "default": "thin",
   "writable": true,
   "synced": true
  },

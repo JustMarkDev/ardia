@@ -1,0 +1,6 @@
+{
+  "source": "crates/ardia-app/src/scroll_bars/platform.rs",
+  "stubs": {
+    "can_apply": "tracked:#12394"
+  }
+}

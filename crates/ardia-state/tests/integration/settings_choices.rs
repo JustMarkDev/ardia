@@ -22,7 +22,7 @@ fn the_three_new_settings_take_mains_defaults_values_and_sync_rules() {
         defaults.sleep_unused_tabs_after,
         SleepUnusedTabsAfter::FourHours
     );
-    assert_eq!(defaults.page_scroll_bars, PageScrollBars::System);
+    assert_eq!(defaults.page_scroll_bars, PageScrollBars::Thin);
     let info = |key: &str| Settings::info(key).unwrap_or_else(|| panic!("{key}"));
     assert!(info("pinnedTabsReopenAtPinnedUrl").synced);
     assert!(!info("sleepUnusedTabsAfter").synced);
@@ -49,7 +49,7 @@ fn the_three_new_settings_take_mains_defaults_values_and_sync_rules() {
         "pinnedTabsReopenAtPinnedUrl": "yes",
     })));
     assert_eq!(odd.sleep_unused_tabs_after, SleepUnusedTabsAfter::FourHours);
-    assert_eq!(odd.page_scroll_bars, PageScrollBars::System);
+    assert_eq!(odd.page_scroll_bars, PageScrollBars::Thin);
     assert!(odd.pinned_tabs_reopen_at_pinned_url);
     assert_eq!(SETTINGS.len(), 165);
 }
@@ -64,6 +64,37 @@ fn a_thin_scroll_bar_choice_from_0246_loads_and_stays_chosen() {
     let loaded = loaded_from(session, w.now);
     assert_eq!(loaded.settings.page_scroll_bars, PageScrollBars::Thin);
     assert!(loaded.settings_meta.chosen_here("pageScrollBars"));
+}
+
+#[test]
+fn an_old_session_nobody_chose_system_scroll_bars_in_turns_thin_once() {
+    let mut old: Value = serde_json::from_str(include_str!("../fixtures/session-v12.json"))
+        .expect("the fixture is JSON");
+    assert_eq!(old["settings"]["pageScrollBars"], json!("system"));
+    let loaded = loaded_from(old.clone(), 1);
+    assert_eq!(loaded.settings.page_scroll_bars, PageScrollBars::Thin);
+    assert!(!loaded.settings_meta.chosen_here("pageScrollBars"));
+
+    old["settingsMeta"]["chosen"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("pageScrollBars"));
+    let mut chosen = loaded_from(old, 1);
+    for _ in 0..2 {
+        assert_eq!(chosen.settings.page_scroll_bars, PageScrollBars::System);
+        assert!(chosen.settings_meta.chosen_here("pageScrollBars"));
+        chosen = reloaded(&chosen, 1);
+    }
+}
+
+#[test]
+fn choosing_system_scroll_bars_after_the_update_survives_reload() {
+    let mut w = World::new();
+    w.open();
+    assert_eq!(w.state.settings.page_scroll_bars, PageScrollBars::Thin);
+    w.set_setting("pageScrollBars", "system");
+    let back = reloaded(&w.state, w.now);
+    assert_eq!(back.settings.page_scroll_bars, PageScrollBars::System);
 }
 
 #[test]

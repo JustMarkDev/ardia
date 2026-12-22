@@ -924,6 +924,91 @@ mod tests {
         assert_eq!(scope.records[&key].v, json!({ "v": "light" }));
     }
 
+    fn saved_with_system_scroll_bars(meta: Value) -> BrowserState {
+        use ardia_state::persistence::session::{LoadOptions, session_from_doc};
+
+        let mut saved = BrowserState::default().to_session_value();
+        saved["settings"]["pageScrollBars"] = json!("system");
+        saved["settingsMeta"] = meta;
+        let (session, _) =
+            session_from_doc(saved.as_object().unwrap().clone(), LoadOptions::default());
+        BrowserState::from_session(session, 1_000)
+    }
+
+    #[test]
+    fn system_scroll_bars_sync_only_when_someone_chose_them() {
+        let name = "pageScrollBars";
+        for (meta, expected) in [
+            (json!({"chosen": [], "inferred": []}), "thin"),
+            (json!({"chosen": [name], "inferred": [name]}), "thin"),
+            (json!({"chosen": [name], "inferred": []}), "system"),
+        ] {
+            let transport = MemoryTransport::default();
+            let mut old = BrowserState::default();
+            let mut settings = Settings::default();
+            settings.set(name, &json!("system")).unwrap();
+            old.settings = Arc::new(settings);
+            old.settings_meta = Arc::new(SettingsMeta::from_value(Some(&meta)));
+            let sender = if meta["inferred"] == json!([]) {
+                old
+            } else {
+                saved_with_system_scroll_bars(meta.clone())
+            };
+            let (a, _) = fake::context(sender, "AAAA");
+            let (b, _) = fake::context(
+                saved_with_system_scroll_bars(json!({"chosen": [], "inferred": []})),
+                "BBBB",
+            );
+            assert_eq!(b.host.state().settings.get(name), Some(json!("thin")));
+            for (cx, device) in [(&a, "AAAA"), (&b, "BBBB")] {
+                let mut scope = ScopeState {
+                    joined: true,
+                    ..ScopeState::default()
+                };
+                run_cycle(&transport, "app", &mut scope, device, vec![adapter(cx)]);
+            }
+            assert_eq!(
+                b.host.state().settings.get(name),
+                Some(json!(expected)),
+                "{meta}"
+            );
+        }
+    }
+
+    #[test]
+    fn system_scroll_bars_chosen_on_another_mac_come_back_after_the_default_changes() {
+        let name = "pageScrollBars";
+        let key = record_key(name);
+        let remote = json!({ "v": "system" });
+        let (cx, _) = fake::context(
+            saved_with_system_scroll_bars(json!({"chosen": [], "inferred": []})),
+            "AAAA",
+        );
+        let mut scope = ScopeState {
+            joined: true,
+            ..ScopeState::default()
+        };
+        scope.put_record(
+            &key,
+            SyncRecord {
+                h: ardia_state::sync_engine::format_hlc(500, 0, "BBBB"),
+                v: remote.clone(),
+                o: ("BBBB".into(), 1),
+            },
+        );
+        scope.put_base(&key, canonical(&remote));
+        settle_from_saved_sync(&cx, Some(&mut scope), true);
+        run_cycle(
+            &MemoryTransport::default(),
+            "app",
+            &mut scope,
+            "AAAA",
+            vec![adapter(&cx)],
+        );
+        assert_eq!(cx.host.state().settings.get(name), Some(json!("system")));
+        assert_eq!(scope.records[&key].v, remote);
+    }
+
     #[test]
     fn two_macs_converge_on_settings_and_leave_unknown_records_alone() {
         let transport = MemoryTransport::default();

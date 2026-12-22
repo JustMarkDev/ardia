@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use crate::scroll_bars::THIN;
 
 pub(crate) fn can_apply() -> bool {
-    true
+    false
 }
 
 pub fn set(on: bool) -> bool {

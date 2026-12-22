@@ -2106,6 +2106,15 @@ test("an explicit favicon clear cannot restore the last badge from pin or page h
   assert.match(icons, /if tab\.favicon_cleared\(\)\s*\{\s*return favicon;/);
 });
 
+test("page scroll bars are set before the first window or page opens", () => {
+  const fn = rustFns(maskLiterals(production(read(`${app}/reconcile.rs`)))).find(({ name }) => name === "reconcile_in");
+  assert.ok(fn, "reconcile_in");
+  const applied = fn.body.indexOf("self.apply_page_scroll_bars(");
+  const opens = fn.body.indexOf("self.open_new_windows(");
+  assert.ok(applied >= 0 && opens >= 0, "reconcile_in sets the scroll bars and opens windows");
+  assert.ok(applied < opens, "a page drawn before the setting applies flashes the classic scroll bar at launch");
+});
+
 test("tab switch echoes and side effects cannot force a second reconcile", () => {
   const body = (path, name) => {
     const fn = rustFns(maskLiterals(production(read(`${app}/${path}.rs`)))).find((item) => item.name === name);

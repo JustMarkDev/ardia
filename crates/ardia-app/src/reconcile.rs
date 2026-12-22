@@ -279,6 +279,7 @@ impl AppCoordinator {
         self.take_dirty();
         self.show_held_windows_if_asked();
         let state = self.shown_state();
+        self.apply_page_scroll_bars(state.settings.page_scroll_bars);
         self.apply_link_keys(&state, &engine);
         self.apply_selection_search(&state, engine.as_ref());
         let requested = self.bridge.lock().gpui_requested.len();
@@ -374,7 +375,6 @@ impl AppCoordinator {
         self.apply_command_scroll_zoom(state.settings.command_scroll_zoom);
         self.apply_mouse_gestures(state.settings.mouse_gestures);
         self.apply_middle_click_autoscroll(state.settings.middle_click_autoscroll);
-        self.apply_page_scroll_bars(state.settings.page_scroll_bars);
     }
 
     fn primary_tabs_released(&self, has_primary: bool, primary_tabs: Option<WindowTabs>) -> bool {

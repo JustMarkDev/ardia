@@ -45,13 +45,17 @@ mod tests {
     use super::{LEGACY_STYLE, OVERLAY_STYLE, style};
 
     #[test]
-    fn thin_bars_are_overlay_unless_the_system_always_shows_scroll_bars() {
+    fn a_mac_set_to_always_show_scroll_bars_keeps_the_classic_ones() {
+        assert_eq!(style(true, Some("Always"), LEGACY_STYLE), LEGACY_STYLE);
+    }
+
+    #[test]
+    fn thin_bars_are_overlay_and_the_systems_bars_follow_it() {
         assert_eq!(style(true, None, LEGACY_STYLE), OVERLAY_STYLE);
         assert_eq!(
             style(true, Some("WhenScrolling"), LEGACY_STYLE),
             OVERLAY_STYLE
         );
-        assert_eq!(style(true, Some("Always"), LEGACY_STYLE), LEGACY_STYLE);
         assert_eq!(style(false, None, LEGACY_STYLE), LEGACY_STYLE);
         assert_eq!(
             style(false, Some("Automatic"), OVERLAY_STYLE),

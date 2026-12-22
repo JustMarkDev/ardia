@@ -5,6 +5,7 @@ use ardia_state::ids::SplitId;
 use ardia_state::persistence::DataDir;
 use ardia_state::persistence::migrations::WRITTEN_SESSION_VERSION;
 use ardia_state::persistence::session::{LoadOptions, SESSION, SessionSource};
+use ardia_state::settings::SettingsMeta;
 use ardia_state::store::load_state;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -16,6 +17,28 @@ const REAL_PROFILE: &str = "/tmp/webui-real-profile-copy";
 
 fn fixture() -> Value {
     serde_json::from_str(FIXTURE).expect("the fixture is JSON")
+}
+
+fn thin_scroll_bars_unless_chosen(doc: &mut Value) {
+    let key = json!("pageScrollBars");
+    let applied = json!("pageScrollBars:thinByDefault");
+    let meta = SettingsMeta::from_value(doc.get("settingsMeta"));
+    if meta.inferred.iter().any(|k| applied == k.as_str()) {
+        return;
+    }
+    let retired =
+        doc["settings"]["pageScrollBars"] == "system" && !meta.chosen_here("pageScrollBars");
+    if retired {
+        doc["settings"]["pageScrollBars"] = json!("thin");
+        for list in ["chosen", "inferred"] {
+            if let Some(keys) = doc["settingsMeta"][list].as_array_mut() {
+                keys.retain(|k| *k != key);
+            }
+        }
+    }
+    if let Some(inferred) = doc["settingsMeta"]["inferred"].as_array_mut() {
+        inferred.push(applied);
+    }
 }
 
 fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Value {
@@ -49,6 +72,7 @@ fn launch_stamped(doc: &Value, state: &ardia_state::state::BrowserState) -> Valu
             .entry("tabStripMode")
             .or_insert_with(|| json!("classic"));
     }
+    thin_scroll_bars_unless_chosen(&mut out);
     let stamp = |row: &mut Value| {
         let listed = row.get("id").and_then(Value::as_str).map(str::to_owned);
         if listed.is_some_and(|id| shown.contains(&id)) {
@@ -98,6 +122,19 @@ fn a_real_shaped_session_loads_whole_and_saves_back_unchanged() {
     );
     check_invariants(&state);
     assert_same_document(&launch_stamped(&doc, &state), &state.to_session_value());
+}
+
+#[test]
+fn a_session_with_chosen_system_scroll_bars_saves_back_with_them() {
+    let mut doc = fixture();
+    doc["settingsMeta"]["chosen"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("pageScrollBars"));
+    let (state, _report, _dir) = load(&doc);
+    let saved = state.to_session_value();
+    assert_eq!(saved["settings"]["pageScrollBars"], json!("system"));
+    assert_same_document(&launch_stamped(&doc, &state), &saved);
 }
 
 #[test]
