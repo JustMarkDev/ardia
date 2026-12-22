@@ -139,8 +139,9 @@ impl AppCoordinator {
                 if live && let Some(theme) = downloaded() {
                     return Some(theme);
                 }
-                self.page_icon_theme(&tab.profile_id, page)
+                self.page_icon_theme_at(&tab.profile_id, page, &url)
                     .or_else(downloaded)
+                    .or_else(|| self.page_icon_theme(&tab.profile_id, page))
             }
             Favicon::Site(_) | Favicon::Letter(_) | Favicon::Glyph(_) => {
                 self.page_icon_theme(&tab.profile_id, page)
@@ -339,13 +340,16 @@ impl AppCoordinator {
 }
 
 #[cfg(test)]
+mod shared_host_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::favicons::tests::{data_url, png};
     use ardia_state::actions::{Action, NewTab};
     use ardia_ui::host::UiHost;
 
-    fn coordinator_with_tab(url: &str) -> (Arc<AppCoordinator>, TabId) {
+    pub(crate) fn coordinator_with_tab(url: &str) -> (Arc<AppCoordinator>, TabId) {
         let store = Arc::new(ardia_state::BrowserStore::in_memory(
             ardia_ui::mock::fresh_state(),
             ardia_state::ids::IdGen::with_launch("icon-loader"),
@@ -391,7 +395,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn set_favicon(app: &AppCoordinator, tab: &TabId, url: &str) {
+    pub(crate) fn set_favicon(app: &AppCoordinator, tab: &TabId, url: &str) {
         app.store
             .dispatch(Action::UpdatePage {
                 tab: tab.clone(),

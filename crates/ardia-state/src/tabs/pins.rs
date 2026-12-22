@@ -191,8 +191,15 @@ impl Tab {
         if !crate::pin_share::is_top_app(self) {
             return;
         }
-        let host = host_of(self.pinned_url.as_deref().unwrap_or_default());
+        let home = self.pinned_url.as_deref().unwrap_or_default();
+        let host = host_of(home);
         if host.is_empty() || host != host_of(&self.url) {
+            return;
+        }
+        let saved = self.pinned_favicon.as_ref();
+        if saved.is_some_and(|saved| saved.host == host)
+            && !crate::shared_hosts::same_app(home, &self.url)
+        {
             return;
         }
         let icon = self
@@ -213,5 +220,82 @@ impl Tab {
             host,
             icon: icon.map(str::to_owned),
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::TabPin;
+    use crate::{ProfileId, TabId, WindowId};
+
+    const SHEET: &str = "https://docs.google.com/spreadsheets/d/1/edit";
+    const DOCUMENT: &str = "https://docs.google.com/document/d/2/edit";
+
+    fn pinned_to(home: &str) -> Tab {
+        let profile = ProfileId::default_profile();
+        let mut tab = Tab::new(TabId::new("t"), WindowId::new("w"), profile, home, 0);
+        tab.pin = Some(TabPin::TILE);
+        tab.pinned_url = Some(home.to_owned());
+        tab
+    }
+
+    fn saved_after(tab: &mut Tab, url: &str, icon: &str) -> String {
+        tab.url = url.to_owned();
+        tab.favicon = Some(icon.to_owned());
+        tab.remember_pinned_favicon();
+        let saved = tab.pinned_favicon.as_deref().unwrap();
+        saved.icon.clone().unwrap()
+    }
+
+    #[test]
+    fn a_pinned_sheet_keeps_its_icon_while_another_app_is_open_in_it() {
+        let mut tab = pinned_to(SHEET);
+        assert_eq!(saved_after(&mut tab, SHEET, "sheet.png"), "sheet.png");
+        assert_eq!(saved_after(&mut tab, DOCUMENT, "document.png"), "sheet.png");
+        let other_sheet = "https://docs.google.com/spreadsheets/u/0/d/3/edit";
+        assert_eq!(saved_after(&mut tab, other_sheet, "new.png"), "new.png");
+    }
+
+    #[test]
+    fn a_wrong_icon_saved_earlier_is_corrected_by_the_pinned_page() {
+        for home in [SHEET, "https://docs.google.com/"] {
+            let mut tab = pinned_to(home);
+            tab.pinned_favicon = Some(Arc::new(PinnedFavicon {
+                host: "docs.google.com".into(),
+                icon: Some("wrong.png".into()),
+            }));
+            let opened = match home {
+                SHEET => SHEET,
+                _ => "https://docs.google.com/document/u/0/",
+            };
+            assert_eq!(saved_after(&mut tab, opened, "right.png"), "right.png");
+        }
+    }
+
+    #[test]
+    fn a_pin_on_any_other_site_takes_new_icons_from_all_its_pages() {
+        for (home, opened) in [
+            (
+                "https://chat.example/client/T1/C1",
+                "https://chat.example/client/T1/C2",
+            ),
+            (
+                "https://social.example/home",
+                "https://social.example/notifications",
+            ),
+            (
+                "https://mail.example/mail/",
+                "https://mail.example/mail/u/0/",
+            ),
+        ] {
+            let mut tab = pinned_to(home);
+            saved_after(&mut tab, home, "plain.png");
+            assert_eq!(
+                saved_after(&mut tab, opened, "unread.png"),
+                "unread.png",
+                "{opened}"
+            );
+        }
     }
 }

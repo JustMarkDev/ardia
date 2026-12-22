@@ -32,7 +32,7 @@ use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{
     ButtonKind, Checkbox, IconButton, MenuRow, PUSH_HEIGHT, PopUp, PushButton, popover, separator,
 };
-use crate::primitives::favicon::{Favicon, favicon_of, render_favicon, resolve_favicon};
+use crate::primitives::favicon::{render_favicon, resolve_history_favicon};
 use crate::primitives::icons::Icon;
 use crate::primitives::list::{self, ListRowState, Row, group};
 use crate::primitives::sheets::{dialog_actions, dialog_title};
@@ -796,14 +796,13 @@ fn history_row(ctx: &Ctx, layout: &HistoryLayout, at: usize, view: &RowView) -> 
     let hover = ctx.clone();
     let hover_url = row.url.clone();
     let label = host_label(&row.url);
-    let shown = match ctx.host.page_favicon(&ctx.profile, &row.url) {
-        Some(image) => Favicon::Image(image),
-        None => resolve_favicon(
-            favicon_of(&row.url, row.favicon.as_deref(), None, &label),
-            ctx.host.as_ref(),
-            &ctx.profile,
-        ),
-    };
+    let shown = resolve_history_favicon(
+        &row.url,
+        row.favicon.as_deref(),
+        &label,
+        ctx.host.as_ref(),
+        &ctx.profile,
+    );
     let state = ListRowState {
         selected,
         hovered: highlighted || hovered,

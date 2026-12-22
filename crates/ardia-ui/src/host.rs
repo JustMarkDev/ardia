@@ -225,7 +225,7 @@ pub enum HostCommand {
 pub type ConditionalDispatch =
     Box<dyn FnOnce(Action, Box<dyn FnOnce(&ardia_state::BrowserState) -> bool>) -> bool>;
 
-pub trait UiHost: Send + Sync + 'static {
+pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
     fn dispatch(&self, action: Action);
     fn conditional_dispatch(&self) -> ConditionalDispatch {

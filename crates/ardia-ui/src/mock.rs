@@ -1,6 +1,7 @@
 mod extensions;
 pub(crate) mod keyboard;
 mod menus;
+mod site_icons;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -421,6 +422,7 @@ struct Recorded {
     favicons: HashMap<String, Arc<gpui::RenderImage>>,
     artworks: HashMap<String, Arc<Image>>,
     page_favicons: HashMap<String, Arc<gpui::RenderImage>>,
+    page_favicon_addresses: HashMap<String, String>,
     inkers: HashMap<String, crate::primitives::favicon::FaviconInker>,
     backdrop: Option<Arc<gpui::RenderImage>>,
     retired_backdrops: Vec<Arc<gpui::RenderImage>>,

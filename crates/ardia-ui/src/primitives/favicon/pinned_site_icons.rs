@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use ardia_state::shared_hosts::same_app;
 use ardia_state::tabs::PinnedFavicon;
 
 use super::{BoundedLru, Favicon, MAX_TAB_FAVICONS, MAX_TAB_FAVICONS_BYTES, favicon_of};
@@ -68,12 +69,20 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
         forget_pinned_site_icon(&tab.id);
         return None;
     };
+    let away = ardia_state::omnibox::url::host_of(&tab.url) != home;
+    let in_another_app = !away && !same_app(pinned, &tab.url);
+    let without_icon = (in_another_app && tab.favicon_cleared()).then(|| {
+        Arc::new(PinnedFavicon {
+            host: home.clone(),
+            icon: None,
+        })
+    });
+    let known = without_icon.as_ref().unwrap_or(known);
     let face = |icon: Option<String>| PinnedFace {
         favicon: favicon_of(pinned, icon.as_deref(), tab.custom_icon.as_deref(), ""),
         page: pinned.to_owned(),
         icon,
     };
-    let away = ardia_state::omnibox::url::host_of(&tab.url) != home;
     let left_on = shown.filter(|_| away);
     let changed = PINNED_SITE_ICONS.with_borrow_mut(|memo| {
         memo.get(&tab.id)
@@ -94,7 +103,8 @@ pub fn pinned_tile_face(tab: &ardia_state::tabs::Tab) -> Option<PinnedFace> {
     if away {
         return Some(face(known.icon.clone()));
     }
-    (shown.is_none() || shown != known.icon.as_deref()).then(|| face(known.icon.clone()))
+    let shows_its_own = shown.is_some() && (in_another_app || shown == known.icon.as_deref());
+    (!shows_its_own).then(|| face(known.icon.clone()))
 }
 
 pub(crate) fn pinned_site_mark(
@@ -114,8 +124,8 @@ pub(crate) fn pinned_site_mark(
         let known = &memo.peek(tab)?.pinned;
         if known.host != home
             || (shown.is_some()
-                && shown == known.icon.as_deref()
-                && ardia_state::omnibox::url::host_of(url) == home)
+                && ardia_state::omnibox::url::host_of(url) == home
+                && (shown == known.icon.as_deref() || !same_app(pinned, url)))
         {
             return None;
         }

@@ -35,8 +35,10 @@ pub use encoded::{
     prepared_data_uri,
 };
 mod page_icon;
-pub use page_icon::{PageKind, resolve_listed_favicon};
-use page_icon::{page_icon, shows_page_icon};
+use page_icon::page_icon;
+pub use page_icon::{
+    PageKind, SiteIcons, resolve_history_favicon, resolve_listed_favicon, resolve_tab_favicon,
+};
 mod svg_variables;
 pub use data_uri::{
     cached_data_theme, cached_data_uri, decode_data_uri, prime_data_uri, start_data_uri_decoder,
@@ -647,29 +649,19 @@ pub fn resolve_favicon(favicon: Favicon, host: &dyn UiHost, profile: &ProfileId)
 
 pub fn page_favicon_of(host: &dyn UiHost, profile: &ProfileId, page: &str) -> Option<Favicon> {
     let image = host.page_favicon(profile, page)?;
-    Some(match host.page_favicon_inker(profile, page) {
-        Some(inker) => Favicon::Template { image, inker },
-        None => Favicon::Image(image),
-    })
+    Some(inked_page_favicon(image, host, profile, page))
 }
 
-pub fn resolve_tab_favicon(
-    favicon: Favicon,
-    page: &str,
-    live: bool,
+fn inked_page_favicon(
+    image: Arc<RenderImage>,
     host: &dyn UiHost,
     profile: &ProfileId,
+    page: &str,
 ) -> Favicon {
-    if !shows_page_icon(&favicon) {
-        return resolve_favicon(favicon, host, profile);
+    match host.page_favicon_inker(profile, page) {
+        Some(inker) => Favicon::Template { image, inker },
+        None => Favicon::Image(image),
     }
-    if live && matches!(favicon, Favicon::Remote { .. }) {
-        let downloaded = resolve_favicon(favicon.clone(), host, profile);
-        if matches!(downloaded, Favicon::Image(_) | Favicon::Template { .. }) {
-            return downloaded;
-        }
-    }
-    page_favicon_of(host, profile, page).unwrap_or_else(|| resolve_favicon(favicon, host, profile))
 }
 
 pub fn resolve_page_favicon(
@@ -1321,6 +1313,7 @@ mod tests {
         let remote = favicon_of(page, Some(src), None, "ardia.dev");
         let downloaded = decode_data_uri(DOT).unwrap();
         let stored = decode_data_uri(DOT).unwrap();
+        let (own_row, own_icon) = (remote.clone(), Favicon::Image(Arc::clone(&downloaded)));
         assert_eq!(
             resolve_tab_favicon(remote.clone(), page, false, host.as_ref(), &profile),
             Favicon::Letter('A')
@@ -1336,6 +1329,12 @@ mod tests {
             resolve_tab_favicon(remote, page, true, host.as_ref(), &profile),
             Favicon::Image(downloaded),
             "a live tab shows the icon it downloaded"
+        );
+        host.set_page_favicon_address(page, "https://ardia.dev/other.png");
+        assert_eq!(
+            resolve_page_favicon(own_row, page, host.as_ref(), &profile),
+            own_icon,
+            "a page icon from another address is a guess"
         );
         let bare = favicon_of(page, None, None, "ardia.dev");
         assert_eq!(
