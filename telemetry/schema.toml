@@ -358,6 +358,6 @@ External = [
   "attachments", "bot", "bytes", "cli_version", "clicks", "component", "contact", "control", "created_at",
   "description", "diagnostics", "distinct_id", "event", "feedback_id", "first_timestamp", "fps", "fps_source",
   "frame_gap_us", "has_recording", "has_trace", "ingest_key", "install_id", "issue_error", "issue_number",
-  "issue_url", "last_timestamp", "os_version", "outcome", "page_address", "pre_draw_wait_us", "target_hz",
-  "title", "uuid", "version", "watch_days", "watch_until", "window_kind", "work_us",
+  "issue_url", "last_timestamp", "missed_refreshes", "os_version", "outcome", "page_address",
+  "pre_draw_wait_us", "target_hz", "title", "uuid", "version", "watch_days", "watch_until", "window_kind", "work_us",
 ]

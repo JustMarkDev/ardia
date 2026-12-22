@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { localReader, production } from "./fps-drops.mjs";
+import { localReader, production, visible } from "./fps-drops.mjs";
 
 const start = Date.UTC(2026, 11, 18, 23, 59, 59);
 const script = fileURLToPath(new URL("./fps-drops.mjs", import.meta.url));
@@ -37,6 +37,8 @@ test("invoking the reporter directly prints help and rejects unknown options", (
   const help = run("--help");
   assert.equal(help.status, 0);
   assert.match(help.stdout, /node scripts\/fps-drops\.mjs --prod/);
+  assert.match(help.stdout, /4 or more missed refreshes.*33 ms or more of work/);
+  assert.match(help.stdout, /At most 6 of each a minute.*ardia call profile --json/s);
   const bad = run("--unknown");
   assert.equal(bad.status, 2);
   assert.equal(bad.stderr, help.stdout);
@@ -408,6 +410,39 @@ test("untrusted labels, misleading numeric strings and terminal escapes cannot r
   assert.doesNotMatch(lines[0], /secret|https|private|\u001b|\n/);
 });
 
+test("the limits named in the help are the ones the app reports by", () => {
+  const limits = readFileSync(new URL("../crates/ardia-profile/src/record/cadence/limits.rs", import.meta.url), "utf8");
+  const constant = (name) => Number(limits.match(new RegExp(`const ${name}: \\w+ = ([\\d_]+);`))?.[1].replaceAll("_", ""));
+  assert.deepEqual(visible, {
+    missedRefreshes: constant("VISIBLE_STUTTER_MISSED_REFRESHES"),
+    workMs: constant("VISIBLE_SLOW_FRAME_WORK_NS") / 1e6,
+  });
+  assert.equal(constant("PER_WINDOW"), 6);
+});
+
+test("a report says how many the per-minute limit left out before it", (t) => {
+  const { dir, file, reader, lines } = fixture(t);
+  mkdirSync(dir);
+  const scan = reader();
+  writeFileSync(file, record(start + 1, { skipped_reports: 4 }) + slow({ skipped_reports: 2 })
+    + record(start + 1, { activity: "drag", skipped_reports: "secret" }));
+  scan();
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /missed 1  after 4 left out$/);
+  assert.match(lines[1], /120 Hz  after 2 left out$/);
+  assert.doesNotMatch(lines[2], /left out|secret/);
+});
+
+test("a long burst's running count is shown in full", (t) => {
+  const { dir, file, reader, lines } = fixture(t);
+  mkdirSync(dir);
+  const scan = reader();
+  writeFileSync(file, record(start + 1, { missed_refreshes: 2002 }));
+  scan();
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /missed 2002$/);
+});
+
 test("production uses one bounded aggregate query and displays only validated metrics", async () => {
   let calls = 0;
   const output = await production(async (sql) => {
@@ -418,6 +453,8 @@ test("production uses one bounded aggregate query and displays only validated me
     assert.match(sql, /properties\['component'\] IN/);
     assert.match(sql, /GROUP BY event, surface, category, detail, hz, area/);
     assert.match(sql, /source = 'ardia-app'.*'production'/);
+    assert.match(sql, /properties\['work_us'\]\) >= 33000\)/);
+    assert.match(sql, /properties\['missed_refreshes'\]\) >= 4 /);
     assert.doesNotMatch(sql, /distinct_id|uuid|url|title/i);
     return [
       ["app_fps_drop", "settings", "animation", "submitted", 60, "15", 30, 33333, 5100, "settings"],
@@ -436,6 +473,7 @@ test("production uses one bounded aggregate query and displays only validated me
   assert.match(output, /keyboard main 120 Hz  12 slow frames  p95 work 18.20 ms  omnibox/);
   assert.match(output, /profile_swipe main displayed 120 Hz  21 bursts  median 54.2 FPS  p95 gap 25.00 ms  p95 work 11.11 ms  p95 wait 13.89 ms  media/);
   assert.match(output, /import button no_dispatch  2 suspected dead clicks/);
+  assert.match(output, /older versions have no limit per minute/);
   assert.equal(output.split("\n").length, 5);
   assert.doesNotMatch(output, /secret/);
   assert.match(await production(async () => []), /No production FPS drops/);

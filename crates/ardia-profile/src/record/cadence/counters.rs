@@ -145,7 +145,7 @@ mod tests {
         submit(1);
         {
             let _snapshot = LAST_COMPLETE.lock();
-            submit(3);
+            submit(6);
         }
         assert_eq!(take_fps_events(0).len(), 1);
         let snapshot = || fps_totals()[FrameSlot::Main as usize];
@@ -153,17 +153,17 @@ mod tests {
         assert_eq!(dip.total, dip.activity[FrameActivity::Scroll as usize]);
         assert_eq!(
             (dip.total.intervals, dip.total.missed, dip.total.dips),
-            (1, 1, 1)
+            (1, 4, 1)
         );
         assert_eq!(snapshot(), dip);
         clock.advance(Duration::from_millis(10));
-        submit(4);
+        submit(7);
         let row = snapshot().total;
         assert_eq!(
             (row.intervals, row.displayed, row.missed, row.dips),
-            (2, 2, 1, 1)
+            (2, 2, 4, 1)
         );
-        assert_eq!((row.elapsed_us, row.budget_us), (30_000, 20_000));
+        assert_eq!((row.elapsed_us, row.budget_us), (60_000, 20_000));
     }
 
     #[test]

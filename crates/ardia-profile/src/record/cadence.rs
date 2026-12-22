@@ -1,8 +1,11 @@
+mod activity;
 mod counters;
+mod limits;
 mod waits;
 
 use super::{Deciding, began_in_period, current_period, ns_at};
 use crate::FrameSlot;
+pub use activity::FrameActivity;
 pub(crate) use counters::fps_totals;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
@@ -15,62 +18,6 @@ const IN_FLIGHT: usize = 8;
 const MAX_INTERVAL_NS: u64 = 2_000_000_000;
 static REPORTING: AtomicBool = AtomicBool::new(false);
 static EVENTS: Mutex<VecDeque<DropEvent>> = Mutex::new(VecDeque::new());
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FrameActivity {
-    ProfileSwipe,
-    TabDrag,
-    Scroll,
-    Animation,
-    Keyboard,
-    Click,
-    Pointer,
-    Gesture,
-    Drag,
-    Redraw,
-}
-
-impl FrameActivity {
-    const ALL: [Self; 10] = [
-        Self::ProfileSwipe,
-        Self::TabDrag,
-        Self::Scroll,
-        Self::Animation,
-        Self::Keyboard,
-        Self::Click,
-        Self::Pointer,
-        Self::Gesture,
-        Self::Drag,
-        Self::Redraw,
-    ];
-
-    pub fn from_input(kind: &str) -> Option<Self> {
-        Some(match kind {
-            "key_down" | "key_up" | "modifiers_changed" => Self::Keyboard,
-            "mouse_down" | "mouse_up" | "mouse_pressure" | "long_press" => Self::Click,
-            "mouse_move" | "mouse_exited" => Self::Pointer,
-            "scroll" => Self::Scroll,
-            "pinch" | "back_gesture" | "touch" => Self::Gesture,
-            "drag" | "touch_drag" | "file_drop" => Self::Drag,
-            _ => return None,
-        })
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::ProfileSwipe => "profile_swipe",
-            Self::TabDrag => "tab_drag",
-            Self::Scroll => "scroll",
-            Self::Animation => "animation",
-            Self::Keyboard => "keyboard",
-            Self::Click => "click",
-            Self::Pointer => "pointer",
-            Self::Gesture => "gesture",
-            Self::Drag => "drag",
-            Self::Redraw => "redraw",
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct FpsTotals {
@@ -164,7 +111,10 @@ impl WindowFps {
 }
 
 pub(super) fn cadence_bytes() -> usize {
-    counters::bytes() + std::mem::size_of_val(&REPORTING) + std::mem::size_of_val(&EVENTS)
+    counters::bytes()
+        + std::mem::size_of_val(&REPORTING)
+        + std::mem::size_of_val(&EVENTS)
+        + limits::bytes()
 }
 
 #[derive(Clone, Copy)]
@@ -188,6 +138,7 @@ struct DropEvent {
     activity: FrameActivity,
     gap_us: u64,
     missed: u64,
+    skipped: u64,
     frame: Demand,
 }
 
@@ -232,6 +183,9 @@ impl DropEvent {
             rate(1, self.frame.budget_ns / 1_000).into(),
         );
         fields.insert("work_us".into(), (self.frame.work_ns / 1_000).into());
+        if self.skipped > 0 {
+            fields.insert("skipped_reports".into(), self.skipped.into());
+        }
         if self.gap_us == 0 {
             return fields;
         }
@@ -257,6 +211,7 @@ impl DropEvent {
 #[cfg(test)]
 pub(super) fn reset() {
     counters::reset();
+    limits::reset();
     report_fps(false);
 }
 
@@ -310,6 +265,7 @@ struct Stream {
     last: Option<Demand>,
     debt_ns: i64,
     recovery: u8,
+    burst_missed: u64,
 }
 
 impl Stream {
@@ -383,6 +339,7 @@ impl Stream {
         let missed = ((elapsed + budget / 2) / budget - 1).max(0);
         self.debt_ns = (elapsed - (1 + missed) * budget).clamp(-budget / 2, budget / 2);
         let first = missed > 0 && self.recovery == 0;
+        self.burst_missed = missed as u64 + if first { 0 } else { self.burst_missed };
         self.recovery = if missed > 0 {
             3
         } else {
@@ -510,12 +467,14 @@ impl FrameCadence {
         stream.active = true;
         if demand.work_ns <= budget_ns {
             stream.last_slow_report = None;
-        } else if !stream.last_slow_report.is_some_and(|(prev, submitted)| {
-            prev.period == period
-                && prev.budget_ns == budget_ns
-                && prev.activity == activity
-                && stamp.saturating_sub(submitted) < 100_000_000
-        }) && self.enqueue(demand, activity, false, 0, 0)
+        } else if demand.work_ns >= limits::VISIBLE_SLOW_FRAME_WORK_NS
+            && !stream.last_slow_report.is_some_and(|(prev, submitted)| {
+                prev.period == period
+                    && prev.budget_ns == budget_ns
+                    && prev.activity == activity
+                    && stamp.saturating_sub(submitted) < 100_000_000
+            })
+            && self.enqueue(demand, activity, false, 0, 0)
         {
             stream.last_slow_report = Some((demand, stamp));
         }
@@ -596,8 +555,8 @@ impl FrameCadence {
             first,
             displayed,
         );
-        if first {
-            self.enqueue(frame, activity, displayed, gap_us, missed);
+        if limits::stutter_becomes_visible(stream.burst_missed, missed) {
+            self.enqueue(frame, activity, displayed, gap_us, stream.burst_missed);
         }
     }
 
@@ -616,6 +575,9 @@ impl FrameCadence {
             && REPORTING.load(Ordering::Relaxed)
             && events.len() < CAPACITY
         {
+            let Some(skipped) = limits::admit(gap_us != 0, super::now_ns(), frame.period) else {
+                return true;
+            };
             let wake = events.is_empty();
             events.push_back(DropEvent {
                 slot: self.slot,
@@ -623,6 +585,7 @@ impl FrameCadence {
                 activity,
                 gap_us,
                 missed,
+                skipped,
                 frame,
             });
             drop(events);
@@ -659,17 +622,17 @@ mod tests {
             )
         };
         report_fps(true);
-        emit(11);
+        emit(41);
         record::begin_period(|| ());
-        emit(12);
+        emit(42);
         clock.advance(Duration::from_millis(20));
         let cutoff = record::now_ns();
-        emit(13);
+        emit(43);
         report_fps(true);
         let events = take_fps_events(cutoff);
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].1["work_us"], 13_000);
-        emit(14);
+        assert_eq!(events[0].1["work_us"], 43_000);
+        emit(44);
         report_fps(false);
         assert!(EVENTS.lock().is_empty());
     }
@@ -706,7 +669,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dip_wakes_the_reporter_on_the_first_missed_refresh_and_counts_each_loss() {
+    fn a_dip_wakes_the_reporter_once_it_is_visible_and_counts_each_loss() {
         let _guard = crate::tests::GLOBALS
             .lock()
             .unwrap_or_else(|e| e.into_inner());
@@ -732,36 +695,36 @@ mod tests {
         submit(2);
         submit(1);
         assert!(tick(Some("a")).is_empty());
-        submit(4);
+        submit(7);
         assert!(crate::wait_report_wake(Some(Duration::ZERO)));
         let events = tick(Some("a"));
         assert_eq!(events.len(), 1);
         let (name, fields) = &events[0];
         assert_eq!(*name, FPS_EVENT);
         assert_eq!(fields["target_hz"], 120.0);
-        assert_eq!(fields["fps"], 60.0);
+        assert_eq!(fields["fps"], 24.0);
         assert_eq!(fields["fps_source"], "displayed");
-        assert_eq!(fields["missed_refreshes"], 1);
+        assert_eq!(fields["missed_refreshes"], 4);
         assert_eq!(fields["activity"], "profile_swipe");
-        submit(7);
-        submit(8);
-        submit(9);
         submit(10);
-        assert!(tick(Some("a")).is_empty());
+        submit(11);
         submit(12);
+        submit(13);
+        assert!(tick(Some("a")).is_empty());
+        submit(18);
         assert_eq!(tick(Some("a")).len(), 1);
         let window = fps_totals()[FrameSlot::Main as usize];
         let row = window.total;
         assert_eq!(row, window.activity[FrameActivity::ProfileSwipe as usize]);
-        assert_eq!((row.intervals, row.missed, row.dips), (7, 4, 2));
-        for n in [13, 14, 15, 18] {
+        assert_eq!((row.intervals, row.missed, row.dips), (7, 10, 2));
+        for n in [19, 20, 21, 26] {
             submit(n);
         }
         assert!(tick(Some("b")).is_empty());
         assert!(tick(Some("b")).is_empty());
         assert!(tick(None).is_empty());
-        submit(19);
-        submit(21);
+        submit(27);
+        submit(32);
         assert!(EVENTS.lock().is_empty());
     }
 
@@ -789,19 +752,19 @@ mod tests {
         submit(1, FrameActivity::TabDrag);
         submit(2, FrameActivity::Animation);
         cadence.displayed(0, budget);
-        cadence.displayed(1, budget * 3);
+        cadence.displayed(1, budget * 6);
         let events = tick();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].1["activity"], "profile_swipe");
         assert_eq!(events[0].1["work_us"], 2_000);
-        cadence.displayed(2, budget * 4);
+        cadence.displayed(2, budget * 7);
         submit(3, FrameActivity::Scroll);
         submit(4, FrameActivity::Keyboard);
-        cadence.displayed(4, budget * 6);
-        cadence.displayed(3, budget * 5);
-        cadence.displayed(4, budget * 6);
+        cadence.displayed(4, budget * 9);
+        cadence.displayed(3, budget * 8);
+        cadence.displayed(4, budget * 9);
         let window = fps_totals()[FrameSlot::Main as usize];
-        assert_eq!((window.total.intervals, window.total.missed), (3, 2));
+        assert_eq!((window.total.intervals, window.total.missed), (3, 5));
         assert_eq!(
             window.activity[FrameActivity::TabDrag as usize].intervals,
             1
@@ -838,8 +801,8 @@ mod tests {
             );
         };
         delayed(1, FrameActivity::ProfileSwipe, 1, 1);
-        delayed(2, FrameActivity::TabDrag, 3, 2);
-        cadence.displayed(2, budget * 3);
+        delayed(2, FrameActivity::TabDrag, 6, 2);
+        cadence.displayed(2, budget * 6);
         let events = tick();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].1["activity"], "profile_swipe");
@@ -851,9 +814,9 @@ mod tests {
             Duration::ZERO,
             Some(3),
         );
-        cadence.displayed(3, budget * 4);
+        cadence.displayed(3, budget * 7);
         let window = fps_totals()[FrameSlot::Main as usize];
-        assert_eq!((window.total.intervals, window.total.missed), (2, 1));
+        assert_eq!((window.total.intervals, window.total.missed), (2, 4));
         assert_eq!(
             window.activity[FrameActivity::TabDrag as usize].intervals,
             1
@@ -1001,29 +964,29 @@ mod tests {
                 None,
             );
         };
-        emit(FrameActivity::from_input("key_down").unwrap(), 9_200);
+        emit(FrameActivity::from_input("key_down").unwrap(), 40_000);
         let events = tick();
         assert_eq!(events.len(), 1);
         let (name, fields) = &events[0];
         assert_eq!(*name, crate::report::SLOW_FRAME_EVENT);
         assert_eq!(fields["activity"], "keyboard");
         assert_eq!(fields["component"], "ui");
-        assert_eq!(fields["work_us"], 9_200);
+        assert_eq!(fields["work_us"], 40_000);
         assert!(!fields.contains_key("fps"));
         assert_eq!(FrameActivity::from_input("unknown"), None);
         clock.advance(Duration::from_secs(1));
         emit(FrameActivity::ProfileSwipe, 2_000);
-        clock.advance(Duration::from_micros(14_666));
+        clock.advance(Duration::from_micros(39_666));
         emit(FrameActivity::ProfileSwipe, 2_000);
         let events = tick();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].0, FPS_EVENT);
         let mut fields = Map::new();
         fps_totals()[FrameSlot::Main as usize].write(&WindowFps::EMPTY, &mut fields, "");
-        assert_eq!(fields["profile_swipe_fps"], 60.0);
+        assert_eq!(fields["profile_swipe_fps"], 24.0);
         assert_eq!(fields["profile_swipe_frame_budget_ms"], 8.333);
         assert_eq!(fields["profile_swipe_fps_source"], "submitted");
-        assert_eq!(fields["profile_swipe_missed_refreshes"], 1);
+        assert_eq!(fields["profile_swipe_missed_refreshes"], 4);
     }
 
     #[test]
@@ -1051,14 +1014,14 @@ mod tests {
         };
         draw(2_000);
         clock.advance(Duration::from_micros(14_000));
-        draw(9_440);
+        draw(33_440);
         let events = tick();
         let (_, drop) = events
             .iter()
             .find(|(name, _)| *name == FPS_EVENT)
             .expect("the stall drops a frame");
-        assert_eq!(drop["frame_gap_us"], 23_440);
-        assert_eq!(drop["work_us"], 9_440);
+        assert_eq!(drop["frame_gap_us"], 47_440);
+        assert_eq!(drop["work_us"], 33_440);
         assert_eq!(drop["pre_draw_wait_us"], 14_000);
         assert_eq!(drop["between_frames_us"], 14_000);
         let (_, slow) = events
@@ -1079,7 +1042,7 @@ mod tests {
         let mut reporter = Telemetry::new(clock.now());
         let mut tick = |epoch| reporter.tick(Some(epoch), clock.now(), TELEMETRY_INTERVAL);
         let submit = |start, drawable, continuous| {
-            let work = Duration::from_millis(15);
+            let work = Duration::from_millis(40);
             cadence.submit_frame(
                 Some(Duration::from_millis(10)),
                 FrameActivity::Keyboard,
@@ -1132,11 +1095,11 @@ mod tests {
                 )
             };
             animate(1);
-            clock.advance(budget * 2);
+            clock.advance(budget * 5);
             animate(2);
             cadence.end_demand();
             clock.advance(Duration::from_millis(300));
-            let work = Duration::from_millis(15);
+            let work = Duration::from_millis(40);
             cadence.submit_frame(
                 Some(budget),
                 FrameActivity::Keyboard,
@@ -1147,8 +1110,8 @@ mod tests {
             );
             if metal {
                 cadence.displayed(1, budget);
-                cadence.displayed(2, budget * 3);
-                cadence.displayed(3, Duration::from_millis(345));
+                cadence.displayed(2, budget * 6);
+                cadence.displayed(3, Duration::from_millis(400));
             }
             let events = tick();
             assert_eq!(events.len(), 2, "metal={metal}");
@@ -1158,9 +1121,9 @@ mod tests {
                 .unwrap();
             assert_eq!(slow.1["activity"], "keyboard");
             let gap = events.iter().find(|(name, _)| *name == FPS_EVENT).unwrap();
-            assert_eq!(gap.1["frame_gap_us"], 20_000);
+            assert_eq!(gap.1["frame_gap_us"], 50_000);
             let row = fps_totals()[FrameSlot::Main as usize].total;
-            assert_eq!((row.intervals, row.missed), (1, 1));
+            assert_eq!((row.intervals, row.missed), (1, 4));
         }
     }
 
@@ -1174,7 +1137,7 @@ mod tests {
         report_fps(true);
         let cadence = FrameCadence::new(FrameSlot::Main);
         let redraw = |activity, continuous| {
-            let now = clock.advance(Duration::from_millis(50));
+            let now = clock.advance(Duration::from_millis(84));
             cadence.submit_frame(
                 Some(Duration::from_nanos(16_666_667)),
                 activity,
@@ -1198,7 +1161,7 @@ mod tests {
             redraw(activity, continuous);
             let events = take_fps_events(0);
             assert_eq!(events.len(), 1);
-            assert_eq!(events[0].1["missed_refreshes"], 2);
+            assert_eq!(events[0].1["missed_refreshes"], 4);
         }
     }
 
@@ -1212,7 +1175,7 @@ mod tests {
         report_fps(true);
         let cadence = FrameCadence::new(FrameSlot::Main);
         let redraw = || {
-            let work = Duration::from_millis(20);
+            let work = Duration::from_millis(40);
             cadence.submit_frame(
                 Some(Duration::from_millis(10)),
                 FrameActivity::Keyboard,
@@ -1254,7 +1217,7 @@ mod tests {
             )
         };
         let redraw = || {
-            let work = Duration::from_millis(18);
+            let work = Duration::from_millis(35);
             cadence.submit_frame(
                 Some(budget),
                 FrameActivity::Keyboard,
@@ -1320,6 +1283,39 @@ mod tests {
                 .iter()
                 .all(|(_, fields)| !fields.contains_key("frame_main_fps"))
         );
+    }
+
+    #[test]
+    fn capping_reports_leaves_the_hourly_totals_counting_every_missed_refresh() {
+        let _guard = crate::tests::GLOBALS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        record::reset_for_tests();
+        let clock = record::freeze_clock(1_000_000);
+        report_fps(true);
+        let cadence = FrameCadence::new(FrameSlot::Main);
+        let budget = Duration::from_nanos(8_333_333);
+        let animate = |ticks: u32| {
+            clock.advance(budget * ticks);
+            cadence.submit(
+                Some(budget),
+                Some(FrameActivity::Animation),
+                Duration::ZERO,
+                None,
+            );
+        };
+        animate(1);
+        let (bursts, mut reported) = (60, 0);
+        for _ in 0..bursts {
+            animate(5);
+            for _ in 0..3 {
+                animate(1);
+            }
+            reported += take_fps_events(0).len();
+        }
+        assert_eq!(reported, 6);
+        let row = fps_totals()[FrameSlot::Main as usize].total;
+        assert_eq!((row.missed, row.dips), (4 * bursts, bursts));
     }
 
     #[test]

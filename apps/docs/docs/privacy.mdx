@@ -61,7 +61,7 @@ The **What's sent** page lists every item. These are the main categories.
 
 <Accordion title="Speed">
   - How long launches, new tabs, tab switches, page loads and the command bar take, plus hourly summaries of memory use and frame rates.
-  - Individual reports of missed refreshes and slow frames. These can include the window type, activity, frame timings, target and measured FPS, whether frames were submitted or displayed, and the component and line in Ardia’s code that requested the frame.
+  - Individual reports of visible stutters: a slowdown that misses 4 or more screen refreshes, or a single frame that takes 33 ms or more of work. At most six of each a minute each time Ardia runs. When reports are left out, the next one says how many. Anything smaller is only counted in the hourly summaries. These can include the window type, activity, frame timings, target and measured FPS, whether frames were submitted or displayed, and the component and line in Ardia’s code that requested the frame.
   - Suspected unresponsive clicks on Ardia controls. These reports include the window and control type, number of attempts, wait time and suspected reason. They exclude private windows and clicks on web pages.
 
   The reports use the same random install and session IDs listed above. They don't include what you typed, page contents, button labels or pointer positions.
