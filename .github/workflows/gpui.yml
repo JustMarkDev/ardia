@@ -95,7 +95,7 @@ env:
   GIT_CONFIG_VALUE_1: "30"
 
 concurrency:
-  group: gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  group: gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}
 
 jobs:
@@ -125,7 +125,7 @@ jobs:
             await vouch.gate({ github, context, core });
 
   plan:
-    name: GPUI test scope
+    name: GPUI test scope${{ github.event.pull_request.draft && ' (draft)' || '' }}
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04

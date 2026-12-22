@@ -4,6 +4,7 @@ const GATE = "Land gate";
 const GATE_WORKFLOW = "Land";
 const ACTIONS_APP = "github-actions";
 const ANCHOR_WORKFLOW = "Conventions";
+const DRAFT_RUN = " (draft)";
 const ANCHOR_EVENT = "pull_request";
 const ANCHOR_VOUCH_JOB = "gate";
 const RETIRED_WORKFLOWS = new Map([["Linked issue", "pull_request_target"]]);
@@ -233,7 +234,22 @@ function label(context) {
   return context.workflow ? `${context.workflow} / ${context.name}` : context.name;
 }
 
+function draftSuites(contexts) {
+  return new Set(contexts.filter((context) => context && context.kind === "check" && context.app === ACTIONS_APP && context.suiteId && context.name.endsWith(DRAFT_RUN)).map((context) => context.suiteId));
+}
+
+function runKey(run) {
+  return `${run.workflow}\u0000${run.event}`;
+}
+
+function withoutReplacedDrafts(contexts) {
+  const drafts = draftSuites(contexts);
+  const ready = new Set(contexts.filter((context) => context && context.kind === "check" && context.workflow && !drafts.has(context.suiteId)).map(runKey));
+  return contexts.filter((context) => !context || context.kind !== "check" || !drafts.has(context.suiteId) || !ready.has(runKey(context)));
+}
+
 function latestContexts(contexts) {
+  contexts = withoutReplacedDrafts(contexts);
   const newestSuite = new Map();
   for (const context of contexts) {
     if (!context || context.kind !== "check" || context.app !== ACTIONS_APP || !context.workflow) continue;
@@ -923,7 +939,8 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
     } else if (FAILED_STATES.has(context.state)) failed.add(label(context));
     else if (PENDING_STATES.has(context.state)) running.add(label(context));
   }
-  const actionSuites = suites.filter((suite) => suite && suite.app === ACTIONS_APP && suite.hasRun && !isOwnWorkflow(suite) && !isRetired(suite));
+  const drafts = draftSuites(contexts);
+  const actionSuites = suites.filter((suite) => suite && suite.app === ACTIONS_APP && suite.hasRun && !isOwnWorkflow(suite) && !isRetired(suite) && !drafts.has(suite.id));
   const newestSuites = new Map();
   for (const suite of actionSuites) {
     const key = `${suite.workflow}\u0000${suite.event}`;
@@ -935,6 +952,11 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
     const workflow = suite.workflow || "a workflow";
     if (suite.conclusion === "STARTUP_FAILURE") failed.add(`${workflow} didn't start (${suite.runId ? `run ${suite.runId}: ` : ""}a workflow file error or an Actions policy stops a run before its jobs)`);
     else if (!latest.some((context) => context.kind === "check" && context.suiteId === suite.id)) failed.add(`${workflow} (no jobs ran)`);
+  }
+  if (!isDraft) {
+    const started = new Set(actionSuites.map(runKey));
+    const onlyDraft = new Set(latest.filter((context) => drafts.has(context.suiteId) && !started.has(runKey(context))).map((context) => context.workflow));
+    if (onlyDraft.size) waits.push(`Ran only as a draft: ${[...onlyDraft].sort().join(", ")} (push again if no new run starts)`);
   }
   const runningWorkflows = new Set(latest.filter((context) => context.kind === "check" && context.status !== "COMPLETED").map((context) => context.workflow));
   for (const suite of unfinished) if (!runningWorkflows.has(suite.workflow)) running.add(`${suite.workflow || "a workflow"} (starting)`);
@@ -1270,6 +1292,7 @@ module.exports = {
   GATE_WORKFLOW,
   ANCHOR_WORKFLOW,
   ANCHOR_VOUCH_JOB,
+  DRAFT_RUN,
   HEAD_UNREAD,
   GATE_UNCONFIRMED,
   confirmedVerdict,

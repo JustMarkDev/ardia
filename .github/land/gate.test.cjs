@@ -164,6 +164,24 @@ test("a draft waits", () => {
   assert.equal(evalGate({ contexts: green(), isDraft: true }).state, "pending");
 });
 
+test("a run that started as a draft counts only while the PR is a draft", () => {
+  const draft = run("Linux", `identity${gate.DRAFT_RUN}`);
+  const skipped = run("Linux", "Linux GPUI verify (x64)", { suiteId: draft.suiteId, conclusion: "SKIPPED" });
+  const only = evalGate({ contexts: [...green(), draft, skipped] });
+  assert.equal(only.state, "pending");
+  assert.match(only.reasons.join("\n"), /Ran only as a draft: Linux/);
+  assert.doesNotMatch(evalGate({ contexts: [...green(), draft, skipped], isDraft: true }).reasons.join("\n"), /Ran only as a draft/);
+  const ready = run("Linux", "identity", { id: draft.id - 500 });
+  assert.equal(evalGate({ contexts: [...green(), draft, skipped, ready] }).state, "success");
+  const manual = run("Linux", "identity", { event: "workflow_dispatch" });
+  const suiteOf = (context) => ({ id: context.suiteId, status: "COMPLETED", conclusion: "SUCCESS", app: context.app, workflow: context.workflow, event: context.event, hasRun: true });
+  const besideManual = evalGate({ contexts: [...green(), draft, skipped, manual], suites: [suiteOf(draft), suiteOf(manual)] });
+  assert.equal(besideManual.state, "pending", "a manual run on the same commit isn't the ready pull request run");
+  assert.match(besideManual.reasons.join("\n"), /Ran only as a draft: Linux/);
+  const failed = run("Linux", "Linux GPUI verify (x64)", { id: draft.id - 499, suiteId: ready.suiteId, conclusion: "FAILURE" });
+  assert.equal(evalGate({ contexts: [...green(), draft, skipped, ready, failed] }).state, "failure");
+});
+
 test("a head whose workflows haven't started waits instead of passing on an empty list", () => {
   const verdict = evalGate({ contexts: [greptile()] });
   assert.equal(verdict.state, "pending");

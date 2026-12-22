@@ -80,6 +80,10 @@ or calls a script other than its reviewed entry point.
   real before/after video wherever its files sit, and static screenshots or proof cards alone prove only purely
   internal changes ([PR media](git-and-prs.md#issues-vouching-pr-media-and-landing)).
 - A draft never lands. Mark it ready for review.
+- A run that started while the PR was a draft doesn't count once it's ready: GPUI, Linux, Windows and Mobile core skip their
+  heavy jobs on a draft, so their green says little. Such a run has its own concurrency group, so it can't cancel the ready
+  one, and its first job's name ends in ` (draft)`. The gate ignores it when a ready run exists and otherwise waits with `Ran
+  only as a draft`. A workflow that skips work on a draft needs both, which `scripts/ci/workflow-paths.test.mjs` checks (#13411).
 
 ## Visual proof
 

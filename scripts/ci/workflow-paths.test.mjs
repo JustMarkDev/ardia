@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, globSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
@@ -3819,7 +3820,7 @@ test("Windows main push narrows arm64 builds to ARM64-impacting paths", async ()
 
 test("gpui.yml cancels superseded pull requests and main pushes but isolates every release tag run", () => {
   assert.deepEqual(YAML.parse(workflow("gpui.yml")).concurrency, {
-    group: "gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}",
+    group: "gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}",
     "cancel-in-progress": "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}",
   });
 });
@@ -5240,5 +5241,58 @@ test("Linux release and verify apt caches fall back to warm verify and prior-epo
       step.env.ARDIA_APT_REFRESH_CACHE,
       "${{ steps.apt-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' }}",
     );
+  }
+});
+
+const DRAFT_AWARE = ["gpui.yml", "linux.yml", "mobile-core.yml", "windows.yml"];
+
+function pullRequestRun(file, { draft, id }) {
+  const { name, concurrency, jobs } = YAML.parse(workflow(file));
+  const github = { ref: "refs/pull/1/merge", ref_type: "branch", event_name: "pull_request", workflow: name, run_id: id, event: { pull_request: { draft } } };
+  const fill = (text) => String(text).replace(/\$\{\{(.*?)\}\}/g, (_, expression) => new Function("github", "inputs", `return ${expression}`)(github, {}));
+  assert.equal(fill(concurrency["cancel-in-progress"]), "true", file);
+  const names = Object.values(jobs).map((job) => job.name).filter((job) => job && /pull_request\.draft/.test(job)).map(fill);
+  assert.equal(names.length, 1, `${file} marks one job of a run that started as a draft`);
+  return { id, draft, workflow: name, group: fill(concurrency.group), job: names[0], conclusion: "SUCCESS" };
+}
+
+test("a run that started as a draft never stands in for the ready one, whatever order the push and ready events arrive in", () => {
+  const gate = createRequire(import.meta.url)("../../.github/land/gate.cjs");
+  const readsDraft = globSync("*.yml", { cwd: join(REPO, ".github/workflows") }).filter((file) => {
+    const doc = YAML.parse(workflow(file));
+    return doc.concurrency && /pull_request\.draft|pr\.draft/.test(workflow(file));
+  });
+  assert.deepEqual(readsDraft.sort(), DRAFT_AWARE);
+  const check = (entry, name = entry.job) => ({ kind: "check", id: entry.id, suiteId: entry.id, app: "github-actions", workflow: entry.workflow, event: "pull_request", name, status: "COMPLETED", conclusion: entry.conclusion });
+  const suite = (entry, status = "COMPLETED") => ({ id: entry.id, app: "github-actions", workflow: entry.workflow, event: "pull_request", hasRun: true, status, conclusion: status === "COMPLETED" ? entry.conclusion : "" });
+  const anchor = { id: 1, workflow: gate.ANCHOR_WORKFLOW, conclusion: "SUCCESS" };
+  const land = (runs, suites = runs.map((entry) => suite(entry))) => gate.evaluate({
+    labels: ["vouch:trusted", gate.LAND], issue: { state: "linked", numbers: [1] }, visual: { state: "unneeded" }, uiSurface: { state: "unneeded" },
+    codex: { head: "a", complete: true, review: { commit_sha: "a", status: "completed", has_any_findings: false } },
+    contexts: [check(anchor, "conventions"), ...runs.map((entry) => check(entry))], suites,
+  });
+  const enter = (entries) => entries.forEach((entry, at) => {
+    if (entries.slice(at + 1).some((later) => later.group === entry.group)) entry.conclusion = "CANCELLED";
+  });
+  for (const file of DRAFT_AWARE) {
+    for (const [order, drafts] of [["push, then ready", [true, false]], ["ready, then push", [false, false]]]) {
+      for (const ids of [[10, 20], [20, 10]]) {
+        for (const reversed of [false, true]) {
+          const runs = drafts.map((draft, at) => pullRequestRun(file, { draft, id: ids[at] }));
+          enter(reversed ? [...runs].reverse() : runs);
+          const about = `${file}: ${order}, ids ${ids}, ${reversed ? "second" : "first"} run enters first`;
+          assert.ok(runs.some((entry) => !entry.draft && entry.conclusion === "SUCCESS"), `${about}: a ready run finishes`);
+          if (order === "push, then ready") {
+            const [draft, real] = runs;
+            assert.equal(real.conclusion, "SUCCESS", about);
+            assert.equal(land(runs).state, "success", `${about}: ${land(runs).reasons}`);
+            real.conclusion = "FAILURE";
+            assert.equal(land(runs).state, "failure", `${about}: the ready run's failure counts`);
+            assert.equal(land([draft], [suite(draft), suite(real, "QUEUED")]).state, "pending", `${about}: the ready run hasn't started a job`);
+            assert.deepEqual(land([draft]).reasons, [`Ran only as a draft: ${draft.workflow} (push again if no new run starts)`], about);
+          }
+        }
+      }
+    }
   }
 });

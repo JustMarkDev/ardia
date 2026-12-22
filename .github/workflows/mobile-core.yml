@@ -63,7 +63,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mobile-core-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.ref || github.run_id }}
+  group: mobile-core-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && github.ref || github.run_id }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -95,7 +95,7 @@ jobs:
             await vouch.gate({ github, context, core });
 
   changes:
-    name: Mobile core check scope
+    name: Mobile core check scope${{ github.event.pull_request.draft && ' (draft)' || '' }}
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
