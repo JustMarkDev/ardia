@@ -1,4 +1,6 @@
 use ardia_engine::EngineTabId;
+use ardia_state::TabId;
+use ardia_ui::host::UiHost;
 
 use crate::coordinator::AppCoordinator;
 
@@ -14,7 +16,31 @@ pub fn tells_every_page(told: Option<bool>, wanted: bool) -> bool {
 
 pub const ASK: &str = "scrollDirectionAsk";
 
+fn runs_page_script(url: &str) -> bool {
+    url.split_once(':').is_some_and(|(scheme, _)| {
+        ["http", "https", "file"]
+            .iter()
+            .any(|known| scheme.eq_ignore_ascii_case(known))
+    })
+}
+
 impl AppCoordinator {
+    pub(crate) fn show_toolbar_unless_page_answers(&self, page: EngineTabId, tab: &TabId) {
+        let answers = self
+            .engine()
+            .and_then(|engine| engine.tab_info(page).ok())
+            .is_some_and(|info| runs_page_script(&info.committed_url));
+        if !answers {
+            self.reveal_toolbar(tab);
+        }
+    }
+
+    pub(crate) fn show_toolbar_over_load_error(&self, page: EngineTabId) {
+        if let Some(tab) = self.state_tab(page) {
+            self.reveal_toolbar(&tab);
+        }
+    }
+
     fn hides_toolbar_while_scrolling(&self) -> bool {
         self.store()
             .snapshot()
@@ -67,7 +93,7 @@ impl AppCoordinator {
 
 #[cfg(test)]
 mod tests {
-    use ardia_engine::{EngineEvent, PageMessage};
+    use ardia_engine::{BrowserEngine, EngineEvent, PageMessage};
     use ardia_state::actions::Action;
     use ardia_state::settings::SettingsPatch;
 
@@ -175,6 +201,63 @@ mod tests {
 
         page_says(&world, front, "scroll", "{\"state\":\"down\"}", true);
         assert!(world.app.bridge.lock().runtime(&tab).scrolled_down);
+    }
+
+    fn shrink_toolbar(world: &World, page: EngineTabId) {
+        page_says(world, page, "scroll", "{\"state\":\"down\"}", true);
+    }
+
+    fn open(world: &World, page: EngineTabId, url: &str) {
+        world.engine.load_url(page, url, true).unwrap();
+        world.pump();
+    }
+
+    #[test]
+    fn a_page_opened_over_a_shrunk_toolbar_decides_when_it_can_say_where_it_starts() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(1);
+        let front = world.engine_tab(&world.front);
+        let hidden = world.engine_tab(&world.hidden[0]);
+        let shrunk = |tab| world.app.bridge.lock().runtime(tab).scrolled_down;
+        hide_toolbar(&world, true);
+        shrink_toolbar(&world, front);
+        shrink_toolbar(&world, hidden);
+
+        open(&world, front, "https://next.example/");
+        assert!(shrunk(&world.front));
+        page_says(&world, front, "scroll", "{\"state\":\"top\"}", true);
+        assert!(!shrunk(&world.front));
+
+        shrink_toolbar(&world, front);
+        open(&world, front, "data:text/html,plain");
+        assert!(!shrunk(&world.front));
+
+        shrink_toolbar(&world, front);
+        world.engine.emit(EngineEvent::LoadFailed {
+            tab: front,
+            url: "https://down.example/".into(),
+            code: -105,
+            description: "ERR_NAME_NOT_RESOLVED".into(),
+        });
+        world.pump();
+        assert!(!shrunk(&world.front));
+        assert!(shrunk(&world.hidden[0]));
+    }
+
+    #[test]
+    fn only_web_and_file_pages_run_the_page_script() {
+        for url in ["https://a.test/", "HTTP://a.test/", "file:///tmp/a.html"] {
+            assert!(runs_page_script(url), "{url}");
+        }
+        for url in [
+            "",
+            "about:blank",
+            "chrome://settings/",
+            "data:text/html,a",
+            "httpsx://a",
+        ] {
+            assert!(!runs_page_script(url), "{url}");
+        }
     }
 
     #[test]

@@ -1710,7 +1710,8 @@ function scrollingPage(scriptPath) {
   reads.hits = 0;
   reads.xs = [];
   const scrollStates = () => env.messages.filter((m) => m.kind === "scroll").map((m) => m.data.state);
-  const page = { env, reads, gesture, settle, scrollStates, framesAsked: 0 };
+  const moveTo = (top) => void (y = top);
+  const page = { env, reads, gesture, settle, scrollStates, moveTo, framesAsked: 0 };
   return page;
 }
 
@@ -1773,6 +1774,95 @@ test("a page back from the cache or out of a prerender asks for the scroll direc
   page.gesture(10, 40);
   page.settle(400);
   assert.deepEqual(page.scrollStates(), ["down"]);
+});
+
+const openedPage = ({ type, top = 0, readyState = "complete" }) => {
+  const page = scrollingPage();
+  page.env.sandbox.performance.getEntriesByType = (kind) => (kind === "navigation" ? [{ type }] : []);
+  page.env.document.readyState = readyState;
+  page.moveTo(top);
+  return page;
+};
+
+test("a newly opened page says it starts at the top, once, even when its address points further down", () => {
+  for (const top of [0, 900]) {
+    const page = openedPage({ type: "navigate", top, readyState: "loading" });
+    assert.deepEqual(page.scrollStates(), [], "nothing is said while the setting is off");
+    page.env.receive("scrollDirection", "true");
+    assert.deepEqual(page.scrollStates(), ["top"]);
+    page.env.receive("scrollDirection", "false");
+    page.env.receive("scrollDirection", "true");
+    assert.deepEqual(page.scrollStates(), ["top"]);
+    page.gesture(10, 40);
+    assert.deepEqual(page.scrollStates(), ["top", "down"]);
+  }
+});
+
+test("a reloaded page or one gone back to says it is at the top only when it is, once its place is restored", () => {
+  for (const type of ["reload", "back_forward"]) {
+    for (const [top, said] of [[0, ["top"]], [900, []]]) {
+      const page = openedPage({ type, readyState: "loading" });
+      page.env.receive("scrollDirection", "true");
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("load", { isTrusted: false }));
+      page.settle(100);
+      assert.deepEqual(page.scrollStates(), [], "a page's own load event is ignored");
+      page.moveTo(top);
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("load"));
+      page.settle(100);
+      assert.deepEqual(page.scrollStates(), said, `${type} at ${top}`);
+    }
+  }
+});
+
+test("a page back from the cache says it is at the top only when it is, whether or not it was listening", () => {
+  for (const listening of [true, false]) {
+    for (const [top, said] of [[0, ["top"]], [900, []]]) {
+      const page = openedPage({ type: "navigate" });
+      if (listening) page.env.receive("scrollDirection", "true");
+      const before = page.scrollStates().length;
+      page.moveTo(top);
+      page.env.sandbox.dispatchEvent(new page.env.sandbox.PageTransitionEvent("pageshow", { persisted: true }));
+      page.env.receive("scrollDirection", "true");
+      assert.deepEqual(page.scrollStates().slice(before), said, `listening ${listening} at ${top}`);
+    }
+  }
+});
+
+test("a page back from the cache whose content scrolls in its own area counts as scrolled down", () => {
+  for (const known of [true, false]) {
+    for (const [top, said] of [[900, []], [0, ["top"]]]) {
+      const page = openedPage({ type: "navigate" });
+      const { HTMLElement, WheelEvent, Event, PageTransitionEvent } = page.env.sandbox;
+      const area = new HTMLElement({ localName: "main" });
+      Object.assign(area, { scrollTop: 0, scrollHeight: 9000, clientHeight: 700, clientWidth: 1000 });
+      const inside = new HTMLElement({ localName: "p", parentElement: area });
+      page.env.document.elementFromPoint = () => (known ? null : inside);
+      if (known) {
+        page.env.receive("scrollDirection", "true");
+        page.env.sandbox.dispatchEvent(new WheelEvent("wheel", { deltaY: 40 }));
+        area.scrollTop = 40;
+        page.env.sandbox.dispatchEvent(new Event("scroll", { target: area }));
+        page.settle(400);
+      }
+      area.scrollTop = top;
+      const before = page.scrollStates().length;
+      page.env.sandbox.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      page.env.receive("scrollDirection", "true");
+      assert.deepEqual(page.scrollStates().slice(before), said, `scroller known ${known}, at ${top}`);
+    }
+  }
+});
+
+test("a jump inside the page or an address change without a load says nothing about the toolbar", () => {
+  const page = openedPage({ type: "navigate" });
+  page.env.receive("scrollDirection", "true");
+  page.gesture(10, 40);
+  assert.deepEqual(page.scrollStates(), ["top", "down"]);
+  page.settle(2000);
+  page.moveTo(1500);
+  for (const type of ["hashchange", "popstate", "scroll"]) page.env.sandbox.dispatchEvent(new page.env.sandbox.Event(type));
+  page.settle(400);
+  assert.deepEqual(page.scrollStates(), ["top", "down"]);
 });
 
 test("the toolbar tint is sampled at once when the page returns to the top and never mid-page without a translucent header", () => {
