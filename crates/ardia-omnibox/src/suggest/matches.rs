@@ -1,3 +1,4 @@
+use super::page_use::{UNUSED_PAGE, USED_AS_BOOKMARK, visit_weight};
 use super::{BOOKMARK_BONUS, Candidate, Query, URL_PREFIX, has};
 
 impl Query {
@@ -45,6 +46,7 @@ pub(super) struct Planes {
     first_url: Vec<u8>,
     first_title: Vec<u8>,
     pub(super) max_boost: Vec<u16>,
+    pub(super) most_used: Vec<f32>,
     unfiltered: bool,
 }
 
@@ -60,6 +62,7 @@ impl Default for Planes {
             first_url: Vec::new(),
             first_title: Vec::new(),
             max_boost: Vec::new(),
+            most_used: Vec::new(),
             unfiltered: false,
         }
     }
@@ -108,13 +111,17 @@ impl Planes {
             } else {
                 0
             };
+        let marked = if c.bookmarked { USED_AS_BOOKMARK } else { 0.0 };
+        let most_used = ((UNUSED_PAGE + visit_weight(c.visits) + marked) as f32).next_up();
         if !append {
             *self.max_boost.get_mut(at)? = boost;
+            *self.most_used.get_mut(at)? = most_used;
             for plane in self.all() {
                 *plane.get_mut(word)? &= !bit;
             }
         } else {
             self.max_boost.push(boost);
+            self.most_used.push(most_used);
             if at.is_multiple_of(64) {
                 for plane in self.all() {
                     plane.push(0);
@@ -180,6 +187,7 @@ impl Planes {
         self.first_url.pop();
         self.first_title.pop();
         self.max_boost.pop();
+        self.most_used.pop();
         for plane in self.all() {
             if at.is_multiple_of(64) {
                 plane.pop();
@@ -214,6 +222,15 @@ impl Planes {
         self.max_boost
             .get(at)
             .map_or(f64::INFINITY, |&boost| f64::from(boost))
+    }
+
+    pub(super) fn most_used(&self, at: usize) -> f64 {
+        if self.unfiltered {
+            return f64::INFINITY;
+        }
+        self.most_used
+            .get(at)
+            .map_or(f64::INFINITY, |&used| f64::from(used))
     }
 
     pub(super) fn scores<'a>(

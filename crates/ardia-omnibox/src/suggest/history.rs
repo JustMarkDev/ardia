@@ -228,6 +228,7 @@ mod tests {
             let index = SuggestionIndex::build(rows, marks);
             let mut full = index.clone();
             full.filters.max_boost.fill(u16::MAX);
+            full.filters.most_used.fill(f32::INFINITY);
             let engines = built_in_engines();
             let mut options = SuggestOptions::new(&engines[0], 61 * 86_400_000);
             options.limit = limit;
