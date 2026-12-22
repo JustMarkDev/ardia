@@ -67,6 +67,7 @@ mod context;
 mod entity_map;
 #[cfg(any(test, feature = "test-support"))]
 mod headless_app_context;
+mod private_clipboard;
 #[cfg(any(test, feature = "test-support"))]
 mod test_app;
 #[cfg(any(test, feature = "test-support"))]
@@ -1215,6 +1216,7 @@ pub struct App {
     #[cfg(any(test, feature = "test-support", debug_assertions))]
     pub(crate) name: Option<&'static str>,
     pub(crate) text_rendering_mode: Rc<Cell<TextRenderingMode>>,
+    private_clipboard: Option<private_clipboard::PrivateClipboard>,
 
     pub(crate) window_update_stack: Vec<WindowUpdateEntry>,
     pub(crate) mode: GpuiMode,
@@ -1339,6 +1341,7 @@ impl App {
                 platform: platform.clone(),
                 text_system,
                 text_rendering_mode: Rc::new(Cell::new(TextRenderingMode::default())),
+                private_clipboard: None,
                 mode: GpuiMode::Production,
                 actions: Rc::new(ActionRegistry::default()),
                 pending_updates: 0,
@@ -2331,9 +2334,17 @@ impl App {
         self.platform.text_scale_factor()
     }
 
+    #[allow(missing_docs)]
+    pub fn isolate_clipboard(&mut self) {
+        self.private_clipboard.get_or_insert_default();
+    }
+
     /// Reads data from the platform clipboard.
     pub fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        self.platform.read_from_clipboard()
+        match &self.private_clipboard {
+            Some(private) => private.clipboard.read(),
+            None => self.platform.read_from_clipboard(),
+        }
     }
 
     /// Reads data from the platform clipboard, resolving once the contents
@@ -2346,7 +2357,10 @@ impl App {
     pub fn read_from_clipboard_async(
         &self,
     ) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
-        self.platform.read_from_clipboard_async()
+        match &self.private_clipboard {
+            Some(private) => Task::ready(Ok(private.clipboard.read())),
+            None => self.platform.read_from_clipboard_async(),
+        }
     }
 
     /// Sets the text rendering mode for the application.
@@ -2372,21 +2386,30 @@ impl App {
 
     /// Writes data to the platform clipboard.
     pub fn write_to_clipboard(&self, item: ClipboardItem) {
-        self.platform.write_to_clipboard(item)
+        match &self.private_clipboard {
+            Some(private) => private.clipboard.write(item),
+            None => self.platform.write_to_clipboard(item),
+        }
     }
 
     /// Reads data from the primary selection buffer.
     /// Only available on Linux.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub fn read_from_primary(&self) -> Option<ClipboardItem> {
-        self.platform.read_from_primary()
+        match &self.private_clipboard {
+            Some(private) => private.primary.read(),
+            None => self.platform.read_from_primary(),
+        }
     }
 
     /// Writes data to the primary selection buffer.
     /// Only available on Linux.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub fn write_to_primary(&self, item: ClipboardItem) {
-        self.platform.write_to_primary(item)
+        match &self.private_clipboard {
+            Some(private) => private.primary.write(item),
+            None => self.platform.write_to_primary(item),
+        }
     }
 
     /// Reads data from macOS's "Find" pasteboard.
@@ -4571,9 +4594,50 @@ mod test {
     use std::os::unix::ffi::OsStringExt;
 
     use crate::{
-        AppContext, Context, Empty, FallbackFontClass, IntoElement, MissingGlyph, Render,
-        TestAppContext, Window,
+        AppContext, ClipboardItem, Context, Empty, FallbackFontClass, IntoElement, MissingGlyph,
+        Render, TestAppContext, Window,
     };
+
+    #[gpui::test]
+    fn an_isolated_clipboard_never_reaches_the_platform(cx: &mut TestAppContext) {
+        let item = |text: &str| ClipboardItem::new_string(text.into());
+        cx.update(|cx| cx.write_to_clipboard(item("shared")));
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+
+        cx.update(|cx| cx.isolate_clipboard());
+        assert_eq!(cx.update(|cx| cx.read_from_clipboard()), None);
+        cx.update(|cx| cx.write_to_clipboard(item("private")));
+        cx.update(|cx| cx.isolate_clipboard());
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard()),
+            Some(item("private"))
+        );
+        let read = cx.update(|cx| cx.read_from_clipboard_async());
+        assert_eq!(
+            cx.foreground_executor().block_test(read).ok().flatten(),
+            Some(item("private"))
+        );
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[gpui::test]
+    fn an_isolated_primary_selection_never_reaches_the_platform(cx: &mut TestAppContext) {
+        let item = |text: &str| ClipboardItem::new_string(text.into());
+        let platform = cx.update(|cx| cx.platform.clone());
+        cx.update(|cx| cx.write_to_primary(item("shared")));
+        assert_eq!(platform.read_from_primary(), Some(item("shared")));
+
+        cx.update(|cx| cx.isolate_clipboard());
+        assert_eq!(cx.update(|cx| cx.read_from_primary()), None);
+        cx.update(|cx| cx.write_to_primary(item("private")));
+        assert_eq!(
+            cx.update(|cx| cx.read_from_primary()),
+            Some(item("private"))
+        );
+        assert_eq!(cx.update(|cx| cx.read_from_clipboard()), None);
+        assert_eq!(platform.read_from_primary(), Some(item("shared")));
+    }
 
     #[gpui::test]
     fn reserved_entities_use_the_insertion_window(cx: &mut TestAppContext) {

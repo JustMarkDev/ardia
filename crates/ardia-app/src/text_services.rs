@@ -15,6 +15,28 @@ pub enum FieldCommand {
 
 static COMMANDS: Mutex<Option<UnboundedSender<FieldCommand>>> = Mutex::new(None);
 
+#[cfg(test)]
+pub(crate) struct CommandsForTest {
+    _alone: parking_lot::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl CommandsForTest {
+    pub(crate) fn hold() -> Self {
+        static ALONE: Mutex<()> = Mutex::new(());
+        CommandsForTest {
+            _alone: ALONE.lock(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for CommandsForTest {
+    fn drop(&mut self) {
+        *COMMANDS.lock() = None;
+    }
+}
+
 pub fn send(command: FieldCommand) -> bool {
     COMMANDS
         .lock()
@@ -101,6 +123,7 @@ mod tests {
 
     #[test]
     fn commands_queue_only_after_install() {
+        let _commands = CommandsForTest::hold();
         *COMMANDS.lock() = None;
         assert!(!send(FieldCommand::Selector("undo:".into())));
         let (sender, mut receiver) = unbounded();
@@ -110,6 +133,5 @@ mod tests {
             receiver.try_recv().ok(),
             Some(FieldCommand::Replace("x".into()))
         );
-        *COMMANDS.lock() = None;
     }
 }

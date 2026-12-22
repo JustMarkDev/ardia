@@ -2,7 +2,7 @@ id: hidden-clipboard-image
 language: rust
 severity: error
 message: "copies an image to the system clipboard outside a guard that keeps hidden instances and unsupported clipboards out"
-note: "Linux and Windows have no private clipboard for ARDIA_BACKGROUND=1 instances, and the hosted native Wayland app drops image items, so an unguarded copy either replaces the person's clipboard or claims a copy that never happened. Build ShellEffect::CopyImage only in the then-branch of `if reaches_clipboard`, `if !hidden` or `if !background()` (capture::copy_png_here, fed by PageCapture::reaches_system_clipboard) and keep the image in the instance otherwise (#12467)."
+note: "A Linux or Windows ARDIA_BACKGROUND=1 instance copies into a clipboard only it can read, and the hosted native Wayland app drops image items, so an unguarded copy claims a system copy that never happened. clipboard-outside-private-sink covers where text and image copies end. Build ShellEffect::CopyImage only in the then-branch of `if reaches_clipboard`, `if !hidden` or `if !background()` (capture::copy_png_here, fed by PageCapture::reaches_system_clipboard) and keep the image in the instance otherwise (#12467)."
 files:
   - crates/**/src/**/*.rs
 ignores:
