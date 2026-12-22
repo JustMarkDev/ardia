@@ -10,6 +10,7 @@
     { "name": "engine-memory", "manifest": "crates/ardia-engine/proofs/Cargo.toml", "root": "crates/ardia-engine/proofs/lib.rs", "jobs": 2, "batch": "small" },
     { "name": "first-responder", "file": "third_party/gpui/gpui_macos/proofs/first_responder.rs", "batch": "small" },
     { "name": "group-unload", "file": "crates/ardia-state/proofs/unload.rs", "batch": "small" },
+    { "name": "state-windows", "packages": ["ardia-state"], "jobs": 2, "proofs": ["proofs::saved_frames_land_inside_a_connected_visible_area", "proofs::window_equality_ignores_only_the_command_bar"] },
     { "name": "state", "packages": ["ardia-state"], "jobs": 2 },
     { "name": "sync-merge", "packages": ["ardia-sync-merge", "ardia-sync-protocol"], "jobs": 2 },
     { "name": "sync-adapters", "packages": ["ardia-sync"] },

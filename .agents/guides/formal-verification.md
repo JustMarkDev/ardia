@@ -22,6 +22,7 @@ node scripts/ci/kani.mjs run app --harness placement
 ```
 
 - `check` follows each suite's modules the way rustc does and fails when a `kani::proof` is in no suite. `run` fails unless Kani verified exactly the proofs the sources declare, so one hidden behind a `cfg` can't go unnoticed.
+- A slow package can be divided: a suite with `proofs` runs only the ones it names, and the suite for the same package without `proofs` runs every other one, so a new proof always lands somewhere. Each part compiles the package again, about 2.5 minutes with setup for `ardia-state`. When a single proof is too slow, measure before dividing its cases: two halves of a 306 s zoom proof took about 390 s each. If it has no symbolic values, walk every case in `cargo test` instead.
 - A new proof in a listed package or included module needs nothing else. For a module in `ardia-app` or `ardia-ui`, which are too big to build under Kani, include it with `#[path]` from `crates/ardia-app/proofs/lib.rs` or `crates/ardia-ui/proofs/lib.rs`.
 - CI proves on Linux x64 with 16 GB. A proof over about 10 GB needs a smaller fixture. `std::collections::HashMap` with `String` keys is what usually costs most: prove the decision on plain values, or walk every case in `cargo test`.
 - Changing a type a proof builds by hand breaks the proof, not the product. Update the fixture in the same pull request.

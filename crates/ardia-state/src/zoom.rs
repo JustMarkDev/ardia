@@ -28,8 +28,8 @@ pub fn resynced(applied: &mut f64, tab_zoom: Option<f64>, engine_zoom: f64) -> O
     reported(applied, tab_zoom, engine_zoom)
 }
 
-#[cfg(any(test, kani))]
-pub(crate) mod engine_zoom_model;
+#[cfg(test)]
+mod engine_zoom_model;
 
 #[cfg(test)]
 mod tests {

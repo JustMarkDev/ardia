@@ -115,18 +115,6 @@ fn engine_mute_settles() {
     world.check_settles();
 }
 
-#[kani::proof]
-#[kani::unwind(10)]
-fn engine_zoom_settles() {
-    use crate::zoom::engine_zoom_model::{STEPS, World};
-    let mut world = World::fresh();
-    for _ in 0..4 {
-        let pick: usize = kani::any_where(|pick: &usize| *pick < STEPS.len());
-        world.step(STEPS[pick]);
-    }
-    world.check_settles();
-}
-
 fn small(lowest: i8) -> f64 {
     let value: i8 = kani::any();
     kani::assume((lowest..=6).contains(&value));

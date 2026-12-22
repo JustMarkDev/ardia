@@ -67,6 +67,18 @@ function closure(names, packages) {
   return [...seen].map((name) => packages.get(name));
 }
 
+const samePackages = (a, b) => (a.workspace ?? ".") === (b.workspace ?? ".") && a.packages?.join() === b.packages?.join();
+
+function dividePart(suite, harnesses, root) {
+  if (suite.proofs) {
+    const missing = suite.proofs.filter((name) => !harnesses.some((harness) => harness.name === name));
+    if (missing.length) throw new Error(`suite ${suite.name} names proofs that don't exist: ${missing.join(", ")}`);
+    return { harnesses: harnesses.filter((harness) => suite.proofs.includes(harness.name)), divided: true };
+  }
+  const named = readRegistry(root).suites.filter((other) => other.proofs && samePackages(other, suite)).flatMap((other) => other.proofs);
+  return { harnesses: harnesses.filter((harness) => !named.includes(harness.name)), divided: named.length > 0 };
+}
+
 export function suiteHarnesses(suite, root = REPO) {
   const cfg = linuxCfg(suite.features ?? []);
   if (!suite.packages) {
@@ -83,7 +95,7 @@ export function suiteHarnesses(suite, root = REPO) {
   const directories = closure(suite.packages, packages).map((found) => `${found.directory}/`);
   const workspaces = [".", "packages/core-rs"].filter((workspace) => workspace === (suite.workspace ?? ".") || directories.some((directory) => directory.startsWith(`${workspace}/`)));
   const inputs = workspaces.flatMap((workspace) => ["Cargo.toml", "Cargo.lock"].map((file) => posix.join(workspace, file)));
-  return { harnesses, inputs, directories };
+  return { ...dividePart(suite, harnesses, root), inputs, directories };
 }
 
 export function checkCoverage(root = REPO, files = trackedFiles(root)) {
@@ -122,8 +134,8 @@ export function ciJobs(suites) {
   return [...jobs].map(([name, names]) => ({ name, suites: names.join(" ") }));
 }
 
-export function kaniCommand(suite, { harness, targetDir = `target/kani/${suite.name}` } = {}) {
-  const filter = harness ? ["--harness", harness] : [];
+export function kaniCommand(suite, { harness, exact, targetDir = `target/kani/${suite.name}` } = {}) {
+  const filter = exact ? ["--exact", ...exact.flatMap((name) => ["--harness", name])] : harness ? ["--harness", harness] : [];
   if (suite.file) {
     return {
       command: "kani",
@@ -200,11 +212,13 @@ function stream(command, args, options) {
 async function runSuite(name, { harness, summary }, root = REPO) {
   const suite = readRegistry(root).suites.find((candidate) => candidate.name === name);
   if (!suite) throw new Error(`no suite called ${name}`);
-  const { command, args, env, cwd } = kaniCommand(suite, { harness });
+  const { harnesses, divided } = suiteHarnesses(suite, root);
+  const declared = harnesses.map((found) => found.name);
+  const expected = harness ? declared.filter((found) => found.includes(harness)) : declared;
+  if (!expected.length) throw new Error(`${name} has no proof matching ${harness}`);
+  const { command, args, env, cwd } = kaniCommand(suite, { harness, exact: divided ? expected : undefined });
   const { code, output } = await stream(command, args, { cwd: join(root, cwd), env: { ...process.env, ...env } });
   const results = parseResults(output);
-  const declared = suiteHarnesses(suite, root).harnesses.map((found) => found.name);
-  const expected = harness ? declared.filter((found) => found.includes(harness)) : declared;
   const problems = judge(expected, results);
   if (code !== 0 && !problems.length) problems.push(`${command} exited ${code}`);
   if (summary) {

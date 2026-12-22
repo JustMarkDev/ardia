@@ -188,6 +188,30 @@ test("a change runs the suites that compile it and no others", () => {
   assert.equal(affected(REGISTRY).length, readRegistry().suites.length);
 });
 
+test("a divided package runs every proof once, and a new one joins the part that names none", (t) => {
+  const suites = [
+    { name: "slow", packages: ["ardia-a"], proofs: ["proofs::slow"] },
+    { name: "rest", packages: ["ardia-a"] },
+  ];
+  const root = tree(t, {
+    [REGISTRY]: JSON.stringify({ suites }),
+    "crates/a/Cargo.toml": '[package]\nname = "ardia-a"\n',
+    "crates/a/src/lib.rs": "mod proofs;\n",
+    "crates/a/src/proofs.rs": proof("slow") + proof("quick") + proof("brand_new"),
+    "packages/core-rs/crates/.keep": "",
+  });
+  const part = (suite) => suiteHarnesses(suite, root).harnesses.map((found) => found.name).sort();
+  assert.deepEqual(part(suites[0]), ["proofs::slow"]);
+  assert.deepEqual(part(suites[1]), ["proofs::brand_new", "proofs::quick"]);
+  assert.deepEqual(checkCoverage(root, ["crates/a/src/proofs.rs"]).problems, []);
+  assert.throws(() => suiteHarnesses({ ...suites[0], proofs: ["proofs::renamed"] }, root), /names proofs that don't exist: proofs::renamed/);
+});
+
+test("a part asks Kani for exactly its own proofs", () => {
+  const { args } = kaniCommand({ name: "slow", packages: ["ardia-a"] }, { exact: ["proofs::slow", "proofs::other"] });
+  assert.deepEqual(args.slice(args.indexOf("--exact")), ["--exact", "--harness", "proofs::slow", "--harness", "proofs::other"]);
+});
+
 test("suites that share a batch share a job, and every suite is in one", () => {
   assert.deepEqual(ciJobs([{ name: "a" }, { name: "b", batch: "small" }, { name: "c", batch: "small" }]), [
     { name: "a", suites: "a" },
