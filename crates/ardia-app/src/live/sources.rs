@@ -13,6 +13,7 @@ use ardia_state::live::{
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use url::Url;
 
 use crate::net::{NetError, Reply, Transport, encode, form};
 use crate::secrets::{SecretRead, SecretStore};
@@ -1501,14 +1502,34 @@ pub fn fetch_notion(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, LiveE
     Ok(map_notion(&pages, users.as_ref(), workspace.as_deref()))
 }
 
-pub fn fetch_confluence(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, LiveError> {
-    let site = state.config.confluence_site.clone();
-    if site.is_empty() {
-        return Err(LiveError::new(
-            LiveErrorKind::NotConfigured,
-            "No Confluence site",
-        ));
+pub const CONFLUENCE_NEEDS_HTTPS: &str =
+    "Use an address that starts with https://, like https://your-team.atlassian.net";
+pub const CONFLUENCE_ADDRESS_HAS_SIGN_IN: &str =
+    "Leave the user name and password out of the address";
+
+pub fn confluence_site(typed: &str) -> Result<String, LiveError> {
+    let refused = |message| LiveError::new(LiveErrorKind::NotConfigured, message);
+    let typed = typed.trim();
+    let names_a_scheme = typed
+        .split_once(':')
+        .is_some_and(|(_, rest)| !rest.starts_with(|c: char| c.is_ascii_digit()));
+    let address = if names_a_scheme {
+        typed.to_owned()
+    } else {
+        format!("https://{typed}")
+    };
+    let url = Url::parse(&address)
+        .ok()
+        .filter(|url| url.scheme() == "https")
+        .ok_or_else(|| refused(CONFLUENCE_NEEDS_HTTPS))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(refused(CONFLUENCE_ADDRESS_HAS_SIGN_IN));
     }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
+pub fn fetch_confluence(net: &Net, state: &LiveState) -> Result<Vec<LiveItem>, LiveError> {
+    let site = confluence_site(&state.config.confluence_site)?;
     let auth = basic(
         &state.config.confluence_email,
         &net.secret(state, LiveSourceId::Confluence)?,

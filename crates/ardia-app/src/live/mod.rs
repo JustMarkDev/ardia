@@ -728,16 +728,7 @@ impl LiveHub {
             }
             LiveSourceId::Confluence => {
                 let email = user.unwrap_or_default().trim().to_owned();
-                let base = site
-                    .unwrap_or_default()
-                    .trim()
-                    .trim_end_matches('/')
-                    .to_owned();
-                let base = if base.starts_with("http://") || base.starts_with("https://") {
-                    base
-                } else {
-                    format!("https://{base}")
-                };
+                let base = sources::confluence_site(site.unwrap_or_default())?;
                 let (me, _) = net.request(
                     "GET",
                     &format!(

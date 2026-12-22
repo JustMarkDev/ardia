@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use ardia_state::air_traffic::{AirTrafficConfig, LinkCondition, LinkSource, OpenAs};
 use ardia_state::link_routing::ConditionKind;
-use ardia_state::live::{GithubSessionStatus, LiveState};
+use ardia_state::live::{GithubSessionStatus, LiveSourceId, LiveState};
 use ardia_state::windows::WindowKind;
 use ardia_state::{ProfileId, RuleId};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point, px};
@@ -14,7 +14,7 @@ use super::connect::ready;
 use super::links::fallback_after_pick;
 use super::rule_order::moved;
 use super::rules::{RuleSheet, saved_config};
-use super::{Field, LinkHookRow, block_index};
+use super::{ConnectProgress, Field, LinkHookRow, block_index};
 use crate::live::{CalendarAccess, CalendarView};
 use crate::mock::MockUiHost;
 use crate::settings::SettingsWindowView;
@@ -628,6 +628,34 @@ fn connect_sheets_open_per_account_and_close_on_cancel(cx: &mut TestAppContext) 
             .any(|tab| tab.url == crate::live::GITHUB_LOGIN_URL),
         "the GitHub row opens the github.com login page"
     );
+}
+
+#[gpui::test]
+fn a_refused_confluence_address_is_explained_in_the_form(cx: &mut TestAppContext) {
+    let (_, handle) = settings(cx);
+    click(cx, handle, "account:confluence");
+    type_into(cx, handle, Field::Site, "http://wiki.example.com");
+    assert!(!shows(cx, handle, "connect-error"));
+    for message in [
+        "Use an address that starts with https://, like https://your-team.atlassian.net",
+        "Leave the user name and password out of the address",
+    ] {
+        handle
+            .update(cx, |view, _, cx| {
+                let refused = ConnectProgress::Done(Err(message.to_owned()));
+                super::connect::apply(view, LiveSourceId::Confluence, 0, refused, cx);
+                cx.notify();
+                let sheet = view.automations.connect_sheet.as_ref().expect("the form");
+                assert_eq!(sheet.error.as_deref(), Some(message));
+                assert_eq!(
+                    super::text(view, Field::Site, cx),
+                    "http://wiki.example.com"
+                );
+            })
+            .expect("open");
+        assert!(shows(cx, handle, "connect-error"));
+        assert!(!crate::i18n::both(message)[1].is_empty(), "{message}");
+    }
 }
 
 #[gpui::test]

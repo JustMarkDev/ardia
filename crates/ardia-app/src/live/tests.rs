@@ -1210,3 +1210,126 @@ fn a_disconnect_that_lands_after_a_newer_connect_keeps_the_newer_sign_in() {
     assert!(hub.disconnect_account_at(LiveSourceId::Notion, clicked));
     assert!(hub.secrets.get("mock:notion").is_none());
 }
+
+fn confluence_stub() -> Arc<StubTransport> {
+    StubTransport::new(Box::new(|_, url, _| {
+        if url.ends_with("/wiki/rest/api/user/current") {
+            reply(200, json!({"accountId": "acc-1", "displayName": "Octo"}))
+        } else {
+            reply(200, json!({"results": []}))
+        }
+    }))
+}
+
+fn confluence_hub(dir: &std::path::Path) -> (Arc<LiveHub>, Arc<StubTransport>) {
+    let transport = confluence_stub();
+    let hub = LiveHub::new(
+        Some(dir.to_path_buf()),
+        SecretStore::isolated(dir.to_path_buf()),
+        Some(Arc::clone(&transport) as Arc<dyn Transport>),
+        Endpoints { mock: None },
+        None,
+    );
+    (hub, transport)
+}
+
+fn connect_confluence(hub: &LiveHub, site: &str) -> Result<(), LiveError> {
+    hub.connect(
+        LiveSourceId::Confluence,
+        "tok",
+        Some("me@example.com"),
+        Some(site),
+    )
+}
+
+#[test]
+fn confluence_setup_refuses_anything_but_https_before_it_sends_or_saves() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (hub, transport) = confluence_hub(dir.path());
+    for (site, message) in [
+        ("http://wiki.example.com", sources::CONFLUENCE_NEEDS_HTTPS),
+        ("HTTP://wiki.example.com", sources::CONFLUENCE_NEEDS_HTTPS),
+        (
+            "  hTTp://wiki.example.com/ ",
+            sources::CONFLUENCE_NEEDS_HTTPS,
+        ),
+        ("http:wiki.example.com", sources::CONFLUENCE_NEEDS_HTTPS),
+        ("ht\ttp://wiki.example.com", sources::CONFLUENCE_NEEDS_HTTPS),
+        ("ftp://wiki.example.com", sources::CONFLUENCE_NEEDS_HTTPS),
+        ("https://", sources::CONFLUENCE_NEEDS_HTTPS),
+        (
+            "https://me:pw@wiki.example.com",
+            sources::CONFLUENCE_ADDRESS_HAS_SIGN_IN,
+        ),
+        (
+            "me@wiki.example.com",
+            sources::CONFLUENCE_ADDRESS_HAS_SIGN_IN,
+        ),
+    ] {
+        let refused = connect_confluence(&hub, site).expect_err(site);
+        assert_eq!(refused.message, message, "{site}");
+        assert!(!ardia_ui::i18n::both(message)[1].is_empty(), "{message}");
+    }
+    assert!(transport.calls.lock().is_empty());
+    assert_eq!(hub.snapshot().config.confluence_site, "");
+    assert!(hub.snapshot().accounts.is_empty());
+    assert!(hub.secrets.get("confluence").is_none());
+}
+
+#[test]
+fn confluence_setup_connects_over_https_with_or_without_a_scheme() {
+    for (typed, site) in [
+        ("https://acme.atlassian.net", "https://acme.atlassian.net"),
+        (
+            " HTTPS://acme.atlassian.net/ ",
+            "https://acme.atlassian.net",
+        ),
+        ("acme.atlassian.net", "https://acme.atlassian.net"),
+        (
+            "wiki.example.com:8443/docs/",
+            "https://wiki.example.com:8443/docs",
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("dir");
+        let (hub, transport) = confluence_hub(dir.path());
+        connect_confluence(&hub, typed).expect(typed);
+        assert_eq!(hub.snapshot().config.confluence_site, site);
+        assert_eq!(
+            transport.calls.lock()[0].1,
+            format!("{site}/wiki/rest/api/user/current")
+        );
+    }
+}
+
+#[test]
+fn a_confluence_account_saved_with_http_fetches_nothing_and_asks_to_connect_again() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (hub, transport) = confluence_hub(dir.path());
+    assert!(hub.store_account_secret(LiveSourceId::Confluence, "tok"));
+    hub.update(false, |s| {
+        s.config.confluence_site = "http://wiki.example.com".into();
+        s.config.confluence_email = "me@example.com".into();
+        s.set_account(
+            LiveSourceId::Confluence,
+            Some(sources::account("acc-1", None, None, 1)),
+        );
+        s.create_folder(
+            "lf".into(),
+            "p",
+            LiveFolderKind::Documents,
+            Some(vec![LiveSourceId::Confluence]),
+            0,
+        );
+    });
+    hub.refresh_folder("lf", true);
+    assert!(transport.calls.lock().is_empty());
+    assert_eq!(hub.status_text("lf"), "Connect Confluence in Settings");
+    assert_eq!(hub.secrets.get("confluence").as_deref(), Some("tok"));
+    let live = hub.snapshot();
+    assert_eq!(live.config.confluence_site, "http://wiki.example.com");
+    assert!(live.accounts.contains_key(&LiveSourceId::Confluence));
+
+    connect_confluence(&hub, "https://wiki.example.com").expect("connected again");
+    hub.refresh_folder("lf", true);
+    assert_eq!(hub.status_text("lf"), "Updated just now");
+}
