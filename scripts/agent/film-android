@@ -329,7 +329,7 @@ def on_runner(options):
     result = {"before": [], "after": [], "failed": None}
     try:
         sdk = pathlib.Path(os.environ["ANDROID_HOME"])
-        os.environ["PATH"] = f"{sdk / 'platform-tools'}:{pathlib.Path.home() / '.cargo/bin'}:{os.environ['PATH']}"
+        os.environ["PATH"] = f"{sdk / 'platform-tools'}:{os.environ['PATH']}"
         os.environ.update(JAVA_HOME=os.environ["JAVA_HOME_17_X64"], ARDIA_MOBILE_PROFILE="mobile-ci")
         run(["sudo", "chmod", "666", "/dev/kvm"])
         run(["sudo", "rm", "-rf", "/usr/share/dotnet", "/opt/ghc", "/usr/local/share/boost"])
