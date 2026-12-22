@@ -874,6 +874,10 @@ impl<T: PartialEq> FrameCallbacks<T> {
         true
     }
 
+    fn forget(&mut self) {
+        *self = Self::default();
+    }
+
     fn done(&mut self, callback: &T) -> bool {
         if self.pending.as_ref() != Some(callback) && self.delayed.as_ref() != Some(callback) {
             return false;
@@ -913,6 +917,24 @@ mod frame_callback_tests {
         callbacks.pending = Some(2);
         assert!(callbacks.demand(deadline, TIMEOUT).is_none());
         assert!(!callbacks.recover(deadline + delay, Some(TIMEOUT)));
+    }
+
+    #[test]
+    fn a_recovered_device_can_wake_every_frame_a_later_loss_drops() {
+        let mut now = Instant::now();
+        let mut callbacks = FrameCallbacks::default();
+        for lost in 1..=3 {
+            callbacks.pending = Some(lost);
+            let (delay, timer) = callbacks
+                .demand(now, TIMEOUT)
+                .unwrap_or_else(|| panic!("loss {lost} arms the watchdog"));
+            now += delay;
+            assert!(callbacks.should_wake(&timer), "loss {lost}");
+            assert!(callbacks.recover(now, Some(TIMEOUT)), "loss {lost}");
+            callbacks.forget();
+            assert!(!callbacks.should_wake(&timer), "loss {lost}");
+            assert!(!callbacks.done(&lost), "loss {lost}");
+        }
     }
 
     #[test]
@@ -2622,6 +2644,7 @@ impl PlatformWindow for WaylandWindow {
             };
             match renderer.recover(&raw_window) {
                 Ok(()) => {
+                    self.0.frame_callbacks.borrow_mut().forget();
                     crate::fast::composition::wayland::Composition::renderers_lost(
                         &state.fast_composition,
                     );
@@ -2680,6 +2703,11 @@ impl PlatformWindow for WaylandWindow {
             |renderer, frame| renderer.present_rendered(frame),
             || native_views.after_commit(),
         );
+        if renderer.device_lost() {
+            state.redraw_requested = true;
+            self.0.frame_loop.set(FrameLoop::RescheduleRequested);
+            return false;
+        }
         if drew {
             state.presentation = PresentationState::Presented;
             self.0.frame_loop.set(FrameLoop::AwaitingCallback);
