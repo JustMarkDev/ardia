@@ -6,8 +6,6 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
-#include "base/functional/callback.h"
-#include "base/functional/callback_helpers.h"
 #include "base/location.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
@@ -25,6 +23,7 @@ namespace {
 
 constexpr int kStartChecks = 100;
 constexpr base::TimeDelta kStartCheckStep = base::Milliseconds(100);
+constexpr base::TimeDelta kEndLimit = base::Seconds(60);
 
 struct Trace {
   explicit Trace(ardia::Reply reply) : begin_reply(std::move(reply)) {}
@@ -32,6 +31,13 @@ struct Trace {
   ardia::Reply begin_reply;
   bool answered = false;
   bool abandoned = false;
+};
+
+struct Ending {
+  explicit Ending(ardia::Reply reply) : end_reply(std::move(reply)) {}
+
+  ardia::Reply end_reply;
+  bool answered = false;
 };
 
 std::shared_ptr<Trace>& CurrentTrace() {
@@ -106,31 +112,38 @@ base::FilePath NewTraceFile(bool keep, base::Time now) {
       at.millisecond));
 }
 
-void FinishFile(bool keep,
-                base::FilePath path,
-                base::OnceCallback<void(base::FilePath)> done) {
-  if (keep) {
-    std::move(done).Run(path);
+void AnswerEnd(std::shared_ptr<Ending> ending, base::FilePath path) {
+  if (ending->answered) {
+    return;
+  }
+  ending->answered = true;
+  SendPath(std::move(ending->end_reply), path);
+}
+
+void FinishFile(std::shared_ptr<Ending> ending,
+                bool keep,
+                base::FilePath path) {
+  if (keep && !ending->answered) {
+    AnswerEnd(std::move(ending), path);
     return;
   }
   base::ThreadPool::PostTaskAndReply(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
       base::BindOnce(base::IgnoreResult(&base::DeleteFile), path),
-      base::BindOnce(std::move(done), base::FilePath()));
+      base::BindOnce(&AnswerEnd, std::move(ending), base::FilePath()));
 }
 
-void StopIntoFile(ardia::Reply reply, bool keep, base::FilePath path) {
+void StopIntoFile(std::shared_ptr<Ending> ending,
+                  bool keep,
+                  base::FilePath path) {
   if (path.empty()) {
     Controller().StopTracing(nullptr);
-    SendPath(std::move(reply), path);
+    AnswerEnd(std::move(ending), path);
     return;
   }
-  auto [written, refused] =
-      base::SplitOnceCallback(base::BindOnce(&SendPath, std::move(reply)));
   if (!Controller().StopTracing(content::TracingController::CreateFileEndpoint(
-          path,
-          base::BindOnce(&FinishFile, keep, path, std::move(written))))) {
-    std::move(refused).Run(base::FilePath());
+          path, base::BindOnce(&FinishFile, ending, keep, path)))) {
+    AnswerEnd(std::move(ending), base::FilePath());
   }
 }
 
@@ -159,8 +172,12 @@ AC_ARGS_CALL(ac_tracing_end) {
   }
   AnswerBegin(*trace, false);
   const bool keep = call.Bool("keep");
+  auto ending = std::make_shared<Ending>(call.TakeReply());
+  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE, base::BindOnce(&AnswerEnd, ending, base::FilePath()),
+      kEndLimit);
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
       base::BindOnce(&NewTraceFile, keep, base::Time::Now()),
-      base::BindOnce(&StopIntoFile, call.TakeReply(), keep));
+      base::BindOnce(&StopIntoFile, std::move(ending), keep));
 }

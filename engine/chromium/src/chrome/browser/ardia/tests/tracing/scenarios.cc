@@ -27,6 +27,7 @@ void Advance(int ms) {
 
 void Fresh() {
   Controller() = content::TracingController();
+  *base::SequencedTaskRunner::GetCurrentDefault() = {};
   fake::files.clear();
   fake::folders.clear();
   fake::downloads = "/downloads";
@@ -191,6 +192,68 @@ void AStopTheEngineRefusesAnswersNull() {
   Expect(end == kNoPath, "a refused stop answers null");
 }
 
+void AFileThatNeverArrivesAnswersNull() {
+  Fresh();
+  Answers begin, end;
+  Begin(begin);
+  Controller().Confirm();
+  End(end, true);
+  base::ThreadPool::RunAll();
+  Advance(59999);
+  Expect(end.empty(), "the engine gets the full 60 seconds to write the file");
+  Advance(1);
+  Expect(end == kNoPath, "after 60 seconds end answers null");
+  Controller() = content::TracingController();
+  Answers next, next_end;
+  Begin(next);
+  Controller().Confirm();
+  EndAndFinish(next_end, true);
+  Expect(next_end == Answers{std::string("path=/downloads") + kFile}, "a new trace is saved after one that never ended");
+}
+
+void AFileThatArrivesLateIsDeleted() {
+  for (const bool keep : {true, false}) {
+    Fresh();
+    Answers begin, end;
+    Begin(begin);
+    Controller().Confirm();
+    End(end, keep);
+    base::ThreadPool::RunAll();
+    Advance(60000);
+    Controller().Finish();
+    Expect(fake::files.size() == 1, "the engine wrote its file after the limit");
+    base::ThreadPool::RunAll();
+    Expect(fake::files.empty(), "a file that arrives after the limit is deleted");
+    Expect(end == kNoPath, "a late file doesn't answer end again");
+  }
+}
+
+void ASlowFolderCountsTowardsTheLimit() {
+  Fresh();
+  Answers begin, end;
+  Begin(begin);
+  Controller().Confirm();
+  End(end, true);
+  Advance(60000);
+  Expect(end == kNoPath, "a folder that can't be opened in time answers null");
+  base::ThreadPool::RunAll();
+  Expect(Controller().stops_into_file == 1, "the trace is still stopped once the folder opens");
+  Controller().Finish();
+  base::ThreadPool::RunAll();
+  Expect(fake::files.empty() && end.size() == 1, "its late file is deleted without a second answer");
+}
+
+void AnEndedTraceIsAnsweredOnce() {
+  Fresh();
+  Answers begin, end;
+  Begin(begin);
+  Controller().Confirm();
+  EndAndFinish(end, true);
+  Advance(60000);
+  base::ThreadPool::RunAll();
+  Expect(end.size() == 1 && fake::files.size() == 1, "the limit leaves a saved trace alone");
+}
+
 void NoDownloadsFolderStillStops() {
   Fresh();
   Answers begin, end;
@@ -215,6 +278,10 @@ int main() {
   KeepWritesToDownloads();
   DiscardDeletesTheFile();
   AStopTheEngineRefusesAnswersNull();
+  AFileThatNeverArrivesAnswersNull();
+  AFileThatArrivesLateIsDeleted();
+  ASlowFolderCountsTowardsTheLimit();
+  AnEndedTraceIsAnsweredOnce();
   NoDownloadsFolderStillStops();
   if (failures) {
     return 1;

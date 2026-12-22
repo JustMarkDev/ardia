@@ -73,13 +73,6 @@ auto BindOnce(R (*function)(Args...), Bound... bound) {
       });
 }
 
-template <typename Arg>
-OnceClosure BindOnce(OnceCallback<void(Arg)> callback, Arg arg) {
-  return OnceClosure([callback = std::move(callback), arg = std::move(arg)]() mutable {
-    std::move(callback).Run(std::move(arg));
-  });
-}
-
 template <typename F>
 struct Ignoring {
   F function;
@@ -91,18 +84,6 @@ Ignoring<F> IgnoreResult(F function) {
 template <typename F, typename... Bound>
 OnceClosure BindOnce(Ignoring<F> ignoring, Bound... bound) {
   return OnceClosure([ignoring, ... bound = std::move(bound)]() mutable { ignoring.function(std::move(bound)...); });
-}
-
-template <typename Arg>
-std::pair<OnceCallback<void(Arg)>, OnceCallback<void(Arg)>> SplitOnceCallback(OnceCallback<void(Arg)> callback) {
-  auto shared = std::make_shared<std::optional<OnceCallback<void(Arg)>>>(std::move(callback));
-  auto run = [shared](Arg arg) {
-    assert(shared->has_value());
-    auto once = std::move(**shared);
-    shared->reset();
-    std::move(once).Run(std::move(arg));
-  };
-  return {run, run};
 }
 
 template <typename T>
@@ -123,6 +104,7 @@ class TimeDelta {
   int ms_;
 };
 constexpr TimeDelta Milliseconds(int ms) { return TimeDelta(ms); }
+constexpr TimeDelta Seconds(int seconds) { return TimeDelta(seconds * 1000); }
 
 class Time {
  public:
@@ -329,17 +311,19 @@ using Answers = std::deque<std::string>;
 class Reply {
  public:
   explicit Reply(Answers* answers) : answers_(answers) {}
-  Reply(Reply&& other) : answers_(std::exchange(other.answers_, nullptr)) {}
+  Reply(Reply&& other) : answers_(other.answers_), waiting_(std::exchange(other.waiting_, false)) {}
   ~Reply() {
-    if (answers_) answers_->push_back("no reply");
+    if (waiting_) answers_->push_back("no reply");
   }
   void Send(base::DictValue result) {
     assert(fake::on_ui_thread);
-    if (answers_) std::exchange(answers_, nullptr)->push_back(result.text);
+    waiting_ = false;
+    answers_->push_back(result.text);
   }
 
  private:
   Answers* answers_;
+  bool waiting_ = true;
 };
 
 class ArgsCall {
