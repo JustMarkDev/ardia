@@ -260,6 +260,15 @@ test("rust.yml checks the Windows workspace without linking unused test binaries
   assert.match(winRun, /cargo check --locked --workspace --all-targets --all-features/);
   assert.doesNotMatch(winRun, /cargo nextest run[^\n]*--no-run/);
   assert.match(winRun, /cargo nextest run --locked --all-features -p ardia-shell-migration -p ardia-update-verify --config-file \.\.\/\.\.\/\.config\/nextest\.toml --profile ci/);
+  assert.match(winRun, /cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi(?:\s|$)/);
+  assert.doesNotMatch(winRun, /cargo build[^\n]*\bardia-apple-ffi\b/, "core-windows skips compiling the Apple-only static library in release mode");
+  for (const id of ["core-macos", "core-windows"]) {
+    const steps = jobs[id].steps;
+    const startIdx = steps.findIndex((item) => item.name === "Start Toolchain");
+    const cacheIdx = steps.findIndex((item) => item.id === "cache");
+    const joinIdx = steps.findIndex((item) => item.name === "Toolchain");
+    assert.ok(startIdx >= 0 && startIdx < cacheIdx && cacheIdx < joinIdx, `${id} overlaps Rust toolchain setup with target cache restore`);
+  }
   const macSteps = jobs["core-macos"].steps;
   assert.equal(macSteps.some((item) => item.uses?.startsWith("actions/setup-node@")), false, "core-macos does not need Node once hostile inputs run on Linux");
   const buildStep = macSteps.find((item) => item.run?.includes("ardia-apple-ffi"));

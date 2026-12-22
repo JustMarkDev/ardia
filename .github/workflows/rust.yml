@@ -689,6 +689,21 @@ jobs:
           path: ${{ steps.rustup-key.outputs.path }}
           key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
           restore-keys: rust-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-host-${{ steps.rustup-key.outputs.channel }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+      - name: Start Toolchain
+        env:
+          CHANNEL: ${{ steps.rustup-key.outputs.channel }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/core-rustup.log" "$RUNNER_TEMP/core-rustup.status" "$RUNNER_TEMP/core-rustup.status.part"
+          nohup bash -c '
+            rc=0
+            if ! RUSTUP_AUTO_INSTALL=0 rustup run "$CHANNEL" rustc -vV >/dev/null 2>&1; then
+              ../../scripts/ci/rustup.sh toolchain install --profile minimal || rc=$?
+            fi
+            [ "$rc" = 0 ] && rustc --version || rc=$?
+            printf "%s\n" "$rc" >"$RUNNER_TEMP/core-rustup.status.part"
+            mv "$RUNNER_TEMP/core-rustup.status.part" "$RUNNER_TEMP/core-rustup.status"
+          ' >"$RUNNER_TEMP/core-rustup.log" 2>&1 </dev/null &
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -705,14 +720,13 @@ jobs:
         working-directory: .
         run: python3 -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - name: Toolchain
-        env:
-          CHANNEL: ${{ steps.rustup-key.outputs.channel }}
         run: |
           set -euo pipefail
-          if ! RUSTUP_AUTO_INSTALL=0 rustup run "$CHANNEL" rustc -vV >/dev/null 2>&1; then
-            ../../scripts/ci/rustup.sh toolchain install --profile minimal
-          fi
-          rustc --version
+          status="$RUNNER_TEMP/core-rustup.status"
+          until [ -f "$status" ] || (( SECONDS >= 900 )); do sleep 0.2; done
+          [ -f "$RUNNER_TEMP/core-rustup.log" ] && cat "$RUNNER_TEMP/core-rustup.log"
+          [ -f "$status" ] || { echo "::error::Rust toolchain setup timed out"; exit 1; }
+          [ "$(cat "$status")" = 0 ] || { echo "::error::Rust toolchain setup failed"; exit 1; }
       - if: ${{ steps.rustup-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -817,6 +831,21 @@ jobs:
           path: ${{ steps.rustup-key.outputs.path }}
           key: core-rs-rustup-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
           restore-keys: rust-toolchain-v2-${{ runner.os }}-${{ runner.arch }}-host-${{ steps.rustup-key.outputs.channel }}-${{ hashFiles('packages/core-rs/rust-toolchain.toml') }}
+      - name: Start Toolchain
+        env:
+          CHANNEL: ${{ steps.rustup-key.outputs.channel }}
+        run: |
+          set -euo pipefail
+          rm -f "$RUNNER_TEMP/core-rustup.log" "$RUNNER_TEMP/core-rustup.status" "$RUNNER_TEMP/core-rustup.status.part"
+          nohup bash -c '
+            rc=0
+            if ! RUSTUP_AUTO_INSTALL=0 rustup run "$CHANNEL" rustc -vV >/dev/null 2>&1; then
+              ../../scripts/ci/rustup.sh toolchain install --profile minimal || rc=$?
+            fi
+            [ "$rc" = 0 ] && rustc --version || rc=$?
+            printf "%s\n" "$rc" >"$RUNNER_TEMP/core-rustup.status.part"
+            mv "$RUNNER_TEMP/core-rustup.status.part" "$RUNNER_TEMP/core-rustup.status"
+          ' >"$RUNNER_TEMP/core-rustup.log" 2>&1 </dev/null &
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -833,14 +862,13 @@ jobs:
         working-directory: .
         run: python -I scripts/ci/gpui-cache-times.py restore "$GITHUB_SHA" packages/core-rs/target/gpui-source-times.json
       - name: Toolchain
-        env:
-          CHANNEL: ${{ steps.rustup-key.outputs.channel }}
         run: |
           set -euo pipefail
-          if ! RUSTUP_AUTO_INSTALL=0 rustup run "$CHANNEL" rustc -vV >/dev/null 2>&1; then
-            ../../scripts/ci/rustup.sh toolchain install --profile minimal
-          fi
-          rustc --version
+          status="$RUNNER_TEMP/core-rustup.status"
+          until [ -f "$status" ] || (( SECONDS >= 900 )); do sleep 0.2; done
+          [ -f "$RUNNER_TEMP/core-rustup.log" ] && cat "$RUNNER_TEMP/core-rustup.log"
+          [ -f "$status" ] || { echo "::error::Rust toolchain setup timed out"; exit 1; }
+          [ "$(cat "$status")" = 0 ] || { echo "::error::Rust toolchain setup failed"; exit 1; }
       - if: ${{ steps.rustup-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -867,7 +895,7 @@ jobs:
         run: |
           cargo check --locked --workspace --all-targets --all-features
           cargo nextest run --locked --all-features -p ardia-shell-migration -p ardia-update-verify --config-file ../../.config/nextest.toml --profile ci
-          cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi -p ardia-apple-ffi
+          cargo build --locked --release -p ardia-ffi -p ardia-update-ffi -p ardia-import-ffi
       - name: Record cached source timestamps
         if: ${{ steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' }}
         working-directory: .
