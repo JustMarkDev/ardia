@@ -191,6 +191,9 @@ runs:
           if bash "$GITHUB_ACTION_PATH/toolchain.sh" --check; then
             echo "Rust $channel with all requested components and targets is already installed on the runner"
             echo "enabled=false" >> "$GITHUB_OUTPUT"
+            if [ -z "$TOOLCHAIN" ]; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
           fi
           home=${RUSTUP_HOME:-}
@@ -227,7 +230,7 @@ runs:
         path: ${{ steps.rustup-key.outputs.path }}
         key: ${{ steps.rustup-key.outputs.key }}-${{ hashFiles('rust-toolchain.toml') }}
     - name: Start the Rust toolchain install
-      if: inputs.toolchain_started != 'true'
+      if: inputs.toolchain_started != 'true' && steps.rustup-key.outputs.ready != 'true'
       shell: bash
       env:
         TOOLCHAIN: ${{ inputs.toolchain }}
@@ -393,21 +396,24 @@ runs:
       env:
         USE_LLD: ${{ inputs.use_lld }}
         USE_MOLD: ${{ inputs.use_mold }}
+        TOOLCHAIN_READY: ${{ steps.rustup-key.outputs.ready }}
       run: |
         set -euo pipefail
-        log="$RUNNER_TEMP/rust-toolchain.log"
-        status="$RUNNER_TEMP/rust-toolchain.status"
-        deadline=$((SECONDS + 900))
-        until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 1; done
-        [ -f "$log" ] && cat "$log"
-        if [ ! -f "$status" ]; then
-          echo "::error::The Rust toolchain install did not finish in 15 minutes"
-          exit 1
-        fi
-        rc=$(cat "$status")
-        if [ "$rc" != 0 ]; then
-          echo "::error::The Rust toolchain install failed with exit code $rc"
-          exit 1
+        if [ "${TOOLCHAIN_READY:-}" != true ]; then
+          log="$RUNNER_TEMP/rust-toolchain.log"
+          status="$RUNNER_TEMP/rust-toolchain.status"
+          deadline=$((SECONDS + 900))
+          until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 0.2; done
+          [ -f "$log" ] && cat "$log"
+          if [ ! -f "$status" ]; then
+            echo "::error::The Rust toolchain install did not finish in 15 minutes"
+            exit 1
+          fi
+          rc=$(cat "$status")
+          if [ "$rc" != 0 ]; then
+            echo "::error::The Rust toolchain install failed with exit code $rc"
+            exit 1
+          fi
         fi
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         export PATH="$HOME/.cargo/bin:$PATH"
@@ -463,7 +469,7 @@ runs:
         log="$RUNNER_TEMP/metal-toolchain.log"
         status="$RUNNER_TEMP/metal-toolchain.status"
         deadline=$((SECONDS + 900))
-        until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 1; done
+        until [ -f "$status" ] || (( SECONDS > deadline )); do sleep 0.2; done
         [ -f "$log" ] && cat "$log"
         if [ ! -f "$status" ]; then
           echo "::error::The Metal toolchain install did not finish in 15 minutes"

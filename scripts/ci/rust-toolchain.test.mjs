@@ -238,7 +238,7 @@ test("rust-env skips cache I/O only for a verifiable pin with every requested co
   const env = { COMPONENTS: "llvm-tools", TARGET: "aarch64-pc-windows-msvc" };
   const installed = { components: [`rustfmt-${HOST}`, "clippy", `llvm-tools-${HOST}`], targets: [env.TARGET, HOST] };
   const toml = PINNED_TOML + `targets = ["${HOST}"]\n`;
-  assert.deepEqual(keyOutputs(env, toml, installed), { enabled: "false" });
+  assert.deepEqual(keyOutputs(env, toml, installed), { enabled: "false", ready: "true" });
   assert.deepEqual(keyOutputs({ ...env, TOOLCHAIN: "1.100.0" }, null, installed), { enabled: "false" });
   for (const list of ["components", "targets"]) {
     for (const item of installed[list]) {
@@ -248,7 +248,13 @@ test("rust-env skips cache I/O only for a verifiable pin with every requested co
   }
   assert.equal(keyOutputs(env, toml).enabled, "true");
   assert.match(step(/- id: rustup-key\n/).text, /COMPONENTS: \$\{\{ inputs.components \}\}/);
-  assert.match(step(/- id: rustup-cache\n/).text, /if: steps\.rustup-key\.outputs\.enabled == 'true'/);
+  assert.equal(step(/- id: rustup-cache\n/).text.includes("if: steps.rustup-key.outputs.enabled == 'true'"), true);
+  assert.match(step(/name: Start the Rust toolchain install\n/).text, /if: inputs\.toolchain_started != 'true' && steps\.rustup-key\.outputs\.ready != 'true'/);
+  const joinStep = step(/name: Rust toolchain\n/).text;
+  assert.match(joinStep, /TOOLCHAIN_READY: \$\{\{ steps\.rustup-key\.outputs\.ready \}\}/);
+  assert.match(joinStep, /if \[ "\$\{TOOLCHAIN_READY:-\}" != true \]; then/);
+  assert.match(joinStep, /sleep 0\.2/);
+  assert.match(step(/name: Metal toolchain\n/).text, /sleep 0\.2/);
 });
 
 test("the toolchain cache key names the runner, the pinned channel and the target, and jobs that differ only in components share it", () => {
@@ -340,6 +346,34 @@ exit 42
   assert.equal(readFileSync(status, "utf8").trim(), "42");
   assert.match(readFileSync(join(dir, "rust-toolchain.log"), "utf8"), /worker released/);
   assert.match(wait.stdout, /worker released[\s\S]*install failed with exit code 42/);
+});
+
+test("rust-env skips waiting on a background worker when rustup-key already verified the toolchain", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "rust-ready-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeExecutable(join(bin, "rustc"), '#!/bin/bash\necho "rustc 1.100.0 (ready)"\n');
+  const ghPath = join(dir, "github-path");
+  writeFileSync(ghPath, "");
+  const wait = spawnSync("bash", ["--norc", "-c", runBlock(step(/name: Rust toolchain\n/).text)], {
+    cwd: dir,
+    encoding: "utf8",
+    timeout: 5000,
+    env: {
+      PATH: `${bin}:/usr/bin:/bin`,
+      HOME: dir,
+      RUNNER_OS: "macOS",
+      RUNNER_TEMP: dir,
+      GITHUB_PATH: ghPath,
+      TOOLCHAIN_READY: "true",
+      USE_LLD: "false",
+      USE_MOLD: "false",
+    },
+  });
+  assert.equal(wait.status, 0, wait.stderr);
+  assert.match(wait.stdout, /rustc 1\.100\.0 \(ready\)/);
+  assert.match(readFileSync(ghPath, "utf8"), new RegExp(`${dir.replace(/[.+^${}()|[\]\\]/g, "\\$&")}/\\.cargo/bin`));
 });
 
 test("rust-env restores the pinned nextest binary and only saves main push misses", () => {
