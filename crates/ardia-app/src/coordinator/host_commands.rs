@@ -506,7 +506,7 @@ impl AppCoordinator {
         } else if query.is_empty() {
             self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
         } else {
-            self.with_engine_tab(&tab, "find", |engine, id| engine.find(id, &query, forward));
+            self.find_after_keeping_the_field(tab, query, forward);
         }
     }
 
@@ -514,10 +514,11 @@ impl AppCoordinator {
         if !self.webkit_stop_finding(&tab) {
             self.with_engine_tab(&tab, "stop finding", |engine, id| engine.stop_finding(id));
         }
-        self.dispatch(Action::SetFind {
+        let stopped = Action::SetFind {
             tab,
             find: FindState::default(),
-        });
+        };
+        super::new_tab::dispatch(self, stopped);
     }
 
     fn enter_pip(&self, tab: TabId) {

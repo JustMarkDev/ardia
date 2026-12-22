@@ -3,6 +3,12 @@ use ardia_state::actions::Action;
 
 use super::{AppCoordinator, action_name};
 
+pub(super) fn dispatch_from_ui(app: &AppCoordinator, action: Action) {
+    app.note_find_closed(&action);
+    app.show_held_windows_clicked_into(&action);
+    dispatch(app, action);
+}
+
 pub(super) fn dispatch(app: &AppCoordinator, action: Action) {
     if let Action::ActivateTab { tab } = &action {
         crate::launch_journey::note_switch_asked(&app.store.snapshot(), tab);

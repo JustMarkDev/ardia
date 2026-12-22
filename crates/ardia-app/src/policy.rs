@@ -594,6 +594,7 @@ impl AppCoordinator {
             .map(|entry| entry.live.find.clone())
             .unwrap_or_default();
         ardia_ui::host::UiHost::send(self, ardia_ui::HostCommand::StopFinding(tab.clone()));
+        self.forget_find_field(&tab);
         self.dispatch_quietly(ardia_state::Action::SetFind {
             tab,
             find: ardia_state::tabs::FindState {

@@ -31,8 +31,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn dispatch(&self, action: Action) {
-        self.show_held_windows_clicked_into(&action);
-        super::new_tab::dispatch(self, action);
+        super::new_tab::dispatch_from_ui(self, action);
     }
 
     fn conditional_dispatch(&self) -> ardia_ui::host::ConditionalDispatch {

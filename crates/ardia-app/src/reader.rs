@@ -1,22 +1,26 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use ardia_engine::{BrowserEngine, EngineEvent, EngineTabId};
+use ardia_engine::{EngineEvent, EngineTabId};
 use ardia_state::settings::ReaderFont;
 use ardia_state::windows::{Toast, ToastKind};
 use ardia_state::{Action, BrowserState, TabId};
 use ardia_ui::ReaderStatus;
 use ardia_ui::pages::reader::reader_size_index;
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::coordinator::AppCoordinator;
+use crate::page_world::{PageWorld, evaluate_in_world};
 
 pub const INSTALL: &str = include_str!("../assets/reader/install.js");
 pub const READABILITY: &str = include_str!("../assets/reader/readability.js");
 pub const READERABLE: &str = include_str!("../assets/reader/readerable.js");
 
-pub const READER_WORLD: &str = "ardia-reader";
+const READER: PageWorld = PageWorld {
+    name: "ardia-reader",
+    deadline: CALL_DEADLINE,
+};
 pub const CHECK_DELAY: Duration = Duration::from_millis(250);
 pub const RECHECK_AFTER: Duration = Duration::from_millis(1500);
 pub const SYNC_EVERY: Duration = Duration::from_millis(1000);
@@ -169,62 +173,6 @@ pub fn shown_tabs(state: &BrowserState) -> HashSet<TabId> {
     shown
 }
 
-async fn open_world(engine: &dyn BrowserEngine, engine_tab: EngineTabId) -> Option<i64> {
-    let tree = engine
-        .devtools_call(
-            engine_tab,
-            "Page.getFrameTree",
-            Some(json!({})),
-            CALL_DEADLINE,
-        )
-        .await
-        .ok()?;
-    let frame = tree.pointer("/frameTree/frame/id")?.as_str()?.to_owned();
-    let world = engine
-        .devtools_call(
-            engine_tab,
-            "Page.createIsolatedWorld",
-            Some(json!({ "frameId": frame, "worldName": READER_WORLD, "grantUniveralAccess": false })),
-            CALL_DEADLINE,
-        )
-        .await
-        .ok()?;
-    world.get("executionContextId")?.as_i64()
-}
-
-async fn evaluate_in_world(
-    engine: &dyn BrowserEngine,
-    engine_tab: EngineTabId,
-    mut world: Option<i64>,
-    code: &str,
-) -> (Option<Value>, Option<i64>) {
-    for _ in 0..2 {
-        let context = match world.take() {
-            Some(context) => context,
-            None => match open_world(engine, engine_tab).await {
-                Some(context) => context,
-                None => return (None, None),
-            },
-        };
-        let answer = engine
-            .devtools_call(
-                engine_tab,
-                "Runtime.evaluate",
-                Some(json!({ "expression": code, "contextId": context, "returnByValue": true })),
-                CALL_DEADLINE,
-            )
-            .await;
-        match answer {
-            Ok(answer) if answer.get("exceptionDetails").is_none() => {
-                return (answer.pointer("/result/value").cloned(), Some(context));
-            }
-            Ok(_) => return (None, Some(context)),
-            Err(_) => {}
-        }
-    }
-    (None, None)
-}
-
 impl AppCoordinator {
     pub fn reader_status_of(&self, tab: &TabId) -> ReaderStatus {
         self.bridge.lock().readers.status(tab)
@@ -292,7 +240,8 @@ impl AppCoordinator {
         let world = self.bridge.lock().readers.worlds.get(&engine_tab).copied();
         let me = self.weak();
         self.spawn(async move {
-            let (value, world) = evaluate_in_world(engine.as_ref(), engine_tab, world, &code).await;
+            let (value, world) =
+                evaluate_in_world(engine.as_ref(), engine_tab, world, READER, &code).await;
             let Some(me) = me.upgrade() else {
                 return;
             };
@@ -645,6 +594,7 @@ mod tests {
     use ardia_state::ids::IdGen;
     use ardia_state::persistence::session::{LoadOptions, SessionData};
     use ardia_state::windows::WindowKind;
+    use serde_json::json;
 
     use super::*;
 

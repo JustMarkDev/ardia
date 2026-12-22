@@ -147,6 +147,7 @@ pub(crate) struct TabRuntime {
     pub action_states: Option<Arc<crate::extensions::TabActions>>,
     pub media_access: Option<ardia_engine::MediaAccess>,
     pub replace_note: Option<ardia_ui::host::ReplaceNote>,
+    pub find_field: crate::find_replace::FindField,
     link_peek: Option<std::time::Instant>,
 }
 
