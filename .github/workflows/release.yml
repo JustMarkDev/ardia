@@ -610,9 +610,31 @@ jobs:
             /third_party/gpui/*/benches/*.rs
             /packages/ardiacore/prebuilt-engines.tsv
             /packages/ardiacore/prebuilt-engines-mac-x64.tsv
-            /packages/ardiacore/ios/page_script.js
             /packages/core-rs/
+            /scripts/windows/engine/src/ardia/win/BUILD.gn
             /engine/
+            !/engine/ardiacore-linux/*
+            /engine/ardiacore-linux/copies.tsv
+            /engine/ardiacore-linux/src/
+            !/engine/ardiacore-linux/src/*
+            /engine/ardiacore-linux/src/ardia/
+            !/engine/ardiacore-linux/src/ardia/*
+            /engine/ardiacore-linux/src/ardia/*/
+            !/engine/ardiacore-linux/src/ardia/*/*
+            /engine/ardiacore-linux/**/BUILD.gn
+            /engine/ardiacore-linux/**/*.gni
+            !/engine/ardiacore-desktop/*
+            /engine/ardiacore-desktop/src/
+            !/engine/ardiacore-desktop/src/*
+            /engine/ardiacore-desktop/src/ardia/
+            !/engine/ardiacore-desktop/src/ardia/*
+            /engine/ardiacore-desktop/src/ardia/desktop/
+            !/engine/ardiacore-desktop/src/ardia/desktop/*
+            /engine/ardiacore-desktop/src/ardia/desktop/BUILD.gn
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/
+            !/engine/ardiacore-desktop/src/ardia/desktop/renderer/*
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/BUILD.gn
+            /engine/ardiacore-desktop/**/*.gni
       - &mac-zstd
         name: Ensure zstd is available
         run: command -v zstd >/dev/null || brew install -q zstd
@@ -623,6 +645,68 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.preflight.outputs.port_sha }}
           path: gpui
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &release-sources |
+            /*
+            !/apps/videos/
+            !/apps/iphone/
+            !/apps/android/
+            !/apps/dashboard/
+            !/apps/docs/
+            !/apps/site/*
+            /apps/site/src/
+            !/apps/site/src/*
+            /apps/site/src/content/
+            !/apps/site/src/content/*
+            /apps/site/src/content/release-notes/
+            !/engine/ardiacore-linux/*
+            /engine/ardiacore-linux/copies.tsv
+            /engine/ardiacore-linux/src/
+            !/engine/ardiacore-linux/src/*
+            /engine/ardiacore-linux/src/ardia/
+            !/engine/ardiacore-linux/src/ardia/*
+            /engine/ardiacore-linux/src/ardia/*/
+            !/engine/ardiacore-linux/src/ardia/*/*
+            /engine/ardiacore-linux/**/BUILD.gn
+            /engine/ardiacore-linux/**/*.gni
+            !/engine/ardiacore-desktop/*
+            /engine/ardiacore-desktop/src/
+            !/engine/ardiacore-desktop/src/*
+            /engine/ardiacore-desktop/src/ardia/
+            !/engine/ardiacore-desktop/src/ardia/*
+            /engine/ardiacore-desktop/src/ardia/desktop/
+            !/engine/ardiacore-desktop/src/ardia/desktop/*
+            /engine/ardiacore-desktop/src/ardia/desktop/BUILD.gn
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/
+            !/engine/ardiacore-desktop/src/ardia/desktop/renderer/*
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/BUILD.gn
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js
+            /engine/ardiacore-desktop/**/*.gni
+            !/extras/plugins/pdf-viewer/
+            !/infra/
+            !/packages/import/
+            !/packages/phone/
+            !/packages/shaders/
+            !/packages/sync/
+            !/scripts/agent/
+            !/scripts/benchmarks/
+            !/scripts/dmg/
+            !/scripts/linux/*
+            /scripts/linux/ardia-launch
+            /scripts/linux/rpm/
+            !/scripts/windows/*
+            /scripts/windows/sign-update.mjs
+            /scripts/windows/engine/
+            !/scripts/windows/engine/*
+            /scripts/windows/engine/src/
+            !/scripts/windows/engine/src/*
+            /scripts/windows/engine/src/ardia/
+            !/scripts/windows/engine/src/ardia/*
+            /scripts/windows/engine/src/ardia/win/
+            !/scripts/windows/engine/src/ardia/win/*
+            /scripts/windows/engine/src/ardia/win/BUILD.gn
+            !/spec/
       - id: paths
         run: |
           . scripts/lib/releases.sh
@@ -679,16 +763,7 @@ jobs:
         name: Check out release sources during engine and Rust setup
         if: steps.paths.outcome == 'success'
         env:
-          RELEASE_SOURCES: |
-            /*
-            !/apps/videos/
-            !/apps/iphone/
-            !/apps/android/
-            !/apps/dashboard/
-            !/apps/docs/
-            !/extras/plugins/pdf-viewer/
-            !/packages/phone/
-            !/apps/site/public/release-videos/
+          RELEASE_SOURCES: *release-sources
         run: |
           set -euo pipefail
           . .github/release/mac-setup.sh
@@ -1600,6 +1675,9 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.preflight.outputs.port_sha }}
           path: gpui
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *release-sources
       - id: engine
         name: Intel engine
         env:
