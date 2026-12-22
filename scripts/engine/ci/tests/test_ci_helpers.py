@@ -1978,6 +1978,24 @@ class TreePlatformTest(Scratch):
         bad = run(CI / "snapshot_index.py", "index", "--prefix", "engine-linux-arm64-158.0-ab-27", *args, check=False)
         self.assertNotEqual(bad.returncode, 0)
 
+    def test_a_mac_build_that_relinks_nothing_still_dates_the_framework_and_a_failed_one_never_does(self):
+        repo, _ = self.fake_repo()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AC_")}
+        for platform, out in (("mac-arm64", "Release_GN_arm64"), ("mac-x64", "Release_GN_x64")):
+            for code in (0, 1):
+                write(repo / "scripts/agent/engine-build", f"#!/bin/sh\nexit {code}\n", 0o755)
+                root = self.fake_root(f"dated-{platform}-{code}")
+                src = root / "chromium_git/chromium/src"
+                binary = write(src / "out" / out / "Chromium Framework.framework/Versions/A/Chromium Framework", "binary")
+                (binary.parent.parent / "Current").symlink_to("A")
+                source = write(src / "chrome/browser/ardia/BUILD.gn", "changed for Linux")
+                os.utime(binary, (1000, 1000))
+                os.utime(source, (2000, 2000))
+                result = subprocess.run([str(repo / "scripts/engine/ci/tree.sh"), "build", "--platform", platform, "--root", str(root),
+                                         "--budget-minutes", "1"], capture_output=True, text=True, env=env)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertEqual(binary.stat().st_mtime > source.stat().st_mtime, code == 0, (platform, code))
+
     def test_win_seed_and_build_prune_staging_and_mac_build_avoids_duplicate_gn_gen(self):
         repo, log = self.fake_repo()
         logger = f'#!/bin/sh\necho "$(basename "$0") $*" >> {log}\n'
