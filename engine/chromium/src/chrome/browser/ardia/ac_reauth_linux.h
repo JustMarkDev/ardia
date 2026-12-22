@@ -13,11 +13,14 @@ namespace ardia {
 
 void ProbeReauth(base::OnceCallback<void(bool available, std::string reason)> done);
 
+enum class FallbackAnswer { kGranted, kCancelled, kUnavailable };
+
 struct ReauthFallback {
   base::RepeatingCallback<bool()> available;
   base::RepeatingCallback<void(Profile*, const std::u16string& purpose,
-                               base::OnceCallback<void(bool granted, bool cancelled)>)>
+                               base::OnceCallback<void(FallbackAnswer)>)>
       confirm;
+  base::RepeatingCallback<void(Profile*)> cancel;
 };
 
 void SetReauthFallback(ReauthFallback fallback);

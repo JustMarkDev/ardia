@@ -260,17 +260,15 @@ impl AppCoordinator {
             succeeded: Box::new(succeeded),
             fallback: Box::new(fallback),
         };
-        let wanted = profile.clone();
-        self.when_profile_loaded(
-            profile,
-            Box::new(move |me: &AppCoordinator| me.launch_in_installed_app(&wanted, launch)),
-        );
+        self.with_service_profile(profile, move |me, dir| {
+            me.launch_in_installed_app(dir, launch)
+        });
         true
     }
 
-    fn launch_in_installed_app(&self, profile: &ardia_state::ProfileId, launch: AppLaunch) {
-        let (Some(dir), Some(engine)) = (self.service_profile_dir(profile), self.engine()) else {
-            log::debug!("{profile} isn't loaded, so a link stays out of its installed app");
+    fn launch_in_installed_app(&self, dir: Option<String>, launch: AppLaunch) {
+        let (Some(dir), Some(engine)) = (dir, self.engine()) else {
+            log::debug!("a link stays out of its installed app: its profile isn't loaded");
             return (launch.fallback)(self);
         };
         let me = self.weak();

@@ -345,6 +345,7 @@ source_set("ardia") {
     deps += [
       ":engine_dispatch_registry",
       "//chrome/browser:shell_integration",
+      "//chrome/browser/profiles/keep_alive",
       "//components/dbus",
       "//dbus",
       "//ui/aura",

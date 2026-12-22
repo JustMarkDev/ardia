@@ -5,14 +5,23 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+struct ProfileStateBase {
+  virtual ~ProfileStateBase() = default;
+  virtual void WillBeDestroyed() = 0;
+};
 class Profile {
  public:
   bool off_the_record = false;
+  bool waiting_for_first_window = false;
+  int keep_alives = 1;
   bool IsOffTheRecord() const { return off_the_record; }
-  std::map<const void*, std::unique_ptr<struct ProfileStateBase>> states;
-};
-struct ProfileStateBase {
-  virtual ~ProfileStateBase() = default;
+  bool loaded() const { return keep_alives > 0; }
+  void RemoveKeepAlive() {
+    if (--keep_alives > 0) return;
+    for (auto& [key, state] : states) state->WillBeDestroyed();
+    states.clear();
+  }
+  std::map<const void*, std::unique_ptr<ProfileStateBase>> states;
 };
 namespace base {
 struct DictValue {
@@ -45,7 +54,7 @@ class ProfileState : public ProfileStateBase {
  public:
   explicit ProfileState(Profile* profile) : profile_(profile) {}
   Profile* profile() const { return profile_; }
-  void WillBeDestroyed() { Release(); }
+  void WillBeDestroyed() override { Release(); }
 
  protected:
   virtual void Release() {}

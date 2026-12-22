@@ -2,6 +2,7 @@
 #include "chrome/browser/ardia/ac_reauth_linux.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -10,6 +11,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/logging.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_number_conversions.h"
@@ -17,6 +19,8 @@
 #include "base/time/time.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_reauth_linux_policy.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "components/dbus/thread_linux/dbus_thread_linux.h"
 #include "content/public/browser/browser_thread.h"
 #include "dbus/bus.h"
@@ -35,7 +39,20 @@ ReauthFallback& Fallback() {
 }
 
 bool FallbackAvailable() {
-  return Fallback().available && Fallback().confirm && Fallback().available.Run();
+  return Fallback().available && Fallback().confirm && Fallback().cancel &&
+         Fallback().available.Run();
+}
+
+Outcome OutcomeOf(FallbackAnswer answer) {
+  switch (answer) {
+    case FallbackAnswer::kGranted:
+      return Outcome::kGranted;
+    case FallbackAnswer::kCancelled:
+      return Outcome::kCancelled;
+    case FallbackAnswer::kUnavailable:
+      return Outcome::kUnavailable;
+  }
+  return Outcome::kUnavailable;
 }
 
 bool PolkitUnusable(reauth_linux::Availability availability) {
@@ -168,6 +185,15 @@ class ReauthState : public ProfileState {
       Report(purpose, Outcome::kGranted, true);
       return std::move(done).Run(true);
     }
+    std::unique_ptr<ScopedProfileKeepAlive> loaded =
+        ScopedProfileKeepAlive::TryAcquire(
+            profile(), ProfileKeepAliveOrigin::kChromeViewsDelegate);
+    if (!loaded) {
+      LOG(WARNING) << "Ardia reauth: couldn't hold the profile, so nobody was "
+                      "asked";
+      Report(purpose, Outcome::kUnavailable, false);
+      return std::move(done).Run(false);
+    }
     base::WeakPtr<ReauthState> self = weak_factory_.GetWeakPtr();
     Supersede();
     if (!self) {
@@ -178,6 +204,7 @@ class ReauthState : public ProfileState {
       return std::move(done).Run(false);
     }
     const uint64_t generation = ++generation_;
+    keep_loaded_ = std::move(loaded);
     done_ = std::move(done);
     using_fallback_ = false;
     purpose_ = purpose;
@@ -197,6 +224,7 @@ class ReauthState : public ProfileState {
     weak_factory_.InvalidateWeakPtrs();
     CancelPending();
     done_.Reset();
+    keep_loaded_.reset();
     grants_.Clear();
   }
 
@@ -204,15 +232,19 @@ class ReauthState : public ProfileState {
     if (!done_) {
       return;
     }
-    CancelPending();
     ++generation_;
+    CancelPending();
     base::OnceCallback<void(bool)> older = std::move(done_);
+    std::unique_ptr<ScopedProfileKeepAlive> loaded = std::move(keep_loaded_);
     Report(purpose_, Outcome::kCancelled, false);
     using_fallback_ = false;
     std::move(older).Run(false);
   }
 
   void CancelPending() {
+    if (using_fallback_ && Fallback().cancel) {
+      Fallback().cancel.Run(profile());
+    }
     if (!std::exchange(prompting_, false) || !bus_ || cancellation_.empty()) {
       return;
     }
@@ -280,10 +312,8 @@ class ReauthState : public ProfileState {
                        weak_factory_.GetWeakPtr(), generation));
   }
 
-  void FallbackAnswered(uint64_t generation, bool granted, bool cancelled) {
-    Finish(generation, granted     ? Outcome::kGranted
-                       : cancelled ? Outcome::kCancelled
-                                   : Outcome::kDenied);
+  void FallbackAnswered(uint64_t generation, FallbackAnswer answer) {
+    Finish(generation, OutcomeOf(answer));
   }
 
   void Finish(uint64_t generation, Outcome outcome) {
@@ -295,6 +325,7 @@ class ReauthState : public ProfileState {
       grants_.Grant(NowMs());
     }
     base::OnceCallback<void(bool)> done = std::move(done_);
+    std::unique_ptr<ScopedProfileKeepAlive> loaded = std::move(keep_loaded_);
     prompting_ = false;
     cancellation_.clear();
     Report(purpose_, outcome, granted);
@@ -312,6 +343,7 @@ class ReauthState : public ProfileState {
   }
 
   scoped_refptr<dbus::Bus> bus_;
+  std::unique_ptr<ScopedProfileKeepAlive> keep_loaded_;
   base::OnceCallback<void(bool)> done_;
   std::u16string purpose_;
   base::TimeDelta validity_;

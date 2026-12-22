@@ -1515,7 +1515,7 @@ jobs:
                 [ -f "$reauth_package" ] || continue
                 export TMPDIR="$RUNNER_TEMP/reauth-tmp-$format"
                 mkdir -p "$TMPDIR" && chmod 700 "$TMPDIR"
-                reauth_args=(--package "$reauth_package" --out "$RUNNER_TEMP/reauth/$format")
+                reauth_args=(--package "$reauth_package" --out "$RUNNER_TEMP/reauth/$format" --record)
                 reauth_source=engine/ardiacore-linux/src/ardia/linux
                 if [ "$ENGINE_EXACT" != true ] || { [ -f "$reauth_source/ac_linux_password_check.h" ] && [ ! -f "$reauth_source/ac_linux_password_turn.h" ]; }; then
                   reauth_args+=(--allow-lost-answer)

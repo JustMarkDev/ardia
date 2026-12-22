@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { CONTROL_PROTOCOL, RUN_MARKER, SOCKET_NAME, XVFB_ARGS, captureX11Frame, checkLayout, clickX11, encodePng, isTransientStartupTimeout, keysX11, markedEnvirons, resolveAppLayout, seedSession, statusReady, tryConnectUnix, unpackPackage, watchProcessFamily, xDisplayOf } from "./smoke-gpui.mjs";
+import { BUILT_BROWSER, CONTROL_PROTOCOL, PACKAGED_BROWSER, RUN_MARKER, SOCKET_NAME, XVFB_ARGS, XVFB_SCREEN, captureX11Frame, checkLayout, clickX11, encodePng, isTransientStartupTimeout, keysX11, markedEnvirons, recorderCommand, recordingSlot, resolveAppLayout, seedSession, startRecorder, statusReady, tryConnectUnix, unpackPackage, watchProcessFamily, xDisplayOf } from "./smoke-gpui.mjs";
 
-const USAGE = `usage: node scripts/linux/reauth-check.mjs (--app DIR | --package FILE) --out DIR [--no-sandbox] [--allow-lost-answer]
+const USAGE = `usage: node scripts/linux/reauth-check.mjs (--app DIR | --package FILE) --out DIR [--no-sandbox] [--record] [--allow-lost-answer]
 
 Proves a package without the polkit policy asks for the login password before it shows the sync recovery phrase:
 with no system bus, Show Code in Settings › Sync must open "Confirm It's You", and its Cancel button and a wrong password
 must reveal nothing. With ARDIA_LOGIN_PASSWORD set to a throwaway user's login password, which it types for real, that
 password must reveal the code. --allow-lost-answer is for an engine without the fix for #13236: a question its log proves it
-dropped, and the app refused, is a GAP. See scripts/linux/linux-ci.md › Reauth check.`
+dropped after a wrong password, and the app refused, is a GAP. An engine that has the fix gets none, and must
+keep each question open after its last page closes. --record saves reauth-<launch>.mp4 with ffmpeg. See scripts/linux/linux-ci.md › Reauth check.`
 
 export const CONFIRM_TITLE = "Confirm It's You";
 export const LOGIN_PASSWORD_ENV = "ARDIA_LOGIN_PASSWORD";
@@ -27,11 +28,14 @@ export const CODE_BOX = { x: 241, y: 259, width: 188, height: 188 };
 export const OWNER_CHECK = /\[sync\] device owner check[^\n]*/g;
 export const ENGINE_ANSWER = /the engine answered (\w+)/;
 export const LOST_ANSWER = /\[sync\] device owner check refused by the engine on Linux: ac_sync_owner_confirm: no reply$/;
+export const FIX_MARKER = "Ardia reauth: couldn't hold the profile";
+export const HOLD_MS = 20_000;
+export const STEPS = ["cancel", "wrong-password", "login-password"];
 export const GAP_ISSUE = "https://github.com/ardia-browser/ardia/issues/13236";
 const WAIT_MS = 30_000;
 
 export function parseArgs(argv) {
-  const options = { app: null, pkg: null, out: null, noSandbox: false, allowLostAnswer: false };
+  const options = { app: null, pkg: null, out: null, noSandbox: false, record: false, allowLostAnswer: false };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     const value = () => {
@@ -42,6 +46,7 @@ export function parseArgs(argv) {
     else if (flag === "--package") options.pkg = value();
     else if (flag === "--out") options.out = value();
     else if (flag === "--no-sandbox") options.noSandbox = true;
+    else if (flag === "--record") options.record = true;
     else if (flag === "--allow-lost-answer") options.allowLostAnswer = true;
     else throw new Error(`unknown argument ${flag}`);
   }
@@ -72,6 +77,37 @@ export function droppedError(label, { asked, codeShown }) {
   if (codeShown) return new Error(`${label}: the engine dropped the question, but the code was drawn`);
   if (!asked) return new Error(`${label}: the engine dropped the question and "${CONFIRM_TITLE}" never asked again`);
   return Object.assign(new Error(`${label}: the engine dropped the question without answering it, and the app refused`), { dropped: true });
+}
+
+export async function sawSecondDialog(secondDialog, wait) {
+  return secondDialog ? Boolean(await wait(secondDialog)) : false;
+}
+
+export function missingSteps(results) {
+  return STEPS.filter((step) => !results.some((line) => /^(PASS|GAP|SKIP) +(\S+):/.exec(line)?.[2] === step && (step === "login-password" || !line.startsWith("SKIP"))));
+}
+
+export function engineHasFix(runtime, chunk = 1 << 24) {
+  const binary = existsSync(join(runtime, PACKAGED_BROWSER)) ? PACKAGED_BROWSER : BUILT_BROWSER;
+  const fd = openSync(join(runtime, binary), "r");
+  try {
+    const kept = FIX_MARKER.length - 1;
+    const bytes = Buffer.alloc(chunk + kept);
+    for (let held = 0; ; ) {
+      const read = readSync(fd, bytes, held, chunk, null);
+      if (!read) return false;
+      const end = held + read;
+      if (bytes.subarray(0, end).includes(FIX_MARKER)) return true;
+      held = Math.min(kept, end);
+      bytes.copy(bytes, 0, end - held, end);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function gapAllowed({ allowLostAnswer }, runtime) {
+  return allowLostAnswer && !engineHasFix(runtime);
 }
 
 export function gapLine(error, allowed) {
@@ -160,7 +196,9 @@ export async function runCheck(options, env = process.env) {
   let launches = 0;
   let shots = 0;
   let finished = null;
+  const recording = recordingSlot(results);
   const stop = async () => {
+    await recording.settle(false);
     client?.close();
     client = null;
     await family?.stop();
@@ -186,6 +224,8 @@ export async function runCheck(options, env = process.env) {
     if (!CHKPWD_PATHS.some((path) => existsSync(path))) throw new Error(`no unix_chkpwd at ${CHKPWD_PATHS.join(", ")}, so Ardia has no login-password dialog to test`);
     const layout = options.pkg ? unpackPackage(options.pkg, scratch) : resolveAppLayout(options.app);
     checkLayout(layout);
+    const allowGap = gapAllowed(options, layout.runtime);
+    const outlivesPages = engineHasFix(layout.runtime);
     const args = ["--no-onboarding", "--ozone-platform=x11", ...(options.noSandbox ? ["--no-sandbox"] : [])];
 
     const launch = async () => {
@@ -219,6 +259,12 @@ export async function runCheck(options, env = process.env) {
       if (!display) throw new Error("found no X display for Ardia");
       results.push(`PASS  launch ${launches}: Ardia ${hello.version} (${layout.format}) started with the system bus unreachable`);
 
+      if (options.record) {
+        const file = join(options.out, `reauth-${launches}.mp4`);
+        const recorderEnv = { ...process.env, DISPLAY: display.DISPLAY, ...(display.XAUTHORITY ? { XAUTHORITY: display.XAUTHORITY } : {}) };
+        await startRecorder({ ...recorderCommand({ display: display.DISPLAY, size: XVFB_SCREEN, file }), env: recorderEnv, file, log: join(options.out, `recorder-${launches}.log`), onSpawn: recording.hold })
+          .catch((error) => results.push(`INFO  ${error.message}`));
+      }
       const capture = (label) => {
         const image = captureX11Frame(display, join(scratch, "frame.ppm"));
         writeFileSync(join(options.out, `${String(++shots).padStart(2, "0")}-${label}.png`), encodePng(image));
@@ -263,9 +309,9 @@ export async function runCheck(options, env = process.env) {
         clickX11(display, { x: window.x + Math.round(window.width / 2), y: window.y + Math.round(window.height * 0.55) }, 1);
         return { answered, window };
       };
-      const failIfDropped = async (answered, label, asked = () => true) => {
+      const failIfDropped = async (answered, label, secondDialog) => {
         if (!questionDropped({ checks: checks(), answers: answers(), answered })) return;
-        const seen = Boolean(await until(Date.now() + WAIT_MS, asked, alive));
+        const asked = await sawSecondDialog(secondDialog, (probe) => until(Date.now() + WAIT_MS, probe, alive));
         const left = dialog();
         if (left) {
           clickX11(display, { x: left.x + Math.round(left.width / 2), y: left.y + Math.round(left.height * 0.55) }, 1);
@@ -273,30 +319,41 @@ export async function runCheck(options, env = process.env) {
           if (!(await until(Date.now() + WAIT_MS, () => !dialog(), alive))) throw new Error(`${label}: "${CONFIRM_TITLE}" stayed open over the code`);
         }
         const codeShown = await until(Date.now() + 600, () => drawn(`${label}-dropped`), alive);
-        throw droppedError(label, { asked: seen, codeShown });
+        throw droppedError(label, { asked, codeShown });
       };
-      const settle = async (answered, label, want) => {
+      const settle = async (answered, label, want, secondDialog) => {
         if (!(await until(Date.now() + WAIT_MS, () => !dialog() && answers().length > answered, alive))) throw new Error(`${label}: "${CONFIRM_TITLE}" stayed open or the app logged no answer`);
-        await failIfDropped(answered, label);
+        await failIfDropped(answered, label, secondDialog);
         const answer = answers()[answered];
         const code = await until(Date.now() + (want === "Granted" ? WAIT_MS : 600), () => drawn(`${label}-after`), alive);
         if (answer !== want || code !== (want === "Granted")) throw new Error(`${label}: the engine answered ${answer} and the code was ${code ? "" : "not "}drawn`);
       };
-      return { display, alive, call, capture, dialog, answers, type, ask, settle, failIfDropped };
+      const outlivePages = async (answered, label, window) => {
+        if (!outlivesPages) return "";
+        const started = Date.now();
+        await until(started + HOLD_MS, () => answers().length > answered, alive);
+        const held = Math.round((Date.now() - started) / 1000);
+        if (answers().length > answered) throw new Error(`${label}: nobody answered the open question, but after ${held} s the engine answered ${answers()[answered]}`);
+        if (dialog()?.id !== window.id) throw new Error(`${label}: the open question closed by itself within ${held} s`);
+        clickX11(display, { x: window.x + Math.round(window.width / 2), y: window.y + Math.round(window.height * 0.55) }, 1);
+        return `; the question stayed open and unanswered for ${held} s first`;
+      };
+      return { display, alive, call, capture, dialog, answers, type, ask, settle, failIfDropped, outlivePages };
     };
     const quitUnlessGap = async (step) => {
       try {
         await step();
       } catch (error) {
-        const gap = gapLine(error, options.allowLostAnswer);
+        const gap = gapLine(error, allowGap);
         if (!gap) throw error;
         results.push(gap);
         return;
       }
+      if (options.record) await sleep(2000);
       await call("quit");
     };
 
-    let { display, alive, call, capture, dialog, answers, type, ask, settle, failIfDropped } = await launch();
+    let { display, alive, call, capture, dialog, answers, type, ask, settle, failIfDropped, outlivePages } = await launch();
     await quitUnlessGap(async () => {
       let { answered, window } = await ask("cancel");
       clickX11(display, { x: window.x + Math.round(window.width * CANCEL_AT.x), y: window.y + Math.round(window.height * CANCEL_AT.y) }, 1);
@@ -317,24 +374,28 @@ export async function runCheck(options, env = process.env) {
         return found?.id && found.id !== window.id;
       });
       if (!again || again === "answered") throw new Error(`wrong-password: "${CONFIRM_TITLE}" didn't ask again (the engine answered ${answers()[answered] ?? "nothing"})`);
+      const outlived = await outlivePages(answered, "wrong-password", again);
       clickX11(display, { x: again.x + Math.round(again.width / 2), y: again.y + Math.round(again.height * 0.55) }, 1);
       keysX11(display, "Escape");
-      await settle(answered, "wrong-password", "Denied");
-      results.push(`PASS  wrong-password: typing drew ${typed} pixels in the field, Enter made the window ask again, Escape then answered Denied, no code drawn`);
+      await settle(answered, "wrong-password", "Denied", () => again);
+      results.push(`PASS  wrong-password: typing drew ${typed} pixels in the field, Enter made the window ask again, Escape then answered Denied, no code drawn${outlived}`);
     });
 
     if (login) {
-      ({ display, call, type, ask, settle } = await launch());
+      ({ display, call, type, ask, settle, outlivePages } = await launch());
       await quitUnlessGap(async () => {
-        const { answered } = await ask("login-password");
+        const { answered, window } = await ask("login-password");
+        const outlived = await outlivePages(answered, "login-password", window);
         type(login);
         keysX11(display, "Return");
         await settle(answered, "login-password", "Granted");
-        results.push("PASS  login-password: the window closed, the engine answered Granted and the code was drawn");
+        results.push(`PASS  login-password: the window closed, the engine answered Granted and the code was drawn${outlived}`);
       });
     } else {
       results.push(`SKIP  login-password: ${LOGIN_PASSWORD_ENV} is not set`);
     }
+    const missing = missingSteps(results);
+    if (missing.length) throw new Error(`incomplete: no result for ${missing.join(", ")}`);
     return results;
   } catch (error) {
     results.push(`FAIL  ${error.message}`);

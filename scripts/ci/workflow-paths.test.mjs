@@ -2088,6 +2088,15 @@ test("the Linux reauth check allows a dropped question only with an engine that 
   assert.equal(allows("true", []), false, "a checkout without the engine sources proves nothing");
 });
 
+test("the engine fix for #13236 lands with the marker that ends the reauth check's gap", () => {
+  const [, marker] = repoFile("scripts/linux/reauth-check.mjs").match(/^export const FIX_MARKER = "([^"]{20,})";$/m) ?? [];
+  assert.ok(marker, "reauth-check.mjs names the fixed engine's marker");
+  assert.equal(
+    repoFile("engine/chromium/src/chrome/browser/ardia/ac_reauth_linux.cc").includes(marker),
+    existsSync(join(REPO, "engine/ardiacore-linux/src/ardia/linux/ac_linux_password_turn.h")),
+  );
+});
+
 function sparseSelection(t, checkout) {
   const dir = mkdtempSync(join(tmpdir(), "sparse-checkout-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

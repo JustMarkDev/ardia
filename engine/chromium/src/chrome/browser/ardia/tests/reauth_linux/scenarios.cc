@@ -9,11 +9,13 @@
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_reauth.h"
 #include "chrome/browser/ardia/ac_reauth_linux.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "components/dbus/thread_linux/dbus_thread_linux.h"
 #include "content/public/browser/browser_thread.h"
 
 namespace {
 
+using ardia::FallbackAnswer;
 using device_reauth::DeviceAuthSource;
 
 struct Result {
@@ -75,6 +77,7 @@ std::string LastResult() {
 }
 
 void Reset() {
+  ScopedProfileKeepAlive::released.clear();
   dbus::sent_calls.clear();
   ardia::emitted.clear();
   ardiacore::background_instance = false;
@@ -355,18 +358,20 @@ struct FallbackSpy {
   bool available = true;
   int asked = 0;
   std::u16string purpose;
-  base::OnceCallback<void(bool, bool)> answer;
+  base::OnceCallback<void(ardia::FallbackAnswer)> answer;
+  int cancelled = 0;
 };
 
 void InstallFallback(FallbackSpy& spy) {
   ardia::SetReauthFallback({
       base::RepeatingCallback<bool()>([&spy] { return spy.available; }),
-      base::RepeatingCallback<void(Profile*, const std::u16string&, base::OnceCallback<void(bool, bool)>)>(
-          [&spy](Profile*, const std::u16string& purpose, base::OnceCallback<void(bool, bool)> answer) {
+      base::RepeatingCallback<void(Profile*, const std::u16string&, base::OnceCallback<void(ardia::FallbackAnswer)>)>(
+          [&spy](Profile*, const std::u16string& purpose, base::OnceCallback<void(ardia::FallbackAnswer)> answer) {
             ++spy.asked;
             spy.purpose = purpose;
             spy.answer = std::move(answer);
           }),
+      base::RepeatingCallback<void(Profile*)>([&spy](Profile*) { ++spy.cancelled; }),
   });
 }
 
@@ -382,7 +387,7 @@ void LoginPasswordStandsInOnlyWhenPolkitCantAsk() {
   dbus::SentCall check = Take(0);
   Fail(check, "org.freedesktop.PolicyKit1.Error.Failed", "Action dev.ardia.linux.reauthenticate is not registered");
   assert(spy.asked == 1 && spy.purpose == u"see passwords" && !granted.granted);
-  std::move(spy.answer).Run(true, false);
+  std::move(spy.answer).Run(FallbackAnswer::kGranted);
   assert(granted.granted == true && granted.runs == 1);
   assert(LastResult() == "granted" && ardia::emitted.back().values.at("method") == "loginPassword");
   Result remembered;
@@ -397,7 +402,7 @@ void LoginPasswordStandsInOnlyWhenPolkitCantAsk() {
   dbus::SentCall unknown = Take(0);
   Fail(unknown, "org.freedesktop.DBus.Error.ServiceUnknown");
   assert(spy.asked == 2);
-  std::move(spy.answer).Run(false, true);
+  std::move(spy.answer).Run(FallbackAnswer::kCancelled);
   assert(cancelled.granted == false && LastResult() == "cancelled");
 
   Reset();
@@ -407,8 +412,8 @@ void LoginPasswordStandsInOnlyWhenPolkitCantAsk() {
   Request(no_bus, denied);
   Pump();
   assert(spy.asked == 3 && dbus::sent_calls.empty());
-  std::move(spy.answer).Run(false, false);
-  assert(denied.granted == false && LastResult() == "denied");
+  std::move(spy.answer).Run(FallbackAnswer::kUnavailable);
+  assert(denied.granted == false && LastResult() == "unavailable");
 
   Reset();
   Profile polkit_denies;
@@ -432,13 +437,14 @@ void LoginPasswordStandsInOnlyWhenPolkitCantAsk() {
   auto stale = std::move(spy.answer);
   Request(superseded, newer);
   assert(older.granted == false && older.runs == 1);
-  std::move(stale).Run(true, false);
+  assert(spy.cancelled == 1);
+  std::move(stale).Run(FallbackAnswer::kGranted);
   assert(!newer.granted.has_value());
   Pump();
   dbus::SentCall second = Take(1);
   Fail(second, "org.freedesktop.DBus.Error.NameHasNoOwner");
   assert(spy.asked == 5);
-  std::move(spy.answer).Run(true, false);
+  std::move(spy.answer).Run(FallbackAnswer::kGranted);
   assert(newer.granted == true && newer.runs == 1);
 
   Reset();
@@ -469,6 +475,112 @@ void LoginPasswordStandsInOnlyWhenPolkitCantAsk() {
   ardia::SetReauthFallback({});
 }
 
+void AWindowlessProfileStaysLoadedAfterAnswering() {
+  FallbackSpy spy;
+  InstallFallback(spy);
+  Reset();
+  dbus_thread_linux::system_bus->connects = false;
+  Profile profile;
+  profile.waiting_for_first_window = true;
+  Result result;
+  Request(profile, result, 0);
+  Pump();
+  std::move(spy.answer).Run(FallbackAnswer::kCancelled);
+  ScopedProfileKeepAlive::RunReleases();
+  assert(result.granted == false && profile.loaded());
+  ardia::SetReauthFallback({});
+}
+
+void AnUnloadedProfileIsNeverAsked() {
+  Reset();
+  Profile profile;
+  profile.keep_alives = 0;
+  Result result;
+  Request(profile, result);
+  assert(result.runs == 1 && result.granted == false && LastResult() == "unavailable");
+  assert(dbus_thread_linux::system_bus->runner.pending() == 0);
+}
+
+enum class Step { kLastPageCloses, kReleasesRun, kNewerRequest, kGrant, kCancel, kFail, kLateGrant };
+
+void Walk(const std::vector<Step>& steps) {
+  FallbackSpy spy;
+  InstallFallback(spy);
+  Reset();
+  dbus_thread_linux::system_bus->connects = false;
+  Profile profile;
+  Result results[2];
+  base::OnceCallback<void(FallbackAnswer)> late;
+  int asked = 1;
+  bool page_open = true;
+  std::optional<bool> expected[2];
+  Request(profile, results[0], 0);
+  Pump();
+  for (const Step step : steps) {
+    const int current = asked - 1;
+    const auto answer = [&](FallbackAnswer with, bool granted) {
+      if (!spy.answer) return;
+      std::move(spy.answer).Run(with);
+      expected[current] = granted;
+    };
+    switch (step) {
+      case Step::kLastPageCloses:
+        if (std::exchange(page_open, false)) profile.RemoveKeepAlive();
+        break;
+      case Step::kReleasesRun:
+        ScopedProfileKeepAlive::RunReleases();
+        break;
+      case Step::kNewerRequest:
+        if (asked == 2 || !profile.loaded()) break;
+        if (spy.answer) {
+          late = std::move(spy.answer);
+          expected[0] = false;
+        }
+        asked = 2;
+        Request(profile, results[1], 0);
+        Pump();
+        break;
+      case Step::kGrant:
+        answer(FallbackAnswer::kGranted, true);
+        break;
+      case Step::kCancel:
+        answer(FallbackAnswer::kCancelled, false);
+        break;
+      case Step::kFail:
+        answer(FallbackAnswer::kUnavailable, false);
+        break;
+      case Step::kLateGrant:
+        if (late) std::move(late).Run(FallbackAnswer::kGranted);
+        break;
+    }
+    for (int i = 0; i < asked; ++i) {
+      assert(results[i].granted == expected[i]);
+      assert(results[i].runs == (expected[i] ? 1 : 0));
+    }
+    if (!expected[asked - 1]) assert(profile.loaded());
+  }
+  ScopedProfileKeepAlive::RunReleases();
+  assert(profile.keep_alives == (page_open ? 1 : 0) + (expected[asked - 1] ? 0 : 1));
+  if (profile.loaded()) {
+    profile.keep_alives = 1;
+    profile.RemoveKeepAlive();
+  }
+  ScopedProfileKeepAlive::released.clear();
+  ardia::SetReauthFallback({});
+}
+
+void EveryOrderOfPageClosesAndAnswersReachesTheRequestThatAsked() {
+  constexpr int kSteps = 7;
+  constexpr int kDepth = 5;
+  int total = 1;
+  for (int i = 0; i < kDepth; ++i) total *= kSteps;
+  for (int order = 0; order < total; ++order) {
+    std::vector<Step> steps;
+    for (int i = 0, rest = order; i < kDepth; ++i, rest /= kSteps) steps.push_back(static_cast<Step>(rest % kSteps));
+    Walk(steps);
+  }
+}
+
 }
 
 int main(int argc, char**) {
@@ -487,5 +599,8 @@ int main(int argc, char**) {
   UnconnectedBusIsUnavailable();
   ProbeNeverPromptsAndExplainsUnavailability();
   LoginPasswordStandsInOnlyWhenPolkitCantAsk();
+  AWindowlessProfileStaysLoadedAfterAnswering();
+  AnUnloadedProfileIsNeverAsked();
+  EveryOrderOfPageClosesAndAnswersReachesTheRequestThatAsked();
   std::puts("reauth scenarios passed");
 }

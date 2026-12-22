@@ -338,18 +338,23 @@ missing socket, turns Sync on through Settings search and opens Connect Another 
 "Confirm It's You" (`xwininfo -name`) three times: its Cancel button must log the engine's `Denied` and leave the
 code's box dark; a wrong password must make it ask again in a new window, then Escape must log `Denied`; and with `ARDIA_LOGIN_PASSWORD`, the
 password must log `Granted` and draw the code. CI gives its throwaway runner user a random password for that last case
-(`chpasswd`); never set it for a real account, since it is typed for real. Without it the case reports `SKIP`. That case runs in a second launch with its own profile: after a wrong password, a
-later reauth in the same launch can lose its answer (#12259).
+(`chpasswd`); never set it for a real account, since it is typed for real. Without it the case reports `SKIP`. That case runs in a second launch with its own profile.
 
 Engines without the fix for #13236 can drop an open question when their last page closes, and the app then refuses. CI passes
 `--allow-lost-answer` for them: when the package's engine isn't this commit's own, or this commit's engine sources lack
 `ac_linux_password_turn.h`, which the fix adds. The check then reports `GAP`, with a warning and a line in the job summary, only
-if the log shows `ac_sync_owner_confirm: no reply` right before `Denied`, no code is drawn and the dialog did ask again. Anything
-else still fails, and with a fixed engine so does a dropped question.
+if the log shows `ac_sync_owner_confirm: no reply` right before `Denied`, no code is drawn and it saw the dialog ask again. Only
+a wrong password makes the dialog ask again, so a question dropped after Cancel or the right password fails. A fixed engine gets
+no `GAP` whatever CI passes: the check looks for `FIX_MARKER`, a string the fix adds, in the packaged engine. Every step needs a
+result line, or the run fails as incomplete.
+
+With a fixed engine, the second dialog after a wrong password and the one for the right password must also stay open
+for 20 s and still take an answer. The engine's last page, uBlock Origin's, closes 10 s after its last use, and engines without
+the fix dropped the question 12.6 to 16.2 s after launch.
 
 A Show Code that opens no window fails, saying whether the owner check answered without asking (the app asking
 polkit alone, or an engine that can't show the dialog: #10233) or never ran (the click missed because the Settings
-layout moved). It writes a capture per step beside `reauth-check.md`, `results.json` and `ardia.log`. Not covered: a
+layout moved). It writes a capture per step, and with `--record` a video per launch, beside `reauth-check.md`, `results.json` and `ardia.log`. Not covered: a
 system bus with polkit running but no policy, the polkit prompt of a `.deb` or `.rpm` install, closing the dialog
 through a window manager, and a mounted AppImage (the check runs the extracted `AppRun`).
 

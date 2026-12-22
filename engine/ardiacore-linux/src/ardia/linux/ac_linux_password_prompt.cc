@@ -1,6 +1,6 @@
 #include "ardia/linux/ac_linux_password_prompt.h"
 
-#include <map>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -9,6 +9,7 @@
 #include "ardia/linux/ac_linux_app_host.h"
 #include "ardia/linux/ac_linux_password_check.h"
 #include "ardia/linux/ac_linux_password_field.h"
+#include "ardia/linux/ac_linux_password_turn.h"
 #include "ardia/linux/ac_linux_secret_text.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
@@ -66,14 +67,22 @@ std::string WaitText(int64_t wait_ms) {
   return " Wait " + base::NumberToString((wait_ms + 999) / 1000) + " seconds, then try again.";
 }
 
-class Confirmation;
+void Finish(Profile* profile, uint64_t request, Next next);
 
-std::map<Profile*, std::unique_ptr<Confirmation>>& Pending() {
-  static base::NoDestructor<std::map<Profile*, std::unique_ptr<Confirmation>>> pending;
-  return *pending;
+FallbackAnswer AnswerFor(Next next) {
+  switch (next) {
+    case Next::kGranted:
+      return FallbackAnswer::kGranted;
+    case Next::kCancelled:
+      return FallbackAnswer::kCancelled;
+    case Next::kIgnore:
+    case Next::kAskAgain:
+    case Next::kCheck:
+    case Next::kUnavailable:
+      return FallbackAnswer::kUnavailable;
+  }
+  return FallbackAnswer::kUnavailable;
 }
-
-void Finish(Profile* profile, bool granted, bool cancelled);
 
 views::Widget* ParentFor(Profile* profile) {
   views::Widget* parent = nullptr;
@@ -90,23 +99,29 @@ views::Widget* ParentFor(Profile* profile) {
 class Confirmation : public views::WidgetObserver {
  public:
   Confirmation(Profile* profile,
+               uint64_t request,
                std::u16string purpose,
-               base::OnceCallback<void(bool, bool)> done)
-      : profile_(profile), purpose_(std::move(purpose)), done_(std::move(done)) {}
+               base::OnceCallback<void(FallbackAnswer)> done)
+      : profile_(profile), request_(request), purpose_(std::move(purpose)), done_(std::move(done)) {}
 
   ~Confirmation() override {
     weak_factory_.InvalidateWeakPtrs();
     Close();
   }
 
-  base::OnceCallback<void(bool, bool)> TakeDone() { return std::move(done_); }
+  base::OnceCallback<void(FallbackAnswer)> Retire() {
+    turn_.Withdrawn();
+    weak_factory_.InvalidateWeakPtrs();
+    profile_ = nullptr;
+    return std::move(done_);
+  }
 
   void Show(const std::string& problem) {
     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
     const bool own_window = ardiacore::LinuxAppHostActive();
     views::Widget* parent = own_window ? nullptr : ParentFor(profile_);
     if (!own_window && (!parent || parent->IsClosed() || parent->is_destroying())) {
-      return Finish(profile_, false, false);
+      return End(turn_.CouldNotShow());
     }
     delegate_ = std::make_unique<views::DialogDelegate>();
     delegate_->SetOwnershipOfNewWidget(views::Widget::InitParams::CLIENT_OWNS_WIDGET);
@@ -120,7 +135,7 @@ class Confirmation : public views::WidgetObserver {
     text += base::UTF8ToUTF16(problem.empty() ? "Enter the password you use to log in to this computer." : problem);
     auto field = std::make_unique<PasswordField>(u"Login password");
     if (!field->usable()) {
-      return Finish(profile_, false, false);
+      return End(turn_.CouldNotShow());
     }
     const views::LayoutProvider* layout = views::LayoutProvider::Get();
     gfx::Insets sides = layout->GetInsetsMetric(views::INSETS_DIALOG);
@@ -152,6 +167,12 @@ class Confirmation : public views::WidgetObserver {
   void OnWidgetDestroyed(views::Widget* widget) override { Forced(); }
 
  private:
+  void End(Next next) {
+    if (next != Next::kIgnore) {
+      Finish(profile_, request_, next);
+    }
+  }
+
   void Close() {
     observation_.Reset();
     if (field_) {
@@ -165,9 +186,9 @@ class Confirmation : public views::WidgetObserver {
   void Forced() {
     observation_.Reset();
     field_ = nullptr;
-    if (!checking_) {
+    if (const Next next = turn_.Closed(); next != Next::kIgnore) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&Finish, profile_.get(), false, true));
+          FROM_HERE, base::BindOnce(&Confirmation::End, weak_factory_.GetWeakPtr(), next));
     }
   }
 
@@ -181,22 +202,31 @@ class Confirmation : public views::WidgetObserver {
     observation_.Reset();
     Close();
     if (!accepted) {
-      return Finish(profile_, false, true);
-    }
-    if (!password) {
-      return Show("That password is too long to check.");
-    }
-    if (std::optional<std::string> problem = UnusablePassword(password->view())) {
-      return Show(*problem);
-    }
-    if (const int64_t wait = TheThrottle().WaitMs(NowMs()); wait > 0) {
-      return Show("Too many wrong passwords." + WaitText(wait));
+      return End(turn_.Closed());
     }
     const Checker& checker = TheChecker();
-    if (!checker.helper || !checker.user) {
-      return Finish(profile_, false, false);
+    const int64_t wait = TheThrottle().WaitMs(NowMs());
+    std::string problem;
+    Submission submission = Submission::kReady;
+    if (!password) {
+      problem = "That password is too long to check.";
+      submission = Submission::kUnusable;
+    } else if (std::optional<std::string> unusable = UnusablePassword(password->view())) {
+      problem = *unusable;
+      submission = Submission::kUnusable;
+    } else if (wait > 0) {
+      problem = "Too many wrong passwords." + WaitText(wait);
+      submission = Submission::kTooSoon;
+    } else if (!checker.helper || !checker.user) {
+      submission = Submission::kNoHelper;
     }
-    checking_ = true;
+    const Next next = turn_.Submitted(submission);
+    if (next == Next::kAskAgain) {
+      return Show(problem);
+    }
+    if (next != Next::kCheck) {
+      return End(next);
+    }
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
@@ -206,57 +236,64 @@ class Confirmation : public views::WidgetObserver {
               return RunHelper(helper, user, password->view());
             },
             *checker.helper, *checker.user, std::move(password)),
-        base::BindOnce(&Confirmation::Checked, weak_factory_.GetWeakPtr()));
+        base::BindOnce(&Confirmation::Checked, weak_factory_.GetWeakPtr(), turn_.check()));
   }
 
-  void Checked(Verdict verdict) {
-    checking_ = false;
-    if (verdict == Verdict::kMatch) {
+  void Checked(uint64_t check, Verdict verdict) {
+    const Next next = turn_.Checked(check, verdict);
+    if (next == Next::kGranted) {
       TheThrottle().NoteRight();
-      return Finish(profile_, true, false);
     }
-    if (verdict == Verdict::kMismatch) {
+    if (next == Next::kAskAgain) {
       TheThrottle().NoteWrong(NowMs());
       return Show("That isn't your login password." + WaitText(TheThrottle().WaitMs(NowMs())));
     }
-    Finish(profile_, false, false);
+    End(next);
   }
 
   raw_ptr<Profile> profile_;
+  const uint64_t request_;
   std::u16string purpose_;
-  base::OnceCallback<void(bool, bool)> done_;
+  base::OnceCallback<void(FallbackAnswer)> done_;
   std::unique_ptr<views::DialogDelegate> delegate_;
   std::unique_ptr<views::Widget> widget_;
   raw_ptr<PasswordField> field_ = nullptr;
-  bool checking_ = false;
+  PromptTurn turn_;
   base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{this};
   base::WeakPtrFactory<Confirmation> weak_factory_{this};
 };
 
-void Finish(Profile* profile, bool granted, bool cancelled) {
-  auto& pending = Pending();
-  const auto found = pending.find(profile);
-  if (found == pending.end()) {
+PendingPrompts<Profile, Confirmation>& Pending() {
+  static base::NoDestructor<PendingPrompts<Profile, Confirmation>> pending;
+  return *pending;
+}
+
+void Finish(Profile* profile, uint64_t request, Next next) {
+  std::unique_ptr<Confirmation> confirmation = Pending().Take(profile, request);
+  if (!confirmation) {
     return;
   }
-  std::unique_ptr<Confirmation> confirmation = std::move(found->second);
-  pending.erase(found);
-  base::OnceCallback<void(bool, bool)> done = confirmation->TakeDone();
+  base::OnceCallback<void(FallbackAnswer)> done = confirmation->Retire();
   base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(confirmation));
   if (done) {
-    std::move(done).Run(granted, cancelled);
+    std::move(done).Run(AnswerFor(next));
   }
+}
+
+void Cancel(Profile* profile) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  Finish(profile, Pending().Current(profile), Next::kCancelled);
 }
 
 void Confirm(Profile* profile,
              const std::u16string& purpose,
-             base::OnceCallback<void(bool, bool)> done) {
+             base::OnceCallback<void(FallbackAnswer)> done) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  Finish(profile, false, true);
-  auto confirmation = std::make_unique<Confirmation>(profile, purpose, std::move(done));
-  Confirmation* shown = confirmation.get();
-  Pending()[profile] = std::move(confirmation);
-  shown->Show(std::string());
+  Cancel(profile);
+  const uint64_t request = Pending().NextRequest();
+  Pending()
+      .Open(profile, request, std::make_unique<Confirmation>(profile, request, purpose, std::move(done)))
+      ->Show(std::string());
 }
 
 bool Available() {
@@ -278,7 +315,8 @@ void InstallReauthFallback() {
         return found;
       }),
       base::BindOnce([](Checker found) { TheChecker() = std::move(found); }));
-  ardia::SetReauthFallback({base::BindRepeating(&Available), base::BindRepeating(&Confirm)});
+  ardia::SetReauthFallback({base::BindRepeating(&Available), base::BindRepeating(&Confirm),
+                            base::BindRepeating(&Cancel)});
 }
 
 }
