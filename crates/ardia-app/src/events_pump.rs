@@ -3611,6 +3611,9 @@ fn open_request_id(event: &EngineEvent) -> Option<String> {
 }
 
 #[cfg(test)]
+mod batch_model_tests;
+
+#[cfg(test)]
 mod batch_tests {
     use super::{PageBatch, PageUpdate, TabId};
 

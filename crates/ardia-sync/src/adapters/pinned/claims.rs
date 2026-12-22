@@ -21,7 +21,7 @@ pub fn pair_up<L, R>(
     same: impl Fn(&L, &R) -> bool,
 ) -> Vec<(usize, usize)> {
     let mut taken = vec![false; locals.len()];
-    let mut pairs = Vec::new();
+    let mut pairs = Vec::with_capacity(locals.len().min(remotes.len()));
     for (r, remote) in remotes.iter().enumerate() {
         if let Some(l) = (0..locals.len()).find(|&l| !taken[l] && same(&locals[l], remote)) {
             taken[l] = true;

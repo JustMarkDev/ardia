@@ -1,0 +1,25 @@
+{
+  "kani": "0.68.0",
+  "suites": [
+    { "name": "desktop-transitions", "manifest": "crates/ardia-ui/proofs/Cargo.toml", "root": "crates/ardia-ui/proofs/lib.rs", "jobs": 1 },
+    { "name": "app", "manifest": "crates/ardia-app/proofs/Cargo.toml", "root": "crates/ardia-app/proofs/lib.rs", "jobs": 2 },
+    { "name": "app-hotkeys", "file": "crates/ardia-app/proofs/global_shortcuts.rs", "batch": "small" },
+    { "name": "app-pressure", "file": "crates/ardia-app/proofs/pressure_budget.rs", "batch": "small" },
+    { "name": "app-told-saves", "file": "crates/ardia-app/proofs/told_saves.rs", "batch": "small" },
+    { "name": "bookmark-fragments", "file": "crates/ardia-app/src/bookmark_merge/fragment.rs", "batch": "small" },
+    { "name": "engine-memory", "manifest": "crates/ardia-engine/proofs/Cargo.toml", "root": "crates/ardia-engine/proofs/lib.rs", "jobs": 2, "batch": "small" },
+    { "name": "first-responder", "file": "third_party/gpui/gpui_macos/proofs/first_responder.rs", "batch": "small" },
+    { "name": "group-unload", "file": "crates/ardia-state/proofs/unload.rs", "batch": "small" },
+    { "name": "state", "packages": ["ardia-state"], "jobs": 2 },
+    { "name": "sync-merge", "packages": ["ardia-sync-merge", "ardia-sync-protocol"], "jobs": 2 },
+    { "name": "sync-adapters", "packages": ["ardia-sync"] },
+    { "name": "webkit", "packages": ["ardia-webkit"] },
+    { "name": "profile", "packages": ["ardia-profile"], "jobs": 1 },
+    { "name": "browsing", "packages": ["ardia-browsing-core", "ardia-omnibox"], "jobs": 2 },
+    { "name": "engine-ipc", "packages": ["ardia-engine-ipc"], "jobs": 2 },
+    { "name": "storage", "packages": ["ardia-storage", "ardia-fs"], "jobs": 2 },
+    { "name": "foundations", "packages": ["ardia-units", "ardia-motion", "ardia-theme", "ardia-platform", "ardia-doctor", "ardia-flight-recorder"], "jobs": 2 },
+    { "name": "crypto", "workspace": "packages/core-rs", "packages": ["ardia-crypto", "ardia-import-core"], "features": ["ed25519"], "jobs": 2 },
+    { "name": "sync-core", "workspace": "packages/core-rs", "packages": ["ardia-sync-core"], "jobs": 2 }
+  ]
+}

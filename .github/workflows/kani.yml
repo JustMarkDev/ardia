@@ -8,7 +8,10 @@ on:
       - "third_party/gpui/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "scripts/ci/kani*"
       - ".github/workflows/kani.yml"
+  schedule:
+    - cron: "37 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -46,76 +49,54 @@ jobs:
             const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
             await vouch.gate({ github, context, core });
 
-  compile:
-    name: Kani proofs compile (${{ matrix.group }})
+  plan:
+    name: which proofs run
     needs: gate
     if: ${{ !cancelled() && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - group: proof crates
-            inputs: Cargo.toml crates third_party/gpui
-          - group: workspace crates
-            inputs: >-
-              Cargo.toml Cargo.lock packages/core-rs crates/ardia-browsing-core crates/ardia-content-rules crates/ardia-doctor
-              crates/ardia-engine crates/ardia-engine-ipc crates/ardia-flight-recorder crates/ardia-fs crates/ardia-motion
-              crates/ardia-omnibox crates/ardia-platform crates/ardia-profile crates/ardia-state crates/ardia-storage
-              crates/ardia-sync crates/ardia-sync-merge crates/ardia-sync-protocol crates/ardia-telemetry crates/ardia-theme
-              crates/ardia-units crates/ardia-webkit
-    env:
-      RUSTC_WRAPPER: ""
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 2
           filter: blob:none
-      - id: scope
-        name: Can this change affect these proofs
+      - name: Every proof belongs to a suite
+        run: node scripts/ci/kani.mjs check
+      - id: plan
+        name: Suites this change can affect
         env:
-          INPUTS: ${{ matrix.inputs }}
+          BASE: ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '--all' }}
         run: |
-          read -ra inputs <<<"$INPUTS"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- .github/workflows/kani.yml "${inputs[@]}"; then
-            echo "Nothing these proofs build from changed."
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
+          read -ra scope <<<"$BASE"
+          jobs="$(node scripts/ci/kani.mjs plan "${scope[@]}")"
+          echo "jobs=$jobs" | tee -a "$GITHUB_OUTPUT"
+
+  prove:
+    name: Kani (${{ matrix.job.name }})
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.jobs != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        job: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          filter: blob:none
       - name: Install Kani
-        if: steps.scope.outputs.run == 'true'
         run: |
           cargo install --locked --version "$KANI_VERSION" kani-verifier
           cargo kani setup
-      - name: Compile the proof crates and standalone proofs
-        if: steps.scope.outputs.run == 'true' && matrix.group == 'proof crates'
+      - name: Prove
+        env:
+          SUITES: ${{ matrix.job.suites }}
         run: |
-          for manifest in $(git ls-files 'crates/*/proofs/Cargo.toml'); do
-            echo "== $manifest"
-            cargo kani --manifest-path "$manifest" -Z stubbing --only-codegen --target-dir "$RUNNER_TEMP/kani"
-          done
-          standalone=(
-            crates/ardia-app/proofs/global_shortcuts.rs
-            crates/ardia-app/proofs/pressure_budget.rs
-            crates/ardia-app/proofs/told_saves.rs
-            crates/ardia-app/src/bookmark_merge/fragment.rs
-            crates/ardia-state/proofs/unload.rs
-            third_party/gpui/gpui_macos/proofs/first_responder.rs
-          )
-          for file in "${standalone[@]}"; do
-            echo "== $file"
-            RUSTFLAGS="--edition=2024 -Copt-level=1" kani --only-codegen --target-dir "$RUNNER_TEMP/kani-file" "$file"
-          done
-      - name: Compile the proofs in packages/core-rs
-        if: steps.scope.outputs.run == 'true' && matrix.group == 'workspace crates'
-        working-directory: packages/core-rs
-        run: cargo kani -p ardia-crypto -p ardia-import-core -p ardia-sync-core --features ardia-crypto/ed25519 -Z stubbing --only-codegen --target-dir "$RUNNER_TEMP/kani-core"
-      - name: Compile the proofs in the workspace
-        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' && matrix.group == 'workspace crates' }}
-        run: |
-          cargo kani -Z stubbing --only-codegen --target-dir "$RUNNER_TEMP/kani" \
-            -p ardia-browsing-core -p ardia-doctor -p ardia-engine-ipc -p ardia-flight-recorder -p ardia-fs -p ardia-motion \
-            -p ardia-omnibox -p ardia-platform -p ardia-profile -p ardia-state -p ardia-storage -p ardia-sync \
-            -p ardia-sync-merge -p ardia-sync-protocol -p ardia-theme -p ardia-units -p ardia-webkit
+          read -ra suites <<<"$SUITES"
+          node scripts/ci/kani.mjs run "${suites[@]}" --summary "$GITHUB_STEP_SUMMARY"

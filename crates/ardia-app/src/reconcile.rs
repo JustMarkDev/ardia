@@ -1,3 +1,4 @@
+mod placement;
 mod reload;
 
 use std::collections::{HashMap, HashSet};
@@ -16,6 +17,7 @@ use ardia_ui::UtilityWindowKind;
 use serde_json::{Value, json};
 
 use crate::coordinator::{AppCoordinator, Applied, HostedWindow, ShellEffect};
+use placement::{Placement, Refusal, Refused, Slot};
 
 const PROFILE_ATTEMPTS: u32 = 3;
 const WINDOW_ATTEMPTS: u32 = 2;
@@ -107,10 +109,6 @@ fn spend_tab_switch(
     }
 }
 
-const PAGE_SLOT_ATTEMPTS: u32 = 3;
-const PAGE_SLOT_ATTACH_WAITS: u32 = 100;
-const PAGE_SLOT_RETRY_DELAY: Duration = Duration::from_millis(50);
-const PAGE_SLOT_SLOW_ATTACH_DELAY: Duration = Duration::from_secs(1);
 const BUSY_ADOPTION_RETRY: Duration = Duration::from_millis(32);
 
 fn is_still_opening(problem: &EngineError) -> bool {
@@ -136,85 +134,23 @@ fn is_waiting_for_attach(problem: &EngineError) -> bool {
     matches!(problem, EngineError::Failed(message) if message.contains("waiting for the app to attach"))
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) enum SlotPlacement {
-    #[default]
-    Hidden,
-    Placed(SlotTarget),
-    Pending {
-        target: Option<SlotTarget>,
-        attempts: u32,
-        waits: u32,
-        retry_at: Instant,
-    },
-}
-
-impl SlotPlacement {
-    pub(crate) fn is_visible(&self) -> bool {
-        matches!(self, Self::Placed(_))
-    }
-
-    pub(crate) fn retry_at(&self) -> Option<Instant> {
-        match *self {
-            Self::Pending {
-                attempts, retry_at, ..
-            } if attempts < PAGE_SLOT_ATTEMPTS => Some(retry_at),
-            _ => None,
+impl Refused for EngineError {
+    fn refusal(&self) -> Refusal {
+        if self.is_gone() || is_still_opening(self) {
+            Refusal::NothingToPlace
+        } else if is_waiting_for_attach(self) {
+            Refusal::WaitingForAttach
+        } else {
+            Refusal::Failed
         }
     }
-
-    pub(crate) fn needs_retry(&self) -> bool {
-        self.retry_at().is_some()
-    }
-
-    pub(crate) fn try_update(
-        &mut self,
-        target: Option<SlotTarget>,
-        now: Instant,
-        apply: impl FnOnce(Option<Rect>) -> Result<(), EngineError>,
-    ) -> Option<Result<(), EngineError>> {
-        let (attempts, waits) = match self {
-            Self::Hidden if target.is_none() => return None,
-            Self::Placed(placed) if target.as_ref() == Some(placed) => return None,
-            Self::Pending {
-                target: pending,
-                attempts,
-                waits,
-                retry_at,
-            } if *pending == target => {
-                if *attempts >= PAGE_SLOT_ATTEMPTS || now < *retry_at {
-                    return None;
-                }
-                (*attempts, *waits)
-            }
-            _ => (0, 0),
-        };
-        let outcome = apply(target.as_ref().map(|target| target.frame));
-        *self = match (&outcome, target) {
-            (Ok(()), Some(placed)) => Self::Placed(placed),
-            (Ok(()), None) => Self::Hidden,
-            (Err(problem), _) if problem.is_gone() || is_still_opening(problem) => Self::Hidden,
-            (Err(problem), target) if is_waiting_for_attach(problem) => Self::Pending {
-                target,
-                attempts,
-                waits: waits.saturating_add(1),
-                retry_at: now
-                    + if waits < PAGE_SLOT_ATTACH_WAITS {
-                        PAGE_SLOT_RETRY_DELAY
-                    } else {
-                        PAGE_SLOT_SLOW_ATTACH_DELAY
-                    },
-            },
-            (Err(_), target) => Self::Pending {
-                target,
-                attempts: attempts.saturating_add(1),
-                waits,
-                retry_at: now + PAGE_SLOT_RETRY_DELAY,
-            },
-        };
-        Some(outcome)
-    }
 }
+
+impl Slot for SlotTarget {
+    type Error = EngineError;
+}
+
+pub(crate) type SlotPlacement = Placement<SlotTarget>;
 
 pub(crate) enum ExpectedProfile {
     Regular(String),
@@ -1019,8 +955,8 @@ impl AppCoordinator {
             let Some(placement) = placed.get_mut(&tab) else {
                 continue;
             };
-            match placement.try_update(None, now, |frame| {
-                engine.set_tab_slot(engine_window, tab, frame, &[])
+            match placement.try_update(None, now, |target| {
+                engine.set_tab_slot(engine_window, tab, target.map(|target| target.frame), &[])
             }) {
                 Some(Ok(())) | None => {}
                 Some(Err(problem)) if problem.is_gone() => {}
@@ -1054,8 +990,13 @@ impl AppCoordinator {
                 frame,
                 holes: tab_holes.clone(),
             };
-            match placement.try_update(Some(target), now, |frame| {
-                engine.set_tab_slot(engine_window, tab, frame, &tab_holes)
+            match placement.try_update(Some(target), now, |target| {
+                engine.set_tab_slot(
+                    engine_window,
+                    tab,
+                    target.map(|target| target.frame),
+                    &tab_holes,
+                )
             }) {
                 Some(Ok(())) => {
                     if !was_visible {
@@ -4932,6 +4873,10 @@ mod little_frame_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::placement::{
+        PAGE_SLOT_ATTACH_WAITS, PAGE_SLOT_ATTEMPTS, PAGE_SLOT_RETRY_DELAY,
+        PAGE_SLOT_SLOW_ATTACH_DELAY,
+    };
     use super::*;
     use crate::control_scope::ControlScope;
     use crate::tab_lifecycle::tests::World;
@@ -4961,7 +4906,7 @@ mod tests {
         assert!(!placement.is_visible());
         assert_eq!(
             placement.try_update(Some(frame.into()), now, |req| {
-                assert_eq!(req, Some(frame));
+                assert_eq!(req.map(|target| target.frame), Some(frame));
                 Ok(())
             }),
             Some(Ok(()))
@@ -5032,7 +4977,7 @@ mod tests {
         }
         assert_eq!(
             placement.try_update(Some(frame.into()), now, |req| {
-                assert_eq!(req, Some(frame));
+                assert_eq!(req.map(|target| target.frame), Some(frame));
                 Ok(())
             }),
             Some(Ok(()))

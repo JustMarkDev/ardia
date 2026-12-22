@@ -7,6 +7,10 @@ use serde_json::{Map, Value, json};
 #[cfg(unix)]
 use crate::plugins::beneath::Folder;
 
+mod sources;
+
+use sources::{PackageSource, package_sources};
+
 #[cfg(unix)]
 struct PackageFolder(Folder);
 
@@ -356,26 +360,6 @@ fn is_placeholder(value: Option<&Value>) -> bool {
         .is_some_and(|text| text.starts_with("__MSG_") && text.ends_with("__"))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PackageSource {
-    Listed,
-    Bundled,
-    Store,
-}
-
-fn package_sources(
-    has_listed_path: bool,
-    bundled_blocker: bool,
-) -> impl Iterator<Item = PackageSource> {
-    [
-        has_listed_path.then_some(PackageSource::Listed),
-        bundled_blocker.then_some(PackageSource::Bundled),
-        Some(PackageSource::Store),
-    ]
-    .into_iter()
-    .flatten()
-}
-
 fn listed_messages(folder: &Path) -> Option<Map<String, Value>> {
     let folder = PackageFolder::open(folder)?;
     let manifest = load_object(&folder, "manifest.json")?;
@@ -430,30 +414,6 @@ fn localized_listing_in(
         }
     }
     listed
-}
-
-#[cfg(kani)]
-#[kani::proof]
-#[kani::unwind(5)]
-fn the_bundled_blocker_folder_is_read_before_the_store_and_only_for_the_blocker() {
-    let has_listed_path: bool = kani::any();
-    let bundled_blocker: bool = kani::any();
-    let mut sources = package_sources(has_listed_path, bundled_blocker);
-    let first = sources.next();
-    let second = sources.next();
-    let third = sources.next();
-    assert!(sources.next().is_none());
-    let order = [first, second, third];
-    let position = |wanted: PackageSource| order.iter().position(|seen| *seen == Some(wanted));
-    assert!(position(PackageSource::Store).is_some());
-    assert_eq!(position(PackageSource::Listed).is_some(), has_listed_path);
-    assert_eq!(position(PackageSource::Bundled).is_some(), bundled_blocker);
-    if has_listed_path {
-        assert_eq!(first, Some(PackageSource::Listed));
-    }
-    if let Some(bundled) = position(PackageSource::Bundled) {
-        assert!(bundled < position(PackageSource::Store).unwrap());
-    }
 }
 
 const LISTED_TEXT: [&str; 2] = ["name", "description"];

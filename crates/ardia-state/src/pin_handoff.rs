@@ -244,60 +244,6 @@ impl<P: Clone> PinHandoffs<P> {
     }
 }
 
-#[cfg(kani)]
-#[kani::proof]
-#[kani::unwind(8)]
-#[kani::stub(std::hash::RandomState::new, crate::proofs::hash_seed)]
-#[kani::stub(<std::hash::RandomState as std::hash::BuildHasher>::build_hasher, crate::proofs::hasher)]
-fn finishing_a_capture_only_clears_its_own_handoff() {
-    use crate::windows::{BrowserWindow, WindowKind};
-    let target = WindowId::new("t");
-    let request = HandoffRequest {
-        token: kani::any(),
-        family: "f".into(),
-        copy: TabId::new("b"),
-        target: target.clone(),
-        source: WindowId::new("s"),
-        holder: TabId::new("a"),
-        on_screen: true,
-        before: BrowserWindow::new(
-            target.clone(),
-            WindowKind::Main,
-            crate::ProfileId::new("p"),
-            0,
-        )
-        .into(),
-    };
-    let mut handoffs = PinHandoffs::<u8>::default();
-    let pending = kani::any();
-    handoffs.pending.insert(request.family.clone(), pending);
-    let current = kani::any();
-    handoffs.latest_in.insert(
-        target.clone(),
-        PendingSelection {
-            request: HandoffRequest {
-                token: current,
-                ..request.clone()
-            },
-            revision: 0,
-            moved_on: kani::any(),
-        },
-    );
-    let bridged = kani::any();
-    handoffs.bridge(
-        &HandoffRequest {
-            token: bridged,
-            ..request.clone()
-        },
-        1,
-    );
-    handoffs.settle(&request);
-    assert_eq!(handoffs.pending.is_empty(), pending == request.token);
-    assert_eq!(handoffs.latest_in.is_empty(), current == request.token);
-    assert_eq!(handoffs.unbridge(&request), bridged == request.token);
-    assert_eq!(handoffs.bridged(&request.source), bridged != request.token);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +252,54 @@ mod tests {
 
     fn shared() -> BrowserState {
         crate::pin_share::tests::two_windows()
+    }
+
+    #[test]
+    fn finishing_a_capture_only_clears_its_own_handoff() {
+        use crate::windows::{BrowserWindow, WindowKind};
+        let target = WindowId::new("t");
+        let before = BrowserWindow::new(
+            target.clone(),
+            WindowKind::Main,
+            crate::ProfileId::new("p"),
+            0,
+        );
+        for tokens in 0..3u64.pow(4) {
+            for moved_on in [false, true] {
+                let [finished, pending, current, bridged] =
+                    [1, 3, 9, 27].map(|place| tokens / place % 3);
+                let request = HandoffRequest {
+                    token: finished,
+                    family: "f".into(),
+                    copy: TabId::new("b"),
+                    target: target.clone(),
+                    source: WindowId::new("s"),
+                    holder: TabId::new("a"),
+                    on_screen: true,
+                    before: Arc::new(before.clone()),
+                };
+                let of = |token| HandoffRequest {
+                    token,
+                    ..request.clone()
+                };
+                let mut handoffs = PinHandoffs::<u8>::default();
+                handoffs.pending.insert(request.family.clone(), pending);
+                handoffs.latest_in.insert(
+                    target.clone(),
+                    PendingSelection {
+                        request: of(current),
+                        revision: 0,
+                        moved_on,
+                    },
+                );
+                handoffs.bridge(&of(bridged), 1);
+                handoffs.settle(&request);
+                assert_eq!(handoffs.pending.is_empty(), pending == finished);
+                assert_eq!(handoffs.latest_in.is_empty(), current == finished);
+                assert_eq!(handoffs.unbridge(&request), bridged == finished);
+                assert_eq!(handoffs.bridged(&request.source), bridged != finished);
+            }
+        }
     }
 
     #[test]
