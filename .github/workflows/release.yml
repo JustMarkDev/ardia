@@ -216,7 +216,7 @@ jobs:
           raw_runs=$(cat "$pf/checks")
           [ "$(cat "$pf/checks.rc")" = 0 ] || fail "couldn't read the checks of the port commit $GPUI_REF: $raw_runs"
           filter_runs() {
-            awk -F'\t' -v self_id="${GITHUB_RUN_ID:-}" -v rel="$1 $(tr '\n' ' ' <<<"$2") $(tr '\n' ' ' <<<"$3")" 'BEGIN { n = split(rel, a, " "); for (i = 1; i <= n; i++) if (a[i] != "") skip[a[i]] = 1; if (self_id != "") skip[self_id] = 1 } NF >= 4 { id = $1 + 0; name = $4; url = $5; if (name == "evaluate" || name == "Land gate" || name == "Command") next; if (match(url, /\/actions\/runs\/[0-9]+/)) { rid = substr(url, RSTART + 14, RLENGTH - 14); if (rid in skip) next } if (!(name in best_id) || id > best_id[name]) { best_id[name] = id; best_line[name] = $2 " " $3 " " name } } END { for (name in best_line) print best_line[name] }' <<<"$4"
+            awk -F'\t' -v self_id="${GITHUB_RUN_ID:-}" -v rel="$1 $(tr '\n' ' ' <<<"$2") $(tr '\n' ' ' <<<"$3")" 'BEGIN { n = split(rel, a, " "); for (i = 1; i <= n; i++) if (a[i] != "") skip[a[i]] = 1; if (self_id != "") skip[self_id] = 1 } NF >= 4 { id = $1 + 0; name = $4; url = $5; if (name == "evaluate" || name == "Land gate" || name == "Command" || name == "labels" || name == "Delete the scratch branch") next; if (match(url, /\/actions\/runs\/[0-9]+/)) { rid = substr(url, RSTART + 14, RLENGTH - 14); if (rid in skip) next } if (!(name in best_id) || id > best_id[name]) { best_id[name] = id; best_line[name] = $2 " " $3 " " name } } END { for (name in best_line) print best_line[name] }' <<<"$4"
           }
           runs=$(filter_runs "$release_runs" "$scheduled_runs" "$shepherd_runs" "$raw_runs")
           failed=$(awk '/^completed / && !/^completed (success|skipped|neutral) /' <<<"$runs")

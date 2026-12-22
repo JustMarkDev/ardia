@@ -538,6 +538,8 @@ test("release preflight evaluates only the latest check run per name and ignores
       "100\tcompleted\tfailure\tGPUI crates",
       "150\tcompleted\tcancelled\tCommand",
       "250\tcompleted\tsuccess\tCommand",
+      "260\tqueued\tnull\tDelete the scratch branch",
+      "261\tqueued\tnull\tlabels",
       "300\tcompleted\tcancelled\tevaluate",
       "301\tin_progress\tnull\tLand gate",
       "302\tcompleted\tfailure\tsweep\thttps://github.com/ardia-browser/ardia/actions/runs/9302/job/1",
