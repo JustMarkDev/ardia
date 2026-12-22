@@ -30,6 +30,8 @@ inline constexpr char kScreenshotQueueFull[] = "too many screenshots in flight";
 inline constexpr char kScreenshotQueueTimedOut[] =
     "timed out waiting for a screenshot slot";
 inline constexpr char kScreenshotTimedOut[] = "timed out";
+inline constexpr char kScreenshotSurfaceCopyFailed[] =
+    "the page's surface couldn't be copied";
 inline constexpr char kScreenshotCancelled[] = "cancelled";
 
 inline constexpr int64_t kMaxScreenshotPixels = 40'000'000;

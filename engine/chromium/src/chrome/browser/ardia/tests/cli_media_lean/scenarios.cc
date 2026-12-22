@@ -741,6 +741,64 @@ void TestOffscreenCdpScreenshotKeepsTheQueueCap() {
   base::OneShotTimer::ClearAll();
 }
 
+void TestAnUncopyableSurfaceIsNeverForwardedToChromium() {
+  for (content::Visibility visibility :
+       {content::Visibility::HIDDEN, content::Visibility::OCCLUDED}) {
+    content::RenderFrameHost main_rfh;
+    main_rfh.token = "MAIN_STUCK";
+    content::WebContents wc;
+    wc.main_frame = &main_rfh;
+    wc.view.view_bounds = gfx::Rect(0, 0, 800, 600);
+    wc.visibility = visibility;
+    int copies = 0;
+    wc.view.copy_handler = [&](const gfx::Rect&, const gfx::Size&)
+        -> content::CopyFromSurfaceResult {
+      ++copies;
+      return base::unexpected(content::CopyFromSurfaceError::kTimeout);
+    };
+    content::DevToolsAgentHost host;
+    host.contents = &wc;
+    content::DevToolsAgentHost::g_instance = &host;
+    ardia::StubTab() = &wc;
+    ardia::CdpSession::Forwarded().clear();
+
+    std::optional<int> session;
+    ardia::ArgsCall open;
+    open.args_.Set("owner", std::string("cdp-owner"))
+        .Set("tab", 1)
+        .Set("scope", std::string("full"));
+    open.reply_.on_ok = [&](base::DictValue value) {
+      session = value.FindInt("session");
+    };
+    ac_cli_devtools_open(open);
+    CHECK(session.has_value());
+
+    std::optional<base::DictValue> sent;
+    std::optional<std::string> failed;
+    SendCdpScreenshot(*session, &sent, &failed);
+    CommitNextFrame(main_rfh);
+    CommitNextFrame(main_rfh);
+    base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+    CHECK(copies == 2);
+    CHECK(ardia::CdpSession::Forwarded().empty());
+    CHECK(!sent.has_value());
+    CHECK(failed == std::string("the page's surface couldn't be copied (timeout)"));
+    CHECK(ardia::ScreenshotSlotsInUseForTesting() == 0);
+
+    ardia::CloseAllCliDevToolsSessions();
+    base::SequencedTaskRunner::GetCurrentDefault()->Drain();
+    CHECK(ardia::LiveCliDevToolsSessions() == 0);
+    content::DevToolsAgentHost::g_instance = nullptr;
+    ardia::StubTab() = nullptr;
+    base::OneShotTimer::ClearAll();
+  }
+  CHECK(ardia::ScreenshotFailureIsFinal(
+      "the page's surface couldn't be copied (timeout)"));
+  CHECK(ardia::ScreenshotFailureIsFinal(
+      "the page's surface couldn't be copied (empty)"));
+  CHECK(!ardia::ScreenshotFailureIsFinal("the tab lost its page view"));
+}
+
 void TestScreenshotMaxEdgeAndFreshFrame() {
   {
     const gfx::Size out =
@@ -1649,6 +1707,7 @@ int main() {
   TestDiscardedPresentationNeverEnablesReuse();
   TestAResizeNeedsAPresentationAtTheNewGeometry();
   TestOffscreenCdpScreenshotKeepsTheQueueCap();
+  TestAnUncopyableSurfaceIsNeverForwardedToChromium();
   TestConcurrentMaxSizeScreenshotsShareOneBudget();
   TestSmallScreenshotsRunBesideEachOtherWithinTheBudget();
   TestDroppedCopyCallbackCannotStrandASlot();

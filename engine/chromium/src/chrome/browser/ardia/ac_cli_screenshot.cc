@@ -427,7 +427,7 @@ class ScreenshotJob : public content::WebContentsObserver {
         retried_ = true;
         return RequestFrame();
       }
-      return Fail("the page's surface couldn't be copied (" +
+      return Fail(std::string(kScreenshotSurfaceCopyFailed) + " (" +
                   (error.empty() ? std::string("empty") : error) + ")");
     }
     if (instant_attempted_) {
@@ -582,7 +582,8 @@ size_t ScreenshotSlotsInUseForTesting() { return ActiveScreenshots(); }
 bool ScreenshotFailureIsFinal(std::string_view error) {
   return error == kScreenshotTooBig || error == kScreenshotQueueFull ||
          error == kScreenshotQueueTimedOut || error == kScreenshotTimedOut ||
-         error == kScreenshotCancelled;
+         error == kScreenshotCancelled ||
+         error.starts_with(kScreenshotSurfaceCopyFailed);
 }
 
 void CaptureTabScreenshot(content::WebContents* contents,
