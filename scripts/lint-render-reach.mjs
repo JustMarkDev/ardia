@@ -2,7 +2,8 @@
 // Usage: node scripts/lint-render-reach.mjs [--depth N] [--json] [paths...]
 // Reports blocking calls (file and socket I/O, fsync, path stats, keychain, channel waits, block_on, sleeps)
 // that main-thread code reaches through same-crate calls, N levels deep (default 4). Roots are render bodies,
-// window-open paths and every function taking &mut App, &mut Window or &mut Context<..>; listener and foreground
+// window-open paths, every method of the UiHost the views call while they draw (coordinator/ui_host.rs) and every
+// function taking &mut App, &mut Window or &mut Context<..>; listener and foreground
 // closures are followed, background closures (background_spawn, thread::spawn, thread_under, unblock) are not.
 // Accepted findings live in tools/lint-rules/reach-allow.txt as "<file>::<function> <reason>"; on a full scan an
 // entry that matches nothing is an error, so the list only shrinks.
@@ -16,6 +17,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const reachConfig = join(root, "tools/lint-rules/reach-sgconfig.yml");
 const allowFile = join(root, "tools/lint-rules/reach-allow.txt");
 const rootName = /^(render|render_root|open_(\w+_)?window(_\w+)?)$/;
+const hostImplementation = "crates/ardia-app/src/coordinator/ui_host.rs";
 const maxCandidates = 4;
 
 function parseArgs(argv) {
@@ -25,7 +27,7 @@ function parseArgs(argv) {
     if (arg === "--depth") options.depth = Number(argv[++index] ?? 4);
     else if (arg === "--json") options.json = true;
     else if (arg === "--help" || arg === "-h") {
-      process.stdout.write(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 8).map((line) => line.replace(/^\/\/ ?/, "")).join("\n") + "\n");
+      process.stdout.write(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 9).map((line) => line.replace(/^\/\/ ?/, "")).join("\n") + "\n");
       process.exit(0);
     } else options.paths.push(arg);
   }
@@ -180,7 +182,7 @@ async function main() {
   let frontier = [];
   for (const fns of index.byFile.values()) {
     for (const fn of fns) {
-      if (rootName.test(fn.name) || uiRoots.has(fn.key)) {
+      if (rootName.test(fn.name) || uiRoots.has(fn.key) || fn.file === hostImplementation) {
         reached.set(fn.key, { fn, depth: 0, via: null });
         frontier.push(fn);
       }

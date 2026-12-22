@@ -1125,7 +1125,7 @@ impl UiHost for AppCoordinator {
     }
 
     fn installed_app(&self, tab_id: &TabId) -> Option<String> {
-        self.installed_app_for(tab_id).map(|app| app.name)
+        self.shown_installed_app(tab_id).map(|app| app.name)
     }
 
     fn note_system_dark(&self, dark: bool) {

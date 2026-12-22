@@ -5,3 +5,16 @@ crates/ardia-app/src/plugins/v3/image_loader/file.rs::load_bounded_file_bytes ru
 crates/ardia-app/src/recorder/macos.rs::make_writer one unlink of Ardia's own scratch recording file when the user starts a recording, beside the AVAssetWriter AppKit needs on the main thread
 crates/ardia-ui/src/import/mod.rs::import_safari_export one stat of the path the user just picked in the open panel, before the import moves to its worker
 crates/ardia-ui/src/onboarding/mod.rs::refresh_tiles a stat per known browser bundle when the import source list changes, at most once per host import signal
+crates/ardia-app/src/automation_rules.rs::stamp_of one stat of the approvals file when the user approves or removes an automation rule in Settings
+crates/ardia-app/src/automations.rs::recent_link_apps one stat of link-sources.json while the Settings Automations page builds its app picker; the file is read only after it changed (#13194)
+crates/ardia-app/src/bookmark_actions.rs::export_bookmarks_of one write to the file the user just picked in the save panel (#13194)
+crates/ardia-app/src/ipc_wire.rs::answer_parsed a name match only: share_tab_with calls AppCoordinator::answer_request, not the socket thread's answer_request that waits here
+crates/ardia-app/src/meadow/mod.rs::write_page writes the bundled page once, when the user opens it
+crates/ardia-app/src/remote_control_host/store.rs::load_store read once per launch, when the user turns program control or its plugin on (#13194)
+crates/ardia-app/src/report_local.rs::app_files lists Ardia's own reports when the user exports a local copy in Settings (#13194)
+crates/ardia-app/src/report_local.rs::collect reads Ardia's own reports when the user exports a local copy in Settings (#13194)
+crates/ardia-app/src/settings_services.rs::export_bookmarks_for_settings one write to the file the user just picked in the save panel (#13194)
+crates/ardia-app/src/settings_services.rs::export_local_copy writes the local copy the user asked for in Settings (#13194)
+crates/ardia-app/src/settings_services.rs::reset_install_id removes Ardia's own local report folder when the user resets the install ID in Settings
+crates/ardia-app/src/settings_services.rs::import_passwords_csv reads the CSV the user just picked in the open panel (#13194)
+crates/ardia-app/src/system_probe/linux.rs::is_flatpak one stat of /.flatpak-info, an in-memory file of the sandbox

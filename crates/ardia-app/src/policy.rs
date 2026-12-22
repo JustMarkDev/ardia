@@ -712,7 +712,7 @@ impl AppCoordinator {
                     && (t.url.starts_with("http://") || t.url.starts_with("https://"))
             }),
             "openInApp" => tab.is_some_and(|t| {
-                !t.profile_id.is_incognito() && self.installed_app_for(&t.id).is_some()
+                !t.profile_id.is_incognito() && self.shown_installed_app(&t.id).is_some()
             }),
             "capture" | "captureVisiblePage" => tab.is_some_and(|t| {
                 crate::capture::captures_frames(&t.url) && self.engine_tab(&t.id).is_some()
