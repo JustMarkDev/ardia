@@ -920,6 +920,7 @@ test("page overlay keyframes follow both recordings' actions despite unequal RPC
       },
       connectSocket: async () => ({
         request: async (_id, method) => {
+          if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
           if (method === "status") return { started: true, windows: 1 };
           if (method === "input" || method === "new_tab") clock += latency;
           return {};
@@ -992,6 +993,7 @@ test("page-loading opens the slow page it serves for each side and closes it aft
       },
       connectSocket: async () => ({
         request: async (_id, method, params) => {
+          if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
           if (method === "status") return { started: true, windows: 1 };
           if (method === "new_tab") opened.push(params);
           return {};
@@ -1364,7 +1366,7 @@ test("a keyframe timed past the last written frame of a static ending is taken f
         writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), "mock");
       },
       connectSocket: async () => ({
-        request: async (_id, method) => (method === "status" ? { started: true, windows: 1 } : {}),
+        request: async (_id, method) => ({ hello: { app: "Ardia" }, status: { started: true, windows: 1 } })[method] ?? {},
         close: () => {},
       }),
       listPids: () => [],
@@ -1414,7 +1416,7 @@ test("executePlan fails loudly when ffmpeg writes no keyframe instead of reporti
           writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), "mock");
         },
         connectSocket: async () => ({
-          request: async (_id, method) => (method === "status" ? { started: true, windows: 1 } : {}),
+          request: async (_id, method) => ({ hello: { app: "Ardia" }, status: { started: true, windows: 1 } })[method] ?? {},
           close: () => {},
         }),
         listPids: () => [],

@@ -2269,7 +2269,7 @@ test("Mac launch and smoke checkouts contain their harnesses without build or pa
   const { jobs } = YAML.parse(workflow("release.yml"));
   const checkout = (id) => jobs[id].steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
   const selected = sparseSelection(t, checkout);
-  const shared = ["scripts/lib/releases.sh", "scripts/lib/launchservices.sh", "scripts/lib/instance.mjs", "scripts/lib/launchEnv.mjs", "scripts/lib/pid.mjs"];
+  const shared = ["scripts/lib/releases.sh", "scripts/lib/launchservices.sh", "scripts/lib/control-start.mjs", "scripts/lib/instance.mjs", "scripts/lib/launchEnv.mjs", "scripts/lib/pid.mjs"];
   const launch = [...shared, "version.env", "scripts/release.sh", "scripts/lib/paths.sh", "scripts/release/lib.sh", "scripts/release/engine-checks.sh",
     "scripts/release/launch-check.sh", "scripts/release/artifact-entry-fetch.mjs", "scripts/release/gpui-premain-dylibs.mjs", "scripts/verify-packaged-features.mjs", relative(REPO, CHECK_CLIENT_SOURCE).replaceAll("\\", "/")];
   const smoke = [...shared, ".claude/skills", ".github/release/signing.sh", "scripts/ci/ensure-timeout.sh", "scripts/release/keychains.sh",
@@ -5685,4 +5685,35 @@ test("Verus and Kani use parallel checkouts and Verus caches tools with blobless
   const verify = steps.find((s) => s.name === "Verify every Verus crate and require a justified trust account");
   assert.match(verify.run, /manifests="\$\(git grep --cached -l '\^\\\[package\\\.metadata\\\.verus\\\]'/);
   assert.match(verify.run, /\[ ! -f "\$manifest" \]/);
+});
+
+test("a job that checks out only listed files gets every module its scripts import", () => {
+  const importsOf = (path) => [...repoFile(path).matchAll(/^(?:import|export) (?:[^;"'`]*? from )?"(\.{1,2}\/[^"]+)"/gm)].map((match) => posix.join(posix.dirname(path), match[1]));
+  const missing = new Set();
+  let checked = 0;
+  for (const name of readdirSync(join(REPO, ".github/workflows")).filter((file) => file.endsWith(".yml"))) {
+    for (const [job, { steps = [] }] of Object.entries(YAML.parse(workflow(name), { merge: true }).jobs ?? {})) {
+      const checkouts = steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
+      const lists = checkouts.map((step) => step.with?.["sparse-checkout"]).filter(Boolean);
+      if (!lists.length || lists.length < checkouts.length || checkouts.some((step) => step.with["sparse-checkout-cone-mode"] !== false)) continue;
+      const entries = lists.join("\n").split("\n").map((line) => line.trim().replace(/^\//, "")).filter(Boolean);
+      const has = (path) => entries.some((entry) => globToRegExp(entry.endsWith("/") ? `${entry}**` : entry).test(path));
+      const run = steps.map((step) => step.run ?? "").join("\n");
+      const started = [...run.matchAll(/\bnode (?:--test )?(scripts\/[\w./-]+\.mjs)/g)].map((match) => match[1]);
+      const scripts = new Set([...entries.filter((entry) => /^[\w./-]+(?<!\.test)\.mjs$/.test(entry)), ...started].filter((path) => has(path) && existsSync(join(REPO, path))));
+      const seen = new Set();
+      const follow = (path) => {
+        if (seen.has(path) || !statSync(join(REPO, path), { throwIfNoEntry: false })?.isFile()) return;
+        seen.add(path);
+        for (const next of importsOf(path)) {
+          if (!has(next)) missing.add(`${name} ${job}: ${path} imports ${next}`);
+          follow(next);
+        }
+      };
+      for (const path of scripts) follow(path);
+      checked += scripts.size;
+    }
+  }
+  assert.ok(checked > 10, `only ${checked} scripts were followed`);
+  assert.deepEqual([...missing].sort(), []);
 });

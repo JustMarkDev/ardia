@@ -391,12 +391,15 @@ try {
   $script:writer.NewLine = "`n"
   $script:reader = New-Object System.IO.StreamReader($pipe, $utf8, $false, 4096, $true)
 
-  $hello = Invoke-Control "hello" @{ protocol = 4 }
+  $hello = $null
+  while (-not $hello) {
+    try { $hello = Invoke-Control "hello" @{ protocol = 4 } } catch { if ("$_" -notmatch "Ardia didn't answer in time" -or (Get-Date) -ge $deadline) { throw } }
+  }
   if ($hello.app -ne "Ardia") { throw "hello returned app='$($hello.app)'" }
   $statusDeadline = (Get-Date).AddSeconds(30)
   $status = $null
   while ((Get-Date) -lt $statusDeadline) {
-    $status = Invoke-Control "status" @{}
+    try { $status = Invoke-Control "status" @{} } catch { if ("$_" -notmatch "Ardia didn't answer in time") { throw } }
     if ($status.started -and $status.windows -ge 1) { break }
     Wait-Pumping 100
   }

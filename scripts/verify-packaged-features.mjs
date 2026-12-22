@@ -8,6 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { START_LIMIT_MS, statusReady } from "./lib/control-start.mjs";
 
 const USAGE = `usage: node scripts/verify-packaged-features.mjs --app PATH --out DIR [options]
 
@@ -1164,9 +1165,12 @@ async function launchScratch(options, scratch) {
   return endpoints.value;
 }
 
-async function waitStarted(control) {
-  await control.call("hello", { protocol: CONTROL_PROTOCOL });
-  const started = await pollUntil(() => control.call("status", {}), { timeoutMs: 60_000, everyMs: 250, settled: (status) => status?.started && status.windows >= 1, fatal: permanentControlError });
+export async function waitStarted(control, { now = Date.now, wait = sleep } = {}) {
+  const deadline = now() + START_LIMIT_MS;
+  const answered = (method, params, settled) => pollUntil(() => control.call(method, params), { timeoutMs: Math.max(0, deadline - now()), everyMs: 250, settled, fatal: permanentControlError, now, wait });
+  const hello = await answered("hello", { protocol: CONTROL_PROTOCOL }, Boolean);
+  if (!hello.settled) throw new Error(`Ardia never answered hello: ${hello.error?.message ?? "no reply"}`);
+  const started = await answered("status", {}, statusReady);
   if (!started.settled) throw new Error(`Ardia never reported a started window: ${started.error?.message ?? JSON.stringify(started.value)}`);
 }
 

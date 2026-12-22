@@ -6,7 +6,8 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { INJECTION_ENTITLEMENTS, prepareApp } from "../lib/app-copy.mjs";
-import { CONTROL_PROTOCOL, SMOKE_PAGE, SMOKE_TITLE, SOCKET_NAME, seedSession, statusReady, tabLoaded, tryConnectUnix } from "../linux/smoke-gpui.mjs";
+import { CONTROL_PROTOCOL, SMOKE_PAGE, SMOKE_TITLE, SOCKET_NAME, seedSession, tabLoaded, tryConnectUnix } from "../linux/smoke-gpui.mjs";
+import { waitForStart } from "../lib/control-start.mjs";
 
 const USAGE = `usage: node scripts/test-lab/macos-check.mjs --app Ardia.app --data DIR --out DIR [--arch arm64|x86_64] [--expected-version V] [--timeout-seconds N]
 
@@ -200,27 +201,23 @@ export async function runCheck(options) {
     await new Promise((done, fail) => execFile("open", openArgs, { timeout: 30_000 }, (error) => (error ? fail(error) : done())));
     pass(`open -g -n --arch ${options.arch} with ARDIA_BACKGROUND=1 ARDIA_TEST_INPUT=1 ARDIA_DATA_DIR=${options.data}`);
     const socketPath = join(options.data, SOCKET_NAME);
-    const until = Date.now() + options.timeoutSeconds * 1000;
-    let lastError = "no socket yet";
-    while (!client && Date.now() < until) {
-      launchedPids = appPids(launchedExecutable).filter((pid) => !before.has(pid));
-      if (existsSync(socketPath)) {
-        try { client = await tryConnectUnix(socketPath); } catch (error) { lastError = error.message; }
-      }
-      if (!client) await tick(250);
-    }
-    if (!client) throw new Error(`no control socket at ${socketPath} within ${options.timeoutSeconds} s (${lastError}); log ${log}`);
+    let requestId = 0;
+    const { hello, status } = await waitForStart({
+      protocol: CONTROL_PROTOCOL,
+      limitMs: options.timeoutSeconds * 1000,
+      connect: async () => {
+        launchedPids = appPids(launchedExecutable).filter((pid) => !before.has(pid));
+        if (!existsSync(socketPath)) return null;
+        client = await tryConnectUnix(socketPath).catch(() => null);
+        return client;
+      },
+      request: (method, params) => client.request(++requestId, method, params),
+    }).catch((error) => {
+      throw new Error(`${error.message}; socket ${socketPath}, log ${log}`);
+    });
     pass(`control socket ${SOCKET_NAME} bound`);
-    const hello = await client.request(1, "hello", { protocol: CONTROL_PROTOCOL });
-    if (hello.app !== "Ardia") throw new Error(`hello returned app='${hello.app}'`);
     if (options.expectedVersion && hello.version !== options.expectedVersion) throw new Error(`hello returned version '${hello.version}', expected '${options.expectedVersion}'`);
     pass(`hello -> Ardia ${hello.version} (protocol ${hello.protocol})`);
-    let status = null;
-    for (const end = Date.now() + 30_000; Date.now() < end; await tick(250)) {
-      status = await client.request(2, "status", {});
-      if (statusReady(status)) break;
-    }
-    if (!statusReady(status)) throw new Error(`status reported no started window: ${JSON.stringify(status)}`);
     if (status.engine === "mock") throw new Error("status reports the mock engine: ArdiaCore didn't load (a re-signed copy needs disable-library-validation)");
     pass(`status -> started=${status.started}, windows=${status.windows}, engine=${status.engine}`);
     launchedPids = appPids(launchedExecutable).filter((pid) => !before.has(pid));
@@ -230,10 +227,10 @@ export async function runCheck(options) {
     const runningArch = processArch(flags, hostArch);
     if (runningArch !== options.arch) throw new Error(`pid ${main} runs as ${runningArch}, expected ${options.arch}`);
     pass(`pid ${main} runs as ${runningArch}${runningArch !== hostArch ? " (Rosetta 2)" : ""}`);
-    const opened = await client.request(3, "new_tab", { url: server.url });
+    const opened = await client.request(++requestId, "new_tab", { url: server.url });
     if (!opened?.tab) throw new Error("new_tab returned no tab id");
     let loaded = null;
-    let id = 4;
+    let id = requestId + 1;
     for (const end = Date.now() + 45_000; !loaded && Date.now() < end; await tick(200)) {
       const tabs = await client.request(id++, "list_tabs", {});
       const tab = Array.isArray(tabs) ? tabs.find((item) => item.id === opened.tab) : null;

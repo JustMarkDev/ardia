@@ -192,7 +192,10 @@ try {
   $writer.NewLine = "`n"
   $reader = New-Object System.IO.StreamReader($pipe, $utf8, $false, 4096, $true)
 
-  $hello = Invoke-PipeRequest $writer $reader 1 "hello" @{ protocol = 4 }
+  $hello = $null
+  while (-not $hello) {
+    try { $hello = Invoke-PipeRequest $writer $reader 1 "hello" @{ protocol = 4 } } catch { if ("$_" -notmatch "Ardia didn't answer in time" -or (Get-Date) -ge $deadline) { throw } }
+  }
   if ($hello.app -ne "Ardia") { throw "hello returned app='$($hello.app)', expected Ardia" }
   if ($hello.protocol -ne 4) { throw "hello returned protocol=$($hello.protocol), expected 4" }
   if ($ExpectedVersion -and $hello.version -ne $ExpectedVersion) { throw "hello returned version='$($hello.version)', expected '$ExpectedVersion'" }
@@ -202,7 +205,7 @@ try {
   $statusDeadline = (Get-Date).AddSeconds(30)
   while ((Get-Date) -lt $statusDeadline) {
     Pump-Http
-    $status = Invoke-PipeRequest $writer $reader 2 "status" @{}
+    try { $status = Invoke-PipeRequest $writer $reader 2 "status" @{} } catch { if ("$_" -notmatch "Ardia didn't answer in time") { throw } }
     if ($status.started -and $status.windows -ge 1) { break }
     Start-Sleep -Milliseconds 250
   }

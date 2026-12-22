@@ -12,6 +12,7 @@ import { deflateSync } from "node:zlib";
 
 import { failed as failedFeatures, freePort, markdown as featuresMarkdown, runFeatureChecks } from "../verify-packaged-features.mjs";
 import { blockerSeedProblems } from "../ubo/seed.mjs";
+import { stillStarting as isTransientStartupTimeout, statusReady } from "../lib/control-start.mjs";
 import { checkLaunchWork, skipReason } from "./launch-work.mjs";
 
 const USAGE = `usage: node scripts/linux/smoke-gpui.mjs (--app DIR | --package FILE) --out DIR [options]
@@ -93,6 +94,8 @@ Options:
   --no-menu              skip the X11 sidebar menu, command bar and extension popup checks
   --features-known ID    report feature check ID as a known gap on top of its KNOWN_GAPS (repeatable)
   -h, --help             show this help`;
+
+export { isTransientStartupTimeout, statusReady };
 
 export const SOCKET_NAME = "ArdiaControl.sock";
 export const CONTROL_PROTOCOL = 4;
@@ -1992,14 +1995,6 @@ export function captureBacktrace(launch, debuggerPath, outRoot, deadline = 180_0
     });
     if (drive && child.pid) driving = Promise.resolve().then(() => drive(driver.signal)).catch(() => {});
   });
-}
-
-export function isTransientStartupTimeout(error) {
-  return Boolean(error && error.code === "failed" && /Ardia didn't answer in time/.test(String(error.message ?? "")));
-}
-
-export function statusReady(status) {
-  return Boolean(status && status.started === true && typeof status.windows === "number" && status.windows >= 1);
 }
 
 export function tabLoaded(tab, url, hits) {

@@ -32,6 +32,7 @@ on:
       - "scripts/windows/**"
       - "scripts/release/windows-*"
       - "scripts/verify-packaged-features.mjs"
+      - "scripts/lib/control-start.mjs"
       - "scripts/lib/instance.mjs"
       - ".github/workflows/windows.yml"
       - "scripts/ci/rustup.sh"
@@ -815,6 +816,7 @@ jobs:
             /.github/actions/ubo/
             /.github/actions/ubo-seed/
             /scripts/ci/tune-runner.sh
+            /scripts/lib/control-start.mjs
             /scripts/lib/instance.mjs
             /scripts/lib/launchEnv.mjs
             /scripts/lib/pid.mjs
