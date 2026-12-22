@@ -494,8 +494,9 @@ impl Element for PartElement {
             (None, outgrown)
         });
         if outgrown {
-            let part = placed.entity.entity_id();
-            window.on_next_frame(move |_, cx| cx.notify(part));
+            let target =
+                crate::window::panes::drawing_pane().unwrap_or_else(|| placed.entity.entity_id());
+            window.on_next_frame(move |_, cx| cx.notify(target));
         }
         if let Some(hooks) = replay {
             for hook in &hooks {

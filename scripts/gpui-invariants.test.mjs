@@ -1646,6 +1646,21 @@ test("a page-started or adopted-popup WebKit navigation waits for the content-ru
   }
 });
 
+test("sidebar_part never wraps a folding group container", () => {
+  const offenders = [];
+  for (const path of rust(ui)) {
+    const code = maskLiterals(production(read(path)));
+    for (const call of code.matchAll(/\bsidebar_part\s*\(/g)) {
+      const args = expressionAt(code, call.index + call[0].length - 1);
+      if (/\b(?:GroupBlock|group_block|live_folder_block|stack_block|CompletedFold|CompletingRow)\b/.test(args)) {
+        const line = code.slice(0, call.index).split("\n").length;
+        offenders.push(`${path}:${line}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], "sidebar_part caches fixed row bounds and isolates request_animation_frame from the sidebar pane");
+});
+
 test("a WebKit notification worker page loads only behind the content-rules gate and answers WebKit once", () => {
   const worker = maskLiterals(withoutComments(read("crates/ardia-webkit/src/page/macos/worker.rs")));
   const hold = functionBody(worker, "hold_worker_window");

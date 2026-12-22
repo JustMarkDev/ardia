@@ -1693,4 +1693,109 @@ mod ui_tests {
             "a click in the first window opens the item in the first window"
         );
     }
+
+    #[gpui::test]
+    fn hovering_completed_pushes_pinned_rows_below_instead_of_overlapping(cx: &mut TestAppContext) {
+        use crate::sidebar::completed_footer::{CompletedRow, HEADER_HEIGHT, ROW_HEIGHT};
+        use crate::tests::support::SteppedClock;
+        use ardia_state::{Action, model::TabPin};
+        use gpui::Modifiers;
+
+        let _clock = SteppedClock::start();
+        let now = now_millis();
+        let mut f = folder(FolderKind::PullRequests);
+        f.after = Some(None);
+        let data = FolderData {
+            items: (1..=6)
+                .map(|i| pr(&i.to_string(), Section::Authored, None))
+                .collect(),
+            completed: (1..=6)
+                .map(|i| CompletedRow {
+                    item: format!("done-{i}"),
+                    title: format!("done PR {i}"),
+                    state: Completion::Merged,
+                    at: now - 1_000,
+                })
+                .collect(),
+            status: Some(Status {
+                state: FetchState::Idle,
+                last_fetch: Some(now),
+                error: None,
+            }),
+            ..FolderData::default()
+        };
+        let browser = Browser::open_with(cx, |host| host.set_live_folder(f, data));
+        let pinned_tab = browser.new_tab(cx, "https://hackathons.test/");
+        browser.set_pin(cx, &pinned_tab, Some(TabPin::Row));
+        browser.act(
+            cx,
+            Action::CreateGroup {
+                tabs: vec![pinned_tab],
+                name: "hackathons".into(),
+            },
+        );
+        browser.redraw(cx);
+        browser.redraw(cx);
+
+        let footer_before = browser.drawn(cx, "completed-footer");
+        let group_before = browser.drawn(cx, "group-header");
+        assert!(
+            footer_before.bottom() <= group_before.top(),
+            "initially clear: footer={footer_before:?} group={group_before:?}"
+        );
+
+        let mut visual = browser.visual(cx);
+        for _ in 0..30 {
+            motion_clock::advance(Duration::from_millis(16));
+            visual.update(|window, cx| window.simulate_next_frame(cx));
+            visual.run_until_parked();
+        }
+        visual.simulate_mouse_move(footer_before.center(), None, Modifiers::none());
+        visual.run_until_parked();
+        for frame in 0..20 {
+            motion_clock::advance(Duration::from_millis(16));
+            visual.update(|window, cx| window.simulate_next_frame(cx));
+            visual.run_until_parked();
+            let footer_now = visual
+                .debug_bounds("completed-footer")
+                .expect("completed-footer bounds");
+            let group_now = visual
+                .debug_bounds("group-header")
+                .expect("group-header bounds");
+            assert!(
+                footer_now.bottom() <= group_now.top(),
+                "frame {frame}: completed footer overlapped the group below: footer={footer_now:?} group={group_now:?}"
+            );
+        }
+
+        let footer_after = visual
+            .debug_bounds("completed-footer")
+            .expect("completed-footer bounds");
+        let group_after = visual
+            .debug_bounds("group-header")
+            .expect("group-header bounds");
+        assert!(
+            footer_after.size.height > px(HEADER_HEIGHT + 3.0 * ROW_HEIGHT),
+            "completed footer should have expanded: before={footer_before:?} after={footer_after:?}"
+        );
+        assert!(
+            group_after.top() > group_before.top() + px(3.0 * ROW_HEIGHT),
+            "group below should be pushed down when completed expands: before={group_before:?} after={group_after:?}"
+        );
+
+        visual.simulate_mouse_move(gpui::point(px(0.0), px(0.0)), None, Modifiers::none());
+        visual.run_until_parked();
+        for _ in 0..30 {
+            motion_clock::advance(Duration::from_millis(25));
+            visual.update(|window, cx| window.simulate_next_frame(cx));
+            visual.run_until_parked();
+        }
+        let group_restored = visual
+            .debug_bounds("group-header")
+            .expect("group-header bounds");
+        assert!(
+            (f32::from(group_restored.top() - group_before.top())).abs() < 4.0,
+            "group below should pull back up after completed closes: before={group_before:?} restored={group_restored:?}"
+        );
+    }
 }
