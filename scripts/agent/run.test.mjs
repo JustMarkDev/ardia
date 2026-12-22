@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -120,7 +120,7 @@ chmodSync(join(bin, "pmset"), 0o755);
 
 let caches = 0;
 function env(extra = {}) {
-  const out = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AC_LOCK_ROOT: locks, AC_CARGO_BUILD_SLOTS: "1", AC_CARGO_CHECK_SLOTS: "1", RUSTC_WRAPPER: "", ARDIA_WARM_SEED: "0", FAKE_POWER: "AC Power", AC_RUN_MIN_FREE_GB: "0", AC_RUN_FIRST_POLL: "0", AC_RUN_POLL: "0", AC_CI_CACHE: join(scratch, `ci-cache-${++caches}`), AC_CI_POLL: "1", AC_CI_IDLE_EXIT: "3", AC_OWNER_MAC_MARKER: join(scratch, "no-owner-mac"), AC_RUN_HOSTS: "", ...extra };
+  const out = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AC_CARGO_FLOOR_GB: "0", AC_LOCK_ROOT: locks, AC_CARGO_BUILD_SLOTS: "1", AC_CARGO_CHECK_SLOTS: "1", RUSTC_WRAPPER: "", ARDIA_WARM_SEED: "0", FAKE_POWER: "AC Power", AC_RUN_MIN_FREE_GB: "0", AC_RUN_FIRST_POLL: "0", AC_RUN_POLL: "0", AC_CI_CACHE: join(scratch, `ci-cache-${++caches}`), AC_CI_POLL: "1", AC_CI_IDLE_EXIT: "3", AC_OWNER_MAC_MARKER: join(scratch, "no-owner-mac"), AC_RUN_HOSTS: "", ...extra };
   for (const name of ["AC_LOCKED_HELD", "AC_LOCKED_INNER", "AC_LOCKED_AS", "AC_LOCKED_DEADLINE", "AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY", "CI", "GPUI_CHECKS_HERE", "ARDIA_AGENT_GUARDS", "AC_RUN_REMOTE_REPO", "PICK_HOSTS", "GIT_SSH_COMMAND", "GIT_SSH"]) {
     if (!(name in extra)) delete out[name];
   }
@@ -998,4 +998,77 @@ test("--host honours the caller's ARDIA_WARM_SEED=0 on the other Mac and seeds i
   const seeded = spawnSync(runScript, ["--host", "mini7", "--", "true"], { cwd: repo, env: env({ ARDIA_WARM_ROOT: warmRoot, ARDIA_WARM_SEED: "1" }), encoding: "utf8", timeout: 60_000 });
   assert.equal(seeded.status, 0, seeded.stderr);
   assert.equal(readFileSync(join(slotTarget, "debug", "lib.rlib"), "utf8"), "warm");
+});
+
+const toolHomes = { CARGO_HOME: process.env.CARGO_HOME ?? join(homedir(), ".cargo"), RUSTUP_HOME: process.env.RUSTUP_HOME ?? join(homedir(), ".rustup") };
+const toolPath = `${process.env.PATH}:${join(toolHomes.CARGO_HOME, "bin")}:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin`;
+const hasCargo = spawnSync("cargo", ["--version"], { cwd: scratch, env: { ...process.env, ...toolHomes, PATH: toolPath } }).status === 0;
+const cargoRequired = Boolean(process.env.CI) && process.platform === "darwin";
+
+function writeSharedCrates(tree, library, program) {
+  const crates = join(repo, "shared-crates");
+  for (const name of ["library", "program"]) mkdirSync(join(crates, name, "src"), { recursive: true });
+  writeFileSync(join(crates, "Cargo.toml"), '[workspace]\nresolver = "2"\nmembers = ["library", "program"]\n');
+  writeFileSync(join(crates, "library", "Cargo.toml"), '[package]\nname = "library"\nversion = "0.1.0"\nedition = "2021"\n');
+  writeFileSync(join(crates, "program", "Cargo.toml"), '[package]\nname = "program"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\nlibrary = { path = "../library" }\n');
+  writeFileSync(join(crates, "library", "src", "lib.rs"), library);
+  writeFileSync(join(crates, "program", "src", "main.rs"), program);
+  writeFileSync(join(crates, "tree.txt"), tree);
+}
+
+function startRemoteCargo(host, command) {
+  const child = spawn(runScript, ["--host", host, "--wait", "120", "--", "bash", "-c", command], { cwd: repo, env: env({ ...toolHomes, PATH: `${bin}:${toolPath}` }), stdio: ["ignore", "pipe", "pipe"] });
+  const run = { stdout: "", stderr: "" };
+  child.stdout.on("data", (chunk) => (run.stdout += chunk));
+  child.stderr.on("data", (chunk) => (run.stderr += chunk));
+  run.exited = new Promise((resolve) => child.once("close", resolve));
+  return run;
+}
+
+async function until(ready, what) {
+  const deadline = Date.now() + 30_000;
+  while (!ready() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(ready(), `timed out waiting for ${what()}`);
+}
+
+for (const [host, built, danger] of [
+  ["mini-stale-pass", "program", "stale pass"],
+  ["mini-false-failure", "library", "false failure"],
+]) {
+  test(`--host builds its own tree after another run built a different one in the slot folder: no ${danger}`, { skip: !canLock ? "needs lockf or flock" : !hasCargo && !cargoRequired && "needs cargo" }, async () => {
+    const home = remoteMac(host);
+    const runs = join(home, ".cache", "ardia-agent-run");
+    const gate = join(scratch, `${host}-gate`);
+    const checkedOut = (tree) => existsSync(runs) && readdirSync(runs).some((name) => existsSync(join(runs, name, "job")) && readFileSync(join(runs, name, "tree", "shared-crates", "tree.txt"), "utf8") === tree);
+    try {
+      writeSharedCrates("A", "pub fn shared() {}\n", 'fn main() { library::shared(); println!("program from tree A"); }\n');
+      const first = startRemoteCargo(host, `echo HOLDING; for _ in $(seq 1 1200); do [ -e "${gate}" ] && break; sleep 0.05; done; cargo build --offline --manifest-path shared-crates/Cargo.toml -p ${built}`);
+      await until(() => first.stdout.includes("HOLDING"), () => `tree A to hold the slot: ${first.stderr}`);
+      writeSharedCrates("B", 'pub fn shared() {}\npub fn added() -> &\'static str { "program from tree B" }\n', 'fn main() { library::shared(); println!("{}", library::added()); }\n');
+      const second = startRemoteCargo(host, "cargo run --offline --manifest-path shared-crates/Cargo.toml -p program");
+      await until(() => checkedOut("B"), () => `tree B's checkout: ${second.stderr}`);
+      writeFileSync(gate, "");
+      assert.equal(await first.exited, 0, first.stderr);
+      assert.equal(await second.exited, 0, second.stderr);
+      assert.match(second.stdout, /^program from tree B$/m, "the function only tree B has was built and called");
+      assert.doesNotMatch(second.stdout, /tree A/);
+    } finally {
+      writeFileSync(gate, "");
+      rmSync(join(repo, "shared-crates"), { recursive: true, force: true });
+    }
+  });
+}
+
+test("--host stops instead of building when it can't mark its sources as new", { skip: !canLock && "needs lockf or flock" }, () => {
+  remoteMac("mini-no-touch");
+  const broken = join(scratch, "broken-touch");
+  mkdirSync(broken);
+  writeFileSync(join(broken, "touch"), '#!/bin/sh\n[ "$1" = -h ] && exit 1\nexec /usr/bin/touch "$@"\n');
+  chmodSync(join(broken, "touch"), 0o755);
+  mkdirSync(join(remotes, "mini-no-touch", ".cargo"), { recursive: true });
+  symlinkSync(broken, join(remotes, "mini-no-touch", ".cargo", "bin"));
+  const result = spawnSync(runScript, ["--host", "mini-no-touch", "--", "echo", "BUILT"], { cwd: repo, env: env(), encoding: "utf8", timeout: 60_000 });
+  assert.equal(result.status, 70, result.stderr);
+  assert.match(result.stderr, /couldn't mark this checkout's sources as new/);
+  assert.doesNotMatch(result.stdout, /BUILT/);
 });
