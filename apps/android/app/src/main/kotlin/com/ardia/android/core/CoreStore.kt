@@ -81,6 +81,9 @@ class CoreStore internal constructor(
     private val historyState = MutableStateFlow(0L)
     val historyRevision: StateFlow<Long> = historyState.asStateFlow()
 
+    private val unlistedIconsState = MutableStateFlow(0L)
+    val unlistedIconsRevision: StateFlow<Long> = unlistedIconsState.asStateFlow()
+
     private val bookmarkState = MutableStateFlow(0L)
     val bookmarkRevision: StateFlow<Long> = bookmarkState.asStateFlow()
 
@@ -116,6 +119,7 @@ class CoreStore internal constructor(
                         if (event.keys.contains(SettingKey.SEARCH_ENGINE)) configureSearch()
                     }
                     is CoreEvent.HistoryChanged -> historyState.value += 1
+                    is CoreEvent.IconsUnlisted -> unlistedIconsState.value += 1
                     is CoreEvent.BookmarksChanged -> bookmarkState.value += 1
                     is CoreEvent.DownloadsChanged -> downloadState.value += 1
                     is CoreEvent.SpacesChanged -> spaceState.value = tabs.spaces()
@@ -163,6 +167,7 @@ class CoreStore internal constructor(
         refreshTabs()
         settingState.value = readSettings()
         historyState.value += 1
+        unlistedIconsState.value += 1
         bookmarkState.value += 1
         downloadState.value += 1
         readingState.value += 1

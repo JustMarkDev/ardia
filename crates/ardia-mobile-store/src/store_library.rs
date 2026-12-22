@@ -254,6 +254,24 @@ impl Store {
         Ok(removed)
     }
 
+    pub fn for_each_shown_page(&self, mut show: impl FnMut(&str, Option<&str>)) -> StoreResult<()> {
+        self.flush()?;
+        self.db.read(|conn| {
+            let mut statement = conn.prepare_cached(
+                "SELECT url, favicon_url FROM tabs \
+                 UNION ALL SELECT DISTINCT url, NULL FROM visits \
+                 UNION ALL SELECT url, NULL FROM bookmarks WHERE url IS NOT NULL \
+                 UNION ALL SELECT url, NULL FROM reading_list",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let icon: Option<String> = row.get(1)?;
+                show(&row.get::<_, String>(0)?, icon.as_deref());
+            }
+            Ok(())
+        })
+    }
+
     pub fn replace_bookmarks(
         &self,
         space_id: Option<String>,

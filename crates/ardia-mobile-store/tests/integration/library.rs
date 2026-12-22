@@ -1,11 +1,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use ardia_mobile_store::bookmarks::{Bookmark, BookmarkKind};
 use ardia_mobile_store::downloads::{
     DownloadCursor, DownloadRecord, DownloadState, DownloadsChange,
 };
 use ardia_mobile_store::history::{HistoryChange, Transition, VisitCursor, VisitInput, day_start};
-use ardia_mobile_store::{OpenRequest, Store, StoreEvent, TabAction, TabOrigin, TabSpaces};
+use ardia_mobile_store::{
+    OpenRequest, Store, StoreEvent, TabAction, TabOrigin, TabPatch, TabSpaces,
+};
 use parking_lot::Mutex;
 
 const DAY: i64 = 86_400_000;
@@ -505,4 +508,78 @@ fn legacy_removals_are_scoped_and_roll_back_with_their_receipt() {
         store.delete_history_urls(vec![page.into()], None).unwrap(),
         1
     );
+}
+
+#[test]
+fn only_rows_the_phone_still_shows_list_an_icon() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = watched_store(dir.path());
+    let with_icon = |url: &str, is_private: bool| {
+        let request = OpenRequest {
+            is_private,
+            ..OpenRequest::new(url, TabOrigin::Typed)
+        };
+        let id = store
+            .apply(TabAction::Open { request }, 1)
+            .unwrap()
+            .opened
+            .unwrap()
+            .id;
+        let patch = TabPatch {
+            favicon_url: Some(format!("{url}icon.png")),
+            ..TabPatch::default()
+        };
+        let update = TabAction::Update {
+            id: id.clone(),
+            patch,
+        };
+        store.apply(update, 1).unwrap();
+        id
+    };
+    with_icon("https://open.example:8443/", false);
+    with_icon("https://private.example/", true);
+    let closed = with_icon("https://closed.example/", false);
+    store.apply(TabAction::Close { id: closed }, 2).unwrap();
+    let bookmark = Bookmark {
+        id: "kept".to_owned(),
+        parent_id: None,
+        space_id: None,
+        kind: BookmarkKind::Bookmark,
+        title: String::new(),
+        url: Some("http://bookmarked.example?from=here".to_owned()),
+        position: 0.0,
+        updated_ms: 1,
+    };
+    store.replace_bookmarks(None, vec![bookmark]).unwrap();
+    store
+        .add_to_reading_list("https://reading.example/later", "", 1)
+        .unwrap();
+    for page in ["https://visited.example/a", "https://visited.example/b"] {
+        store.record_visit(&visit(page, 1)).unwrap();
+    }
+    let gone = store
+        .record_visit(&visit("https://gone.example/secret", 1))
+        .unwrap()
+        .unwrap();
+    let shown = || {
+        let mut shown = Vec::new();
+        store
+            .for_each_shown_page(|url, icon| shown.push((url.to_owned(), icon.is_some())))
+            .unwrap();
+        shown.sort();
+        shown
+    };
+    let gone_row = ("https://gone.example/secret".to_owned(), false);
+    assert!(shown().contains(&gone_row));
+
+    store.delete_visits(vec![gone.id]).unwrap();
+    let rows = [
+        ("http://bookmarked.example?from=here", false),
+        ("https://closed.example/", true),
+        ("https://open.example:8443/", true),
+        ("https://reading.example/later", false),
+        ("https://visited.example/a", false),
+        ("https://visited.example/b", false),
+    ];
+    assert_eq!(shown(), rows.map(|(url, icon)| (url.to_owned(), icon)));
 }

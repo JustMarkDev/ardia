@@ -5,6 +5,7 @@ nonisolated public struct FaviconFiles: Sendable {
   static let folderName = "SiteIcons"
   static let largestTotal = 8 * 1024 * 1024
   static let retiredDatabase = "Cache.db"
+  static let nameLength = SHA256.byteCount * 2
 
   let folder: URL
   let limit: Int
@@ -49,6 +50,15 @@ nonisolated public struct FaviconFiles: Sendable {
   func removeAll() async -> Bool {
     try? FileManager.default.removeItem(at: folder)
     return !FileManager.default.fileExists(atPath: folder.path(percentEncoded: false))
+  }
+
+  @concurrent
+  func removeAll(except hosts: Set<String>) async {
+    let kept = Set(hosts.map { file(for: $0).lastPathComponent })
+    let stored = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    for file in stored where file.lastPathComponent.count == Self.nameLength && !kept.contains(file.lastPathComponent) {
+      try? FileManager.default.removeItem(at: file)
+    }
   }
 
   private func dropOldest() {

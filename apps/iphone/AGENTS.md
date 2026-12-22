@@ -265,7 +265,9 @@ Security (every external input is untrusted)
 - Widget titles, hosts and site icons are `privacySensitive`, so the Lock Screen and StandBy redact them while the
   iPhone is locked.
 - Site icons come from the site itself (`FaviconLoader`), never a third party. `Favicon` takes `isPrivate` with no
-  default. Incognito requests and stores no icon and shows one only if a regular tab already loaded it. Icons and
+  default. Incognito requests and stores no icon and shows one only if a regular tab already loaded it. The core sends
+  `IconsUnlisted` after every history delete, and both phones then drop the stored icons `History.listed_icons` no
+  longer lists. It must list every row that draws a `Favicon`, so add new kinds of rows there. Icons and
   Reader images load only through `PageImageFetcher`, which allows public addresses on every redirect and DNS answer and
   caps sizes. `FaviconLoaderTests` fails on `URLSession.shared`, `AsyncImage` or a new file that opens a `URLSession`.
 - Pasted and fetched sizes are capped. Research fetches check the resolved IP.

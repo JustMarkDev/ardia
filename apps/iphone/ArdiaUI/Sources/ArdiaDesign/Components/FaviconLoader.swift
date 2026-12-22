@@ -45,8 +45,18 @@ public final class FaviconLoader {
     let image = await task.value
     guard started == generation else { return nil }
     loading[host] = nil
-    if let image { keep(image, for: host) } else { failed.insert(host) }
+    if let image { keep(image, for: host) } else if !task.isCancelled { failed.insert(host) }
     return image
+  }
+
+  public func dropUnlisted(_ listedSites: () async -> [String]?) async {
+    let running = loading
+    guard let sites = await listedSites() else { return }
+    let hosts = await Self.siteHosts(of: sites)
+    let dropped = running.filter { !hosts.contains($0.key) }.values
+    for task in dropped { task.cancel() }
+    for task in dropped { _ = await task.value }
+    await files?.removeAll(except: hosts)
   }
 
   public func forget() async -> Bool {
@@ -87,6 +97,11 @@ public final class FaviconLoader {
       !host.hasSuffix(".localhost"), !host.hasSuffix(".local"), !host.hasSuffix(".internal")
     else { return nil }
     return host
+  }
+
+  @concurrent
+  private nonisolated static func siteHosts(of sites: [String]) async -> Set<String> {
+    Set(sites.compactMap(siteHost))
   }
 
   nonisolated static func addresses(for host: String) -> [URL] {

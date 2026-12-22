@@ -38,6 +38,7 @@ mod features;
 mod flight;
 mod groups;
 mod library;
+mod listed_icons;
 mod logging;
 mod omnibox;
 mod remote;

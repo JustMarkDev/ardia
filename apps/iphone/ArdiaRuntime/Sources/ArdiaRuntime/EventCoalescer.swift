@@ -6,6 +6,7 @@ nonisolated public struct EventCoalescer: Hashable, Sendable {
   private var spaces = false
   private var resync = false
   private var history = false
+  private var iconsUnlisted = false
   private var bookmarks = false
   private var downloads = false
   private var settings = false
@@ -25,6 +26,7 @@ nonisolated public struct EventCoalescer: Hashable, Sendable {
     case .spacesChanged: spaces = true
     case .resync: resync = true
     case .historyChanged: history = true
+    case .iconsUnlisted: iconsUnlisted = true
     case .bookmarksChanged: bookmarks = true
     case .downloadsChanged: downloads = true
     case .settingsChanged: settings = true
@@ -51,6 +53,7 @@ nonisolated public struct EventCoalescer: Hashable, Sendable {
     }
     if spaces, !resync { events.append(.spacesChanged) }
     if history || resync { events.append(.historyChanged) }
+    if iconsUnlisted && !resync { events.append(.iconsUnlisted) }
     if bookmarks || resync { events.append(.bookmarksChanged) }
     if downloads || resync { events.append(.downloadsChanged) }
     if settings || resync { events.append(.settingsChanged) }

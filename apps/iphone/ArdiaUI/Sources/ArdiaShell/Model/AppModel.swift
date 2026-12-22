@@ -410,7 +410,7 @@ public final class AppModel {
       toasts.show(.storageProblem(code))
     case .outboxWaiting(let count):
       outboxWaiting = count
-    case .historyChanged, .bookmarksChanged, .downloadsChanged, .settingsChanged, .outboxIngested, .outboxDropped:
+    case .historyChanged, .iconsUnlisted, .bookmarksChanged, .downloadsChanged, .settingsChanged, .outboxIngested, .outboxDropped:
       break
     }
   }

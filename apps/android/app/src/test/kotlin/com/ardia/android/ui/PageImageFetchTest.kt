@@ -1,9 +1,16 @@
 package com.ardia.android.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
+import com.ardia.android.core.CoreStore
+import com.ardia.android.core.ExpoDatabase
+import com.ardia.android.core.ExpoUpgradeReport
 import com.ardia.design.FaviconAnswer
 import com.ardia.design.FaviconPixels
 import com.ardia.design.HttpFaviconFetcher
+import com.ardia.mobile.Core
+import com.ardia.mobile.CoreConfig
+import com.ardia.mobile.Transition
+import com.ardia.mobile.VisitInput
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
@@ -22,9 +29,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.SocketFactory
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.Cache
@@ -177,6 +190,53 @@ class PageImageFetchTest {
     }
 
     @Test
+    fun onlyListedIconsAndWhatTheyRedirectToStayStored() {
+        val redirects = listOf(
+            "301 Moved Permanently",
+            "301 Moved Permanently\r\nCache-Control: public, max-age=0, must-revalidate",
+            "301 Moved Permanently\r\nCache-Control: no-store",
+            "302 Found",
+            "302 Found\r\nCache-Control: no-cache",
+            "302 Found\r\nCache-Control: max-age=600",
+            "307 Temporary Redirect",
+        )
+        for (status in redirects) {
+            val folder = Files.createTempDirectory("icons").toFile()
+            try {
+                Cache(folder, 1L shl 20).use { cache ->
+                    for (name in listOf("listed", "gone")) {
+                        web.redirect("icons.example/$name.png", "//cdn.example/$name.png", status)
+                        web.serve("cdn.example/$name.png", icon)
+                        answer("http://icons.example/$name.png", cache)
+                    }
+                    val asked = web.requested.toList()
+                    val fetcher = HttpFaviconFetcher(names = web.names, sockets = web.sockets, cache = cache)
+                    runBlocking { fetcher.dropStored(setOf("http://ICONS.example/listed.png", "http://icons.example/never-stored.png", "not an address")) }
+                    assertEquals(status, setOf("http://icons.example/listed.png", "http://cdn.example/listed.png"), cache.urls().asSequence().toSet())
+                    assertEquals("the sweep asks no site", asked, web.requested)
+                }
+            } finally {
+                folder.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun aRedirectWithALifetimeLoadsAgainWithoutAsking() {
+        val folder = Files.createTempDirectory("icons").toFile()
+        try {
+            Cache(folder, 1L shl 20).use { cache ->
+                web.redirect("icons.example/a.png", "//cdn.example/a.png", "302 Found\r\nCache-Control: max-age=600")
+                web.serve("cdn.example/a.png", icon)
+                repeat(2) { assertArrayEquals(icon, (answer("http://icons.example/a.png", cache) as FaviconAnswer.Found).bytes) }
+                assertEquals(listOf("icons.example/a.png", "cdn.example/a.png"), web.requested.toList())
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test
     fun privateAndRegularImagesNeverShareACache() {
         val source = File("src/main/kotlin/com/ardia/android/ui/Pieces.kt").readText().substringAfter("object FaviconCache {").substringBefore("\n}\n")
         assertTrue("private val privately = PageImageCache { HttpFaviconFetcher() }" in source)
@@ -260,6 +320,76 @@ class PageImageCacheTest {
         assertNull(withTimeout(5_000) { cache.load(url, 96) })
         whileDecoding = {}
         assertSame(image, cache.load(url, 96))
+    }
+
+    @Test
+    fun aDeletedVisitDropsItsStoredIcon() = runBlocking {
+        val folder = Files.createTempDirectory("icons").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val core = Core.open(CoreConfig(dataDir = folder.resolve("core").apply { mkdirs() }.path, appGroupDir = null, legacyExpoDb = null, workerThreads = 2u, checkIntegrity = false))
+        try {
+            Cache(folder.resolve("favicons"), 1L shl 20).use { stored ->
+                val store = CoreStore(core, scope, ExpoUpgradeReport(ExpoDatabase.NoExpoData, 0, 0))
+                val icons = PageImageCache({ _, _ -> image }) { HttpFaviconFetcher(names = web.names, sockets = web.sockets, timeoutMillis = 30_000, cache = stored) }
+                suspend fun keepsOnly(vararg hosts: String) = withTimeout(10_000) {
+                    while (stored.urls().asSequence().toSet() != hosts.mapTo(HashSet()) { "http://$it/favicon.ico" }) delay(10)
+                }
+                val visits = listOf("icons.example", "cdn.example").associateWith { host ->
+                    web.serve("$host/favicon.ico", icon)
+                    assertSame(image, icons.load("http://$host/favicon.ico", 96))
+                    store.history.recordVisit(VisitInput("http://$host/page", "", Transition.LINK, null, 1L, isPrivate = false))!!.id
+                }
+                store.start()
+                val sweeps = AtomicInteger()
+                scope.launch { icons.followDeletes(store.unlistedIconsRevision) { store.history.listedIcons(emptyList(), emptyList()).also { sweeps.incrementAndGet() } } }
+                withTimeout(10_000) { while (sweeps.get() == 0) delay(10) }
+                keepsOnly("icons.example", "cdn.example")
+                store.history.deleteVisits(listOf(visits.getValue("icons.example")))
+                keepsOnly("cdn.example")
+                store.history.clear()
+                keepsOnly()
+            }
+        } finally {
+            scope.cancel()
+            core.shutdown()
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun anIconStillLoadingIsStoredOnlyWhenListed() = runBlocking {
+        val folder = Files.createTempDirectory("icons").toFile()
+        try {
+            Cache(folder, 1L shl 20).use { stored ->
+                val icons = PageImageCache({ _, _ -> image }) { HttpFaviconFetcher(names = web.names, sockets = web.sockets, timeoutMillis = 30_000, cache = stored) }
+                val held = listOf("listed", "gone", "opened").associateWith { name ->
+                    web.serve("icons.example/$name", icon)
+                    web.hold("icons.example/$name")
+                }
+                fun loading(name: String) = async(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { icons.load("http://icons.example/$name", 96) }
+                    .also { assertTrue(held.getValue(name).arrived.await(5, TimeUnit.SECONDS)) }
+                val listed = loading("listed")
+                val gone = loading("gone")
+                var opened: Deferred<ImageBitmap?>? = null
+                withTimeout(5_000) {
+                    icons.dropUnlisted {
+                        opened = loading("opened")
+                        setOf("http://icons.example/listed")
+                    }
+                }
+                for (request in held.values) request.release.countDown()
+                withTimeout(5_000) {
+                    assertSame(image, listed.await())
+                    assertNull(gone.await())
+                    assertSame(image, opened?.await())
+                }
+                assertFalse("http://icons.example/gone" in stored.urls().asSequence())
+                assertTrue("http://icons.example/listed" in stored.urls().asSequence())
+                assertSame("a site visited again asks again", image, icons.load("http://icons.example/gone", 96))
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     private val artwork = ArtworkCache {
@@ -380,8 +510,8 @@ private class LoopbackWeb : AutoCloseable {
         replies[address] = "HTTP/1.1 $status\r\nCache-Control: max-age=600\r\n${length}Connection: close\r\n\r\n".toByteArray() + body
     }
 
-    fun redirect(address: String, location: String) {
-        replies[address] = "HTTP/1.1 302 Found\r\nLocation: $location\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()
+    fun redirect(address: String, location: String, status: String = "302 Found") {
+        replies[address] = "HTTP/1.1 $status\r\nLocation: $location\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()
     }
 
     private fun answer(socket: Socket) = socket.use {

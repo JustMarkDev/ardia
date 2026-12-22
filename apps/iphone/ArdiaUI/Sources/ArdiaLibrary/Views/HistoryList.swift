@@ -9,6 +9,8 @@ struct HistoryList: View {
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
   @State private var visits: [HistoryVisit]?
+  @State private var changes = 0
+  @State private var deleted: Set<String> = []
 
   var body: some View {
     Group {
@@ -36,18 +38,22 @@ struct HistoryList: View {
         Color.clear
       }
     }
-    .task(id: query) {
+    .task {
+      for await event in app.core.events() where event == .historyChanged { changes += 1 }
+    }
+    .task(id: [query, String(changes)]) {
       if !query.isEmpty {
         do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
       }
-      let result = (try? await store.source.history(query: query)) ?? []
+      let result = try? await store.source.history(query: query)
       guard !Task.isCancelled else { return }
-      visits = result
+      visits = result?.filter { !deleted.contains($0.id) } ?? visits ?? []
     }
   }
 
   private func delete(_ ids: [String]) {
     let source = store.source
+    deleted.formUnion(ids)
     withAnimation { visits?.removeAll { ids.contains($0.id) } }
     Task { try? await source.deleteVisits(ids: ids) }
   }
