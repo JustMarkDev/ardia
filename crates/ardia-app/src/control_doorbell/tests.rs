@@ -278,6 +278,36 @@ fn an_ask_stopped_by_turning_control_off_counts_under_the_consent_of_that_write(
 }
 
 #[test]
+fn an_ask_another_app_stops_at_the_same_time_never_counts_in_a_labs_period() {
+    let lab = crate::race_lab::Lab::new(crate::race_lab::LabOptions {
+        telemetry: true,
+        ..crate::race_lab::LabOptions::default()
+    });
+    let field = doorbell_outcome_field(Outcome::Stopped).expect("stops are counted");
+    let period = ardia_telemetry::consent_now();
+    assert!(period.is_some());
+    let _ = ardia_telemetry::counts::take(period.as_ref());
+    std::thread::spawn(|| {
+        let (app, gate) = settling_rig();
+        let a = peer("a");
+        let _ = asked(gate.state.lock().doorbell.ring(
+            1,
+            &a,
+            a.approval_key(),
+            token(1),
+            now_seconds(),
+        ));
+        app.retire_control_programs();
+        assert!(gate.state.lock().doorbell.open_asks().is_empty());
+    })
+    .join()
+    .expect("the other app");
+    let counts = ardia_telemetry::counts::take(period.as_ref());
+    assert_eq!(counts.get(field), None);
+    drop(lab);
+}
+
+#[test]
 fn an_ask_that_times_out_is_counted_under_the_consent_it_was_asked_under() {
     let lab = crate::race_lab::Lab::new(crate::race_lab::LabOptions {
         telemetry: true,

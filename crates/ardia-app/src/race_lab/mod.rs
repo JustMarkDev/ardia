@@ -201,7 +201,7 @@ impl Lab {
         let quiet_telemetry = (!options.telemetry).then(crate::telemetry::test_client::serial);
         let telemetry = options
             .telemetry
-            .then(|| crate::telemetry::test_client::start_shared(true));
+            .then(|| crate::telemetry::test_client::start(true));
         let data = options
             .data_dir
             .then(|| tempfile::tempdir().expect("data dir"));
@@ -401,6 +401,14 @@ impl Lab {
             client.set_sharing(on, ardia_telemetry::SharingSource::Settings, None);
             self.await_consent("the sharing change", |now| now.is_some() == on);
         }
+    }
+
+    pub fn thread<T: Send + 'static>(
+        &self,
+        job: impl FnOnce() -> T + Send + 'static,
+    ) -> std::thread::JoinHandle<T> {
+        let scope = ardia_telemetry::scope::Carried::here();
+        std::thread::spawn(move || scope.run(job))
     }
 
     pub fn add_worker(&self, label: impl Into<String>, release: impl FnOnce(&Lab) + 'static) {

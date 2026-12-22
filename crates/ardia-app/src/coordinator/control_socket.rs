@@ -83,10 +83,11 @@ impl AppCoordinator {
         self.control_socket.slot.lock().problem.clone()
     }
 
-    fn schedule_control_socket_retry(self: &Arc<Self>, epoch: u64) {
-        let (delay, scope, token) = {
+    pub(crate) fn schedule_control_socket_retry(self: &Arc<Self>, epoch: u64, token: u64) {
+        let (delay, scope) = {
             let mut slot = self.control_socket.slot.lock();
             if slot.epoch != epoch
+                || slot.retry_token != token
                 || slot.retry_scheduled
                 || slot.retries >= CONTROL_SOCKET_RETRIES
                 || slot.path.is_none()
@@ -96,7 +97,7 @@ impl AppCoordinator {
             }
             slot.retry_scheduled = true;
             slot.retries += 1;
-            (slot.retry_delay, slot.scope, slot.retry_token)
+            (slot.retry_delay, slot.scope)
         };
         let weak = self.weak();
         let started = crate::counted::schedule_under("control socket retry", delay, move || {
@@ -205,12 +206,13 @@ impl AppCoordinator {
                 let note = format!(
                     "Control socket unavailable. {problem} Turn Command Line off and on to retry."
                 );
-                let changed = {
+                let (changed, token) = {
                     let mut slot = self.control_socket.slot.lock();
                     if slot.epoch != epoch || self.is_shutting_down() {
                         return false;
                     }
-                    slot.problem.replace(note.clone()).as_ref() != Some(&note)
+                    let changed = slot.problem.replace(note.clone()).as_ref() != Some(&note);
+                    (changed, slot.retry_token)
                 };
                 drop(one_start_at_a_time);
                 if changed {
@@ -218,7 +220,7 @@ impl AppCoordinator {
                     self.signal.emit(ardia_ui::host_data::HostTopics::PLUGINS);
                 }
                 if problem.kind() == std::io::ErrorKind::AddrInUse {
-                    self.schedule_control_socket_retry(epoch);
+                    self.schedule_control_socket_retry(epoch, token);
                 }
                 false
             }

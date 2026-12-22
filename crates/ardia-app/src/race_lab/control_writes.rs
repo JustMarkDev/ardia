@@ -147,7 +147,7 @@ fn hold_delivery(lab: &Lab) {
     );
     let store = lab.app.store().clone();
     let dark = lab.state().settings.get("appearance") != Some(json!("dark"));
-    let worker = std::thread::spawn(move || {
+    let worker = lab.thread(move || {
         *worker_id.lock() = Some(std::thread::current().id());
         let _ = store.dispatch(Action::UpdateSettings {
             patch: SettingsPatch::new().set("appearance", if dark { "dark" } else { "light" }),

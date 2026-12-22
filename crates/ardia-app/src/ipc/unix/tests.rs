@@ -334,6 +334,24 @@ fn a_retry_left_from_a_busy_lock_never_recreates_a_socket_that_started_since() {
 }
 
 #[test]
+fn a_failed_start_that_asks_for_its_retry_after_another_start_succeeded_gets_none() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let dir = tempfile::tempdir().expect("dir");
+    let folder = private_folder(&dir, "data");
+    let socket = folder.join("ArdiaControl.sock");
+    let app = control_app(&folder, "ipc-late-retry");
+    app.set_control_socket_retry_delay(Duration::from_secs(3600));
+    let held = take_lock(&socket).expect("another instance holds the lock");
+    app.configure_control_socket(folder, Some(socket));
+    let (epoch, token) = (app.control_socket_epoch(), app.control_socket_retry_token());
+    drop(held);
+    assert!(app.ensure_control_socket());
+    app.schedule_control_socket_retry(epoch, token);
+    assert_eq!(app.control_socket_retry_state(), (false, 0));
+    app.stop_control_socket();
+}
+
+#[test]
 fn a_retry_still_waiting_for_a_busy_lock_starts_the_socket_once_the_lock_clears() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let dir = tempfile::tempdir().expect("dir");
@@ -458,7 +476,7 @@ fn a_persistently_held_lock_retries_a_bounded_number_of_times() {
     wait_until("retries to run out", || {
         app.control_socket_retry_state() == (false, 20)
     });
-    std::thread::sleep(Duration::from_millis(50));
+    assert!(!app.ensure_control_socket());
     assert_eq!(app.control_socket_retry_state(), (false, 20));
     assert!(!app.control_socket_healthy());
     drop(held);
