@@ -1,0 +1,25 @@
+id: store-commit-lock
+language: rust
+severity: error
+message: "[ardia perf] only a commit may take the store's commit lock"
+note: "The main thread needs this lock for every state change. Read the published state instead: it carries its own revisions."
+files:
+  - crates/ardia-state/src/store.rs
+  - crates/ardia-state/src/store/**
+ignores:
+  - crates/ardia-state/src/store/reader_tests.rs
+rule:
+  all:
+    - any:
+        - pattern: $S.committing.lock()
+        - pattern: $S.committing.try_lock()
+        - pattern: $S.committing.try_lock_for($$$)
+    - not:
+        inside:
+          stopBy: end
+          kind: function_item
+          has:
+            field: name
+            regex: ^(on_commit|commit_if|replace|replace_settled|replace_settled_if_current|replace_bookmarks_if_current|replace_history_if_current|save_and_close_by)$
+    - not:
+        matches: in-test-code

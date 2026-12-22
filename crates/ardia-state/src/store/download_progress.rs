@@ -1,14 +1,12 @@
 use super::*;
 
-impl Shared {
-    pub(super) fn count_download_progress(&self, changes: &ChangeSet) {
-        if changes.topics.intersects(Topics::DOWNLOADS) && !changes.persists_downloads() {
-            self.download_progress.fetch_add(1, Ordering::AcqRel);
-        }
-    }
+pub(super) fn only_progressed(changes: &ChangeSet) -> bool {
+    changes.topics.intersects(Topics::DOWNLOADS) && !changes.persists_downloads()
+}
 
+impl Shared {
     pub(super) fn download_progress(&self) -> u64 {
-        self.download_progress.load(Ordering::Acquire)
+        self.published.latest().download_progress
     }
 
     pub(super) fn promote_download_progress(&self, queue: &mut SaveQueue) {
@@ -65,6 +63,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (store, _) =
             BrowserStore::open(DataDir::new(dir.path()), LoadOptions::default()).unwrap();
+        store.dispatch(upsert("live", 1.0)).unwrap();
+        assert!(store.flush(Duration::from_secs(10)));
+        store.hold_saves();
+        store.dispatch(upsert("other", 1.0)).unwrap();
+        store.dispatch(upsert("live", 2.0)).unwrap();
+        store.release_saves();
+        assert!(store.flush(Duration::from_secs(10)));
+        assert_eq!(saved_received(dir.path(), "live"), 2.0);
+        let written = store.download_history_writes();
+        assert!(store.flush_before_quit(Duration::from_secs(10)));
+        assert_eq!(store.download_history_writes(), written);
+    }
+
+    #[test]
+    fn a_tick_still_committing_during_a_save_is_written_at_quit() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) =
+            BrowserStore::open(DataDir::new(dir.path()), LoadOptions::default()).unwrap();
         let store = Arc::new(store);
         store.dispatch(upsert("live", 1.0)).unwrap();
         assert!(store.flush(Duration::from_secs(10)));
@@ -74,7 +90,7 @@ mod tests {
             let held = armed.lock().take();
             if let Some((entered, resume)) = held {
                 let _ = entered.send(());
-                let _ = resume.recv_timeout(Duration::from_secs(10));
+                let _ = resume.recv();
             }
         });
         store.hold_saves();
@@ -86,22 +102,13 @@ mod tests {
         let tick = std::thread::spawn(move || ticking.dispatch(upsert("live", 2.0)).map(|_| ()));
         entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
         store.release_saves();
-        let flushing = Arc::clone(&store);
-        let flush = std::thread::spawn(move || flushing.flush(Duration::from_secs(10)));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !store.shared.queue.lock().saving {
-            assert!(
-                Instant::now() < deadline,
-                "the save thread never took the save"
-            );
-            std::thread::yield_now();
-        }
-        resume_tx.send(()).unwrap();
+        let saved = store.flush(Duration::from_secs(30));
+        let during = saved_received(dir.path(), "live");
+        drop(resume_tx);
         tick.join().unwrap().unwrap();
-        assert!(flush.join().unwrap());
-        assert_eq!(saved_received(dir.path(), "live"), 2.0);
-        let written = store.download_history_writes();
+        assert!(saved, "the save waited for the commit to end");
+        assert_eq!(during, 1.0);
         assert!(store.flush_before_quit(Duration::from_secs(10)));
-        assert_eq!(store.download_history_writes(), written);
+        assert_eq!(saved_received(dir.path(), "live"), 2.0);
     }
 }

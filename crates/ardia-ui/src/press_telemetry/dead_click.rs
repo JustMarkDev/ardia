@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ardia_state::windows::WindowKind;
 use ardia_state::{BrowserStore, WindowId};
@@ -59,7 +59,7 @@ impl Surface {
     fn ready(&self, store: Option<&BrowserStore>) -> Option<&'static str> {
         match self {
             Self::Browser(id) => {
-                let state = store?.try_snapshot_for(Duration::ZERO)?;
+                let state = store?.snapshot();
                 let browser = state.window(id.as_str())?;
                 let active = state.active_tab(id.as_str());
                 if active.is_some_and(|tab| tab.live.loading) {
@@ -80,7 +80,7 @@ impl Surface {
             Self::Import => Some("import"),
             Self::Inspector => Some("inspector"),
             Self::LittleSearch => {
-                let state = store?.try_snapshot_for(Duration::ZERO)?;
+                let state = store?.snapshot();
                 Some(if state.last_active_profile().is_incognito() {
                     "private"
                 } else {
@@ -258,6 +258,7 @@ mod tests {
     use super::*;
     use crate::{MockUiHost, UiHost};
     use gpui::{IntoElement, Modifiers, Render, TestAppContext, div, point, prelude::*, px};
+    use std::time::Duration;
 
     fn click(tracker: &mut Tracker, tag: u16, dispatched: bool, at: Instant) -> Option<Attempt> {
         let consent = Consent::from_epoch("test").unwrap();

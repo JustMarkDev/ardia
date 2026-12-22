@@ -9,7 +9,6 @@ use crate::state::BrowserState;
 use parking_lot::{Condvar, Mutex, RwLock};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -134,11 +133,8 @@ pub struct DownloadHistoryWrites {
 type CommitHook = Arc<dyn Fn(&BrowserState) + Send + Sync>;
 
 struct Shared {
-    state: arc_swap::ArcSwap<BrowserState>,
-    committing: ardia_profile::strict::RwLock<()>,
-    revision: AtomicU64,
-    pin_revision: AtomicU64,
-    download_progress: AtomicU64,
+    published: Publication,
+    committing: ardia_profile::strict::Mutex<()>,
     ids: IdGen,
     listeners: RwLock<Listeners>,
     pending: Mutex<VecDeque<Update>>,
@@ -258,11 +254,8 @@ impl BrowserStore {
         fence: Option<Arc<crate::persistence::WriteFence>>,
     ) -> Arc<Shared> {
         Arc::new(Shared {
-            state: arc_swap::ArcSwap::from_pointee(state),
-            committing: ardia_profile::strict::RwLock::new(()),
-            revision: AtomicU64::new(0),
-            pin_revision: AtomicU64::new(0),
-            download_progress: AtomicU64::new(0),
+            published: Publication::new(state),
+            committing: ardia_profile::strict::Mutex::new(()),
             ids,
             listeners: RwLock::new(Listeners::default()),
             commit_hooks: RwLock::new(Vec::new()),
@@ -303,7 +296,7 @@ impl BrowserStore {
             true,
             Some(Arc::clone(files.dir().fence())),
         );
-        let pin_guard = PinGuard::new(shared.state.load_full());
+        let pin_guard = PinGuard::new(Arc::clone(&shared.published.latest().state));
         let worker = Arc::clone(&shared);
         let persister = std::thread::Builder::new()
             .name("ardia-state-save".into())
@@ -325,22 +318,12 @@ impl BrowserStore {
     }
 
     pub fn snapshot(&self) -> Arc<BrowserState> {
-        self.shared.state.load_full()
-    }
-
-    pub fn try_snapshot_for(&self, wait: Duration) -> Option<Arc<BrowserState>> {
-        self.shared
-            .committing
-            .try_read_for(wait)
-            .map(|_commit| self.snapshot())
+        Arc::clone(&self.shared.published.latest().state)
     }
 
     pub fn current(&self) -> (u64, Arc<BrowserState>) {
-        let _commit = self.shared.committing.read();
-        (
-            self.shared.revision.load(Ordering::Acquire),
-            self.snapshot(),
-        )
+        let published = self.shared.published.latest();
+        (published.revision, Arc::clone(&published.state))
     }
 
     pub fn read<R>(&self, f: impl FnOnce(&BrowserState) -> R) -> R {
@@ -348,7 +331,7 @@ impl BrowserStore {
     }
 
     pub fn revision(&self) -> u64 {
-        self.shared.revision.load(Ordering::Acquire)
+        self.shared.published.latest().revision
     }
 
     pub fn subscribe(
@@ -368,7 +351,7 @@ impl BrowserStore {
 
     pub fn on_commit(&self, hook: impl Fn(&BrowserState) + Send + Sync + 'static) {
         let hook: CommitHook = Arc::new(hook);
-        let _commit = self.shared.committing.write();
+        let _commit = self.shared.committing.lock();
         hook(&self.snapshot());
         self.shared.commit_hooks.write().push(hook);
     }
@@ -391,25 +374,11 @@ impl BrowserStore {
         hook.and_then(|stamp| stamp())
     }
 
-    fn note_pin_inputs(&self, before: &BrowserState, next: &BrowserState) {
-        if !Arc::ptr_eq(&before.windows, &next.windows)
-            || !Arc::ptr_eq(&before.tabs, &next.tabs)
-            || !Arc::ptr_eq(&before.groups, &next.groups)
-            || !Arc::ptr_eq(&before.splits, &next.splits)
-            || !Arc::ptr_eq(&before.profiles, &next.profiles)
-            || !Arc::ptr_eq(&before.persisted, &next.persisted)
-            || !Arc::ptr_eq(&before.settings, &next.settings)
-            || !Arc::ptr_eq(&before.history, &next.history)
-        {
-            self.shared.pin_revision.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-
-    fn publish(&self, next: &Arc<BrowserState>) {
+    fn publish(&self, next: &Arc<BrowserState>, changes: &ChangeSet) -> u64 {
         for hook in self.shared.commit_hooks.read().iter() {
             hook(next);
         }
-        self.shared.state.store(Arc::clone(next));
+        self.shared.published.publish(next, changes)
     }
 
     pub fn dispatch(&self, action: Action) -> Result<Outcome, ActionError> {
@@ -463,7 +432,7 @@ impl BrowserStore {
     ) -> Result<Option<Outcome>, ActionError> {
         let stamp = self.stamp_now();
         let outcome = {
-            let _commit = self.shared.committing.write();
+            let _commit = self.shared.committing.lock();
             let state = self.snapshot();
             if !self.admits() {
                 return Err(ActionError::Invalid(
@@ -478,10 +447,8 @@ impl BrowserStore {
                 return Ok(Some(outcome));
             }
             let next = Arc::new(next);
-            self.note_pin_inputs(&state, &next);
-            self.publish(&next);
+            let revision = self.publish(&next, &outcome.changes);
             self.schedule_save(&outcome.changes);
-            let revision = self.shared.revision.fetch_add(1, Ordering::AcqRel) + 1;
             self.shared.pending.lock().push_back(Update {
                 revision,
                 changes: Arc::new(outcome.changes.clone()),
@@ -498,7 +465,7 @@ impl BrowserStore {
         let stamp = self.stamp_now();
         let now = (self.clock)();
         {
-            let _commit = self.shared.committing.write();
+            let _commit = self.shared.committing.lock();
             let current = self.snapshot();
             if !self.admits() {
                 return;
@@ -517,7 +484,7 @@ impl BrowserStore {
         let stamp = self.stamp_now();
         let now = (self.clock)();
         {
-            let _commit = self.shared.committing.write();
+            let _commit = self.shared.committing.lock();
             let current = self.snapshot();
             if !Arc::ptr_eq(&current, base) || !self.admits() {
                 return Err(Mismatch);
@@ -532,7 +499,7 @@ impl BrowserStore {
     pub fn replace(&self, state: BrowserState) {
         let stamp = self.stamp_now();
         {
-            let _commit = self.shared.committing.write();
+            let _commit = self.shared.committing.lock();
             let current = self.snapshot();
             if !self.admits() {
                 return;
@@ -550,7 +517,7 @@ impl BrowserStore {
     ) -> ReplaceBookmarksOutcome {
         let stamp = self.stamp_now();
         {
-            let _commit = self.shared.committing.write();
+            let _commit = self.shared.committing.lock();
             let current = self.snapshot();
             if !self.admits() {
                 return ReplaceBookmarksOutcome::Shutdown;
@@ -572,7 +539,7 @@ impl BrowserStore {
             }
             let mut next = (*current).clone();
             Arc::make_mut(&mut next.bookmarks).insert(engine.to_owned(), tree);
-            self.publish_library(&current, next, Topics::BOOKMARKS, stamp);
+            self.publish_library(next, Topics::BOOKMARKS, stamp);
         }
         self.deliver();
         ReplaceBookmarksOutcome::Applied
@@ -587,7 +554,7 @@ impl BrowserStore {
     ) -> ReplaceLibraryOutcome {
         let stamp = self.stamp_now();
         {
-            let _commit = self.shared.committing.write();
+            let _commit = self.shared.committing.lock();
             let current = self.snapshot();
             if !self.admits() {
                 return ReplaceLibraryOutcome::Shutdown;
@@ -605,29 +572,21 @@ impl BrowserStore {
             }
             let mut next = (*current).clone();
             Arc::make_mut(&mut next.history).insert(engine.to_owned(), history);
-            self.publish_library(&current, next, Topics::HISTORY, stamp);
+            self.publish_library(next, Topics::HISTORY, stamp);
         }
         self.deliver();
         ReplaceLibraryOutcome::Applied
     }
 
-    fn publish_library(
-        &self,
-        current: &BrowserState,
-        next: BrowserState,
-        topics: Topics,
-        stamp: UpdateStamp,
-    ) {
-        self.note_pin_inputs(current, &next);
+    fn publish_library(&self, next: BrowserState, topics: Topics, stamp: UpdateStamp) {
         let next = Arc::new(next);
-        self.publish(&next);
         let changes = ChangeSet {
             topics,
             cosmetic_only: topics == Topics::HISTORY,
             ..ChangeSet::default()
         };
+        let revision = self.publish(&next, &changes);
         self.schedule_save(&changes);
-        let revision = self.shared.revision.fetch_add(1, Ordering::AcqRel) + 1;
         self.shared.pending.lock().push_back(Update {
             revision,
             changes: Arc::new(changes),
@@ -660,9 +619,8 @@ impl BrowserStore {
             &cast_windows,
             &mut changes.closed_cast_dialogs,
         );
-        self.note_pin_inputs(current, &state);
         let next = Arc::new(state);
-        self.publish(&next);
+        let revision = self.publish(&next, &changes);
         self.mark_dirty(
             Dirty {
                 session: true,
@@ -673,7 +631,6 @@ impl BrowserStore {
             },
             SAVE_DELAY,
         );
-        let revision = self.shared.revision.fetch_add(1, Ordering::AcqRel) + 1;
         self.shared.pending.lock().push_back(Update {
             revision,
             changes: Arc::new(changes),
@@ -684,7 +641,6 @@ impl BrowserStore {
 
     fn schedule_save(&self, changes: &ChangeSet) {
         let dirty = Dirty::of(changes);
-        self.shared.count_download_progress(changes);
         let delay = if dirty.session
             && changes.cosmetic_only
             && !dirty.downloads
@@ -826,7 +782,7 @@ impl BrowserStore {
     }
 
     pub fn save_and_close_by(&self, deadline: Instant) -> crate::settled::Settled {
-        let commit = self.shared.committing.write();
+        let commit = self.shared.committing.lock();
         let mut queue = self.shared.queue.lock();
         queue.closed = true;
         drop(commit);
@@ -917,7 +873,9 @@ struct SaveOutcome {
 
 mod download_progress;
 mod flush;
+mod published;
 mod save;
+use published::{Publication, Published};
 use save::save_dirty;
 
 fn persist_loop(shared: &Shared, files: SessionFiles, pin_guard: PinGuard) {
@@ -969,14 +927,12 @@ fn save_until_shutdown(shared: &Shared, mut files: SessionFiles, mut pin_guard: 
             )
         };
         let (outcome, progress) = if dirty.any() {
-            let (state, revision, progress) = {
-                let _commit = shared.committing.read();
-                (
-                    shared.state.load_full(),
-                    shared.pin_revision.load(Ordering::Relaxed),
-                    shared.download_progress(),
-                )
-            };
+            let Published {
+                state,
+                pin_revision: revision,
+                download_progress: progress,
+                ..
+            } = shared.published.latest().as_ref().clone();
             let saved = catch_unwind(AssertUnwindSafe(|| {
                 let _span = ardia_profile::span(ardia_profile::Span::SessionSave);
                 save_dirty(
@@ -1102,7 +1058,7 @@ mod fence_tests {
         let profile = state.profile_order[0].clone();
         let engine = state.engine_profile(&profile);
         let store = BrowserStore::in_memory(state, IdGen::with_launch("history-pins"));
-        let revision = || store.shared.pin_revision.load(Ordering::Relaxed);
+        let revision = || store.shared.published.latest().pin_revision;
         let before = revision();
         let mut history = crate::history::History::default();
         history.record_visit("https://pin.example/", "Home", None, 42);
@@ -1550,21 +1506,4 @@ mod fence_tests {
 }
 
 #[cfg(test)]
-mod try_snapshot_tests {
-    use super::*;
-    use crate::persistence::session::{LoadOptions, SessionData};
-
-    #[test]
-    fn a_held_writer_makes_try_snapshot_for_give_up_after_its_wait() {
-        let store = BrowserStore::in_memory(
-            BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 1),
-            IdGen::with_launch("try-snapshot"),
-        );
-        let wait = Duration::ZERO;
-        assert!(store.try_snapshot_for(wait).is_some());
-        let writing = store.shared.committing.write();
-        assert!(store.try_snapshot_for(wait).is_none());
-        drop(writing);
-        assert!(store.try_snapshot_for(wait).is_some());
-    }
-}
+mod reader_tests;
