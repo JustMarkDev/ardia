@@ -1,22 +1,24 @@
 #!/bin/sh
-# Runs the newest copy of an agent guard, so a session in an old worktree still runs today's rules.
-# The guards are off unless this clone opts in; a clone that never opts in runs no guard and installs no hook.
+# Runs origin/main's copy of a guard, so a session in an old worktree still runs today's rules. guard-git keeps a
+# push from updating main from anything but a local main branch, and stops git commands that wipe uncommitted work in
+# the main checkout. guard-kill stops killing processes by name or pattern.
+# A clone that never opts in gets no pre-push hook.
 #
 #   scripts/agent/guard-launch --enable            opt this clone in (git config ardia.agentGuards true) and install
 #                                                  the pre-push hook
 #   scripts/agent/guard-launch --disable           opt this clone out and remove the pre-push hook if it is ours
-#   scripts/agent/guard-launch <guard> [args]...   run origin/main's scripts/agent/<guard>, stdin passed through
-#   scripts/agent/guard-launch --install           only install the pre-push hook (scripts/agent/worktree-setup runs it)
+#   scripts/agent/guard-launch --install           install the pre-push hook when opted in (scripts/agent/worktree-setup
+#                                                  runs it)
+#   scripts/agent/guard-launch guard-git --pre-push <remote> <url>    what the pre-push hook runs
+#   scripts/agent/guard-launch guard-git           for a PreToolUse Bash hook in .claude/settings.local.json or
+#   scripts/agent/guard-launch guard-kill          ~/.claude/settings.json: checks the command it is given
 #
-# Guards are on when ARDIA_AGENT_GUARDS=1 or `git config --bool ardia.agentGuards` is true (this clone's config, or
-# --global for every clone); otherwise <guard> and --install exit 0 and do nothing. To run them before Claude Code's
-# Bash tool, add a PreToolUse hook running "$CLAUDE_PROJECT_DIR"/scripts/agent/guard-launch guard-git (and guard-kill)
-# to .claude/settings.local.json or ~/.claude/settings.json.
+# Opted in means ARDIA_AGENT_GUARDS=1 or `git config --bool ardia.agentGuards` is true (this clone's config, or --global
+# for every clone). A hook that is already installed guards main either way.
 #
 # The guard comes from origin/main, cached by blob in <git common dir>/ardia-guard/; when that fails it falls back to
-# this checkout's copy. Runs also keep <git common dir>/ardia-guard/guard-launch and the common pre-push hook current,
-# so `git push` from any worktree, script or other tool runs guard-git --pre-push. A pre-push hook that isn't ours,
-# or a core.hooksPath, is left alone.
+# this checkout's copy. Runs also keep <git common dir>/ardia-guard/guard-launch and the common pre-push hook current.
+# A pre-push hook that isn't ours, or a core.hooksPath, is left alone.
 case "${1:-}" in
   -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;;
   "") echo "guard-launch: name a guard (guard-git, guard-kill), --install, --enable or --disable" >&2; exit 64 ;;
@@ -98,7 +100,7 @@ case "$name" in
     [ -n "$common" ] || { echo "guard-launch: not inside a git repository" >&2; exit 1; }
     git --git-dir="$common" config --bool ardia.agentGuards true || exit 1
     install_hooks
-    echo "guard-launch: agent guards on for this clone (scripts/agent/guard-launch --disable turns them off); for Claude Code, add a PreToolUse Bash hook running \"\$CLAUDE_PROJECT_DIR\"/scripts/agent/guard-launch guard-git (and guard-kill) to .claude/settings.local.json or ~/.claude/settings.json"
+    echo "guard-launch: pushes to main are guarded in this clone (scripts/agent/guard-launch --disable turns it off)"
     exit 0
     ;;
   --disable)
@@ -106,15 +108,15 @@ case "$name" in
     git --git-dir="$common" config --unset-all ardia.agentGuards
     unset_status=$?
     if [ "$unset_status" -ne 0 ] && [ "$unset_status" -ne 5 ]; then
-      echo "guard-launch: could not clear ardia.agentGuards in $common/config; the guards and the pre-push hook stay" >&2
+      echo "guard-launch: could not clear ardia.agentGuards in $common/config; the pre-push hook stays" >&2
       exit 1
     fi
     if guards_enabled; then
-      echo "guard-launch: this clone's setting is cleared, but ARDIA_AGENT_GUARDS=1, a worktree or a global ardia.agentGuards still turns the guards on, so the pre-push hook stays" >&2
+      echo "guard-launch: this clone's setting is cleared, but ARDIA_AGENT_GUARDS=1, a worktree or a global ardia.agentGuards still opts in, so the pre-push hook stays" >&2
       exit 0
     fi
     remove_our_hook
-    echo "guard-launch: agent guards off for this clone"
+    echo "guard-launch: the push guard is off for this clone"
     exit 0
     ;;
 esac
@@ -122,6 +124,7 @@ esac
 pre_push=0
 [ "$name" = guard-git ] && [ "${1:-}" = --pre-push ] && pre_push=1
 if guards_enabled; then
+  export ARDIA_AGENT_GUARDS=1
   if [ "$name" = --install ]; then
     install_hooks
     exit 0

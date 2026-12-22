@@ -55,7 +55,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   environment variable it reads (`AC_LOCKED_SLICE` under `AC_LOCK_ROOT`, `APPCAST_DELTA_FETCH_PAUSE_SECONDS`) or an
   options field a module takes (`stageTimeoutMs` in the Wayland smoke's `runSmoke` options, set by `waylandOptions`),
   keeping one test on the production defaults, and split a file whose synchronous tests add up past that into
-  several `*.test.mjs` files sharing a `*-fixtures.mjs` module (`guard-git`, `ci-status`, `smoke-gpui`). Node runs
+  several `*.test.mjs` files sharing a `*-fixtures.mjs` module (`ci-status`, `smoke-gpui`). Node runs
   the tests in one file one after another, and a test that blocks on `spawnSync` never overlaps another even in a
   concurrent `describe`. Node sorts the files it runs by path, so their order in `test:root` doesn't decide which
   start first.

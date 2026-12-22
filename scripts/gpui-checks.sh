@@ -4,7 +4,7 @@
 #   scripts/gpui-checks.sh [options] [fmt|lint|check|clippy|test|bundle|attached|dialogs|apphost]...   the steps (default: fmt lint clippy test bundle)
 #
 #   --touched        test only the crates changed since origin/main (all of them when Cargo.toml, Cargo.lock or gpui changed),
-#                    or since the stacked base `git config branch.<branch>.ardiaBase <base>` names, once its run is recorded
+#                    or since the stacked base `git config branch.<branch>.ardiaBase <base>` names
 #   --crates a,b     test only these crates (`all` for every crate, `none` for none)
 #   --record         after your own `cargo clippy ... -D warnings`: run fmt and the touched crates' tests, then record
 #   --inputs         print the paths the push guard treats as Rust
@@ -26,9 +26,7 @@
 # Metal shaders, so they compile at run time instead. GPUI_CHECKS_RUNTIME_SHADERS=1 or 0 forces it on or off.
 # CARGO_TARGET_DIR is honoured; bundle writes Ardia.app to $GPUI_CHECKS_OUT (default: a temporary folder).
 # A run whose steps include fmt and clippy and all pass records, in $(git rev-parse --git-dir)/gpui-checks-ok, the Rust
-# changes it checked against the merge base with origin/main (or with the stacked base, when scripts/agent/guard-git
-# --change-base accepts it) and the crates it tested; scripts/agent/guard-git lets a Rust push through only when the
-# pushed commit carries the same changes. Merging or rebasing on main, or on the stacked base, keeps it valid.
+# changes it checked against that base and the crates it tested.
 set -euo pipefail
 case "${1:-}" in -h | --help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"; exit 0 ;; esac
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
@@ -51,11 +49,18 @@ resolved_base=""
 
 change_base() {
   if [ -n "$resolved_base" ]; then echo "$resolved_base"; return; fi
-  local stacked=""
-  if [ -x "$repo/scripts/agent/guard-git" ] && command -v python3 >/dev/null 2>&1; then
-    stacked="$("$repo/scripts/agent/guard-git" --change-base </dev/null)" || stacked=""
+  local branch stacked="" base=""
+  branch="$(git symbolic-ref -q HEAD)" || branch=""
+  branch="${branch#refs/heads/}"
+  if [ -n "$branch" ]; then stacked="$(git config --get "branch.$branch.ardiaBase")" || stacked=""; fi
+  if [ -n "$stacked" ]; then
+    if base="$(git merge-base "refs/remotes/origin/$stacked" HEAD 2>/dev/null)"; then
+      echo "==> measuring against origin/$stacked at ${base:0:10} (this branch's stacked base)" >&2
+      echo "$base"
+      return
+    fi
+    echo "gpui-checks: measuring against origin/main: branch.$branch.ardiaBase names $stacked, but origin/$stacked isn't here or shares no history (fetch it, or unset ardiaBase once that branch has merged)" >&2
   fi
-  if [[ "$stacked" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]]; then echo "$stacked"; return; fi
   git merge-base origin/main HEAD 2>/dev/null || echo "$empty_tree"
 }
 
