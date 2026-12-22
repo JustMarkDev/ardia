@@ -88,6 +88,16 @@ fn a_page_used_this_week_leads_old_pages_with_more_visits_wherever_they_match() 
 }
 
 #[test]
+fn four_pages_visited_equally_often_this_week_list_the_latest_first() {
+    let pages = [3, 2, 1, 0].map(|days| {
+        let url = format!("https://notes{days}.example.org/");
+        page(url, "Team atlas", 2, days)
+    });
+    let latest = [0, 1, 2].map(|days| format!("https://notes{days}.example.org/"));
+    assert_eq!(page_urls(&listed(&pages)), latest);
+}
+
+#[test]
 fn enter_still_opens_the_page_that_matches_well_when_a_weaker_match_is_used_more() {
     let strong = "https://docs.example.com/atlas/";
     let pages = [

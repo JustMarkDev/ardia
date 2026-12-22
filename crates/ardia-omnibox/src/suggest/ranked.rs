@@ -23,8 +23,8 @@ impl<'c> Ranked<'c> {
         (Descending(self.s), self.order)
     }
 
-    pub(super) fn place_key(&self) -> (Descending, Source<'c>) {
-        (Descending(self.place), self.order)
+    pub(super) fn place_key(&self) -> (Descending, Descending, Source<'c>) {
+        (Descending(self.place), Descending(self.s), self.order)
     }
 
     pub(super) fn tab_key(&self) -> (Descending, Descending, Source<'c>) {
