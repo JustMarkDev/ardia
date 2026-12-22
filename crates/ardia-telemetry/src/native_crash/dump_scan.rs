@@ -214,7 +214,7 @@ fn hashed(seed: u64, text: &str) -> u64 {
 
 const HASH_SEEDS: [u64; 2] = [0xcbf2_9ce4_8422_2325, 0x9ae1_6a3b_2f90_404f];
 
-fn folder_key(database: &Path) -> String {
+pub(super) fn folder_key(database: &Path) -> String {
     format!(
         "{:016x}",
         hashed(HASH_SEEDS[0], &database.to_string_lossy())

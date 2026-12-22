@@ -119,6 +119,24 @@ const testsThatLeaveFrames = (source) =>
     .filter(([body]) => /\brenderer\s*\.draw\(/.test(body) && !/\b(?:finished|wait_until_rendered|waitUntilCompleted)\(/.test(body))
     .map(([, , name]) => name);
 
+test("a Mac launch notes its run before Chromium loads, since a crash no run claims is never sent", () => {
+  const boot = read("crates/ardia-app/src/boot/macos.rs");
+  const launch = boot.slice(boot.indexOf("pub(crate) fn launch("));
+  const noted = launch.indexOf("note_this_run(&config.data_dir)");
+  assert.ok(noted > 0 && noted < launch.indexOf("load()"));
+});
+
+test("both ways a session ends mark the run as still alive, since a helper started after the last mark is never claimed", () => {
+  const body = (path, name) => {
+    const text = read(path);
+    const start = text.indexOf(`pub fn ${name}() {`);
+    assert.ok(start >= 0, name);
+    return text.slice(start, text.indexOf("\n}", start));
+  };
+  assert.match(body("crates/ardia-app/src/telemetry_events.rs", "session_ending"), /\{\s*note_still_running\(\);/);
+  for (const name of ["session_ending_captures", "quit"]) assert.match(body("crates/ardia-app/src/telemetry/mod.rs", name), /telemetry_events::session_ending\(\);/);
+});
+
 test("every Metal test that draws waits for its frames, since one left on a CI Mac's shared GPU fails another test", () => {
   const body = (line) => `    #[test]\n    fn draws() -> Result<()> {\n        ${line}\n        Ok(())\n    }`;
   assert.deepEqual(testsThatLeaveFrames(body("let _ = renderer.draw(&scene);")), ["draws"]);

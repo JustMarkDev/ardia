@@ -22,7 +22,8 @@ mod process_work;
 mod suggest;
 
 pub use crashes::{
-    crash_context, crash_database, crash_owner, plist_string, report_native_crashes,
+    crash_context, crash_database, crash_owner, note_still_running, note_this_run,
+    note_when_dumps_can_be_trusted, plist_string, report_native_crashes,
 };
 pub(crate) use engine::note_engine_counts;
 pub use engine::{gone_reason, hang_bucket, page_process_gone_props};
@@ -483,6 +484,7 @@ fn send_top_apps_at_launch(coordinator: &AppCoordinator) {
 }
 
 pub fn session_ending() {
+    note_still_running();
     if MARKS.lock().first_window.is_some() {
         try_send_launch(crate::counted::token().as_ref(), false);
     }
@@ -508,6 +510,7 @@ pub fn start(coordinator: &Arc<AppCoordinator>, unclean: bool) {
     let Some(client) = ardia_telemetry::client() else {
         return;
     };
+    note_when_dumps_can_be_trusted();
     let first_crash_read = Duration::from_millis(if unclean { 1_000 } else { 5_000 });
     client.every(first_crash_read, None, report_native_crashes);
     client.every(

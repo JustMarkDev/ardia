@@ -2,6 +2,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use super::runs::Runs;
 use crate::consent::still_valid;
 
 use super::dump_scan::event_id;
@@ -20,7 +21,7 @@ pub fn report_new(
         return 0;
     };
     let since = since as f64;
-    let mut reports = read_since(dir, since, owner);
+    let mut reports = read_since(dir, since, owner, &Runs::of(client.data_dir()));
     layout::restore(client, &mut reports, consent);
     let epoch = consent.map(Consent::epoch).unwrap_or_default();
     let outgoing: Vec<Outgoing> = reports

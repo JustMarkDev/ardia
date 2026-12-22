@@ -117,8 +117,12 @@ never sends the everyday app's crashes, and the everyday app never sends that la
   profile the app notes when it first ran with such an engine, and never reads a crash written before that, however long
   sharing has been on. A launch with an older engine starts that over. It also reads nothing when
   `BREAKPAD_DUMP_LOCATION` sends dumps elsewhere.
-- **macOS** keeps every copy's crash reports in one folder for the user, so there a report is matched to the app by its
-  path and version, which can't tell two running copies apart (#13316).
+- **macOS** keeps every copy's crash reports in one folder for the user. So each launch notes its process ID and start
+  time in its own data folder (`telemetry-runs`, never sent; each look for crashes keeps the newest 64), and marks that
+  note at each hourly look for crashes, when a page process ends and when it quits. A report is read only when it names
+  one of those launches: the browser by its own ID and start time, any other process by the browser that started it, and
+  only if it started before that launch's last mark, because macOS can give the ID to another copy later. A copied data
+  folder claims none of the original's.
 
 A crash from while sharing was off is never sent, then or later. If the settings don't say when sharing was turned on,
 it counts from the first time the app looks, so no older crash is sent. What's sent is the module and offset of each

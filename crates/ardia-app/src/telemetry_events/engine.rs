@@ -115,6 +115,7 @@ impl AppCoordinator {
     pub(crate) fn note_telemetry_event(&self, event: &EngineEvent) {
         match event {
             EngineEvent::RendererGone { tab, status, code } => {
+                super::note_still_running();
                 if self.is_shutting_down() || self.engine_is_quitting() {
                     return;
                 }

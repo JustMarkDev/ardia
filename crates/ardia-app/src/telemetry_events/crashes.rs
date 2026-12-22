@@ -71,18 +71,41 @@ pub fn crash_database(os: OsKind, profile: &Path, dump_location: Option<&Path>) 
     }
 }
 
+pub fn note_this_run(data_dir: &Path) {
+    if let Some(started) = super::process_start_ms() {
+        native_crash::note_run(data_dir, std::process::id(), started);
+    }
+}
+
+pub fn note_still_running() {
+    if OsKind::current().is_mac()
+        && let Some(client) = ardia_telemetry::client()
+        && let Some(started) = super::process_start_ms()
+    {
+        let (pid, now) = (std::process::id(), std::time::SystemTime::now());
+        native_crash::note_still_running(client.data_dir(), pid, started, now);
+    }
+}
+
+pub fn note_when_dumps_can_be_trusted() {
+    let os = OsKind::current();
+    if os.is_windows()
+        && let Some(client) = ardia_telemetry::client()
+    {
+        native_crash::trust_dumps_from_now_on(&client, own_database(os).as_deref());
+    }
+}
+
 pub fn report_native_crashes() {
+    note_still_running();
+    note_when_dumps_can_be_trusted();
     let Some(client) = ardia_telemetry::client() else {
         return;
     };
     let consent = crate::counted::token();
     let os = OsKind::current();
     if !os.is_mac() {
-        let database = own_database(os);
-        if os.is_windows() {
-            native_crash::trust_dumps_from_now_on(&client, database.as_deref());
-        }
-        if let Some(database) = database {
+        if let Some(database) = own_database(os) {
             native_crash::report_new_dumps(&client, &database, consent.as_ref(), &crash_context);
         }
         return;

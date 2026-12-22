@@ -42,6 +42,7 @@ pub(crate) fn install_background_guard(config: &LaunchConfig) -> anyhow::Result<
 }
 
 pub(crate) fn launch(config: LaunchConfig, adopts: bool) -> anyhow::Result<i32> {
+    crate::telemetry_events::note_this_run(&config.data_dir);
     if config.engine == EngineChoice::Auto {
         match load() {
             Ok(engine) => return run(config, engine, adopts),

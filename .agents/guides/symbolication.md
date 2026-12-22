@@ -41,6 +41,18 @@ the saved addresses and builds the event signature.
 - `signature` is `sig_<hash>` of the thread and the top 3 frames in our own images (UUID and offset, so a rebuild
   makes a new signature). With no own frame, or no sample, it stays `none_main`.
 
+## Crash reports that are lost on purpose
+
+The next launch reads the crash reports (`crates/ardia-telemetry/src/native_crash/`). Three rare ones are never sent,
+because the other choice is sending a crash twice or sending one that belongs to another copy:
+
+- **Ardia crashes again while it reports.** Scan progress and the queued crash are saved one after the other by the same
+  worker. Another save already waiting can write the progress first, so a crash within that moment loses the report.
+- **Windows, the first launch with an engine that keeps dumps apart.** Dumps count from a moment noted
+  as telemetry starts, so a crash before then, or before the note reaches the disk, is never read.
+- **macOS, a helper that started after the last mark of a run that then died.** Nothing proves the process ID was still
+  ours, so it isn't claimed.
+
 ## How it works
 
 1. **Symbols ship with each build.** Engine CI (via `scripts/publish-engine.sh`) uploads `ArdiaCore-<key:12>-symbols.tar.xz` and
