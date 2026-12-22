@@ -7,6 +7,9 @@ The Gradle library the Android app links to reach the shared Rust core in `crate
 - `core/kotlin/com/ardia/mobile/ardia_mobile.kt`: the Kotlin that UniFFI 0.33 generates from that library, loaded
   through JNA. `Core.close` and `EventStream.close` are `shutdown()` and `stop()` in Kotlin, because every UniFFI
   object already has `close()` to free its handle.
+- `src/main/kotlin/com/ardia/mobile/ValidUnicode.kt`: replaces an unpaired surrogate with U+FFFD. UniFFI's Kotlin throws
+  on one, so `ardia-uniffi-bindgen` puts this call in the single converter every string passes through, and fails the
+  build if a UniFFI update changes that converter. Callers don't clean text for this themselves.
 - `src/main/kotlin/com/ardia/mobile/kit`: `EventStream.asFlow()` and `LogcatCoreLogger`.
 
 `core/` is a build product and is not committed. `preBuild` runs `scripts/mobile/build-android-core.sh`, which hashes

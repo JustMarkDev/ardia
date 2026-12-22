@@ -3878,12 +3878,23 @@
     {
       "id": "mobile-core:tabTitles",
       "source": "page",
-      "guard": "Every tab title that enters the phone store, from a page, another synced device or a share, and every tab group name goes through clean_label: control characters and line separators become one space, direction overrides, embeddings and isolates are dropped, ordinary Hebrew and Arabic direction marks and emoji joiners stay, and the length is capped. Android replaces half an emoji before the call, because the shared core refuses it",
+      "guard": "Every tab title that enters the phone store, from a page, another synced device or a share, and every tab group name goes through clean_label: control characters and line separators become one space, direction overrides, embeddings and isolates are dropped, ordinary Hebrew and Arabic direction marks and emoji joiners stay, and the length is capped",
       "checks": [
         "crates/ardia-omnibox/src/safety.rs#pub fn clean_label(",
         "crates/ardia-omnibox/src/safety/tests.rs#fn cleaned_labels_are_one_line_and_clean_again_to_themselves(",
-        "crates/ardia-mobile-store/tests/integration/store.rs#fn every_way_in_cleans_a_tab_title_and_group_name(",
-        "packages/phone/android/src/test/java/com/ardia/browser/BrowserUrlTest.kt#halfAnEmojiInATitleIsReplacedBecauseTheSharedCoreRefusesIt"
+        "crates/ardia-mobile-store/tests/integration/store.rs#fn every_way_in_cleans_a_tab_title_and_group_name("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:validText",
+      "source": "page",
+      "guard": "Text passed to the shared core is always valid Unicode: the one converter every Kotlin string goes through replaces an unpaired surrogate with U+FFFD, the bindings fail to generate if that converter changes, and Swift strings already do the same",
+      "checks": [
+        "crates/ardia-uniffi-bindgen/src/bin/uniffi-bindgen.rs#fn with_valid_strings(",
+        "crates/ardia-uniffi-bindgen/src/bin/uniffi-bindgen.rs#fn a_missing_changed_or_second_encoder_is_refused(",
+        "packages/mobile-core/android/src/test/kotlin/com/ardia/mobile/ValidUnicodeTest.kt#everyKindOfCallCarriesRepairedText",
+        "packages/mobile-core/Tests/ArdiaCoreKitTests/CoreClientTests.swift#func validUnicode("
       ],
       "detected": false
     },

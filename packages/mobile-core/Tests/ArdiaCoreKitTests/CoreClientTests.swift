@@ -45,6 +45,13 @@ struct CoreClientTests {
         #expect(await events.next() == nil)
     }
 
+    @Test("Text passed to the core is always valid Unicode")
+    func validUnicode() {
+        let units: [unichar] = [0x61, 0xD83D, 0x62, 0xDE00]
+        let title = NSString(characters: units, length: units.count) as String
+        #expect(cleanTitle(title: title) == "a\u{FFFD}b\u{FFFD}")
+    }
+
     @Test("A cancelled task stops a core search")
     func cancellation() async throws {
         let (client, directory) = try await openClient()
