@@ -1,0 +1,42 @@
+id: reach-foreground
+language: rust
+severity: hint
+message: "closure that goes back to the main thread"
+ignores:
+  - third_party/**
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/**/benches/**
+  - crates/**/examples/**
+  - crates/**/proofs/**
+  - crates/**/mock.rs
+  - crates/**/mock/**
+  - crates/ardia-app/src/folder_watch/**
+  - crates/ardia-mobile-store/**
+rule:
+  kind: closure_expression
+  not:
+    not:
+      any:
+        - inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: \.(post|post_under|post_effect_under|post_uncounted|later_under|on_main)$
+        - inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: ^Box::new$
+              inside:
+                kind: arguments
+                inside:
+                  kind: call_expression
+                  has:
+                    field: function
+                    regex: \.(post|post_under|post_effect_under|post_uncounted|later_under|on_main)$

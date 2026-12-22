@@ -101,7 +101,8 @@ receiver's type can be read from a field, a parameter, a variable, a closure or 
 returns. If the type is unknown, it follows the method only when one type in the workspace has a method with that name and
 number of arguments. A closure counts as part of the function that creates it. It drops chains that would need two operating systems at once, such as `macos.rs` calling `linux.rs`.
 
-**What it skips.** Test code, and closures handed to another thread. `tools/lint-rules/utils/background-arguments.yml`
+**What it skips.** Test code, and closures handed to another thread. A closure that a worker hands back with `post`,
+`post_under`, `later_under` or `on_main` runs on the main thread, so it counts (`reach/foreground.yml`). `tools/lint-rules/utils/background-arguments.yml`
 lists the functions that do that. Add a new helper there when you write one, after checking that it never runs the closure
 on the caller's thread.
 
@@ -110,16 +111,23 @@ only this check uses: `path.exists()`, `file.metadata()`, `write_all`, `child.wa
 `status()` or `output()` counts only on a command, `is_file()` doesn't count on metadata already read, and nothing
 followed by `.await` counts.
 
-**Accepted calls** live in `tools/lint-rules/reach-allow.txt`, one line per function:
+**Shared helpers count as blocking calls.** A call to a function that can block in `ardia-fs`, `DataDir`, the secret stores
+or one of the other shared file helpers (`sharedHelpers` in the script) is reported in the function that uses it, never
+inside the helper. So accepting one user of `durable::replace` says nothing about the next one.
+
+**Accepted calls** live in `tools/lint-rules/reach-allow.txt`, one line per function and direct caller:
 
 ```
-<file>::<function> <calls> <reason>
-crates/ardia-app/src/report.rs::files_of metadata*2 small draft files of the problem report the person is writing (#13501)
+<file>::<function> from <caller> <calls> <reason>
+crates/ardia-app/src/report.rs::files_of from files metadata*2 draft files of the problem report, when it opens, previews, records or closes (#13501)
 ```
 
-`<calls>` names every blocking call in that function. The list must match exactly on a full scan. A new call in a listed
-function fails, and so does an entry or a call that is gone, so remove what you fixed. The error prints the function's
-current calls. Prefer moving the work to a worker over adding an entry; an entry needs a reason or an issue.
+`<caller>` is a function in the same file, `<file>::<function>` elsewhere, or `main` when the function is itself
+main-thread code. A method is written `<Type>::<function>` when two types in its file have one of that name. `<calls>`
+names every blocking call in the function. The list must match exactly on a full scan. A new call or a new caller fails,
+and so does an entry or a call that is gone, so remove what you fixed. The error prints the entry it wants. Prefer
+moving the work to a worker over adding an entry; an entry needs a reason you checked by reading the function, or an
+issue.
 
 ```sh
 node scripts/lint-render-reach.mjs                          # the check, about 5 seconds
@@ -129,13 +137,15 @@ node --test scripts/lint-render-reach.test.mjs              # small fixture crat
 
 **What it can't see:**
 
-- A new main-thread caller of a function that is already accepted. The entry covers the function, whoever calls it.
+- A new main-thread caller further up. An entry names the direct caller, not everyone who calls that caller.
 - Calls inside macros, such as `format!(.., read(path))`.
 - Functions passed by name, such as `.map(load)`, and work done by a `Drop`.
 - Jobs that `run_off_main` runs on the caller's thread, which it does only when no worker thread can be started or the app
   has no spawner yet.
 - A method whose receiver has an unknown type, if several types share its name or it is a common name such as `get` or
-  `load` (`standardMethods` in the script).
+  `load` (`standardMethods` in the script). The last line prints how many main-thread calls were skipped this way although
+  a method of that name can block. Most are calls to other types, such as a map's `get`. If the number jumps after your
+  change, give the receiver a type the check can read, or follow it with `--from`.
 - Main-thread entry points outside the list above, such as Objective-C delegate methods.
 - Locks held by a worker, and slow work that isn't a blocking call.
 - Two types with the same name in one crate: it follows both.
