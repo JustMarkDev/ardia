@@ -5362,7 +5362,7 @@ test("a run that started as a draft never stands in for the ready one, whatever 
   const land = (runs, suites = runs.map((entry) => suite(entry))) => gate.evaluate({
     labels: ["vouch:trusted", gate.LAND], issue: { state: "linked", numbers: [1] }, visual: { state: "unneeded" }, uiSurface: { state: "unneeded" },
     codex: { head: "a", complete: true, review: { commit_sha: "a", status: "completed", has_any_findings: false } },
-    contexts: [check(anchor, "conventions"), ...runs.map((entry) => check(entry))], suites,
+    contexts: [check(anchor, "conventions"), check({ id: 2, workflow: gate.MERGE_CHECK.workflow, conclusion: "SUCCESS" }, gate.MERGE_CHECK.job), ...runs.map((entry) => check(entry))], suites,
   });
   const enter = (entries) => entries.forEach((entry, at) => {
     if (entries.slice(at + 1).some((later) => later.group === entry.group)) entry.conclusion = "CANCELLED";

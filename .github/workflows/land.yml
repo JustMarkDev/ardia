@@ -17,6 +17,7 @@ on:
       - Kani
       - Linux
       - Linux engine fixtures
+      - Merge check
       - Mobile core
       - Perf gate tests
       - Rust

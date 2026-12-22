@@ -4,6 +4,7 @@ const GATE = "Land gate";
 const GATE_WORKFLOW = "Land";
 const ACTIONS_APP = "github-actions";
 const ANCHOR_WORKFLOW = "Conventions";
+const MERGE_CHECK = { workflow: "Merge check", job: "rule tests on today's main" };
 const DRAFT_RUN = " (draft)";
 const ANCHOR_EVENT = "pull_request";
 const ANCHOR_VOUCH_JOB = "gate";
@@ -991,6 +992,9 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   if (!anchor.length) waits.push(`${ANCHOR_WORKFLOW} hasn't started on this head (a fork's workflows wait for a maintainer's approval)`);
   else if (anchor.every((context) => context.status === "COMPLETED") && !anchor.some((context) => context.conclusion === "SUCCESS")) failures.push(`${ANCHOR_WORKFLOW} didn't run on this head`);
 
+  const merged = latest.some((context) => context.kind === "check" && context.app === ACTIONS_APP && context.workflow === MERGE_CHECK.workflow && context.event === ANCHOR_EVENT && context.name === MERGE_CHECK.job && context.conclusion !== "SKIPPED");
+  if (names.has(LAND) && !merged) waits.push(`${MERGE_CHECK.workflow} hasn't tested this head (if it doesn't start, remove \`${LAND}\` and add it again)`);
+
   if (!names.has(CODEX_WAIVED)) {
     const reviewed = codexReason(codex);
     if (reviewed.fail) failures.push(reviewed.fail);
@@ -1396,6 +1400,7 @@ module.exports = {
   GATE,
   GATE_WORKFLOW,
   ANCHOR_WORKFLOW,
+  MERGE_CHECK,
   ANCHOR_VOUCH_JOB,
   DRAFT_RUN,
   HEAD_UNREAD,
