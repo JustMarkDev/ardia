@@ -293,7 +293,7 @@ class MainActivity : ComponentActivity() {
         AppUpdates.cameToFront(this)
         browser?.let {
             it.engine.enterFront()
-            app.scope.launch(kotlinx.coroutines.Dispatchers.IO) { it.runAutoArchive() }
+            it.runAutoArchive()
         }
     }
 

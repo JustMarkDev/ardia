@@ -24,8 +24,11 @@ async fn phones_close_duplicates_and_reopen_any_closed_tab() {
     let first = open(&tabs, "https://dup.example/", 1);
     let screen = open(&tabs, "https://dup.example/#spam", 2);
     let kept = open(&tabs, "https://dup.example/#", 3);
-    assert_eq!(tabs.duplicate_tab_ids(), std::slice::from_ref(&first));
-    let closed = tabs.close_duplicate_tabs(4).unwrap();
+    assert_eq!(
+        tabs.duplicate_tab_ids(Vec::new()),
+        std::slice::from_ref(&first)
+    );
+    let closed = tabs.close_duplicate_tabs(Vec::new(), 4).unwrap();
     assert_eq!(closed.ended_page_ids, std::slice::from_ref(&first));
     assert!(closed.can_reopen);
     assert_eq!(closed.selected_id, Some(kept));

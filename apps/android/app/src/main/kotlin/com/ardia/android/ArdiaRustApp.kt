@@ -143,7 +143,7 @@ class ArdiaRustApp : Application(), SyncOwner {
             sync.received.collect { notices -> browser.notice(if (notices.size == 1) "Tab from ${notices[0].device}" else "${notices.size} tabs from your devices") }
         }
         scope.launch { store.maintain() }
-        scope.launch(Dispatchers.IO) { browser.runAutoArchive() }
+        browser.runAutoArchive()
         browser.engine.prepareNewWebView()
         AppUpdates.start(this, scope, browser::openSettings)
     }

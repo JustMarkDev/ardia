@@ -17,6 +17,7 @@ public final class WebTab: NSObject {
   weak var pageContainer: PageContainerView?
 
   private var observations: [NSKeyValueObservation] = []
+  private var wasCapturing = false
   private var scrollTracker = ScrollDirectionTracker()
   private var recovery = PageProcessRecovery()
   private var refreshHold = PullRefreshHold()
@@ -92,6 +93,7 @@ public final class WebTab: NSObject {
 
   public var id: String { state.tabID }
   public var isPrivate: Bool { state.isPrivate }
+  var isCapturing: Bool { webView.map { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none } ?? false }
 
   public func makeLive() {
     lastShown = .now
@@ -586,6 +588,12 @@ public final class WebTab: NSObject {
     hasInstalledZap = false
   }
 
+  private func captureChanged() {
+    guard isCapturing != wasCapturing else { return }
+    wasCapturing = isCapturing
+    session?.mediaChanged(self)
+  }
+
   private func observe(_ view: WKWebView) {
     func watch<Value>(_ keyPath: KeyPath<WKWebView, Value>, _ update: @escaping @MainActor (WebTab, WKWebView) -> Void) {
       observations.append(view.observe(keyPath, options: [.initial, .new]) { [weak self] observed, _ in
@@ -608,6 +616,8 @@ public final class WebTab: NSObject {
       }
     }
     watch(\.hasOnlySecureContent) { tab, _ in tab.securityChanged() }
+    watch(\.cameraCaptureState) { tab, _ in tab.captureChanged() }
+    watch(\.microphoneCaptureState) { tab, _ in tab.captureChanged() }
     watch(\.canGoBack) { tab, view in tab.state.canGoBack = view.canGoBack }
     watch(\.canGoForward) { tab, view in tab.state.canGoForward = view.canGoForward }
     watch(\.themeColor) { tab, view in tab.themeChanged(view.themeColor) }

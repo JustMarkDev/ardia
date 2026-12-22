@@ -67,7 +67,10 @@ internal class WebViewPageClient(private val page: WebViewPage) : WebViewClient(
         return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
     }
 
-    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = page.pageStarted(view, url)
+    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        if (view === page.webViewOrNull) page.engine.inUse.captureEnded(page.id)
+        page.pageStarted(view, url)
+    }
 
     override fun onPageFinished(view: WebView, url: String) = page.pageFinished(view, url)
 
@@ -188,6 +191,7 @@ internal class WebViewPageChromeClient(private val page: WebViewPage) : WebChrom
         val engine = page.engine
         if (engine.isGranted(origin, permission, page.isPrivate)) {
             request.grant(asked)
+            engine.inUse.captureGranted(page.id)
             return
         }
         val session = engine.privateSession
@@ -199,6 +203,7 @@ internal class WebViewPageChromeClient(private val page: WebViewPage) : WebChrom
                 if (answer == PageRequest.Answer.Accepted && web != null && page.webViewOrNull === web) {
                     engine.grant(origin, originHost(origin), permission, page.isPrivate, session)
                     request.grant(asked)
+                    engine.inUse.captureGranted(page.id)
                 } else {
                     request.deny()
                 }

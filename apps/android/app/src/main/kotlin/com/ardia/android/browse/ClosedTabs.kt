@@ -13,12 +13,11 @@ fun Browser.reopenClosedTab(id: String) {
     showTab(change.reopenedIds.lastOrNull() ?: id)
 }
 
-fun Browser.duplicateTabIds(): List<String> = runCatching { store.tabs.duplicateTabIds() }.getOrDefault(emptyList())
+fun Browser.duplicateTabIds(): List<String> = runCatching { store.tabs.duplicateTabIds(tabsInUse()) }.getOrDefault(emptyList())
 
 fun Browser.closeDuplicateTabs(): List<String> {
-    val ids = duplicateTabIds()
+    val ids = runCatching { store.tabs.closeDuplicateTabs(tabsInUse(), System.currentTimeMillis()).endedPageIds }.getOrDefault(emptyList())
     if (ids.isEmpty()) return ids
-    runCatching { store.tabs.closeDuplicateTabs(System.currentTimeMillis()) }.getOrNull() ?: return emptyList()
     store.refreshTabs()
     ids.forEach(::forgetPage)
     return ids

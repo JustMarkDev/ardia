@@ -40,7 +40,7 @@ struct AdapterTests {
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let model = AppModel(core: runtime)
-    let source = LiveDeckSource(runtime: runtime, model: model)
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] })
     try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
     try runtime.apply(.open(url: "https://b.example/", isPrivate: false, fromAnotherApp: false), nowMs: 2)
     try runtime.apply(.open(url: "https://c.example/", isPrivate: true, fromAnotherApp: false), nowMs: 3)
@@ -76,7 +76,7 @@ struct AdapterTests {
     let (runtime, _) = await scratch.openRuntime()
     let client = try #require(runtime.client)
     let model = AppModel(core: runtime)
-    let source = LiveDeckSource(runtime: runtime, model: model)
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] })
     _ = try client.tabs.setSpaces(spaces: TabSpaces(current: nil, defaultId: "home", known: ["home", "work"]))
     let open = { (url: String, space: String, now: Int64) throws -> String? in
       let request = OpenRequest(
@@ -105,7 +105,7 @@ struct AdapterTests {
     let (runtime, _) = await scratch.openRuntime()
     let client = try #require(runtime.client)
     let model = AppModel(core: runtime)
-    let source = LiveDeckSource(runtime: runtime, model: model)
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] })
     let keys = BrowserKeyCommands(controller: DeckController(app: model, source: source))
     _ = try client.tabs.setSpaces(spaces: TabSpaces(current: nil, defaultId: "home", known: ["home", "work"]))
     let open = { (url: String, space: String, now: Int64) throws -> String? in
@@ -130,13 +130,36 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test("Close Duplicates keeps the copy in use and closes the others")
+  func closeDuplicatesKeepsTheCopyInUse() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let model = AppModel(core: runtime)
+    var inUse: Set<String> = []
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { inUse })
+    let open = { (url: String, now: Int64) throws -> String in
+      let request = OpenRequest(
+        url: url, title: nil, origin: .typed, isPrivate: false, after: nil, selecting: true, spaceId: nil, received: nil, pinnedKey: nil)
+      return try #require(try runtime.applyMobile(.open(request: request), nowMs: now).opened?.id)
+    }
+    let playing = try open("https://same.example/", 1)
+    let idle = try open("https://same.example/", 2)
+    _ = try open("https://other.example/", 3)
+    #expect(source.duplicateTabIDs() == [playing])
+    inUse = [playing]
+    #expect(source.duplicateTabIDs() == [idle])
+    #expect(source.closeDuplicates() == [idle])
+    await runtime.close()
+  }
+
   @Test("Moving a tab to a Space succeeds only when the tab lands there")
   func moveToSpaceReportsTheStoredOutcome() async throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let model = AppModel(core: runtime)
-    let source = LiveDeckSource(runtime: runtime, model: model)
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] })
     let id = try #require(try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1).selectedId)
     #expect(source.perform(.moveToSpace(id: id, spaceId: "work")))
     #expect(runtime.tabsSnapshot().tabs.first { $0.id == id }?.spaceId == "work")
@@ -153,7 +176,7 @@ struct AdapterTests {
     let (runtime, _) = await scratch.openRuntime()
     let client = try #require(runtime.client)
     let model = AppModel(core: runtime)
-    let source = LiveDeckSource(runtime: runtime, model: model)
+    let source = LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] })
     try runtime.apply(.open(url: "https://a.example/", isPrivate: false, fromAnotherApp: false), nowMs: 1)
     try runtime.apply(.open(url: "https://private.example/", isPrivate: true, fromAnotherApp: false), nowMs: 2)
     let initial = source.snapshot
@@ -170,7 +193,7 @@ struct AdapterTests {
     #expect(change?.upserted.map(\.id) == [tab.id])
     let patched = source.snapshot
     #expect(source.fullReads == 1)
-    #expect(patched == LiveDeckSource(runtime: runtime, model: model).snapshot)
+    #expect(patched == LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] }).snapshot)
     let updated = try #require(patched.tabs.first { $0.id == tab.id })
     #expect(updated.title == "Next")
     #expect(updated.url == "https://next.example/page")
@@ -182,13 +205,13 @@ struct AdapterTests {
         canGoBack: true, canGoForward: false, committedMs: 4))
     let privateChange = await tabsChange(at: privateCommit.revision, in: &events)
     #expect(privateChange == .some(nil))
-    #expect(source.snapshot == LiveDeckSource(runtime: runtime, model: model).snapshot)
+    #expect(source.snapshot == LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] }).snapshot)
     #expect(source.fullReads == 2)
 
     let closed = try client.tabs.apply(action: .close(id: tab.id), nowMs: 5)
     let closeChange = await tabsChange(at: closed.revision, in: &events)
     #expect(closeChange == .some(nil))
-    #expect(source.snapshot == LiveDeckSource(runtime: runtime, model: model).snapshot)
+    #expect(source.snapshot == LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] }).snapshot)
     #expect(source.fullReads == 3)
     await runtime.close()
   }

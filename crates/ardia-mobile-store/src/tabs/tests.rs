@@ -265,7 +265,7 @@ fn auto_archive_spares_the_viewed_and_fresh_tabs() {
     select(&mut data, &c.id, 3);
     let day = AutoArchiveInterval::Day.duration_ms().unwrap();
     let mut delta = Delta::default();
-    data.run_auto_archive(AutoArchiveInterval::Day, day + 2, &mut delta);
+    data.run_auto_archive(AutoArchiveInterval::Day, Vec::new(), day + 2, &mut delta);
     let archived: Vec<&str> = delta
         .put
         .iter()
@@ -277,8 +277,28 @@ fn auto_archive_spares_the_viewed_and_fresh_tabs() {
     assert!(!archived.contains(&b.id.as_str()) || b.last_active_ms + day <= day + 2);
     assert_eq!(data.undo.len(), 0);
     let mut never = Delta::default();
-    data.run_auto_archive(AutoArchiveInterval::Never, i64::MAX, &mut never);
+    data.run_auto_archive(AutoArchiveInterval::Never, Vec::new(), i64::MAX, &mut never);
     assert!(never.is_empty());
+}
+
+#[test]
+fn automatic_closes_spare_a_tab_in_use() {
+    let (mut data, a, b, c) = three();
+    select(&mut data, &c.id, 3);
+    let in_use = vec![a.id.clone()];
+    let mut archiving = Delta::default();
+    data.clone().run_auto_archive(
+        AutoArchiveInterval::Day,
+        in_use.clone(),
+        i64::MAX,
+        &mut archiving,
+    );
+    assert_eq!(archiving.ended_pages, std::slice::from_ref(&b.id));
+    for tab in &mut data.open {
+        tab.url = "https://same.example/".to_owned();
+    }
+    assert_eq!(data.duplicate_ids(&[]), [a.id, b.id.clone()]);
+    assert_eq!(data.duplicate_ids(&in_use), [b.id]);
 }
 
 #[test]
@@ -564,7 +584,7 @@ proptest! {
                     data.reopen_last_closed(now, &mut delta);
                 }
                 Step::CloseAll => data.close_all(now, &mut delta),
-                Step::AutoArchive(offset) => data.run_auto_archive(AutoArchiveInterval::OneHour, now + offset, &mut delta),
+                Step::AutoArchive(offset) => data.run_auto_archive(AutoArchiveInterval::OneHour, Vec::new(), now + offset, &mut delta),
                 Step::Restore => {
                     if let Some(tab) = archived.pop() {
                         data.restore_archived(tab, now, &mut delta);

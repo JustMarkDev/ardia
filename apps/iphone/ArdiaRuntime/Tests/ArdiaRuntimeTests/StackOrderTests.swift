@@ -13,7 +13,7 @@ struct StackOrderTests {
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let app = AppModel(core: runtime)
-    let source = LiveDeckSource(runtime: runtime, model: app)
+    let source = LiveDeckSource(runtime: runtime, model: app, tabsInUse: { [] })
     let ids = try (1...3).map { at in
       try #require(
         try runtime.apply(.open(url: "https://\(at).example/", isPrivate: false, fromAnotherApp: false), nowMs: Int64(at)).selectedId)
@@ -46,7 +46,7 @@ struct StackOrderTests {
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let app = AppModel(core: runtime)
-    let source = LiveDeckSource(runtime: runtime, model: app)
+    let source = LiveDeckSource(runtime: runtime, model: app, tabsInUse: { [] })
     let ids = try (1...3).map { at in
       try #require(
         try runtime.apply(.open(url: "https://\(at).example/", isPrivate: false, fromAnotherApp: false), nowMs: Int64(at)).selectedId)
@@ -73,7 +73,7 @@ struct StackOrderTests {
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let app = AppModel(core: runtime)
-    let source = LiveDeckSource(runtime: runtime, model: app)
+    let source = LiveDeckSource(runtime: runtime, model: app, tabsInUse: { [] })
     let ids = try (1...3).map { at in
       try #require(
         try runtime.apply(.open(url: "https://\(at).example/", isPrivate: false, fromAnotherApp: false), nowMs: Int64(at)).selectedId)
@@ -100,7 +100,7 @@ struct StackOrderTests {
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let app = AppModel(core: runtime)
-    let source = LiveDeckSource(runtime: runtime, model: app)
+    let source = LiveDeckSource(runtime: runtime, model: app, tabsInUse: { [] })
     let ids = try (1...3).map { at in
       try #require(
         try runtime.apply(.open(url: "https://\(at).example/", isPrivate: at == 1, fromAnotherApp: false), nowMs: Int64(at)).selectedId)
@@ -125,7 +125,7 @@ struct StackOrderTests {
     defer { scratch.remove() }
     let (runtime, _) = await scratch.openRuntime()
     let app = AppModel(core: runtime)
-    let source = LiveDeckSource(runtime: runtime, model: app)
+    let source = LiveDeckSource(runtime: runtime, model: app, tabsInUse: { [] })
     let ids = try (1...3).map { at in
       try #require(
         try runtime.apply(.open(url: "https://\(at).example/", isPrivate: false, fromAnotherApp: false), nowMs: Int64(at)).selectedId)

@@ -69,6 +69,11 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Usage sharing is optional. Only a release build with the store package can send reports. General
   settings lists the fields under What's Sent.
 
+## Tabs in use
+
+A page counts as using the camera or microphone from the moment it is allowed to until its document ends, even
+after a call is over, because WebView doesn't report when a page stops capturing (`PagesInUse`, #13855).
+
 ## System entry points
 
 The share sheet, Quick Settings tiles, the Search and Mac Tabs widgets and `ardia://` links match the Expo app.
