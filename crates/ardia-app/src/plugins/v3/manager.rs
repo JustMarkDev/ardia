@@ -246,6 +246,10 @@ impl Manager {
     }
 
     pub fn start(self: &Arc<Self>) {
+        {
+            let _serial = self.lifecycle.lock();
+            super::official::interrupted::repair(&self.config.data_dir, &self.official_root());
+        }
         let started = Instant::now();
         self.start_journal_watch();
         self.discover();

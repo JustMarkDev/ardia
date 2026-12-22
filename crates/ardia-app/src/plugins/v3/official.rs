@@ -15,6 +15,11 @@ use crate::plugins::official::{
 };
 pub use crate::plugins::official::{TreeStamp, tree_stamp};
 
+#[path = "official_interrupted.rs"]
+pub mod interrupted;
+
+use interrupted::{parked_path, step};
+
 pub const RECEIPTS_FILE: &str = "official.json";
 pub const MAX_RECEIPTS_BYTES: u64 = 64 * 1024;
 pub const NOT_IN_CATALOG: &str = "Ardia's catalog has no official plugin by that name";
@@ -116,8 +121,11 @@ pub fn trusted_copy(
 }
 
 pub fn intact_receipt(receipt: &Receipt, id: &str, dir: &Path) -> bool {
-    dir.file_name().is_some_and(|name| name == id)
-        && tree_pinned(dir).is_some_and(|pinned| pinned.payload() == receipt.digest)
+    dir.file_name().is_some_and(|name| name == id) && matches_receipt(receipt, dir)
+}
+
+fn matches_receipt(receipt: &Receipt, dir: &Path) -> bool {
+    tree_pinned(dir).is_some_and(|pinned| pinned.payload() == receipt.digest)
 }
 
 pub fn verified_manifest(
@@ -197,22 +205,15 @@ fn place_first(stage: &Path, target: &Path) -> Result<(), String> {
 }
 
 fn swap_in(stage: &Path, target: &Path) -> Result<Option<PathBuf>, String> {
-    let parked = target.with_file_name(format!(
-        ".{}.previous-{}",
-        target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("plugin"),
-        unique_tag()
-    ));
+    let parked = parked_path(target);
     let had = std::fs::symlink_metadata(target).is_ok();
     if had {
-        std::fs::rename(target, &parked)
+        step(|| std::fs::rename(target, &parked))
             .map_err(|error| format!("the earlier copy couldn't be moved aside ({error})"))?;
     }
-    if let Err(error) = std::fs::rename(stage, target) {
+    if let Err(error) = step(|| std::fs::rename(stage, target)) {
         if had {
-            let _ = std::fs::rename(&parked, target);
+            let _ = step(|| std::fs::rename(&parked, target));
         }
         return Err(format!("the new copy couldn't be put in place ({error})"));
     }
@@ -220,9 +221,9 @@ fn swap_in(stage: &Path, target: &Path) -> Result<Option<PathBuf>, String> {
 }
 
 fn swap_back(target: &Path, parked: Option<PathBuf>) {
-    discard(target);
+    step(|| discard(target));
     if let Some(parked) = parked {
-        let _ = std::fs::rename(parked, target);
+        let _ = step(|| std::fs::rename(parked, target));
     }
 }
 
@@ -308,7 +309,7 @@ fn install_with_scratch(
         } else if present {
             swap_in(&stage, &target)?
         } else {
-            place_first(&stage, &target)?;
+            step(|| place_first(&stage, &target))?;
             None
         };
         Ok((parsed, pinned, parked))
@@ -322,14 +323,14 @@ fn install_with_scratch(
             digest: pinned.payload().to_owned(),
         },
     );
-    if let Err(problem) = write_receipts(package.data_dir, receipts) {
+    if let Err(problem) = step(|| write_receipts(package.data_dir, receipts)) {
         if !recovering {
             swap_back(&target, parked);
         }
         return Err(problem);
     }
     if let Some(parked) = parked {
-        discard(&parked);
+        step(|| discard(&parked));
     }
     ardia_telemetry::counts::count("plugin_v3_official_installed");
     Ok(Installed {
