@@ -103,6 +103,27 @@ test("only Codex's own bot comment counts, and its review of the head wins over 
   assert.equal(evalGate({ contexts: green(), codex: codexOf([older, codexComment(HEAD, { has_unresolved_findings: true })]) }).state, "failure");
 });
 
+test("a Codex review that says running but has gone quiet still waits, and the gate says how to restart it", () => {
+  const now = Date.parse("2026-12-22T01:00:00Z");
+  const at = (minutes) => new Date(now - minutes * 60_000).toISOString();
+  const summary = (minutes) => ({ ...codexComment(HEAD, { status: "running", has_any_findings: null, has_unresolved_findings: null }), updatedAt: at(minutes) });
+  const clean = (minutes) => ({ author: CODEX_BOT, updatedAt: at(minutes), body: `<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn't find any major issues.\n\n**Reviewed commit:** \`${HEAD.slice(0, 10)}\`` });
+  const person = { author: { __typename: "User", login: "someone" }, updatedAt: at(1), body: "still waiting" };
+  const verdict = (nodes, unread = 0) => evalGate({ contexts: green(), codex: gate.codexFacts({ headRefOid: HEAD, comments: { totalCount: nodes.length + unread, nodes } }, now) });
+  for (const [nodes, unread, stuck] of [
+    [[summary(36), clean(38)], 0, true],
+    [[summary(36), person], 0, true],
+    [[summary(14)], 0, false],
+    [[summary(36), clean(3)], 0, false],
+    [[summary(36)], 1, false],
+    [[{ ...summary(36), updatedAt: undefined }], 0, false],
+  ]) {
+    const { state, reasons } = verdict(nodes, unread);
+    assert.equal(state, "pending", "a commit's first ten characters never prove which commit Codex read");
+    assert.equal(/said nothing for over 15 minutes, so it may be stuck \(comment `@codex review`/.test(reasons.join("\n")), stuck);
+  }
+});
+
 test("a waived Codex review never waives a failed check", () => {
   assert.equal(evalGate({ contexts: [...green(), run("Mac", "build", { conclusion: "FAILURE" })], codex: codexOf([]), labels: [gate.CODEX_WAIVED] }).state, "failure");
   assert.ok(gate.LABEL_SPECS.some((spec) => spec.name === gate.CODEX_WAIVED));

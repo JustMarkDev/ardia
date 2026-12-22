@@ -14,6 +14,7 @@ const CODEX_APP = "chatgpt-codex-connector";
 const CODEX_WAIVED = "codex-waived";
 const CODEX_UNFINISHED = "Codex hasn't finished reviewing this head";
 const CODEX_STATE = /<!--\s*codex-review-state:v1\s+(\{[\s\S]*?\})\s*-->/;
+const CODEX_SILENCE_MS = 15 * 60 * 1000;
 const CODEX_RUNNING = new Set(["queued", "pending", "running", "in_progress", "started"]);
 const ADVISORY_REVIEW_APPS = new Set(["coderabbitai", "greptile-apps"]);
 const ADVISORY_REVIEW_STATUSES = new Set(["CodeRabbit"]);
@@ -107,7 +108,7 @@ const ISSUE_FIELDS = `baseRefName baseRefOid body author { __typename login } ba
 
 const VISUAL_FIELDS = `bodyHTML files(first: ${FILE_PAGE}) { totalCount pageInfo { hasNextPage endCursor } nodes { path } }`;
 
-const CODEX_FIELDS = `comments(first: ${COMMENT_PAGE}) { totalCount nodes { author { __typename login } body } }`;
+const CODEX_FIELDS = `comments(first: ${COMMENT_PAGE}) { totalCount nodes { author { __typename login } body createdAt updatedAt } }`;
 
 const FACT_FIELDS = `${ISSUE_FIELDS} ${VISUAL_FIELDS} ${CODEX_FIELDS}`;
 
@@ -867,8 +868,12 @@ function safeCode(text) {
   return `\`${String(text).replace(/[\r\n\t\x00-\x1f\x7f`]/g, " ")}\``;
 }
 
+function isCodex(comment) {
+  return Boolean(comment && comment.author) && comment.author.__typename === "Bot" && comment.author.login === CODEX_APP;
+}
+
 function codexReviewOf(comment) {
-  if (!comment || !comment.author || comment.author.__typename !== "Bot" || comment.author.login !== CODEX_APP) return null;
+  if (!isCodex(comment)) return null;
   const marker = CODEX_STATE.exec(String(comment.body || ""));
   if (!marker) return null;
   try {
@@ -879,7 +884,7 @@ function codexReviewOf(comment) {
   }
 }
 
-function codexFacts(node) {
+function codexFacts(node, now = Date.now()) {
   const comments = node && node.comments;
   if (!comments || !Array.isArray(comments.nodes)) return null;
   const head = node.headRefOid;
@@ -887,7 +892,8 @@ function codexFacts(node) {
   const current = reviews.filter((review) => review.commit_sha === head);
   const review = current[current.length - 1] || reviews[reviews.length - 1] || null;
   const complete = comments.nodes.every(Boolean) && (comments.totalCount === undefined || comments.totalCount <= comments.nodes.length);
-  return { head, review, complete };
+  const spoke = comments.nodes.filter(isCodex).map((comment) => Date.parse(comment.updatedAt || comment.createdAt || ""));
+  return { head, review, complete, silent: complete && spoke.length > 0 && now - Math.max(...spoke) >= CODEX_SILENCE_MS };
 }
 
 function codexReason(codex) {
@@ -898,7 +904,10 @@ function codexReason(codex) {
     return { wait: `${CODEX_UNFINISHED}${unread} (${ask})` };
   }
   if (review.commit_sha !== codex.head) return { wait: `${CODEX_UNFINISHED}: its last review was of ${safeCode(String(review.commit_sha).slice(0, 9))} (${ask})` };
-  if (CODEX_RUNNING.has(review.status)) return { wait: `${CODEX_UNFINISHED}: its review is ${safeCode(review.status)}` };
+  if (CODEX_RUNNING.has(review.status)) {
+    const stuck = codex.silent ? `, but Codex has said nothing for over ${CODEX_SILENCE_MS / 60_000} minutes, so it may be stuck (${ask})` : "";
+    return { wait: `${CODEX_UNFINISHED}: its review is ${safeCode(review.status)}${stuck}` };
+  }
   if (review.status !== "completed") return { fail: `Codex's review of this head ended ${safeCode(review.status)}: ${ask}` };
   if (review.has_unresolved_findings === true) return { fail: `Codex left unresolved findings on this head: fix and resolve them, ${ask}` };
   if (review.has_unresolved_findings === false || review.has_any_findings === false) return {};
