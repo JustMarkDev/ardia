@@ -40,6 +40,8 @@ mod catalog;
 mod delivery;
 #[path = "manager_entry.rs"]
 mod entry;
+#[path = "manager_removal.rs"]
+mod removal;
 #[path = "manager_shown.rs"]
 mod shown;
 #[path = "manager_updates.rs"]

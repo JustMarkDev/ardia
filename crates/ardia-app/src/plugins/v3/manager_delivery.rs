@@ -367,21 +367,6 @@ impl Manager {
         self.uninstall_official_locked(name).map(|_| ())
     }
 
-    fn plugin_secrets(&self) -> Option<crate::plugins::secrets::PluginSecrets> {
-        #[cfg(test)]
-        {
-            Some(if self.config.isolated {
-                crate::plugins::secrets::PluginSecrets::isolated(self.config.data_dir.clone())
-            } else {
-                crate::plugins::secrets::PluginSecrets::keychain()
-            })
-        }
-        #[cfg(not(test))]
-        {
-            (!self.config.isolated).then(crate::plugins::secrets::PluginSecrets::keychain)
-        }
-    }
-
     fn uninstall_official_locked(self: &Arc<Self>, name: &str) -> Result<Option<String>, String> {
         self.cancel_official_install(name);
         if !official::read_receipts(&self.config.data_dir).contains_key(name) {
