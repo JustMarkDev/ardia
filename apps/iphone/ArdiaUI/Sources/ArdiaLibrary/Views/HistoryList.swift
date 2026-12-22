@@ -9,12 +9,13 @@ struct HistoryList: View {
   @Environment(AppModel.self) private var app
   @Environment(LibraryStore.self) private var store
   @State private var visits: [HistoryVisit]?
+  @State private var shownQuery: String?
   @State private var changes = 0
   @State private var deleted: Set<String> = []
 
   var body: some View {
     Group {
-      if let visits {
+      if let visits = visits?.filter({ !deleted.contains($0.id) }) {
         if visits.isEmpty {
           if query.isEmpty {
             ContentUnavailableView("No History", systemImage: "clock", description: Text("Pages you visit here and on your Mac show up here."))
@@ -47,15 +48,22 @@ struct HistoryList: View {
       }
       let result = try? await store.source.history(query: query)
       guard !Task.isCancelled else { return }
-      visits = result?.filter { !deleted.contains($0.id) } ?? visits ?? []
+      if result == nil, shownQuery == query { return }
+      visits = result ?? []
+      shownQuery = query
     }
   }
 
   private func delete(_ ids: [String]) {
     let source = store.source
-    deleted.formUnion(ids)
-    withAnimation { visits?.removeAll { ids.contains($0.id) } }
-    Task { try? await source.deleteVisits(ids: ids) }
+    withAnimation { deleted.formUnion(ids) }
+    Task {
+      do {
+        try await source.deleteVisits(ids: ids)
+      } catch {
+        withAnimation { deleted.subtract(ids) }
+      }
+    }
   }
 }
 
