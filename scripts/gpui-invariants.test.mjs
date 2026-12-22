@@ -5832,3 +5832,21 @@ test("typed text reaches a suggestion endpoint only as a SuggestRequest", () => 
   assert.doesNotMatch(type, /pub(?:\([^)]*\))?\s+fn new\b|impl\s+(?:From|FromStr|TryFrom|Deserialize)/, "nothing outside the module builds one from an address");
   assert.doesNotMatch(type, /\bDeserialize\b/);
 });
+
+test("nothing between the engine and the first window waits for the control pipe list or the crash guard to reach the disk (#13496)", () => {
+  const pipes = production(read(`${app}/ipc_pipe.rs`));
+  const publish = pipes.split("fn publish_slots(")[1]?.split("\n}\n")[0] ?? "";
+  assert.match(publish, /File::create_new\([\s\S]*std::fs::rename\(/, "the list is staged under a new name and renamed in");
+  assert.doesNotMatch(publish, /sync_(?:all|data)|write_atomic|durable/, "it is remade on every launch, so it is never flushed");
+  assert.doesNotMatch(pipes, /write_atomic\(/, "the pipe server publishes only through publish_slots");
+
+  const plugins = production(read(`${app}/plugins/v3/mod.rs`));
+  const decide = plugins.split("pub fn launch_safe_mode(")[1]?.split("\n}\n")[0] ?? "";
+  assert.match(decide, /safe_mode::decide_at_launch\(/);
+  assert.doesNotMatch(decide, /save_launch|\.save\(|schedule_under/, "deciding on Safe Mode writes nothing");
+  const start = plugins.split("pub fn start_in_background(")[1]?.split("\n}\n")[0] ?? "";
+  assert.match(start, /thread_under\([\s\S]*if !begin_launch\(&manager, decision\) \{\s*return;\s*\}\s*manager\.start\(\)/, "the launch is saved on the start thread, before any plugin starts");
+  const shutdown = production(read(`${app}/plugins/v3/manager_ops.rs`)).split("pub fn shutdown(")[1]?.split("\n    }\n")[0] ?? "";
+  assert.match(shutdown, /self\.clear_launches_by\(deadline\)/, "quitting waits for that save only within its own budget");
+  assert.match(plugins.split("fn begin_launch(")[1]?.split("\n}\n")[0] ?? "", /if !manager\.save_launch\(&launch\) \{\s*return false;/);
+});

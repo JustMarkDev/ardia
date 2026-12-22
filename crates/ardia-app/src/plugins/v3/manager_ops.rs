@@ -199,10 +199,7 @@ impl Manager {
         self.stop_hot_reload();
         let _ = self.journal_watch.lock().take();
         self.journal.flush_until(deadline);
-        super::super::crash_guard::mark_healthy(
-            &super::super::crash_guard::path(&self.config.data_dir),
-            ardia_shell::diagnostics::now_ms(),
-        );
+        self.clear_launches_by(deadline);
         let watcher = self.folder_watch.lock().take();
         let (stopped, waiting) = std::sync::mpsc::channel();
         let mut stopping = 0;

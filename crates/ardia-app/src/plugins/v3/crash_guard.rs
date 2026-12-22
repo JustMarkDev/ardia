@@ -61,15 +61,37 @@ pub fn verdict(unclean: &[Launch], now_ms: u64) -> Verdict {
     }
 }
 
-pub fn note_launch(path: &Path, now_ms: u64, plugins: bool) -> Verdict {
-    note_launch_deciding(path, now_ms, |_| plugins)
+#[derive(Debug)]
+pub struct UnsavedLaunch {
+    path: PathBuf,
+    marker: Marker,
+    started_ms: u64,
 }
 
-pub fn note_launch_deciding(
+impl UnsavedLaunch {
+    pub fn save(&self) {
+        if let Err(problem) = write(&self.path, &self.marker) {
+            log::warn!(target: "ardia_app::plugins::v3", "couldn't save the crash guard: {problem}");
+        }
+    }
+
+    pub fn mark_healthy(&self) -> bool {
+        mark_healthy(&self.path, self.started_ms)
+    }
+}
+
+#[cfg(test)]
+pub fn note_launch(path: &Path, now_ms: u64, plugins: bool) -> Verdict {
+    let (verdict, launch) = decide_launch(path, now_ms, |_| plugins);
+    launch.save();
+    verdict
+}
+
+pub fn decide_launch(
     path: &Path,
     now_ms: u64,
     permits_plugins: impl FnOnce(Verdict) -> bool,
-) -> Verdict {
+) -> (Verdict, UnsavedLaunch) {
     let mut marker = read(path);
     let verdict = verdict(&marker.launches, now_ms);
     if verdict != Verdict::Normal {
@@ -82,10 +104,12 @@ pub fn note_launch_deciding(
     });
     let keep = marker.launches.len().saturating_sub(MAX_LAUNCHES);
     marker.launches.drain(..keep);
-    if let Err(problem) = write(path, &marker) {
-        log::warn!(target: "ardia_app::plugins::v3", "couldn't save the crash guard: {problem}");
-    }
-    verdict
+    let launch = UnsavedLaunch {
+        path: path.to_owned(),
+        marker,
+        started_ms: now_ms,
+    };
+    (verdict, launch)
 }
 
 pub fn mark_healthy(path: &Path, started_ms: u64) -> bool {
@@ -172,6 +196,19 @@ mod tests {
             note_launch(&file, start + 40 * SECOND, true),
             Verdict::Normal
         );
+    }
+
+    #[test]
+    fn deciding_leaves_the_disk_alone_until_the_launch_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = path(dir.path());
+        let (verdict, unsaved) = decide_launch(&file, 5_000, |_| true);
+        assert_eq!(verdict, Verdict::Normal);
+        assert!(!file.exists());
+        unsaved.save();
+        assert_eq!(read(&file).launches, vec![launch(5_000)]);
+        assert!(unsaved.mark_healthy());
+        assert!(!file.exists());
     }
 
     #[test]

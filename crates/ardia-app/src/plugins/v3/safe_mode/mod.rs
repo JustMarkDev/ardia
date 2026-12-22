@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::crash_guard::{self, Verdict};
+use super::crash_guard::{self, UnsavedLaunch, Verdict};
 
 pub use crate::platform::safe_mode::shift_held_now;
 
@@ -73,13 +73,27 @@ pub fn env_asks(value: Option<&str>) -> bool {
     value.is_some_and(|value| matches!(value.trim(), "1" | "true" | "yes"))
 }
 
+#[derive(Debug)]
+pub struct LaunchDecision {
+    pub reason: Option<SafeModeReason>,
+    pub launch: UnsavedLaunch,
+}
+
+#[cfg(test)]
+impl LaunchDecision {
+    pub fn saved(self) -> Option<SafeModeReason> {
+        self.launch.save();
+        self.reason
+    }
+}
+
 pub fn decide_at_launch(
     data_dir: &Path,
     flag: bool,
     background: bool,
     plugins_active: bool,
     now_ms: u64,
-) -> Option<SafeModeReason> {
+) -> LaunchDecision {
     let shift_held = !background && shift_held_now();
     let flag = flag || env_asks(std::env::var(SAFE_MODE_ENV).ok().as_deref());
     decide_with(
@@ -95,21 +109,40 @@ pub fn decide_with(
     ask: LaunchAsk,
     plugins_active: bool,
     now_ms: u64,
-) -> Option<SafeModeReason> {
+) -> LaunchDecision {
     let mut reason = None;
-    crash_guard::note_launch_deciding(&crash_guard::path(data_dir), now_ms, |verdict| {
+    let marker = crash_guard::path(data_dir);
+    let (_, launch) = crash_guard::decide_launch(&marker, now_ms, |verdict| {
         reason = launch_reason(ask, verdict);
         plugins_active && reason.is_none()
     });
-    reason
+    LaunchDecision { reason, launch }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        LaunchAsk, SafeModeReason, Verdict, crash_guard, decide_at_launch, decide_with, env_asks,
-        launch_reason,
-    };
+    use std::path::Path;
+
+    use super::{LaunchAsk, SafeModeReason, Verdict, crash_guard, env_asks, launch_reason};
+
+    fn decide_at_launch(
+        data_dir: &Path,
+        flag: bool,
+        background: bool,
+        plugins_active: bool,
+        now_ms: u64,
+    ) -> Option<SafeModeReason> {
+        super::decide_at_launch(data_dir, flag, background, plugins_active, now_ms).saved()
+    }
+
+    fn decide_with(
+        data_dir: &Path,
+        ask: LaunchAsk,
+        plugins_active: bool,
+        now_ms: u64,
+    ) -> Option<SafeModeReason> {
+        super::decide_with(data_dir, ask, plugins_active, now_ms).saved()
+    }
 
     #[test]
     fn the_flag_wins_then_shift_then_the_crash_guard() {

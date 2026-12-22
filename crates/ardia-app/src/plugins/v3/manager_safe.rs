@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::super::crash_guard::{self, UnsavedLaunch};
 use super::super::host::PluginCtx;
 use super::super::hot_reload::Tracked;
 use super::super::manifest::ManifestV3;
@@ -28,6 +29,36 @@ fn counted(reason: SafeModeReason) -> &'static str {
 impl Manager {
     pub fn safe_mode(&self) -> Option<SafeModeReason> {
         *self.safe_mode.lock()
+    }
+
+    pub fn save_launch(&self, launch: &UnsavedLaunch) -> bool {
+        let _serial = self.launch_file.lock();
+        if self.closing() {
+            return false;
+        }
+        launch.save();
+        true
+    }
+
+    pub fn mark_launch_healthy(&self, launch: &UnsavedLaunch) {
+        let _serial = self.launch_file.lock();
+        launch.mark_healthy();
+    }
+
+    pub(super) fn clear_launches_by(&self, deadline: Instant) {
+        let Some(_serial) = self.launch_file.try_lock_until(deadline) else {
+            log::warn!(target: "ardia_app::plugins::v3", "the crash guard was still saving when Ardia closed");
+            return;
+        };
+        crash_guard::mark_healthy(
+            &crash_guard::path(&self.config.data_dir),
+            ardia_shell::diagnostics::now_ms(),
+        );
+    }
+
+    #[cfg(test)]
+    pub fn hold_launch_file(&self) -> parking_lot::MutexGuard<'_, ()> {
+        self.launch_file.lock()
     }
 
     pub(super) fn refuses_in_safe_mode(&self) -> bool {

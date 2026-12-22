@@ -233,38 +233,49 @@ pub fn launch_safe_mode(
     coordinator: &Arc<AppCoordinator>,
     active: bool,
     data_dir: &Path,
-) -> Option<safe_mode::SafeModeReason> {
+) -> safe_mode::LaunchDecision {
     let config = coordinator.config();
-    let started_ms = ardia_shell::diagnostics::now_ms();
-    let reason = safe_mode::decide_at_launch(
+    safe_mode::decide_at_launch(
         data_dir,
         config.safe_mode,
         config.background,
         active,
-        started_ms,
-    );
-    let marker = crash_guard::path(data_dir);
+        ardia_shell::diagnostics::now_ms(),
+    )
+}
+
+fn begin_launch(manager: &Arc<Manager>, decision: safe_mode::LaunchDecision) -> bool {
+    let safe_mode::LaunchDecision { reason, launch } = decision;
+    if let Some(reason) = reason {
+        manager.enter_safe_mode(reason);
+    }
+    if !manager.save_launch(&launch) {
+        return false;
+    }
+    let running = Arc::downgrade(manager);
     let healthy = crate::counted::schedule_under(
         "ardia-plugins-v3-crash-guard",
         crash_guard::HEALTHY_AFTER,
         move || {
-            crash_guard::mark_healthy(&marker, started_ms);
+            if let Some(manager) = running.upgrade() {
+                manager.mark_launch_healthy(&launch);
+            }
         },
     );
     if !healthy {
         log::warn!(target: "ardia_app::plugins::v3", "couldn't arm the crash guard's healthy mark");
     }
-    reason
+    true
 }
 
-pub fn start_in_background(manager: &Arc<Manager>, safe_mode: Option<safe_mode::SafeModeReason>) {
+pub fn start_in_background(manager: &Arc<Manager>, decision: safe_mode::LaunchDecision) {
     let manager = Arc::clone(manager);
     let spawned = crate::counted::thread_under(
         "ardia-plugins-v3-start",
         crate::counted::token(),
         move || {
-            if let Some(reason) = safe_mode {
-                manager.enter_safe_mode(reason);
+            if !begin_launch(&manager, decision) {
+                return;
             }
             manager.start()
         },

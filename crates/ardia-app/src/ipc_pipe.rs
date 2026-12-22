@@ -308,6 +308,17 @@ fn taken_when_busy(problem: io::Error) -> io::Error {
     problem
 }
 
+fn publish_slots(data: &Path, slots: &[u8]) -> io::Result<()> {
+    let staged = data.join(format!(".{PIPE_DIRECTORY}.{}.tmp", Uuid::new_v4().simple()));
+    let published = std::fs::File::create_new(&staged)
+        .and_then(|mut file| file.write_all(slots))
+        .and_then(|()| std::fs::rename(&staged, data.join(PIPE_DIRECTORY)));
+    if published.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    published
+}
+
 fn create_pool(data: &Path, name: &str, descriptor: &Descriptor) -> io::Result<Vec<Pipe>> {
     let mut instances = Vec::with_capacity(PIPE_INSTANCES);
     let first = super::claim_first_instance(
@@ -332,7 +343,7 @@ fn create_pool(data: &Path, name: &str, descriptor: &Descriptor) -> io::Result<V
         )?);
         writeln!(directory, "{}", slot.simple()).expect("writing a pipe id to a string");
     }
-    if let Err(problem) = DataDir::new(data).write_atomic(PIPE_DIRECTORY, directory.as_bytes()) {
+    if let Err(problem) = publish_slots(data, directory.as_bytes()) {
         log::warn!("extra control pipe slots aren't available: {problem}");
         instances.truncate(1);
     }
@@ -662,6 +673,19 @@ mod tests {
             assert_eq!(pipe_name(&socket, odd), None, "{odd:?}");
         }
         assert_eq!(owner_only_sddl("S-1-5-21-9"), "D:P(A;;GA;;;S-1-5-21-9)");
+    }
+
+    #[test]
+    fn a_new_slot_list_replaces_the_last_one_and_leaves_no_staged_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let slot = Uuid::new_v4();
+        publish_slots(dir.path(), b"left over from the last launch\n").unwrap();
+        publish_slots(dir.path(), format!("{}\n", slot.simple()).as_bytes()).unwrap();
+        assert_eq!(
+            pipe_names(dir.path(), "primary"),
+            ["primary".to_owned(), pipe_slot_name("primary", slot)]
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
