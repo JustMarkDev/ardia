@@ -86,11 +86,64 @@ jobs:
       matrix:
         job: ${{ fromJSON(needs.plan.outputs.jobs) }}
     steps:
+      - name: Parallel checkout
+        run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 1
           filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cargo.toml
+            /Cargo.lock
+            /rust-toolchain.toml
+            /apps/browser/official-plugins.json
+            /crates/
+            /engine/ardiacore/src/ardia/core/
+            /engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js
+            /engine/chromium/src/chrome/browser/ardia/
+            /extras/plugins/opencode-sidechat/plugin.json
+            /extras/plugins/zen-tiling-shell/plugin.json
+            /packages/core-rs/
+            /packages/core/src/bangList.json
+            /packages/core/src/tlds.ts
+            /scripts/ci/kani*
+            /scripts/lib/cargo-path.sh
+            /scripts/linux/rpm/
+            /scripts/release/windows-feeds.sh
+            /scripts/windows/sign-update.mjs
+            /third_party/gpui/
+      - id: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - id: rustup-cache
+        if: steps.toolchain.outputs.channel != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.rustup/toolchains/${{ steps.toolchain.outputs.channel }}-*
+          key: rust-toolchain-v2-Linux-X64-host-${{ steps.toolchain.outputs.channel }}-${{ hashFiles('rust-toolchain.toml') }}
+      - id: kani-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+            ~/.rustup/toolchains/nightly-*
+          key: kani-tool-v1-Linux-X64-${{ env.KANI_VERSION }}
+      - id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: kani-cargo-v1-Linux-X64-${{ hashFiles('Cargo.lock', 'packages/core-rs/Cargo.lock') }}
+          restore-keys: kani-cargo-v1-Linux-X64-
       - name: Install Kani
+        if: steps.kani-cache.outputs.cache-hit != 'true'
         run: |
           cargo install --locked --version "$KANI_VERSION" kani-verifier
           cargo kani setup
@@ -100,3 +153,22 @@ jobs:
         run: |
           read -ra suites <<<"$SUITES"
           node scripts/ci/kani.mjs run "${suites[@]}" --summary "$GITHUB_STEP_SUMMARY"
+      - if: ${{ success() && steps.kani-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+            ~/.rustup/toolchains/nightly-*
+          key: kani-tool-v1-Linux-X64-${{ env.KANI_VERSION }}
+      - if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: kani-cargo-v1-Linux-X64-${{ hashFiles('Cargo.lock', 'packages/core-rs/Cargo.lock') }}

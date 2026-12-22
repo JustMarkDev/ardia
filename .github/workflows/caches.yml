@@ -152,6 +152,8 @@ jobs:
           --newest-only nextest-v1-Linux-X64-
           --newest-only nextest-v1-macOS-ARM64-
           --newest-only nextest-v1-Windows-X64-
+          --newest-only kani-tool-v1-
+          --newest-only kani-cargo-v1-
           --drop-prefix linux-tools-v1-
           --main-only linux-tools-v2-main-full-
           --newest-only linux-tools-v2-main-full-

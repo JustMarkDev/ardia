@@ -231,6 +231,25 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
   const folders = workflow.on.pull_request.paths.filter((path) => path.endsWith("/**")).map((path) => path.slice(0, -2));
   const outside = declaredHarnesses(REPO, trackedFiles()).filter(({ file }) => !folders.some((folder) => file.startsWith(folder)));
   assert.deepEqual(outside, []);
+  const proveSteps = workflow.jobs.prove.steps;
+  const proveCheckout = proveSteps.find((step) => String(step.uses).startsWith("actions/checkout@"));
+  assert.equal(proveCheckout.with.filter, "blob:none");
+  const sparseLines = proveCheckout.with["sparse-checkout"].trim().split("\n").map((line) => line.trim());
+  for (const required of [
+    "/crates/",
+    "/engine/ardiacore/src/ardia/core/",
+    "/engine/ardiacore-desktop/src/ardia/desktop/renderer/favicon_links.js",
+    "/engine/chromium/src/chrome/browser/ardia/",
+    "/packages/core-rs/",
+    "/scripts/lib/cargo-path.sh",
+    "/third_party/gpui/",
+  ]) {
+    assert.ok(sparseLines.includes(required), `prove sparse-checkout includes ${required}`);
+  }
+  const kaniCache = proveSteps.find((step) => step.id === "kani-cache");
+  assert.equal(kaniCache.with.key, "kani-tool-v1-Linux-X64-${{ env.KANI_VERSION }}");
+  const install = proveSteps.find((step) => step.name === "Install Kani");
+  assert.equal(install.if, "steps.kani-cache.outputs.cache-hit != 'true'");
 });
 
 test("each suite builds one command, and only its own scope", () => {
