@@ -20,7 +20,6 @@
 #include "chrome/browser/ardia/ac_cli_tab_interceptors.h"
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 #include "ardia/win/api.h"
-#include "ardia/win/external_apps.h"
 #include "ardia/win/frame_view.h"
 #include "ardia/win/hooks.h"
 #include "ardia/win/host.h"
@@ -975,7 +974,6 @@ void BeforeChromeMain() {
   g_ardia_win_add_main_parts = &AddMainParts;
   g_ardia_win_relaunched = &Relaunched;
   g_ardia_linux_page_host_binder = &PageLinks::RegisterHostBinder;
-  InstallExternalAppAsks();
   g_ardia_keeps_window_without_tabs = &KeepsWindowWithoutTabs;
   InstallWinAgentHooks();
 }
