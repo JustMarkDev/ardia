@@ -1,0 +1,36 @@
+---
+title: "Windows blocked Ardia"
+description: "Why Windows can stop Ardia from starting or installing (errors 4551, 1260 and 577), and what you can do."
+date: "2026-12-22"
+category: "Help"
+categoryOrder: 6
+categoryIcon: "life-buoy"
+order: 2
+---
+# Windows blocked Ardia
+
+If Ardia can't start, install or update and Windows gives error **4551** or **1260**, a security policy on your PC blocked it. **Installing Ardia again won't help**, even if Ardia's message suggests it.
+
+Error **577** is different: a damaged or incomplete file causes it too. Install the latest version from [ardia.dev/downloads](https://ardia.dev/downloads/) once. If the error comes back, a policy blocked Ardia, and the rest of this page applies.
+
+## Why it happens
+
+Ardia for Windows isn't signed yet. A signature is how Windows checks who made an app, and some PCs block apps without one:
+
+- **Smart App Control** in Windows 11 blocks unsigned apps that Microsoft doesn't know well enough.
+- **A policy set by your organization** can allow only approved apps on a work or school PC.
+
+Each Ardia update is a new file to Windows, so an update can be blocked even if the version before it worked.
+
+## What you can do
+
+- **On a work or school PC:** ask your IT team whether they can allow Ardia. Give them the error number.
+- **On your own PC with Smart App Control:** Microsoft offers no way to allow a single app, so Ardia can't run there until it's signed. Follow [issue #12533](https://github.com/ardia-browser/ardia/issues/12533) for news.
+
+We don't recommend turning off Windows security features to run Ardia.
+
+Your bookmarks, history and passwords stay on your PC while Ardia is blocked.
+
+## A different error number?
+
+Install the latest version from [ardia.dev/downloads](https://ardia.dev/downloads/). If Ardia still can't start, [open an issue](https://github.com/ardia-browser/ardia/issues) with the full message.
