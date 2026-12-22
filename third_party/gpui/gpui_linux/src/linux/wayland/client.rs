@@ -98,6 +98,7 @@ use crate::linux::{
     wayland::{
         clipboard::{Clipboard, DataOffer, FILE_LIST_MIME_TYPE, TEXT_MIME_TYPES},
         cursor::Cursor,
+        seats::{CurrentSeat, SeatChange, SeatDevices, Seats},
         serial::{ActivationContext, Serial, SerialKind, SerialTracker},
         to_shape,
         window::WaylandWindow,
@@ -254,7 +255,7 @@ pub struct Globals {
         Option<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1>,
     pub wm_base: xdg_wm_base::XdgWmBase,
     pub shm: wl_shm::WlShm,
-    pub seat: wl_seat::WlSeat,
+    pub seat: CurrentSeat,
     pub viewporter: Option<wp_viewporter::WpViewporter>,
     pub single_pixel_buffer:
         Option<wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1>,
@@ -279,7 +280,7 @@ impl Globals {
         globals: GlobalList,
         executor: ForegroundExecutor,
         qh: QueueHandle<WaylandClientStatePtr>,
-        seat: wl_seat::WlSeat,
+        seat: CurrentSeat,
         frame_ping: Ping,
     ) -> anyhow::Result<Self> {
         let dialog_v = XdgWmDialogV1::interface().version;
@@ -372,7 +373,8 @@ pub(crate) struct WaylandClientState {
     globals: Globals,
     pub gpu_context: GpuContext,
     pub compositor_gpu: Option<CompositorGpuHint>,
-    wl_seat: wl_seat::WlSeat, // TODO: Multi seat support
+    seats: Seats<wl_seat::WlSeat>,
+    selections_belong_to_host: bool,
     wl_pointer: Option<wl_pointer::WlPointer>,
     pinch_gesture: Option<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1>,
     pinch_scale: f32,
@@ -957,6 +959,46 @@ pub(crate) enum PendingActivation {
 }
 
 impl WaylandClientState {
+    fn release_keyboard(&mut self) {
+        if let Some(text_input) = self.text_input.take() {
+            text_input.destroy();
+        }
+        self.ime_pre_edit = None;
+        self.composing = false;
+        self.ime_enabled = None;
+        self.text_input_entered = false;
+        self.text_input_entered_surface = None;
+        self.last_ime_cursor_rectangle = None;
+        if let Some(keyboard) = self.wl_keyboard.take() {
+            keyboard.release();
+        }
+        self.serial_tracker.update(SerialKind::InputMethod, 0);
+        self.modifiers = Modifiers::default();
+        self.keyboard_left();
+    }
+
+    fn keyboard_left(&mut self) {
+        let left = self.keyboard_focused_window.take();
+        self.enter_token.take();
+        self.repeat.current_id += 1;
+        self.restore_cursor_after_hide();
+        if left.is_some() {
+            self.pending_keyboard_leave = left;
+        }
+    }
+
+    fn release_pointer(&mut self) {
+        if let Some(cursor_shape_device) = self.cursor_shape_device.take() {
+            cursor_shape_device.destroy();
+        }
+        if let Some(pinch_gesture) = self.pinch_gesture.take() {
+            pinch_gesture.destroy();
+        }
+        if let Some(pointer) = self.wl_pointer.take() {
+            pointer.release();
+        }
+    }
+
     fn reset_pointer_scroll(&mut self) {
         self.axis_source = AxisSource::Wheel;
         self.fast_wheel = Default::default();
@@ -1450,6 +1492,100 @@ impl WaylandClientStatePtr {
         }
     }
 
+    fn follow_current_seat(&self, qh: &QueueHandle<Self>) {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        let current = state.seats.current().cloned();
+        if state.globals.seat.replace(current.clone()) == current {
+            return;
+        }
+        state.serial_tracker = SerialTracker::new();
+        if state.selections_belong_to_host {
+            return;
+        }
+        if let Some(data_device) = state.data_device.take() {
+            data_device.release();
+        }
+        if let Some(primary_selection) = state.primary_selection.take() {
+            primary_selection.destroy();
+        }
+        for offer in std::mem::take(&mut state.data_offers) {
+            offer.inner.destroy();
+        }
+        if let Some(offer) = state.primary_data_offer.take() {
+            offer.inner.destroy();
+        }
+        state.clipboard.set_offer(None);
+        state.clipboard.set_primary_offer(None);
+        if let Some(seat) = current {
+            (state.data_device, state.primary_selection) = seat_selection_devices(
+                false,
+                state.globals.data_device_manager.as_ref(),
+                state.globals.primary_selection_manager.as_ref(),
+                &seat,
+                qh,
+            );
+        }
+    }
+
+    fn apply_seat_change(&self, change: SeatChange<wl_seat::WlSeat>, qh: &QueueHandle<Self>) {
+        let client = self.get_client();
+        if change.release.keyboard {
+            client.borrow_mut().release_keyboard();
+        }
+        if change.release.pointer {
+            self.pointer_left();
+            client.borrow_mut().release_pointer();
+        }
+        self.follow_current_seat(qh);
+        let mut state = client.borrow_mut();
+        if let Some(seat) = change.keyboard_from {
+            state.text_input = state
+                .globals
+                .text_input_manager
+                .as_ref()
+                .map(|manager| manager.get_text_input(&seat, qh, ()));
+            state.wl_keyboard = Some(seat.get_keyboard(qh, ()));
+        }
+        if let Some(seat) = change.pointer_from {
+            let pointer = seat.get_pointer(qh, ());
+            state.cursor_shape_device = state
+                .globals
+                .cursor_shape_manager
+                .as_ref()
+                .map(|manager| manager.get_pointer(&pointer, qh, ()));
+            state.pinch_gesture = state
+                .globals
+                .gesture_manager
+                .as_ref()
+                .map(|manager| manager.get_pinch_gesture(&pointer, qh, ()));
+            state.reset_pointer_scroll();
+            state.wl_pointer = Some(pointer);
+        }
+    }
+
+    fn pointer_left(&self) {
+        let client = self.get_client();
+        let mut state = client.borrow_mut();
+        state.reset_pointer_scroll();
+        state.pointer_native_view = None;
+        state.pointer_native_location = None;
+        state.fast_move_gate.released();
+        state.fast_move_press = None;
+        let Some(window) = state.mouse_focused_window.take() else {
+            return;
+        };
+        let exited = MouseExitEvent {
+            position: state.mouse_location.take().unwrap_or_default(),
+            pressed_button: state.button_pressed.take(),
+            modifiers: state.modifiers,
+        };
+        state.cursor_hidden_window = None;
+        drop(state);
+        window.handle_input(PlatformInput::MouseExited(exited));
+        window.set_hovered(false);
+    }
+
     pub(crate) fn finish_input_batch(&self) {
         let Some(client) = self.0.upgrade() else {
             return;
@@ -1836,7 +1972,7 @@ impl WaylandConnection {
             .context("failed to initialize Wayland registry")?;
         let qh = event_queue.handle();
 
-        let mut seat: Option<wl_seat::WlSeat> = None;
+        let mut seats = Seats::default();
         #[allow(clippy::mutable_key_type)]
         let mut in_progress_outputs = HashMap::default();
         #[allow(clippy::mutable_key_type)]
@@ -1846,12 +1982,19 @@ impl WaylandConnection {
             for global in list {
                 match &global.interface[..] {
                     "wl_seat" => {
-                        seat = Some(globals.registry().bind::<wl_seat::WlSeat, _, _>(
+                        let Ok(version) = wl_seat_version(global.version) else {
+                            log::error!("ignoring wl_seat below the required version");
+                            continue;
+                        };
+                        seats.add(
                             global.name,
-                            wl_seat_version(global.version)?,
-                            &qh,
-                            (),
-                        ));
+                            globals.registry().bind::<wl_seat::WlSeat, _, _>(
+                                global.name,
+                                version,
+                                &qh,
+                                (),
+                            ),
+                        );
                     }
                     "wl_output" => {
                         let output = globals.registry().bind::<wl_output::WlOutput, _, _>(
@@ -1875,14 +2018,17 @@ impl WaylandConnection {
 
         let (frame_ping, frame_ping_source) =
             calloop::ping::make_ping().context("failed to create Wayland frame ping")?;
-        let seat = seat.context("Wayland compositor does not provide wl_seat")?;
+        let seat = seats
+            .current()
+            .cloned()
+            .context("Wayland compositor does not provide wl_seat")?;
         let foreground_executor = common.borrow().foreground_executor.clone();
         let background_executor = common.borrow().background_executor.clone();
         let globals = Globals::new(
             globals,
             foreground_executor,
             qh.clone(),
-            seat.clone(),
+            CurrentSeat::new(Some(seat.clone())),
             frame_ping,
         )
         .context("failed to bind required Wayland globals")?;
@@ -1912,7 +2058,8 @@ impl WaylandConnection {
             globals,
             gpu_context,
             compositor_gpu,
-            wl_seat: seat,
+            seats,
+            selections_belong_to_host: host.is_some(),
             wl_pointer: None,
             wl_keyboard: None,
             pinch_gesture: None,
@@ -2238,7 +2385,9 @@ impl WaylandConnection {
                         .get(SerialKind::MousePress)
                         .as_raw()
                         .max(state.serial_tracker.get(SerialKind::KeyPress).as_raw());
-                    (serial != 0).then(|| (serial, state.wl_seat.clone()))
+                    (serial != 0)
+                        .then(|| state.globals.seat.get().map(|seat| (serial, seat)))
+                        .flatten()
                 });
                 (Some(parent), popup_grab.flatten())
             }
@@ -2343,7 +2492,9 @@ impl WaylandConnection {
         ) {
             let token = activation
                 .get_activation_token(&state.globals.qh, PendingActivation::Uri(uri.to_string()));
-            token.set_serial(context.serial.as_raw(), &state.wl_seat);
+            if let Some(seat) = state.globals.seat.get() {
+                token.set_serial(context.serial.as_raw(), &seat);
+            }
             token.set_surface(&context.requesting_surface);
             token.commit();
         } else {
@@ -2360,7 +2511,9 @@ impl WaylandConnection {
         ) {
             let token =
                 activation.get_activation_token(&state.globals.qh, PendingActivation::Path(path));
-            token.set_serial(context.serial.as_raw(), &state.wl_seat);
+            if let Some(seat) = state.globals.seat.get() {
+                token.set_serial(context.serial.as_raw(), &seat);
+            }
             token.set_surface(&context.requesting_surface);
             token.commit();
         } else {
@@ -2553,14 +2706,10 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                         log::error!("ignoring wl_seat below the required version");
                         return;
                     };
-                    if let Some(wl_pointer) = state.wl_pointer.take() {
-                        wl_pointer.release();
-                    }
-                    if let Some(wl_keyboard) = state.wl_keyboard.take() {
-                        wl_keyboard.release();
-                    }
-                    state.wl_seat.release();
-                    state.wl_seat = registry.bind::<wl_seat::WlSeat, _, _>(name, version, qh, ());
+                    let seat = registry.bind::<wl_seat::WlSeat, _, _>(name, version, qh, ());
+                    state.seats.add(name, seat);
+                    drop(state);
+                    this.follow_current_seat(qh);
                 }
                 "wl_output" => {
                     let Ok(version) = wl_output_version(version) else {
@@ -2578,6 +2727,12 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                 _ => {}
             },
             wl_registry::Event::GlobalRemove { name } => {
+                if let Some((seat, change)) = state.seats.remove(name) {
+                    drop(state);
+                    this.apply_seat_change(change, qh);
+                    seat.release();
+                    return;
+                }
                 let Some(id) = state.output_globals.remove(&name) else {
                     return;
                 };
@@ -2973,59 +3128,12 @@ impl Dispatch<wl_seat::WlSeat, ()> for WaylandClientStatePtr {
             capabilities: WEnum::Value(capabilities),
         } = event
         {
-            let client = state.get_client();
-            let mut state = client.borrow_mut();
-            if capabilities.contains(wl_seat::Capability::Keyboard) {
-                let keyboard = seat.get_keyboard(qh, ());
-
-                if let Some(text_input) = state.text_input.take() {
-                    text_input.destroy();
-                    state.ime_pre_edit = None;
-                    state.composing = false;
-                }
-                state.ime_enabled = None;
-                state.text_input_entered = false;
-                state.text_input_entered_surface = None;
-                state.last_ime_cursor_rectangle = None;
-
-                state.text_input = state
-                    .globals
-                    .text_input_manager
-                    .as_ref()
-                    .map(|text_input_manager| text_input_manager.get_text_input(seat, qh, ()));
-
-                if let Some(wl_keyboard) = &state.wl_keyboard {
-                    wl_keyboard.release();
-                }
-
-                state.wl_keyboard = Some(keyboard);
-            }
-            if capabilities.contains(wl_seat::Capability::Pointer) {
-                let pointer = seat.get_pointer(qh, ());
-
-                if let Some(cursor_shape_device) = state.cursor_shape_device.take() {
-                    cursor_shape_device.destroy();
-                }
-
-                state.cursor_shape_device = state
-                    .globals
-                    .cursor_shape_manager
-                    .as_ref()
-                    .map(|cursor_shape_manager| cursor_shape_manager.get_pointer(&pointer, qh, ()));
-
-                state.pinch_gesture = state.globals.gesture_manager.as_ref().map(
-                    |gesture_manager: &zwp_pointer_gestures_v1::ZwpPointerGesturesV1| {
-                        gesture_manager.get_pinch_gesture(&pointer, qh, ())
-                    },
-                );
-
-                if let Some(wl_pointer) = &state.wl_pointer {
-                    wl_pointer.release();
-                }
-
-                state.reset_pointer_scroll();
-                state.wl_pointer = Some(pointer);
-            }
+            let change = state
+                .get_client()
+                .borrow_mut()
+                .seats
+                .set_devices(seat, SeatDevices::of(capabilities));
+            state.apply_seat_change(change, qh);
         }
     }
 }
@@ -3119,13 +3227,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 }
             }
             wl_keyboard::Event::Leave { .. } => {
-                let keyboard_focused_window = state.keyboard_focused_window.take();
-                state.enter_token.take();
-                state.repeat.current_id += 1;
-                state.restore_cursor_after_hide();
-                if keyboard_focused_window.is_some() {
-                    state.pending_keyboard_leave = keyboard_focused_window;
-                }
+                state.keyboard_left();
             }
             wl_keyboard::Event::Modifiers {
                 mods_depressed,
@@ -3533,26 +3635,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
             }
             wl_pointer::Event::Leave { .. } => {
-                state.reset_pointer_scroll();
-                state.pointer_native_view = None;
-                state.pointer_native_location = None;
-                state.fast_move_gate.released();
-                state.fast_move_press = None;
-                if let Some(focused_window) = state.mouse_focused_window.clone() {
-                    let input = PlatformInput::MouseExited(MouseExitEvent {
-                        position: state.mouse_location.unwrap(),
-                        pressed_button: state.button_pressed,
-                        modifiers: state.modifiers,
-                    });
-                    state.mouse_focused_window = None;
-                    state.mouse_location = None;
-                    state.button_pressed = None;
-                    state.cursor_hidden_window = None;
-
-                    drop(state);
-                    focused_window.handle_input(input);
-                    focused_window.set_hovered(false);
-                }
+                drop(state);
+                this.pointer_left();
             }
             wl_pointer::Event::Motion {
                 surface_x,

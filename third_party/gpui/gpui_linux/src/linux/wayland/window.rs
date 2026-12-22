@@ -1206,8 +1206,10 @@ impl WaylandWindowStatePtr {
         let state = self.state.borrow();
         let serial =
             press.unwrap_or_else(|| state.client.get_serial(SerialKind::MousePress).as_raw());
-        if let Some(toplevel) = state.surface_state.toplevel() {
-            toplevel._move(&state.globals.seat, serial);
+        if let (Some(toplevel), Some(seat)) =
+            (state.surface_state.toplevel(), state.globals.seat.get())
+        {
+            toplevel._move(&seat, serial);
         }
     }
 
@@ -2399,7 +2401,9 @@ impl PlatformWindow for WaylandWindow {
             // token: KWin and Mutter mark the window as demanding attention and end their
             // launch feedback once the token is passed to `activate`.
             if let Some(context) = state.client.activation_context() {
-                token.set_serial(context.serial.as_raw(), &state.globals.seat);
+                if let Some(seat) = state.globals.seat.get() {
+                    token.set_serial(context.serial.as_raw(), &seat);
+                }
                 token.set_surface(&context.requesting_surface);
             } else {
                 token.set_surface(&state.surface);
@@ -2729,9 +2733,11 @@ impl PlatformWindow for WaylandWindow {
     fn show_window_menu(&self, position: Point<Pixels>) {
         let state = self.borrow();
         let serial = state.client.get_serial(SerialKind::MousePress);
-        if let Some(toplevel) = state.surface_state.toplevel() {
+        if let (Some(toplevel), Some(seat)) =
+            (state.surface_state.toplevel(), state.globals.seat.get())
+        {
             toplevel.show_window_menu(
-                &state.globals.seat,
+                &seat,
                 serial.as_raw(),
                 f32::from(position.x) as i32,
                 f32::from(position.y) as i32,
@@ -2767,9 +2773,11 @@ impl PlatformWindow for WaylandWindow {
 
     fn start_window_resize(&self, edge: gpui::ResizeEdge) {
         let state = self.borrow();
-        if let Some(toplevel) = state.surface_state.toplevel() {
+        if let (Some(toplevel), Some(seat)) =
+            (state.surface_state.toplevel(), state.globals.seat.get())
+        {
             toplevel.resize(
-                &state.globals.seat,
+                &seat,
                 state.client.get_serial(SerialKind::MousePress).as_raw(),
                 edge.to_xdg(),
             )

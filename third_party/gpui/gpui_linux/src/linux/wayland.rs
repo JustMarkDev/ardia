@@ -4,6 +4,7 @@ mod cursor;
 mod display;
 mod native_views;
 mod popup;
+mod seats;
 mod serial;
 pub(crate) mod window;
 
