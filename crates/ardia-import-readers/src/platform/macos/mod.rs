@@ -20,8 +20,5 @@ pub fn open_full_disk_access_settings() {
 #[link(name = "sqlite3")]
 unsafe extern "C" {}
 
-#[path = "../../chromium_search_engine/macos.rs"]
-pub(crate) mod search_engine;
-
 #[cfg(test)]
 mod tests;

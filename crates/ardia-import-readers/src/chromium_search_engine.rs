@@ -4,7 +4,7 @@ use ardia_state::omnibox::engines::{SearchEngine, built_in_engines, validate_eng
 use ardia_state::omnibox::url::host_of;
 use serde_json::Value;
 
-use crate::platform::search_engine as platform;
+use crate::sqlite::Snapshot;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportedSearchEngine {
@@ -30,7 +30,7 @@ fn non_empty(text: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(crate) fn engine(
+fn engine(
     name: Option<&str>,
     keyword: Option<&str>,
     url: Option<&str>,
@@ -72,11 +72,38 @@ fn selected_template(prefs: &Value) -> Option<ImportedSearchEngine> {
     )
 }
 
+fn stored_engine(guid: &str, web_data: &Path) -> Option<ImportedSearchEngine> {
+    if std::fs::symlink_metadata(web_data).is_err() {
+        return None;
+    }
+    let db = Snapshot::copying(web_data).ok()?;
+    if !db.table_exists("keywords") {
+        return None;
+    }
+    let mut found = None;
+    let _ = db.query(
+        &format!(
+            "SELECT * FROM keywords WHERE sync_guid = '{}' LIMIT 1",
+            guid.replace('\'', "''")
+        ),
+        |row| {
+            found = engine(
+                row.text("short_name").as_deref(),
+                row.text("keyword").as_deref(),
+                row.text("url").as_deref(),
+                row.int("prepopulate_id"),
+            );
+            false
+        },
+    );
+    found
+}
+
 pub fn read(profile: &Path) -> Option<ImportedSearchEngine> {
     let data = super::read_regular(&profile.join("Preferences"), super::PROFILE_FILE_BYTES).ok()?;
     let prefs: Value = serde_json::from_slice(&data).ok()?;
     if let Some(guid) = chosen_guid(&prefs)
-        && let Some(found) = platform::keyword(&guid, &profile.join("Web Data"))
+        && let Some(found) = stored_engine(&guid, &profile.join("Web Data"))
     {
         return Some(found);
     }
@@ -185,7 +212,7 @@ pub fn match_engine(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
 
     fn google() -> ImportedSearchEngine {
@@ -197,7 +224,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn duckduckgo() -> ImportedSearchEngine {
+    fn duckduckgo() -> ImportedSearchEngine {
         ImportedSearchEngine {
             name: "DuckDuckGo".into(),
             keyword: "duckduckgo.com".into(),
@@ -206,7 +233,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn docs() -> ImportedSearchEngine {
+    fn docs() -> ImportedSearchEngine {
         ImportedSearchEngine {
             name: "Ardia Docs".into(),
             keyword: "docs".into(),
@@ -281,5 +308,40 @@ pub(crate) mod tests {
             prepopulate_id: None,
         };
         assert_eq!(match_engine(&odd, &engines), None);
+    }
+
+    #[test]
+    fn an_engine_kept_only_in_web_data_comes_over() {
+        let profile = tempfile::tempdir().unwrap();
+        std::fs::write(
+            profile.path().join("Preferences"),
+            r#"{"default_search_provider":{"guid":"docs-guid"}}"#,
+        )
+        .unwrap();
+        assert_eq!(read(profile.path()), None);
+        crate::sqlite::write_database(
+            &profile.path().join("Web Data"),
+            "CREATE TABLE keywords (short_name TEXT, keyword TEXT, url TEXT, prepopulate_id INTEGER, sync_guid TEXT);
+             INSERT INTO keywords VALUES ('Other', 'other', 'https://other.example/?q={searchTerms}', 0, 'other-guid');
+             INSERT INTO keywords VALUES ('Ardia Docs', 'docs', 'https://docs.ardia.example/find?q={searchTerms}&enc={inputEncoding}&{google:RLZ}', 0, 'docs-guid');",
+        );
+        assert_eq!(read(profile.path()), Some(docs()));
+    }
+
+    #[test]
+    fn profiles_bring_the_engine_they_search_with() {
+        let support = crate::support("");
+        assert_eq!(
+            read(&support.join("Arc/User Data/Default")),
+            Some(duckduckgo())
+        );
+        assert_eq!(read(&support.join("Arc/User Data/Profile 1")), None);
+        let chrome = read(&support.join("Google/Chrome/Default")).unwrap();
+        assert_eq!(chrome.url, docs().url);
+        assert_eq!(chrome.prepopulate_id, None);
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read(dir.path()), None);
+        std::fs::write(dir.path().join("Preferences"), "{not json").unwrap();
+        assert_eq!(read(dir.path()), None);
     }
 }

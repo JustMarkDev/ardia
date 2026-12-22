@@ -901,7 +901,6 @@ class DiscoveryTest(unittest.TestCase):
     def test_discovers_import_readers_macos_adapter_tests(self):
         selectors = gpui.discover_selectors("ardia-import-readers")
         for test in (
-            "platform::search_engine::profiles_bring_the_engine_they_search_with",
             "platform::tests::icon_files_are_named_by_the_md5_of_the_item_id_and_must_sit_inside_arc",
             "platform::tests::encrypted_sessions_decrypt_with_the_safe_storage_key",
         ):
