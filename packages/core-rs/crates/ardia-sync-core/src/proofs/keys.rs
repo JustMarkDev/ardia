@@ -50,8 +50,10 @@ fn keys<C: Crypto>() -> SyncKeysWith<C> {
     SyncKeysWith {
         file_key: [0; KEY_BYTES],
         name_key: [0; KEY_BYTES],
-        password_key: [0; KEY_BYTES],
-        password_nonce_key: [0; KEY_BYTES],
+        passwords: Some(PasswordKeys {
+            key: [0; KEY_BYTES],
+            nonce_key: [0; KEY_BYTES],
+        }),
         chain_tag: String::from("c"),
         crypto: PhantomData,
     }

@@ -67,6 +67,7 @@ const GATED_WORKFLOWS = [
   "windows.yml",
   "rust.yml",
   "gpui.yml",
+  "kani.yml",
   "engine-series.yml",
   "checks.yml",
   "conventions.yml",

@@ -133,7 +133,7 @@ fn check_eq_ignoring_last_active(field: u8, value: i64, stamp: i64) {
 
 #[cfg(kani)]
 #[kani::proof]
-#[kani::unwind(8)]
+#[kani::unwind(18)]
 #[kani::stub(std::hash::RandomState::new, crate::proofs::hash_seed)]
 #[kani::stub(<std::hash::RandomState as std::hash::BuildHasher>::build_hasher, crate::proofs::hasher)]
 fn eq_ignoring_last_active_matches_restamped_compare() {
