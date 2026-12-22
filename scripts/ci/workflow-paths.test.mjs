@@ -3818,10 +3818,10 @@ test("Windows main push narrows arm64 builds to ARM64-impacting paths", async ()
   assert.equal((await run(["crates/ardia-engine/src/lib.rs"], { full: false, build: true })).arm64_build, "false");
 });
 
-test("gpui.yml cancels superseded pull requests and main pushes but isolates every release tag run", () => {
+test("gpui.yml cancels superseded pull requests, finishes in-flight main pushes, and isolates every release tag run", () => {
   assert.deepEqual(YAML.parse(workflow("gpui.yml")).concurrency, {
     group: "gpui-${{ github.ref_type == 'tag' && github.run_id || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}",
-    "cancel-in-progress": "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type != 'tag') }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
   });
 });
 
