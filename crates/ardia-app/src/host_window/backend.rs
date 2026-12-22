@@ -172,12 +172,14 @@ pub fn key_window_occlusion() -> Option<KeyWindowOcclusion> {
 }
 
 pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
-    Some(linux_corner_sample(
+    let mut sample = linux_corner_sample(
         window_handle_key(window),
         window.is_fullscreen(),
         window.is_maximized(),
         window.window_decorations(),
-    ))
+    );
+    sample.square_now |= ardia_ui::window::client_frame::desktop_shapes_windows();
+    Some(sample)
 }
 
 pub fn request_hidden_frame(_window: &mut gpui::Window) {}

@@ -10,6 +10,54 @@ use crate::window::caption_buttons::platform;
 pub const EDGE: f32 = 5.0;
 pub const CORNER: f32 = 10.0;
 
+const TILING_DESKTOPS: [&str; 13] = [
+    "hyprland",
+    "sway",
+    "niri",
+    "i3",
+    "river",
+    "dwl",
+    "bspwm",
+    "awesome",
+    "qtile",
+    "xmonad",
+    "dwm",
+    "herbstluftwm",
+    "regolith",
+];
+
+fn is_tiling_desktop(current_desktop: &str) -> bool {
+    current_desktop.split(':').any(|name| {
+        TILING_DESKTOPS
+            .iter()
+            .any(|known| name.trim().eq_ignore_ascii_case(known))
+    })
+}
+
+#[cfg(test)]
+thread_local! {
+    static CURRENT_DESKTOP_FOR_TESTS: std::cell::Cell<&'static str> =
+        const { std::cell::Cell::new("") };
+}
+
+#[cfg(test)]
+pub fn run_on_desktop(current_desktop: &'static str) {
+    CURRENT_DESKTOP_FOR_TESTS.with(|cell| cell.set(current_desktop));
+}
+
+#[cfg(test)]
+pub fn desktop_shapes_windows() -> bool {
+    is_tiling_desktop(CURRENT_DESKTOP_FOR_TESTS.with(std::cell::Cell::get))
+}
+
+#[cfg(not(test))]
+pub fn desktop_shapes_windows() -> bool {
+    static SHAPES: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| is_tiling_desktop(&desktop))
+    });
+    *SHAPES
+}
+
 pub fn wanted_decorations(style: WindowButtons) -> WindowDecorations {
     match style {
         WindowButtons::Hidden => WindowDecorations::Server,
@@ -86,7 +134,7 @@ pub fn decorate<T: ParentElement>(root: T, window: &mut Window) -> T {
     .filter(|edge| !side(*edge))
     .map(|edge| edge_grip(edge, tiling));
     let radius = |edge| {
-        px(if side(edge) {
+        px(if side(edge) || desktop_shapes_windows() {
             0.
         } else {
             super::layout::WINDOW_CORNER_RADIUS
@@ -197,6 +245,16 @@ fn edge_grip(edge: ResizeEdge, tiling: Tiling) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiling_desktops_are_known_by_any_name_in_the_desktop_list() {
+        for desktop in ["Hyprland", "niri", "i3", "sway:wlroots", "Regolith:GNOME"] {
+            assert!(is_tiling_desktop(desktop), "{desktop}");
+        }
+        for desktop in ["", "GNOME", "ubuntu:GNOME", "KDE", "XFCE", "COSMIC"] {
+            assert!(!is_tiling_desktop(desktop), "{desktop}");
+        }
+    }
 
     #[test]
     fn x11_server_fallback_keeps_its_titlebar_while_wayland_honors_in_app_buttons() {

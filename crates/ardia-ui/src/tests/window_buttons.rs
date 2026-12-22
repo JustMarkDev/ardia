@@ -24,6 +24,7 @@ impl DrawnAsLinux {
 impl Drop for DrawnAsLinux {
     fn drop(&mut self) {
         draw_as(None);
+        crate::window::client_frame::run_on_desktop("");
         crate::sidebar::motion_clock::run_freely();
     }
 }
@@ -1303,6 +1304,16 @@ fn linux_corners_follow_tiling_maximize_and_fullscreen(cx: &mut TestAppContext) 
             VisualTestContext::from_window(window, cx).update(|window, _| toggle(window));
             assert_eq!(outer_corners(window, cx), [expected; 4]);
         }
+    }
+    for (desktop, expected) in [("Hyprland", 0.), ("ubuntu:GNOME", 16.)] {
+        crate::window::client_frame::run_on_desktop(desktop);
+        assert_eq!(outer_corners(window, cx), [expected; 4], "{desktop}");
+        assert!(
+            VisualTestContext::from_window(window, cx)
+                .debug_bounds("resize-edge-bottom-right")
+                .is_some(),
+            "{desktop}: the window still resizes from its corners"
+        );
     }
 }
 
