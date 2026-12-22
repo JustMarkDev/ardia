@@ -1,6 +1,6 @@
 use std::io;
 
-use rusqlite::ErrorCode;
+use rusqlite::{ErrorCode, ffi};
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum StoreError {
@@ -26,6 +26,30 @@ pub enum StoreError {
     OutboxFull { limit: u64 },
     #[error("the store is closed")]
     Closed,
+    #[error("a store step panicked")]
+    Panicked,
+}
+
+const UNUSABLE_VALUE: i32 = -1;
+
+impl StoreError {
+    #[must_use]
+    pub fn can_never_succeed(&self) -> bool {
+        match self {
+            Self::Invalid(_)
+            | Self::TooLarge { .. }
+            | Self::Panicked
+            | Self::Sqlite(UNUSABLE_VALUE) => true,
+            Self::Sqlite(code) => matches!(
+                code & 0xff,
+                ffi::SQLITE_CONSTRAINT
+                    | ffi::SQLITE_MISMATCH
+                    | ffi::SQLITE_TOOBIG
+                    | ffi::SQLITE_RANGE
+            ),
+            _ => false,
+        }
+    }
 }
 
 pub type StoreResult<T> = Result<T, StoreError>;
@@ -48,7 +72,7 @@ impl From<rusqlite::Error> for StoreError {
             rusqlite::Error::FromSqlConversionFailure(..)
             | rusqlite::Error::InvalidColumnType(..)
             | rusqlite::Error::IntegralValueOutOfRange(..) => Self::Corrupt,
-            _ => Self::Sqlite(-1),
+            _ => Self::Sqlite(UNUSABLE_VALUE),
         }
     }
 }

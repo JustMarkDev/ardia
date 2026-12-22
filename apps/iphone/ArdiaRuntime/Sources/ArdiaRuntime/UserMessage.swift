@@ -8,7 +8,7 @@ nonisolated public enum UserMessage {
     case .storage(.protectedDataUnavailable): String(localized: "Unlock your iPhone to continue.")
     case .storage(.newerSchema): String(localized: "This data is from a newer version of Ardia.")
     case .storage(.corrupt): String(localized: "Ardia couldn’t read its saved data.")
-    case .storage(.busy), .storage(.io), .closed, .internal: String(localized: "Ardia couldn’t save this change.")
+    case .storage(.busy), .storage(.io), .storage(.changeDropped), .closed, .internal: String(localized: "Ardia couldn’t save this change.")
     case .sync(.wrongPhrase): String(localized: "That recovery phrase doesn’t match your Mac.")
     case .sync(.folderUnreadable): String(localized: "Ardia can’t read the sync folder.")
     case .sync(.chainMissing): String(localized: "Your Mac hasn’t synced to this folder yet.")

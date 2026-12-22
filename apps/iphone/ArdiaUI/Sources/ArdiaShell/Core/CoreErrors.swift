@@ -19,6 +19,7 @@ public nonisolated enum StorageCode: Hashable, Sendable {
   case newerSchema
   case protectedDataUnavailable
   case io
+  case changeDropped
 }
 
 public nonisolated enum SyncCode: Hashable, Sendable {

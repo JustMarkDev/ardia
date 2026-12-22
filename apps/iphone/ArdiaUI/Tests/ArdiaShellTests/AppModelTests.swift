@@ -154,6 +154,8 @@ struct AppModelTests {
     #expect(model.selectedTab?.id == "demo-2")
     model.handle(.storageProblem(code: .full))
     #expect(model.toasts.current?.key == "unsaved")
+    model.handle(.storageProblem(code: .changeDropped))
+    #expect(model.toasts.current?.key == "storage-dropped")
   }
 
   @Test func `launch options drive the demo states`() {

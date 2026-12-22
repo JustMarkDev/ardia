@@ -492,7 +492,7 @@ struct AdapterRuleTests {
   }
 
   @Test("Errors become short messages with no codes", arguments: [
-    ArdiaShell.CoreError.storage(code: .full), .storage(code: .corrupt), .sync(code: .wrongPhrase), .cancelled, .internal(code: "x9"),
+    ArdiaShell.CoreError.storage(code: .full), .storage(code: .corrupt), .storage(code: .changeDropped), .sync(code: .wrongPhrase), .cancelled, .internal(code: "x9"),
   ])
   func messages(error: ArdiaShell.CoreError) {
     let text = UserMessage.text(for: error)

@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
@@ -21,6 +22,7 @@ enum Message {
 
 const FIRST_RETRY: Duration = Duration::from_millis(100);
 const LONGEST_RETRY: Duration = Duration::from_secs(2);
+const TRIES_ALONE: usize = 3;
 
 pub struct Writer {
     sender: Mutex<Option<Sender<Message>>>,
@@ -28,10 +30,40 @@ pub struct Writer {
     closed: Arc<AtomicBool>,
 }
 
+type OnError = Arc<dyn Fn(&StoreError) + Send + Sync>;
+
+fn guarded<T>(work: impl FnOnce() -> StoreResult<T>) -> StoreResult<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(StoreError::Panicked))
+}
+
+fn report(on_error: &OnError, error: &StoreError) {
+    let _ = catch_unwind(AssertUnwindSafe(|| on_error(error)));
+}
+
+fn commit_steps(conn: &mut Connection, steps: &[BatchStep]) -> StoreResult<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for step in steps {
+        guarded(|| step(&tx))?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn commit_alone(conn: &mut Connection, step: &BatchStep) -> StoreResult<()> {
+    let mut outcome = commit_steps(conn, std::slice::from_ref(step));
+    for _ in 1..TRIES_ALONE {
+        if !matches!(&outcome, Err(error) if error.can_never_succeed()) {
+            break;
+        }
+        outcome = commit_steps(conn, std::slice::from_ref(step));
+    }
+    outcome
+}
+
 struct Pending {
     steps: Vec<BatchStep>,
     retry: Option<Duration>,
-    last_error: Option<StoreError>,
+    on_error: OnError,
 }
 
 impl Pending {
@@ -39,42 +71,43 @@ impl Pending {
         if self.steps.is_empty() {
             return Ok(());
         }
-        let outcome: StoreResult<()> = (|| {
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            for step in &self.steps {
-                step(&tx)?;
-            }
-            tx.commit()?;
-            Ok(())
-        })();
-        match outcome {
+        let outcome = match commit_steps(conn, &self.steps) {
             Ok(()) => {
                 self.steps.clear();
-                self.retry = None;
-                self.last_error = None;
                 Ok(())
             }
-            Err(error) => {
-                let next = self
-                    .retry
-                    .map_or(FIRST_RETRY, |wait| (wait * 2).min(LONGEST_RETRY));
-                self.retry = Some(next);
-                self.last_error = Some(error.clone());
-                Err(error)
+            Err(error) if error.can_never_succeed() => self.commit_apart(conn),
+            Err(error) => Err(error),
+        };
+        self.retry = outcome.is_err().then(|| {
+            self.retry
+                .map_or(FIRST_RETRY, |wait| (wait * 2).min(LONGEST_RETRY))
+        });
+        outcome
+    }
+
+    fn commit_apart(&mut self, conn: &mut Connection) -> StoreResult<()> {
+        let mut steps = std::mem::take(&mut self.steps).into_iter();
+        while let Some(step) = steps.next() {
+            match commit_alone(conn, &step) {
+                Ok(()) => {}
+                Err(error) if error.can_never_succeed() => report(&self.on_error, &error),
+                Err(error) => {
+                    self.steps.push(step);
+                    self.steps.extend(steps);
+                    return Err(error);
+                }
             }
         }
+        Ok(())
     }
 }
 
-fn run_loop(
-    mut conn: Connection,
-    receiver: &Receiver<Message>,
-    on_error: &Arc<dyn Fn(&StoreError) + Send + Sync>,
-) {
+fn run_loop(mut conn: Connection, receiver: &Receiver<Message>, on_error: &OnError) {
     let mut pending = Pending {
         steps: Vec::new(),
         retry: None,
-        last_error: None,
+        on_error: Arc::clone(on_error),
     };
     loop {
         let first = match pending.retry {
@@ -96,9 +129,11 @@ fn run_loop(
                 Message::Batch(step) => pending.steps.push(step),
                 Message::Run(job) => {
                     if let Err(error) = pending.commit(&mut conn) {
-                        on_error(&error);
+                        report(on_error, &error);
                     }
-                    job(&mut conn);
+                    if catch_unwind(AssertUnwindSafe(|| job(&mut conn))).is_err() {
+                        report(on_error, &StoreError::Panicked);
+                    }
                 }
                 Message::Flush(reply) => {
                     let _ = reply.send(pending.commit(&mut conn));
@@ -117,17 +152,14 @@ fn run_loop(
             return;
         }
         if let Err(error) = pending.commit(&mut conn) {
-            on_error(&error);
+            report(on_error, &error);
         }
     }
     let _ = pending.commit(&mut conn);
 }
 
 impl Writer {
-    pub(crate) fn spawn(
-        conn: Connection,
-        on_error: Arc<dyn Fn(&StoreError) + Send + Sync>,
-    ) -> StoreResult<Self> {
+    pub(crate) fn spawn(conn: Connection, on_error: OnError) -> StoreResult<Self> {
         let (sender, receiver) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("ardia-store-writer".into())
@@ -167,7 +199,7 @@ impl Writer {
     ) -> StoreResult<T> {
         let (reply, answer) = mpsc::sync_channel(1);
         self.send(Message::Run(Box::new(move |conn| {
-            let _ = reply.send(work(conn));
+            let _ = reply.send(guarded(|| work(conn)));
         })))?;
         answer.recv().map_err(|_| StoreError::Closed)?
     }
@@ -216,3 +248,7 @@ impl Drop for Writer {
         let _ = self.close();
     }
 }
+
+#[cfg(test)]
+#[path = "writer_tests.rs"]
+mod tests;

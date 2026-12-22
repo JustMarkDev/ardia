@@ -10,6 +10,8 @@ extension Toast {
       Toast(key: "storage-locked", title: "Unlock your iPhone to load your tabs.", systemImage: "lock.fill", length: .long)
     case .corrupt:
       Toast(key: "storage-corrupt", title: "Ardia couldn’t read its saved tabs.", tone: .warning, length: .long, outcome: .warning)
+    case .changeDropped:
+      Toast(key: "storage-dropped", title: "Ardia couldn’t save one of your changes.", tone: .warning, length: .long, outcome: .warning)
     case .busy, .full, .io:
       .unsavedChanges()
     }

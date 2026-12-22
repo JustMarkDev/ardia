@@ -63,6 +63,7 @@ nonisolated enum CoreMapping {
     case .newerSchema: .newerSchema
     case .protectedDataUnavailable: .protectedDataUnavailable
     case .io: .io
+    case .changeDropped: .changeDropped
     }
   }
 
