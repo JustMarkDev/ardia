@@ -119,7 +119,8 @@ struct DeckSurface: View {
             hiddenID: hiddenID,
             openingID: openingTab?.id,
             morph: morph,
-            actions: actions
+            actions: actions,
+            onBackgroundTap: returnToPage
           )
           .id(deck.pageKey)
           .offset(x: shift)
@@ -155,10 +156,20 @@ struct DeckSurface: View {
       actions.close(tabs[index])
       return
     }
-    guard let index = geometry.cardIndex(at: location, count: tabs.count, scroll: scroll, offset: deck.gapOffset(at:)),
-          let frame = deck.cardFrame(of: tabs[index].id, geometry: geometry) else { return }
+    guard let index = geometry.cardIndex(at: location, count: tabs.count, scroll: scroll, offset: deck.gapOffset(at:)) else {
+      if geometry.isBackground(location, count: tabs.count, scroll: scroll, offset: deck.gapOffset(at:), lift: { deck.lift(of: tabs[$0].id) }) {
+        returnToPage()
+      }
+      return
+    }
+    guard let frame = deck.cardFrame(of: tabs[index].id, geometry: geometry) else { return }
     let shift = deck.isPageMoving ? CGFloat(deck.spaceShift.value) : 0
     actions.open(tabs[index], frame.offsetBy(dx: shift, dy: 0))
+  }
+
+  private func returnToPage() {
+    guard let current = deck.currentCard(geometry: geometry) else { return }
+    actions.open(current.tab, current.frame)
   }
 }
 

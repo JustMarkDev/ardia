@@ -49,6 +49,7 @@ public final class AppModel {
   @ObservationIgnored private var restoredSurface: Surface?
   @ObservationIgnored public var selectedTabLoader: ((ValidatedUrl) -> Bool)?
   @ObservationIgnored public var pageCommands: (any PageCommands)?
+  @ObservationIgnored public var refreshSpaceScope: () -> Void = {}
   @ObservationIgnored public var isSyncEnabled: () -> Bool = { false }
   @ObservationIgnored public var makeSettingsSearch: () -> (any SettingsSearching)? = { nil }
   @ObservationIgnored public var canSearchByVoice: () -> Bool = { true }
@@ -398,6 +399,9 @@ public final class AppModel {
     switch event {
     case .resync:
       hydrate()
+      refreshSpaceScope()
+    case .spacesChanged:
+      refreshSpaceScope()
     case .tabsChanged(let revision):
       if hydrationPending || revision > tabs.revision { refreshTabs() }
     case .storageProblem(let code):

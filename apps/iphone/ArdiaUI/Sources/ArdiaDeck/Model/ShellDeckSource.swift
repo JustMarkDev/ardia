@@ -69,6 +69,11 @@ public final class ShellDeckSource: DeckSource {
     return current
   }
 
+  public func setSpaces(_ next: [DeckSpace]) {
+    spaces = next
+    currentSpaceId = next.first?.id
+  }
+
   public func assign(_ tabID: String, to spaceId: String) {
     spaceOf[tabID] = spaceId
   }

@@ -5,6 +5,7 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
   public var selectedId: String?
   public var spaces: [DeckSpace]
   public var currentSpaceId: String?
+  public var defaultSpaceId: String?
   public var canReopen: Bool
   public var syncOn: Bool
   public var devices: [String]
@@ -16,6 +17,7 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
     selectedId: String? = nil,
     spaces: [DeckSpace] = [],
     currentSpaceId: String? = nil,
+    defaultSpaceId: String? = nil,
     canReopen: Bool = false,
     syncOn: Bool = false,
     devices: [String] = [],
@@ -26,6 +28,7 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
     self.selectedId = selectedId
     self.spaces = spaces
     self.currentSpaceId = currentSpaceId
+    self.defaultSpaceId = defaultSpaceId
     self.canReopen = canReopen
     self.syncOn = syncOn
     self.devices = devices
@@ -61,7 +64,7 @@ nonisolated public struct DeckSnapshot: Hashable, Sendable {
     guard spaces.count > 1, let current = currentSpace?.id else { return .unsplit }
     let known = spaces.map(\.id)
     let byID = Dictionary(core.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    let plain = SpaceScope(current: current, defaultId: spaces.first?.id, known: known)
+    let plain = SpaceScope(current: current, defaultId: defaultSpaceId ?? spaces.first?.id, known: known)
     var assigned: [String: String] = [:]
     for tab in tabs where !tab.isPrivate {
       guard let space = tab.spaceId, let coreTab = byID[tab.id], plain.space(of: coreTab) != space else { continue }

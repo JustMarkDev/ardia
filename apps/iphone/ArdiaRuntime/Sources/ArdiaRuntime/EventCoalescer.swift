@@ -3,6 +3,7 @@ import Foundation
 
 nonisolated public struct EventCoalescer: Hashable, Sendable {
   private var tabsRevision: UInt64?
+  private var spaces = false
   private var resync = false
   private var history = false
   private var bookmarks = false
@@ -21,6 +22,7 @@ nonisolated public struct EventCoalescer: Hashable, Sendable {
   public mutating func add(_ event: CoreEvent) {
     switch event {
     case .tabsChanged(let revision): tabsRevision = max(tabsRevision ?? 0, revision)
+    case .spacesChanged: spaces = true
     case .resync: resync = true
     case .historyChanged: history = true
     case .bookmarksChanged: bookmarks = true
@@ -47,6 +49,7 @@ nonisolated public struct EventCoalescer: Hashable, Sendable {
     } else if let tabsRevision {
       events.append(.tabsChanged(revision: tabsRevision))
     }
+    if spaces, !resync { events.append(.spacesChanged) }
     if history || resync { events.append(.historyChanged) }
     if bookmarks || resync { events.append(.bookmarksChanged) }
     if downloads || resync { events.append(.downloadsChanged) }

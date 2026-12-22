@@ -106,6 +106,7 @@ public nonisolated enum CoreTabAction: Hashable, Sendable {
 
 public nonisolated enum CoreEvent: Hashable, Sendable {
   case tabsChanged(revision: UInt64)
+  case spacesChanged
   case historyChanged
   case bookmarksChanged
   case downloadsChanged

@@ -71,6 +71,7 @@ public final class DeckModel {
     tabs = filtered()
     publishScope()
     reloadClosedAndDuplicates()
+    app.refreshSpaceScope = { [weak self] in self?.refresh() }
   }
 
   public static let recentlyClosedLimit = 10
@@ -165,6 +166,13 @@ public final class DeckModel {
       return grid.faceFrame(at: index, contentTop: contentTop, width: geometry.width)
     }
     return geometry.cardFrame(CGFloat(index) - CGFloat(scroll.value) + gapOffset(for: id), lift: lift(of: id))
+  }
+
+  public func currentCard(geometry: DeckGeometry) -> (tab: DeckTab, frame: CGRect)? {
+    guard !isSearching, !isPageMoving, geometry.keyboardBottom == 0, let tab = tabs.first(where: { $0.id == snapshot.selectedId }),
+      let frame = cardFrame(of: tab.id, geometry: geometry)
+    else { return nil }
+    return (tab, frame)
   }
 
   public func gapOffset(for id: String) -> CGFloat {
