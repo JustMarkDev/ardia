@@ -1,0 +1,201 @@
+A regular expression falls back to V8's interpreter when the process has no room left for compiled code, instead of
+crashing the page (#13719).
+
+V8 keeps compiled code in one area per process: 256 MB on arm64, 512 MB on x64, shared by a page and all its workers. An
+expression's code stays there for as long as the page keeps the expression. When the area is full, V8's other compilers
+give up and the script runs on, but the regexp assemblers call CodeBuilder::Build(), which ends the process.
+
+GetCode() now calls TryBuild(), as the other compilers do. When it returns nothing, that expression is compiled to
+bytecode and stays in the interpreter for good, with the same results. The isolate remembers its mark-compact count from
+the failure, and until the next one new expressions go straight to the interpreter: each failed attempt costs full
+garbage collections. Nothing changes while there is room, and --no-regexp-tier-up, which has no interpreter to fall back
+to, still ends the process.
+
+Removable when V8's regexp assemblers no longer call the must-succeed CodeBuilder::Build() in GetCode().
+
+diff --git a/v8/src/execution/isolate.h b/v8/src/execution/isolate.h
+index ef71a74b..b75d2627 100644
+--- a/v8/src/execution/isolate.h
++++ b/v8/src/execution/isolate.h
+@@ -499,6 +499,7 @@ using DebugObjectCache = std::vector<Handle<HeapObject>>;
+   V(OOMErrorCallbackWithData, oom_behavior, nullptr)                        \
+   V(void*, oom_callback_data, nullptr)                                      \
+   V(LogEventCallback, event_logger, nullptr)                                \
++  V(int, regexp_code_space_full_at_ms_count, -1)                            \
+   V(ModifyCodeGenerationFromStringsCallback2, modify_code_gen_callback,     \
+     nullptr)                                                                \
+   V(DynamicScriptCompiledFromEmbedderCallback, dynamic_script_callback,     \
+diff --git a/v8/src/objects/js-regexp.cc b/v8/src/objects/js-regexp.cc
+index dd510446..6526087c 100644
+--- a/v8/src/objects/js-regexp.cc
++++ b/v8/src/objects/js-regexp.cc
+@@ -273,12 +273,13 @@ bool IrRegExpData::MarkedForTierUp() {
+ void IrRegExpData::ResetLastTierUpTick() {
+   DCHECK(v8_flags.regexp_tier_up);
+   int tier_up_ticks = ticks_until_tier_up();
++  if (tier_up_ticks < 0) return;
+   set_ticks_until_tier_up(tier_up_ticks + 1);
+ }
+ 
+ void IrRegExpData::TierUpTick() {
+   int tier_up_ticks = ticks_until_tier_up();
+-  if (tier_up_ticks == 0) {
++  if (tier_up_ticks <= 0) {
+     return;
+   }
+ 
+@@ -287,9 +288,19 @@ void IrRegExpData::TierUpTick() {
+ 
+ void IrRegExpData::MarkTierUpForNextExec() {
+   DCHECK(v8_flags.regexp_tier_up);
++  if (ticks_until_tier_up() < 0) return;
+   set_ticks_until_tier_up(0);
+ }
+ 
++void IrRegExpData::InterpretFromNowOn() {
++  DCHECK(CanTierUp());
++  set_ticks_until_tier_up(JSRegExp::kUninitializedValue);
++  clear_latin1_code();
++  clear_uc16_code();
++  clear_latin1_bytecode();
++  clear_uc16_bytecode();
++}
++
+ bool IrRegExpData::ShouldProduceBytecode() {
+   return v8_flags.regexp_interpret_all ||
+          (v8_flags.regexp_tier_up && !MarkedForTierUp());
+diff --git a/v8/src/objects/js-regexp.h b/v8/src/objects/js-regexp.h
+index f33d0339..68534e43 100644
+--- a/v8/src/objects/js-regexp.h
++++ b/v8/src/objects/js-regexp.h
+@@ -365,6 +365,7 @@ V8_OBJECT class IrRegExpData : public RegExpData {
+   void ResetLastTierUpTick();
+   void TierUpTick();
+   void MarkTierUpForNextExec();
++  void InterpretFromNowOn();
+   bool ShouldProduceBytecode();
+ 
+   void DiscardCompiledCodeForSerialization();
+diff --git a/v8/src/regexp/arm64/regexp-macro-assembler-arm64.cc b/v8/src/regexp/arm64/regexp-macro-assembler-arm64.cc
+index 2ef8e623..cca8d279 100644
+--- a/v8/src/regexp/arm64/regexp-macro-assembler-arm64.cc
++++ b/v8/src/regexp/arm64/regexp-macro-assembler-arm64.cc
+@@ -1900,11 +1900,14 @@ DirectHandle<HeapObject> RegExpMacroAssemblerARM64::GetCode(
+ 
+   CodeDesc code_desc;
+   masm_->GetCode(isolate(), &code_desc);
+-  Handle<Code> code =
+-      Factory::CodeBuilder(isolate(), code_desc, CodeKind::REGEXP)
+-          .set_self_reference(masm_->CodeObject())
+-          .set_empty_source_position_table()
+-          .Build();
++  Handle<Code> code;
++  if (!Factory::CodeBuilder(isolate(), code_desc, CodeKind::REGEXP)
++           .set_self_reference(masm_->CodeObject())
++           .set_empty_source_position_table()
++           .TryBuild()
++           .ToHandle(&code)) {
++    return {};
++  }
+   LogCode(masm_->isolate(), code, re_data, flags);
+   return Cast<HeapObject>(code);
+ }
+diff --git a/v8/src/regexp/regexp-code-generator.cc b/v8/src/regexp/regexp-code-generator.cc
+index 0dd2295a..647ad4e3 100644
+--- a/v8/src/regexp/regexp-code-generator.cc
++++ b/v8/src/regexp/regexp-code-generator.cc
+@@ -46,8 +46,9 @@ CodeGenerator::Result CodeGenerator::Assemble(DirectHandle<RegExpData> re_data,
+   iter_.reset();
+   VisitBytecodes();
+   if (has_unsupported_bytecode_) return Result::UnsupportedBytecode();
+-  DirectHandle<Code> code = CheckedCast<Code>(masm_->GetCode(re_data, flags));
+-  return Result{code};
++  DirectHandle<HeapObject> code = masm_->GetCode(re_data, flags);
++  if (code.is_null()) return Result::UnsupportedBytecode();
++  return Result{CheckedCast<Code>(code)};
+ }
+ 
+ template <typename Operands, typename Operands::Operand Operand>
+diff --git a/v8/src/regexp/regexp.cc b/v8/src/regexp/regexp.cc
+index fa165f4a..3909a1c1 100644
+--- a/v8/src/regexp/regexp.cc
++++ b/v8/src/regexp/regexp.cc
+@@ -861,7 +861,12 @@ bool RegExpImpl::EnsureCompiledIrregexp(Isolate* isolate,
+     return true;
+   }
+ 
+-  if (v8_flags.regexp_assemble_from_bytecode && needs_tier_up_compilation) {
++  if (re_data->MarkedForTierUp() &&
++      isolate->regexp_code_space_full_at_ms_count() ==
++          isolate->heap()->ms_count()) {
++    re_data->InterpretFromNowOn();
++  } else if (v8_flags.regexp_assemble_from_bytecode &&
++             needs_tier_up_compilation) {
+     if (CompileIrregexpFromBytecode(isolate, re_data, sample_subject,
+                                     is_one_byte)) {
+       return true;
+@@ -965,6 +970,17 @@ bool RegExpImpl::CompileIrregexpFromSource(
+     return false;
+   }
+ 
++  if (compile_data.code.is_null()) {
++    if (!re_data->CanTierUp()) {
++      V8::FatalProcessOutOfMemory(isolate, "regexp code");
++    }
++    isolate->set_regexp_code_space_full_at_ms_count(
++        isolate->heap()->ms_count());
++    re_data->InterpretFromNowOn();
++    return CompileIrregexpFromSource(isolate, re_data, sample_subject,
++                                     is_one_byte, CompilationTarget::kBytecode);
++  }
++
+   if (compile_data.compilation_target == CompilationTarget::kNative) {
+     re_data->set_code(
+         is_one_byte,
+@@ -1208,7 +1224,13 @@ int RegExpImpl::IrregexpExecRaw(Isolate* isolate,
+ 
+   if (!regexp_data->ShouldProduceBytecode()) {
+     do {
+-      EnsureCompiledIrregexp(isolate, regexp_data, subject, is_one_byte);
++      const bool compiled =
++          EnsureCompiledIrregexp(isolate, regexp_data, subject, is_one_byte);
++      if (regexp_data->ShouldProduceBytecode()) {
++        if (!compiled) return RegExp::RE_EXCEPTION;
++        return IrregexpExecRaw(isolate, regexp_data, subject, index, output,
++                               output_size);
++      }
+       SYNCHRONIZATION_POINT("IrregexpExecRaw_JIT");
+       // The stack is used to allocate registers for the compiled regexp code.
+       // This means that in case of failure, the output registers array is left
+@@ -1488,6 +1510,7 @@ bool RegExpImpl::Compile(Isolate* isolate, Zone* zone, CompileData* data,
+ 
+   Compiler::CompilationResult result = compiler.Assemble(
+       isolate, macro_assembler.get(), data->node, data->capture_count, re_data);
++  if (result.Succeeded() && result.code.is_null()) return true;
+ 
+   // Code / bytecode printing.
+   {
+diff --git a/v8/src/regexp/x64/regexp-macro-assembler-x64.cc b/v8/src/regexp/x64/regexp-macro-assembler-x64.cc
+index 8e68e54e..d137328b 100644
+--- a/v8/src/regexp/x64/regexp-macro-assembler-x64.cc
++++ b/v8/src/regexp/x64/regexp-macro-assembler-x64.cc
+@@ -1989,11 +1989,14 @@ DirectHandle<HeapObject> RegExpMacroAssemblerX64::GetCode(
+   CodeDesc code_desc;
+   Isolate* isolate = this->isolate();
+   masm_.GetCode(isolate, &code_desc);
+-  DirectHandle<Code> code =
+-      Factory::CodeBuilder(isolate, code_desc, CodeKind::REGEXP)
+-          .set_self_reference(masm_.CodeObject())
+-          .set_empty_source_position_table()
+-          .Build();
++  Handle<Code> code;
++  if (!Factory::CodeBuilder(isolate, code_desc, CodeKind::REGEXP)
++           .set_self_reference(masm_.CodeObject())
++           .set_empty_source_position_table()
++           .TryBuild()
++           .ToHandle(&code)) {
++    return {};
++  }
+   LogCode(isolate, code, re_data, flags);
+   return Cast<HeapObject>(code);
+ }
