@@ -6,6 +6,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -455,6 +457,23 @@ class ContentBlockerTest {
             assertFalse(lists.sourceFile("easyprivacy").exists())
             assertFalse(lists.compiledFile("easyprivacy").exists())
             assertNull(lists.list("easyprivacy")?.updatedAt)
+        }
+    }
+
+    @Test
+    fun aDiscardedEngineIsOnlyGoneOnceItsBuildErrorShows() = runBlocking {
+        Fixture(catalog).use { fixture ->
+            fixture.serveSamples()
+            val lists = fixture.lists()
+            lists.updateNow()
+            val errorWhenDiscarded = async(Dispatchers.Unconfined) {
+                lists.compiled.dropWhile { it == null }.first { it == null }
+                lists.state.value.buildError
+            }
+
+            lists.discardFailedCache(lists.compiled.value!!)
+
+            assertEquals(FilterLists.ENGINE_BUILD_ERROR, errorWhenDiscarded.await())
         }
     }
 

@@ -419,9 +419,9 @@ class FilterLists(
         )
         lastUpdated = record.lists.values.mapNotNull { it.downloadedAt }.maxOrNull()
         buildError = ENGINE_BUILD_ERROR
-        mutableCompiled.value = null
         saveRecord()
         publish()
+        mutableCompiled.value = null
     }
 
     internal suspend fun noteEngineInstalled(
