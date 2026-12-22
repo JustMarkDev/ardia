@@ -242,6 +242,13 @@ fn walk_copy(
     Ok(walked)
 }
 
+fn folder_absent(problem: &std::io::Error) -> bool {
+    matches!(
+        problem.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
 fn archive_gone(problem: &std::io::Error) -> bool {
     if platform::is_archive_link_error(problem) {
         return true;
@@ -545,14 +552,19 @@ impl Store {
             return false;
         };
         let folder = self.plugin_folder(name);
-        if std::fs::symlink_metadata(&folder).is_err() {
-            return true;
+        match std::fs::symlink_metadata(&folder) {
+            Err(problem) if folder_absent(&problem) => return true,
+            Err(problem) => {
+                log::warn!("[plugins] {name}'s downloaded copy couldn't be looked at: {problem}");
+                return false;
+            }
+            Ok(_) => {}
         }
         if !is_real_folder(&folder) {
             return false;
         }
         discard(&folder);
-        std::fs::symlink_metadata(&folder).is_err()
+        std::fs::symlink_metadata(&folder).is_err_and(|problem| folder_absent(&problem))
     }
 
     pub fn activate(&self, name: &str, sha: &str) -> bool {

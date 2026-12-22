@@ -735,3 +735,33 @@ fn a_stricter_store_never_reuses_a_looser_stores_verified_stamp() {
     );
     assert!(loose.verified_copy("kit", &entry.sha256, true).is_ok());
 }
+
+#[test]
+fn removing_an_official_copy_counts_only_a_missing_folder_as_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("OfficialPlugins"));
+    assert!(store.remove("kit"), "a folder that was never there is gone");
+    let folder = store.plugin_folder("kit");
+    std::fs::create_dir_all(folder.join("copy")).unwrap();
+    std::fs::write(folder.join("copy").join("plugin.json"), "{}").unwrap();
+    assert!(store.remove("kit"));
+    assert!(std::fs::symlink_metadata(&folder).is_err());
+
+    for kind in [
+        std::io::ErrorKind::NotFound,
+        std::io::ErrorKind::NotADirectory,
+    ] {
+        assert!(folder_absent(&std::io::Error::from(kind)), "{kind:?}");
+    }
+    for kind in [
+        std::io::ErrorKind::PermissionDenied,
+        std::io::ErrorKind::TimedOut,
+        std::io::ErrorKind::Interrupted,
+        std::io::ErrorKind::Other,
+    ] {
+        assert!(
+            !folder_absent(&std::io::Error::from(kind)),
+            "{kind:?} says nothing about whether the folder is there"
+        );
+    }
+}
