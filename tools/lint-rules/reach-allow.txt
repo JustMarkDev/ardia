@@ -106,7 +106,6 @@ crates/ardia-app/src/ipc/unix/folder.rs::open_lock_file from take_lock open prep
 crates/ardia-app/src/ipc/unix/macos.rs::repair_owned_lock_mode from crates/ardia-app/src/ipc/unix/folder.rs::take_lock symlink_metadata prepares the control socket's folder or pipe once at launch (#13501)
 crates/ardia-app/src/ipc/unix/mod.rs::start from crates/ardia-app/src/coordinator/control_socket.rs::start_control_socket ensure prepares the control socket's folder or pipe once at launch (#13501)
 crates/ardia-app/src/ipc_pipe.rs::publish_slots from create_pool create_new+remove_file+rename+write_all prepares the control socket's folder or pipe once at launch (#13501)
-crates/ardia-app/src/link_sources.rs::note from crates/ardia-app/src/coordinator/links.rs::open_url_seen load_recent_apps+save_recent_apps who sent a link; #13381 moves the save to a worker and removes this entry
 crates/ardia-app/src/live/accounts.rs::disconnect_account_at from disconnect_at delete disconnect does this on its own thread in the app; only tests have no main runner
 crates/ardia-app/src/live/accounts.rs::disconnect_github_at from disconnect_at delete disconnect does this on its own thread in the app; only tests have no main runner
 crates/ardia-app/src/live/accounts.rs::store_account_secret from crates/ardia-app/src/live/mod.rs::connect set connecting an account waits for the keychain or the network; nothing in the app sends LiveCommand::Connect today (#13501)

@@ -185,19 +185,21 @@ fn persist_and_stop_by(
     } else {
         Settled::RUNNING
     };
+    let link_senders = crate::link_sources::saved_by(deadline);
     let fenced = coordinator.store().close_files_by(deadline);
     let required = services
         .and(history)
         .and(app_icon)
         .and(stored)
+        .and(link_senders)
         .and(Settled::of(fenced, true));
     if !required.finished {
         log::warn!(
-            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, folder closed {fenced})"
+            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, folder closed {fenced})"
         );
     } else if !required.succeeded {
         log::warn!(
-            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?})"
+            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?})"
         );
         ardia_telemetry::counts::add(budget.failed_counter, 1);
     }

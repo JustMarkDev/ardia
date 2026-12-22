@@ -115,3 +115,89 @@ fn both_drains_fit_inside_chromiums_own_shutdown_watchdogs() {
         QUIT_DRAIN.finished_counter
     );
 }
+
+fn link_sender_held_open_at_quit(
+    quit_within: Duration,
+    finish_after: Option<Duration>,
+) -> (bool, Duration, Vec<String>) {
+    let _scope = ardia_app::control_scope::ControlScope::isolated();
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = BrowserStore::open(DataDir::new(dir.path()), LoadOptions::default()).unwrap();
+    let store = Arc::new(store);
+    let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+    let config = CoordinatorConfig {
+        data_dir: Some(dir.path().to_owned()),
+        ..CoordinatorConfig::default()
+    };
+    let app = AppCoordinator::new(store.clone(), engine, config);
+    assert!(store.flush(Duration::from_secs(5)));
+    let (reached, resume) = ardia_state::persistence::pause_next_rename_in(dir.path());
+    ardia_app::link_sources::note(
+        dir.path(),
+        &ardia_state::air_traffic::LinkSource {
+            bundle_id: Some("com.example.mail".into()),
+            app_name: Some("Mail".into()),
+        },
+    );
+    reached
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the link sender's save reached its rename");
+    let held = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".link-sources.json.")
+        });
+    assert!(held, "the held write is the link sender's");
+    let finishing = finish_after.map(|after| {
+        let resume = resume.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            resume.send(()).unwrap();
+        })
+    });
+    let started = Instant::now();
+    let drained = ardia_app::boot::drain_profile_writers_by(
+        &app,
+        ardia_app::boot::QUIT_DRAIN,
+        started + quit_within,
+    );
+    let took = started.elapsed();
+    let saved = ardia_state::persistence::documents::load_recent_apps(&DataDir::new(dir.path()))
+        .into_iter()
+        .map(|app| app.name)
+        .collect();
+    match finishing {
+        Some(finishing) => finishing.join().unwrap(),
+        None => resume.send(()).unwrap(),
+    }
+    assert!(
+        ardia_app::link_sources::saved_by(Instant::now() + Duration::from_secs(10)).finished,
+        "the resumed save never stopped"
+    );
+    (drained, took, saved)
+}
+
+#[test]
+fn a_quit_waits_for_a_link_senders_save_that_finishes_late() {
+    let (drained, _, saved) = link_sender_held_open_at_quit(
+        ardia_app::boot::QUIT_DRAIN.total,
+        Some(Duration::from_millis(500)),
+    );
+    assert!(drained, "the late save finished inside the quit's limit");
+    assert_eq!(saved, ["Mail"], "it is on disk when the drain ends");
+}
+
+#[test]
+fn a_link_senders_save_that_never_finishes_ends_the_quit_on_time() {
+    let (drained, took, saved) = link_sender_held_open_at_quit(Duration::from_secs(2), None);
+    assert!(!drained, "the drain reports the save it gave up on");
+    assert!(
+        took < Duration::from_secs(4),
+        "the quit kept its limit: {took:?}"
+    );
+    assert!(saved.is_empty());
+}
