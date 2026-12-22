@@ -5499,3 +5499,56 @@ test("Windows arm64 build overlaps MSVC ARM64 setup with checkout and Rust cache
   assert.equal(fail.status, 1);
   assert.match(fail.stdout, /MSVC ARM64 toolchain setup failed/);
 });
+
+test("Mac release builds reuse preflight engine key and signing/smoke jobs probe Node 24 and overlap setup", () => {
+  const { jobs } = YAML.parse(workflow("release.yml"));
+  const buildFinish = jobs.build.steps.find((s) => s.name === "Finish toolchain and engine setup");
+  assert.equal(buildFinish.env.PREFLIGHT_TREE, "${{ needs.preflight.outputs.tree }}");
+  const buildKeyMatch = buildFinish.run.match(
+    /if \[ "\$PORT_SHA" = "\$GITHUB_SHA" \] && \[ -n "\$PREFLIGHT_TREE" \]; then\n([\s\S]*?)\n\s*else\n([\s\S]*?)\n\s*fi/,
+  );
+  assert.ok(buildKeyMatch, "build Finish step branches on PORT_SHA == GITHUB_SHA and PREFLIGHT_TREE");
+  assert.match(buildKeyMatch[1], /printf '%s\\n' "\$PREFLIGHT_TREE" > "\$prep\/engine\.key"/);
+  assert.doesNotMatch(buildKeyMatch[1], /engine-key\.sh/);
+  assert.match(buildKeyMatch[2], /"\$GPUI_TREE\/engine\/engine-key\.sh" --platform macos > "\$prep\/engine\.key" &/);
+  assert.doesNotMatch(buildFinish.run.slice(buildKeyMatch.index + buildKeyMatch[0].length), />\s*"\$prep\/engine\.key"/);
+  const intelEngine = jobs["intel-build"].steps.find((s) => s.id === "engine");
+  assert.equal(intelEngine.env.PREFLIGHT_TREE, "${{ needs.preflight.outputs.tree }}");
+  const intelKeyMatch = intelEngine.run.match(
+    /if \[ "\$PORT_SHA" = "\$GITHUB_SHA" \] && \[ -n "\$PREFLIGHT_TREE" \]; then\n([\s\S]*?)\n\s*else\n([\s\S]*?)\n\s*fi/,
+  );
+  assert.ok(intelKeyMatch, "intel-build engine step branches on PORT_SHA == GITHUB_SHA and PREFLIGHT_TREE");
+  assert.match(intelKeyMatch[1], /key="\$PREFLIGHT_TREE"/);
+  assert.doesNotMatch(intelKeyMatch[1], /engine-key\.sh/);
+  assert.match(intelKeyMatch[2], /key=\$\("\$tree\/engine\/engine-key\.sh" --platform macos\)/);
+  assert.doesNotMatch(intelEngine.run.slice(intelKeyMatch.index + intelKeyMatch[0].length), /(?:^|\n)\s*key=/);
+  for (const id of ["sign-package", "intel-sign-package", "gpui-invariants", "gpui-smoke"]) {
+    const { steps } = jobs[id];
+    const probe = steps.findIndex((s) => s.id === "mac-node");
+    const setup = steps.findIndex((s) => s.uses?.startsWith("actions/setup-node@"));
+    assert.ok(probe >= 0 && setup === probe + 1, `${id} probes preinstalled Node 24 before setup-node`);
+    assert.equal(steps[setup].if, "steps.mac-node.outcome == 'success' && steps.mac-node.outputs.ready != 'true'");
+    assert.equal(steps[setup].with["node-version"], 24);
+    assert.equal(steps[setup].with["package-manager-cache"], false);
+  }
+  for (const id of ["sign-package", "intel-sign-package"]) {
+    const restore = jobs[id].steps.find((s) => s.name === "Validate and finish the unsigned archive");
+    const sparkleStart = restore.run.indexOf('scripts/release/sparkle.sh >"$sparkle_out" 2>"$sparkle_log" &');
+    const unpackAt = restore.run.indexOf("unpack-build.py");
+    const portMatchAt = restore.run.indexOf("port_build_matches");
+    const sparkleWait = restore.run.lastIndexOf('wait "$sparkle_pid"');
+    const finishAt = restore.run.indexOf("finish-archive.sh");
+    assert.ok(sparkleStart >= 0 && unpackAt >= 0 && portMatchAt >= 0 && sparkleWait >= 0 && finishAt >= 0);
+    assert.ok(sparkleStart < unpackAt && sparkleWait > portMatchAt && sparkleWait < finishAt);
+    assert.match(restore.run, /\[ "\$sparkle_rc" = 0 \] \|\| exit "\$sparkle_rc"/);
+    const pack = jobs[id].steps.find((s) => s.name === "Sign, notarize and package");
+    const preflightStart = pack.run.indexOf("node scripts/release/preflight.mjs");
+    const releaseNoteAt = pack.run.indexOf("scripts/lib/release-note.mjs");
+    const identityAt = pack.run.indexOf("security find-identity");
+    const preflightWait = pack.run.lastIndexOf('wait "$preflight_pid"');
+    const exportAt = pack.run.indexOf("export-sign.sh");
+    assert.ok(preflightStart >= 0 && releaseNoteAt >= 0 && identityAt >= 0 && preflightWait >= 0 && exportAt >= 0);
+    assert.ok(preflightStart < releaseNoteAt && preflightWait > identityAt && preflightWait < exportAt);
+    assert.match(pack.run, /\[ "\$preflight_rc" = 0 \] \|\| exit "\$preflight_rc"/);
+  }
+});
