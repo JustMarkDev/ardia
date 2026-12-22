@@ -410,24 +410,28 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_watch_going_live_wakes_sync_once() {
-        let _started = crate::telemetry::test_client::start_isolated(true);
-        let data = tempfile::tempdir().unwrap();
-        let folder = tempfile::tempdir().unwrap();
-        let (_store, engine) = enabled_engine(data.path(), folder.path());
-        let watch = SyncFolderWatch::default();
-        watch.start_with(&engine, silent_watcher);
-        watch.settle();
-        watch.follow_folder();
-        watch.settle();
-        assert_eq!(watch.watched().as_deref(), folder.path().to_str());
-        let counts = ardia_telemetry::counts::take(ardia_telemetry::consent_now().as_ref());
-        assert_eq!(
-            counts.get("sync_folder_watch_wakeups"),
-            Some(&serde_json::json!(1))
+    fn a_watch_going_live_looks_at_the_folder_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().to_string_lossy().into_owned();
+        let looks = std::cell::Cell::new(0);
+        let asked_again = std::cell::Cell::new(false);
+        let requests = Requests::default();
+        requests.ask();
+        serve(
+            &requests,
+            silent_watcher,
+            || {
+                if asked_again.replace(true) {
+                    requests.close();
+                } else {
+                    requests.ask();
+                }
+                Some(folder.clone())
+            },
+            || looks.set(looks.get() + 1),
         );
+        assert_eq!(looks.get(), 1);
     }
 
     #[cfg(unix)]

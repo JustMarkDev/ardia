@@ -5249,6 +5249,7 @@ test("only a worker asks a folder watcher whether it is live, because the answer
     assert.ok(body, `SyncFolderWatch::${name} exists`);
     assert.doesNotMatch(body, /watcher|\.follow\(|\.watch\(|\.stop\(/, `SyncFolderWatch::${name} runs on the main thread, so it only leaves a request`);
   }
+  assert.match(functionBody(sync, "start_with"), /\bserve\([^;]*\bengine\.note_folder_changed_paths\(&\[\]\)/, "start_with hands serve the engine's own look at the folder, so a change made before the watch was live isn't missed");
 });
 
 test("folder_watch only attaches RecursiveMode::Recursive through streams::watches on existing roots", () => {
