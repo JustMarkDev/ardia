@@ -58,6 +58,8 @@ pub trait HostLoop {
 
     fn watch_native_views(&self, _notice: Box<dyn FnMut(NativeViewNotice)>) {}
 
+    fn settle_native_view_notices(&self) {}
+
     fn window_closing(&self, _window: u64) {}
 
     fn native_view_attached(&self, _window: u64, _view: u64, _generation: u64, _attached: bool) {}
@@ -95,3 +97,8 @@ pub enum NativeViewNotice {
 
 pub const ATTACHED_NEEDS_X11: &str =
     "attached mode needs X11 or a host Wayland display: set DISPLAY (XWayland works)";
+
+pub fn settle_native_view_notices() {
+    #[cfg(feature = "wayland")]
+    super::wayland::settle_attached_host();
+}

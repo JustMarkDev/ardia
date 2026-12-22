@@ -7136,6 +7136,67 @@ mod tests {
     }
 
     #[test]
+    fn a_page_view_chromium_destroyed_is_never_handed_out_again() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        h.transport.speaks_v2.store(true, Ordering::Relaxed);
+        h.pump_all();
+        let page = |h: &SlotApp| {
+            h.app
+                .tab_views(&h.tab)
+                .and_then(|views| views.page_view)
+                .expect("the tab hands out its page view")
+        };
+        let first = page(&h);
+        h.app
+            .forget_gone_view(ardia_engine::NativeViewHandle(std::ptr::dangling_mut()));
+        assert_eq!(page(&h), first, "another page's end leaves this one alone");
+        h.app.forget_gone_view(first);
+        let second = page(&h);
+        assert_ne!(second, first, "the freed address is never attached again");
+        assert_eq!(page(&h), second);
+    }
+
+    #[test]
+    fn a_page_destroyed_while_views_are_in_use_is_forgotten_before_any_view_is_handed_out() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        h.transport.speaks_v2.store(true, Ordering::Relaxed);
+        h.pump_all();
+        let page = |h: &SlotApp| {
+            h.app
+                .tab_views(&h.tab)
+                .and_then(|views| views.page_view)
+                .expect("the tab hands out its page view")
+        };
+        let engine_tab = h.app.engine_tab(&h.tab).expect("the tab has a page");
+        let side = h.app.side().expect("the engine started");
+        let first = page(&h);
+        {
+            let _reading = side.borrow();
+            h.app.forget_gone_view(first);
+            assert_eq!(
+                h.app.held_page_view(engine_tab),
+                None,
+                "a destroyed page isn't handed out even while the views are in use"
+            );
+        }
+        let second = page(&h);
+        assert_ne!(second, first);
+        {
+            let _writing = side.borrow_mut();
+            h.app.forget_gone_view(second);
+        }
+        h.app
+            .keep_page_view(engine_tab, ardia_engine::NativeView::borrowed(second));
+        assert_eq!(
+            page(&h),
+            second,
+            "a new page at the freed address outlives the old page's notice"
+        );
+    }
+
+    #[test]
     fn an_adopted_tab_counts_only_once_chromium_has_moved_it() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let _telemetry = crate::telemetry::test_client::start_isolated(true);

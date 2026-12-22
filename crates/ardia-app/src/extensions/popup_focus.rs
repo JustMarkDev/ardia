@@ -1,4 +1,4 @@
-use ardia_engine::{EngineTabId, NativeView, NativeViewHandle, TabCommand, ViewToken};
+use ardia_engine::{EngineTabId, NativeViewHandle, TabCommand, ViewToken};
 use ardia_state::WindowId;
 
 use crate::coordinator::AppCoordinator;
@@ -20,10 +20,7 @@ impl AppCoordinator {
                     .and_then(|entry| entry.engine_tab),
             )
         };
-        let shown = |tab: EngineTabId| {
-            self.side()
-                .and_then(|side| side.borrow().views.get(&tab).map(NativeView::handle))
-        };
+        let shown = |tab: EngineTabId| self.held_page_view(tab);
         let candidates = [popup, panel]
             .into_iter()
             .flatten()

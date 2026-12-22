@@ -470,6 +470,7 @@
     "usage_counts.page_swipe_tracks_after_release": "Sideways two-finger gestures over a page that became a history swipe after the fingers lifted, once the page's answer allowed it",
     "usage_counts.page_swipe_commits": "History swipes, from a page or the window, that went back or forward",
     "usage_counts.page_tabs_kept_in_their_space": "Times a tab a page opened (a \u2318-click, middle-click, target=_blank or window.open) was kept in the space it was opened from, where spaces share browsing data, instead of the space the shared data was last opened in",
+    "usage_counts.page_views_forgotten_when_gone": "Page windows Chromium destroyed on Linux while Ardia still held their address, which it then forgot instead of showing the freed window again",
     "usage_counts.page_views_refused_by_window": "Page views from the engine that a window couldn't show inside itself (a page window it can't adopt on macOS, Windows or Linux), so the tab showed its placeholder instead",
     "usage_counts.page_windows_kept_in_their_space": "Times a window the browser engine opened for a page (a shift-click or a pop-up) opened in the space in front, where spaces share browsing data, instead of the space the shared data was last opened in",
     "usage_counts.pane_zone_under_floating_sidebar": "Tab drags that showed the split drop area, or split the page, while the pointer was over the revealed hidden sidebar or the strip between it and the window edge, counted once per drag; expected 0, so any count is a regression",

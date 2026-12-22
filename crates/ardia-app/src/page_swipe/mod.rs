@@ -127,16 +127,17 @@ impl AppCoordinator {
         let (Some(side), Some(engine)) = (self.side(), self.engine()) else {
             return false;
         };
-        let side = side.borrow();
         let Some(view) = side
+            .borrow()
             .views
             .values()
             .find(|view| view.handle().as_ptr() as usize as u64 == page)
+            .cloned()
         else {
             return false;
         };
         let taken = engine
-            .page_view(view, PageViewQuery::TakeSwipes)
+            .page_view(&view, PageViewQuery::TakeSwipes)
             .unwrap_or(false);
         ardia_telemetry::counts::count(if taken {
             "page_swipe_takes"

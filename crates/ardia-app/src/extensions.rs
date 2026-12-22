@@ -1077,9 +1077,9 @@ impl AppCoordinator {
             bridge.mirror_escape_facts(window);
         }
         if self.hands_out_page_views()
-            && let (Some(side), Ok(view)) = (self.side(), engine.native_view_handle(opened))
+            && let Ok(view) = engine.native_view_handle(opened)
         {
-            side.borrow_mut().views.insert(opened, view);
+            self.keep_page_view(opened, view);
         }
         self.signal.emit(HostTopics::EXTENSIONS);
     }
@@ -1090,12 +1090,7 @@ impl AppCoordinator {
             self.defer_popup_close(window, entry.engine_tab);
             return None;
         }
-        let view = self.side().and_then(|side| {
-            side.borrow()
-                .views
-                .get(&entry.engine_tab)
-                .map(ardia_engine::NativeView::handle)
-        });
+        let view = self.held_page_view(entry.engine_tab);
         Some(ExtensionPopupView {
             extension_id: entry.extension_id,
             name: entry.name,
@@ -1463,10 +1458,9 @@ impl AppCoordinator {
             ) {
                 Ok(Some(opened)) => {
                     if self.hands_out_page_views()
-                        && let (Some(side), Ok(view)) =
-                            (self.side(), engine.native_view_handle(opened))
+                        && let Ok(view) = engine.native_view_handle(opened)
                     {
-                        side.borrow_mut().views.insert(opened, view);
+                        self.keep_page_view(opened, view);
                     }
                     self.bridge.lock().popup_tabs.insert(opened, window.clone());
                     opened
@@ -1610,14 +1604,9 @@ impl AppCoordinator {
             })
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| "Extension".to_owned());
-        let view = entry.engine_tab.and_then(|engine_tab| {
-            self.side().and_then(|side| {
-                side.borrow()
-                    .views
-                    .get(&engine_tab)
-                    .map(ardia_engine::NativeView::handle)
-            })
-        });
+        let view = entry
+            .engine_tab
+            .and_then(|engine_tab| self.held_page_view(engine_tab));
         Some(ardia_ui::host_data::SidePanelView {
             extension_id: entry.extension_id,
             title,

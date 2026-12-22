@@ -51,6 +51,12 @@ pub(crate) fn attached_host() -> Option<Rc<dyn HostLoop>> {
     HOST.with_borrow(|slot| slot.clone())
 }
 
+pub(crate) fn settle_attached_host() {
+    if let Some(host) = attached_host() {
+        host.settle_native_view_notices();
+    }
+}
+
 fn watch_host_notices(host: &Rc<dyn HostLoop>) {
     host.watch_native_views(Box::new(handle_notice));
 }
@@ -91,6 +97,7 @@ fn page_redrawn_after(previous: NativeViewFrame, placement: NativeViewFrame) -> 
 }
 
 pub(crate) fn placement_shown(shown: PlacementShown) {
+    settle_attached_host();
     if let Some((views, _)) = owner_of(shown.key) {
         static NIRI: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
             std::env::var_os("NIRI_SOCKET").is_some()
@@ -535,7 +542,14 @@ impl WaylandNativeViews {
             .set((area.size.width > 0 && area.size.height > 0).then_some(area));
     }
 
+    fn settle_notices(&self) {
+        if let Some(host) = &self.host {
+            host.settle_native_view_notices();
+        }
+    }
+
     fn page_placements(&self, scene: &Scene) -> Vec<(NativeViewId, NativeViewFrame, Hsla)> {
+        self.settle_notices();
         let scale = self.scale.get();
         let mut placed: Vec<(NativeViewId, NativeViewFrame, Hsla)> = Vec::new();
         {
@@ -851,6 +865,7 @@ impl WaylandNativeViews {
     }
 
     fn place_pages(&self, placed: Vec<(NativeViewId, NativeViewFrame, Hsla)>) -> Vec<NativeViewId> {
+        self.settle_notices();
         let background = placed.first().map(|(_, _, background)| *background);
         let shown_order: Vec<NativeViewId> = placed.iter().map(|(id, _, _)| *id).collect();
         let placements: Vec<(NativeViewId, NativeViewFrame)> = placed
@@ -1152,6 +1167,7 @@ impl WaylandNativeViews {
     }
 
     fn check_page(self: &Rc<Self>, shown: PlacementShown, timer: &Rc<()>) {
+        self.settle_notices();
         let mut views = self.views.borrow_mut();
         let Some(view) = views
             .iter_mut()
@@ -1709,9 +1725,16 @@ mod tests {
     struct RecordingHost {
         tasks: RefCell<Vec<Box<dyn FnOnce()>>>,
         placed: RefCell<Vec<(u64, NativeViewFrame, u64)>>,
+        gone: RefCell<Vec<u64>>,
     }
 
     impl HostLoop for RecordingHost {
+        fn settle_native_view_notices(&self) {
+            for page in self.gone.take() {
+                handle_notice(NativeViewNotice::Gone(page));
+            }
+        }
+
         fn watch_fd(
             &self,
             _fd: std::os::fd::RawFd,
@@ -1907,6 +1930,58 @@ mod tests {
             at = end;
         }
         requests
+    }
+
+    #[test]
+    fn a_page_chromium_destroyed_is_let_go_before_its_surface_is_used_again() {
+        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let registry_queue = connection.new_event_queue::<RegistryOnly>();
+        let queue = connection.new_event_queue::<WaylandClientStatePtr>();
+        let qh = queue.handle();
+        let registry = connection
+            .display()
+            .get_registry(&registry_queue.handle(), ());
+        let compositor: wl_compositor::WlCompositor = registry.bind(1, 4, &qh, ());
+        let subcompositor: wl_subcompositor::WlSubcompositor = registry.bind(2, 1, &qh, ());
+        let parent = compositor.create_surface(&qh, ());
+        let page = compositor.create_surface(&qh, ());
+        let host = Rc::new(RecordingHost::default());
+        let views = WaylandNativeViews::new(
+            connection.clone(),
+            parent,
+            Some(subcompositor.clone()),
+            qh,
+            Some(host.clone()),
+            None,
+        );
+        let id = NativeViewId::for_test(1);
+        let address = page.id().as_ptr();
+        let _attachment = views
+            .attach(id, NonNull::new(address.cast()).unwrap())
+            .unwrap();
+        views.place_pages(placed_at(id, 800));
+        connection.flush().unwrap();
+        requests_sent(&mut server);
+        let placed = host.placed.borrow().len();
+        let page_object = page.id().protocol_id();
+
+        page.destroy();
+        host.gone.borrow_mut().push(address as usize as u64);
+        views.place_pages(placed_at(id, 1000));
+        connection.flush().unwrap();
+
+        assert!(!views.has_views());
+        assert_eq!(host.placed.borrow().len(), placed);
+        let after: Vec<(u32, u32, Vec<u32>)> = requests_sent(&mut server)
+            .into_iter()
+            .filter(|(object, _, args)| *object == page_object || args.contains(&page_object))
+            .collect();
+        assert_eq!(
+            after,
+            vec![(page_object, 0, Vec::new())],
+            "the only request naming the page is the one that destroyed it"
+        );
     }
 
     #[test]

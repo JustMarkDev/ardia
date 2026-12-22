@@ -165,6 +165,17 @@ pub fn prepare_profile(config: &LaunchConfig) -> anyhow::Result<crate::instance:
     Ok(instance)
 }
 
+pub fn page_view_gone(view: ardia_engine::NativeViewHandle) {
+    let coordinator = HOSTED.with(|slot| {
+        slot.try_borrow()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|hosted| hosted.coordinator.clone()))
+    });
+    if let Some(coordinator) = coordinator {
+        coordinator.forget_gone_view(view);
+    }
+}
+
 pub fn request_quit() {
     let engine = HOSTED.with(|slot| {
         slot.try_borrow()

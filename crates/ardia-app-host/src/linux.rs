@@ -5,6 +5,8 @@ pub(super) use ardia_engine::linux::from_api;
 
 #[path = "host_loop.rs"]
 mod host_loop;
+#[path = "native_notices.rs"]
+mod native_notices;
 
 pub(super) type Host = Rc<host_loop::TableLoop>;
 

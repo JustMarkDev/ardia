@@ -987,10 +987,10 @@ impl UiHost for AppCoordinator {
     fn page_editing_text(&self, tab_id: &TabId) -> Option<bool> {
         let engine_tab = self.engine_tabs.left(tab_id)?;
         let engine = self.engine()?;
-        let side = self.side()?.borrow();
-        let view = side.views.get(&engine_tab)?;
+        self.forget_gone_views();
+        let view = self.side()?.borrow().views.get(&engine_tab)?.clone();
         engine
-            .page_view(view, ardia_engine::PageViewQuery::IsEditingText)
+            .page_view(&view, ardia_engine::PageViewQuery::IsEditingText)
             .ok()
     }
 

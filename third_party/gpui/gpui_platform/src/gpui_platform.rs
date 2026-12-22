@@ -55,7 +55,7 @@ pub fn attached_windows_application(
 ))]
 pub use gpui_linux::{
     ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch, HostWaylandDisplay, NativeViewFrame,
-    NativeViewNotice,
+    NativeViewNotice, settle_native_view_notices,
 };
 
 #[cfg(all(
@@ -76,6 +76,13 @@ pub fn attached_linux_application(
         gpui_linux::attached_linux_platform(host_loop)?,
     ))
 }
+
+#[cfg(not(all(
+    any(target_os = "linux", target_os = "freebsd"),
+    not(target_env = "ohos")
+)))]
+#[allow(missing_docs)]
+pub fn settle_native_view_notices() {}
 
 /// Returns a Linux app that may switch among `allowed_modes`.
 ///
