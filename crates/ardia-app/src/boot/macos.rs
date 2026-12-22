@@ -222,6 +222,7 @@ fn run(config: LaunchConfig, engine: Arc<MacEngine>, adopts: bool) -> anyhow::Re
             config.background,
         ));
     }
+    crate::platform::symbols::make_shared_clear_color();
     crate::symbols::register_icon_symbols();
     ardia_ui::primitives::haptics::install_performer(crate::profile_sync::haptic_alignment);
     crate::window_frames::use_defaults_dir(config.scratch.then_some(config.data_dir.as_path()));

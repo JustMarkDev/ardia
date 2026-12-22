@@ -66,6 +66,12 @@ unsafe fn ns_string(text: &str) -> *mut AnyObject {
     unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
 }
 
+pub(crate) fn make_shared_clear_color() {
+    autoreleasepool(|_| {
+        let _: *mut AnyObject = unsafe { msg_send![class!(NSColor), clearColor] };
+    });
+}
+
 pub(crate) fn render(request: &SymbolRequest<'_>) -> Option<Vec<u8>> {
     autoreleasepool(|_| unsafe { draw(request) })
 }
@@ -370,12 +376,88 @@ unsafe fn draw(request: &SymbolRequest<'_>) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::image_view_ink_width;
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{image_view_ink_width, make_shared_clear_color};
     use crate::symbols::{
         fitted_symbol_mask, ink_width, symbol_image, symbol_mask, tests::request,
     };
     use ardia_ui::icon_picker::symbols::SymbolWeight;
     use ardia_ui::primitives::symbol_glyphs::SymbolRaster;
+    use objc2::runtime::{AnyObject, Imp, Sel};
+    use objc2::{class, sel};
+
+    const RACE_CASE: &str = "ARDIA_SHARED_COLOR_RACE_CASE";
+    const RACES: usize = 12;
+
+    #[link(name = "objc", kind = "dylib")]
+    unsafe extern "C" {
+        fn objc_destructInstance(object: *mut AnyObject) -> *mut c_void;
+    }
+
+    unsafe extern "C-unwind" fn dealloc_as_chromium_does(object: *mut AnyObject, _: Sel) {
+        unsafe { objc_destructInstance(object) };
+    }
+
+    #[test]
+    fn shared_color_race_case() {
+        if std::env::var_os(RACE_CASE).is_none() {
+            return;
+        }
+        make_shared_clear_color();
+        let hook: unsafe extern "C-unwind" fn(*mut AnyObject, Sel) = dealloc_as_chromium_does;
+        let dealloc = class!(NSObject)
+            .instance_method(sel!(dealloc))
+            .expect("NSObject has a dealloc");
+        unsafe {
+            dealloc.set_implementation(std::mem::transmute::<
+                unsafe extern "C-unwind" fn(*mut AnyObject, Sel),
+                Imp,
+            >(hook));
+        }
+        let ready = AtomicUsize::new(0);
+        std::thread::scope(|threads| {
+            for name in ["plus", "gear"] {
+                let ready = &ready;
+                threads.spawn(move || {
+                    ready.fetch_add(1, Ordering::SeqCst);
+                    while ready.load(Ordering::SeqCst) < 2 {
+                        std::hint::spin_loop();
+                    }
+                    let raster = SymbolRaster {
+                        name,
+                        point_size: 13.0,
+                        weight: SymbolWeight::Medium,
+                        scale: 2.0,
+                    };
+                    assert!(symbol_mask(&raster).is_some(), "{name} draws");
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn two_threads_can_draw_their_first_symbols_together_under_chromiums_dealloc() {
+        for race in 0..RACES {
+            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    concat!(module_path!(), "::shared_color_race_case")
+                        .split_once("::")
+                        .unwrap()
+                        .1,
+                    "--test-threads=1",
+                ])
+                .env(RACE_CASE, "1")
+                .output()
+                .unwrap();
+            let report = String::from_utf8_lossy(&ran.stdout).into_owned()
+                + &String::from_utf8_lossy(&ran.stderr);
+            assert!(ran.status.success(), "race {race}: {} {report}", ran.status);
+            assert!(report.contains("1 passed"), "race {race}: {report}");
+        }
+    }
 
     #[test]
     fn renders_system_symbols_as_png() {
