@@ -3085,10 +3085,10 @@ A background instance rejects without fetching.
 - **Choosers.** File and folder choosers go through `ui::SelectFileDialog`: the XDG portal, GTK or KDE, as Chromium
   picks. Each window has one chooser; a stale one is replaced and answered as cancelled. Background instances answer
   from `<user data>/file-chooser.txt` or cancel.
-- **Show in Folder.** It tries, in order:
-  1. the portal's `OpenDirectory`;
-  2. `org.freedesktop.FileManager1.ShowItems`;
-  3. `xdg-open` on the folder.
+- **Show in Files.** For a regular file, the GPUI app asks the desktop portal to select it with
+  `OpenDirectory`. Cancellation stops the request. If the portal is unavailable or fails, the app tries
+  `org.freedesktop.FileManager1.ShowItems` directly. When neither can select the file, it tries
+  `gio open` and then `xdg-open` on the containing folder. Neither command receives the downloaded file.
 - **Trash.** Move to Trash follows the freedesktop spec per volume (`$topdir/.Trash/$uid`, else `.Trash-$uid`). It
   opens through handles and refuses symlinks.
 - **Private downloads.** These always ask where to save, as Chrome's incognito does. They reach only their own window

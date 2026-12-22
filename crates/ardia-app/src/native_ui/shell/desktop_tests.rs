@@ -38,7 +38,9 @@ mod windows {
 #[cfg(unix)]
 mod unix {
     use super::super::{Trashed, os};
+    use crate::native_ui::shell::{GIO_TIMEOUT, REVEAL_TIMEOUT};
     use futures::executor::block_on;
+    use std::time::{Duration, Instant};
 
     fn folder_opener(exit: &str) -> Option<std::process::Child> {
         Some(
@@ -81,7 +83,7 @@ mod unix {
         let dir = tempfile::tempdir().expect("dir");
         let item = dir.path().join("a #1, café 50%.txt");
         std::fs::write(&item, "x").expect("item");
-        let shown = os::reveal_with(&item, connect().build(), |_| None);
+        let shown = os::reveal_with(&item, bus.address.parse(), |_| false);
         assert!(block_on(shown));
         let (uris, startup_id) = rx.try_recv().expect("ShowItems");
         let folder = super::super::freedesktop::file_uri(dir.path().as_os_str().as_encoded_bytes());
@@ -91,7 +93,7 @@ mod unix {
         );
         assert!(startup_id.is_empty());
 
-        drop(os::reveal_with(&item, connect().build(), |_| None));
+        drop(os::reveal_with(&item, bus.address.parse(), |_| false));
         let detached = rx
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("ShowItems without a waiter");
@@ -99,14 +101,101 @@ mod unix {
 
         let refused = dir.path().join("refused");
         std::fs::write(&refused, "x").expect("item");
-        let shown = os::reveal_with(&refused, connect().build(), |_| None);
+        let shown = os::reveal_with(&refused, bus.address.parse(), |_| false);
         assert!(!block_on(shown));
         let expected = dir.path().to_owned();
-        let fallback = os::reveal_with(&refused, connect().build(), move |folder| {
+        let fallback = os::reveal_with(&refused, bus.address.parse(), move |folder| {
             assert_eq!(folder, expected);
-            folder_opener("exit 0")
+            true
         });
         assert!(block_on(fallback));
+    }
+
+    #[test]
+    fn portal_reveals_the_file_and_only_errors_fall_back_to_its_folder() {
+        use oo7::zbus::{
+            self,
+            zvariant::{OwnedFd, OwnedObjectPath, OwnedValue},
+        };
+        use std::collections::HashMap;
+        use std::io::Read;
+
+        struct Portal(std::sync::Mutex<Option<futures::channel::oneshot::Sender<()>>>);
+
+        #[zbus::interface(name = "org.freedesktop.portal.OpenURI", crate = "oo7::zbus")]
+        impl Portal {
+            async fn open_directory(
+                &self,
+                parent: &str,
+                file: OwnedFd,
+                options: HashMap<String, OwnedValue>,
+                #[zbus(header)] header: zbus::message::Header<'_>,
+                #[zbus(connection)] connection: &zbus::Connection,
+            ) -> OwnedObjectPath {
+                assert!(parent.is_empty());
+                let mut file = std::fs::File::from(std::os::fd::OwnedFd::from(file));
+                let mut status = [0];
+                file.read_exact(&mut status).unwrap();
+                let sender = header.sender().unwrap();
+                let id = sender.trim_start_matches(':').replace('.', "_");
+                let token = <&str>::try_from(&options["handle_token"]).unwrap();
+                let path = format!("/org/freedesktop/portal/desktop/request/{id}/{token}");
+                if status[0] == 3 {
+                    self.0.lock().unwrap().take().unwrap().send(()).unwrap();
+                    return path.try_into().unwrap();
+                }
+                connection
+                    .emit_signal(
+                        Some(sender.clone()),
+                        path.as_str(),
+                        "org.freedesktop.portal.Request",
+                        "Response",
+                        &(u32::from(status[0]), HashMap::<String, OwnedValue>::new()),
+                    )
+                    .await
+                    .unwrap();
+                path.try_into().unwrap()
+            }
+        }
+
+        let bus = crate::platform::private_bus::PrivateBus::start();
+        let connect = || zbus::connection::Builder::address(bus.address.as_str()).unwrap();
+        let (stalled, deadline) = futures::channel::oneshot::channel();
+        let portal = Portal(std::sync::Mutex::new(Some(stalled)));
+        let _portal = async_io::block_on(
+            connect()
+                .serve_at("/org/freedesktop/portal/desktop", portal)
+                .unwrap()
+                .name("org.freedesktop.portal.Desktop")
+                .unwrap()
+                .build(),
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let item = dir.path().join("a #1, café 50%.txt");
+        for (status, shown) in [(0, true), (1, false), (2, true)] {
+            std::fs::write(&item, [status]).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let result = os::reveal_with(&item, bus.address.parse(), move |folder| {
+                tx.send(folder.to_owned()).unwrap();
+                true
+            });
+            assert_eq!(block_on(result), shown);
+            assert_eq!(
+                rx.try_recv().ok().as_deref(),
+                (status == 2).then_some(dir.path())
+            );
+        }
+        std::fs::write(&item, [3]).unwrap();
+        async_io::block_on(async {
+            let connection = connect().build().await.unwrap();
+            assert!(
+                os::portal_attempt(&item, &connection, deadline)
+                    .await
+                    .is_none()
+            );
+            assert!(connection.is_closed());
+        });
     }
 
     #[test]
@@ -114,18 +203,82 @@ mod unix {
         let dir = tempfile::tempdir().expect("dir");
         let item = dir.path().join("file.txt");
         std::fs::write(&item, "x").expect("item");
-        for (exit, opened) in [("exit 4", false), ("exit 0", true)] {
-            let offline = std::future::ready(Err(oo7::zbus::Error::Failure("offline".into())));
-            let expected = dir.path().to_owned();
-            let shown = os::reveal_with(&item, offline, move |folder| {
-                assert_eq!(folder, expected);
-                folder_opener(exit)
-            });
-            assert_eq!(block_on(shown), opened);
+        for gio in [None, Some("exit 4"), Some("exit 0")] {
+            for xdg in [None, Some("exit 4"), Some("exit 0")] {
+                let offline = Err(oo7::zbus::Error::Failure("offline".into()));
+                let expected = dir.path().to_owned();
+                let (tx, rx) = std::sync::mpsc::channel();
+                let shown = os::reveal_with(&item, offline, move |folder| {
+                    assert_eq!(folder, expected);
+                    os::open_folder_with(
+                        folder,
+                        |_, _| gio.and_then(folder_opener),
+                        |_| {
+                            tx.send(()).unwrap();
+                            xdg.and_then(folder_opener)
+                        },
+                        GIO_TIMEOUT,
+                        Instant::now() + REVEAL_TIMEOUT,
+                    )
+                });
+                assert_eq!(
+                    block_on(shown),
+                    gio == Some("exit 0") || xdg == Some("exit 0")
+                );
+                assert_eq!(rx.try_recv().is_ok(), gio != Some("exit 0"));
+            }
         }
-        let offline = std::future::ready(Err(oo7::zbus::Error::Failure("offline".into())));
-        let shown = os::reveal_with(&item.join("missing"), offline, |_| folder_opener("exit 0"));
+        let offline = Err(oo7::zbus::Error::Failure("offline".into()));
+        let shown = os::reveal_with(&item.join("missing"), offline, |_| true);
         assert!(!block_on(shown));
+    }
+
+    #[test]
+    fn a_busy_opener_cannot_retry_after_expiration() {
+        use std::io::ErrorKind;
+        let expired = std::cell::Cell::new(false);
+        let result = os::start_opener(
+            || expired.get(),
+            || {
+                assert!(!expired.replace(true));
+                Err(ErrorKind::ExecutableFileBusy.into())
+            },
+        );
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn a_stalled_gio_is_reaped_before_xdg_and_expired_requests_launch_nothing() {
+        let folder = std::path::Path::new("/");
+        let mut child = std::process::Command::new("/bin/cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _input = child.stdin.take().unwrap();
+        let pid = child.id() as libc::pid_t;
+        assert!(os::open_folder_with(
+            folder,
+            |_, deadline| {
+                assert!(deadline <= Instant::now());
+                Some(child)
+            },
+            |_| {
+                assert_eq!(
+                    unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) },
+                    -1
+                );
+                folder_opener("exit 0")
+            },
+            Duration::ZERO,
+            Instant::now() + REVEAL_TIMEOUT
+        ));
+        assert!(!os::open_folder_with(
+            folder,
+            |_, _| panic!("late gio"),
+            |_| panic!("late xdg"),
+            GIO_TIMEOUT,
+            Instant::now()
+        ));
     }
 
     #[test]

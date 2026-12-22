@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::time::Duration;
 
 use super::Trashed;
 
@@ -12,9 +13,15 @@ pub fn move_to_trash(path: &str) -> Trashed {
     platform::move_to_trash(path)
 }
 
-pub const FILE_MANAGER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-pub const REVEAL_TIMEOUT: std::time::Duration =
-    FILE_MANAGER_TIMEOUT.saturating_add(std::time::Duration::from_secs(4));
+pub const FILE_MANAGER_TIMEOUT: Duration = Duration::from_secs(5);
+pub const PORTAL_TIMEOUT: Duration = Duration::from_secs(2);
+pub const BUS_TIMEOUT: Duration = FILE_MANAGER_TIMEOUT
+    .saturating_add(PORTAL_TIMEOUT)
+    .saturating_add(Duration::from_secs(1));
+pub const GIO_TIMEOUT: Duration = Duration::from_secs(2);
+pub const REVEAL_TIMEOUT: Duration = BUS_TIMEOUT
+    .saturating_add(GIO_TIMEOUT)
+    .saturating_add(Duration::from_secs(4));
 
 pub type Opening = futures::future::BoxFuture<'static, bool>;
 
