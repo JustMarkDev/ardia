@@ -1332,33 +1332,7 @@ pub fn pinned_list(
                 })
             } else {
                 let (folder, data) = &folders[usize::MAX - slot];
-                let folder = folder.clone();
-                let data = data.clone();
-                let sink = Rc::clone(&sink);
-                let members: Vec<_> = c
-                    .window
-                    .tab_ids
-                    .iter()
-                    .filter_map(|id| c.state.tabs.get(id))
-                    .filter(|tab| {
-                        tab.live_item
-                            .as_ref()
-                            .is_some_and(|item| item.folder_id == folder.id)
-                    })
-                    .collect();
-                let block = crate::window::parts::sidebar_part(
-                    c,
-                    SharedString::from(format!("live-folder:{}", folder.id)),
-                    (now_millis() / 1000) as u64
-                        ^ crate::window::parts::tab_deps(members.iter().copied())
-                        ^ crate::window::active_switch::row_bits(
-                            c,
-                            members.iter().map(|tab| &tab.id),
-                        )
-                        .rotate_left(47),
-                    crate::sidebar::tab_row::list_in_motion(c),
-                    move |c| live_folder_block(c, &folder, &data, &sink),
-                );
+                let block = live_folder_block(&c.ink(), folder, data, &sink);
                 if pinned_end_at == Some(ix) {
                     div()
                         .flex()
@@ -1554,6 +1528,68 @@ mod ui_tests {
                 collapsed: true
             }
         )));
+    }
+
+    #[gpui::test]
+    fn rows_below_a_live_folder_follow_each_fold_frame(cx: &mut TestAppContext) {
+        use crate::sidebar::group_list::motion::{FOLD, FOLD_CURVE};
+        use crate::tests::support::SteppedClock;
+        use gpui::AppContext as _;
+
+        let _clock = SteppedClock::start();
+        let mut folder = folder(FolderKind::PullRequests);
+        folder.after = Some(None);
+        folder.collapsed = true;
+        let data = FolderData {
+            items: vec![pr("1", Section::Authored, None)],
+            ..FolderData::default()
+        };
+        let browser = Browser::open_with(cx, |host| {
+            host.set_live_folder(folder.clone(), data.clone());
+        });
+        let draw = |cx: &mut TestAppContext| {
+            cx.update_window(browser.handle.into(), |_, window, cx| {
+                window.simulate_next_frame(cx);
+                window.draw(cx).clear(cx);
+                window.debug_bounds("clear-divider").unwrap().top()
+                    - window.debug_bounds("live-folder-header").unwrap().bottom()
+            })
+            .unwrap()
+        };
+        let closed = draw(cx);
+        folder.collapsed = false;
+        browser.host.set_live_folder(folder.clone(), data.clone());
+        cx.run_until_parked();
+        draw(cx);
+        motion_clock::advance(FOLD / 4);
+        let opening = draw(cx);
+        motion_clock::advance(FOLD);
+        draw(cx);
+        let open = draw(cx);
+        assert!(open > closed);
+
+        folder.collapsed = true;
+        browser.host.set_live_folder(folder, data);
+        cx.run_until_parked();
+        draw(cx);
+        motion_clock::advance(FOLD / 4);
+        let closing = draw(cx);
+        motion_clock::advance(FOLD);
+        let settled = draw(cx);
+
+        let share = FOLD_CURVE.ease(0.25) as f32;
+        let travel = open - closed;
+        let expected_opening = closed + travel * share;
+        let expected_closing = open - travel * share;
+        assert!(
+            (opening - expected_opening).abs() <= px(1.0),
+            "divider during opening: {opening:?}, expected {expected_opening:?}"
+        );
+        assert!(
+            (closing - expected_closing).abs() <= px(1.0),
+            "divider during closing: {closing:?}, expected {expected_closing:?}"
+        );
+        assert_eq!(settled, closed);
     }
 
     #[gpui::test]
