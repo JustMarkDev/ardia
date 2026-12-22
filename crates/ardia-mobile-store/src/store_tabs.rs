@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use ardia_omnibox::safety::{LONGEST_TITLE, clamp_text, is_clean_id, is_clean_url};
+use ardia_omnibox::safety::{clean_title, is_clean_id, is_clean_url};
 
 use crate::{
     Delta, IncomingTab, LONGEST_TAB_STATE, OpenRequest, SharedTab, Store, StoreError, StoreEvent,
@@ -28,7 +28,7 @@ fn clean_request(request: OpenRequest) -> StoreResult<OpenRequest> {
         }
     }
     Ok(OpenRequest {
-        title: request.title.map(|title| clamp_text(&title, LONGEST_TITLE)),
+        title: request.title.map(|title| clean_title(&title)),
         ..request
     })
 }
@@ -61,7 +61,7 @@ fn clean_patch(patch: TabPatch) -> StoreResult<TabPatch> {
         None => None,
     };
     Ok(TabPatch {
-        title: patch.title.map(|title| clamp_text(&title, LONGEST_TITLE)),
+        title: patch.title.map(|title| clean_title(&title)),
         favicon_url,
         theme_color,
         snapshot_file,
@@ -272,7 +272,7 @@ impl Store {
         check_id(&commit.tab_id)?;
         check_url(&commit.url)?;
         let commit = navigation::NavigationCommit {
-            title: clamp_text(commit.title.trim(), LONGEST_TITLE),
+            title: clean_title(&commit.title),
             favicon_url: commit
                 .favicon_url
                 .filter(|url| tabs::is_syncable_url(url) && is_clean_url(url)),
@@ -443,7 +443,7 @@ impl Store {
                     && t.space_id.as_deref().is_none_or(is_clean_id)
             })
             .map(|t| IncomingTab {
-                title: clamp_text(&t.title, LONGEST_TITLE),
+                title: clean_title(&t.title),
                 from_device: t.from_device.clone().filter(|d| is_clean_id(d)),
                 ..t.clone()
             })
@@ -471,7 +471,7 @@ impl Store {
             check_id(space)?;
         }
         let shared = SharedTab {
-            title: clamp_text(&shared.title, LONGEST_TITLE),
+            title: clean_title(&shared.title),
             ..shared.clone()
         };
         self.db.writer().flush()?;

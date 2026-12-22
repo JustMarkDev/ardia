@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ardia_omnibox::safety::clamp_text;
+use ardia_omnibox::safety::clean_label;
 use ardia_omnibox::url::host_of;
 
 use crate::adaptive_dark::site_of;
@@ -57,13 +57,7 @@ pub struct TidyPlan {
 
 #[must_use]
 pub fn clean_name(name: &str) -> String {
-    let single: String = name
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    clamp_text(single.trim(), LONGEST_GROUP_NAME)
-        .trim()
-        .to_owned()
+    clean_label(name, LONGEST_GROUP_NAME)
 }
 
 fn is_ipv4(host: &str) -> bool {
@@ -274,6 +268,12 @@ mod tests {
     fn clean_name_trims_flattens_control_chars_and_clamps() {
         assert_eq!(clean_name("  Work\nStuff\tNow\r "), "Work Stuff Now");
         assert_eq!(clean_name("   \n\t  "), "");
+        assert_eq!(
+            clean_name("Work\u{2028}\u{202E}Stuff\u{2029}"),
+            "Work Stuff"
+        );
+        assert_eq!(clean_name("\u{2067}\u{202E}"), "");
+        assert_eq!(clean_name("עבודה (2)\u{200F}"), "עבודה (2)\u{200F}");
         let long = "x".repeat(500);
         assert_eq!(clean_name(&long).chars().count(), LONGEST_GROUP_NAME);
     }

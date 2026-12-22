@@ -236,6 +236,54 @@ fn clamp_text_never_splits_a_surrogate_pair() {
     assert_eq!(clean_title("Shop\u{2028}Item\u{2029}"), "Shop Item");
 }
 
+#[test]
+fn titles_lose_overrides_embeddings_and_isolates_without_a_gap() {
+    for turn in ('\u{202A}'..='\u{202E}').chain('\u{2066}'..='\u{2069}') {
+        assert_eq!(clean_title(&format!("in{turn}voice")), "invoice");
+        assert_eq!(clean_title(&format!("a\n{turn}\tb")), "a b");
+        assert_eq!(clean_title(&format!("{turn} \n")), "");
+    }
+    assert_eq!(
+        clean_title("Chat with \u{2068}Alice\u{2069} now"),
+        "Chat with Alice now"
+    );
+}
+
+#[test]
+fn ordinary_titles_come_out_unchanged() {
+    for title in [
+        "Plain title",
+        "חדשות (12)\u{200F} - YouTube",
+        "\u{200F}שלום C++\u{200E}!",
+        "مرحبا\u{061C} 2026/12",
+        "می\u{200C}خواهم",
+        "Family \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+    ] {
+        assert_eq!(clean_title(title), title);
+    }
+}
+
+#[test]
+fn labels_keep_their_own_length_limit() {
+    assert_eq!(clean_label("\u{202E}a😀b", 3), "a😀");
+    assert_eq!(clean_label("ab \ncd", 3), "ab");
+    assert_eq!(clean_label("a\n\n\nb", 3), "a b");
+    assert_eq!(utf16_len(&clean_title(&"é".repeat(5000))), LONGEST_TITLE);
+}
+
+#[test]
+fn links_and_file_names_still_refuse_direction_marks() {
+    for mark in ['\u{200E}', '\u{200F}', '\u{061C}'] {
+        let link = format!("https://a.example/{mark}x");
+        assert!(!is_clean_url(&link));
+        assert_eq!(
+            refused(&link, UrlSource::Page),
+            UrlRefusal::ControlCharacters
+        );
+        assert_eq!(clean_file_name(&format!("a{mark}.pdf")), "a.pdf");
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
 
@@ -280,6 +328,22 @@ proptest! {
         let clamped = clamp_text(&text, budget);
         prop_assert!(utf16_len(&clamped) <= budget);
         prop_assert!(text.starts_with(&clamped));
+    }
+
+    #[test]
+    fn cleaned_labels_are_one_line_and_clean_again_to_themselves(
+        parts in proptest::collection::vec(
+            prop_oneof![any::<String>(), "[\u{0}-\u{20}\u{200C}-\u{200F}\u{2028}-\u{202E}\u{2066}-\u{2069}א😀]{0,6}"],
+            0..6,
+        ),
+        limit in 0usize..40,
+    ) {
+        let text = parts.concat();
+        let clean = clean_label(&text, limit);
+        prop_assert!(utf16_len(&clean) <= limit);
+        prop_assert!(!clean.chars().any(|c| is_control(c) || is_line_separator(c) || is_text_reordering(c)));
+        prop_assert_eq!(clean.trim(), clean.as_str());
+        prop_assert_eq!(&clean_label(&clean, limit), &clean);
     }
 
     #[test]

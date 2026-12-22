@@ -133,6 +133,11 @@ pub fn is_bidi_control(c: char) -> bool {
 }
 
 #[must_use]
+pub fn is_text_reordering(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+#[must_use]
 pub fn is_invisible_format(c: char) -> bool {
     matches!(
         c,
@@ -162,25 +167,33 @@ pub fn clamp_text(text: &str, longest_utf16: usize) -> String {
 
 #[must_use]
 pub fn flat_text(text: &str, longest_utf16: usize) -> String {
-    let mut flat = String::with_capacity(text.len().min(longest_utf16.saturating_mul(4)));
+    let mut flat = String::with_capacity(text.len().min(longest_utf16.saturating_mul(3)));
+    let mut used = 0usize;
     let mut in_controls = false;
-    for c in text.chars() {
-        if is_control(c) || is_line_separator(c) || is_bidi_control(c) {
-            if !in_controls {
-                flat.push(' ');
-            }
-            in_controls = true;
-        } else {
-            flat.push(c);
-            in_controls = false;
+    for c in text.chars().filter(|c| !is_text_reordering(*c)) {
+        let breaks = is_control(c) || is_line_separator(c);
+        if breaks && in_controls {
+            continue;
         }
+        in_controls = breaks;
+        let shown = if breaks { ' ' } else { c };
+        used = used.saturating_add(shown.len_utf16());
+        if used > longest_utf16 {
+            break;
+        }
+        flat.push(shown);
     }
-    clamp_text(&flat, longest_utf16)
+    flat
+}
+
+#[must_use]
+pub fn clean_label(text: &str, longest_utf16: usize) -> String {
+    flat_text(text.trim(), longest_utf16).trim().to_owned()
 }
 
 #[must_use]
 pub fn clean_title(title: &str) -> String {
-    flat_text(title.trim(), LONGEST_TITLE).trim().to_owned()
+    clean_label(title, LONGEST_TITLE)
 }
 
 #[must_use]

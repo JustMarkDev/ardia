@@ -3860,6 +3860,18 @@
       "detected": false
     },
     {
+      "id": "mobile-core:tabTitles",
+      "source": "page",
+      "guard": "Every tab title that enters the phone store, from a page, another synced device or a share, and every tab group name goes through clean_label: control characters and line separators become one space, direction overrides, embeddings and isolates are dropped, ordinary Hebrew and Arabic direction marks and emoji joiners stay, and the length is capped. Android replaces half an emoji before the call, because the shared core refuses it",
+      "checks": [
+        "crates/ardia-omnibox/src/safety.rs#pub fn clean_label(",
+        "crates/ardia-omnibox/src/safety/tests.rs#fn cleaned_labels_are_one_line_and_clean_again_to_themselves(",
+        "crates/ardia-mobile-store/tests/integration/store.rs#fn every_way_in_cleans_a_tab_title_and_group_name(",
+        "packages/phone/android/src/test/java/com/ardia/browser/BrowserUrlTest.kt#halfAnEmojiInATitleIsReplacedBecauseTheSharedCoreRefusesIt"
+      ],
+      "detected": false
+    },
+    {
       "id": "mobile-core:readingList",
       "source": "page",
       "guard": "Reading list entries keep only clean http(s) URLs under the URL length cap with no control or bidi characters, titles pass through clean_title, and the list keeps the newest 5000 entries",

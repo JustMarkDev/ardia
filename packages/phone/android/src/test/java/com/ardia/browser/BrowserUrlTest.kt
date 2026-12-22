@@ -67,4 +67,13 @@ class BrowserUrlTest {
         assertEquals("", WebViewPage.cleanTitle("  ", "https://example.com/"))
         assertEquals("Real Title", WebViewPage.cleanTitle(" Real Title ", "https://example.com/"))
     }
+
+    @Test
+    fun halfAnEmojiInATitleIsReplacedBecauseTheSharedCoreRefusesIt() {
+        assertEquals("a\uFFFDb", WebViewPage.cleanTitle("a\ud83db", "https://example.com/"))
+        assertEquals("\uFFFD😀", WebViewPage.cleanTitle("\ude00😀", null))
+        for ((id, value) in SharedHostileInputs.strings()) {
+            assertFalse(id, SharedHostileInputs.hasLoneSurrogate(WebViewPage.cleanTitle(value, "https://example.com/")))
+        }
+    }
 }

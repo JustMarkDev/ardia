@@ -7,8 +7,8 @@ use ardia_mobile_store::legacy::ImportOutcome;
 use ardia_mobile_store::navigation::NavigationCommit;
 use ardia_mobile_store::outbox::{self, OutboxAction};
 use ardia_mobile_store::{
-    DATABASE_FILE, OpenRequest, SettingKey, SettingValue, Store, StoreError, StoreEvent, TabAction,
-    TabOrigin, TabSpaces,
+    DATABASE_FILE, IncomingTab, OpenRequest, SettingKey, SettingValue, SharedTab, Store,
+    StoreError, StoreEvent, TabAction, TabOrigin, TabPatch, TabSpaces,
 };
 use parking_lot::Mutex;
 use rusqlite::Connection;
@@ -536,6 +536,64 @@ fn a_commit_updates_the_tab_and_records_one_visit_however_often_it_repeats() {
     assert!(next.navigation.can_go_back);
     assert_eq!(store.navigation_of(&tab), Some(next.navigation));
     assert_eq!(visits(&store).len(), 2);
+}
+
+#[test]
+fn every_way_in_cleans_a_tab_title_and_group_name() {
+    const HOSTILE: &str = " Pay\u{202E}\u{2028}now\u{2067} (3)\u{200F}\n";
+    const CLEAN: &str = "Pay now (3)\u{200F}";
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store(dir.path());
+    let request = OpenRequest {
+        title: Some(HOSTILE.into()),
+        ..OpenRequest::new("https://open.example/", TabOrigin::Sent)
+    };
+    store.apply(TabAction::Open { request }, 1).unwrap();
+    let patched = open_tab(&store, "https://patch.example/", false);
+    let patch = TabPatch {
+        title: Some(HOSTILE.into()),
+        ..TabPatch::default()
+    };
+    let update = TabAction::Update { id: patched, patch };
+    assert!(!store.apply(update.clone(), 2).unwrap().delta.put.is_empty());
+    assert!(store.apply(update, 3).unwrap().delta.put.is_empty());
+    let visited = open_tab(&store, "https://start.example/", false);
+    let visit = commit(&visited, 1, "https://commit.example/", HOSTILE);
+    assert!(store.commit_navigation(visit.clone()).unwrap().tab_changed);
+    assert!(!store.commit_navigation(visit).unwrap().tab_changed);
+    let incoming = IncomingTab {
+        key: "from-mac".into(),
+        url: "https://received.example/".into(),
+        title: HOSTILE.into(),
+        from_device: None,
+        sent_ms: 4,
+        space_id: None,
+    };
+    store.receive_tabs(&[incoming], 4).unwrap();
+    let shared = SharedTab {
+        key: "shared".into(),
+        url: "https://shared.example/".into(),
+        title: HOSTILE.into(),
+        space_id: None,
+        selecting: false,
+    };
+    store.add_shared_tab(&shared, 5).unwrap();
+    let group = store.create_tab_group(HOSTILE, &[visited], 6).unwrap();
+    assert_eq!(group.name, CLEAN);
+    assert!(!store.rename_tab_group(&group.id, HOSTILE).unwrap());
+    assert_eq!(
+        visits(&store),
+        [("https://commit.example/".into(), CLEAN.into())]
+    );
+    store.flush().unwrap();
+    store.close().unwrap();
+    let titles: Vec<String> = open_store(dir.path())
+        .snapshot()
+        .open
+        .into_iter()
+        .map(|tab| tab.title)
+        .collect();
+    assert_eq!(titles, [CLEAN; 5]);
 }
 
 #[test]

@@ -1712,8 +1712,10 @@ internal class WebViewPage(
         private const val REACHED_SECURELY = 1
         private const val REACHED_INSECURELY = 2
 
+        private val unpairedSurrogate = Regex("\\p{Cs}")
+
         fun cleanTitle(title: String?, url: String?): String {
-            val trimmed = title?.trim().orEmpty()
+            val trimmed = title?.replace(unpairedSurrogate, "\uFFFD")?.trim().orEmpty()
             if (trimmed.isEmpty() || url == null) return trimmed
             val withoutScheme = url.substringAfter("://")
             return if (trimmed == url || trimmed == withoutScheme || trimmed == withoutScheme.removeSuffix("/")) "" else trimmed

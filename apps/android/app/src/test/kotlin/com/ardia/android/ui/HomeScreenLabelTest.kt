@@ -8,7 +8,7 @@ import org.junit.Test
 
 class HomeScreenLabelTest {
     private val page = "https://shop.example/item?id=7"
-    private val turnsText = ((0x202a..0x202e) + (0x2066..0x2069) + listOf(0x061c, 0x200e, 0x200f, 0x2028, 0x2029)).toSet()
+    private val turnsText = ((0x202a..0x202e) + (0x2066..0x2069) + listOf(0x2028, 0x2029)).toSet()
 
     private fun assertClean(id: String, label: String) {
         assertFalse("$id $label", label.codePoints().anyMatch { Character.isISOControl(it) || it in turnsText })
@@ -31,6 +31,7 @@ class HomeScreenLabelTest {
     fun aTitleWithNothingToShowFallsBackToTheHost() {
         assertEquals("shop.example", HomeScreenLabel.of("", page))
         assertEquals("shop.example", HomeScreenLabel.of("\u202e\n\u200b", page))
+        assertEquals("shop.example", HomeScreenLabel.of("\u200f", page))
         assertEquals("Shop", HomeScreenLabel.of("  Shop ", page))
     }
 
