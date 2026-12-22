@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import Synchronization
 import Testing
 import UniformTypeIdentifiers
 @testable import ArdiaDesign
@@ -34,7 +35,7 @@ import UniformTypeIdentifiers
   }
 }
 
-@Suite struct TabThumbnailsTests {
+@Suite(.timeLimit(.minutes(1))) struct TabThumbnailsTests {
   let directory = FileManager.default.temporaryDirectory.appending(path: "thumbnails-\(UUID().uuidString)", directoryHint: .isDirectory)
 
   func page(_ name: String, width: Int, height: Int) throws -> URL {
@@ -80,12 +81,12 @@ import UniformTypeIdentifiers
     defer { try? FileManager.default.removeItem(at: directory) }
     let stale = try page("stale.jpg", width: 100, height: 200)
     let fresh = try #require(CGImageSourceCreateWithURL(try page("fresh.jpg", width: 60, height: 120) as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
-    let thumbnails = TabThumbnails { _ in stale }
+    let thumbnails = TabThumbnails(waitForCapture: { try? await Task.sleep(for: .seconds(3600)) }) { _ in stale }
     let previous = try #require(CGImageSourceCreateWithURL(stale as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
     thumbnails.provide(previous, for: "a")
     thumbnails.expect("a")
     async let waited = thumbnails.load("a", maxPixel: 100)
-    try await Task.sleep(for: .milliseconds(50))
+    while !thumbnails.isAwaited("a"), !Task.isCancelled { await Task.yield() }
     thumbnails.provide(fresh, for: "a")
     #expect(await waited?.width == 60)
     #expect(await thumbnails.load("a", maxPixel: 100)?.width == 60)
@@ -96,13 +97,14 @@ import UniformTypeIdentifiers
   @Test func `a capture that never arrives holds a card back only briefly, and a fallback folder fills in for missing files`() async throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     let demo = try page("demo.jpg", width: 80, height: 160)
-    let thumbnails = TabThumbnails { _ in directory.appending(path: "missing.jpg") }
+    let waits = Mutex(0)
+    let thumbnails = TabThumbnails(waitForCapture: { waits.withLock { $0 += 1 } }) { _ in directory.appending(path: "missing.jpg") }
     #expect(await thumbnails.load("a", maxPixel: 80) == nil)
     thumbnails.fallBack { $0 == "a" ? demo : nil }
     thumbnails.expect("a")
-    let started = ContinuousClock.now
     #expect(await thumbnails.load("a", maxPixel: 80)?.width == 80)
-    #expect(ContinuousClock.now - started < TabThumbnails.freshWait + .milliseconds(300))
+    #expect(waits.withLock { $0 } == 1)
+    #expect(TabThumbnails.freshWait == .milliseconds(400))
     #expect(await thumbnails.load("b", maxPixel: 80) == nil)
   }
 }
