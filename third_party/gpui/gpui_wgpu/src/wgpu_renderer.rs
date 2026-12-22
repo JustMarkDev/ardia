@@ -1,3 +1,9 @@
+use crate::fast::deferred::Deferred;
+#[cfg(not(target_family = "wasm"))]
+use crate::fast::deferred::Warmup;
+use crate::fast::pipelines::{
+    DeferredPipeline, DeferredShader, Shaders, count_build, deferred_shader,
+};
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
@@ -123,18 +129,40 @@ pub struct WgpuSurfaceConfig {
 }
 
 pub(crate) struct WgpuPipelines {
-    pub(crate) quads: wgpu::RenderPipeline,
-    pub(crate) opaque_quads: wgpu::RenderPipeline,
-    pub(crate) shadows: wgpu::RenderPipeline,
-    pub(crate) path_tiles: wgpu::RenderPipeline,
-    pub(crate) underlines: wgpu::RenderPipeline,
-    pub(crate) mono_sprites: wgpu::RenderPipeline,
-    pub(crate) subpixel_sprites: Option<wgpu::RenderPipeline>,
-    pub(crate) poly_sprites: wgpu::RenderPipeline,
-    pub(crate) native_views: wgpu::RenderPipeline,
+    pub(crate) quads: DeferredPipeline,
+    pub(crate) opaque_quads: DeferredPipeline,
+    pub(crate) shadows: DeferredPipeline,
+    pub(crate) path_tiles: DeferredPipeline,
+    pub(crate) underlines: DeferredPipeline,
+    pub(crate) mono_sprites: DeferredPipeline,
+    pub(crate) subpixel_sprites: Option<DeferredPipeline>,
+    pub(crate) poly_sprites: DeferredPipeline,
+    pub(crate) native_views: DeferredPipeline,
     #[allow(dead_code)]
-    surfaces: wgpu::RenderPipeline,
+    surfaces: DeferredPipeline,
     pub(crate) premultiplied_alpha: bool,
+    shaders: Shaders,
+}
+
+impl WgpuPipelines {
+    #[cfg(not(target_family = "wasm"))]
+    fn drawn(&self) -> Vec<DeferredPipeline> {
+        [
+            Some(&self.quads),
+            Some(&self.opaque_quads),
+            Some(&self.shadows),
+            Some(&self.mono_sprites),
+            self.subpixel_sprites.as_ref(),
+            Some(&self.poly_sprites),
+            Some(&self.native_views),
+            Some(&self.path_tiles),
+            Some(&self.underlines),
+        ]
+        .into_iter()
+        .flatten()
+        .map(Arc::clone)
+        .collect()
+    }
 }
 
 /// One frame allocation of instance data, ready to bind.
@@ -214,6 +242,8 @@ struct CachedTextureBindGroup {
 }
 
 pub(crate) struct WgpuRendererCore {
+    #[cfg(not(target_family = "wasm"))]
+    warmup: Option<Warmup>,
     pub(crate) fast_dynamic_textures: crate::fast::dynamic_textures::TextureStore,
     pub(crate) resources: WgpuResources,
     pub(crate) atlas: Arc<WgpuAtlas>,
@@ -509,7 +539,12 @@ impl WgpuRenderer {
         let max_texture_size = context.device.limits().max_texture_dimension_2d;
         #[cfg(not(target_family = "wasm"))]
         crate::fast::dynamic_textures::init(context);
-        let core = WgpuRendererCore::new(context, atlas.clone(), surface_format, alpha_mode);
+        #[cfg_attr(target_family = "wasm", allow(unused_mut))]
+        let mut core = WgpuRendererCore::new(context, atlas.clone(), surface_format, alpha_mode);
+        #[cfg(not(target_family = "wasm"))]
+        if core.adapter_info.backend == wgpu::Backend::Vulkan {
+            core.warmup = Warmup::start(core.resources.pipelines.drawn());
+        }
 
         Ok(Self {
             context: gpu_context,
@@ -763,20 +798,21 @@ impl WgpuRendererCore {
         } else {
             (STORAGE_BUFFER_SHADERS, SUBPIXEL_STORAGE_BUFFER_SHADERS)
         };
-        let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("gpui_shaders"),
-            source: crate::fast::rounded_clip::shader_source(shader_source),
-        });
-
-        let subpixel_shader_module = if dual_source_blending {
-            Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("gpui_subpixel_shaders"),
-                source: crate::fast::rounded_clip::shader_source(subpixel_shader_source),
-            }))
-        } else {
-            None
+        let shaders = Shaders {
+            main: deferred_shader(device, "gpui_shaders", shader_source),
+            subpixel: dual_source_blending
+                .then(|| deferred_shader(device, "gpui_subpixel_shaders", subpixel_shader_source)),
         };
+        Self::create_pipelines_with(shaders, device, layouts, surface_format, alpha_mode)
+    }
 
+    fn create_pipelines_with(
+        shaders: Shaders,
+        device: &wgpu::Device,
+        layouts: &WgpuBindGroupLayouts,
+        surface_format: wgpu::TextureFormat,
+        alpha_mode: wgpu::CompositeAlphaMode,
+    ) -> WgpuPipelines {
         let premultiplied_alpha = alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
         let blend_mode = if premultiplied_alpha {
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
@@ -790,16 +826,16 @@ impl WgpuRendererCore {
             write_mask: wgpu::ColorWrites::ALL,
         };
 
-        let create_pipeline = |name: &str,
-                               vs_entry: &str,
-                               fs_entry: &str,
+        let create_pipeline = |name: &'static str,
+                               vs_entry: &'static str,
+                               fs_entry: &'static str,
                                globals_layout: &wgpu::BindGroupLayout,
                                data_layout: &wgpu::BindGroupLayout,
                                texture_layout: Option<&wgpu::BindGroupLayout>,
                                topology: wgpu::PrimitiveTopology,
                                color_targets: &[Option<wgpu::ColorTargetState>],
                                depth_write_enabled: bool,
-                               module: &wgpu::ShaderModule| {
+                               module: &DeferredShader| {
             let mut bind_group_layouts = vec![Some(globals_layout), Some(data_layout)];
             bind_group_layouts.extend(texture_layout.map(Some));
             crate::fast::rounded_clip::pipeline_layouts(&mut bind_group_layouts, layouts);
@@ -809,41 +845,47 @@ impl WgpuRendererCore {
                 immediate_size: 0,
             });
 
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(name),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module,
-                    entry_point: Some(vs_entry),
-                    buffers: &[],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module,
-                    entry_point: Some(fs_entry),
-                    targets: color_targets,
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(depth_write_enabled),
-                    depth_compare: Some(wgpu::CompareFunction::Greater),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            })
+            let device = device.clone();
+            let module = Arc::clone(module);
+            let color_targets = color_targets.to_vec();
+            Deferred::new(Box::new(move || {
+                count_build();
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(name),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some(vs_entry),
+                        buffers: &[],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(fs_entry),
+                        targets: &color_targets,
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology,
+                        strip_index_format: None,
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: None,
+                        polygon_mode: wgpu::PolygonMode::Fill,
+                        unclipped_depth: false,
+                        conservative: false,
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(depth_write_enabled),
+                        depth_compare: Some(wgpu::CompareFunction::Greater),
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            }))
         };
 
         let quads = create_pipeline(
@@ -856,7 +898,7 @@ impl WgpuRendererCore {
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target.clone())],
             false,
-            &shader_module,
+            &shaders.main,
         );
 
         let native_views = create_pipeline(
@@ -873,7 +915,7 @@ impl WgpuRendererCore {
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             false,
-            &shader_module,
+            &shaders.main,
         );
 
         let opaque_quads = create_pipeline(
@@ -890,7 +932,7 @@ impl WgpuRendererCore {
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             true,
-            &shader_module,
+            &shaders.main,
         );
 
         let shadows = create_pipeline(
@@ -903,7 +945,7 @@ impl WgpuRendererCore {
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target.clone())],
             false,
-            &shader_module,
+            &shaders.main,
         );
 
         let path_tiles = create_pipeline(
@@ -916,7 +958,7 @@ impl WgpuRendererCore {
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target.clone())],
             false,
-            &shader_module,
+            &shaders.main,
         );
 
         let underlines = create_pipeline(
@@ -929,7 +971,7 @@ impl WgpuRendererCore {
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target.clone())],
             false,
-            &shader_module,
+            &shaders.main,
         );
 
         let mono_sprites = create_pipeline(
@@ -942,10 +984,10 @@ impl WgpuRendererCore {
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target.clone())],
             false,
-            &shader_module,
+            &shaders.main,
         );
 
-        let subpixel_sprites = if let Some(subpixel_module) = &subpixel_shader_module {
+        let subpixel_sprites = if let Some(subpixel_module) = &shaders.subpixel {
             let subpixel_blend = wgpu::BlendState {
                 color: wgpu::BlendComponent {
                     src_factor: wgpu::BlendFactor::Src1,
@@ -989,7 +1031,7 @@ impl WgpuRendererCore {
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target.clone())],
             false,
-            &shader_module,
+            &shaders.main,
         );
 
         let surfaces = create_pipeline(
@@ -1002,7 +1044,7 @@ impl WgpuRendererCore {
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target)],
             false,
-            &shader_module,
+            &shaders.main,
         );
 
         WgpuPipelines {
@@ -1017,6 +1059,7 @@ impl WgpuRendererCore {
             native_views,
             surfaces,
             premultiplied_alpha,
+            shaders,
         }
     }
 }
@@ -1342,6 +1385,8 @@ impl WgpuRendererCore {
         let max_texture_size = device.limits().max_texture_dimension_2d;
 
         Self {
+            #[cfg(not(target_family = "wasm"))]
+            warmup: None,
             resources: WgpuResources {
                 device,
                 queue,
@@ -1383,14 +1428,17 @@ impl WgpuRendererCore {
         surface_format: wgpu::TextureFormat,
         alpha_mode: wgpu::CompositeAlphaMode,
     ) {
-        self.resources.pipelines = Self::create_pipelines(
+        self.resources.pipelines = Self::create_pipelines_with(
+            self.resources.pipelines.shaders.clone(),
             &self.resources.device,
             &self.resources.bind_group_layouts,
             surface_format,
             alpha_mode,
-            self.dual_source_blending,
-            self.uses_texture_instance_data,
         );
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(previous) = self.warmup.take() {
+            self.warmup = previous.restart(self.resources.pipelines.drawn());
+        }
     }
 
     fn resources_mut(&mut self) -> &mut WgpuResources {

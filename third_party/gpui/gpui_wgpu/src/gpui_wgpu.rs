@@ -6,6 +6,7 @@ mod wgpu_renderer;
 
 pub use cosmic_text_system::*;
 pub use fast::dynamic_textures::WgpuDynamicTexture;
+pub use fast::pipelines::pipelines_built_on_this_thread;
 #[cfg(not(target_family = "wasm"))]
 pub use fast::wgpu_context::wgpu_context;
 pub use wgpu;
