@@ -358,6 +358,8 @@ class MacosLintTest(unittest.TestCase):
             "scripts/release/gpui-update-carryover.test.mjs",
             "scripts/ci/linux-fixture-scope.mjs",
             "scripts/ci/linux-fixture-scope.test.mjs",
+            ".github/workflows/agent-check.yml",
+            "scripts/ci/gpui-film-tools.sh",
         ):
             self.assertFalse(planner.is_gpui_input(packages, path), path)
             unrelated = planner.plan(packages, [path], land=True)
@@ -366,10 +368,29 @@ class MacosLintTest(unittest.TestCase):
                          "run_windows_lint", "run_windows_tests"):
                 self.assertFalse(unrelated[flag], (path, flag))
 
+        premain_pr = planner.plan(packages, ["scripts/release/gpui-premain-dylibs.mjs"])
+        for flag in ("run_lint", "run_linux_clippy", "run_linux_portable", "run_linux_os",
+                     "run_macos", "run_macos_lint", "run_macos_bundle",
+                     "run_windows_lint", "run_windows_tests"):
+            self.assertFalse(premain_pr[flag], flag)
+
         premain = planner.plan(packages, ["scripts/release/gpui-premain-dylibs.mjs"], land=True)
-        self.assertTrue(premain["run_macos"] and premain["run_macos_lint"] and premain["run_macos_bundle"])
-        for flag in ("run_linux_portable", "run_linux_os", "run_windows_lint", "run_windows_tests"):
+        self.assertTrue(premain["run_macos_bundle"])
+        for flag in ("run_lint", "run_linux_clippy", "run_linux_portable", "run_linux_os",
+                     "run_macos", "run_macos_lint", "run_windows_lint", "run_windows_tests"):
             self.assertFalse(premain[flag], flag)
+
+        for helper in ("scripts/lib/current-copy.sh", "scripts/agent/deadline"):
+            helper_pr = planner.plan(packages, [helper])
+            self.assertTrue(helper_pr["run_lint"] and helper_pr["run_linux_clippy"] and helper_pr["run_macos_lint"])
+            for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle",
+                         "run_windows_lint", "run_windows_tests"):
+                self.assertFalse(helper_pr[flag], (helper, flag))
+            helper_land = planner.plan(packages, [helper], land=True)
+            self.assertTrue(helper_land["run_macos_bundle"], helper)
+            for flag in ("run_linux_portable", "run_linux_os", "run_macos",
+                         "run_windows_lint", "run_windows_tests"):
+                self.assertFalse(helper_land[flag], (helper, flag))
 
         node24 = planner.plan(packages, ["scripts/ci/linux-node24.sh"])
         self.assertTrue(node24["run_linux_portable"] and node24["run_linux_os"])
