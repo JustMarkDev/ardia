@@ -3,7 +3,7 @@
 // with APFS copy-on-write clones instead of cold-compiling from an empty folder.
 //
 //   scripts/agent/warm-main --seed <target-dir> [--profile test|release|kani] [--worktree <dir>] [--no-align] [--json] [--quiet]
-//   scripts/agent/warm-main --sync [--profiles test,release,kani] [--app] [--no-fetch] [--min-free-gb <n>]
+//   scripts/agent/warm-main --sync [--profiles test,release,kani] [--app] [--no-fetch] [--min-free-gb <n>] [--floor-gb <n>]
 //   scripts/agent/warm-main --app-path [--sha <sha-or-ref>]
 //   scripts/agent/warm-main --status [--json]
 //   scripts/agent/warm-main --install-launchd [--interval SECS] [--profiles ...] [--dry-run]
@@ -33,7 +33,12 @@
 //             staging folders (.<profile>.building-<pid>, .app-<pid>, <profile>.old-<pid>-*) that dead syncs left in
 //             ARDIA_WARM_ROOT, then skips with exit 0 before checking out or staging anything while the snapshots'
 //             volume has less than --min-free-gb GiB free (ARDIA_WARM_MIN_FREE_GB, default 35; 0 turns it off), and
-//             checks again before each profile.
+//             checks again before each profile. While a build runs, scripts/agent/disk-guard.mjs reads free space every
+//             second: below --floor-gb GiB (ARDIA_WARM_FLOOR_GB, default 20; 0 turns it off) it stops the build, removes the
+//             staging folder, leaves the current snapshot alone and exits 0. It does the same when the sync itself is
+//             killed. A second sync exits 0 while one runs. Before publishing a snapshot it deletes the debug objects that
+//             earlier builds left in it (scripts/agent/build-folders --prune). Once a build has passed, a failure to
+//             publish is an error that names what already changed.
 // --app-path  prints main.app and exits 0 when its stamp matches --sha (default origin/main), else exits 1.
 // --install-launchd  opt-in: installs the user LaunchAgent com.ardia.warm-main, which runs --sync --app every
 //             --interval seconds (default 1800) so the snapshots and main.app follow origin/main. Its PATH keeps the
@@ -57,7 +62,7 @@ import {
   syncWarm,
   warmPaths,
 } from "./warm-main-lib.mjs";
-import { withKernelLock } from "../lib/worktree-deps.mjs";
+import { LockHeldError, withKernelLock } from "../lib/worktree-deps.mjs";
 
 const self = fileURLToPath(import.meta.url);
 
@@ -90,7 +95,13 @@ export function runCli(argv = process.argv.slice(2)) {
   if (options.command === "sync") {
     const { root } = warmPaths();
     mkdirSync(root, { recursive: true });
-    withKernelLock(join(root, ".sync.lock"), () => syncWarm({ repo, profiles: options.profiles, app: options.app, fetch: options.fetch, minFreeGiB: options.minFreeGiB }), { waitSeconds: 0 });
+    const sync = () => syncWarm({ repo, profiles: options.profiles, app: options.app, fetch: options.fetch, minFreeGiB: options.minFreeGiB, floorGiB: options.floorGiB });
+    try {
+      withKernelLock(join(root, ".sync.lock"), sync, { waitSeconds: 0 });
+    } catch (error) {
+      if (!(error instanceof LockHeldError)) throw error;
+      console.log(`warm-main: another sync of ${root} is running; leaving it to finish`);
+    }
     return 0;
   }
   if (options.command === "app-path") {

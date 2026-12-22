@@ -1,0 +1,91 @@
+#!/usr/bin/env node
+// Show what the Cargo build folders agents leave on a shared build Mac really cost.
+//
+//   scripts/agent/build-folders [--idle-hours <n>] [--json]
+//   scripts/agent/build-folders --prune <target-dir>
+//   scripts/agent/build-folders -h | --help
+//
+// With no command it lists ~/ardia/target/agent-run-* (scripts/agent/run --host) and ~/ardia-remote/target/*, and
+// deletes nothing. "by du" counts every block; "alone" is what deleting only that folder gives back, and "together" what
+// deleting every one unused for --idle-hours (default 6) does. APFS clones share blocks, so the two differ a lot
+// (scripts/lib/unique-blocks.py reads each file's private size, clone family and hard links).
+//
+// --prune    deletes the rustc debug objects (*.rcgu.o) of earlier builds that no artifact beside them names. On macOS
+//            each rebuild of a crate leaves its whole previous set behind. It takes cargo's own lock files in the folder,
+//            looks for open files while holding them, and only then deletes. Exits 75 and deletes nothing while the
+//            target is in use, and 64 for a folder that isn't a cargo target.
+import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { BusyTargetError, DEFAULT_IDLE_HOURS, describePrune, formatGiB, isCargoTarget, listFolders, measureBlocks, pruneStaleObjects, withIdleTarget } from "./build-folders-lib.mjs";
+
+const self = fileURLToPath(import.meta.url);
+
+function usage(message) {
+  console.error(`build-folders: ${message}; see --help`);
+  return 64;
+}
+
+function isEmptyOrMissing(dir) {
+  try {
+    return readdirSync(dir).length === 0;
+  } catch (error) {
+    if (error.code === "ENOENT") return true;
+    throw error;
+  }
+}
+
+function show(idleHours, json) {
+  const folders = listFolders({ idleHours });
+  const sizes = folders.length ? measureBlocks(folders.map((folder) => folder.path)) : null;
+  const idle = folders.filter((folder) => !folder.busy);
+  const together = idle.length ? (measureBlocks(idle.map((folder) => folder.path))?.together ?? null) : { allocated: 0, unique: 0 };
+  const rows = folders.map((folder, index) => ({ ...folder, allocated: sizes?.roots[index].allocated ?? null, unique: sizes?.roots[index].unique ?? null }));
+  if (json) {
+    console.log(JSON.stringify({ idleHours, folders: rows, idleTogether: together }, null, 2));
+    return 0;
+  }
+  const size = (bytes) => (bytes === null ? "?" : formatGiB(bytes)).padStart(10);
+  console.log(`${"by du".padStart(10)} ${"alone".padStart(10)}  folder`);
+  for (const row of rows) console.log(`${size(row.allocated)} ${size(row.unique)}  ${row.path} (${row.busy ?? "idle"})`);
+  console.log(`${idle.length} idle folder(s); deleting them together frees ${together ? formatGiB(together.unique) : "an unknown amount"}`);
+  return 0;
+}
+
+function runCli(argv) {
+  let command = "show";
+  let target = null;
+  let idleHours = DEFAULT_IDLE_HOURS;
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "-h" || argv[i] === "--help") command = "help";
+    else if (argv[i] === "--json") json = true;
+    else if ((argv[i] === "--prune" || argv[i] === "--idle-hours") && argv[i + 1] !== undefined) {
+      if (argv[i] === "--idle-hours") idleHours = Number(argv[++i]);
+      else {
+        command = "prune";
+        target = argv[++i];
+      }
+    } else return usage(`can't use ${argv[i]}`);
+  }
+  if (command === "help") {
+    const lines = readFileSync(self, "utf8").split("\n").slice(1);
+    console.log(lines.slice(0, lines.findIndex((line) => !line.startsWith("//"))).map((line) => line.replace(/^\/\/ ?/, "")).join("\n"));
+    return 0;
+  }
+  if (command === "prune") {
+    if (isEmptyOrMissing(target)) return 0;
+    if (!isCargoTarget(target)) return usage(`${target} isn't a cargo target`);
+    const pruned = withIdleTarget(target, (dir) => pruneStaleObjects(dir));
+    if (pruned.files) console.error(`build-folders: ${describePrune(pruned, target)}`);
+    return 0;
+  }
+  if (!(idleHours >= 0)) return usage("--idle-hours takes a number of hours");
+  return show(idleHours, json);
+}
+
+try {
+  process.exitCode = runCli(process.argv.slice(2));
+} catch (error) {
+  console.error(`build-folders: ${error?.message ?? error}`);
+  process.exitCode = error instanceof BusyTargetError ? 75 : 1;
+}

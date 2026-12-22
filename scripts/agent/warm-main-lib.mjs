@@ -4,6 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { describePrune, pruneStaleObjects, usablePython } from "./build-folders-lib.mjs";
+import { LOW_DISK_STATUS } from "./disk-guard.mjs";
+import { freeBytesOn, nearestExisting } from "./free-space.mjs";
+
+export { freeBytesOn };
 
 export const PROFILES = ["test", "release", "kani"];
 export const META = ".warm-main.json";
@@ -12,11 +17,13 @@ export const RELOCATED = ".warm-main-relocated.json";
 export const LAUNCHD_LABEL = "com.ardia.warm-main";
 export const DEFAULT_INTERVAL_SECONDS = 1800;
 export const DEFAULT_MIN_FREE_GIB = 35;
+export const DEFAULT_FLOOR_GIB = 20;
 const GIB = 1024 ** 3;
 const META_VERSION = 1;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const WARM_MAIN_SCRIPT = path.join(here, "warm-main");
+const DISK_GUARD = path.join(here, "disk-guard.mjs");
 const CARGO_PATH_LIB = path.join(here, "..", "lib", "cargo-path.sh");
 const RUNTIME_SHADERS_LIB = path.join(here, "..", "lib", "runtime-shaders.sh");
 const SYSTEM_PATH = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"];
@@ -94,16 +101,6 @@ export function isEmptyOrMissing(dir) {
   return fs.readdirSync(dir).length === 0;
 }
 
-function nearestExisting(file) {
-  let current = path.resolve(file);
-  while (!lstatOrNull(current)) {
-    const parent = path.dirname(current);
-    if (parent === current) return current;
-    current = parent;
-  }
-  return current;
-}
-
 export function deviceOf(file) {
   return fs.statSync(nearestExisting(file)).dev;
 }
@@ -114,14 +111,6 @@ const CLONEFILE_PY = [
   "if libc.clonefile(os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2]), 0) != 0:",
   "    sys.exit(os.strerror(ctypes.get_errno()))",
 ].join("\n");
-
-function usablePython() {
-  const found = spawnSync("/bin/sh", ["-c", "command -v python3"], { encoding: "utf8" });
-  const python = found.status === 0 ? found.stdout.trim() : "";
-  if (!python) return null;
-  if (python === "/usr/bin/python3" && spawnSync("xcode-select", ["-p"], { stdio: "ignore" }).status !== 0) return null;
-  return python;
-}
 
 export function cloneTree(source, destination, { python = usablePython() } = {}) {
   if (python) {
@@ -468,10 +457,17 @@ function writeMetaFiles(dir, meta, sources, relocated) {
   fs.writeFileSync(path.join(dir, META), `${JSON.stringify(meta, null, 2)}\n`);
 }
 
-function swapInto(staging, final) {
+function swapInto(staging, final, { rename = fs.renameSync, swapped = () => {} } = {}) {
   const old = `${final}.old-${process.pid}-${randomBytes(4).toString("hex")}`;
-  if (lstatOrNull(final)) fs.renameSync(final, old);
-  fs.renameSync(staging, final);
+  const replacing = Boolean(lstatOrNull(final));
+  if (replacing) rename(final, old);
+  try {
+    rename(staging, final);
+  } catch (error) {
+    if (replacing) rename(old, final);
+    throw error;
+  }
+  swapped();
   fs.rmSync(old, { recursive: true, force: true });
 }
 
@@ -488,9 +484,10 @@ export function minFreeGiBFrom(env = process.env, override = null) {
   return DEFAULT_MIN_FREE_GIB;
 }
 
-export function freeBytesOn(dir) {
-  const stats = fs.statfsSync(nearestExisting(dir));
-  return Number(stats.bavail) * Number(stats.bsize);
+export function floorGiBFrom(env = process.env, override = null) {
+  if (override !== null && override !== undefined) return parseMinFreeGiB(override, "--floor-gb");
+  if (env.ARDIA_WARM_FLOOR_GB) return parseMinFreeGiB(env.ARDIA_WARM_FLOOR_GB, "ARDIA_WARM_FLOOR_GB");
+  return DEFAULT_FLOOR_GIB;
 }
 
 export function processAlive(pid) {
@@ -515,6 +512,12 @@ export function reapOrphans({ root, alive = processAlive, self = process.pid, lo
   for (const name of names) {
     const pid = ORPHAN_PATTERNS.map((pattern) => name.match(pattern)).find(Boolean)?.slice(1).find(Boolean);
     if (!pid || Number(pid) === self || alive(Number(pid))) continue;
+    const profile = /^(\w+)\.old-/.exec(name)?.[1];
+    if (profile && !lstatOrNull(path.join(root, profile)) && readMeta(path.join(root, name))) {
+      fs.renameSync(path.join(root, name), path.join(root, profile));
+      log(`warm-main: put the ${profile} snapshot back that a sync stopped halfway through swapping`);
+      continue;
+    }
     fs.rmSync(path.join(root, name), { recursive: true, force: true });
     reaped.push(name);
   }
@@ -526,8 +529,12 @@ function formatGiB(bytes) {
   return (bytes / GIB).toFixed(1);
 }
 
-function defaultRun(command, { cwd, env }) {
-  const result = spawnSync(command[0], command.slice(1), { cwd, env, stdio: "inherit" });
+export class LowDiskError extends Error {}
+
+export function defaultRun(command, { cwd, env, guard = null }) {
+  const argv = guard ? [process.execPath, DISK_GUARD, JSON.stringify({ command, owner: process.pid, ...guard })] : command;
+  const result = spawnSync(argv[0], argv.slice(1), { cwd, env, stdio: "inherit" });
+  if (guard && result.status === LOW_DISK_STATUS) throw new LowDiskError(`${command.join(" ")} was stopped`);
   if (result.error) throw new Error(`${command.join(" ")} didn't start: ${result.error.message}`);
   if (result.status !== 0) throw new Error(`${command.join(" ")} exited ${result.status ?? result.signal}`);
 }
@@ -579,12 +586,15 @@ export function syncWarm({
   now = () => Date.now(),
   log = console.log,
   minFreeGiB = null,
+  floorGiB = null,
   freeBytes = freeBytesOn,
   alive = processAlive,
+  prune = pruneStaleObjects,
 }) {
   const paths = warmPaths(env, home);
   if (!repo) throw new Error("couldn't find the main checkout to sync from");
   const headroomGiB = minFreeGiBFrom(env, minFreeGiB);
+  const floor = floorGiBFrom(env, floorGiB);
   reapOrphans({ root: paths.root, alive, log });
   const cargoEnv = withCargoPath(env);
   if (fetch) run(["git", "-C", repo, "fetch", "--quiet", "origin", "main"], { cwd: repo, env: cargoEnv });
@@ -634,11 +644,22 @@ export function syncWarm({
     fs.rmSync(path.join(staging, META), { force: true });
     const appOut = path.join(paths.root, `.app-${process.pid}`);
     const startedMs = now();
+    const changed = [];
+    let publishing = false;
     try {
       for (const command of commandsFor(profile, { appOut, runtimeShaders, shaderFlags })) {
         log(`warm-main: ${profile}: ${command.join(" ")}`);
-        run(command, { cwd: paths.worktree, env: { ...buildEnv, CARGO_TARGET_DIR: staging } });
+        try {
+          run(command, { cwd: paths.worktree, env: { ...buildEnv, CARGO_TARGET_DIR: staging }, guard: { volume: paths.root, floorBytes: floor * GIB, cleanup: [staging, appOut] } });
+        } catch (error) {
+          const free = floor > 0 ? freeBytes(paths.root) : Infinity;
+          if (!(error instanceof LowDiskError) && free >= floor * GIB) throw error;
+          log(`warm-main: stopped building ${profile}: ${formatGiB(free)} GiB free on the volume of ${paths.root}, and a build must leave ${floor} GiB; removed its staging folder and kept the current snapshot (ARDIA_WARM_FLOOR_GB or --floor-gb moves the floor, 0 turns it off)`);
+          return { sha, built: done, upToDate: false, lowDisk: { profile, freeBytes: free, floorGiB: floor, duringBuild: true } };
+        }
       }
+      const pruned = prune(staging);
+      if (pruned.files) log(`warm-main: ${profile}: ${describePrune(pruned, "the snapshot")}`);
       const builtAtMs = now();
       writeMetaFiles(
         staging,
@@ -646,7 +667,8 @@ export function syncWarm({
         recordSources(paths.worktree),
         relocatedSources({ target: staging, worktree: paths.worktree }),
       );
-      swapInto(staging, final);
+      publishing = true;
+      swapInto(staging, final, { rename, swapped: () => changed.push(`the ${profile} snapshot is now ${sha.slice(0, 12)}`) });
       if (app && profile === "release") {
         const built = path.join(appOut, "Ardia.app");
         if (!lstatOrNull(built)) throw new Error(`the release build left no ${built}`);
@@ -655,11 +677,15 @@ export function syncWarm({
         fs.rmSync(appStaging, { recursive: true, force: true });
         moveTree(built, appStaging, { rename });
         fs.rmSync(paths.appSha, { force: true });
-        swapInto(appStaging, paths.app);
+        changed.push(`${paths.app} has no stamp`);
+        swapInto(appStaging, paths.app, { swapped: () => changed.push(`${paths.app} is the new app`) });
         fs.writeFileSync(paths.appSha, `${sha}\n`);
       }
       done.push(profile);
       log(`warm-main: ${profile} snapshot now matches ${sha.slice(0, 12)} (${Math.round((now() - startedMs) / 1000)} s)`);
+    } catch (error) {
+      if (!publishing) throw error;
+      throw new Error(`couldn't publish ${profile}: ${error.message}; ${changed.length ? `already changed: ${changed.join(", ")}` : "nothing published changed"}`, { cause: error });
     } finally {
       fs.rmSync(staging, { recursive: true, force: true });
       fs.rmSync(appOut, { recursive: true, force: true });
@@ -765,7 +791,7 @@ export function installLaunchd({
 }
 
 export function parseArgs(argv) {
-  const options = { command: null, profile: "test", profiles: ["test"], app: false, json: false, quiet: false, align: true, dryRun: false, interval: DEFAULT_INTERVAL_SECONDS, fetch: true, minFreeGiB: null };
+  const options = { command: null, profile: "test", profiles: ["test"], app: false, json: false, quiet: false, align: true, dryRun: false, interval: DEFAULT_INTERVAL_SECONDS, fetch: true, minFreeGiB: null, floorGiB: null };
   const setCommand = (command) => {
     if (options.command && options.command !== command) throw new UsageError(`--${options.command} and --${command} don't go together`);
     options.command = command;
@@ -793,6 +819,7 @@ export function parseArgs(argv) {
     else if (flag === "--sha") options.sha = value();
     else if (flag === "--interval") options.interval = Number(value());
     else if (flag === "--min-free-gb") options.minFreeGiB = parseMinFreeGiB(value(), "--min-free-gb");
+    else if (flag === "--floor-gb") options.floorGiB = parseMinFreeGiB(value(), "--floor-gb");
     else if (flag === "--app") options.app = true;
     else if (flag === "--no-fetch") options.fetch = false;
     else if (flag === "--no-align") options.align = false;
