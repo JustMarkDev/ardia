@@ -217,6 +217,7 @@ struct IndexedState {
 struct IndexCache {
     key: IndexKey,
     data: Arc<OnceLock<IndexedState>>,
+    build: index::Build,
 }
 
 struct HostsCache {
@@ -2512,6 +2513,48 @@ mod tests {
         assert!(cx.update(|cx| opening.prepare_suggestions(&state, &window, cx).is_none()));
         cx.run_until_parked();
         assert!(cx.update(|cx| opening.prepare_suggestions(&state, &window, cx).is_some()));
+    }
+
+    #[gpui::test]
+    fn typing_starts_its_own_build_beside_one_that_only_warms(cx: &mut gpui::TestAppContext) {
+        use ardia_state::actions::Action;
+        use ardia_state::history::HistoryEntry;
+        let (mut state, ids, window, _) = start_world();
+        let profile = CommandPanel::profile_of(&state, &window);
+        state
+            .apply(
+                Action::ReplaceHistory {
+                    profile,
+                    entries: (0..1800)
+                        .map(|i| HistoryEntry {
+                            url: format!("https://site.test/{i}"),
+                            title: String::new(),
+                            favicon: None,
+                            visits: 1,
+                            last_visit: 1,
+                            visit_times: vec![],
+                        })
+                        .collect(),
+                },
+                10,
+                &ids,
+            )
+            .unwrap();
+        let mut panel = cx.update(CommandPanel::new);
+        let builds = |panel: &CommandPanel| {
+            let cache = panel.index.as_ref().unwrap();
+            Arc::strong_count(&cache.data) - 1
+        };
+        cx.update(|cx| panel.warm_index(&state, &window, cx));
+        assert_eq!(builds(&panel), 1);
+        for _ in 0..2 {
+            assert!(cx.update(|cx| panel.prepare_suggestions(&state, &window, cx).is_none()));
+            assert_eq!(builds(&panel), 2);
+        }
+        cx.run_until_parked();
+        assert_eq!(builds(&panel), 0);
+        let ready = cx.update(|cx| panel.prepare_suggestions(&state, &window, cx));
+        assert_eq!(ready.unwrap().index.len(), 1800);
     }
 
     #[gpui::test]

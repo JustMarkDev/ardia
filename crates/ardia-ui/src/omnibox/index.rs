@@ -52,6 +52,28 @@ impl Drop for SubmitWait {
 
 const BACKGROUND_ROWS: usize = 256;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Build {
+    #[default]
+    NotStarted,
+    Warming,
+    AwaitedByKeys,
+}
+
+impl Build {
+    fn start(&mut self, awaited: bool) -> Option<gpui::Priority> {
+        let (wanted, priority) = if awaited {
+            (Build::AwaitedByKeys, gpui::Priority::High)
+        } else {
+            (Build::Warming, gpui::Priority::Low)
+        };
+        (*self < wanted).then(|| {
+            *self = wanted;
+            priority
+        })
+    }
+}
+
 pub(super) fn tab_rows<'a>(
     state: &'a BrowserState,
     profile: &'a ardia_state::ProfileId,
@@ -173,7 +195,7 @@ impl CommandPanel {
         &mut self,
         state: &BrowserState,
         window: &WindowId,
-    ) -> (&IndexCache, Option<IndexCache>) {
+    ) -> (&mut IndexCache, Option<IndexCache>) {
         let profile = Self::profile_of(state, window);
         let data_store = state.engine_profile(&profile);
         let history = state.suggestion_history(&profile);
@@ -198,6 +220,7 @@ impl CommandPanel {
         let cache = self.index.get_or_insert_with(|| IndexCache {
             key: IndexKey::of(profile, data_store, history, bookmarks, redirects),
             data: Arc::default(),
+            build: Build::default(),
         });
         (cache, stale)
     }
@@ -261,13 +284,10 @@ impl CommandPanel {
         if let Some(data) = cache.data.get() {
             return Some(data.clone());
         }
-        if Arc::strong_count(&cache.data) > 1 {
-            return None;
-        }
         let profile = cache.key.profile.clone();
         let rows = cache.key.history.as_ref().map_or(0, |h| h.len())
             + state.suggestion_bookmarks(&profile).map_or(0, |b| b.len());
-        if small_now && rows < BACKGROUND_ROWS {
+        if small_now && rows < BACKGROUND_ROWS && cache.build == Build::NotStarted {
             return Some(
                 cache
                     .data
@@ -275,15 +295,13 @@ impl CommandPanel {
                     .clone(),
             );
         }
-        if let Some(data) = cache.data.get() {
-            return Some(data.clone());
-        }
+        let priority = cache.build.start(small_now)?;
         let data = Arc::clone(&cache.data);
         let source = state.clone();
         let build = cx
             .background_executor()
-            .spawn_with_priority(gpui::Priority::Low, async move {
-                if Arc::strong_count(&data) > 1 {
+            .spawn_with_priority(priority, async move {
+                if Arc::strong_count(&data) > 1 && data.get().is_none() {
                     let _ = data.set(IndexedState::build(&source, &profile));
                 }
             });
@@ -382,6 +400,30 @@ fn origin_holds(origin: &super::CommandTOrigin, state: &BrowserState, window: &W
         && state.tab(origin.opened.as_str()).is_some_and(|opened| {
             opened.url.is_empty() || ardia_state::tabs::is_new_tab_url(&opened.url)
         })
+}
+
+#[cfg(test)]
+mod build_tests {
+    use super::*;
+
+    #[test]
+    fn a_build_keys_wait_for_never_stays_at_low_priority() {
+        for code in 0..32u32 {
+            let mut build = Build::default();
+            let (mut warmed, mut awaited) = (false, false);
+            for awaits in (0..5).map(|bit| code & (1 << bit) != 0) {
+                let started = build.start(awaits);
+                let expected = match awaits {
+                    true if !awaited => Some(gpui::Priority::High),
+                    false if !awaited && !warmed => Some(gpui::Priority::Low),
+                    _ => None,
+                };
+                assert_eq!(started, expected, "{code:05b}");
+                awaited |= awaits;
+                warmed |= !awaits;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
