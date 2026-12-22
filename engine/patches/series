@@ -170,6 +170,7 @@ chromium chromium-linux-floating-windows.patch linux
 chromium chromium-linux-hosted-browser-windows.patch linux
 chromium chromium-linux-wayland-hosted-pages.patch linux
 chromium chromium-linux-wayland-tab-drag.patch linux
+chromium chromium-linux-accessibility-check-never-blocks.patch linux
 
 chromium chromium-blink-page-snapshot.patch
 chromium chromium-agent-tab-interceptors.patch

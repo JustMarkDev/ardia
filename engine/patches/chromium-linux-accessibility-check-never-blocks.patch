@@ -1,0 +1,148 @@
+Ardia keeps responding while Chromium asks the desktop whether a screen reader is on.
+
+At startup AtkUtilAuraLinux asks org.a11y.Bus for org.a11y.Status.IsEnabled with g_dbus_connection_call_sync on the
+UI thread and no timeout, so an accessibility service that runs but doesn't answer froze the app for D-Bus's default
+25 seconds (#13359). It now asks with g_bus_get and g_dbus_connection_call and turns accessibility on when the answer
+arrives, however late: the call has no time limit, because giving up early would leave a screen reader without the app.
+Only one question is open at a time. The environment variables still answer at once, and an error still falls back to
+the GNOME toolkit-accessibility setting.
+
+--- a/ui/accessibility/platform/atk_util_auralinux.cc
++++ b/ui/accessibility/platform/atk_util_auralinux.cc
+@@ -122,7 +122,7 @@
+   return base::Singleton<AtkUtilAuraLinux>::get();
+ }
+ 
+-bool AtkUtilAuraLinux::ShouldEnableAccessibility() {
++std::optional<bool> AtkUtilAuraLinux::AccessibilityFromEnvironment() {
+   // Check enabled/disabled accessibility based on env variable
+   std::unique_ptr<base::Environment> env(base::Environment::Create());
+   for (base::cstring_view variable : kAccessibilityEnabledVariables) {
+@@ -143,46 +143,68 @@
+   if (chrome_headless == "1") {
+     return false;
+   }
+-
+-  // Check enabled accessibility based on a11y DBus interface
+-  GDBusConnection* connection =
+-      g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+-
+-  if (connection) {
+-    GVariant* result = g_dbus_connection_call_sync(
+-        connection, "org.a11y.Bus", "/org/a11y/bus",
+-        "org.freedesktop.DBus.Properties", "Get",
+-        g_variant_new("(ss)", "org.a11y.Status", "IsEnabled"), nullptr,
+-        G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr);
+-    g_object_unref(connection);
+-
+-    if (result) {
+-      GVariant* property;
+-      g_variant_get(result, "(v)", &property);
+-      const bool accessibilityEnabled = g_variant_get_boolean(property);
+-      g_variant_unref(result);
+-      g_variant_unref(property);
+-      return accessibilityEnabled;
+-    }
+-  }
+-
+-  // Check enabled accessibility based on GSettings
+-  auto settings = ui::GSettingsNew("org.gnome.desktop.interface");
+-  if (settings) {
+-    return g_settings_get_boolean(settings, "toolkit-accessibility");
+-  }
+ #endif
+ 
+-  return false;
++  return std::nullopt;
+ }
+ 
+ void AtkUtilAuraLinux::InitializeAsync() {
+-  static bool initialized = false;
+-
+-  if (initialized || !ShouldEnableAccessibility())
++  if (initialized_ || asking_) {
+     return;
++  }
++  if (const std::optional<bool> enabled = AccessibilityFromEnvironment()) {
++    Answer(enabled);
++    return;
++  }
++#if defined(USE_GIO)
++  asking_ = true;
++  g_bus_get(
++      G_BUS_TYPE_SESSION, nullptr,
++      [](GObject*, GAsyncResult* found, gpointer) {
++        GDBusConnection* connection = g_bus_get_finish(found, nullptr);
++        if (!connection) {
++          GetInstance()->Answer(std::nullopt);
++          return;
++        }
++        g_dbus_connection_call(
++            connection, "org.a11y.Bus", "/org/a11y/bus",
++            "org.freedesktop.DBus.Properties", "Get",
++            g_variant_new("(ss)", "org.a11y.Status", "IsEnabled"),
++            G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, G_MAXINT, nullptr,
++            [](GObject* source, GAsyncResult* replied, gpointer) {
++              std::optional<bool> enabled;
++              if (GVariant* reply = g_dbus_connection_call_finish(
++                      G_DBUS_CONNECTION(source), replied, nullptr)) {
++                GVariant* property = nullptr;
++                g_variant_get(reply, "(v)", &property);
++                if (g_variant_is_of_type(property, G_VARIANT_TYPE_BOOLEAN)) {
++                  enabled = g_variant_get_boolean(property);
++                }
++                g_variant_unref(property);
++                g_variant_unref(reply);
++              }
++              GetInstance()->Answer(enabled);
++            },
++            nullptr);
++        g_object_unref(connection);
++      },
++      nullptr);
++#endif
++}
+ 
+-  initialized = true;
++void AtkUtilAuraLinux::Answer(std::optional<bool> enabled) {
++  asking_ = false;
++#if defined(USE_GIO)
++  if (!enabled) {
++    if (auto settings = ui::GSettingsNew("org.gnome.desktop.interface")) {
++      enabled = g_settings_get_boolean(settings, "toolkit-accessibility");
++    }
++  }
++#endif
++  if (initialized_ || !enabled.value_or(false)) {
++    return;
++  }
++  initialized_ = true;
+ 
+   // Register our util class.
+   g_type_class_unref(g_type_class_ref(atk_util_auralinux_get_type()));
+--- a/ui/accessibility/platform/atk_util_auralinux.h
++++ b/ui/accessibility/platform/atk_util_auralinux.h
+@@ -7,6 +7,8 @@
+ 
+ #include <atk/atk.h>
+ 
++#include <optional>
++
+ #include "base/component_export.h"
+ #include "base/memory/singleton.h"
+ #include "ui/accessibility/platform/ax_platform_node_auralinux.h"
+@@ -59,10 +61,13 @@
+  private:
+   friend struct base::DefaultSingletonTraits<AtkUtilAuraLinux>;
+ 
+-  bool ShouldEnableAccessibility();
++  std::optional<bool> AccessibilityFromEnvironment();
++  void Answer(std::optional<bool> enabled);
+ 
+   void PlatformInitializeAsync();
+ 
++  bool initialized_ = false;
++  bool asking_ = false;
+   bool at_spi_ready_ = false;
+ };
+ 
