@@ -18,6 +18,7 @@ const WORKFLOWS = ["release.yml", "ios-release.yml", "android-release.yml"] as c
 const PUBLIC_VERSION = /^v?(\d{1,3}\.\d{1,3}\.\d{1,4}(?:-nightly\.\d{1,4})?)$/;
 const QUEUED_STATUSES = new Set(["queued", "requested", "pending", "waiting"]);
 const NO_JOBS_YET_STATUSES = new Set(["queued", "requested", "pending"]);
+const APP_SUFFIX = / ?\(native\)$/;
 const RUN_MARKER_PATTERN = /^Ref ([A-Za-z0-9_-]{12})$/;
 const ANON_MS_PER_REQUEST = 75_000;
 const LIST_PAGE_SIZE = 30;
@@ -47,8 +48,8 @@ export const RELEASE_KINDS: readonly ReleaseKind[] = [
     stages: [
       ["Preflight", ["preflight"]],
       ["Build & Checks", ["build"], ["checks"], ["checks-macos"]],
-      ["Sign & Notarize", ["port-sign"], ["sign"], ["dmg"]],
-      ["Verification", ["gpui-smoke"], ["gpui-update-smoke"]],
+      ["Sign & Notarize", ["sign-package"]],
+      ["Verification", ["gpui-invariants"], ["gpui-smoke"], ["gpui-update-smoke"]],
       ["Publish", ["publish"]],
     ],
   },
@@ -58,9 +59,9 @@ export const RELEASE_KINDS: readonly ReleaseKind[] = [
     title: "iOS TestFlight Release",
     success: "TestFlight build ready",
     stages: [
-      ["Preflight", ["release", "Build number"]],
-      ["Build, Sign & Upload", ["release", "Archive, sign, upload"]],
-      ["Verification", ["release", "Wait for App Store Connect to process the build"]],
+      ["Preflight", ["release", "Build number and certificate snapshot"]],
+      ["Build, Sign & Upload", ["release", "Archive, sign, export"], ["upload"]],
+      ["Verification", ["wait-upload"]],
     ],
   },
   {
@@ -82,14 +83,14 @@ export const RELEASE_KINDS: readonly ReleaseKind[] = [
   },
   {
     workflow: "android-release.yml",
-    marker: "Prepare Android release draft",
+    marker: "Prepare Android GitHub APK draft",
     title: "Android Release",
     success: "Draft ready",
     stages: [
-      ["Preflight", ["release", "Commit, version and tag"]],
-      ["Build", ["release", "Build the release APK (lab off, sync not offered)"]],
+      ["Preflight", ["release", "Commit, version and tag (above every published android-v tag)"]],
+      ["Build", ["release", "Build the native release artifact (unsigned)"]],
       ["Signing", ["release", "Sign with the release key"]],
-      ["Verification", ["release", "Check the signed APK"]],
+      ["Verification", ["release", "Check the signed artifact"]],
       ["Prepare Draft", ["release", "Attach to a draft prerelease (never published here)"]],
     ],
   },
@@ -106,7 +107,7 @@ const workflowRun = z.object({
   run_attempt: z.int().positive().optional(),
 });
 const workflowRuns = z.object({ workflow_runs: z.array(workflowRun) });
-type Run = z.infer<typeof workflowRun>;
+export type Run = z.infer<typeof workflowRun>;
 
 const checkStatus = z.object({
   status: z.string(),
@@ -119,16 +120,16 @@ const workflowJobs = z.object({
     steps: z.array(checkStatus.extend({ name: z.string() })).nullish(),
   })),
 });
-type Jobs = z.infer<typeof workflowJobs>["jobs"];
+export type Jobs = z.infer<typeof workflowJobs>["jobs"];
 
 interface MatchedRelease {
   kind: ReleaseKind;
   version?: string;
 }
 
-function matchRelease(workflow: Workflow, run: Run): MatchedRelease | undefined {
+export function matchRelease(workflow: Workflow, run: Run): MatchedRelease | undefined {
   if (run.event !== "workflow_dispatch") return;
-  const title = run.display_title.trim();
+  const title = run.display_title.trim().replace(APP_SUFFIX, "");
   for (const kind of RELEASE_KINDS) {
     if (kind.workflow !== workflow) continue;
     if (title === kind.marker) return { kind };
@@ -170,15 +171,23 @@ function stageState(stage: Stage, jobs: Jobs): "done" | "active" | "waiting" {
   return "waiting";
 }
 
-function resolveStages(kind: ReleaseKind, run: Run, jobs: Jobs): Array<{ label: string; state: "done" | "active" | "waiting" }> {
-  const resolved = kind.stages.map((stage) => ({ label: stage[0], state: stageState(stage, jobs) }));
+function isSkipped([, ...checks]: Stage, jobs: Jobs): boolean {
+  return checks.every(([jobName]) => jobs.find(({ name }) => name === jobName)?.conclusion === "skipped");
+}
+
+export function resolveStages(kind: ReleaseKind, run: Run, jobs: Jobs): Array<{ label: string; state: "done" | "active" | "waiting" }> {
+  const resolved: Array<{ label: string; state: "done" | "active" | "waiting" }> = [];
+  kind.stages.forEach((stage, index) => {
+    const notNeeded = index < kind.stages.length - 1 && resolved[index - 1]?.state === "done" && isSkipped(stage, jobs);
+    resolved.push({ label: stage[0], state: notNeeded ? "done" : stageState(stage, jobs) });
+  });
   if (run.status !== "in_progress") return resolved;
   const activeJobs = new Set(jobs.filter((job) => job.status === "in_progress").map((job) => job.name));
   for (const jobName of activeJobs) {
     const indices: number[] = [];
     kind.stages.forEach((stage, index) => {
       const [, ...checks] = stage;
-      if (checks.every(([job, step]) => job === jobName && step !== undefined)) {
+      if (checks.some(([job, step]) => job === jobName && step !== undefined)) {
         indices.push(index);
       }
     });
@@ -192,7 +201,7 @@ function resolveStages(kind: ReleaseKind, run: Run, jobs: Jobs): Array<{ label: 
   return resolved;
 }
 
-function releaseSnapshot(
+export function releaseSnapshot(
   matched: MatchedRelease,
   run: Run,
   measured: Jobs | undefined,

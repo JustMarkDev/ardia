@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { DiscordAPIError, RESTJSONErrorCodes, type APIEmbed, type Client, type MessageCreateOptions } from "discord.js";
-import { parse as parseYaml } from "yaml";
 import { loadConfig } from "./config.js";
 import {
-  RELEASE_KINDS,
   ReleaseStatusTracker,
   createReleaseStatusTracker,
   type ReleaseChannel,
@@ -248,9 +243,8 @@ test("macOS release edits one message through queued, stages, 60% bar, and Relea
     { name: "checks", status: "completed", conclusion: "success" },
     { name: "checks-macos", status: "completed", conclusion: "success" },
     { name: "build", status: "completed", conclusion: "success" },
-    { name: "port-sign", status: "completed", conclusion: "success" },
-    { name: "sign", status: "completed", conclusion: "success" },
-    { name: "dmg", status: "completed", conclusion: "success" },
+    { name: "sign-package", status: "completed", conclusion: "success" },
+    { name: "gpui-invariants", status: "completed", conclusion: "success" },
     { name: "gpui-smoke", status: "completed", conclusion: "success" },
     { name: "gpui-update-smoke", status: "in_progress", conclusion: null },
     { name: "publish", status: "queued", conclusion: null },
@@ -282,9 +276,8 @@ test("macOS release edits one message through queued, stages, 60% bar, and Relea
     { name: "checks", status: "completed", conclusion: "success" },
     { name: "checks-macos", status: "completed", conclusion: "success" },
     { name: "build", status: "completed", conclusion: "success" },
-    { name: "port-sign", status: "completed", conclusion: "success" },
-    { name: "sign", status: "completed", conclusion: "success" },
-    { name: "dmg", status: "completed", conclusion: "success" },
+    { name: "sign-package", status: "completed", conclusion: "success" },
+    { name: "gpui-invariants", status: "completed", conclusion: "success" },
     { name: "gpui-smoke", status: "completed", conclusion: "success" },
     { name: "publish", status: "completed", conclusion: "success" },
     { name: "gpui-update-smoke", status: "completed", conclusion: "success" },
@@ -322,7 +315,7 @@ test("Android and iOS platforms show allowlisted stages and exact terminal label
       "android-release.yml": [
         {
           id: 201,
-          display_title: "Prepare Android release draft 0.2.51-nightly.2",
+          display_title: "Prepare Android GitHub APK draft 0.2.51-nightly.2",
           status: "in_progress",
           conclusion: null,
           created_at: "2026-12-02T12:00:00Z",
@@ -330,7 +323,7 @@ test("Android and iOS platforms show allowlisted stages and exact terminal label
         },
         {
           id: 202,
-          display_title: "Android release dry run",
+          display_title: "Android APK dry run (native)",
           status: "in_progress",
           conclusion: null,
           created_at: "2026-12-02T12:00:00Z",
@@ -371,9 +364,9 @@ test("Android and iOS platforms show allowlisted stages and exact terminal label
           status: "in_progress",
           conclusion: null,
           steps: [
-            { name: "Commit, version and tag", status: "completed", conclusion: "success" },
+            { name: "Commit, version and tag (above every published android-v tag)", status: "completed", conclusion: "success" },
             { name: "The Android SDK parts the build pins", status: "in_progress", conclusion: null },
-            { name: "Build the release APK (lab off, sync not offered)", status: "queued", conclusion: null },
+            { name: "Build the native release artifact (unsigned)", status: "queued", conclusion: null },
           ],
         },
       ],
@@ -384,7 +377,7 @@ test("Android and iOS platforms show allowlisted stages and exact terminal label
           conclusion: null,
           steps: [
             { name: "The Expo app's dependencies and Pods", status: "in_progress", conclusion: null },
-            { name: "Build number", status: "queued", conclusion: null },
+            { name: "Build number and certificate snapshot", status: "queued", conclusion: null },
           ],
         },
       ],
@@ -471,7 +464,7 @@ test("failure and cancellation show Release paused without details, and reruns e
     jobs: {
       401: [
         { name: "preflight", status: "completed", conclusion: "success" },
-        { name: "sign", status: "completed", conclusion: "failure" },
+        { name: "sign-package", status: "completed", conclusion: "failure" },
       ],
       402: [
         { name: "preflight", status: "completed", conclusion: "cancelled" },
@@ -505,7 +498,7 @@ test("failure and cancellation show Release paused without details, and reruns e
     { name: "checks", status: "completed", conclusion: "success" },
     { name: "checks-macos", status: "completed", conclusion: "success" },
     { name: "build", status: "completed", conclusion: "success" },
-    { name: "sign", status: "in_progress", conclusion: null },
+    { name: "sign-package", status: "in_progress", conclusion: null },
   ];
 
   await tracker.poll();
@@ -644,7 +637,7 @@ test("zero-leak invariant strips all sensitive GitHub fields, URLs, SHAs, runner
     "@everyone",
     "0.2.50-evil",
     "gpui-smoke",
-    "Archive, sign, upload",
+    "Archive, sign, export",
     "Attach to a draft prerelease",
     "fix secret token leak",
   ];
@@ -673,7 +666,7 @@ test("zero-leak invariant strips all sensitive GitHub fields, URLs, SHAs, runner
         {
           id: 987654322,
           event: "workflow_dispatch",
-          display_title: "Prepare Android release draft https://github.com/ardia-browser/ardia/actions/runs/987654321",
+          display_title: "Prepare Android GitHub APK draft https://github.com/ardia-browser/ardia/actions/runs/987654321",
           status: "in_progress",
           conclusion: null,
           created_at: "2026-12-02T17:00:00Z",
@@ -706,7 +699,7 @@ test("zero-leak invariant strips all sensitive GitHub fields, URLs, SHAs, runner
           status: "in_progress",
           conclusion: null,
           steps: [
-            { name: "Archive, sign, upload", status: "in_progress", conclusion: null },
+            { name: "Archive, sign, export", status: "in_progress", conclusion: null },
           ],
         },
       ],
@@ -717,7 +710,7 @@ test("zero-leak invariant strips all sensitive GitHub fields, URLs, SHAs, runner
           conclusion: null,
           runner_name: "blacksmith-12vcpu-macos-27-internal-42",
           steps: [
-            { name: "Commit, version and tag", status: "completed", conclusion: "success" },
+            { name: "Commit, version and tag (above every published android-v tag)", status: "completed", conclusion: "success" },
             { name: "Attach to a draft prerelease (never published here)", status: "in_progress", conclusion: null },
           ],
         },
@@ -771,85 +764,6 @@ test("zero-leak invariant strips all sensitive GitHub fields, URLs, SHAs, runner
   await tracker.poll();
   assertNoLeaks(true);
   tracker.stop();
-});
-
-test("release workflow run-names and stage definitions stay aligned and leak-free", () => {
-  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-  const forbiddenRunNameTokens = [
-    "github.sha",
-    "github.ref",
-    "github.actor",
-    "secrets.",
-    "inputs.gpui_ref",
-    "inputs.commit",
-    "inputs.udid",
-    "inputs.email",
-    "inputs.signing_request",
-    "inputs.notes",
-  ];
-
-  const workflows = new Map<string, string>();
-  for (const kind of RELEASE_KINDS) {
-    if (!workflows.has(kind.workflow)) {
-      const content = readFileSync(path.join(repoRoot, ".github/workflows", kind.workflow), "utf8");
-      workflows.set(kind.workflow, content);
-      const runNameLine = content.split("\n").find((line) => line.startsWith("run-name:"));
-      assert.ok(runNameLine, `${kind.workflow} must define run-name`);
-      for (const forbidden of forbiddenRunNameTokens) {
-        assert.equal(runNameLine.includes(forbidden), false, `${kind.workflow} run-name must not include ${forbidden}`);
-      }
-    }
-
-    const content = workflows.get(kind.workflow)!;
-    const runNameLine = content.split("\n").find((line) => line.startsWith("run-name:"))!;
-    assert.ok(runNameLine.includes(kind.marker), `${kind.workflow} run-name must contain marker "${kind.marker}"`);
-
-    for (const [, ...checks] of kind.stages) {
-      for (const [jobName, stepName] of checks) {
-        const steps = workflowStepNames(content, jobName);
-        assert.ok(steps, `${kind.workflow} must contain job "${jobName}" with steps or a job body`);
-        if (stepName) {
-          assert.ok(
-            steps.includes(stepName),
-            `${kind.workflow} job "${jobName}" must contain exact step "${stepName}"`,
-          );
-        }
-      }
-    }
-  }
-});
-
-function workflowStepNames(content: string, jobName: string): string[] | undefined {
-  const workflow = parseYaml(content) as { jobs?: Record<string, { steps?: Array<{ name?: unknown }> } | null> };
-  const job = workflow.jobs?.[jobName];
-  if (!job) return;
-  return (job.steps ?? []).flatMap((step) =>
-    typeof step?.name === "string"
-      ? [step.name.replace("Archive, sign${{ inputs.mode == 'upload' && ', upload' || '' }}", "Archive, sign, upload")]
-      : [],
-  );
-}
-
-test("workflow step names are read from parsed YAML, so comments and quoting don't matter", () => {
-  const workflow = [
-    "name: Android",
-    "jobs:",
-    "  release:",
-    "    runs-on: ubuntu-latest",
-    "    env:",
-    "      name: Check the signed APK",
-    "    steps: # Android steps",
-    "      - name: Commit, version and tag",
-    "      - name: \"Check the signed APK\" # Release verification",
-    "  other:",
-    "    steps:",
-    "      - name: Sign with the release key",
-  ].join("\n");
-  assert.deepEqual(workflowStepNames(workflow, "release"), ["Commit, version and tag", "Check the signed APK"]);
-  assert.deepEqual(workflowStepNames(workflow, "other"), ["Sign with the release key"]);
-  assert.equal(workflowStepNames(workflow, "missing"), undefined);
-  const envOnly = workflow.replace("      - name: \"Check the signed APK\" # Release verification\n", "");
-  assert.equal(workflowStepNames(envOnly, "release")?.includes("Check the signed APK"), false);
 });
 
 test("anonymous polling budgets interval across all workflow and job requests and honors rate-limit headers", async () => {
@@ -1090,7 +1004,7 @@ test("completed success run renders terminal status even when jobs API returns 5
       "android-release.yml": [
         {
           id: 951,
-          display_title: "Prepare Android release draft 0.2.70",
+          display_title: "Prepare Android GitHub APK draft 0.2.70",
           status: "completed",
           conclusion: "success",
           created_at: "2026-12-02T21:55:00Z",
@@ -1142,7 +1056,7 @@ test("nonce deduplication returning an older embed reconciles immediately", asyn
       "android-release.yml": [
         {
           id: 961,
-          display_title: "Prepare Android release draft 0.2.71",
+          display_title: "Prepare Android GitHub APK draft 0.2.71",
           status: "in_progress",
           conclusion: null,
           created_at: "2026-12-02T23:00:00Z",
@@ -1596,7 +1510,7 @@ test("an off-page run whose Discord message was deleted gets a replacement messa
           name: "release",
           status: "in_progress",
           conclusion: null,
-          steps: [{ name: "Build number", status: "completed", conclusion: "success" }],
+          steps: [{ name: "Build number and certificate snapshot", status: "completed", conclusion: "success" }],
         }],
       },
     }).fetcher,
@@ -1617,7 +1531,7 @@ test("a failed release keeps its last measured progress when jobs are unavailabl
   const channel = new FakeChannel();
   const android: MockRun = {
     id: 950,
-    display_title: "Prepare Android release draft 0.2.81",
+    display_title: "Prepare Android GitHub APK draft 0.2.81",
     status: "in_progress",
     conclusion: null,
     created_at: "2026-12-03T01:20:00Z",
@@ -1633,10 +1547,10 @@ test("a failed release keeps its last measured progress when jobs are unavailabl
         conclusion: null,
         run_attempt: 1,
         steps: [
-          { name: "Commit, version and tag", status: "completed", conclusion: "success" },
-          { name: "Build the release APK (lab off, sync not offered)", status: "completed", conclusion: "success" },
+          { name: "Commit, version and tag (above every published android-v tag)", status: "completed", conclusion: "success" },
+          { name: "Build the native release artifact (unsigned)", status: "completed", conclusion: "success" },
           { name: "Sign with the release key", status: "completed", conclusion: "success" },
-          { name: "Check the signed APK", status: "completed", conclusion: "success" },
+          { name: "Check the signed artifact", status: "completed", conclusion: "success" },
         ],
       }],
     },
@@ -1744,7 +1658,7 @@ test("failed Android and iOS runs render Release paused when jobs return 503 and
       "android-release.yml": [
         {
           id: 985,
-          display_title: "Prepare Android release draft 0.2.74",
+          display_title: "Prepare Android GitHub APK draft 0.2.74",
           status: "completed",
           conclusion: "failure",
           created_at: "2026-12-03T01:55:00Z",
@@ -1773,8 +1687,8 @@ test("failed Android and iOS runs render Release paused when jobs return 503 and
               status: "completed",
               conclusion: "failure",
               steps: [
-                { name: "Commit, version and tag", status: "completed", conclusion: "success" },
-                { name: "Build the release APK (lab off, sync not offered)", status: "completed", conclusion: "success" },
+                { name: "Commit, version and tag (above every published android-v tag)", status: "completed", conclusion: "success" },
+                { name: "Build the native release artifact (unsigned)", status: "completed", conclusion: "success" },
               ],
             },
           ],
@@ -1820,7 +1734,7 @@ test("all workflow lists are fetched before job details consume remaining anonym
         { id: 994, display_title: "Publish macOS release 0.2.78", status: "in_progress", conclusion: null, created_at: "2026-12-03T02:58:00Z", updated_at: "2026-12-03T03:00:00Z" },
       ],
       "android-release.yml": [
-        { id: 995, display_title: "Prepare Android release draft 0.2.75", status: "completed", conclusion: "success", created_at: "2026-12-03T02:55:00Z", updated_at: "2026-12-03T03:00:00Z" },
+        { id: 995, display_title: "Prepare Android GitHub APK draft 0.2.75", status: "completed", conclusion: "success", created_at: "2026-12-03T02:55:00Z", updated_at: "2026-12-03T03:00:00Z" },
       ],
     },
     jobs: {

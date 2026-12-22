@@ -59,6 +59,7 @@ const REVIEW_BOT_BLOCKS = [
 const CODE_SPAN = /^ {0,3}(`{3,})[^`\n]*$[\s\S]*?(?:^ {0,3}\1|(?![\s\S]))|^ {0,3}(~{3,}).*$[\s\S]*?(?:^ {0,3}\2|(?![\s\S]))|(`+)(?!`)(?:(?!\n\s*\n)[\s\S])*?(?<!`)\3(?!`)/gm;
 const CLOSING_REFERENCE = /(?:^|[^A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[^\S\n]+#(\d+)/gim;
 const GATED_WORKFLOWS = [
+  "bot.yml",
   "mobile-core.yml",
   "arch.yml",
   "perf-gate.yml",

@@ -10,6 +10,7 @@ on:
       - Checks
       - CLA
       - Conventions
+      - Discord bot
       - Engine CI
       - Engine series
       - GPUI
