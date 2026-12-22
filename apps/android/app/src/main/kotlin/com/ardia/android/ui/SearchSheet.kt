@@ -123,12 +123,15 @@ private suspend fun remoteSuggestions(browser: Browser, query: String): RemoteSu
         val url = browser.store.omnibox.remoteRequest(query) ?: return@withContext empty
         runCatching {
             suggestClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                browser.store.omnibox.remoteAnswered(url, response.code.toUShort())
                 if (!response.isSuccessful) return@use empty
                 browser.store.omnibox.parseRemote(response.body?.bytes() ?: ByteArray(0))
             }
         }.getOrDefault(empty)
     }
 }
+
+private const val REMOTE_SUGGESTION_PAUSE_MS = 160L
 
 @Composable
 fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<Float, *>, onVoiceSearch: () -> Unit = {}) {
@@ -233,7 +236,7 @@ fun SearchSheet(browser: Browser, session: SearchSession, progress: Animatable<F
                 showCompletion(query, local.completion)
             }
             if (!incognito) {
-                delay(40)
+                delay(REMOTE_SUGGESTION_PAUSE_MS)
                 val remote = remoteSuggestions(browser, query)
                 if (remote.queries.isNotEmpty() || remote.sites.isNotEmpty()) {
                     val merged = browser.store.suggest(query, options(browser, selected?.id, selected?.url, preventInline, remote), token)

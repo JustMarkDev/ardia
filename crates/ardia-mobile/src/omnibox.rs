@@ -1,31 +1,30 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
+use std::time::Instant;
 
 use ardia_mobile_store::history::HistoryRow;
 use ardia_omnibox::bangs::Bangs;
-use ardia_omnibox::engines::{
-    CustomSearchEngine, SearchEngine, all_engines, engine_by_id, parse_remote_suggestions,
-};
+use ardia_omnibox::engines::{CustomSearchEngine, SearchEngine, all_engines, engine_by_id};
 use ardia_omnibox::safety::{LONGEST_QUERY, clamp_text};
 use ardia_omnibox::suggest::{
     IncrementalIndex, OpenTabRow, PageRow, SuggestOptions as InnerOptions,
     Suggestion as InnerSuggestion, build_suggestions,
 };
+use ardia_omnibox::suggest_pace::SuggestPacer;
 use ardia_omnibox::url::{InputKind as InnerKind, classify, resolve_input};
-use ardia_omnibox::{Millis, SuggestRequest, TabId};
+use ardia_omnibox::{Millis, TabId};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use crate::cancel::CancelToken;
 use crate::core::Inner;
 use crate::error::{CoreError, CoreResult, InvalidReason};
+use crate::remote_suggestions::MOST_REMOTE;
 
-const LONGEST_REMOTE_BODY: usize = 256 * 1024;
 const LONGEST_BANGS_DOCUMENT: usize = 8 * 1024 * 1024;
 const INDEXED_HISTORY: u32 = 5000;
 const MOST_PATCHED_PAGES: usize = 32;
 const INDEXED_BOOKMARKS: u32 = 5000;
 const MOST_SUGGESTIONS: u32 = 20;
-const MOST_REMOTE: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CustomEngine {
@@ -192,6 +191,7 @@ pub(crate) struct OmniboxState {
     scheduled: AtomicBool,
     closed: AtomicBool,
     core: OnceLock<Weak<Inner>>,
+    suggest_pacer: Mutex<SuggestPacer>,
 }
 
 impl OmniboxState {
@@ -213,6 +213,7 @@ impl OmniboxState {
             scheduled: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             core: OnceLock::new(),
+            suggest_pacer: Mutex::default(),
         }
     }
 
@@ -494,43 +495,21 @@ impl Omnibox {
 
     #[must_use]
     pub fn remote_request(&self, query: String) -> Option<String> {
-        self.inner
-            .omnibox
-            .config
-            .read()
-            .engine
-            .suggest_request(&query)
-            .map(SuggestRequest::into_url)
+        let omnibox = &self.inner.omnibox;
+        let request = omnibox.config.read().engine.suggest_request(&query)?;
+        let resting = omnibox
+            .suggest_pacer
+            .lock()
+            .resting(request.url(), Instant::now());
+        (!resting).then(|| request.into_url())
     }
 
-    #[must_use]
-    pub fn parse_remote(&self, body: Vec<u8>) -> RemoteSuggestions {
-        if body.len() > LONGEST_REMOTE_BODY {
-            return RemoteSuggestions {
-                queries: Vec::new(),
-                sites: Vec::new(),
-            };
-        }
-        let text = String::from_utf8_lossy(&body);
-        let parsed = parse_remote_suggestions(&text);
-        RemoteSuggestions {
-            queries: parsed
-                .queries
-                .into_iter()
-                .take(MOST_REMOTE)
-                .map(|query| clamp_text(&query, LONGEST_QUERY))
-                .collect(),
-            sites: parsed
-                .sites
-                .into_iter()
-                .filter(|(url, _)| ardia_omnibox::safety::is_clean_url(url))
-                .take(MOST_REMOTE)
-                .map(|(url, title)| RemoteSite {
-                    url,
-                    title: ardia_omnibox::safety::clean_title(&title),
-                })
-                .collect(),
-        }
+    pub fn remote_answered(&self, url: String, status: u16) {
+        self.inner
+            .omnibox
+            .suggest_pacer
+            .lock()
+            .answered(&url, u64::from(status), Instant::now());
     }
 
     pub fn load_bangs(&self, document: Vec<u8>) -> CoreResult<Option<String>> {

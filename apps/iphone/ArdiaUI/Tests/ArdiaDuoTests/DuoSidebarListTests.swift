@@ -11,6 +11,7 @@ nonisolated private final class ScopedOmnibox: OmniboxServices, SpaceIdleSource 
   func resolve(_ text: String) -> String { base.resolve(text) }
   func currentEngine() -> OmniboxEngine { base.currentEngine() }
   func remoteRequest(_ query: String) -> String? { base.remoteRequest(query) }
+  func remoteAnswered(_ request: String, status: Int) { base.remoteAnswered(request, status: status) }
   func parseRemote(_ body: Data) -> OmniboxRemote { base.parseRemote(body) }
   func suggest(_ query: String, options: OmniboxSuggestOptions) async throws(CoreError) -> OmniboxResult { try await base.suggest(query, options: options) }
   func forgetSearch(_ query: String) async throws(CoreError) { try await base.forgetSearch(query) }

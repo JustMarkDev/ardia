@@ -33,6 +33,10 @@ public nonisolated final class LiveOmnibox: OmniboxServices, SpaceIdleSource {
     return runtime.client?.omnibox.remoteRequest(query: query)
   }
 
+  public func remoteAnswered(_ request: String, status: Int) {
+    runtime.client?.omnibox.remoteAnswered(url: request, status: UInt16(clamping: status))
+  }
+
   public func parseRemote(_ body: Data) -> OmniboxRemote {
     guard let client = runtime.client else { return .none }
     return CoreMapping.remote(client.omnibox.parseRemote(body: body))

@@ -341,7 +341,14 @@ public final class SearchQuery {
     try await sleep(SearchTiming.remoteDebounce)
     guard current == generation, !incognito else { return }
     remoteFetches += 1
-    let body = try await fetcher.fetch(url, limit: SearchTiming.longestRemoteBody, timeout: SearchTiming.remoteTimeout)
+    let body: Data
+    do {
+      body = try await fetcher.fetch(url, limit: SearchTiming.longestRemoteBody, timeout: SearchTiming.remoteTimeout)
+      omnibox.remoteAnswered(request, status: 200)
+    } catch SuggestionFetchError.badStatus(let status) {
+      omnibox.remoteAnswered(request, status: status)
+      return
+    }
     try Task.checkCancellation()
     guard body.count <= SearchTiming.longestRemoteBody, current == generation, !incognito else { return }
     let remote = omnibox.parseRemote(body)
@@ -475,6 +482,7 @@ nonisolated final class FallbackOmnibox: OmniboxServices {
 
   func currentEngine() -> OmniboxEngine { OmniboxEngine(id: "google", name: "Google") }
   func remoteRequest(_ query: String) -> String? { nil }
+  func remoteAnswered(_ request: String, status: Int) {}
   func parseRemote(_ body: Data) -> OmniboxRemote { .none }
 
   func suggest(_ query: String, options: OmniboxSuggestOptions) async throws(CoreError) -> OmniboxResult {

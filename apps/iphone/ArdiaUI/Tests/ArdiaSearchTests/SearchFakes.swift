@@ -45,6 +45,7 @@ nonisolated final class FakeOmnibox: OmniboxServices {
     var warmCalls: [Call] = []
     var cancelled: [String] = []
     var forgotten: [String] = []
+    var answered: [Int] = []
     var held: Set<String> = []
     var releases: [String: CheckedContinuation<Void, Never>] = [:]
   }
@@ -76,6 +77,7 @@ nonisolated final class FakeOmnibox: OmniboxServices {
   var warmCalls: [Call] { state.withLock { $0.warmCalls } }
   var cancelled: [String] { state.withLock { $0.cancelled } }
   var forgotten: [String] { state.withLock { $0.forgotten } }
+  var answered: [Int] { state.withLock { $0.answered } }
 
   func hold(_ query: String) { state.withLock { _ = $0.held.insert(query) } }
 
@@ -107,6 +109,8 @@ nonisolated final class FakeOmnibox: OmniboxServices {
   func remoteRequest(_ query: String) -> String? {
     "https://suggest.example/?q=" + (query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")
   }
+
+  func remoteAnswered(_ request: String, status: Int) { state.withLock { $0.answered.append(status) } }
 
   func parseRemote(_ body: Data) -> OmniboxRemote {
     let words = String(decoding: body, as: UTF8.self).split(separator: ",").map(String.init)
@@ -172,15 +176,18 @@ nonisolated final class FakeOmnibox: OmniboxServices {
 nonisolated final class FakeFetcher: SuggestionFetching {
   private let state = Mutex<[(URL, Int)]>([])
   let body: Data
+  let status: Int
 
-  init(body: Data = Data("alpha,beta".utf8)) {
+  init(body: Data = Data("alpha,beta".utf8), status: Int = 200) {
     self.body = body
+    self.status = status
   }
 
   var requests: [(URL, Int)] { state.withLock { $0 } }
 
   func fetch(_ url: URL, limit: Int, timeout: Duration) async throws -> Data {
     state.withLock { $0.append((url, limit)) }
+    guard status == 200 else { throw SuggestionFetchError.badStatus(status) }
     guard body.count <= limit else { throw SuggestionFetchError.tooLarge }
     return body
   }

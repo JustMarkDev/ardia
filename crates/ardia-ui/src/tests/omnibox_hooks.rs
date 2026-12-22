@@ -485,7 +485,16 @@ fn engine_rows(items: &[Suggestion]) -> Vec<String> {
         .collect()
 }
 
-fn last_engine_ask(browser: &Browser) -> SuggestionAsk {
+pub(super) fn let_typing_pause(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(
+            crate::omnibox::provider_queries::REMOTE_DEBOUNCE_MS,
+        ));
+    cx.run_until_parked();
+}
+
+fn last_engine_ask(browser: &Browser, cx: &mut TestAppContext) -> SuggestionAsk {
+    let_typing_pause(cx);
     browser
         .host
         .take_suggestion_asks()
@@ -499,7 +508,8 @@ fn reply(cx: &mut TestAppContext, ask: SuggestionAsk, body: Option<&str>) {
 }
 
 pub(super) fn answer_engine(browser: &Browser, cx: &mut TestAppContext, body: &str) {
-    reply(cx, last_engine_ask(browser), Some(body));
+    let ask = last_engine_ask(browser, cx);
+    reply(cx, ask, Some(body));
 }
 
 fn hover_rows(browser: &Browser, cx: &mut TestAppContext, over: bool) {
@@ -507,6 +517,32 @@ fn hover_rows(browser: &Browser, cx: &mut TestAppContext, over: bool) {
         view.panel_msg(PanelMsg::RowsHovered(over), window, cx)
     });
     cx.run_until_parked();
+}
+
+#[gpui::test]
+fn typing_a_word_asks_the_engine_once_and_the_next_letter_drops_the_request_on_its_way(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open(cx);
+    browser.keys(cx, "cmd-l");
+    browser.host.take_suggestion_asks();
+    for letter in ["w", "e", "a", "t", "h", "e", "r"] {
+        browser.typed(cx, letter);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(60));
+        cx.run_until_parked();
+    }
+    let_typing_pause(cx);
+    let asks = browser.host.take_suggestion_asks();
+    let urls: Vec<&str> = asks.iter().map(|ask| ask.url.as_str()).collect();
+    assert_eq!(urls.len(), 1, "one request for the word: {urls:?}");
+    assert!(urls[0].contains("weather"), "{urls:?}");
+    assert!(!asks[0].answer.is_canceled());
+    browser.typed(cx, "s");
+    assert!(
+        asks[0].answer.is_canceled(),
+        "a newer letter stops the request on its way"
+    );
 }
 
 #[gpui::test]
@@ -581,10 +617,10 @@ fn an_older_engine_reply_never_overwrites_a_newer_one(cx: &mut TestAppContext) {
         |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "cat");
-    let first = last_engine_ask(&browser);
+    let first = last_engine_ask(&browser, cx);
     browser.keys(cx, "backspace backspace backspace");
     browser.typed(cx, "cat");
-    let second = last_engine_ask(&browser);
+    let second = last_engine_ask(&browser, cx);
     reply(cx, second, Some(r#"["cat",["cat second"]]"#));
     assert_eq!(rows(cx), ["cat second"]);
     reply(cx, first, Some(r#"["cat",["cat first"]]"#));
@@ -602,12 +638,12 @@ fn an_engine_reply_from_before_the_bar_reopened_is_ignored(cx: &mut TestAppConte
         |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "cat");
-    let before_close = last_engine_ask(&browser);
+    let before_close = last_engine_ask(&browser, cx);
     browser.keys(cx, "escape");
     assert!(!browser.view(cx, |view| view.panel.is_open()));
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "cat");
-    let after_reopen = last_engine_ask(&browser);
+    let after_reopen = last_engine_ask(&browser, cx);
     reply(cx, before_close, Some(r#"["cat",["cat before close"]]"#));
     assert!(
         rows(cx).is_empty(),
@@ -627,7 +663,8 @@ fn engine_suggestions_go_when_the_latest_reply_fails(cx: &mut TestAppContext) {
     answer_engine(&browser, cx, r#"["githu",["github desktop"]]"#);
     assert_eq!(rows(cx), ["github desktop"]);
     browser.typed(cx, "b");
-    reply(cx, last_engine_ask(&browser), None);
+    let ask = last_engine_ask(&browser, cx);
+    reply(cx, ask, None);
     assert!(
         rows(cx).is_empty(),
         "an empty reply clears the old query's rows"
@@ -637,7 +674,7 @@ fn engine_suggestions_go_when_the_latest_reply_fails(cx: &mut TestAppContext) {
     assert_eq!(rows(cx), ["github desktop"]);
     hover_rows(&browser, cx, true);
     browser.typed(cx, "b");
-    drop(last_engine_ask(&browser));
+    drop(last_engine_ask(&browser, cx));
     cx.run_until_parked();
     assert!(
         rows(cx).is_empty(),
@@ -673,10 +710,10 @@ fn an_older_failed_reply_never_clears_newer_rows(cx: &mut TestAppContext) {
         |cx: &mut TestAppContext| browser.view(cx, |view| engine_rows(&view.panel.result.items));
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "cat");
-    let first = last_engine_ask(&browser);
+    let first = last_engine_ask(&browser, cx);
     browser.keys(cx, "backspace backspace backspace");
     browser.typed(cx, "cat");
-    let second = last_engine_ask(&browser);
+    let second = last_engine_ask(&browser, cx);
     reply(cx, second, Some(r#"["cat",["cat second"]]"#));
     assert_eq!(rows(cx), ["cat second"]);
     reply(cx, first, None);

@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use ardia_state::ntp_extras::{self, NtpExtras, NtpExtrasChange};
 use ardia_state::omnibox::SuggestRequest;
+use ardia_state::omnibox::suggest_pace::{Turn, refused};
 use ardia_state::persistence::DataDir;
 use ardia_state::store::now_ms;
 use ardia_state::{ProfileId, ntp_extras::TelemetryChoice};
@@ -15,7 +16,6 @@ use ardia_telemetry::{AskPlacement, SharingSource};
 use crate::coordinator::AppCoordinator;
 
 const SESSION_DOC: &str = "session.json";
-const BLOCKED_STATUS: [u64; 2] = [403, 429];
 
 struct Store {
     dir: PathBuf,
@@ -183,10 +183,7 @@ pub fn set_sharing(dir: &Path, on: bool, source: SharingSource, placement: Optio
 
 pub fn suggestion_body(reply: &Value) -> Option<String> {
     let status = reply.get("status").and_then(Value::as_u64)?;
-    if reply.get("stopped").and_then(Value::as_bool) == Some(true)
-        || status != 200
-        || BLOCKED_STATUS.contains(&status)
-    {
+    if reply.get("stopped").and_then(Value::as_bool) == Some(true) || status != 200 {
         return None;
     }
     reply
@@ -215,14 +212,38 @@ impl AppCoordinator {
         let engine_profile = self.engine_profile(profile);
         let profile = profile.clone();
         let me = self.weak();
-        let id = NEXT_SUGGEST.fetch_add(1, Ordering::Relaxed);
-        let call = engine.call_service(
-            "ac_search_suggest",
-            &folder,
-            &json!({ "url": request.url(), "id": id }).to_string(),
-        );
         let consent = crate::counted::token();
+        let (pacer, clock) = (self.suggest_pacer.clone(), self.clock());
         self.spawn(async move {
+            loop {
+                let turn = pacer.lock().turn(request.url(), clock.now());
+                let due = match turn {
+                    Turn::Now => break,
+                    Turn::At(due) => due,
+                    Turn::Resting => {
+                        crate::telemetry_events::note_search_suggest(
+                            crate::telemetry_events::SuggestOutcome::Throttled,
+                            consent.as_ref(),
+                        );
+                        let _ = answer.send(None);
+                        return;
+                    }
+                };
+                let rested = Box::pin(clock.sleep_until("search-suggest-gap", due));
+                let dropped = Box::pin(answer.cancellation());
+                if !matches!(
+                    futures::future::select(dropped, rested).await,
+                    futures::future::Either::Right((Ok(()), _))
+                ) {
+                    return;
+                }
+            }
+            let id = NEXT_SUGGEST.fetch_add(1, Ordering::Relaxed);
+            let call = engine.call_service(
+                "ac_search_suggest",
+                &folder,
+                &json!({ "url": request.url(), "id": id }).to_string(),
+            );
             let finished = {
                 let dropped = answer.cancellation();
                 match futures::future::select(Box::pin(dropped), Box::pin(call)).await {
@@ -264,12 +285,9 @@ impl AppCoordinator {
                 let net_error = settled
                     .and_then(|r| r.get("netError").and_then(Value::as_i64))
                     .unwrap_or(0);
+                pacer.lock().answered(request.url(), status, clock.now());
                 crate::telemetry_events::note_search_suggest(
-                    crate::telemetry_events::suggest_outcome(
-                        status,
-                        net_error,
-                        BLOCKED_STATUS.contains(&status),
-                    ),
+                    crate::telemetry_events::suggest_outcome(status, net_error, refused(status)),
                     consent.as_ref(),
                 );
             }
@@ -442,5 +460,115 @@ mod tests {
                 .stale_profile_recoveries
                 .contains_key(&profile)
         );
+    }
+
+    const GOOGLE: usize = 0;
+    const BING: usize = 1;
+
+    struct SuggestRun {
+        world: crate::tab_lifecycle::tests::World,
+        status: std::sync::Arc<AtomicU64>,
+        sent: std::sync::Arc<Mutex<Vec<String>>>,
+        passed: std::sync::Arc<AtomicU64>,
+    }
+
+    impl SuggestRun {
+        fn new() -> Self {
+            let world = crate::tab_lifecycle::tests::World::new(1);
+            let start = std::time::Instant::now();
+            let passed = std::sync::Arc::new(AtomicU64::new(0));
+            let reading = passed.clone();
+            world.app.set_clock(move || {
+                start + std::time::Duration::from_millis(reading.load(Ordering::Relaxed))
+            });
+            let status = std::sync::Arc::new(AtomicU64::new(200));
+            let sent = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let (answered, asked) = (status.clone(), sent.clone());
+            world
+                .engine
+                .set_service_handler("ac_search_suggest", move |_, request| {
+                    let url = request["url"].as_str().unwrap_or_default();
+                    let (host, typed) = (url.split('/').nth(2), url.rsplit('=').next());
+                    asked.lock().push(format!(
+                        "{} {}",
+                        host.unwrap_or_default(),
+                        typed.unwrap_or_default()
+                    ));
+                    Ok(json!({ "status": answered.load(Ordering::Relaxed), "body": "[\"a\", []]" }))
+                });
+            Self {
+                world,
+                status,
+                sent,
+                passed,
+            }
+        }
+
+        fn ask(
+            &self,
+            engine: usize,
+            typed: &str,
+        ) -> futures::channel::oneshot::Receiver<Option<String>> {
+            let request = ardia_state::omnibox::built_in_engines()[engine]
+                .suggest_request(typed)
+                .expect("a request");
+            let reply = self
+                .world
+                .app
+                .fetch_search_suggestions(&ProfileId::default_profile(), request);
+            self.world.pump();
+            reply
+        }
+
+        fn wait(&self, ms: u64) {
+            self.passed.fetch_add(ms, Ordering::Relaxed);
+            self.world.app.clock().moved();
+            self.world.app.poll_parked();
+            self.world.pump();
+        }
+
+        fn sent(&self) -> Vec<String> {
+            std::mem::take(&mut self.sent.lock())
+        }
+    }
+
+    #[test]
+    fn requests_to_one_engine_keep_apart_and_a_dropped_one_is_never_sent() {
+        let run = SuggestRun::new();
+        let mut first = run.ask(GOOGLE, "w");
+        assert!(matches!(first.try_recv(), Ok(Some(Some(_)))));
+        for typed in ["we", "wea", "weat"] {
+            drop(run.ask(GOOGLE, typed));
+            run.wait(60);
+        }
+        let mut last = run.ask(GOOGLE, "weath");
+        let _other = run.ask(BING, "weath");
+        assert_eq!(run.sent(), ["www.google.com w", "api.bing.com weath"]);
+        run.wait(250);
+        assert_eq!(run.sent(), ["www.google.com weath"]);
+        assert!(matches!(last.try_recv(), Ok(Some(Some(_)))));
+    }
+
+    #[test]
+    fn an_engine_that_refuses_is_left_alone_for_longer_each_time() {
+        let run = SuggestRun::new();
+        for (status, rest) in [(429, 30_000), (403, 60_000), (429, 120_000)] {
+            run.status.store(status, Ordering::Relaxed);
+            let _refused = run.ask(GOOGLE, "a");
+            assert_eq!(run.sent().len(), 1, "asked once the rest is over");
+            run.wait(rest - 1);
+            let mut held = run.ask(GOOGLE, "ab");
+            assert!(run.sent().is_empty(), "sent during a {rest} ms rest");
+            assert_eq!(held.try_recv(), Ok(Some(None)));
+            let _other = run.ask(BING, "ab");
+            assert_eq!(run.sent().len(), 1, "another engine is still asked");
+            run.wait(1);
+        }
+        run.wait(120_000);
+        run.status.store(200, Ordering::Relaxed);
+        let _answered = run.ask(GOOGLE, "a");
+        run.wait(1_000);
+        let _next = run.ask(GOOGLE, "ab");
+        assert_eq!(run.sent().len(), 2, "an answer ends the rest");
     }
 }

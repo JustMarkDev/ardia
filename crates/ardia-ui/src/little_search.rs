@@ -13,7 +13,9 @@ use gpui::{
 use crate::host::UiHost;
 use crate::look::{Look, ui_font};
 use crate::omnibox::labels::{clip_row_text, suggestion_labels};
-use crate::omnibox::provider_queries::{discover_providers, query_providers, window_profile};
+use crate::omnibox::provider_queries::{
+    discover_providers, query_engine, query_providers, window_profile,
+};
 use crate::omnibox::{
     CommandPanel, Disposition, IndexReady, Outcome, PanelKey, PanelRequest, SUGGESTION_LIMIT,
     Variant,
@@ -415,31 +417,29 @@ impl LittleSearchView {
 
     fn request_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = Arc::clone(&self.state);
-        let Some(ask) = self.panel.begin_remote(&state, &self.window_id) else {
-            return;
-        };
-        let reply = self
-            .host
-            .search_suggestions(ask.profile.clone(), ask.request.clone());
-        cx.spawn_in(window, async move |view, cx| {
-            let body = reply.await.ok().flatten();
-            let _ = view.update_in(cx, |this, _, cx| {
+        query_engine(
+            &self.host,
+            &state,
+            &self.window_id,
+            &mut self.panel,
+            window,
+            cx,
+            |this: &mut Self, ask, body, cx| {
                 if this.dismissed {
                     return;
                 }
                 let state = Arc::clone(&this.state);
                 this.panel.take_remote(
-                    &ask,
-                    body.as_deref(),
+                    ask,
+                    body,
                     &state,
                     &this.window_id,
                     ardia_state::store::now_ms(),
                     cx,
                 );
                 cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     fn request_providers(&mut self, window: &mut Window, cx: &mut Context<Self>) {

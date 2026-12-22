@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use ardia_state::omnibox::SuggestRequest;
 use ardia_state::omnibox::providers::{PluginProvider, ProviderRow};
 use ardia_state::{BrowserState, ProfileId, WindowId};
 use futures::FutureExt as _;
@@ -33,6 +34,62 @@ pub fn window_profile(state: &BrowserState, window: &WindowId) -> ProfileId {
         .window(window.as_str())
         .map(|w| w.profile_id.clone())
         .unwrap_or_else(|| state.last_active_profile())
+}
+
+pub struct RemoteAsk {
+    pub profile: ProfileId,
+    pub request: SuggestRequest,
+    pub key: String,
+    pub round: u64,
+}
+
+impl CommandPanel {
+    pub(crate) fn begin_remote(
+        &mut self,
+        state: &BrowserState,
+        window: &WindowId,
+    ) -> Option<RemoteAsk> {
+        self.cancel_remote();
+        let (profile, request, key) = self.remote_request(state, window)?;
+        Some(RemoteAsk {
+            profile,
+            request,
+            key,
+            round: self.remote_round,
+        })
+    }
+
+    pub(super) fn cancel_remote(&mut self) {
+        self.remote_round = self.remote_round.wrapping_add(1);
+        self.remote_task = None;
+    }
+}
+
+pub fn query_engine<V: 'static>(
+    host: &Arc<dyn UiHost>,
+    state: &BrowserState,
+    window_id: &WindowId,
+    panel: &mut CommandPanel,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    deliver: impl FnOnce(&mut V, &RemoteAsk, Option<&str>, &mut Context<V>) + 'static,
+) {
+    let Some(ask) = panel.begin_remote(state, window_id) else {
+        return;
+    };
+    let host = Arc::clone(host);
+    let task = cx.spawn_in(window, async move |view, cx| {
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(REMOTE_DEBOUNCE_MS))
+            .await;
+        let body = host
+            .search_suggestions(ask.profile.clone(), ask.request.clone())
+            .await
+            .ok()
+            .flatten();
+        let _ = view.update(cx, |view, cx| deliver(view, &ask, body.as_deref(), cx));
+    });
+    panel.remote_task = Some(task);
 }
 
 pub fn query_providers<V: 'static>(

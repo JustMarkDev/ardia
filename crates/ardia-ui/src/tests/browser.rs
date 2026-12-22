@@ -945,6 +945,7 @@ fn custom_site_search_tab_to_search_uses_site_url_while_keeping_google_default(
         }]),
     );
     b.typed(cx, "prshv.com");
+    super::omnibox_hooks::let_typing_pause(cx);
     assert!(
         !b.host.take_suggestion_asks().is_empty(),
         "typing outside a scope asks the default engine"
@@ -957,7 +958,7 @@ fn custom_site_search_tab_to_search_uses_site_url_while_keeping_google_default(
     assert_eq!(scope.brand_color.as_deref(), Some("#6366F1"));
     b.host.take_suggestion_asks();
     b.typed(cx, "test xyz");
-    cx.run_until_parked();
+    super::omnibox_hooks::let_typing_pause(cx);
     let leaked: Vec<String> = b
         .host
         .take_suggestion_asks()

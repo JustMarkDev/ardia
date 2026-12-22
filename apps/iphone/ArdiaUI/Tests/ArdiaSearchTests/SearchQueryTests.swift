@@ -106,6 +106,16 @@ struct SearchQueryTests {
     #expect(fetcher.requests.count == 1)
   }
 
+  @Test(arguments: [200, 429]) func `the core hears how the search engine answered`(status: Int) async {
+    let omnibox = FakeOmnibox(remote: true, warm: true)
+    let query = makeQuery(omnibox: omnibox, fetcher: FakeFetcher(status: status))
+    query.update("swift")
+    await settle { sleeper.pending == 1 }
+    sleeper.advance()
+    await settle { !omnibox.answered.isEmpty }
+    #expect(omnibox.answered == [status])
+  }
+
   @Test func `typing over a warm hit cancels its pending remote fetch`() async {
     let omnibox = FakeOmnibox(remote: true, warm: true)
     let fetcher = FakeFetcher()

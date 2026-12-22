@@ -62,6 +62,8 @@ public nonisolated final class PreviewOmnibox: OmniboxServices {
     remoteSuggestionsEnabled ? "https://suggest.example/complete?q=" + (query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "") : nil
   }
 
+  public func remoteAnswered(_ request: String, status: Int) {}
+
   public func parseRemote(_ body: Data) -> OmniboxRemote {
     guard body.count <= 256 * 1024,
       let array = try? JSONSerialization.jsonObject(with: body) as? [Any],

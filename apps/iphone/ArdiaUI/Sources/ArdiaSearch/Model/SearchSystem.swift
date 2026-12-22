@@ -13,7 +13,8 @@ nonisolated public protocol PasteboardReading: Sendable {
 }
 
 nonisolated public enum SuggestionFetchError: Error {
-  case badStatus
+  case insecure
+  case badStatus(Int)
   case tooLarge
 }
 
@@ -30,11 +31,12 @@ nonisolated public struct URLSessionSuggestionFetcher: SuggestionFetching {
   }
 
   public func fetch(_ url: URL, limit: Int, timeout: Duration) async throws -> Data {
-    guard url.scheme == "https" else { throw SuggestionFetchError.badStatus }
+    guard url.scheme == "https" else { throw SuggestionFetchError.insecure }
     var request = URLRequest(url: url)
     request.timeoutInterval = Double(timeout.components.seconds)
     let (bytes, response) = try await session.bytes(for: request)
-    guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw SuggestionFetchError.badStatus }
+    guard let http = response as? HTTPURLResponse else { throw SuggestionFetchError.badStatus(0) }
+    guard http.statusCode == 200 else { throw SuggestionFetchError.badStatus(http.statusCode) }
     if http.expectedContentLength > Int64(limit) { throw SuggestionFetchError.tooLarge }
     var data = Data()
     data.reserveCapacity(min(Int(max(http.expectedContentLength, 0)), limit))

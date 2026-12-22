@@ -186,6 +186,7 @@ public nonisolated protocol OmniboxServices: AnyObject, Sendable {
   func resolve(_ text: String) -> String
   func currentEngine() -> OmniboxEngine
   func remoteRequest(_ query: String) -> String?
+  func remoteAnswered(_ request: String, status: Int)
   func parseRemote(_ body: Data) -> OmniboxRemote
   func suggestWarm(_ query: String, options: OmniboxSuggestOptions) -> OmniboxResult?
   func suggest(_ query: String, options: OmniboxSuggestOptions) async throws(CoreError) -> OmniboxResult

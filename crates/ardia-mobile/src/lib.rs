@@ -41,6 +41,7 @@ mod library;
 mod logging;
 mod omnibox;
 mod remote;
+mod remote_suggestions;
 mod site_searches;
 mod sync;
 mod sync_remote;

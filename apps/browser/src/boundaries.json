@@ -3840,8 +3840,8 @@
       "source": "search-engine",
       "guard": "Suggestion replies over 256 KiB are dropped unparsed; at most 20 queries and 20 sites are kept, queries are clamped to the query limit, site URLs must be clean and titles are cleaned before they reach the omnibox",
       "checks": [
-        "crates/ardia-mobile/src/omnibox.rs#const LONGEST_REMOTE_BODY",
-        "crates/ardia-mobile/src/omnibox.rs#pub fn parse_remote("
+        "crates/ardia-mobile/src/remote_suggestions.rs#const LONGEST_REMOTE_BODY",
+        "crates/ardia-mobile/src/remote_suggestions.rs#pub fn parse_remote("
       ],
       "detected": false
     },

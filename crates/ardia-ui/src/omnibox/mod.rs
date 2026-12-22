@@ -256,6 +256,7 @@ pub struct CommandPanel {
     remote_sites: Vec<(String, String)>,
     remote_for: String,
     remote_round: u64,
+    remote_task: Option<gpui::Task<()>>,
     typed: String,
     edited: bool,
     completion: String,
@@ -517,6 +518,7 @@ impl CommandPanel {
             remote_sites: Vec::new(),
             remote_for: String::new(),
             remote_round: 0,
+            remote_task: None,
             typed: String::new(),
             edited: false,
             completion: String::new(),
@@ -648,7 +650,7 @@ impl CommandPanel {
         self.provider_enter = None;
         self.remote_sites.clear();
         self.remote_for.clear();
-        self.remote_round = self.remote_round.wrapping_add(1);
+        self.cancel_remote();
         self.shown_rows_key = None;
         self.waiting_rows = None;
         self.hosts = None;
@@ -1691,20 +1693,9 @@ impl CommandPanel {
         Some((profile, request, self.remote_key()))
     }
 
-    pub fn begin_remote(&mut self, state: &BrowserState, window: &WindowId) -> Option<RemoteAsk> {
-        self.remote_round = self.remote_round.wrapping_add(1);
-        let (profile, request, key) = self.remote_request(state, window)?;
-        Some(RemoteAsk {
-            profile,
-            request,
-            key,
-            round: self.remote_round,
-        })
-    }
-
     pub fn take_remote(
         &mut self,
-        ask: &RemoteAsk,
+        ask: &provider_queries::RemoteAsk,
         body: Option<&str>,
         state: &BrowserState,
         window: &WindowId,
@@ -1773,13 +1764,6 @@ impl CommandPanel {
         self.shown_offer()
             .map(|scope| format!("Search {}  ⇥", scope.name))
     }
-}
-
-pub struct RemoteAsk {
-    pub profile: ardia_state::ProfileId,
-    pub request: SuggestRequest,
-    pub key: String,
-    pub round: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -22,6 +22,7 @@ pub mod providers;
 pub mod safety;
 pub mod site_search;
 pub mod suggest;
+pub mod suggest_pace;
 mod suggest_request;
 pub mod typed_redirects;
 pub mod url;

@@ -30,6 +30,7 @@ nonisolated final class SiteSearchOmnibox: OmniboxServices {
   func resolve(_ text: String) -> String { "" }
   func currentEngine() -> OmniboxEngine { OmniboxEngine(id: "example", name: "Example") }
   func remoteRequest(_ query: String) -> String? { nil }
+  func remoteAnswered(_ request: String, status: Int) {}
   func parseRemote(_ body: Data) -> OmniboxRemote { .none }
   func suggest(_ query: String, options: OmniboxSuggestOptions) async throws(CoreError) -> OmniboxResult { .empty }
   func idle(limit: Int) async -> OmniboxIdle { .empty }
