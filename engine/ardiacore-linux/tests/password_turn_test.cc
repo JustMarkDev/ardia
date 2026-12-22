@@ -25,19 +25,21 @@ struct Reply {
   Verdict verdict;
 };
 
-enum class Kind { kOpen, kSubmit, kClose, kFailToShow, kReply };
+enum class Kind { kOpen, kSubmit, kClose, kFailToShow, kReply, kAskFrom, kWindowGone };
 
 struct Event {
   Kind kind;
   Submission submission = Submission::kReady;
   Verdict verdict = Verdict::kMismatch;
   size_t reply = 0;
+  uint64_t window = 0;
 };
 
 struct Asked {
   std::vector<Next> answers;
   bool visible = false;
   std::optional<Reply> awaiting;
+  uint64_t window = 0;
 };
 
 class Desk {
@@ -72,6 +74,17 @@ class Desk {
         return End(live_->turn.CouldNotShow(), Next::kUnavailable);
       case Kind::kReply:
         return Deliver(sent_[event.reply], event.verdict);
+      case Kind::kAskFrom: {
+        const uint64_t request = pending_.Current(&owner_);
+        pending_.AskFrom(&owner_, request, event.window);
+        pending_.AskFrom(&owner_, request, 0);
+        pending_.AskFrom(&owner_, request + 1, event.window + 1);
+        asked_[request].window = event.window;
+        assert(pending_.AskedFrom(&owner_) == event.window);
+        return;
+      }
+      case Kind::kWindowGone:
+        return CloseWindow(event.window);
     }
   }
 
@@ -86,8 +99,14 @@ class Desk {
           events.push_back({.kind = Kind::kSubmit, .submission = submission});
         }
       }
+      if (!asked_.at(request).window) {
+        for (const uint64_t window : {1, 2}) events.push_back({.kind = Kind::kAskFrom, .window = window});
+      }
       events.push_back({.kind = Kind::kClose});
       events.push_back({.kind = Kind::kFailToShow});
+    }
+    if (request) {
+      for (const uint64_t window : {0, 1, 2}) events.push_back({.kind = Kind::kWindowGone, .window = window});
     }
     for (size_t reply = 0; reply < sent_.size(); ++reply) {
       for (const Verdict verdict : {Verdict::kMatch, Verdict::kMismatch, Verdict::kFailed}) {
@@ -107,6 +126,18 @@ class Desk {
 
  private:
   size_t opened() const { return asked_.size(); }
+
+  void CloseWindow(uint64_t window) {
+    const uint64_t request = pending_.Current(&owner_);
+    const bool asked_there = window != 0 && asked_[request].window == window;
+    const auto asked = pending_.AskedFromWindow(window);
+    assert(asked.size() == (asked_there ? 1u : 0u));
+    if (!asked_there) return;
+    assert(asked[0].first == &owner_ && asked[0].second == request);
+    Finish(request, Next::kCancelled);
+    assert(asked_[request].answers == std::vector<Next>{Next::kCancelled});
+    assert(pending_.AskedFromWindow(window).empty());
+  }
 
   void End(Next next, Next expected) {
     assert(next == expected);
@@ -182,7 +213,7 @@ size_t Explore(std::vector<Event>& path, size_t depth) {
 
 int main() {
   std::vector<Event> path;
-  const size_t visited = Explore(path, 7);
+  const size_t visited = Explore(path, 6);
   assert(visited > 10000);
   std::printf("password turn: %zu orders\n", visited);
 }

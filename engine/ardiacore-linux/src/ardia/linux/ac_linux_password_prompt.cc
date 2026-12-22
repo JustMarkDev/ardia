@@ -11,6 +11,8 @@
 #include "ardia/linux/ac_linux_password_field.h"
 #include "ardia/linux/ac_linux_password_turn.h"
 #include "ardia/linux/ac_linux_secret_text.h"
+#include "ardia/linux/ac_linux_wayland_host.h"
+#include "ardia/linux/ac_linux_x11_host.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -68,6 +70,7 @@ std::string WaitText(int64_t wait_ms) {
 }
 
 void Finish(Profile* profile, uint64_t request, Next next);
+ardiacore::LinuxDialogParent ParentInApp(Profile* profile, uint64_t request);
 
 FallbackAnswer AnswerFor(Next next) {
   switch (next) {
@@ -155,7 +158,14 @@ class Confirmation : public views::WidgetObserver {
     observation_.Observe(widget_.get());
     widget_->MakeCloseSynchronous(
         base::BindOnce(&Confirmation::OnClose, weak_factory_.GetWeakPtr()));
+    if (!own_window) {
+      return widget_->Show();
+    }
+    const ardiacore::LinuxDialogParent asked_from = ParentInApp(profile_, request_);
+    const gfx::NativeWindow dialog = widget_->GetNativeWindow();
+    ardiacore::linux_app::SetX11DialogParent(dialog, asked_from.window);
     widget_->Show();
+    ardiacore::linux_app::SetWaylandDialogParent(dialog, asked_from.toplevel);
   }
 
   void OnWidgetDestroying(views::Widget* widget) override {
@@ -268,6 +278,13 @@ PendingPrompts<Profile, Confirmation>& Pending() {
   return *pending;
 }
 
+ardiacore::LinuxDialogParent ParentInApp(Profile* profile, uint64_t request) {
+  const ardiacore::LinuxDialogParent parent =
+      ardiacore::LinuxAppDialogParent(Pending().AskedFrom(profile));
+  Pending().AskFrom(profile, request, parent.window);
+  return parent;
+}
+
 void Finish(Profile* profile, uint64_t request, Next next) {
   std::unique_ptr<Confirmation> confirmation = Pending().Take(profile, request);
   if (!confirmation) {
@@ -301,6 +318,13 @@ bool Available() {
   return checker.probed && checker.helper && checker.user;
 }
 
+}
+
+void HostWindowGone(uint64_t window) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  for (const auto& [profile, request] : Pending().AskedFromWindow(window)) {
+    Finish(profile, request, Next::kCancelled);
+  }
 }
 
 void InstallReauthFallback() {

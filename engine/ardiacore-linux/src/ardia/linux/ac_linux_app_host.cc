@@ -50,6 +50,7 @@
 #include "ardia/linux/ac_linux_page_holes.h"
 #include "ardia/linux/ac_linux_page_media.h"
 #include "ardia/linux/ac_linux_page_shortcuts.h"
+#include "ardia/linux/ac_linux_password_prompt.h"
 #include "ardia/linux/ac_linux_tab_sleep.h"
 #include "ardia/linux/ac_linux_wayland_host.h"
 #include "ardia/linux/ac_linux_x11_host.h"
@@ -1021,6 +1022,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (!TheLifecycle().OnUiThread()) {
       return;
     }
+    ardia::linux_password::HostWindowGone(window_handle);
     keyboard_wanted_.erase(window_handle);
     extension_view_browsers_.erase(window_handle);
     automation_parents_.erase(window_handle);
@@ -1285,6 +1287,30 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
     return AskKeyQuestion("handleKey", hosted->second.parent, contents,
                           KeyEventDict(event, kind));
+  }
+
+  LinuxDialogParent DialogParent(uint64_t asked_from) {
+    base::DictValue question;
+    question.Set("question", "dialogParent");
+    if (asked_from != 0) {
+      question.Set("window", FormatDecimalUint64(asked_from));
+    }
+    const std::optional<std::string> answer_json = AskQuestion(question);
+    if (!answer_json) {
+      return {};
+    }
+    const std::optional<base::DictValue> answer =
+        base::JSONReader::ReadDict(*answer_json, base::JSON_PARSE_RFC);
+    if (!answer) {
+      return {};
+    }
+    const std::string* window = answer->FindString("window");
+    const std::string* toplevel = answer->FindString("toplevel");
+    return {
+        window ? ParseDecimalUint64(*window).value_or(0) : 0,
+        toplevel ? reinterpret_cast<void*>(static_cast<uintptr_t>(
+                       ParseDecimalUint64(*toplevel).value_or(0)))
+                 : nullptr};
   }
 
   bool AskKeyQuestion(const char* name,
@@ -3647,6 +3673,11 @@ void PageShortcutHandler::OnKeyEvent(ui::KeyEvent* event) {
 
 bool LinuxAppHostActive() {
   return LinuxAppLibraryMode();
+}
+
+LinuxDialogParent LinuxAppDialogParent(uint64_t asked_from) {
+  return LinuxAppLibraryMode() ? TheHost().DialogParent(asked_from)
+                               : LinuxDialogParent();
 }
 
 void PrepareLinuxAppHost() {

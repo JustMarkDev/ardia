@@ -153,6 +153,10 @@ impl HostPolicy for AppPolicy {
             })
     }
 
+    fn dialog_parent(&self) -> Option<u64> {
+        self.coordinator.upgrade()?.front_windows.lock().front()
+    }
+
     fn holds_terminate(&self) -> bool {
         self.coordinator
             .upgrade()

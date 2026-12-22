@@ -475,7 +475,7 @@ diff --git a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc b/ui/ozone/
 new file mode 100644
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
-@@ -0,0 +1,674 @@
+@@ -0,0 +1,687 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -501,6 +501,7 @@ new file mode 100644
 +#include "ui/gfx/geometry/vector2d_f.h"
 +#include "ui/ozone/platform/wayland/host/wayland_connection.h"
 +#include "ui/ozone/platform/wayland/host/wayland_surface.h"
++#include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
 +#include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
 +
 +void (*g_ardia_wayland_sync_failed)() = nullptr;
@@ -1144,6 +1145,18 @@ new file mode 100644
 +  }
 +}
 +
++void ArdiaWaylandSetDialogParent(gfx::AcceleratedWidget dialog,
++                                 void* parent_toplevel) {
++  WaylandWindow* window =
++      g_connection ? g_connection->window_manager()->GetWindow(dialog)
++                   : nullptr;
++  if (WaylandToplevelWindow* toplevel =
++          window ? window->AsWaylandToplevelWindow() : nullptr) {
++    toplevel->SetArdiaHostToplevel(
++        static_cast<struct xdg_toplevel*>(parent_toplevel));
++  }
++}
++
 +bool ArdiaWaylandHostedHasKeyboard(gfx::AcceleratedWidget widget) {
 +  WaylandHostedWindow* hosted = WaylandHostedWindow::FromWidget(widget);
 +  return hosted && hosted->wants_keyboard();
@@ -1152,7 +1165,7 @@ new file mode 100644
 +}
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,153 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1295,6 +1308,8 @@ new file mode 100644
 +void ArdiaWaylandHostedDismissPopups(gfx::AcceleratedWidget widget);
 +void ArdiaWaylandHostedSetKeyboard(gfx::AcceleratedWidget widget, bool wanted);
 +void ArdiaWaylandHostGone(void* host_surface);
++void ArdiaWaylandSetDialogParent(gfx::AcceleratedWidget dialog,
++                                 void* parent_toplevel);
 +bool ArdiaWaylandHostedHasKeyboard(gfx::AcceleratedWidget widget);
 +
 +}
@@ -1987,7 +2002,7 @@ new file mode 100644
    }
  
    UpdateWindowScale(false);
-@@ -461,6 +472,11 @@
+@@ -461,6 +472,17 @@
    SetSizeConstraints();
  }
  
@@ -1996,21 +2011,28 @@ new file mode 100644
 +  ardia_host_parent_ = std::move(host_parent);
 +}
 +
++void WaylandToplevelWindow::SetArdiaHostToplevel(struct xdg_toplevel* parent) {
++  if (xdg_toplevel_ && parent) {
++    xdg_toplevel_set_parent(xdg_toplevel_->wl_object(), parent);
++  }
++}
++
  void WaylandToplevelWindow::SetZOrderLevel(ZOrderLevel order) {
    // TODO(crbug.com/374244479): Linux/Wayland doesn't support zorder level.
    // Consider complete removal of that.
 --- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
 +++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
-@@ -156,6 +156,8 @@
+@@ -156,6 +156,9 @@
  
    // XdgSession::Observer:
    void OnSessionDestroying() override;
 +
 +  void SetArdiaHostParent(base::WeakPtr<WaylandWindow> host_parent);
++  void SetArdiaHostToplevel(struct xdg_toplevel* parent);
  
   private:
    // XdgToplevelSession instances are owned by toplevel windows, given their
-@@ -263,6 +265,8 @@
+@@ -263,6 +266,8 @@
  
    std::unique_ptr<XdgToplevel> xdg_toplevel_;
  

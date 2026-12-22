@@ -1,6 +1,7 @@
 #ifndef ARDIA_LINUX_AC_LINUX_APP_HOST_H_
 #define ARDIA_LINUX_AC_LINUX_APP_HOST_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -21,7 +22,13 @@ class ProfileDeletionHost;
 
 namespace ardiacore {
 
+struct LinuxDialogParent {
+  uint64_t window = 0;
+  void* toplevel = nullptr;
+};
+
 bool LinuxAppHostActive();
+LinuxDialogParent LinuxAppDialogParent(uint64_t asked_from);
 void PrepareLinuxAppHost();
 bool StartLinuxAppHost();
 void StopLinuxAppHost();

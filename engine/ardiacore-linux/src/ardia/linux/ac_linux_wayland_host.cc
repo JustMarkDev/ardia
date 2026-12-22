@@ -52,6 +52,8 @@ void ArdiaWaylandHostedSetGeometry(gfx::AcceleratedWidget widget,
                                    const gfx::Rect& logical_clip);
 void ArdiaWaylandHostedSetKeyboard(gfx::AcceleratedWidget widget, bool wanted);
 void ArdiaWaylandHostGone(void* host_surface);
+void ArdiaWaylandSetDialogParent(gfx::AcceleratedWidget dialog,
+                                 void* parent_toplevel);
 bool ArdiaWaylandHostedHasKeyboard(gfx::AcceleratedWidget widget);
 bool ArdiaWaylandHostedHasKeyboardFocus(gfx::AcceleratedWidget widget);
 }
@@ -240,6 +242,14 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
   return true;
 #else
   return false;
+#endif
+}
+
+void SetWaylandDialogParent(gfx::NativeWindow dialog, void* parent_toplevel) {
+#if BUILDFLAG(SUPPORTS_OZONE_WAYLAND)
+  if (IsRunningOnWayland() && parent_toplevel) {
+    ui::ArdiaWaylandSetDialogParent(WidgetOfNative(dialog), parent_toplevel);
+  }
 #endif
 }
 

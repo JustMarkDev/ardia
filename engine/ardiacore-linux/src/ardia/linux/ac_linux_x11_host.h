@@ -44,6 +44,7 @@ uint32_t X11WindowOfNative(gfx::NativeWindow native);
 double DeviceScaleForBrowser(BrowserWindowInterface* browser);
 double DeviceScaleForNative(gfx::NativeWindow native);
 bool X11WindowExists(uint64_t xid);
+void SetX11DialogParent(gfx::NativeWindow dialog, uint64_t parent);
 void ParkX11PageWindow(uint32_t page_xid);
 bool ShowX11PageInParent(uint32_t page_xid,
                          uint32_t parent_xid,

@@ -149,9 +149,8 @@ pub trait BrowserEngine {
             "attach app windows: this engine makes its own",
         ))
     }
-    fn detach_app_window(&self, window: EngineWindowId) {
-        let _ = window;
-    }
+    fn detach_app_window(&self, _window: EngineWindowId) {}
+    fn app_window_closed(&self, _native: u64) {}
     fn presents_extension_windows(&self) -> bool;
     fn set_tab_slot(
         &self,

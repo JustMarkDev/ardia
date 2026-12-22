@@ -75,6 +75,7 @@ pub use platform::file_arms;
 pub mod find_replace;
 pub(crate) use ardia_fs::fs_modes;
 pub use platform::folder_watch;
+mod front_window;
 pub mod full_screen_menu_bar;
 pub mod global_hotkey;
 pub mod gpu_access;

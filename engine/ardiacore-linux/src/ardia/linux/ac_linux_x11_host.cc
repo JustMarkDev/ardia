@@ -154,6 +154,19 @@ bool X11WindowExists(uint64_t xid) {
 #endif
 }
 
+void SetX11DialogParent(gfx::NativeWindow dialog, uint64_t parent) {
+#if BUILDFLAG(SUPPORTS_OZONE_X11)
+  const uint32_t window = IsRunningOnX11() ? X11WindowOfNative(dialog) : 0;
+  if (window == 0 || !X11WindowExists(parent)) {
+    return;
+  }
+  ActiveX11Connection()->SetProperty(
+      static_cast<x11::Window>(window), x11::Atom::WM_TRANSIENT_FOR,
+      x11::Atom::WINDOW,
+      static_cast<x11::Window>(static_cast<uint32_t>(parent)));
+#endif
+}
+
 void ParkX11PageWindow(uint32_t page_xid) {
   if (page_xid == 0) {
     return;

@@ -54,6 +54,7 @@ bool PlaceWaylandPage(BrowserWindowInterface* browser,
                       uint64_t seq);
 bool WaylandPageAttachedTo(BrowserWindowInterface* browser, uint64_t parent);
 void* WaylandSurfaceOfNative(gfx::NativeWindow native);
+void SetWaylandDialogParent(gfx::NativeWindow dialog, void* parent_toplevel);
 bool PlaceWaylandNative(gfx::NativeWindow native,
                         uint64_t parent,
                         const gfx::Rect& frame,

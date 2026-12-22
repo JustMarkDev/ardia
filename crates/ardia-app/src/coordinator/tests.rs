@@ -195,6 +195,27 @@ fn quitting_app() -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
     (app, mock)
 }
 
+#[test]
+fn an_engine_dialog_belongs_to_the_front_window_and_the_engine_hears_when_it_closes() {
+    let (app, mock) = plain_app();
+    let parent = || crate::policy::AppPolicy::new(Arc::downgrade(&app), Vec::new()).dialog_parent();
+    let settings = gpui::WindowId::from(7);
+    assert_eq!(parent(), None);
+    app.front_windows.lock().came_forward(settings, 0x7000);
+    assert_eq!(parent(), Some(0x7000));
+    app.front_window_closed(gpui::WindowId::from(8));
+    assert_eq!(parent(), Some(0x7000));
+    app.front_window_closed(settings);
+    app.front_window_closed(settings);
+    assert_eq!(parent(), None);
+    let closed: Vec<_> = mock
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, MockCall::AppWindowClosed(_)))
+        .collect();
+    assert_eq!(closed, [MockCall::AppWindowClosed(0x7000)]);
+}
+
 fn system_quit() -> EngineEvent {
     EngineEvent::MenuCommand {
         command: "terminateRequested".into(),

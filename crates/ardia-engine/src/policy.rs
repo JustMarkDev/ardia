@@ -179,6 +179,10 @@ pub trait HostPolicy: Send + Sync {
         ArmedPanel::NotArmed
     }
 
+    fn dialog_parent(&self) -> Option<u64> {
+        None
+    }
+
     fn holds_terminate(&self) -> bool {
         false
     }

@@ -145,6 +145,19 @@ class PasswordCheckTests(unittest.TestCase):
                        'base::BindRepeating(&Cancel)']:
             self.assertIn(needle, prompt)
 
+    def test_the_prompt_belongs_to_the_window_that_asked_and_ends_with_it(self):
+        prompt = (LINUX / 'ac_linux_password_prompt.cc').read_text()
+        show = prompt[prompt.index('  void Show(const std::string& problem) {'):prompt.index('  void OnWidgetDestroying(')]
+        steps = ['ParentInApp(profile_, request_)', 'SetX11DialogParent(dialog, asked_from.window);', 'widget_->Show();\n    ardiacore',
+                 'SetWaylandDialogParent(dialog, asked_from.toplevel);']
+        self.assertEqual(sorted(steps, key=show.index), steps)
+        gone = prompt[prompt.index('void HostWindowGone('):prompt.index('void InstallReauthFallback(')]
+        self.assertIn('Pending().AskedFromWindow(window)', gone)
+        self.assertIn('Finish(profile, request, Next::kCancelled);', gone)
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        detach = host[host.index('  void DetachWindow('):host.index('  void Emit(')]
+        self.assertIn('ardia::linux_password::HostWindowGone(window_handle);', detach)
+
     def test_the_prompt_is_native_installed_at_startup_and_hands_reauth_its_answer(self):
         prompt = (LINUX / 'ac_linux_password_prompt.cc').read_text()
         for needle in ['PasswordField>(u"Login password")', 'ModalType::kWindow', 'ForEachCurrentBrowserWindowInterfaceOrderedByActivation(',

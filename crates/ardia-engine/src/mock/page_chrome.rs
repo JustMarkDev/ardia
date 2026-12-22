@@ -15,4 +15,17 @@ impl MockBrowserEngine {
         entry.info.fullscreen = fullscreen;
         Ok(())
     }
+
+    pub fn set_page_look(
+        &self,
+        tab: EngineTabId,
+        favicon_url: Option<&str>,
+        theme_color: Option<&str>,
+    ) -> EngineResult<()> {
+        let mut state = self.state.lock();
+        let entry = state.tab(tab)?;
+        entry.info.favicon_url = favicon_url.map(str::to_owned);
+        entry.info.theme_color = theme_color.map(str::to_owned);
+        Ok(())
+    }
 }

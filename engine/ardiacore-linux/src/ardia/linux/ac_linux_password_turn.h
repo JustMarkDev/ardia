@@ -5,6 +5,7 @@
 #include <map>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "ardia/linux/ac_linux_password_check.h"
 
@@ -84,8 +85,30 @@ class PendingPrompts {
 
   Prompt* Open(Owner* owner, uint64_t request, std::unique_ptr<Prompt> prompt) {
     Entry& entry = entries_[owner];
-    entry = Entry{request, std::move(prompt)};
+    entry = Entry{request, 0, std::move(prompt)};
     return entry.prompt.get();
+  }
+
+  void AskFrom(Owner* owner, uint64_t request, uint64_t window) {
+    const auto found = entries_.find(owner);
+    if (window != 0 && found != entries_.end() && found->second.request == request) {
+      found->second.window = window;
+    }
+  }
+
+  uint64_t AskedFrom(Owner* owner) const {
+    const auto found = entries_.find(owner);
+    return found == entries_.end() ? 0 : found->second.window;
+  }
+
+  std::vector<std::pair<Owner*, uint64_t>> AskedFromWindow(uint64_t window) const {
+    std::vector<std::pair<Owner*, uint64_t>> asked;
+    for (const auto& [owner, entry] : entries_) {
+      if (window != 0 && entry.window == window) {
+        asked.emplace_back(owner, entry.request);
+      }
+    }
+    return asked;
   }
 
   uint64_t Current(Owner* owner) const {
@@ -106,6 +129,7 @@ class PendingPrompts {
  private:
   struct Entry {
     uint64_t request = 0;
+    uint64_t window = 0;
     std::unique_ptr<Prompt> prompt;
   };
 
