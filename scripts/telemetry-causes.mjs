@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { memoryStop, shortName } from "../apps/dashboard/src/lib/memory-stop.ts";
 
 const HELP = `Ranks what froze, crashed or failed by how many people it reached, and compares a build with the one before it.
 
@@ -59,35 +60,9 @@ export function pickBuilds(rows, build, against) {
 }
 
 export function freezeStack(text) {
-  if (COMPACT.test(text)) return text.split(" ").map((word) => ({ image: IMAGES[word[0]], offset: `0x${word.slice(1)}` }));
+  if (COMPACT.test(text)) return text.split(" ").map((word, i) => ({ image: IMAGES[word[0]], offset: `0x${word.slice(1)}`, returns: i > 0 }));
   const list = parsed(text);
-  return Array.isArray(list) ? list.map((f) => ({ image: String(f?.module ?? ""), offset: String(f?.image_offset ?? "") })).reverse() : [];
-}
-
-export function rustPath(symbol) {
-  const names = [];
-  let rest = symbol.replace(/^_*R/, "");
-  while (rest) {
-    const skipped = /^[sB][0-9A-Za-z]*_/.exec(rest);
-    const sized = /^(\d+)_?/.exec(rest);
-    if (skipped) rest = rest.slice(skipped[0].length);
-    else if (sized && /^[A-Za-z_]\w*$/.test(rest.slice(sized[0].length, sized[0].length + Number(sized[1])))) {
-      names.push(rest.slice(sized[0].length, sized[0].length + Number(sized[1])));
-      rest = rest.slice(sized[0].length + Number(sized[1]));
-    } else rest = rest.slice(1);
-  }
-  return names.join("::");
-}
-
-export function shortName(symbol) {
-  if (/^_*R[A-Z]/.test(symbol)) return rustPath(symbol) || symbol;
-  let text = symbol.replace(/^invocation function for block in /, "").replace(/ \(identical code folded\)$/, "").replaceAll("(anonymous namespace)::", "").replace(/^decltype\((?:[^()]|\([^()]*\))*\)\s*/, "");
-  if (/^_*(\d+)?[-+]\[/.test(text)) return text;
-  for (let before = ""; before !== text; ) {
-    before = text;
-    text = text.replace(/<[^<>]*>/g, "");
-  }
-  return text.replace(/\(.*$/, "").replace(/\[abi:\w+\]/g, "").replace(/^(?:[\w:]+[&*]*\s+)+(?=[\w:~]+$)/, "").trim() || symbol;
+  return Array.isArray(list) ? list.slice().reverse().map((f, i) => ({ image: String(f?.module ?? ""), offset: String(f?.image_offset ?? ""), returns: i > 0 })) : [];
 }
 
 const own = (image) => image === "Ardia" || image === "Chromium Framework";
@@ -109,7 +84,7 @@ export function freezeCause(row, name = () => null) {
 }
 
 const NOT_THE_CRASH = new Set(["PostedTask", "StalledCompositor"]);
-const framesOf = (entry) => (Array.isArray(entry?.stacktrace?.frames) ? entry.stacktrace.frames.slice().reverse() : []);
+const framesOf = (entry) => (Array.isArray(entry?.stacktrace?.frames) ? entry.stacktrace.frames.slice().reverse().map((f, i) => ({ ...f, returns: i > 0 })) : []);
 
 export function crashStack(listText) {
   const list = parsed(listText);
@@ -137,10 +112,17 @@ export function crashReason(row, type) {
 
 export function crashCause(row, name = () => null) {
   const { type, frames } = crashStack(row.list);
+  const symbolOf = (f) => name(row.images, { image: f.module, offset: f.image_offset, returns: f.returns }) || (f.resolved ? f.function : null);
+  const stop = memoryStop(frames.map(symbolOf));
+  if (stop) {
+    const frame = frames[stop.at];
+    const label = [row.process || "browser", "out of memory", stop.cause || frame?.function].filter(Boolean).join(" · ");
+    return { label, actionable: Boolean(stop.cause), detail: "" };
+  }
   const ours = frames.find((f) => f?.in_app);
   const above = ours ? frames.slice(0, frames.indexOf(ours)) : frames;
   const system = above.filter((f) => f?.resolved).slice(-2).map((f) => f.function).join(" < ");
-  const symbol = ours && (name(row.images, { image: ours.module, offset: ours.image_offset }) || (ours.resolved ? ours.function : null));
+  const symbol = ours && symbolOf(ours);
   const place = symbol && !PLACEHOLDER.test(symbol) ? shortName(symbol) : "";
   const known = Boolean(row.fatal_at || row.layout_exception || system || place);
   const calls = [system, place || (known || !ours ? "" : ours.function)].filter(Boolean).join(" < ");
@@ -274,7 +256,7 @@ export function report({ chosen, before, sections }, top = 12) {
 }
 
 export async function symbolNamer(rows, { root, token, log }) {
-  const [{ SymbolStore }, { imageUuids, frameOffset }, { lookup }, { REPO }] = await Promise.all([
+  const [{ SymbolStore }, { imageUuids, frameOffset }, { lookupFrame }, { REPO }] = await Promise.all([
     import("./symbols/releases.mjs"),
     import("./symbols/frames.mjs"),
     import("./symbols/symbol-map.mjs"),
@@ -286,7 +268,7 @@ export async function symbolNamer(rows, { root, token, log }) {
   return (images, frame) => {
     const map = maps.get(imageUuids(images).get(frame.image));
     const offset = frameOffset({ image_offset: frame.offset });
-    return (map && offset != null && lookup(map, offset)?.name) || null;
+    return (map && offset != null && lookupFrame(map, { offset, returns: frame.returns })?.name) || null;
   };
 }
 

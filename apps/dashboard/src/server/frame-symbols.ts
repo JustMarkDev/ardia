@@ -13,15 +13,19 @@ export function frameNamesSql(db: string, wanted: { uuid: string; offset: number
   return `SELECT uuid, offset, symbol, symbol_offset FROM ${db}.ardia_frame_symbols FINAL WHERE symbol != '' AND uuid IN (${uuids}) AND offset IN (${offsets})`;
 }
 
+export function frameNameQueries(db: string, wanted: { uuid: string; offset: number }[]): string[] {
+  const batches = Array.from({ length: Math.ceil(wanted.length / MAX_FRAMES) }, (_, i) => wanted.slice(i * MAX_FRAMES, (i + 1) * MAX_FRAMES));
+  return batches.flatMap((batch) => frameNamesSql(db, batch) ?? []);
+}
+
 export async function frameNames(frames: NativeFrame[], signal?: AbortSignal): Promise<FrameNames> {
   const names: FrameNames = new Map();
   const wanted = unnamed(frames);
   if (!wanted.length) return names;
   try {
-    const sql = frameNamesSql(triageDatabase(), wanted);
-    if (!sql) return names;
+    const queries = frameNameQueries(triageDatabase(), wanted);
     const want = new Set(wanted.map((w) => frameKey(w.uuid, w.offset)));
-    for (const row of await triageRows(sql, signal)) {
+    for (const row of (await Promise.all(queries.map((sql) => triageRows(sql, signal)))).flat()) {
       const key = frameKey(String(row.uuid), count(row.offset));
       if (want.has(key) && typeof row.symbol === "string" && row.symbol) names.set(key, { symbol: row.symbol, delta: count(row.symbol_offset) });
     }

@@ -129,3 +129,8 @@ export function lookup(map, offset) {
   if (found < 0 || offset >= entries[found].end) return null;
   return { name: entries[found].name, delta: offset - entries[found].start };
 }
+
+export function lookupFrame(map, { offset, returns }) {
+  const found = lookup(map, returns ? offset - 1 : offset);
+  return found && returns ? { name: found.name, delta: found.delta + 1 } : found;
+}

@@ -4,6 +4,7 @@ import { num, query, str } from "../clickhouse";
 import { frameNames } from "../frame-symbols";
 import { frameName } from "../../lib/native-frames";
 import { frameLines, framesOf } from "./error-frames";
+import { memoryCauses } from "./memory-causes";
 import { classifyNoise } from "../noise";
 import { OTEL_APP_SOURCE, OTEL_SITE, otelDateSpan, otelLogs } from "../sql";
 import { windowInfo } from "../series";
@@ -76,9 +77,14 @@ export async function errorsExceptions(range: RangeKey, signal?: AbortSignal, zo
     images: str(r[13]),
   }));
 
+  const stacks = new Map(rows.filter((row) => row.images).map((row) => [row.id, framesOf(row.list, row.images)]));
+  const causes = await memoryCauses(stacks, (frames) => frameNames(frames, signal));
+
   const groups = new Map<string, Row[]>();
+  const kindOf = (row: Row) => `${row.where}|${row.type}|${row.message}`;
   for (const row of rows) {
-    const key = `${row.where}|${row.type}|${row.message}`;
+    const cause = causes.get(row.id);
+    const key = cause ? `${kindOf(row)}|${cause}` : kindOf(row);
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
 
@@ -92,12 +98,14 @@ export async function errorsExceptions(range: RangeKey, signal?: AbortSignal, zo
     }
     const versions = new Map<string, number>();
     for (const r of list) versions.set(r.version || "unknown", (versions.get(r.version || "unknown") ?? 0) + 1);
-    const past = historyByKey.get(key);
+    const past = historyByKey.get(kindOf(head));
+    const cause = causes.get(head.id) ?? "";
     return {
       id: hashId(key),
       where: head.where,
       type: head.type,
-      message: head.message,
+      message: cause ? `Out of memory in ${cause}` : head.message,
+      cause,
       noise,
       count: list.length,
       people: new Set(list.map((r) => r.person)).size,
@@ -105,7 +113,7 @@ export async function errorsExceptions(range: RangeKey, signal?: AbortSignal, zo
       firstSeen: past?.firstSeen ?? Math.min(...list.map((r) => r.at)),
       lastSeen: past?.lastSeen ?? head.at,
       versions: [...versions].map(([version, count]) => ({ version, count })).sort((a, b) => b.count - a.count),
-      recent: list.slice(0, 8).map((r) => ({ id: r.id, at: r.at, person: r.person, version: r.version, url: r.url, platform: r.platform, level: r.level, crashSignal: r.crashSignal, stack: framesOf(r.list, r.images) })),
+      recent: list.slice(0, 8).map((r) => ({ id: r.id, at: r.at, person: r.person, version: r.version, url: r.url, platform: r.platform, level: r.level, crashSignal: r.crashSignal, stack: stacks.get(r.id) ?? framesOf(r.list, r.images) })),
     };
   });
   const names = await frameNames(out.flatMap((g) => g.recent.flatMap((o) => o.stack.flatMap((f) => (f.native ? [f.native] : [])))), signal);

@@ -171,15 +171,15 @@ function GroupDetail({ group }: { group: Group }) {
     <div className="grid gap-4 px-4 py-4 text-xs sm:px-5">
       <div className="flex flex-wrap gap-x-8 gap-y-2">
         <span>
-          <span className="text-muted-foreground">Total all time </span>
+          <span className="text-muted-foreground">{group.cause ? `All ${group.type} crashes, all time ` : "Total all time "}</span>
           <span className="font-medium tnum">{formatExact(group.total)}</span>
         </span>
         <span>
-          <span className="text-muted-foreground">First seen </span>
+          <span className="text-muted-foreground">{group.cause ? `First ${group.type} crash ` : "First seen "}</span>
           {formatDateTime(group.firstSeen)}
         </span>
         <span>
-          <span className="text-muted-foreground">Last seen </span>
+          <span className="text-muted-foreground">{group.cause ? `Last ${group.type} crash ` : "Last seen "}</span>
           {formatDateTime(group.lastSeen)}
         </span>
         <span className="flex flex-wrap gap-1.5">

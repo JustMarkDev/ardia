@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { test } from "node:test";
 import { checkQuery, parseSchema } from "./telemetry-schema-check.mjs";
-import { buildsSql, crashCause, crashesSql, failureCause, failuresSql, freezeCause, freezeStack, freezesSql, newerFirst, peopleSql, pickBuilds, report, shortName, topCauses } from "./telemetry-causes.mjs";
+import { buildsSql, crashCause, crashesSql, failureCause, failuresSql, freezeCause, freezeStack, freezesSql, newerFirst, peopleSql, pickBuilds, report, topCauses } from "./telemetry-causes.mjs";
+import { shortName } from "../apps/dashboard/src/lib/memory-stop.ts";
 
 const freeze = (fields) => ({ cause: "", wait: "", activity: "unattributed", frames: "", late_frames: "", images: "", ...fields });
 const frame = (name, { resolved = true, in_app = false, module = "AppKit", image_offset = "0x1" } = {}) => ({ function: name, resolved, in_app, module, image_offset });
@@ -91,6 +92,22 @@ test("a function the crash report already named needs no symbols", () => {
   const named = crash("EXC_BREAKPOINT", [frame("-[PopoverHost update:]", { in_app: true, module: "Ardia" })]);
   assert.deepEqual(crashCause(named), { label: "browser · failed check · -[PopoverHost update:]", actionable: true, detail: "" });
   assert.match(crashCause(named, () => "PopoverHost.update(json:)").label, /· PopoverHost\.update$/);
+});
+
+test("an out-of-memory crash is named by what asked for the memory, not by the stop they all share", () => {
+  const names = { "0x1": "partition_alloc::internal::OnNoMemoryInternal(unsigned long)", "0x2": "partition_alloc::internal::OnNoMemory(unsigned long)", "0x3": "blink::StringImpl::CreateUninitialized(unsigned int)", "0x4": "rx::ContextMtl::setupDraw()" };
+  const name = (_, frame) => names[frame.offset];
+  assert.deepEqual(crashCause(crash("EXC_BREAKPOINT", [ours("0x1"), ours("0x2"), ours("0x3")], { process: "renderer" }), name), { label: "renderer · out of memory · blink::StringImpl::CreateUninitialized", actionable: true, detail: "" });
+  assert.equal(crashCause(crash("EXC_BREAKPOINT", [ours("0x1"), ours("0x2"), ours("0x4")], { process: "gpu" }), name).label, "gpu · out of memory · rx::ContextMtl::setupDraw");
+  assert.deepEqual(crashCause(crash("EXC_BREAKPOINT", [ours("0x1"), ours("0x2"), ours("0x9")]), name), { label: "browser · out of memory · Ardia + 0x9", actionable: false, detail: "" });
+  assert.equal(crashCause(crash("EXC_BREAKPOINT", [ours("0x1"), ours("0x3")])).label, "browser · failed check · Ardia + 0x1");
+});
+
+test("only the innermost frame is where the code was; every other one is where a call returns to", () => {
+  const asked = [];
+  crashCause(crash("EXC_BREAKPOINT", [ours("0x1"), ours("0x2")]), (_, frame) => void asked.push([frame.offset, frame.returns]));
+  assert.deepEqual(asked.slice(0, 2), [["0x1", false], ["0x2", true]]);
+  assert.deepEqual(freezeStack("s1 A2").map((f) => f.returns), [false, true]);
 });
 
 test("crash reasons come from fixed fields, and an offset alone is not a cause", () => {

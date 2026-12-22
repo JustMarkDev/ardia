@@ -11,7 +11,7 @@ import { clickhouse, KNOWN_CHUNK, knownSql, plan, resolve, RETRY_MISSING_MS, run
 import { functionStarts, functionSymbols, imageFor, parseImage } from "./macho.mjs";
 import { parseUuids, SymbolStore } from "./releases.mjs";
 import { functionsOf, maskedWords, nameStripped, parseObjc } from "./stripped.mjs";
-import { buildMap, demangle, lookup, parseMap, serializeMap } from "./symbol-map.mjs";
+import { buildMap, demangle, lookup, lookupFrame, parseMap, serializeMap } from "./symbol-map.mjs";
 
 const NO_DEMANGLERS = { swift: [], cxx: [] };
 const ENGINE_UUID = "4c4c4449-5555-3144-a17c-2ebff056d510";
@@ -113,7 +113,7 @@ test("names go to the Swift and C++ demanglers that are there, and stay as they 
 
 test("compact freeze frames, and a longer freeze's late ones, are named like the older frame objects", () => {
   const images = JSON.stringify([{ name: "Chromium Framework", uuid: ENGINE_UUID }]);
-  assert.deepEqual(freezeFrames("s10 C318e860"), [{ module: "Chromium Framework", image_offset: "0x318e860" }, { module: "system", image_offset: "0x10" }]);
+  assert.deepEqual(freezeFrames("s10 C318e860"), [{ module: "Chromium Framework", image_offset: "0x318e860", returns: true }, { module: "system", image_offset: "0x10" }]);
   assert.deepEqual(wantedFrames([{ kind: "freeze", images, frames: "s10 C318e860", late_frames: "C45d4" }]).map((f) => f.offset), [0x318e860, 0x45d4]);
   for (const broken of ["C", "Cxyz", "C10;", "q10"]) assert.deepEqual(freezeFrames(broken), []);
 });
@@ -138,6 +138,19 @@ test("frames are read from crash and freeze events, keyed by their image's UUID"
     { kind: "freeze", images: JSON.stringify([{ name: "Chromium Framework", uuid: ENGINE_UUID }]), frames: freeze },
   ]);
   assert.equal(wanted.length, 3);
+});
+
+test("a return address is named by the call before it, even when the called function never returns and the next one starts there", () => {
+  const map = { textStart: 0x1000, textEnd: 0x1200, entries: [{ start: 0x1000, end: 0x1100, name: "caller" }, { start: 0x1100, end: 0x1200, name: "neighbour" }] };
+  assert.deepEqual(lookupFrame(map, { offset: 0x1100, returns: true }), { name: "caller", delta: 0x100 });
+  assert.deepEqual(lookupFrame(map, { offset: 0x1100 }), { name: "neighbour", delta: 0 });
+  const images = JSON.stringify([{ name: "Ardia", uuid: APP_UUID }]);
+  const at = (image_offset) => ({ module: "Ardia", image_offset });
+  const crash = JSON.stringify([{ stacktrace: { frames: [at("0x1100"), at("0x1010")] } }]);
+  const wanted = wantedFrames([{ kind: "crash", images, frames: crash }, { kind: "freeze", images, frames: "A1010 A1100" }]);
+  assert.deepEqual(wanted, [{ image: "Ardia", uuid: APP_UUID, offset: 0x1100, returns: true }, { image: "Ardia", uuid: APP_UUID, offset: 0x1010 }]);
+  const named = resolve(wanted, new Map([[APP_UUID, { ...map, source: "dsym" }]]), 0);
+  assert.deepEqual(named.map((r) => [r.symbol, r.symbol_offset]), [["caller", 0x100], ["caller", 0x10]]);
 });
 
 test("a frame is named once, and one without symbols is tried again after a day", () => {
