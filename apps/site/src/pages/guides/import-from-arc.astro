@@ -14,10 +14,12 @@ const title = "How to import Arc spaces, pinned tabs, passwords and themes · Ar
 const description =
   "Import Arc spaces on Mac, check the results and sync your tabs with your phone. Includes instructions for passwords, extensions and link routing.";
 
+const arcExport = "https://resources.arc.net/hc/en-us/articles/25583851606039-How-Do-I-Export-My-Data-from-Arc";
+
 const steps = [
   {
     name: "Keep Arc installed until import finishes",
-    text: "Leave Arc in Applications and stay signed in. Ardia reads your spaces, tabs and settings from your Mac.",
+    text: "Leave Arc in Applications and stay signed in. Ardia reads your spaces, tabs and settings from your Mac. While Arc still opens, save a backup too: in Arc, open Settings › Advanced › Export Data. It is a list of your links, so it can’t replace the import.",
   },
   {
     name: "Install and launch Ardia",
@@ -25,7 +27,7 @@ const steps = [
   },
   {
     name: "Run Ardia › Import from Another Browser…",
-    text: "Choose Arc in the importer (available during onboarding or anytime from the menu bar). Pick every space you want to migrate.",
+    text: "When Ardia first opens and asks which browser you’re coming from, choose Arc. You start with tabs and the address bar in the sidebar. If Ardia is already set up, open the importer from the menu bar and pick Arc. Then pick every space you want to migrate.",
   },
   {
     name: "Approve macOS Keychain access once",
@@ -33,7 +35,7 @@ const steps = [
   },
   {
     name: "Review your spaces, themes, and extensions",
-    text: "Each selected Arc space becomes its own Ardia profile with its icon, color, and gradient theme. Use the checklist to reinstall extensions from the Chrome Web Store.",
+    text: "Each selected Arc space becomes its own Ardia profile with its icon, color, and gradient theme. Compare your favorites, pinned tabs and a nested folder with Arc before you remove it. Use the checklist to reinstall extensions from the Chrome Web Store.",
   },
   {
     name: "Turn on encrypted Sync and set Ardia as default",
@@ -68,7 +70,7 @@ const faq = [
   {
     question: "Can I make Ardia’s sidebar layout match Arc even more closely?",
     answer:
-      "Yes. Choose the Arc layout in Settings. You can also move the address bar into the sidebar.",
+      "Yes. Choose Arc when Ardia first opens. If Ardia is already set up, choose the sidebar in Settings › Tabs › Tab layout, then in Settings › Appearance › Address bar.",
   },
   {
     question: "How do I bring my tabs and spaces to iPhone or Android?",
@@ -119,6 +121,9 @@ const jsonLd = [
             ))
           }
         </ol>
+        <p class="note">
+          <a class="link" href={arcExport} rel="noopener">How to export your data from Arc →</a>
+        </p>
       </div>
     </section>
 

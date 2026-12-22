@@ -6,7 +6,7 @@ import DownloadButton from "../components/DownloadButton.astro";
 import Closing from "../components/Closing.astro";
 import Footer from "../components/Footer.astro";
 import { compareAgainst } from "../data/benchCompare";
-import { ANDROID_APK, ANDROID_VERSION, MIN_MACOS, TESTFLIGHT } from "../data/release";
+import { ANDROID_APK, ANDROID_VERSION, LINUX_NIGHTLY, MIN_MACOS, TESTFLIGHT, WINDOWS_NIGHTLY } from "../data/release";
 import { aboutArdiaPage, breadcrumbs, faqPageJsonLd, howToJsonLd } from "../data/jsonLd";
 
 const home = homeUrl(Astro.site);
@@ -37,22 +37,25 @@ const carried = [
   { from: "Extensions", to: "A checklist of extensions to reinstall from the Chrome Web Store." },
 ];
 
+const previews = [WINDOWS_NIGHTLY && "Windows", LINUX_NIGHTLY && "Linux"].filter(Boolean).join(" and ");
+const previewNote = previews ? ` The Mac version is stable. ${previews} versions are nightly previews for now.` : "";
+
 const steps = [
   {
     name: "Download Ardia",
-    text: "Download Ardia for your computer (or install on macOS via brew install ardia-browser/tap/ardia).",
+    text: `Download Ardia for your computer (or install on macOS via brew install ardia-browser/tap/ardia).${previewNote}`,
   },
   {
     name: "Open the Arc importer",
-    text: "Keep Arc installed. In Ardia, open Ardia › Import from Another Browser… and pick Arc.",
+    text: "Keep Arc installed. When Ardia first opens and asks which browser you’re coming from, choose Arc to start with tabs and the address bar in the sidebar. If Ardia is already set up, open Ardia › Import from Another Browser… and pick Arc.",
   },
   {
     name: "Pick your spaces",
     text: "Select the spaces you want to bring over. macOS asks once to unlock Arc’s saved passwords so your logins and cookies move cleanly too.",
   },
   {
-    name: "Set Ardia as default",
-    text: "Make Ardia your default browser in Settings › General, and optionally turn on encrypted iCloud Drive or folder Sync for your phone and other devices.",
+    name: "Check your sidebar, then set Ardia as default",
+    text: "Compare your favorites, pinned tabs and folders with Arc. Then make Ardia your default browser in Settings › General, and optionally turn on encrypted iCloud Drive or folder Sync for your phone and other devices.",
   },
 ];
 
