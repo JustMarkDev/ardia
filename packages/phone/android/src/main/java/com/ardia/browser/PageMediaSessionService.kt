@@ -6,18 +6,20 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 
 class PageMediaSessionService : MediaSessionService() {
     private var session: MediaSession? = null
+    private val artwork = PageMediaArtwork { url -> PageMediaSessionHub.artwork(url) }
     private val main = Handler(Looper.getMainLooper())
     private val tell = Runnable { PageMediaSessionHub.serviceChanged() }
 
     override fun onCreate() {
         super.onCreate()
         setMediaNotificationProvider(PageMediaNotificationProvider(this, ::triggerNotificationUpdate))
-        val builder = MediaSession.Builder(this, PageMediaPlayer(mainLooper)).setId(SESSION_ID).setCallback(ownAndTrustedOnly)
+        val builder = MediaSession.Builder(this, PageMediaPlayer(mainLooper)).setId(SESSION_ID).setCallback(ownAndTrustedOnly).setBitmapLoader(CacheBitmapLoader(artwork))
         packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
             builder.setSessionActivity(PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }
@@ -58,6 +60,7 @@ class PageMediaSessionService : MediaSessionService() {
             held.release()
         }
         session = null
+        artwork.close()
         super.onDestroy()
     }
 

@@ -5,7 +5,10 @@ import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.browser.DevelopmentWebViewEngine
 import com.ardia.browser.PageMediaNowPlaying
 import com.ardia.browser.PageMediaPublisher
+import com.ardia.browser.PageMediaSessionHub
 import com.ardia.browser.PageMediaSessionItem
+import com.ardia.design.FaviconPixels
+import com.ardia.design.HttpFaviconFetcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +30,11 @@ class NowPlaying(
     private val dismissedState = MutableStateFlow<Map<String, Double>>(emptyMap())
     private val countedState = MutableStateFlow<Map<String, Double>>(emptyMap())
     private var serial = 0L
+    private val artwork = HttpFaviconFetcher()
+
+    init {
+        PageMediaSessionHub.artwork = { url -> artwork.fetch(url)?.let { FaviconPixels.decode(it, CARD_ARTWORK_SIDE) } }
+    }
 
     val dismissed: StateFlow<Map<String, Double>> = dismissedState.asStateFlow()
     val shelf: StateFlow<Map<String, PageMediaSessionItem>> = shelfState.asStateFlow()
@@ -98,6 +106,7 @@ class NowPlaying(
 
     companion object {
         const val PENDING_CONFIRM_MS = 2_000L
+        private const val CARD_ARTWORK_SIDE = 512
 
         fun withPending(shelf: Map<String, PageMediaSessionItem>, pending: Map<String, PendingPlayback>): Map<String, PageMediaSessionItem> {
             if (pending.isEmpty()) return shelf

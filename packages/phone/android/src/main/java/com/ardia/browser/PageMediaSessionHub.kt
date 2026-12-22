@@ -1,5 +1,6 @@
 package com.ardia.browser
 
+import android.graphics.Bitmap
 import java.util.concurrent.CopyOnWriteArraySet
 
 object PageMediaSessionHub {
@@ -19,6 +20,9 @@ object PageMediaSessionHub {
 
     @Volatile
     var pageTitle: (String) -> String = { "" }
+
+    @Volatile
+    var artwork: suspend (String) -> Bitmap? = { null }
 
     @Volatile
     var command: (shown: PageMediaShown, name: String, seconds: Double?) -> Boolean = { _, _, _ -> false }
