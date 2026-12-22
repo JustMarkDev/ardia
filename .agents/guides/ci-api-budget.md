@@ -14,7 +14,7 @@ No workflow uses a GitHub App token of its own. When the budget runs out, every 
 | `cla` | `recheck` | 1, plus 1 when it re-runs a failed check | 1 |
 | `cla` | merged | 1 (lock) | 0 |
 | `gate` (every `pull_request` workflow, forks only) | pull_request | 0 for a trusted or denounced author; 1 for an unvouched one, whose `run-ci` label is read live; 1–2 on a re-run | 0 |
-| `vouch` | synchronize, edited, ready_for_review, converted_to_draft by the team or a bot | 0 | 0 |
+| `vouch` | synchronize, ready_for_review, converted_to_draft by the team or a bot (their edits start no runner) | 0 | 0 |
 | `vouch` | the same by anyone else | 1 page of open pull requests, plus writes that change something | 1, plus up to 3 while `mergeable` is unknown |
 | `stale` | anything on a pull request not labelled `stale` | 0 | 0 |
 | `Land gate` (`.github/land/gate.cjs`) | the event that started its run (a PR event, a PR workflow or another app's check finishing) | 0, or 1 when its verdict changes | 2: the PRs on the head, then the PR with its checks and closing issues (more past 100 checks or with several PRs on the head, plus 1 for a stacked PR's `Closes` references, plus 1 per extra 100 changed files while no UI file has turned up and the description shows no proof) |
