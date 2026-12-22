@@ -1,0 +1,31 @@
+id: trust-examined-in-challenge
+language: rust
+severity: error
+message: "reading a server's certificate evaluates its trust, which can wait on the network, and WebKit asks this on the main thread"
+note: "Do it in the closure check_challenge_off_main runs on its own thread. exception_check may only read what the challenge already carries."
+files:
+  - crates/ardia-webkit/src/**/*.rs
+rule:
+  all:
+    - any:
+        - pattern: security::$READ($$$)
+        - pattern: Examined::of($$$)
+        - pattern: examined::Examined::of($$$)
+    - inside:
+        kind: function_item
+        stopBy: end
+        has:
+          field: name
+          regex: ^(answer_challenge|exception_check)$
+    - not:
+        inside:
+          kind: closure_expression
+          nthChild: 3
+          inside:
+            kind: arguments
+            inside:
+              kind: call_expression
+              has:
+                field: function
+                regex: ^check_challenge_off_main$
+          stopBy: end
