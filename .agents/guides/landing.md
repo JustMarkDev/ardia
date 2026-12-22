@@ -33,7 +33,9 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
    - a PR that adds or moves visible desktop UI chrome (`div`/`svg`/`img`, `Icon::`, pill/border/shadow shapes) or
      Settings controls/rows in `crates/ardia-ui/src/` or `crates/ardia-theme/src/` (`.github/land/ui-surface.cjs`)
      carries the `ui-approved` label regardless of `bug` labels or external PR scope. Pure bug fixes, color/layout
-     tweaks, cross-file helper refactors with net zero additions, and pure removals/reverts pass without `ui-approved`;
+     tweaks, cross-file helper refactors with net zero additions, and pure removals/reverts pass without `ui-approved`.
+     That never exempts a change under golden rules 3 to 5, which the gate doesn't check: see `ui-approved` under
+     [Opt-in, holds and waivers](#opt-in-holds-and-waivers);
    - Vouch labelled the author `vouch:trusted`;
    - Codex (`chatgpt-codex-connector`) reviewed the head: its review summary comment reads completed on the head
      commit with no unresolved findings (or the PR has `codex-waived`). Codex editing that comment re-runs the gate.
@@ -93,6 +95,9 @@ or calls a script other than its reviewed entry point.
   before/after visual proof, any human contributor or maintainer driving the session can approve the change. They
   can add `ui-approved` or explicitly ask their agent in chat to add it. Agents must never add it on their own. If
   neither has label access, ask a maintainer who does.
+  **Exception:** a change under rule 3, 4 or 5 of [The Owner's Golden Rules](../../AGENTS.md#the-owners-golden-rules)
+  needs the owner's own approval. Another contributor's approval, or an agent reporting that the owner agreed, is not
+  enough. This holds even when the gate doesn't ask for `ui-approved`.
   Run `node .github/land/ui-surface.cjs --diff origin/main...HEAD` locally to check a branch.
 - Visual proof has no waiver. A PR that changes UI files lands only with before/after media in its description, even
   when the change shows nothing new on screen: then the before/after proves the affected surface looks the same. A

@@ -4,6 +4,30 @@ Ardia is a macOS, windows, linux, ios, android browser (GPUI/Rust desktop app in
 
 This file holds universal rules and pointers. Read the domain guide in `.agents/guides/` or the nearest nested `AGENTS.md` before working in that area.
 
+## The Owner's Golden Rules
+
+The owner's own words:
+
+1. never trade reliability for memory
+2. never lose a feature in a rewrite
+3. never change what a key does without asking me
+4. never hide a main button without asking me
+5. never change how the sidebar looks without asking me
+
+These rules are for changes after 0.2.53-nightly.5. What that nightly already does stays as it is.
+
+- "me" is the owner of Ardia personally, not whoever is driving the session.
+- Only the owner can change or remove a rule.
+- Under rules 3, 4 and 5, an agent asks the owner in chat and waits for their answer.
+
+**Open questions.** The owner hasn't answered these yet. An agent who meets one asks the owner:
+
+- Rule 1: does it cover sleeping tabs, or only freezes and crashes?
+- Rule 2: do motion and speed count as features? Can something be left out if the owner agrees first?
+- Rule 3: does it cover a key whose result changes because something else did, such as the order of the command bar? Clicks and gestures too?
+- Rule 4: which buttons are main buttons?
+- Rule 5: does "looks" include motion?
+
 ## Knowledge & Anti-Scatter Rule
 
 - **Everything that helps any contributor or agent belongs in this repo**, never in private scratch files or local agent memory:
@@ -48,7 +72,7 @@ Every change must look right, run faster, fail gracefully, and pipe cleanly.
   - Phone (`apps/iphone`, `apps/android`, `packages/phone`): build full iOS/Android app targets for native Swift/Kotlin changes; keep iPhone and Android at feature parity (`apps/iphone/AGENTS.md`, `apps/android/README.md`).
   - Security & telemetry: add boundary rows in `apps/browser/src/boundaries.json` for untrusted inputs, and add consent-gated counts/timings/error events (`crates/ardia-telemetry`) with zero URLs, titles, or free text.
 - **Issues first, clean git hygiene, manual merge on green gate.** Every PR closes an issue (`Closes #N`). Use a git worktree (`scripts/agent/worktree-setup <dir>`) for isolated PRs, keep per-agent `CARGO_TARGET_DIR` inside `target/<name>`, stage only your own hunks, never pipe `git push` through `tail`/`head`, avoid polling GitHub (use `scripts/agent/land --watch <pr>`), label `land` only when completely ready, and merge by hand (`gh pr merge <pr> --squash --match-head-commit <head>`) once the Land gate is green.
-- **Human UI sign-off.** PRs that add or move visible desktop UI chrome or Settings controls require `ui-approved` regardless of `bug` labels or external PR scope. Run `node .github/land/ui-surface.cjs --diff origin/main...HEAD` before taking over or landing UI PRs. After reviewing before/after visual proof, any human contributor or maintainer driving the session can approve the change. They can add `ui-approved` or explicitly ask their agent in chat to add it. Agents must never add it on their own. If neither has label access, ask a maintainer who does.
+- **Human UI sign-off.** PRs that add or move visible desktop UI chrome or Settings controls require `ui-approved` regardless of `bug` labels or external PR scope. Run `node .github/land/ui-surface.cjs --diff origin/main...HEAD` before taking over or landing UI PRs. After reviewing before/after visual proof, any human contributor or maintainer driving the session can approve the change. They can add `ui-approved` or explicitly ask their agent in chat to add it. Agents must never add it on their own. If neither has label access, ask a maintainer who does. **Exception:** a change under rule 3, 4 or 5 of [The Owner's Golden Rules](#the-owners-golden-rules) needs the owner's own approval. Another contributor's approval, or an agent reporting that the owner agreed, is not enough.
 
 ## Guides & Skills Map
 

@@ -597,6 +597,7 @@ test("CLI checks --diff ranges cleanly in a git repository, including custom dif
     assert.equal(message.status, 1, message.stdout + message.stderr);
     assert.match(message.stdout, /Needs human UI sign-off \(ui-approved\)/);
     assert.match(message.stdout, /explicitly ask their agent in chat to add it\. Agents must never add it on their own\./);
+    assert.match(message.stdout, /Exception: a change under rule 3, 4 or 5 of The Owner's Golden Rules in AGENTS\.md needs the owner's own approval\. Another contributor's approval, or an agent reporting that the owner agreed, is not enough\./);
 
     const bad = spawnSync(process.execPath, [CLI, "--diff", "--output=/tmp/x"], { cwd: dir, encoding: "utf8" });
     assert.equal(bad.status, 2);
