@@ -12,6 +12,7 @@ use gpui::{ClipboardItem, Context, Window};
 use crate::HostCommand;
 use crate::content::toolbar::is_new_tab_page;
 use crate::msg::Msg;
+use crate::omnibox::enter_keys::own_ctrl_enter_command;
 use crate::omnibox::frame::Variant;
 use crate::omnibox::view::field_style;
 use crate::omnibox::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg};
@@ -149,6 +150,12 @@ impl BrowserWindowView {
             self.dismiss_by_key(window, cx);
             return;
         }
+        if let InputEvent::Submit(kind) = event
+            && let Some(id) = own_ctrl_enter_command(*kind, &state, crate::platform::current(cx))
+        {
+            window.dispatch_action(crate::keybindings::action_for(&id), cx);
+            return;
+        }
         let submitted = self.submit_began(matches!(event, InputEvent::Submit(_)), window, cx);
         let outcome = match event {
             InputEvent::Changed { deleting } => {
@@ -174,11 +181,11 @@ impl BrowserWindowView {
                 self.request_providers(window, cx);
                 Outcome::Stay
             }
-            InputEvent::Submit(SubmitKind::Plain) => {
-                self.panel.submit(Disposition::Current, &engine, cx)
-            }
-            InputEvent::Submit(SubmitKind::Alternate) => {
+            InputEvent::Submit(SubmitKind::Alternate) if crate::platform::current(cx).is_mac() => {
                 self.panel.enter(true, false, false, false, &engine, cx)
+            }
+            InputEvent::Submit(kind @ (SubmitKind::Plain | SubmitKind::Alternate)) => {
+                self.panel.submit_in_place(*kind, &engine, cx)
             }
             InputEvent::Submit(SubmitKind::Shift) => {
                 self.panel.enter(false, false, true, false, &engine, cx)

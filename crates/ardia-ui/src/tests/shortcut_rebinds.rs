@@ -7,7 +7,7 @@ use super::support::{Browser, outlast_page_focus_wait, sleep_frames as frames};
 
 const PEEK_URL: &str = "https://peek.example/page";
 
-fn rebound(browser: &Browser, cx: &mut TestAppContext, keys: &[(&str, Option<&str>)]) {
+pub(super) fn rebound(browser: &Browser, cx: &mut TestAppContext, keys: &[(&str, Option<&str>)]) {
     for (id, glyphs) in keys {
         browser.act(
             cx,

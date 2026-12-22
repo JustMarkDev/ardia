@@ -18,6 +18,7 @@ use crate::host::{HostCommand, UiHost};
 use crate::keybindings::{RunCommand, RunReservedCommand};
 use crate::look::{Look, ui_font};
 use crate::msg::{Emit, Msg};
+use crate::omnibox::enter_keys::own_ctrl_enter_command;
 use crate::omnibox::{CommandPanel, Disposition, Outcome, PanelKey, PanelMsg, PanelRequest};
 use crate::primitives::icons::Icon;
 use crate::primitives::text_input::{InputEvent, SubmitKind, TextInput};
@@ -472,9 +473,9 @@ impl LittleArdiaWindowView {
         }
     }
 
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, kind: SubmitKind, window: &mut Window, cx: &mut Context<Self>) {
         let engine = self.state.default_search_engine();
-        let outcome = self.panel.submit(Disposition::Current, &engine, cx);
+        let outcome = self.panel.submit_in_place(kind, &engine, cx);
         self.run_panel_outcome(outcome, window, cx);
     }
 
@@ -598,8 +599,13 @@ impl LittleArdiaWindowView {
                 self.request_providers(window, cx);
                 cx.notify();
             }
-            InputEvent::Submit(SubmitKind::Plain | SubmitKind::Alternate | SubmitKind::Shift) => {
-                self.submit(window, cx)
+            InputEvent::Submit(kind) => {
+                let platform = crate::platform::current(cx);
+                let own = own_ctrl_enter_command(*kind, &self.state, platform);
+                match own.filter(|id| handles_command_on(platform, id)) {
+                    Some(id) => self.run_command(&id, window, cx),
+                    None => self.submit(*kind, window, cx),
+                }
             }
             InputEvent::Cancel => {
                 let state = Arc::clone(&self.state);
@@ -726,7 +732,7 @@ impl LittleArdiaWindowView {
         };
         match msg {
             Msg::OpenCommandPanel { .. } => self.open_panel(window, cx),
-            Msg::SubmitPanel { .. } => self.submit(window, cx),
+            Msg::SubmitPanel { .. } => self.submit(SubmitKind::Plain, window, cx),
             Msg::PickSuggestion(index) => {
                 let engine = self.state.default_search_engine();
                 let outcome = self

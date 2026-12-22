@@ -28,6 +28,14 @@ pub fn chord(keys: &str) -> String {
     chord_on(ardia_state::shortcuts::Platform::current(), keys)
 }
 
+pub fn split_enter(platform: ardia_state::shortcuts::Platform) -> &'static str {
+    if platform.is_mac() {
+        "alt-enter"
+    } else {
+        "alt-shift-enter"
+    }
+}
+
 pub fn chord_on(platform: ardia_state::shortcuts::Platform, keys: &str) -> String {
     if platform.is_mac() {
         return keys.to_owned();

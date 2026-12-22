@@ -1,4 +1,5 @@
 pub mod chosen;
+pub mod enter_keys;
 pub mod frame;
 pub mod hero;
 mod index;
@@ -1434,12 +1435,7 @@ impl CommandPanel {
             };
         }
         if ctrl && let Some(url) = www_guess(&text) {
-            let disposition = if shift {
-                Disposition::NewWindow
-            } else {
-                Disposition::Current
-            };
-            return self.go(url, disposition);
+            return self.go(url, Disposition::of(false, false, shift));
         }
         self.submit(Disposition::of(meta, alt, shift), engine, cx)
     }

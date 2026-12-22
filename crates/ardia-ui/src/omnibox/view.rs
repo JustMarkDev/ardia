@@ -834,7 +834,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
                     }
                 })
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    if let Some(key) = panel_key(event) {
+                    if let Some(key) = panel_key(event, crate::platform::current(cx)) {
                         cx.stop_propagation();
                         keys.send(Msg::Panel(PanelMsg::Key(key)), window, cx);
                     }
@@ -861,7 +861,7 @@ pub fn command_panel(c: &Chrome, panel: &CommandPanel) -> AnyElement {
         .into_any_element()
 }
 
-pub fn panel_key(event: &KeyDownEvent) -> Option<PanelKey> {
+pub fn panel_key(event: &KeyDownEvent, platform: crate::platform::Platform) -> Option<PanelKey> {
     let stroke = &event.keystroke;
     let m = stroke.modifiers;
     match stroke.key.as_str() {
@@ -873,12 +873,9 @@ pub fn panel_key(event: &KeyDownEvent) -> Option<PanelKey> {
         "delete" if m.shift && !m.platform && !m.control && !m.alt => {
             Some(PanelKey::RemoveSelected)
         }
-        "enter" if m.alt || m.control || (m.platform && m.shift) => Some(PanelKey::Enter {
-            meta: m.platform,
-            alt: m.alt,
-            shift: m.shift,
-            ctrl: m.control,
-        }),
+        "enter" if m.alt || m.control || (m.platform && m.shift) => {
+            Some(PanelKey::enter_on(platform, m))
+        }
         _ => None,
     }
 }

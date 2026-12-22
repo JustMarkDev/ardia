@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use ardia_state::Action;
+use ardia_state::platform::Platform;
 use gpui::{Modifiers, TestAppContext, point, px};
 
-use super::support::{Browser, Telemetry, start_telemetry};
+use super::support::{Browser, Telemetry, split_enter, start_telemetry};
 
 pub(crate) struct Sharing {
     dir: std::path::PathBuf,
@@ -158,7 +159,7 @@ fn a_bar_split_into_a_full_split_opens_a_background_tab_and_counts_it(cx: &mut T
     let _ = taken(&sharing);
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "split-full.test");
-    browser.keys(cx, "alt-enter");
+    browser.keys(cx, split_enter(Platform::current()));
     let state = browser.state();
     assert_eq!(browser.tab_count(), before + 1, "the page opens as a tab");
     assert_eq!(browser.active(), active, "behind the split");
@@ -185,7 +186,7 @@ fn a_bar_split_with_room_counts_an_open_and_no_full_tab(cx: &mut TestAppContext)
     let _ = taken(&sharing);
     browser.keys(cx, "cmd-l");
     browser.typed(cx, "split-room.test");
-    browser.keys(cx, "alt-enter");
+    browser.keys(cx, split_enter(Platform::current()));
     assert!(browser.state().split_of(first.as_str()).is_some());
     let field = taken(&sharing);
     assert_eq!(field("bar_split_opens"), 1);

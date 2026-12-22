@@ -307,9 +307,9 @@ impl LittleSearchView {
                 self.request_providers(window, cx);
                 cx.notify();
             }
-            InputEvent::Submit(_) => {
+            InputEvent::Submit(kind) => {
                 let engine = self.state.default_search_engine();
-                let outcome = self.panel.submit(Disposition::Current, &engine, cx);
+                let outcome = self.panel.submit_in_place(*kind, &engine, cx);
                 self.run_outcome(outcome, window, cx);
             }
             InputEvent::Cancel => {
@@ -547,7 +547,9 @@ impl Render for LittleSearchView {
                 }
             }))
             .on_key_down(cx.listener(|this, event, window, cx| {
-                if let Some(key) = crate::omnibox::view::panel_key(event) {
+                if let Some(key) =
+                    crate::omnibox::view::panel_key(event, crate::platform::current(cx))
+                {
                     cx.stop_propagation();
                     this.handle_key(key, window, cx);
                 }

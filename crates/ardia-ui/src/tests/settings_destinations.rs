@@ -833,7 +833,8 @@ fn alternate_command_bar_dispositions_still_route_native_app_urls(cx: &mut TestA
     let initial_windows = browser.state().windows.len();
     let initial_tabs = browser.state().tabs.len();
 
-    for key in ["shift-enter", "alt-enter"] {
+    let split = crate::tests::support::split_enter(ardia_state::platform::Platform::current());
+    for key in ["shift-enter", "alt-enter", split] {
         for (input, expected) in [
             ("ardia://welcome", UtilityWindowKind::Onboarding),
             ("ardia://onboarding", UtilityWindowKind::Onboarding),
@@ -887,7 +888,7 @@ fn alternate_command_bar_dispositions_still_route_native_app_urls(cx: &mut TestA
 
     cx.simulate_keystrokes(handle, &crate::tests::support::chord("cmd-l"));
     cx.simulate_input(handle, "chrome://settings");
-    cx.simulate_keystrokes(handle, "alt-enter");
+    cx.simulate_keystrokes(handle, split);
     cx.run_until_parked();
     assert_eq!(browser.state().splits.len(), 1);
 }
