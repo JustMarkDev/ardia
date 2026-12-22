@@ -619,18 +619,25 @@ impl AppCoordinator {
     }
 
     pub fn window_for_new_tabs(&self, profile: Option<EngineProfileId>) -> Option<EngineWindowId> {
+        self.windows_for_new_tabs(profile)
+            .iter()
+            .filter_map(|window| self.engine_windows.left(window))
+            .find(|window| !self.closing_engine_windows.contains_key(window))
+    }
+
+    fn windows_for_new_tabs(&self, profile: Option<EngineProfileId>) -> Vec<WindowId> {
         let state = self.store().snapshot();
         let profiles = &self.engine_profiles;
-        let owner = match profile {
-            Some(profile) => Some(profiles.owner(profile)?),
-            None => None,
-        };
-        let window = state
+        let owner = profile.and_then(|profile| profiles.owner(profile));
+        if profile.is_some() && owner.is_none() {
+            return Vec::new();
+        }
+        state
             .focus_order
             .iter()
             .chain(state.window_order.iter())
             .filter_map(|id| state.window(id.as_str()))
-            .find(|w| match &owner {
+            .filter(|w| match &owner {
                 None => w.kind == WindowKind::Main,
                 Some(ProfileOwner::Private(_)) => {
                     w.kind == WindowKind::Incognito && profiles.engine_of(&w.profile_id) == profile
@@ -648,8 +655,9 @@ impl AppCoordinator {
                                 ) == crate::reconcile::canonical_profile_folder(&state, owner))
                             || !state.view_tabs(w.id.as_str(), Some(owner)).is_empty())
                 }
-            })?;
-        self.engine_windows.left(&window.id)
+            })
+            .map(|w| w.id.clone())
+            .collect()
     }
 
     pub fn engine_window_closing(&self, window: EngineWindowId) {
@@ -915,6 +923,66 @@ mod tests {
         assert_eq!(
             policy.new_browser_window(Some(profile), NewBrowserKind::App),
             NewBrowserWindow::Refuse
+        );
+    }
+
+    #[test]
+    fn a_popup_passes_over_an_attaching_front_window_and_a_new_browser_does_not() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, window) = started_app("attaching-front-window");
+        app.dispatch_action(ardia_state::Action::NewTab {
+            window: window.clone(),
+            tab: ardia_state::actions::NewTab {
+                url: Some("https://hosted.example/".into()),
+                ..ardia_state::actions::NewTab::default()
+            },
+        })
+        .unwrap();
+        for _ in 0..24 {
+            if app.pump().rounds == 0 && app.poll_parked() == 0 {
+                break;
+            }
+        }
+        let engine_window = app.engine_window(&window).expect("engine window");
+        let profile = app
+            .engine_profile(&ardia_state::ProfileId::default_profile())
+            .expect("engine profile");
+        app.dispatch_action(ardia_state::Action::UpdateSettings {
+            patch: ardia_state::settings::SettingsPatch::new().set("popupsOpenAsTabs", true),
+            from_sync: false,
+        })
+        .unwrap();
+        let attaching = app
+            .dispatch_action(ardia_state::Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .expect("a second window");
+        assert_eq!(
+            app.store().snapshot().focus_order.first(),
+            Some(&attaching),
+            "the new window is in front"
+        );
+        app.bridge.lock().windows.remove_left(&attaching);
+        let policy = AppPolicy::new(std::sync::Arc::downgrade(&app), Vec::new());
+        assert_eq!(
+            policy.new_browser_window(Some(profile), NewBrowserKind::Popup),
+            NewBrowserWindow::Use(engine_window),
+            "a popup set to open as a tab joins the window that can take it"
+        );
+        app.bridge.lock().tabs.clear();
+        assert!(
+            !app.window_hosts_engine_profile(engine_window, profile),
+            "nothing bound in the older window says it hosts the profile"
+        );
+        assert_eq!(
+            policy.new_browser_window(Some(profile), NewBrowserKind::Normal),
+            NewBrowserWindow::Create,
+            "a new browser never joins an older window, even one whose page has yet to bind"
         );
     }
 

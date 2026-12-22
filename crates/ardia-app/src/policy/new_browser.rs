@@ -8,7 +8,11 @@ impl AppCoordinator {
         profile: Option<EngineProfileId>,
     ) -> Option<EngineWindowId> {
         let profile = profile?;
-        let window = self.window_for_new_tabs(Some(profile))?;
+        let front = self
+            .windows_for_new_tabs(Some(profile))
+            .into_iter()
+            .next()?;
+        let window = self.engine_windows.left(&front)?;
         (!self.window_hosts_engine_profile(window, profile)).then_some(window)
     }
 

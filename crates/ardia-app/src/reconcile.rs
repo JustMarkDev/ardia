@@ -7355,6 +7355,245 @@ mod tests {
         assert_eq!(h.app.window_for_new_tab_offer(&only_little), None);
     }
 
+    fn open_window(h: &SlotApp, kind: WindowKind, profile: Option<ProfileId>) -> WindowId {
+        h.app
+            .dispatch_action(Action::OpenWindow {
+                kind,
+                profile,
+                url: None,
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .expect("a window")
+    }
+
+    fn attach_window(h: &SlotApp, window: &WindowId, handle: usize) -> EngineWindowId {
+        h.app.attach_app_window(
+            window,
+            NativeWindowHandle(handle as *mut std::ffi::c_void),
+            h.frame,
+        );
+        h.app.engine_window(window).expect("attached")
+    }
+
+    fn bring_to_front(h: &SlotApp, window: &WindowId) {
+        h.app
+            .dispatch_action(Action::FocusWindow {
+                window: window.clone(),
+            })
+            .unwrap();
+        assert_eq!(h.app.store().snapshot().focus_order.first(), Some(window));
+    }
+
+    #[test]
+    fn a_new_tab_offer_passes_over_a_main_window_still_attaching() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        h.slots(Vec::new());
+        let main_engine = h.app.engine_window(&h.window).expect("attached");
+        let little = open_window(&h, WindowKind::LittleArdia, None);
+        let little_engine = attach_window(&h, &little, 0x80);
+        let attaching = open_window(&h, WindowKind::Main, None);
+        assert_eq!(h.app.engine_window(&attaching), None);
+        let from = |window: Option<EngineWindowId>| ardia_engine::TabOffer {
+            id: "ardiacore:80".into(),
+            url: "chrome://newtab/".into(),
+            foreground: true,
+            window,
+            ..Default::default()
+        };
+        for front in [&h.window, &little, &attaching] {
+            bring_to_front(&h, front);
+            for source in [Some(little_engine), Some(main_engine), None] {
+                assert_eq!(
+                    h.app.window_for_new_tab_offer(&from(source)),
+                    Some(h.window.clone()),
+                    "with {front} in front, a New Tab offered from {source:?} opens in the attached window"
+                );
+            }
+        }
+
+        let tabs_in = |window: &WindowId| {
+            h.app
+                .store()
+                .snapshot()
+                .window(window.as_str())
+                .map_or(0, |shown| shown.tab_ids.len())
+        };
+        let (before, attaching_before) = (tabs_in(&h.window), tabs_in(&attaching));
+        let offered = |id: &str| {
+            json!({
+                "adopt": id, "url": "chrome://newtab/", "foreground": true, "window": false,
+                "profile": "", "opener": "", "parent": 0x80.to_string(), "fromClick": false
+            })
+        };
+        h.engine_sends("tab.opened", offered("ardiacore:81"));
+        h.wait_until(|_| tabs_in(&h.window) == before + 1);
+        assert_eq!(tabs_in(&h.window), before + 1);
+        assert_eq!(tabs_in(&attaching), attaching_before);
+        assert!(h.calls_of("tab.discard").is_empty());
+
+        bring_to_front(&h, &attaching);
+        attach_window(&h, &attaching, 0x100);
+        assert_eq!(
+            h.app.window_for_new_tab_offer(&from(Some(little_engine))),
+            Some(attaching.clone()),
+            "once attached, the front window takes the New Tab"
+        );
+
+        {
+            let mut bridge = h.app.bridge.lock();
+            bridge.windows.remove_left(&h.window);
+            bridge.windows.remove_left(&attaching);
+        }
+        assert_eq!(
+            h.app.window_for_new_tab_offer(&from(Some(little_engine))),
+            None,
+            "with no Main window attached, the offer has nowhere to go"
+        );
+        h.engine_sends("tab.opened", offered("ardiacore:82"));
+        assert_eq!(h.calls_of("tab.discard").len(), 1);
+    }
+
+    #[test]
+    fn a_private_offer_passes_over_an_attaching_incognito_window_and_never_turns_regular() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let private_engine_profile = EngineProfileId::from_raw(900).unwrap();
+        let private = open_window(&h, WindowKind::Incognito, None);
+        let private_engine = attach_window(&h, &private, 0x40);
+        let attaching = open_window(&h, WindowKind::Incognito, None);
+        bring_to_front(&h, &h.window);
+        bring_to_front(&h, &attaching);
+        for window in [&private, &attaching] {
+            let profile = h
+                .app
+                .store()
+                .snapshot()
+                .window(window.as_str())
+                .expect("incognito window")
+                .profile_id
+                .clone();
+            h.app
+                .bridge
+                .lock()
+                .profiles
+                .insert(profile, private_engine_profile);
+        }
+        let offer = ardia_engine::TabOffer {
+            id: "ardiacore:83".into(),
+            url: "chrome://newtab/".into(),
+            foreground: true,
+            profile_id: Some(private_engine_profile),
+            ..Default::default()
+        };
+        assert_eq!(
+            h.app.window_for_new_tab_offer(&offer),
+            Some(private.clone())
+        );
+        assert_eq!(
+            h.app.window_for_offer(&offer),
+            Some((private_engine, private.clone())),
+            "a private link reaches the attached Incognito window too"
+        );
+
+        let regular = ardia_engine::TabOffer {
+            profile_id: None,
+            ..offer.clone()
+        };
+        h.app.bridge.lock().windows.remove_left(&private);
+        assert_eq!(
+            h.app.window_for_new_tab_offer(&offer),
+            None,
+            "a private New Tab never lands in the attached regular window"
+        );
+        assert_eq!(h.app.window_for_offer(&offer), None);
+
+        {
+            let mut bridge = h.app.bridge.lock();
+            bridge.windows.remove_left(&h.window);
+            bridge.windows.insert(private, private_engine);
+        }
+        assert_eq!(
+            h.app.window_for_new_tab_offer(&regular),
+            None,
+            "a regular New Tab never lands in the attached Incognito window"
+        );
+    }
+
+    #[test]
+    fn a_new_tab_offer_stays_with_its_own_profile_while_the_newest_window_attaches() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let work = h
+            .app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .expect("a profile");
+        let work_window = open_window(&h, WindowKind::Main, Some(work.clone()));
+        attach_window(&h, &work_window, 0x40);
+        let attaching = open_window(&h, WindowKind::Main, Some(work.clone()));
+        let work_engine_profile = EngineProfileId::from_raw(901).unwrap();
+        bring_to_front(&h, &attaching);
+        bring_to_front(&h, &h.window);
+        h.app
+            .bridge
+            .lock()
+            .profiles
+            .insert(work, work_engine_profile);
+        let offer = ardia_engine::TabOffer {
+            id: "ardiacore:84".into(),
+            url: "chrome://newtab/".into(),
+            foreground: true,
+            profile_id: Some(work_engine_profile),
+            ..Default::default()
+        };
+        assert_eq!(
+            h.app.window_for_new_tab_offer(&offer),
+            Some(work_window.clone()),
+            "an attached window of the offer's profile wins over another profile's front window"
+        );
+        h.app.bridge.lock().windows.remove_left(&work_window);
+        assert_eq!(
+            h.app.window_for_new_tab_offer(&offer),
+            Some(h.window.clone()),
+            "with none of its own attached, a regular New Tab still opens in a regular window"
+        );
+    }
+
+    #[test]
+    fn a_new_tab_offer_passes_over_a_main_window_that_is_closing() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        let closing = open_window(&h, WindowKind::Main, None);
+        let closing_engine = attach_window(&h, &closing, 0x40);
+        bring_to_front(&h, &closing);
+        let offer = ardia_engine::TabOffer {
+            id: "ardiacore:85".into(),
+            url: "chrome://newtab/".into(),
+            foreground: true,
+            ..Default::default()
+        };
+        assert_eq!(h.app.window_for_new_tab_offer(&offer), Some(closing));
+        h.app.engine_window_closing(closing_engine);
+        assert_eq!(
+            h.app.window_for_new_tab_offer(&offer),
+            Some(h.window.clone())
+        );
+        h.app.bridge.lock().windows.remove_left(&h.window);
+        assert_eq!(
+            h.app.window_for_new_tab_offer(&offer),
+            None,
+            "a closing window takes no New Tab even when it is the only one"
+        );
+    }
+
     #[test]
     fn desktop_page_slots_holes_retries_and_deferred_open() {
         let h = SlotApp::build(EngineBackend::Windows, false);
