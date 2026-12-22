@@ -2671,11 +2671,11 @@ impl PlatformWindow for WaylandWindow {
                 renderer.render_acquired(frame, scene)
             },
             |_| {
+                native_views.place(scene);
                 if let Some(steps) = staged_input.take() {
                     apply_input_region(surface, &globals.compositor, &globals.qh, steps.as_deref());
                     *applied_input = steps;
                 }
-                native_views.place(scene);
             },
             |renderer, frame| renderer.present_rendered(frame),
             || native_views.after_commit(),

@@ -872,6 +872,7 @@ impl WaylandNativeViews {
             .into_iter()
             .map(|(id, placement, _)| (id, placement))
             .collect();
+        let mapped = self.map_arriving_pages(&placements);
         let mut to_report = Vec::new();
         for attached in self.views.borrow_mut().iter_mut() {
             let placement = placements
@@ -893,8 +894,10 @@ impl WaylandNativeViews {
             if moved {
                 attached.placement = placement;
                 match (placement, &attached.subsurface) {
-                    (Some(placement), Some(subsurface)) => subsurface
-                        .set_position(placement.visible.origin.x, placement.visible.origin.y),
+                    (Some(placement), Some(subsurface)) if !mapped.contains(&attached.id) => {
+                        subsurface
+                            .set_position(placement.visible.origin.x, placement.visible.origin.y)
+                    }
                     (None, Some(subsurface)) => {
                         subsurface.destroy();
                         attached.subsurface = None;
@@ -952,20 +955,9 @@ impl WaylandNativeViews {
         let area = backdrop_area(placements.iter().map(|(_, placement)| placement.visible));
         let backdrop_created = self.place_backdrop(area, background.unwrap_or_default());
         let input_stop_created = self.place_input_stop(area.is_some());
-        let mut mapped_a_page = false;
-        for attached in self.views.borrow_mut().iter_mut() {
-            if let (Some(placement), None) = (attached.placement, &attached.subsurface) {
-                attached.subsurface = self.page_subsurface(&attached.surface);
-                if let Some(subsurface) = &attached.subsurface {
-                    subsurface.set_position(placement.visible.origin.x, placement.visible.origin.y);
-                    attached.positioned_by_next_parent_commit = true;
-                }
-                mapped_a_page = true;
-            }
-        }
         if backdrop_created
             || input_stop_created
-            || mapped_a_page
+            || !mapped.is_empty()
             || *self.stacked.borrow() != shown_order
         {
             if let Some(backdrop) = self.backdrop.borrow().as_ref() {
@@ -988,6 +980,43 @@ impl WaylandNativeViews {
             *self.stacked.borrow_mut() = shown_order.clone();
         }
         shown_order
+    }
+
+    fn map_arriving_pages(
+        &self,
+        placements: &[(NativeViewId, NativeViewFrame)],
+    ) -> Vec<NativeViewId> {
+        let mut mapped = Vec::new();
+        let resize_waits_for_window_buffer = self.synchronized.get()
+            || self
+                .views
+                .borrow()
+                .iter()
+                .any(|attached| attached.resize.synced);
+        let input_stop = self.input_stop.borrow();
+        let above = input_stop
+            .as_ref()
+            .map_or(&self.parent, |input_stop| &input_stop.surface);
+        for attached in self.views.borrow_mut().iter_mut() {
+            let Some((_, placement)) = placements.iter().find(|(id, _)| *id == attached.id) else {
+                continue;
+            };
+            if attached.subsurface.is_some() {
+                continue;
+            }
+            let Some(subsurface) = self.page_subsurface(&attached.surface) else {
+                continue;
+            };
+            subsurface.set_position(placement.visible.origin.x, placement.visible.origin.y);
+            subsurface.place_below(above);
+            attached.subsurface = Some(subsurface);
+            attached.positioned_by_next_parent_commit = true;
+            mapped.push(attached.id);
+        }
+        if !mapped.is_empty() && !resize_waits_for_window_buffer {
+            self.parent.commit();
+        }
+        mapped
     }
 
     fn place_input_stop(&self, pages_shown: bool) -> bool {
@@ -2698,6 +2727,167 @@ mod tests {
             tree.stack,
             vec![parent],
             "closing the window destroys the stop with the backdrop and the pages"
+        );
+    }
+
+    type DrawnPage = (u32, (i32, i32), bool);
+
+    fn pages_kwin_draws_while_a_window_buffer_renders(
+        requests: &[(u32, u32, Vec<u32>)],
+        subcompositor: u32,
+        parent: u32,
+        pages: &[u32],
+    ) -> Vec<Vec<DrawnPage>> {
+        let mut roles: HashMap<u32, u32> = HashMap::new();
+        let mut shown = vec![parent];
+        let mut staged = vec![parent];
+        let mut at: HashMap<u32, (i32, i32)> = HashMap::new();
+        let mut staged_at: HashMap<u32, (i32, i32)> = HashMap::new();
+        let mut buffer_staged = false;
+        let mut frames = Vec::new();
+        for (object, opcode, args) in requests {
+            if *object == subcompositor && *opcode == 1 {
+                roles.insert(args[0], args[1]);
+                shown.push(args[1]);
+                staged.push(args[1]);
+                at.insert(args[1], (0, 0));
+            } else if let Some(&surface) = roles.get(object) {
+                match opcode {
+                    0 => {
+                        roles.remove(object);
+                        shown.retain(|stacked| *stacked != surface);
+                        staged.retain(|stacked| *stacked != surface);
+                        at.remove(&surface);
+                        staged_at.remove(&surface);
+                    }
+                    1 => {
+                        staged_at.insert(surface, (args[0] as i32, args[1] as i32));
+                    }
+                    3 => {
+                        staged.retain(|stacked| *stacked != surface);
+                        let sibling = staged
+                            .iter()
+                            .position(|stacked| *stacked == args[0])
+                            .expect("placed below a surface in the same tree");
+                        staged.insert(sibling, surface);
+                    }
+                    _ => {}
+                }
+            } else if *object == parent && *opcode == 1 {
+                buffer_staged = args[0] != 0;
+            } else if *object == parent && *opcode == 6 {
+                if std::mem::take(&mut buffer_staged) {
+                    let window = shown.iter().position(|stacked| *stacked == parent);
+                    frames.push(
+                        shown
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, surface)| pages.contains(surface))
+                            .map(|(index, surface)| (*surface, at[surface], Some(index) < window))
+                            .collect(),
+                    );
+                }
+                shown = staged.clone();
+                at.extend(staged_at.drain());
+            }
+        }
+        frames
+    }
+
+    #[test]
+    fn a_page_mapped_again_is_in_its_slot_under_the_window_before_the_window_buffer_lands_on_kwin()
+    {
+        let mut window = RecordedWindow::with_pages(2);
+        let [(first, first_page), (second, second_page)] = window.pages[..] else {
+            unreachable!()
+        };
+        let frame = window
+            .views
+            .backdrop_globals
+            .as_ref()
+            .and_then(|globals| globals.pixel([0; 3], &window.qh))
+            .expect("a buffer for the window to commit");
+        let switches = [
+            (first, first_page),
+            (second, second_page),
+            (first, first_page),
+            (second, second_page),
+        ];
+        for (shown, _) in switches {
+            window.views.place_pages(placed_at(shown, 800));
+            window.parent_surface.attach(Some(&frame), 0, 0);
+            window.parent_surface.commit();
+            window.views.after_commit();
+        }
+        window.connection.flush().unwrap();
+        window.requests.extend(requests_sent(&mut window.server));
+        let drawn = pages_kwin_draws_while_a_window_buffer_renders(
+            &window.requests,
+            window.subcompositor,
+            window.parent,
+            &[first_page, second_page],
+        );
+        let in_its_slot: Vec<Vec<DrawnPage>> = switches
+            .iter()
+            .map(|(_, page)| vec![(*page, (9, 9), true)])
+            .collect();
+        assert_eq!(
+            drawn, in_its_slot,
+            "KWin shows a new subsurface at once, over the window at its origin, and holds the \
+             window's buffer commit until the GPU has drawn it, so a page has to be placed and \
+             stacked by a commit that waits for no buffer"
+        );
+    }
+
+    #[test]
+    fn a_page_arriving_beside_a_finished_resize_leaves_the_resized_buffer_to_the_window_commit() {
+        let mut window = RecordedWindow::with_pages(2);
+        let [(resized, _), (arriving, _)] = window.pages[..] else {
+            unreachable!()
+        };
+        let parent_commits = |window: &mut RecordedWindow| {
+            window.tree();
+            window
+                .requests
+                .iter()
+                .filter(|(object, opcode, _)| *object == window.parent && *opcode == 6)
+                .count()
+        };
+        window.views.place_pages(placed_at(resized, 800));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        let split: Vec<_> = placed_at(resized, 400)
+            .into_iter()
+            .chain(placed_at(arriving, 400))
+            .collect();
+        window
+            .views
+            .hold_pages(split.clone(), std::time::Instant::now());
+        let resize = window.views.views.borrow()[0].placements_sent;
+        window.views.note_committed(resized, resize);
+        let before = parent_commits(&mut window);
+        window.views.place_pages(split);
+        assert_eq!(
+            parent_commits(&mut window),
+            before,
+            "a commit before the window's buffer would show the resized page ahead of its chrome"
+        );
+        window.parent_surface.commit();
+        window.views.after_commit();
+        window.views.place_pages(placed_at(resized, 400));
+        window.parent_surface.commit();
+        window.views.after_commit();
+        let settled = parent_commits(&mut window);
+        window.views.place_pages(
+            placed_at(resized, 400)
+                .into_iter()
+                .chain(placed_at(arriving, 400))
+                .collect(),
+        );
+        assert_eq!(
+            parent_commits(&mut window),
+            settled + 1,
+            "once the resize is presented, an arriving page is placed ahead of the buffer again"
         );
     }
 
