@@ -204,7 +204,7 @@ Pages, links and patterns: Ardia opens these only as pages you navigate to, or m
 - Hosts Helium's code would use, still in the patches' context lines but replaced: `push.helium.computer` (its push
   server, swapped for the placeholder), `clients2.9oo91e.qjz9zk` (Google's crash upload, already unresolvable), `goo.gl.qjz9zk` (a Chromium help link, already unresolvable).
 - Not hosts, method names that read like one: `engine.info`, `host.info`, `engine.op`, `window.op`, `tab.op`, `profile.op`.
-- A web standard linked in a patch comment: `dom.spec.whatwg.org`.
+- Patch comments link to the web standards at `dom.spec.whatwg.org` and `infra.spec.whatwg.org`.
 
 ## Google and Chromium endpoints that are off
 

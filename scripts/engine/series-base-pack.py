@@ -397,6 +397,12 @@ def extend_archive(archive, extensions, dest, origin, series_commit):
     return extended, out
 
 
+def extension_pins(extended, paths, commit):
+    parent = extended["extended_from"]["sha256"]
+    return "".join("\t".join((parent, commit, extended["files"][path]["mode"], extended["files"][path]["sha256"], path))
+                   + "\n" for path in sorted(paths))
+
+
 def fetch_pinned(row, cache):
     spec = importlib.util.spec_from_file_location("series_zero_fuzz", series_base.REPO / "scripts/engine/series-zero-fuzz.py")
     module = importlib.util.module_from_spec(spec)
@@ -421,10 +427,14 @@ def pinned_archive(ident, given, private, cache=None, download=False):
     return str(copy)
 
 
-def helium_url(section):
+def helium_pin(section, key):
     ini = configparser.ConfigParser()
     ini.read(series_base.BUILD / "helium-pins.ini")
-    url = ini.get(section, "url", fallback="")
+    return ini.get(section, key, fallback="")
+
+
+def helium_url(section):
+    url = helium_pin(section, "url")
     if not url.startswith("https://"):
         raise series_base.Problem(f"helium-pins.ini: [{section}] has no https url")
     return url
@@ -452,13 +462,13 @@ def helium_checkout(name, section, commit, given=None, beside=None, cache=None):
     return fetched
 
 
-def helium_for_check(args, ident, src):
-    beside = os.path.dirname(os.path.dirname(os.path.dirname(src)))
-    platform_name = series_base.PLATFORM_HELIUM[args.platform]
-    return [(helium_checkout("helium", "helium-chromium", ident["helium_chromium"], args.helium, beside, args.cache),
+def helium_for_check(ident, cache, src=None, helium=None, helium_platform=None):
+    beside = os.path.dirname(os.path.dirname(os.path.dirname(src))) if src else None
+    platform_name = series_base.PLATFORM_HELIUM[ident["platform"]]
+    return [(helium_checkout("helium", "helium-chromium", ident["helium_chromium"], helium, beside, cache),
              ident["helium_chromium"]),
-            (helium_checkout(platform_name, platform_name, ident["helium_platform"], args.helium_platform, beside,
-                             args.cache), ident["helium_platform"])]
+            (helium_checkout(platform_name, platform_name, ident["helium_platform"], helium_platform, beside, cache),
+             ident["helium_platform"])]
 
 
 def cmd_extend(args):
@@ -484,7 +494,8 @@ def cmd_extend(args):
             series_base.die(held)
         for path in missing:
             print(f"adding {path} (changed by {required[path]})")
-        blocked = step3_blockers(missing, helium_for_check(args, ident, src), manifest["absent"])
+        checkouts = helium_for_check(ident, args.cache, src, args.helium, args.helium_platform)
+        blocked = step3_blockers(missing, checkouts, manifest["absent"])
         if blocked:
             message = REPACK + "\n  ".join(blocked[path] for path in sorted(blocked))
             if args.check_only:
@@ -512,6 +523,7 @@ def cmd_extend(args):
         digest = series_base.sha256_file(out)
         pathlib.Path(out + ".sha256").write_text(f"{digest}  {os.path.basename(out)}\n")
         pathlib.Path(out + ".manifest.json").write_text(json.dumps(extended, indent=1, sort_keys=True) + "\n")
+        pathlib.Path(out + ".extensions.tsv").write_text(extension_pins(extended, extensions, commit))
         print(f"extended {os.path.basename(archive)} with {len(extensions)} pristine files")
         print(out)
         print("\t".join([ident[key] for key in series_base.IDENTITY] + [series_base.tag_name(ident), os.path.basename(out),

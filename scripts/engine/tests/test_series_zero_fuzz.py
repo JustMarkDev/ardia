@@ -1088,6 +1088,77 @@ class Extend(unittest.TestCase):
         self.assertEqual(pathlib.Path(unpacked, "components/store/new.cc").read_text(), "store\n")
         self.assertEqual(pathlib.Path(unpacked, "chrome/f.cc").read_text(), ORIGINAL)
 
+    @contextlib.contextmanager
+    def extension_sources(self, data):
+        blob = subprocess.check_output(["git", "-C", self.src, "rev-parse", "HEAD:components/store/new.cc"],
+                                       text=True).strip()
+        listing = {"entries": [{"type": "blob", "mode": 0o100644, "id": blob, "name": "new.cc"}]}
+        checker.tag_directory.cache_clear()
+        self.addCleanup(checker.tag_directory.cache_clear)
+        sources = [io.BytesIO(b")]}'\n" + json.dumps(listing).encode()), io.BytesIO(data)]
+        with mock.patch.object(checker.packer, "helium_pin", return_value=packer.git_head(self.src)), \
+                mock.patch.object(checker.packer, "helium_for_check", return_value=self.checkouts), \
+                mock.patch("urllib.request.urlopen", side_effect=sources) as download:
+            yield download
+
+    def test_pinned_extensions_match_the_packed_files_only_for_their_parent(self):
+        _, archive = self.base_archive()
+        path = "components/store/new.cc"
+        commit = packer.git_head(self.src)
+        files = packer.pristine_extensions(self.src, self.checkouts, [path], commit)
+        extended, _ = packer.extend_archive(archive, files, self.dir, f"chromium {commit}", "def")
+        pins = pathlib.Path(self.dir, "pins.tsv")
+        pins.write_text(packer.extension_pins(extended, files, commit))
+        scratch = pathlib.Path(self.dir, "stage")
+        scratch.mkdir()
+        manifest = series_base.extract(archive, scratch)
+        with self.extension_sources(files[path][0]) as download:
+            checker.stage_extensions({"sha256": "0" * 64}, manifest, scratch, self.dir, pins)
+            download.assert_not_called()
+            self.assertNotIn(path, manifest["files"])
+            checker.stage_extensions(extended["extended_from"], manifest, scratch, self.dir, pins)
+            self.assertIn("/refs/tags/1.2.3.4/components/store/?format=JSON", download.call_args_list[0].args[0])
+            self.assertEqual(download.call_args.args[0], f"https://raw.githubusercontent.com/chromium/chromium/{commit}/{path}")
+        self.assertEqual(manifest["files"], extended["files"])
+        self.assertEqual(manifest["extensions"], extended["extensions"])
+        self.assertEqual((scratch / path).read_bytes(), files[path][0])
+        self.assertEqual(series_base.normal_mode((scratch / path).stat().st_mode), files[path][1])
+
+    def test_extensions_reject_changed_bytes_unsafe_paths_and_preexisting_entries(self):
+        manifest, archive = self.base_archive()
+        digest = series_base.sha256_file(archive)
+        pins = pathlib.Path(self.dir, "pins.tsv")
+        commit = packer.git_head(self.src)
+        with self.extension_sources(b"wrong") as download:
+            for path in ("../escape", "chrome/f.cc", "ardia/layer.cc", "components/store/new.cc"):
+                pins.write_text(f"{digest}\t{commit}\t644\t{'0' * 64}\t{path}\n")
+                with self.subTest(path=path), self.assertRaises(series_base.Problem):
+                    checker.stage_extensions({"sha256": digest}, manifest, self.dir, self.dir, pins)
+            self.assertEqual(download.call_count, 2)
+        self.assertFalse(pathlib.Path(self.dir, "components/store/new.cc").exists())
+
+    def test_cached_extensions_still_require_the_tagged_file_and_step_3_clearance(self):
+        manifest, archive = self.base_archive()
+        parent = series_base.sha256_file(archive)
+        commit = packer.git_head(self.src)
+        pins = pathlib.Path(self.dir, "pins.tsv")
+        cases = [("0" * 40, "644", "new.cc", b"store\n", "not pinned"),
+                 (commit, "755", "new.cc", b"store\n", "mode 755"),
+                 (commit, "644", "new.cc", b"substitute", "Chromium's blob"),
+                 (commit, "644", "helium.cc", b"upstream\n", "patches/core/p.patch"),
+                 (commit, "644", "domsub.cc", b"google.com\n", "domain_substitution.list")]
+        with self.extension_sources(b"unused") as download:
+            for revision, mode, name, data, reason in cases:
+                digest = hashlib.sha256(data).hexdigest()
+                pathlib.Path(self.dir, f"chromium-{digest}").write_bytes(data)
+                path = f"components/store/{name}"
+                pins.write_text(f"{parent}\t{revision}\t{mode}\t{digest}\t{path}\n")
+                with self.subTest(reason=reason), self.assertRaisesRegex(series_base.Problem, reason):
+                    checker.stage_extensions({"sha256": parent}, manifest, self.dir, self.dir, pins)
+                self.assertNotIn(path, manifest["files"])
+                self.assertFalse(pathlib.Path(self.dir, path).exists())
+            download.assert_called_once()
+
     def test_a_file_the_base_already_holds_is_not_added_again(self):
         _, archive = self.base_archive()
         dest = os.path.join(self.dir, "extended")
@@ -1267,6 +1338,21 @@ class Extend(unittest.TestCase):
 
 
 class FetchRetry(unittest.TestCase):
+    def test_close_failure_reports_the_asset_and_removes_the_partial_file(self):
+        @contextlib.contextmanager
+        def fail_on_close(handle, mode):
+            with open(handle, mode) as sink:
+                yield sink
+            raise OSError("disk full")
+
+        payload = b"archive-bytes"
+        digest = hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as cache, mock.patch("os.fdopen", fail_on_close), \
+                mock.patch("urllib.request.urlopen", return_value=io.BytesIO(payload)):
+            with self.assertRaisesRegex(series_base.Problem, r"base\.tar\.xz.*disk full"):
+                checker.fetch_pinned("https://example/base.tar.xz", "base.tar.xz", digest, cache)
+            self.assertEqual(os.listdir(cache), [])
+
     def test_fetch_retries_transient_errors_and_fails_fast_on_404(self):
         import email.message
         import urllib.error

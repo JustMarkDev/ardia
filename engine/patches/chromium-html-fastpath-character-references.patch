@@ -1,0 +1,111 @@
+diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath.cc b/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath.cc
+index e4a7447..67f406a 100644
+--- a/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath.cc
++++ b/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath.cc
+@@ -1171,7 +1171,7 @@ class HTMLFastPathParser {
+           return USpan{};
+         }
+         if (GetNext() == '&') {
+-          ScanHTMLCharacterReference(&uchar_buffer_);
++          ScanHTMLCharacterReference(&uchar_buffer_, quote_char);
+         } else if (GetNext() == '\r') {
+           // Normalize "\r\n" to "\n" according to
+           // https://infra.spec.whatwg.org/#normalize-newlines.
+@@ -1206,7 +1206,8 @@ class HTMLFastPathParser {
+     return uchar_buffer_;
+   }
+ 
+-  void ScanHTMLCharacterReference(UCharLiteralBufferType* out) {
++  void ScanHTMLCharacterReference(UCharLiteralBufferType* out,
++                                  UChar additional_allowed_character = '\0') {
+     DCHECK_EQ(source_[pos_], '&');
+     ++pos_;
+     size_t start = pos_;
+@@ -1219,7 +1220,8 @@ class HTMLFastPathParser {
+       }
+       // SAFETY: safe when pos_ != end_.
+       // We are here only when pos_ == end_ is false.
+-      if (UNSAFE_BUFFERS(source_.data()[pos_]) == '\0') [[unlikely]] {
++      if (Char c = UNSAFE_BUFFERS(source_.data()[pos_]);
++          c != ';' && c != '#' && !IsAsciiAlphanumeric(c)) [[unlikely]] {
+         return Fail(HtmlFastPathResult::kFailedParsingCharacterReference);
+       }
+       // Note: the fast path will only parse `;`-terminated character
+@@ -1238,6 +1240,9 @@ class HTMLFastPathParser {
+     if (reference[0] == '#') {
+       UChar32 res = 0;
+       if (reference[1] == 'x' || reference[1] == 'X') {
++        if (reference.size() == kMinLength) {
++          return Fail(HtmlFastPathResult::kFailedParsingCharacterReference);
++        }
+         for (size_t i = 2; i < reference.size(); ++i) {
+           Char c = reference[i];
+           res *= 16;
+@@ -1294,7 +1299,8 @@ class HTMLFastPathParser {
+       SegmentedString input_segmented{input_string};
+       DecodedHTMLEntity entity;
+       bool not_enough_characters = false;
+-      if (!ConsumeHTMLEntity(input_segmented, entity, not_enough_characters) ||
++      if (!ConsumeHTMLEntity(input_segmented, entity, not_enough_characters,
++                             additional_allowed_character) ||
+           not_enough_characters) {
+         return Fail(HtmlFastPathResult::kFailedParsingCharacterReference);
+       }
+diff --git a/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath_test.cc b/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath_test.cc
+index 9a2e4da..35978e7 100644
+--- a/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath_test.cc
++++ b/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath_test.cc
+@@ -20,6 +20,7 @@
+ #include "third_party/blink/renderer/core/html/html_div_element.h"
+ #include "third_party/blink/renderer/core/html/html_document.h"
+ #include "third_party/blink/renderer/core/html/parser/html_construction_site.h"
++#include "third_party/blink/renderer/core/html_names.h"
+ #include "third_party/blink/renderer/core/keywords.h"
+ #include "third_party/blink/renderer/core/testing/null_execution_context.h"
+ #include "third_party/blink/renderer/core/xml/dom_parser.h"
+@@ -315,6 +316,45 @@ TEST(HTMLDocumentParserFastpathTest, HandlesLi) {
+                                       HtmlFastPathResult::kSucceeded, 1);
+ }
+ 
++TEST(HTMLDocumentParserFastpathTest, CharacterReferencesMatchTokenizer) {
++  test::TaskEnvironment task_environment;
++  ScopedNullExecutionContext execution_context;
++  auto* document =
++      HTMLDocument::CreateForTest(execution_context.GetExecutionContext());
++  document->write("<body></body>");
++  auto* div = MakeGarbageCollected<HTMLDivElement>(*document);
++  const struct {
++    const char* markup;
++    const char* title;
++    const char* text;
++  } cases[] = {
++      {"<span title='&ampx;'>&ampx;</span>", "&ampx;", "&x;"},
++      {"<span title='&amp1;'>&amp1;</span>", "&amp1;", "&1;"},
++      {"<span title='&amp=1;'>&amp=1;</span>", "&amp=1;", "&=1;"},
++      {"<span title='&amp\xE9;'>&amp\xE9;</span>", "&\xE9;", "&\xE9;"},
++      {"<span title='&ampx'>;</span>", "&ampx", ";"},
++      {"<span title='?id=1&copy=gift'>Gift; copy</span>", "?id=1&copy=gift",
++       "Gift; copy"},
++      {"<span title='&#x;'>&#X;</span>", "&#x;", "&#X;"},
++      {"<span title='&#65'>&#x41</span>", "A", "A"},
++      {"<span title='&quot;&#39;&amp;'>&lt;&#x3E;</span>", "\"'&", "<>"},
++      {"<span title='&amp;'>&amp", "&", "&"},
++  };
++  for (const auto& test_case : cases) {
++    for (bool wide : {false, true}) {
++      String markup(test_case.markup);
++      if (wide) {
++        markup.Ensure16Bit();
++      }
++      div->SetInnerHTMLWithoutTrustedTypes(markup);
++      auto* span = To<Element>(div->firstChild());
++      EXPECT_EQ(span->FastGetAttribute(html_names::kTitleAttr), test_case.title)
++          << test_case.markup;
++      EXPECT_EQ(span->textContent(), test_case.text) << test_case.markup;
++    }
++  }
++}
++
+ TEST(HTMLDocumentParserFastpathTest, NullMappedToReplacementChar) {
+   test::TaskEnvironment task_environment;
+   ScopedNullExecutionContext execution_context;

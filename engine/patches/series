@@ -192,6 +192,7 @@ chromium chromium-lazy-subframe-input-hook.patch linux,win
 chromium chromium-link-to-copy.patch linux,win
 chromium chromium-blink-memory-monitor-off.patch
 chromium chromium-selector-token-collector-fast-path.patch
+chromium chromium-html-fastpath-character-references.patch
 chromium chromium-viz-compositor-hang-watchdog.patch
 chromium chromium-regexp-interpreter-fallback.patch
 

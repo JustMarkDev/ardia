@@ -127,6 +127,7 @@ chromium-lazy-subframe-input-hook.patch
 chromium-link-to-copy.patch
 chromium-blink-memory-monitor-off.patch
 chromium-selector-token-collector-fast-path.patch
+chromium-html-fastpath-character-references.patch
 chromium-viz-compositor-hang-watchdog.patch
 chromium-regexp-interpreter-fallback.patch
 chromium-win-rtl-unittest-domsub.patch
