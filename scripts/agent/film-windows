@@ -100,7 +100,9 @@ def built(sha=None, branch=None):
 def pick(after, before):
     chosen = next(built(sha=after), None)
     if not chosen:
-        fail(f"no Windows run of {after[:10]} has {BINS}; wait for windows.yml to build it")
+        fail(f"no Windows run of {after[:10]} has {BINS}. windows.yml builds the app only when a packaging file changed; "
+             f"for a branch whose last commit this is, start one: gh workflow run windows.yml -R {REPO} --ref BRANCH -f build=x64-app "
+             "(if GitHub doesn't know `build`, merge main into the branch and push first, then film that new commit)")
     if before:
         base = next(built(sha=before), None)
         if not base:
