@@ -355,9 +355,11 @@ impl Updater {
     }
 
     fn remember_channel(&self) {
-        if platform::default_string(CHANNEL_DEFAULTS_KEY).is_none() {
-            platform::set_default_string(CHANNEL_DEFAULTS_KEY, channel_name(Self::build_channel()));
-        }
+        remember_build_channel(
+            Self::build_channel(),
+            platform::default_string,
+            platform::set_default_string,
+        );
     }
 
     fn can_offer_restart(&self) -> bool {

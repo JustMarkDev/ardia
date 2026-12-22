@@ -60,7 +60,7 @@
     "crates/ardia-app/src/webkit/site_data.rs": 1947,
     "crates/ardia-app/src/webkit/site_sync.rs": 982,
     "crates/ardia-app/src/webkit/tabs.rs": 2420,
-    "crates/ardia-app/src/windows_updates.rs": 903,
+    "crates/ardia-app/src/windows_updates.rs": 794,
     "crates/ardia-content-rules/src/user_filters.rs": 796,
     "crates/ardia-engine/src/desktop_ops.rs": 800,
     "crates/ardia-engine/src/desktop.rs": 3329,

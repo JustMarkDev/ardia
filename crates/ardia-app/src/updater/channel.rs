@@ -52,6 +52,16 @@ pub fn chosen_channel(saved: Option<&str>, build: impl FnOnce() -> UpdateChannel
     saved.and_then(channel_named).unwrap_or_else(build)
 }
 
+pub fn remember_build_channel(
+    build: UpdateChannel,
+    saved: impl Fn(&str) -> Option<String>,
+    save: impl Fn(&str, &str),
+) {
+    if saved(super::CHANNEL_DEFAULTS_KEY).is_none() {
+        save(super::CHANNEL_DEFAULTS_KEY, channel_name(build));
+    }
+}
+
 pub fn channel_named(name: &str) -> Option<UpdateChannel> {
     match name {
         "stable" => Some(UpdateChannel::Stable),

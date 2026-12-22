@@ -176,7 +176,10 @@ pub fn set_default_integer(key: &str, value: i64) {
     let _: () = unsafe { msg_send![&*defaults, setInteger: value as isize, forKey: &*key] };
 }
 
-fn defaults() -> Option<Retained<AnyObject>> {
+pub(super) fn defaults() -> Option<Retained<AnyObject>> {
+    if cfg!(test) {
+        return None;
+    }
     unsafe { msg_send![class!(NSUserDefaults), standardUserDefaults] }
 }
 
