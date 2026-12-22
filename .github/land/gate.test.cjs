@@ -875,6 +875,17 @@ test("a head waits until Vouch has labelled its author, and until the gate has r
   assert.match(unread.reasons.join("\n"), /Couldn't check which issue it closes/);
 });
 
+test("a manual run that skips a job never hides what that job said on the pull request", () => {
+  const job = (event, conclusion, id) => run("Windows", "Windows GPUI (x64)", { event, conclusion, id, status: conclusion ? "COMPLETED" : "IN_PROGRESS" });
+  const verdict = (...checks) => evalGate({ contexts: [...green(), ...checks] }).state;
+  assert.equal(verdict(job("pull_request", "FAILURE", 10), job("workflow_dispatch", "SKIPPED", 20)), "failure");
+  assert.equal(verdict(job("pull_request", "", 10), job("workflow_dispatch", "SKIPPED", 20)), "pending");
+  assert.equal(verdict(job("pull_request", "SUCCESS", 10), job("workflow_dispatch", "SKIPPED", 20)), "success");
+  assert.equal(verdict(job("pull_request", "FAILURE", 10), job("workflow_dispatch", "SUCCESS", 20)), "success");
+  assert.equal(verdict(job("pull_request", "SKIPPED", 10), job("workflow_dispatch", "SKIPPED", 20)), "success");
+  assert.equal(verdict(job("pull_request", "FAILURE", 10), job("pull_request", "SKIPPED", 20)), "success");
+});
+
 test("a skipped Conventions run never stands in for one that passed", () => {
   const verdict = evalGate({ contexts: [conventions({ conclusion: "SKIPPED" }), greptile()] });
   assert.equal(verdict.state, "failure");

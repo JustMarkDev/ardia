@@ -287,7 +287,8 @@ function latestContexts(contexts) {
       latest.push(group[group.length - 1]);
       continue;
     }
-    const newest = group.reduce((best, context) => (context.id > best.id ? context : best));
+    const counted = group.filter((context) => context.conclusion !== "SKIPPED" || !group.some((other) => other.event !== context.event && other.conclusion !== "SKIPPED"));
+    const newest = counted.reduce((best, context) => (context.id > best.id ? context : best));
     latest.push(...group.filter((context) => context === newest || (newest.suiteId && context.suiteId === newest.suiteId)));
   }
   return latest;
@@ -993,7 +994,7 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   else if (anchor.every((context) => context.status === "COMPLETED") && !anchor.some((context) => context.conclusion === "SUCCESS")) failures.push(`${ANCHOR_WORKFLOW} didn't run on this head`);
 
   const merged = latest.some((context) => context.kind === "check" && context.app === ACTIONS_APP && context.workflow === MERGE_CHECK.workflow && context.event === ANCHOR_EVENT && context.name === MERGE_CHECK.job && context.conclusion !== "SKIPPED");
-  if (names.has(LAND) && !merged) waits.push(`${MERGE_CHECK.workflow} hasn't tested this head (if it doesn't start, remove \`${LAND}\` and add it again)`);
+  if (names.has(LAND) && !merged) waits.push(`${MERGE_CHECK.workflow} hasn't tested this head (if it doesn't start, resolve any merge conflict first, then remove \`${LAND}\` and add it again)`);
 
   if (!names.has(CODEX_WAIVED)) {
     const reviewed = codexReason(codex);

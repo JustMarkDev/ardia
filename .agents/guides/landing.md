@@ -11,9 +11,11 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
    label, the author's opt-in to the merge queue, then tries GitHub's auto-merge with a squash (two GraphQL calls).
    Here auto-merge is off, so it says the repository merges by hand and queues nothing. It never merges on the spot.
    Once `scripts/agent/land --watch <pr>` or `--status` says "it's green: merge it by hand", merge it with
-   `gh pr merge <pr> --squash`.
+   the command it prints: `gh pr merge <pr> --squash --match-head-commit <head>`. GitHub then refuses if someone pushed
+   after the checks ran.
 2. The **Land gate** check (`.github/workflows/land.yml`, `.github/land/gate.cjs`) is green only when all of these hold:
-   - the latest run of every other check and status on the head passed or was skipped, and none is running;
+   - the latest run of every other check and status on the head passed or was skipped, and none is running. A manual run
+     that skips a job never replaces what that job said on the PR;
    - `Conventions` ran on the head (it runs on every PR, so its run proves the PR's workflows started; its fork-only
      vouch `gate` job never counts, so an unvouched PR's held-back run doesn't either);
    - only the newest run of each workflow counts, and every workflow run on the head has finished. A run that never
@@ -44,13 +46,14 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
      `run-ci`.
    - `Merge check` ran on this head and passed: while the PR carries `land`, `.github/workflows/merge-check.yml` merges
      its head into the current `main` and runs the repository-wide rule tests either side changed (#13594). Each push
-     and each label change runs it again; if it doesn't start, remove `land` and add it again. A stacked PR is tested
-     against `main` too, so moving it to `main` later never lands an untested head. The workflow leaves out `edited`,
-     because a run skipped for a text edit would hide a failed one. It doesn't compile Rust, and `main` can still move
-     before you merge. A PR that edits `scripts/agent/merge-check.mjs` or this workflow is judged by its own version, so
-     whoever adds `land` must read those files. A PR that had `land` before this check existed waits forever: remove
-     `land` and add it again, or push. A stacked PR whose base is older than this check can't start it either way: merge
-     `main` into the stack first, or wait until its base has landed and the PR targets `main`, then do the same;
+     and each label change runs it again; if it doesn't start, remove `land` and add it again. GitHub starts no PR
+     workflow while the PR has a merge conflict, so resolve that first. A stacked PR is tested against `main` too, so
+     moving it to `main` later never lands an untested head. The workflow leaves out `edited`, because a run skipped for
+     a text edit would hide a failed one. It doesn't compile Rust, and `main` can still move before you merge. A PR that
+     edits `scripts/agent/merge-check.mjs` or this workflow is judged by its own version, so whoever adds `land` must
+     read those files. A PR that had `land` before this check existed waits forever: remove `land` and add it again, or
+     push. A stacked PR whose base is older than this check can't start it either way: merge `main` into the stack
+     first, or wait until its base has landed and the PR targets `main`, then do the same;
    - When several open PRs share a head, they share the strictest verdict.
    - One job writes every verdict (the `land-gate` concurrency group), so two reads can't race and leave an old green.
      It judges the head its event names, then every PR labelled `land` and every PR updated since its last pass, once a
@@ -59,7 +62,7 @@ a Mac, keeps a hold list, or polls GitHub to see whether a PR can go in. The ori
      A run that gets no answer from GitHub for 2 minutes ends, and the next one starts over. A cancelled `Land / evaluate` on a
      head means only that, and one still running may be serving other PRs: read the `Land gate` check instead.
 3. Nothing merges by itself: auto-merge and the "land on green" ruleset are off. Once the gate is green, the PR's agent
-   merges it with `gh pr merge <pr> --squash`.
+   merges it with `gh pr merge <pr> --squash --match-head-commit <head>`, naming the head the gate checked.
 4. `scripts/agent/land --watch <pr> --deadline 3600`, run with `run_in_background`, reads the PR board and exits:
    - 0 when the PR landed;
    - 3 when it needs you, printing why (it's green and waits for your hand merge, a failed check, a workflow that

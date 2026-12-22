@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Land a pull request: add the land label, queue GitHub auto-merge where the repository allows it, then read its state
-from the PR board, not GitHub. This repository merges by hand: once the Land gate is green, `gh pr merge <pr> --squash`.
+from the PR board, not GitHub. This repository merges by hand: once the Land gate is green, `gh pr merge <pr> --squash --match-head-commit <head>`.
 
   scripts/agent/land <pr>                         add the land label (the author's opt-in: only when the PR is done), queue
                                                   GitHub auto-merge where allowed (squash; it never merges on the spot), print
@@ -164,7 +164,7 @@ def needs_you(entry, board, labelled_at=None):
     if entry.get("gate") == "success" and not entry.get("autoMerge") and board.get("autoMergeAllowed") and not reasons and not unqueued_is_stale:
         reasons.append(f"it's green but auto-merge is off: run scripts/agent/land {entry['number']}")
     if entry.get("gate") == "success" and not entry.get("autoMerge") and not board.get("autoMergeAllowed") and not reasons:
-        reasons.append(f"it's green: merge it by hand with gh pr merge {entry['number']} --squash")
+        reasons.append(f"it's green: merge it by hand with gh pr merge {entry['number']} --squash --match-head-commit {entry['head']}")
     for reason in entry.get("stalled") or []:
         if reason not in reasons and not reason.startswith("Still waiting"):
             reasons.append(reason)
@@ -222,7 +222,7 @@ def enable_auto_merge(number):
     if "clean status" in message.lower():
         return False, "GitHub could merge it right now, so it won't queue auto-merge: the Land gate isn't required yet (#5613). Nothing was merged; check the board and merge it by hand"
     if "auto merge is not allowed" in message.lower() or "not enabled" in message.lower():
-        return True, f"this repository merges by hand, not with auto-merge: once the Land gate is green, run gh pr merge {number} --squash"
+        return True, f"this repository merges by hand, not with auto-merge: once the Land gate is green, --watch {number} prints the merge command for the commit it checked"
     return False, message[:300]
 
 

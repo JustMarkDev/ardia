@@ -95,7 +95,7 @@ Never serialize the video before the push or CI before the video: the video gate
     When GraphQL is refused, open the PR this way, say in the body which media is still owed, and attach it after the reset. Don't retry in between.
   - Label a PR `land` (`scripts/agent/land <pr>`) only when it is truly ready (CI green, every bot/human review thread resolved, review rounds complete, real-input proof done).
   - Once a PR has `land`, leave it alone until it merges: a push, a description edit, a comment or a review request can restart its checks and send its merge gate to the back of the queue. Add late results after it merges. If it needs a change first, such as a conflict or a real defect, ask whoever added the label to take it off before you change anything, and to put it back when the PR is ready.
-  - Auto-merge stays off: once the Land gate is green (Codex reviewed the head, conflict-free, no `hold` label), merge by hand with `gh pr merge <pr> --squash`. Never use `gh pr merge --auto` on a clean PR (it merges immediately, bypassing holds).
+  - Auto-merge stays off: once the Land gate is green (Codex reviewed the head, conflict-free, no `hold` label), merge by hand with `gh pr merge <pr> --squash --match-head-commit <head>`. Never use `gh pr merge --auto` on a clean PR (it merges immediately, bypassing holds).
 
 ## Every Bug Gets Three Questions
 
