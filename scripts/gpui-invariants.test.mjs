@@ -3333,6 +3333,15 @@ test("the source path guard catches slash literals and variable paths but allows
   assert.doesNotMatch("site.file().replace('\\\\', \"/\").contains(path)", rawFileMatch);
 });
 
+test("a caught GPU call catches every kind of error, since any other kind ends the app (#14034)", () => {
+  const scopes = "third_party/gpui/gpui_wgpu/src/fast/error_scopes.rs";
+  const caught = [...production(read(scopes)).matchAll(/ErrorFilter::(\w+)/g)].map(([, kind]) => kind).sort();
+  assert.deepEqual(caught, ["Internal", "OutOfMemory", "Validation"]);
+  for (const path of [...rust("third_party/gpui"), ...crateRustPaths].filter((path) => path !== scopes)) {
+    assert.doesNotMatch(read(path), /\bpush_error_scope\b/, `${path} must catch GPU errors with ErrorScopes`);
+  }
+});
+
 test("Rust files stay within 600 production lines and structs within three bool fields", () => {
   checkRustStructure(crateRustPaths, JSON.parse(read("scripts/gpui-structure-baseline.json")));
 });

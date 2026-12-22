@@ -18,6 +18,7 @@ pub struct WgpuContext {
     pub queue: Arc<wgpu::Queue>,
     backend: WgpuBackend,
     dual_source_blending: bool,
+    texture_instance_data: bool,
     color_texture_format: wgpu::TextureFormat,
     errors: Arc<DeviceErrorState>,
 }
@@ -162,24 +163,33 @@ impl WgpuContext {
 
         // Select an adapter by actually testing surface configuration with the real device.
         // This is the only reliable way to determine compatibility on hybrid GPU systems.
-        let (adapter, device, queue, dual_source_blending, color_texture_format) =
-            gpui::block_on(Self::select_adapter_and_device(
-                &instance,
-                device_id_filter,
-                surface,
-                config,
-                compositor_gpu.as_ref(),
-                reject_software,
-            ))?;
-
-        Ok(Self::from_native_adapter_and_device(
-            instance,
+        let (
             adapter,
             device,
             queue,
             dual_source_blending,
             color_texture_format,
-        ))
+            texture_instance_data,
+        ) = gpui::block_on(Self::select_adapter_and_device(
+            &instance,
+            device_id_filter,
+            surface,
+            config,
+            compositor_gpu.as_ref(),
+            reject_software,
+        ))?;
+
+        Ok(Self {
+            texture_instance_data,
+            ..Self::from_native_adapter_and_device(
+                instance,
+                adapter,
+                device,
+                queue,
+                dual_source_blending,
+                color_texture_format,
+            )
+        })
     }
 
     #[cfg(all(
@@ -312,6 +322,7 @@ impl WgpuContext {
         let backend = WgpuBackend::Native(adapter.get_info().backend);
 
         Self {
+            texture_instance_data: Self::requires_texture_instance_data(&adapter),
             instance,
             adapter,
             device: Arc::new(device),
@@ -424,6 +435,7 @@ impl WgpuContext {
         );
 
         let context = Self {
+            texture_instance_data: Self::requires_texture_instance_data(&adapter),
             instance,
             adapter,
             device: Arc::new(device),
@@ -531,6 +543,7 @@ impl WgpuContext {
         wgpu::Queue,
         bool,
         TextureFormat,
+        bool,
     )> {
         let mut adapters: Vec<_> = instance.enumerate_adapters(wgpu::Backends::all()).await;
 
@@ -574,7 +587,13 @@ impl WgpuContext {
             log::info!("Testing adapter: {} ({:?})...", info.name, info.backend);
 
             match Self::try_adapter_with_surface(&adapter, surface, config).await {
-                Ok((device, queue, dual_source_blending, color_atlas_texture_format)) => {
+                Ok((
+                    device,
+                    queue,
+                    dual_source_blending,
+                    color_atlas_texture_format,
+                    texture_instance_data,
+                )) => {
                     log::info!(
                         "Selected GPU (passed configuration test): {} ({:?})",
                         info.name,
@@ -586,6 +605,7 @@ impl WgpuContext {
                         queue,
                         dual_source_blending,
                         color_atlas_texture_format,
+                        texture_instance_data,
                     ));
                 }
                 Err(e) => {
@@ -662,7 +682,7 @@ impl WgpuContext {
         adapter: &wgpu::Adapter,
         surface: &wgpu::Surface<'_>,
         config: &WgpuSurfaceConfig,
-    ) -> anyhow::Result<(wgpu::Device, wgpu::Queue, bool, TextureFormat)> {
+    ) -> anyhow::Result<(wgpu::Device, wgpu::Queue, bool, TextureFormat, bool)> {
         let caps = surface.get_capabilities(adapter);
         if caps.formats.is_empty() {
             anyhow::bail!("no compatible surface formats");
@@ -677,22 +697,25 @@ impl WgpuContext {
         // configure the surface a second time.
         let (surface_config, _, _) =
             WgpuRenderer::surface_configuration(surface, adapter, &device, config)?;
-        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-
+        let errors = crate::fast::error_scopes::ErrorScopes::open(&device);
         surface.configure(&device, &surface_config);
-
-        let error = error_scope.pop().await;
-        if let Some(e) = error {
-            anyhow::bail!("surface configuration failed: {e}");
+        if let Some(error) = errors.close().await {
+            anyhow::bail!("surface configuration failed: {error}");
         }
 
-        crate::fast::vertex_storage_probe::check(adapter, &device, surface_config.format).await?;
+        let texture_instance_data = crate::fast::vertex_storage_probe::needs_texture_instance_data(
+            adapter,
+            &device,
+            surface_config.format,
+        )
+        .await?;
 
         Ok((
             device,
             queue,
             dual_source_blending,
             color_atlas_texture_format,
+            texture_instance_data,
         ))
     }
 
@@ -739,7 +762,7 @@ impl WgpuContext {
     }
 
     pub fn uses_texture_instance_data(&self) -> bool {
-        Self::requires_texture_instance_data(&self.adapter)
+        self.texture_instance_data
     }
 
     pub(crate) fn requires_texture_instance_data(adapter: &wgpu::Adapter) -> bool {

@@ -11,11 +11,9 @@ pub(crate) fn configure(
 ) -> anyhow::Result<()> {
     #[cfg(not(target_family = "wasm"))]
     {
-        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let out_of_memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let errors = crate::fast::error_scopes::ErrorScopes::open(device);
         surface.configure(device, config);
-        let out_of_memory_error = gpui::block_on(out_of_memory.pop());
-        if let Some(error) = gpui::block_on(validation.pop()).or(out_of_memory_error) {
+        if let Some(error) = gpui::block_on(errors.close()) {
             anyhow::bail!("surface configuration failed: {error}");
         }
     }
