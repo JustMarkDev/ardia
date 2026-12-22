@@ -769,6 +769,25 @@ int main() {
         ):
             self.assertIn(entry, build)
 
+    def test_closing_a_tab_runs_unload_handlers_without_prompt_and_wires_deadline_delete(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+
+        def body(signature):
+            start = host.index(signature)
+            return host[start:host.index('\n  }\n', start)]
+
+        close = re.sub(r'\s+', ' ', body('  base::DictValue CloseTab(const base::DictValue& args) {'))
+        self.assertIn('return core_.CloseTab( key, true,', close)
+        delegate = re.sub(r'\s+', ' ', body('  DesktopTabObserverDelegate ObserverDelegate() {'))
+        self.assertIn('delegate.delete_closed_tab = base::BindRepeating( &LinuxAppHost::DeleteClosedTab, base::Unretained(this))', delegate)
+        delete = body('  void DeleteClosedTab(content::WebContents* contents) {')
+        self.assertIn('core_.DeleteClosedTab(contents);', delete)
+        host_core = (REPO / 'engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_host_core.cc').read_text()
+        shared_close = host_core[host_core.index('base::DictValue DesktopHostCore::CloseTab('):host_core.index('void DesktopHostCore::DeleteClosedTab(')]
+        self.assertIn('if (allow_before_unload) {', shared_close)
+        self.assertIn('contents->NeedToFireBeforeUnloadOrUnloadEvents()', shared_close)
+        self.assertIn('observer->CloseAfterUnloadHandlers(', shared_close)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1405,11 +1405,17 @@ class LinuxAppHost : public BrowserCollectionObserver,
                                         base::Unretained(this));
     delegate.tab_destroyed = base::BindRepeating(&LinuxAppHost::TabDestroyed,
                                                  base::Unretained(this));
+    delegate.delete_closed_tab = base::BindRepeating(
+        &LinuxAppHost::DeleteClosedTab, base::Unretained(this));
     return delegate;
   }
 
   void TabDestroyed(DesktopTabObserver* observer) {
     core_.TabDestroyed(observer);
+  }
+
+  void DeleteClosedTab(content::WebContents* contents) {
+    core_.DeleteClosedTab(contents);
   }
 
  private:
@@ -2400,7 +2406,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
       return OkDict();
     }
     return core_.CloseTab(
-        key, false,
+        key, true,
         base::BindOnce(
             [](LinuxAppHost* host, const std::string& tab_key,
                Browser* browser) {

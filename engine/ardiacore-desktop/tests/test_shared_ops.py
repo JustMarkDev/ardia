@@ -579,10 +579,10 @@ class SingleThreadTaskRunner {
     return true;
   }
   bool PostDelayedTask(int, OnceClosure task, TimeDelta) {
-    tasks_.push_back(std::move(task));
+    delayed_.push_back(std::move(task));
     return true;
   }
-  void RunAll() {
+  void RunImmediate() {
     while (!tasks_.empty()) {
       auto batch = std::move(tasks_);
       tasks_.clear();
@@ -591,10 +591,33 @@ class SingleThreadTaskRunner {
       }
     }
   }
-  size_t pending() const { return tasks_.size(); }
-  void Clear() { tasks_.clear(); }
+  bool RunNextDelayed() {
+    if (delayed_.empty()) return false;
+    auto task = std::move(delayed_.front());
+    delayed_.erase(delayed_.begin());
+    if (task) std::move(task).Run();
+    return true;
+  }
+  void RunAll() {
+    while (!tasks_.empty() || !delayed_.empty()) {
+      RunImmediate();
+      if (!delayed_.empty()) {
+        auto batch = std::move(delayed_);
+        delayed_.clear();
+        for (auto& task : batch) {
+          if (task) std::move(task).Run();
+        }
+      }
+    }
+  }
+  size_t pending() const { return tasks_.size() + delayed_.size(); }
+  void Clear() {
+    tasks_.clear();
+    delayed_.clear();
+  }
  private:
   std::vector<OnceClosure> tasks_;
+  std::vector<OnceClosure> delayed_;
 };
 }
 #endif
@@ -1598,8 +1621,8 @@ class WebContents {
   std::u16string GetTitle() const { return title_; }
   std::optional<uint32_t> GetThemeColor() const { return std::nullopt; }
   void UpdateWebContentsVisibility(Visibility v) { visibility_ = v; }
-  void DispatchBeforeUnload(bool) {}
-  void ClosePage() {}
+  void DispatchBeforeUnload(bool auto_cancel) { before_unload_calls_.push_back(auto_cancel); }
+  void ClosePage() { ++close_page_calls_; }
   void ExitFullscreen(bool) {}
   void Stop() {}
   void SetAudioMuted(bool muted) { audio_muted_ = muted; }
@@ -1624,6 +1647,8 @@ class WebContents {
   bool pip_video_ = false;
   bool pip_document_ = false;
   bool shows_loading_ui_ = false;
+  std::vector<bool> before_unload_calls_;
+  int close_page_calls_ = 0;
   std::u16string title_;
   std::string container_;
   bool allow_clone_ = true;
@@ -4322,6 +4347,57 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
   base::SingleThreadTaskRunner::GetCurrentDefault()->RunAll();
 }
 
+void TestCloseAfterUnloadHandlersRunsClosePageAndEnforcesDeadline() {
+  auto* runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+  runner->Clear();
+
+  std::vector<content::WebContents*> deleted;
+  DesktopTabObserverDelegate delegate;
+  delegate.delete_closed_tab = base::BindRepeating([&](content::WebContents* contents) {
+    deleted.push_back(contents);
+  });
+  auto wc = std::make_unique<content::WebContents>(nullptr, 4);
+  DesktopTabObserver* observer = DesktopTabObserver::Attach(wc.get(), "t-close", delegate);
+  assert(observer != nullptr);
+  assert(!observer->closing_after_unload());
+
+  observer->CloseAfterUnloadHandlers(false);
+  assert(observer->closing_after_unload());
+  assert(wc->before_unload_calls_.size() == 1);
+  assert(wc->before_unload_calls_[0] == true);
+  assert(wc->close_page_calls_ == 0);
+
+  static_cast<content::WebContentsObserver*>(observer)->BeforeUnloadFired(false);
+  runner->RunImmediate();
+  assert(wc->close_page_calls_ == 1);
+  assert(deleted.empty());
+
+  assert(runner->RunNextDelayed());
+  assert(wc->close_page_calls_ == 1);
+  assert(deleted.empty());
+
+  assert(runner->RunNextDelayed());
+  assert(deleted.size() == 1);
+  assert(deleted[0] == wc.get());
+
+  wc.reset();
+  runner->RunAll();
+
+  deleted.clear();
+  auto closing_wc = std::make_unique<content::WebContents>(nullptr, 5);
+  DesktopTabObserver* closing_obs =
+      DesktopTabObserver::Attach(closing_wc.get(), "t-window-close", delegate);
+  assert(closing_obs != nullptr);
+  closing_obs->CloseAfterUnloadHandlers(true);
+  assert(closing_obs->closing_after_unload());
+  assert(closing_wc->before_unload_calls_.empty());
+  assert(closing_wc->close_page_calls_ == 1);
+
+  closing_wc.reset();
+  runner->RunAll();
+  assert(deleted.empty());
+}
+
 int main() {
   TestDesktopDevToolsLifetime();
   TestDesktopTabObserverMediaSession();
@@ -4329,6 +4405,7 @@ int main() {
   TestSubframeLoadsSendNoNavigation();
   TestMainFrameStartWhileLoadingUpdatesVisibleUrl();
   TestSameUrlCrashRecovery();
+  TestCloseAfterUnloadHandlersRunsClosePageAndEnforcesDeadline();
   return 0;
 }
 '''

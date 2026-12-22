@@ -1677,7 +1677,7 @@
     "closeTab": {
       "macos": "shared",
       "windows": "tracked:#6739",
-      "linux": "tracked:#10135",
+      "linux": "tracked:#6739",
       "iphone": "shared",
       "android": "shared",
       "mobileAction": "Close",

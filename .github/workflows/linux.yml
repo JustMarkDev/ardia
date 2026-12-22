@@ -1483,7 +1483,7 @@ jobs:
             fi
             smoke_args+=(--wayland --record --out "$RUNNER_TEMP/smoke-gpui-wayland")
             if [ "$ENGINE_EXACT" != true ]; then
-              smoke_args+=(--allow-chrome-input-gap)
+              smoke_args+=(--allow-chrome-input-gap --no-leave-page)
             fi
           fi
           (
