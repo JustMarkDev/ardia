@@ -146,6 +146,16 @@
       "issue": 13141,
       "reason": "Media Router cast route observer op is not wired in DispatchDesktopProfileOp"
     },
+    "service.ac_tab_diagnostics": {
+      "status": "tracked",
+      "issue": 13519,
+      "reason": "The service lives in the Mac's own layer (engine/ardiacore), so tabs.diagnostics falls back to DevTools"
+    },
+    "service.ac_tab_input": {
+      "status": "tracked",
+      "issue": 13519,
+      "reason": "The service lives in the Mac's own layer (engine/ardiacore), so tabs.input falls back to DevTools"
+    },
     "tab.askBeforeLeaving": {
       "status": "tracked",
       "issue": 6739,
@@ -427,6 +437,68 @@
       "status": "tracked",
       "issue": 13141,
       "reason": "Media Router cast route observer op is not wired in DispatchDesktopProfileOp"
+    },
+    "service.ac_extension_grants_get": {
+      "status": "tracked",
+      "issue": 13518,
+      "reason": "Left out of the Windows build, so Settings finds the extension that keeps password saving off only in English"
+    },
+    "service.ac_external_apps_allowances": {
+      "status": "tracked",
+      "issue": 5039,
+      "reason": "Has a Mac and a Linux source and no Windows one, so the list of sites allowed to open apps stays empty"
+    },
+    "service.ac_external_apps_remove": {
+      "status": "tracked",
+      "issue": 5039,
+      "reason": "Has a Mac and a Linux source and no Windows one, so a site's permission to open an app can't be removed"
+    },
+    "service.ac_local_storage_read": {
+      "status": "macOS-only",
+      "reason": "Copies local storage to and from WebKit pages, which only the Mac app has"
+    },
+    "service.ac_local_storage_write": {
+      "status": "macOS-only",
+      "reason": "Copies local storage to and from WebKit pages, which only the Mac app has"
+    },
+    "service.ac_passwords_page_fill": {
+      "status": "macOS-only",
+      "reason": "Fills and saves passwords on WebKit pages, which only the Mac app has"
+    },
+    "service.ac_passwords_page_logins": {
+      "status": "macOS-only",
+      "reason": "Fills and saves passwords on WebKit pages, which only the Mac app has"
+    },
+    "service.ac_passwords_page_never": {
+      "status": "macOS-only",
+      "reason": "Fills and saves passwords on WebKit pages, which only the Mac app has"
+    },
+    "service.ac_passwords_page_submitted": {
+      "status": "macOS-only",
+      "reason": "Fills and saves passwords on WebKit pages, which only the Mac app has"
+    },
+    "service.ac_passwords_page_update": {
+      "status": "macOS-only",
+      "reason": "Fills and saves passwords on WebKit pages, which only the Mac app has"
+    },
+    "service.ac_sync_owner_confirm": {
+      "status": "linux-only",
+      "reason": "Only Linux asks the engine to confirm the person before showing the sync recovery phrase; Windows asks Windows Hello itself"
+    },
+    "service.ac_tab_diagnostics": {
+      "status": "tracked",
+      "issue": 13519,
+      "reason": "The service lives in the Mac's own layer (engine/ardiacore), so tabs.diagnostics falls back to DevTools"
+    },
+    "service.ac_tab_input": {
+      "status": "tracked",
+      "issue": 13519,
+      "reason": "The service lives in the Mac's own layer (engine/ardiacore), so tabs.input falls back to DevTools"
+    },
+    "service.ac_web_apps_launch": {
+      "status": "tracked",
+      "issue": 13143,
+      "reason": "Left out of the Windows build, and the app doesn't open links in installed apps on Windows yet"
     },
     "tab.askBeforeLeaving": {
       "status": "tracked",

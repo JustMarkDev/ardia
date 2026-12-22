@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,6 +15,7 @@ const sameKeys = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]
 const ALLOWED_STATUSES = new Set(["tracked", "macOS-only", "linux-only"]);
 const ALLOWED_SCHEMA_PLATFORM_STATUSES = new Set(["supported", "tracked", "macOS-only", "linux-only"]);
 const ENVELOPE_KEYS = new Set(["op", "key"]);
+const SERVICES_NOT_WRITTEN_YET = new Map([["ac_tab_resolve_password", 13139]]);
 const DESKTOP_HOSTS_ONLY_OPS = new Map([
   [
     "engine.setDefaultSearchEngine",
@@ -767,6 +770,76 @@ function extractWindowsHandledOps(routing, shared) {
   return { apiVersion, handled };
 }
 
+const SERVICE_LAYER = "engine/chromium/src/chrome/browser/ardia";
+const WINDOWS_OVERLAY = "scripts/windows/engine/src/chrome/browser/ardia";
+const MAC_CORE = "engine/ardiacore/src/ardia/core";
+const WINDOWS_CALL_TABLE = `
+import os, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+import series_win
+series_win.ARDIA_LAYER, series_win.LAYER_OVERLAY = sys.argv[2:4]
+with tempfile.TemporaryDirectory() as scratch:
+    print("\\n".join(series_win.engine_calls(series_win.overlaid_layer(os.path.join(scratch, "ardia")))))
+`;
+
+const servicesIn = (dir, files) =>
+  files
+    .filter((file) => /\.(?:cc|mm)$/.test(file))
+    .flatMap((file) => [...readFileSync(join(dir, file), "utf8").matchAll(/^AC_(?:ENGINE|PROFILE|ARGS)_CALL\(\s*(ac_\w+)/gm)])
+    .map((match) => `service.${match[1]}`);
+
+const layerSources = (build, os) => {
+  const lists = [
+    ...build.matchAll(/^(?:if \((!?)is_(mac|linux|win)\) \{\n  ardia_sources \+=|ardia_sources =) \[([^\]]*)\]/gm),
+  ];
+  assert.equal(
+    lists.length,
+    [...build.matchAll(/\bardia_sources\s*[-+]?=/g)].length,
+    `${SERVICE_LAYER}/BUILD.gn has a source list this check can't read; keep each one directly under a single is_mac, is_linux or is_win`,
+  );
+  return lists
+    .filter(([, not, only]) => !only || (only === os) === !not)
+    .flatMap(([, , , names]) => [...names.matchAll(/"([^"]+)"/g)].map((name) => name[1]));
+};
+
+const windowsServices = (layer, overlay) => {
+  const table = spawnSync("python3", ["-I", "-B", "-c", WINDOWS_CALL_TABLE, join(ROOT, "scripts/windows/engine"), layer, overlay], { encoding: "utf8" });
+  assert.equal(table.status, 0, `series_win.py couldn't list the services Windows builds: ${table.stderr || table.error}`);
+  return table.stdout.trim().split("\n").map((name) => `service.${name}`);
+};
+
+export function extractServices(layer = join(ROOT, SERVICE_LAYER), overlay = join(ROOT, WINDOWS_OVERLAY)) {
+  const build = read(`${SERVICE_LAYER}/BUILD.gn`);
+  const core = read(`${MAC_CORE}/BUILD.gn`);
+  const coreDir = join(ROOT, MAC_CORE);
+  const coreFiles = readdirSync(coreDir);
+  const layerFiles = readdirSync(layer, { recursive: true }).filter((file) => !/^tests[\\/]/.test(file));
+  const windows = windowsServices(layer, overlay);
+  return {
+    declared: sortedUnique([...servicesIn(layer, layerFiles), ...servicesIn(coreDir, coreFiles), ...windows]),
+    mac: [...servicesIn(layer, layerSources(build, "mac")), ...servicesIn(coreDir, coreFiles.filter((file) => core.includes(`"${file}"`)))],
+    linux: servicesIn(layer, layerSources(build, "linux")),
+    windows,
+  };
+}
+
+const servicesNamedIn = (rust) => [...production(rust).matchAll(/"(ac_(?!engine_)[a-z0-9_]+)"/g)].map((match) => match[1]);
+
+function validateNamedServices(named, defined, notWrittenYet) {
+  const undefinedServices = sortedUnique(named).filter((name) => !defined.has(name) && !notWrittenYet.has(name));
+  assert.deepEqual(
+    undefinedServices,
+    [],
+    `the app calls engine services that no engine source defines: ${undefinedServices.join(", ")}`,
+  );
+  const stale = [...notWrittenYet.keys()].filter((name) => defined.has(name) || !named.includes(name));
+  assert.deepEqual(
+    stale,
+    [],
+    `remove these from SERVICES_NOT_WRITTEN_YET, the engine defines them now or the app stopped calling them: ${stale.join(", ")}`,
+  );
+}
+
 function validatePlatformCoverage(platform, declared, handled, entries) {
   const missing = [...declared.keys()].filter((op) => !handled.has(op)).sort();
   const missingSet = new Set(missing);
@@ -790,7 +863,7 @@ function validatePlatformCoverage(platform, declared, handled, entries) {
   assert.deepEqual(
     unknownAllowlisted,
     [],
-    `${platform} allowlist names ops no longer declared in Rust: ${unknownAllowlisted.join(", ")}`,
+    `${platform} allowlist names ops or services that no longer exist: ${unknownAllowlisted.join(", ")}`,
   );
 
   for (const [op, entry] of Object.entries(entries)) {
@@ -817,7 +890,7 @@ function validatePlatformCoverage(platform, declared, handled, entries) {
   }
 }
 
-test("DesktopEngine ops stay covered on macOS, Linux, and Windows with a ratcheted allowlist", () => {
+test("DesktopEngine ops and engine services stay covered on macOS, Linux, and Windows with a ratcheted allowlist", () => {
   const declared = extractDeclaredOps();
   const macHandled = extractMacHandledOps();
   const routing = extractRustRouting();
@@ -825,7 +898,13 @@ test("DesktopEngine ops stay covered on macOS, Linux, and Windows with a ratchet
   const linux = extractLinuxHandledOps(routing, shared);
   const windows = extractWindowsHandledOps(routing, shared);
   const allowlist = JSON.parse(read("engine/desktop-unsupported-ops.json"));
+  const services = extractServices();
+  for (const service of services.declared) declared.set(service, "AC_*_CALL");
+  for (const service of services.mac) macHandled.add(service);
+  for (const service of services.linux) linux.handled.add(service);
+  for (const service of services.windows) windows.handled.add(service);
 
+  assert.ok(services.declared.length >= 100, `expected >=100 engine services, found ${services.declared.length}`);
   assert.ok(declared.size >= 100, `expected >=100 declared ops, found ${declared.size}`);
   assert.ok(macHandled.size >= 100, `expected >=100 macOS ops, found ${macHandled.size}`);
   assert.ok(routing.tabMethodMap.size >= 15, `expected >=15 tab_method routes, found ${routing.tabMethodMap.size}`);
@@ -860,11 +939,67 @@ test("DesktopEngine ops stay covered on macOS, Linux, and Windows with a ratchet
   assert.deepEqual(
     macMissing,
     [],
-    `ops declared in Rust are unhandled in macOS bridge.mm / macos/mod.rs: ${macMissing.join(", ")}`,
+    `macOS has no bridge.mm / macos/mod.rs handler or built source for: ${macMissing.join(", ")}`,
   );
 
   validatePlatformCoverage("linux", declared, linux.handled, allowlist.linux);
   validatePlatformCoverage("windows", declared, windows.handled, allowlist.windows);
+});
+
+test("every engine service the app calls is defined in the engine", () => {
+  const defined = new Set(extractServices().declared.map((service) => service.replace("service.", "")));
+  const named = readdirSync(join(ROOT, "crates"), { recursive: true })
+    .map((file) => file.replaceAll("\\", "/"))
+    .filter((file) => /^[^/]+\/src\/.*\.rs$/.test(file))
+    .map((file) => read(`crates/${file}`))
+    .filter((rust) => rust.includes('"ac_'))
+    .flatMap(servicesNamedIn);
+  assert.ok(new Set(named).size >= 90, `expected >=90 services named in Rust, found ${new Set(named).size}`);
+  validateNamedServices(named, defined, SERVICES_NOT_WRITTEN_YET);
+});
+
+test("Windows counts only the services its own build compiles", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "ardia-op-coverage-"));
+  try {
+    const layer = join(scratch, "layer");
+    const overlay = join(scratch, "overlay");
+    cpSync(join(ROOT, SERVICE_LAYER), layer, { recursive: true });
+    mkdirSync(overlay);
+    appendFileSync(join(layer, "pip/ac_pip_window.cc"), "\nAC_ARGS_CALL(ac_made_up_in_pip) {\n}\n");
+    appendFileSync(join(layer, "ac_zoom.cc"), "\nAC_ARGS_CALL(ac_made_up_shared) {\n}\n");
+    writeFileSync(join(overlay, "ac_zoom.cc"), "AC_ARGS_CALL(ac_made_up_overlay) {\n}\n");
+    const services = extractServices(layer, overlay);
+    const builtOn = (name) => ["mac", "linux", "windows"].filter((os) => services[os].includes(`service.${name}`));
+    assert.deepEqual(builtOn("ac_made_up_in_pip"), ["mac", "linux"]);
+    assert.deepEqual(builtOn("ac_made_up_shared"), ["mac", "linux"]);
+    assert.deepEqual(builtOn("ac_made_up_overlay"), ["windows"]);
+    for (const name of ["ac_made_up_in_pip", "ac_made_up_shared", "ac_made_up_overlay"]) {
+      assert.ok(services.declared.includes(`service.${name}`), `${name} is checked on every OS`);
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("the service name check refuses a made-up service and an exception that is no longer needed", () => {
+  const defined = new Set(["ac_tracing_begin"]);
+  const known = new Map([["ac_tab_resolve_password", 13139]]);
+  const calls = servicesNamedIn(`
+    fn call(&self) { self.call_service("ac_tracing_begin", "", "{}"); self.call_service("ac_tab_resolve_password", "", "{}"); }
+    #[cfg(test)]
+    mod tests { fn call() { call_service("ac_only_in_a_test", "", "{}"); } }
+  `);
+  assert.deepEqual(calls, ["ac_tracing_begin", "ac_tab_resolve_password"]);
+  validateNamedServices(calls, defined, known);
+  assert.throws(() => validateNamedServices([...calls, "ac_made_up"], defined, known), /no engine source defines: ac_made_up/);
+  assert.throws(
+    () => validateNamedServices(calls, new Set([...defined, "ac_tab_resolve_password"]), known),
+    /remove these from SERVICES_NOT_WRITTEN_YET.*ac_tab_resolve_password/,
+  );
+  assert.throws(
+    () => validateNamedServices(["ac_tracing_begin"], defined, known),
+    /remove these from SERVICES_NOT_WRITTEN_YET.*ac_tab_resolve_password/,
+  );
 });
 
 const extractJsonMacroKeys = (objBody) => {

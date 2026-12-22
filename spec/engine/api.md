@@ -586,7 +586,7 @@ macOS, Linux and Windows all build. Tracing is the example to copy.
 | Service | Args | Reply | Rust method |
 |---|---|---|---|
 | `ac_tracing_begin` | none | `{started}`: false when a trace is already running or doesn't start within 10 seconds | `begin_tracing` |
-| `ac_tracing_end` | `keep` | `{path}`: the file in Downloads with `keep`, otherwise null | `end_tracing` |
+| `ac_tracing_end` | `keep` | `{path}`: the file in Downloads with `keep`, otherwise null. With `keep` it is null too when no trace is running, there is no folder to write to, or the engine can't stop the trace into the file | `end_tracing` |
 
 1. **Write the function.** `AC_ARGS_CALL(ac_tracing_begin) { … }` in `ac_tracing.cc`. Use `AC_PROFILE_CALL` when it
    needs a profile. That line is also the registration: the Mac exports every `ac_` symbol, and the Linux, Windows and
@@ -597,6 +597,10 @@ macOS, Linux and Windows all build. Tracing is the example to copy.
    `scripts/windows/engine/accepted-layer-sources.txt`.
 4. **Test the rules** in that folder's `tests/`. `test_tracing.py` compiles `ac_tracing.cc` against small stubs with a
    clock the test moves, and CI runs every `test_*.py` there.
+
+`scripts/engine/op-coverage.test.mjs` fails when a service isn't built for macOS, Linux and Windows. If an OS really
+goes without one, list it as `service.<name>` in `engine/desktop-unsupported-ops.json`, with the reason or an open issue.
+It also fails when the app calls a service that no engine source defines.
 
 Good to know:
 
