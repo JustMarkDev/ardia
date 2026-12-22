@@ -1,8 +1,9 @@
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { launch, listenerPids, sleep, uboIdOf } from "../../../../scripts/lib/instance.mjs";
+import { openFilesOfTree } from "../../../../scripts/lib/open-files.mjs";
 
 const [phase, app, home, port, origin, extra, out] = process.argv.slice(2);
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -45,20 +46,18 @@ async function firstWindow() {
 }
 const realLibrary = path.join(os.userInfo().homedir, "Library");
 const withoutPrivate = (p) => p.replace(/^\/private\//, "/");
-function openFilesOf(pid) {
-  const tree = [pid];
-  for (let i = 0; i < tree.length; i++) { try { tree.push(...execSync(`pgrep -P ${tree[i]}`).toString().trim().split("\n").filter(Boolean)); } catch {} }
-  const files = execSync(`lsof -p ${tree.join(",")} -Fn`).toString().split("\n").filter((l) => l.startsWith("n/")).map((l) => withoutPrivate(l.slice(1)));
-  return { files, processes: tree.length };
+async function openFilesOf(pid) {
+  const { files, processes } = await openFilesOfTree(pid);
+  return { files: files.map(withoutPrivate), processes };
 }
 const inRealHome = (files) => files.filter((f) => f.startsWith(`${realLibrary}/Application Support/com.ardia`) || f.startsWith(`${realLibrary}/Caches/com.ardia`));
 async function openInstalledCopy() {
   const installedPid = await start(false, `${phase}.installed.app.log`);
   const profileFolder = `${withoutPrivate(path.join(docs, "Chromium"))}/`;
   let seen = { files: [], processes: 0 };
-  for (let i = 0; i < 60 && alive() && !seen.files.some((f) => f.startsWith(profileFolder)); i++) { await sleep(1000); seen = openFilesOf(installedPid); }
+  for (let i = 0; i < 60 && alive() && !seen.files.some((f) => f.startsWith(profileFolder)); i++) { await sleep(1000); seen = await openFilesOf(installedPid); }
   await sleep(5000);
-  if (alive()) seen = openFilesOf(installedPid);
+  if (alive()) seen = await openFilesOf(installedPid);
   return {
     dataDirectory: seen.files.some((f) => f.startsWith(profileFolder)) ? path.join(docs, "Chromium") : `nothing open under ${profileFolder}`,
     realHomeFiles: inRealHome(seen.files),
@@ -213,7 +212,7 @@ try {
   report.read["Work page"] = await inPage("work.html", `document.cookie + "; localStorage " + localStorage.getItem("w_ls")`);
   await show("/page1/"); await sleep(2500);
   report.read["Personal page"] = await inPage("page1.html", `document.cookie + "; localStorage " + localStorage.getItem("p_ls")`);
-  const seen = openFilesOf(pid);
+  const seen = await openFilesOf(pid);
   report.realHomeFiles = [...(installed?.realHomeFiles ?? []), ...inRealHome(seen.files)];
   report.processesChecked = seen.processes + (installed?.processes ?? 0);
   if (installed) report.read.dataDirectory = installed.dataDirectory;
