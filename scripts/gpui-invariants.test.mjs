@@ -3421,6 +3421,31 @@ test("every pub item in crates is named somewhere besides its own definition", (
   assert.deepEqual(unnamedPublicItems(sources, corpus), [], "delete each unused item, or use it");
 });
 
+const testGatedItem = /#\[cfg\((?:any\()?test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*pub[^\n]*/g;
+const shippedCode = (text) => production(text).replace(testGatedItem, "");
+
+function testOnlyItems(sources, corpus) {
+  const roots = sources.flatMap(([path, text]) => {
+    const uncommented = withoutComments(text);
+    return outOfLineTestRoots(path, uncommented, maskLiterals(uncommented));
+  });
+  const isTest = (path, text) => /\/(?:tests|benches|race_lab|fixtures)\/|[/_]tests?\.rs$|\/src\/mock(?:\.rs$|\/)/.test(path)
+    || roots.some((root) => path === `${root}.rs` || path.startsWith(`${root}/`))
+    || /^\s*#!\[cfg\(test\)\]/.test(text);
+  const shipped = sources.filter(([path, text]) => !isTest(path, text)).map(([path, text]) => [path, shippedCode(text)]);
+  return unnamedPublicItems(shipped, [...shipped.map(([, text]) => text), ...corpus]);
+}
+
+test("a pub item in ardia-ui or ardia-theme that only tests use is on the shrinking list", () => {
+  const sources = tracked("crates/*/src/*.rs", "crates/*/src/**/*.rs", "crates/*/examples/*.rs").map((path) => [path, read(path)]);
+  const other = tracked("apps", "engine", "scripts", "third_party/gpui")
+    .filter((path) => /\.(?:rs|mm|m|h|cc|cpp|swift|kt|toml|json|mjs|py|sh)$/.test(path) && !/\.test\.mjs$|-baseline\.json$/.test(path) && existsSync(join(root, path)))
+    .map((path) => readCache.get(path) ?? readFileSync(join(root, path), "utf8"));
+  const found = testOnlyItems(sources, other).filter((item) => /^crates\/ardia-(?:ui|theme)\//.test(item)).sort();
+  assert.deepEqual(found, baseline.testOnlyItems,
+    "delete an item only tests use, along with the test of it, or put #[cfg(test)] on a test helper; the testOnlyItems list in scripts/gpui-invariants-baseline.json only shrinks");
+});
+
 test("the dead code rules reject the leftovers they target", () => {
   assert.ok(wholesaleDeadCode('#![cfg_attr(\n    not(target_os = "macos"),\n    allow(dead_code, unused_imports)\n)]\npub mod a;'));
   assert.ok(wholesaleDeadCode("#![allow(unused, dead_code)]"));
@@ -3428,6 +3453,9 @@ test("the dead code rules reject the leftovers they target", () => {
   assert.ok(!wholesaleDeadCode("#![cfg_attr(not(test), forbid(unsafe_code))]\n#[allow(dead_code)]\nfn f() {}"));
   const source = "pub fn used() {}\npub(crate) struct Unused;\n#[cfg(test)]\nmod tests {\n    pub fn helper() {}\n}\n";
   assert.deepEqual(unnamedPublicItems([["a.rs", source]], [source, "used();"]), ["a.rs Unused"]);
+  const lib = "mod suite_tests;\npub fn shipped() {}\npub fn probed() {}\npub fn leftover() {}\n#[cfg(test)]\npub fn helper() {}\nfn main() { shipped(); }\n#[cfg(test)]\nmod tests {\n    fn t() { leftover(); helper(); }\n}\n";
+  assert.deepEqual(testOnlyItems([["crates/a/src/lib.rs", lib], ["crates/a/src/suite_tests.rs", "fn t() { super::probed(); }"]], []), ["crates/a/src/lib.rs probed", "crates/a/src/lib.rs leftover"]);
+  assert.deepEqual(testOnlyItems([["crates/a/src/lib.rs", lib]], ["probed(); leftover();"]), []);
 });
 
 const minMacos = () => block(read("version.env"), /^ARDIA_MIN_MACOS=["']?([\d.]+)/m, "ARDIA_MIN_MACOS in version.env");

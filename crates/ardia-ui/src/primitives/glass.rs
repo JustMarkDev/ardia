@@ -527,11 +527,6 @@ pub fn widget_glass(fill: RgbaColor, dark: bool, radius: f32, available: bool) -
     )
 }
 
-pub fn panel_glass(look: &Look, radius: f32, fill: RgbaColor) -> Div {
-    let tint = panel_glass_tint(&look.theme, fill, look.glass_tint);
-    panel_layer(radius, rgba(tint)).absolute().inset_0()
-}
-
 impl GlassLook {
     pub fn of_look(look: &Look) -> Self {
         GlassLook {
@@ -735,7 +730,17 @@ mod tests {
                 .child(cell(
                     "panel",
                     150.,
-                    panel_glass(&self.look, 12., self.look.theme.roles.panel),
+                    liquid_glass_shell(
+                        12.,
+                        rgba(panel_glass_tint(
+                            &self.look.theme,
+                            self.look.theme.roles.panel,
+                            self.look.glass_tint,
+                        ))
+                        .into(),
+                    )
+                    .absolute()
+                    .inset_0(),
                 ))
         }
     }

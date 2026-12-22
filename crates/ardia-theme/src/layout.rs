@@ -515,7 +515,6 @@ pub mod toolbar {
     pub const ICON_CENTERS: [f32; 4] = REGULAR.icon_centers(true);
     pub const GLYPH: f32 = crate::tokens::icon_button::TOOLBAR.glyph;
     pub const STOP_GLYPH: f32 = 20.0;
-    pub const BREADCRUMB_X: f32 = REGULAR.field_left(true) + crate::tokens::space::M;
     pub const EXTENSION_ICON: f32 = 16.0;
 
     pub const fn row(compact: bool) -> &'static ToolbarRow {
@@ -616,9 +615,6 @@ pub mod command_bar {
 pub mod tab_strip {
     pub const CARD_TOP: f32 = 42.0;
     pub const ITEM_HEIGHT: f32 = 32.0;
-    pub const TAB_MIN_WITH_FAVICON: f32 = 32.0;
-    pub const TAB_MIN_SHARED_FAVICON: f32 = 64.0;
-    pub const TAB_MIN_SELECTED: f32 = 128.0;
     pub const EDGE_FADE: f32 = 88.0;
     pub const GROUP_GAP: f32 = 8.0;
 

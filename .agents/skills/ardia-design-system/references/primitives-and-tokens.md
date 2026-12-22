@@ -91,7 +91,7 @@ Prefer `TextRole` (`primitives/tokens/typography.rs`), which pairs each size wit
 3. **`separator(p)`**, **`section_label(text, p)`**, **`edge_fade`** (`primitives/edge_fade.rs`)
    - Use scroll edge fades where scrolling lists meet fixed headers/footers instead of hard static horizontal lines.
 
-*Deprecated / avoid calling directly in features:* raw `liquid_glass()`, raw `visual_effect()`, `panel_glass()`, `surface()`, `surface_glass()`.
+*Deprecated / avoid calling directly in features:* raw `liquid_glass()`, raw `visual_effect()`, `surface()`, `surface_glass()`.
 
 ### Buttons (Consolidate — Stop Mixing 4 Button Types)
 1. **`IconButton`** (`primitives/controls/buttons.rs`): all icon-only buttons. Always specify `.size(icon_button::*)`, `.tooltip(...)`, and accessible label.

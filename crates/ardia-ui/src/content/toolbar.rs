@@ -2742,8 +2742,8 @@ mod tests {
             [-13.0, 21.0, 55.0, 89.0]
         );
         assert_eq!(
-            toolbar::REGULAR.field_left(false) + space::M,
-            toolbar::BREADCRUMB_X - 34.0
+            toolbar::REGULAR.field_left(false),
+            toolbar::REGULAR.field_left(true) - 34.0
         );
     }
 }

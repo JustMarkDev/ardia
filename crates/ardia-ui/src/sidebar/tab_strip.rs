@@ -51,17 +51,6 @@ use crate::sidebar::tile_transition::{self, Surface};
 use crate::window::chrome::{Chrome, TabDrag, TabDragGhost, tab_title};
 use crate::window::layout::Rect;
 
-pub fn strip_minimum(selected: bool, has_favicon: bool) -> f32 {
-    use ardia_theme::layout::tab_strip;
-    if selected {
-        tab_strip::TAB_MIN_SELECTED
-    } else if has_favicon {
-        tab_strip::TAB_MIN_WITH_FAVICON
-    } else {
-        tab_strip::TAB_MIN_SHARED_FAVICON
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 struct Revealed {
     tab: TabId,
@@ -4660,13 +4649,6 @@ mod tests {
         assert_eq!(strip_ring_width(SelectedTopApp::Fill), 0.0);
         assert_eq!(dock_face_glass(true, false).rest, Some(GlassState::Active));
         assert_eq!(dock_face_glass(false, false).rest, None);
-    }
-
-    #[test]
-    fn strip_minimums_follow_the_dia_rules() {
-        assert_eq!(strip_minimum(true, true), 128.0);
-        assert_eq!(strip_minimum(false, true), 32.0);
-        assert_eq!(strip_minimum(false, false), 64.0);
     }
 
     #[gpui::test]

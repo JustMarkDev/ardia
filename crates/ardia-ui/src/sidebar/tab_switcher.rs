@@ -781,14 +781,13 @@ pub fn note_closed_after_asking(state: &BrowserState, window: &str) {
     });
 }
 
-pub fn late_pictures(
+fn late_pictures<'a>(
     at_show: &HashSet<TabId>,
     asked_at_show: &HashSet<TabId>,
     already_late: &HashSet<TabId>,
-    pictured: &HashSet<TabId>,
+    pictured: impl Iterator<Item = &'a TabId>,
 ) -> Vec<TabId> {
     pictured
-        .iter()
         .filter(|id| {
             asked_at_show.contains(*id) && !at_show.contains(*id) && !already_late.contains(*id)
         })
@@ -811,10 +810,9 @@ pub fn note_late_pictures<'a>(
             open.asked_at_show = asked.iter().cloned().collect();
             return;
         };
-        for id in pictured {
-            if open.asked_at_show.contains(id) && !at_show.contains(id) && !open.late.contains(id) {
+        for id in late_pictures(at_show, &open.asked_at_show, &open.late, pictured) {
+            if open.late.insert(id) {
                 ardia_telemetry::counts::count("tab_switcher_pictures_late");
-                open.late.insert(id.clone());
             }
         }
     });
@@ -2372,11 +2370,11 @@ mod tests {
         let asked_at_show = set(&["a", "b"]);
         let pictured = set(&["a", "b", "far"]);
         assert_eq!(
-            late_pictures(&at_show, &asked_at_show, &HashSet::new(), &pictured),
+            late_pictures(&at_show, &asked_at_show, &HashSet::new(), pictured.iter()),
             vec![id("b")],
             "a card revealed later by scrolling isn't late"
         );
-        assert!(late_pictures(&at_show, &asked_at_show, &set(&["b"]), &pictured).is_empty());
+        assert!(late_pictures(&at_show, &asked_at_show, &set(&["b"]), pictured.iter()).is_empty());
     }
 
     #[test]

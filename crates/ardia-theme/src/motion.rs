@@ -169,10 +169,6 @@ pub mod ease {
         }
     }
 
-    pub fn in_out_cubic(t: f32) -> f32 {
-        super::ease_in_out_cubic(f64::from(t)) as f32
-    }
-
     pub fn smoothstep(t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
@@ -236,7 +232,6 @@ impl CubicBezier {
     pub const EASE_OUT_CUBIC: Self = Self::new(0.215, 0.61, 0.355, 1.0);
     pub const EMIL_EASE_OUT: Self = Self::new(0.23, 1.0, 0.32, 1.0);
     pub const HOVER_CARD: Self = Self::new(0.25, 0.46, 0.45, 0.94);
-    pub const EASE_IN: Self = Self::new(0.42, 0.0, 1.0, 1.0);
     pub const EASE_IN_OUT_SINE: Self = Self::new(0.37, 0.0, 0.63, 1.0);
     pub const EASE_OUT_STRONG: Self = Self::new(0.33, 1.0, 0.68, 1.0);
 
@@ -328,11 +323,9 @@ impl Spring {
     pub const SIDEBAR_SHOW: Self = Self::new(0.215, 0.79);
     pub const SIDEBAR_DOCK: Self = Self::new(0.215, 1.0);
     pub const STRIP_DOCK: Self = Self::new(0.13, 1.0);
-    pub const REORDER: Self = Self::new(TAU / 90.0, 1.0);
     pub const COLOR_ENTER: Self = Self::new(0.20, 1.0);
     pub const COLOR_EXIT: Self = Self::new(0.15, 1.0);
     pub const COLOR_PRESET: Self = Self::new(0.28, 0.63);
-    pub const PROFILE_SETTLE: Self = Self::new(0.25, 1.0);
     pub const SPLIT_SIZE: Self = Self::new(0.2, 0.9);
     pub const SNAPPY: Self = Self::new(0.18, 1.0);
     pub const SMOOTH: Self = Self::new(0.4, 0.85);
@@ -546,7 +539,6 @@ mod tests {
             assert!((ease::in_cubic(t) - t.powi(3)).abs() < 1e-6);
             assert!((ease::smoothstep(t) - t * t * (3.0 - 2.0 * t)).abs() < 1e-6);
             assert!((ease::out_cubic(t) - ease_out_cubic(f64::from(t)) as f32).abs() < 1e-6);
-            assert!((ease::in_out_cubic(t) - ease_in_out_cubic(f64::from(t)) as f32).abs() < 1e-6);
         }
         assert_eq!(ease::in_out_quad(0.25), 0.125);
         assert_eq!(ease::in_out_quad(0.75), 0.875);
@@ -563,7 +555,6 @@ mod tests {
 
     #[test]
     fn named_beziers_keep_their_control_points() {
-        assert_eq!(CubicBezier::EASE_IN, CubicBezier::new(0.42, 0.0, 1.0, 1.0));
         assert_eq!(
             CubicBezier::EASE_IN_OUT_SINE,
             CubicBezier::new(0.37, 0.0, 0.63, 1.0)
@@ -573,7 +564,7 @@ mod tests {
             CubicBezier::new(0.33, 1.0, 0.68, 1.0)
         );
         assert!((ease::bezier(CubicBezier::EASE_IN_OUT_SINE, 0.5) - 0.5).abs() < 1e-4);
-        assert!(ease::bezier(CubicBezier::EASE_IN, 0.3) < 0.3);
+        assert!(ease::bezier(CubicBezier::new(0.42, 0.0, 1.0, 1.0), 0.3) < 0.3);
         assert!(ease::bezier(CubicBezier::EASE_OUT_STRONG, 0.3) > 0.5);
     }
 
@@ -600,8 +591,8 @@ mod tests {
         for spring in [
             Spring::SIDEBAR_SHOW,
             Spring::SIDEBAR_DOCK,
-            Spring::REORDER,
-            Spring::PROFILE_SETTLE,
+            Spring::STRIP_DOCK,
+            Spring::COLOR_ENTER,
             Spring::SPLIT_SIZE,
             Spring::SNAPPY,
             Spring::SMOOTH,
@@ -632,16 +623,15 @@ mod tests {
     #[test]
     fn critical_and_overdamped_springs_never_overshoot() {
         for spring in [
-            Spring::PROFILE_SETTLE,
+            Spring::COLOR_ENTER,
             Spring::new(0.3, 1.4),
-            Spring::REORDER,
+            Spring::STRIP_DOCK,
         ] {
             for i in 0..2400 {
                 let v = spring.value(i as f64 / 240.0, 0.0);
                 assert!(v <= 1.0 + 1e-9, "{spring:?} {v}");
             }
         }
-        assert!(Spring::REORDER.settling_time(0.01) < 0.12);
     }
 
     #[test]
@@ -656,8 +646,8 @@ mod tests {
         let step = 1.0 / 240.0;
         for spring in [
             Spring::SIDEBAR_SHOW,
-            Spring::REORDER,
-            Spring::PROFILE_SETTLE,
+            Spring::STRIP_DOCK,
+            Spring::COLOR_ENTER,
             Spring::SPLIT_SIZE,
             Spring::SNAPPY,
             Spring::new(0.3, 1.4),

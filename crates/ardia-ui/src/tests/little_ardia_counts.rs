@@ -309,7 +309,7 @@ fn a_little_ardia_toast_sits_below_an_open_find_bar(cx: &mut TestAppContext) {
     let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
     visual
         .executor()
-        .advance_clock(crate::content::find_bar::FIND_APPEAR * 2);
+        .advance_clock(crate::window::overlay_stage::APPEAR * 2);
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
     let find = visual.debug_bounds("find-bar").expect("the find bar");

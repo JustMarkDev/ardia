@@ -1096,13 +1096,6 @@ pub fn asks_to_open_an_app(tab: &Tab) -> bool {
     })
 }
 
-pub fn prompt_waits_on_screen(host: &dyn crate::host::UiHost, tab: &Tab) -> bool {
-    let page = host
-        .site_page(&tab.id)
-        .unwrap_or_else(|| SitePage::from_prompts(tab));
-    page_ask_waits_on_screen(&page, tab, || host.new_tab_shown(&tab.id))
-}
-
 pub fn page_ask_waits_on_screen(
     page: &SitePage,
     tab: &Tab,

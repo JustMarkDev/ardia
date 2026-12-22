@@ -141,12 +141,6 @@ impl AccessToggle {
         }
     }
 
-    pub fn parse(key: &str) -> Option<AccessToggle> {
-        AccessToggle::ALL
-            .into_iter()
-            .find(|toggle| toggle.key() == key)
-    }
-
     pub const fn title(self) -> &'static str {
         match self {
             AccessToggle::Enabled => "Enabled",
@@ -241,46 +235,12 @@ impl AccessDisclosure {
     }
 }
 
-pub const MAX_REVIEWED_HASH_LEN: usize = 128;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccessChange {
     pub plugin: String,
     pub toggle: AccessToggle,
     pub on: bool,
     pub reviewed: String,
-}
-
-pub fn toggle_command(change: &AccessChange) -> String {
-    format!(
-        "{}:{}:{}:{}",
-        change.toggle.key(),
-        if change.on { "on" } else { "off" },
-        change.reviewed,
-        change.plugin
-    )
-}
-
-pub fn parse_toggle_command(argument: &str) -> Option<AccessChange> {
-    let mut parts = argument.splitn(4, ':');
-    let toggle = AccessToggle::parse(parts.next()?)?;
-    let on = match parts.next()? {
-        "on" => true,
-        "off" => false,
-        _ => return None,
-    };
-    let reviewed = parts.next().filter(|hash| {
-        hash.len() <= MAX_REVIEWED_HASH_LEN && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-    })?;
-    let plugin = parts.next().filter(|plugin| {
-        !plugin.is_empty() && plugin.len() <= 64 && !plugin.chars().any(char::is_control)
-    })?;
-    Some(AccessChange {
-        plugin: plugin.to_owned(),
-        toggle,
-        on,
-        reviewed: reviewed.to_owned(),
-    })
 }
 
 pub type OnToggle = Rc<dyn Fn(AccessChange, &mut Window, &mut App)>;
@@ -485,28 +445,5 @@ mod tests {
         assert_eq!(groups[0].1.len(), 2);
         assert!(found.is_on(AccessToggle::Enabled));
         assert!(!found.is_on(AccessToggle::WindowRoot));
-    }
-
-    #[test]
-    fn toggle_commands_round_trip_the_reviewed_hash_and_refuse_garbage() {
-        for toggle in AccessToggle::ALL {
-            for on in [true, false] {
-                for reviewed in ["", "0a1b2c"] {
-                    let change = AccessChange {
-                        plugin: "open-chat".into(),
-                        toggle,
-                        on,
-                        reviewed: reviewed.into(),
-                    };
-                    assert_eq!(parse_toggle_command(&toggle_command(&change)), Some(change));
-                }
-            }
-        }
-        assert_eq!(parse_toggle_command("enabled:maybe:ab:x"), None);
-        assert_eq!(parse_toggle_command("nope:on:ab:x"), None);
-        assert_eq!(parse_toggle_command("enabled:on:ab:"), None);
-        assert_eq!(parse_toggle_command("enabled:on:ab:a\nb"), None);
-        assert_eq!(parse_toggle_command("enabled:on:x"), None);
-        assert_eq!(parse_toggle_command("enabled:on:zz:x"), None);
     }
 }
