@@ -637,9 +637,10 @@ fn autofill_and_settings_commands_open_their_target_subpages(cx: &mut TestAppCon
 
 #[gpui::test]
 fn clicking_settings_toasts_routes_to_their_panes(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
     let browser = Browser::open(cx);
     let settings = open_settings_for(&browser.host, cx);
-    let now = ardia_state::store::now_ms();
+    let now = crate::sidebar::motion_clock::now_ms();
 
     let battery = Toast {
         id: 101,

@@ -708,7 +708,7 @@ fn motion_span_ms(toast: &Toast) -> i64 {
     icon_motion(toast).map_or(arrive, |motion| (motion.settled_ms() as i64).max(arrive))
 }
 
-fn chips(c: &Chrome, toast: &Toast, focusable: bool) -> Vec<AnyElement> {
+fn chips(c: &Chrome, toast: &Toast, focusable: bool, leaving: bool) -> Vec<AnyElement> {
     let p = *c.p;
     let buttons: Vec<(&'static str, String)> = toast
         .action
@@ -769,7 +769,7 @@ fn chips(c: &Chrome, toast: &Toast, focusable: bool) -> Vec<AnyElement> {
                 .into_any_element(),
             };
             div()
-                .debug_selector(|| "toast-action".into())
+                .debug_selector(move || ["toast-action", "toast-faded"][leaving as usize].into())
                 .child(chip)
                 .into_any_element()
         })
@@ -948,7 +948,7 @@ fn toast_card(
         departing,
     } = motion;
     let p = *c.p;
-    let actions = chips(c, toast, focusable);
+    let actions = chips(c, toast, focusable, departing.is_some());
     let hold = c.ui.toast_hold;
     let pose = departing.unwrap_or_else(|| {
         let base = toast_pose_late(toast, late, arrived, &hold, now, still, leave_start);

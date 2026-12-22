@@ -6,7 +6,7 @@ use gpui::TestAppContext;
 
 use super::support::{Browser, SteppedClock};
 use crate::UiHost;
-use crate::popovers::toast::{copied, toast};
+use crate::popovers::toast::{copied, open_settings_action, toast};
 use crate::popovers::toast_motion::{ARRIVE_DROP, ARRIVE_MS, LEAVE_MS, LEAVE_RISE};
 use crate::sidebar::motion_clock;
 
@@ -188,6 +188,32 @@ fn a_toast_pushed_out_of_a_full_stack_rises_out_instead_of_vanishing(cx: &mut Te
         browser.bounds(cx, "toast-leaving").is_none(),
         "gone once the rise-out ends"
     );
+}
+
+#[gpui::test]
+fn a_clicked_toast_offers_no_button_while_it_fades_out(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let action = open_settings_action("advanced");
+    let now = motion_clock::now_ms();
+    push(
+        &browser,
+        cx,
+        toast("One", ToastKind::Info, Some(&action), now),
+    );
+    settle(&browser, cx, ARRIVE_MS + 100.0);
+    browser.click(cx, "toast-action");
+    assert!(shown_ids(&browser).is_empty());
+    let mut fading = 0;
+    while browser.bounds(cx, "toast-leaving").is_some() {
+        assert!(
+            browser.bounds(cx, "toast-action").is_none(),
+            "a click meant for the next toast would aim at the fading one, frame {fading}"
+        );
+        fading += 1;
+        step(&browser, cx);
+    }
+    assert!(fading > 5, "the clicked toast fades out: {fading} frames");
 }
 
 #[gpui::test]
