@@ -37,6 +37,8 @@ mod legacy_install_tests;
 pub(crate) mod linux_hosts;
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
+#[path = "../menu_bridge/linux.rs"]
+pub mod native_menu;
 #[path = "../native_messaging/linux/platform.rs"]
 pub(crate) mod native_messaging;
 #[cfg(test)]

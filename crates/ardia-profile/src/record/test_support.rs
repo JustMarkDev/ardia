@@ -80,6 +80,7 @@ pub(crate) fn reset_for_tests() {
     }
     forget_attribution();
     LONGEST_STALL_US.store(0, Relaxed);
+    hangs::LONGEST_PAUSE_US.store(0, Relaxed);
     PERIOD_LONGEST_STALL_US.store(0, Relaxed);
     PERIOD_STARTED_NS.store(0, Relaxed);
     PERIOD.store(0, Release);

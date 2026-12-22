@@ -424,7 +424,10 @@ fn site_controls_show_more_in_a_native_menu(cx: &mut TestAppContext) {
         )
     });
     browser.redraw(cx);
-    assert!(browser.bounds(cx, "site-share").is_some());
+    assert_eq!(
+        browser.bounds(cx, "site-share").is_some(),
+        ardia_state::commands::Command::Share.refusal().is_none()
+    );
     assert!(browser.bounds(cx, "site-blocker").is_some());
     let more = browser.pick_from_menu(cx, "site-more", None);
     assert!(more.iter().any(|item| item.title == "Site Settings…"));

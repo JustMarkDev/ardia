@@ -217,7 +217,7 @@ impl AppCoordinator {
             .ok_or_else(|| "the page isn't open".into())
     }
 
-    fn show_page_command_toast(&self, tab: &TabId, message: &str, kind: ToastKind) {
+    pub(crate) fn show_page_command_toast(&self, tab: &TabId, message: &str, kind: ToastKind) {
         let state = self.store.snapshot();
         let Some(window) = state
             .tab(tab.as_str())

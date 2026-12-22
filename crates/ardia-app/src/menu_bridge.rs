@@ -1,7 +1,7 @@
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::commands::Command;
 use ardia_state::settings::SettingsPatch;
-use ardia_state::windows::{Popover, WindowKind};
+use ardia_state::windows::{Popover, ToastKind, WindowKind};
 use ardia_state::{BrowserState, EntryId, ProfileId, TabId, WindowId};
 use serde_json::Value;
 
@@ -9,6 +9,8 @@ use crate::coordinator::{AppCoordinator, ShellEffect};
 
 mod commands;
 pub use crate::platform::native_menu as native;
+
+const SHARE_FAILED: &str = "The share dialog couldn't open";
 
 pub const IDC_VIEW_SOURCE: i32 = 35002;
 pub const IDC_PRINT: i32 = 35003;
@@ -355,14 +357,9 @@ impl AppCoordinator {
     }
 
     pub(crate) fn share_url(&self, tab: &TabId, url: &str) {
-        if native::share_url(self, tab, url) {
-            return;
-        }
-        if let Some(window) = self.window_of(tab) {
-            self.dispatch_quietly(Action::SetPopover {
-                window,
-                popover: Some(Popover::Share),
-            });
+        if let Err(problem) = native::share_url(self, tab, url) {
+            log::warn!("the share dialog didn't open: {problem}");
+            self.show_page_command_toast(tab, SHARE_FAILED, ToastKind::Error);
         }
     }
 

@@ -10,7 +10,9 @@ use crate::record::{
     LAST_INPUT_NS, PERIOD_STARTED_NS, SPANS, began_in_period, current_period, current_span,
 };
 
-use super::{BUSY_SINCE_NS, HANGS, Hang, Hangs, REPORTED_UNTIL_NS, STALL_FLOOR_US, stall};
+use super::{
+    BUSY_SINCE_NS, HANGS, Hang, Hangs, LONGEST_PAUSE_US, REPORTED_UNTIL_NS, STALL_FLOOR_US, stall,
+};
 
 pub const MAX_STILL_BUSY_EVENTS: usize = 2;
 pub(in crate::platform::record) static BUSY_PERIOD: AtomicU64 = AtomicU64::new(0);
@@ -97,6 +99,9 @@ pub(crate) fn main_busy_ended(at_ns: u64) {
         && began_in_period(since, period)
     {
         SPANS[Span::MainBusy as usize].record_us(us);
+    }
+    if us >= STALL_FLOOR_US {
+        LONGEST_PAUSE_US.fetch_max(us, Relaxed);
     }
     if us < STALL_FLOOR_US || since < REPORTED_UNTIL_NS.load(Relaxed) {
         if CULPRIT_US.load(Relaxed) != 0 {

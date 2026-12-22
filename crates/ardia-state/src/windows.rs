@@ -67,7 +67,6 @@ pub enum Popover {
     Zoom,
     Downloads,
     Extensions,
-    Share,
     Cast(TabId, i32),
     History,
     BlockedPopups,

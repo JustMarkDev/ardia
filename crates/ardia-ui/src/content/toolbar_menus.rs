@@ -164,7 +164,7 @@ pub fn url_bar_menu(
         );
     }
     let mut second = Vec::new();
-    if shareable(&shown.url) {
+    if shareable(&shown.url) && ardia_state::commands::Command::Share.refusal().is_none() {
         second.push(
             MenuItem::new("share", "Share")
                 .icon(Icon::Share)

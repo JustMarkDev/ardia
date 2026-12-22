@@ -729,17 +729,19 @@ const fixtureCrate = {
 };
 
 test("the matrix and Availability::of must agree on what each desktop refuses", () => {
-  const commands = 'string_enum!(Command {\n    NewTab = "newTab",\n    Hide = "std:hide:",\n    Cast = "cast",\n    VideoTour = "videoTour",\n} default NewTab);';
+  const commands = 'string_enum!(Command {\n    NewTab = "newTab",\n    Hide = "std:hide:",\n    Cast = "cast",\n    Share = "share",\n    VideoTour = "videoTour",\n} default NewTab);';
   const availability = (arms, tour = "None") =>
     `pub const VIDEO_TOUR_URL: Option<&str> = ${tour};\nimpl Availability {\n    pub(super) const fn of(command: Command) -> Self {\n        use Command::*;\n        match command {\n${arms}\n            _ => Self::Everywhere,\n        }\n    }\n}`;
   const arms = [
     '            Hide | Cast => Self::MacOnly("only on macOS"),',
+    '            Share => Self::NotOnLinux("no dialog"),',
     '            VideoTour if VIDEO_TOUR_URL.is_none() => {\n                Self::Nowhere("There\'s no video")\n            }',
   ].join("\n");
   const refusals = extractCommandRefusals(commands, availability(arms));
   assert.deepEqual(Object.fromEntries(refusals), {
     "std:hide:": ["windows", "linux"],
     cast: ["windows", "linux"],
+    share: ["linux"],
     videoTour: ["macos", "windows", "linux"],
   });
   assert.equal(extractCommandRefusals(commands, availability(arms, 'Some("https://a.example")')).has("videoTour"), false);
@@ -748,7 +750,7 @@ test("the matrix and Availability::of must agree on what each desktop refuses", 
 
   const na = "not-applicable:app-hiding-is-a-macos-concept";
   const row = (macos, windows, linux) => ({ macos, windows, linux });
-  const good = { newTab: row("implemented", "shared", "implemented"), "std:hide:": row("implemented", na, na), cast: row("implemented", "tracked:#1", "tracked:#1"), videoTour: row("tracked:#2", "tracked:#2", "tracked:#2") };
+  const good = { newTab: row("implemented", "shared", "implemented"), "std:hide:": row("implemented", na, na), cast: row("implemented", "tracked:#1", "tracked:#1"), share: row("implemented", "implemented", na), videoTour: row("tracked:#2", "tracked:#2", "tracked:#2") };
   assert.deepEqual(refusalErrors(good, refusals), []);
   assert.match(refusalErrors({ ...good, cast: row("implemented", "implemented", "tracked:#1") }, refusals).join(), /"cast" claims "implemented" on windows/);
   assert.match(refusalErrors({ ...good, newTab: row("implemented", "implemented", na) }, refusals).join(), /"newTab" is .* on linux, but Availability::of still offers it/);

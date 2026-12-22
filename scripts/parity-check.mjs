@@ -48,6 +48,7 @@ export const NOT_APPLICABLE_REASONS = new Map([
   ["liquid-glass-is-an-apple-material", ["windows", "linux"]],
   ["macos-draws-its-own-window-buttons", ["macos"]],
   ["metalfx-is-an-apple-framework", ["windows", "linux"]],
+  ["no-share-dialog-every-linux-desktop-supports", ["linux"]],
   ["webkit-engine-is-macos-only", ["windows", "linux"]],
 ]);
 
@@ -91,6 +92,8 @@ export function extractDesktopCommands(source) {
   return ids;
 }
 
+const REFUSED_ON = { MacOnly: ["windows", "linux"], NotOnLinux: ["linux"], Nowhere: DESKTOP_OSES };
+
 export function extractCommandRefusals(commandsSource, availabilitySource) {
   const enumBlock = commandsSource.match(/string_enum!\(Command\s*\{([\s\S]*?)\}\s*default/);
   const table = availabilitySource.match(/const fn of\(command: Command\) -> Self \{\s*use Command::\*;\s*match command \{([\s\S]*?)\n {8}\}/);
@@ -100,7 +103,7 @@ export function extractCommandRefusals(commandsSource, availabilitySource) {
   }
   const ids = new Map([...enumBlock[1].matchAll(/^\s*(\w+)\s*=\s*"([^"]+)"/gm)].map(([, name, id]) => [name, id]));
   const arm =
-    /\s*([A-Z]\w*(?:\s*\|\s*[A-Z]\w*)*)(\s+if\s+VIDEO_TOUR_URL\.is_none\(\))?\s*=>\s*(?:\{\s*)?Self::(MacOnly|Nowhere)\(\s*"(?:[^"\\]|\\.)*",?\s*\)\s*\}?,?/y;
+    /\s*([A-Z]\w*(?:\s*\|\s*[A-Z]\w*)*)(\s+if\s+VIDEO_TOUR_URL\.is_none\(\))?\s*=>\s*(?:\{\s*)?Self::(MacOnly|NotOnLinux|Nowhere)\(\s*"(?:[^"\\]|\\.)*",?\s*\)\s*\}?,?/y;
   const refusals = new Map();
   let at = 0;
   for (let match = arm.exec(table[1]); match; match = arm.exec(table[1])) {
@@ -112,7 +115,7 @@ export function extractCommandRefusals(commandsSource, availabilitySource) {
       if (!ids.has(name)) {
         throw new Error(`Availability::of names ${name}, which isn't a Command`);
       }
-      refusals.set(ids.get(name), match[3] === "MacOnly" ? ["windows", "linux"] : DESKTOP_OSES);
+      refusals.set(ids.get(name), REFUSED_ON[match[3]]);
     }
   }
   if (!/^\s*_ => Self::Everywhere,\s*$/.test(table[1].slice(at))) {

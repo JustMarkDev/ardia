@@ -2253,7 +2253,7 @@
     "share": {
       "macos": "implemented",
       "windows": "implemented",
-      "linux": "implemented",
+      "linux": "not-applicable:no-share-dialog-every-linux-desktop-supports",
       "iphone": "implemented",
       "android": "implemented"
     },

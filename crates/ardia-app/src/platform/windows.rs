@@ -23,6 +23,8 @@ mod lease_tests;
 #[cfg(test)]
 #[path = "../system_probe/linux_login.rs"]
 pub(crate) mod linux_login;
+#[path = "../menu_bridge/windows.rs"]
+pub mod native_menu;
 #[cfg(test)]
 #[path = "../webkit/host/notification_tests.rs"]
 mod notification_tests;
