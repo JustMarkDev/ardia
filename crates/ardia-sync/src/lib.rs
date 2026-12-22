@@ -39,6 +39,8 @@ mod rebase_tests;
 #[cfg(test)]
 mod settings_commit_tests;
 #[cfg(test)]
+mod skipped_profile_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};

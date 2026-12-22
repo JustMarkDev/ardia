@@ -49,6 +49,33 @@ fn enabled_links(cx: &CycleContext) -> Vec<(ProfileId, ProfileLink)> {
         .collect()
 }
 
+fn defer_skipped_profiles(
+    cx: &CycleContext,
+    applied: &[(ProfileId, ProfileLink)],
+    keys_of: impl Fn(&str) -> Vec<String>,
+    changed: &IndexSet<String>,
+    records: &ApplyRecords,
+) {
+    let applied: HashSet<&str> = applied
+        .iter()
+        .map(|(_, link)| link.sync_id.as_str())
+        .collect();
+    let state = cx.view.state();
+    let doc = cx.doc.lock();
+    for (id, link) in &doc.profiles {
+        if applied.contains(link.sync_id.as_str())
+            || !state.profiles.contains_key(&ProfileId::new(id.as_str()))
+        {
+            continue;
+        }
+        for key in keys_of(&link.sync_id) {
+            if changed.contains(&key) {
+                records.defer(&key);
+            }
+        }
+    }
+}
+
 fn with_shared_owners(
     cx: &CycleContext,
     shown: Vec<(ProfileId, ProfileLink)>,
@@ -294,7 +321,15 @@ impl Adapter for ProfilesAdapter {
             .into_iter()
             .map(|(id, _)| id)
             .collect();
-        for (id, link) in with_shared_owners(&self.cx, enabled_links(&self.cx)) {
+        let applied = with_shared_owners(&self.cx, enabled_links(&self.cx));
+        defer_skipped_profiles(
+            &self.cx,
+            &applied,
+            |sync_id| vec![format!("{PROFILE}{sync_id}")],
+            changed,
+            records,
+        );
+        for (id, link) in applied {
             let key = format!("{PROFILE}{}", link.sync_id);
             let Some(record) = profile_record(visible.get(&key)) else {
                 continue;
@@ -413,10 +448,23 @@ impl Adapter for ProfileThemesAdapter {
         &mut self,
         visible: &IndexMap<String, Value>,
         changed: &IndexSet<String>,
-        _records: &ApplyRecords,
+        records: &ApplyRecords,
     ) -> bool {
         let mut ok = true;
-        for (id, link) in enabled_links(&self.cx) {
+        let applied = enabled_links(&self.cx);
+        defer_skipped_profiles(
+            &self.cx,
+            &applied,
+            |sync_id| {
+                vec![
+                    format!("{PROFILE_THEME}{sync_id}"),
+                    theme_angle_key(sync_id),
+                ]
+            },
+            changed,
+            records,
+        );
+        for (id, link) in applied {
             let key = format!("{PROFILE_THEME}{}", link.sync_id);
             let angle_key = theme_angle_key(&link.sync_id);
             if !changed.contains(&key) && !changed.contains(&angle_key) {
@@ -517,12 +565,20 @@ impl Adapter for ProfileFlagAdapter {
         &mut self,
         visible: &IndexMap<String, Value>,
         changed: &IndexSet<String>,
-        _records: &ApplyRecords,
+        records: &ApplyRecords,
     ) -> bool {
         let mut ok = true;
         let prefix = self.prefix().to_owned();
         let mut patches: HashMap<ProfileId, bool> = HashMap::new();
-        for (id, link) in enabled_links(&self.cx) {
+        let applied = enabled_links(&self.cx);
+        defer_skipped_profiles(
+            &self.cx,
+            &applied,
+            |sync_id| vec![format!("{prefix}{sync_id}")],
+            changed,
+            records,
+        );
+        for (id, link) in applied {
             let key = format!("{prefix}{}", link.sync_id);
             if !changed.contains(&key) {
                 continue;
