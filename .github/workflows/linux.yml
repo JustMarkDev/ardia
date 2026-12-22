@@ -35,7 +35,7 @@ on:
       - "scripts/lib/instance.mjs"
       - "scripts/lib/cargo-path.sh"
       - "scripts/ci/gpui-linux-*"
-      - "scripts/ci/linux-*"
+      - "scripts/ci/linux-node24.sh"
       - "scripts/release/official-plugins.py"
       - ".github/workflows/linux.yml"
       - "scripts/ci/rustup.sh"

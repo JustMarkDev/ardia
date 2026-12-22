@@ -348,6 +348,34 @@ class MacosLintTest(unittest.TestCase):
         for flag in ("run_linux_os", "run_macos", "run_macos_bundle", "run_windows_lint", "run_windows_tests"):
             self.assertFalse(mixed_checks[flag], flag)
 
+        for path in (
+            "scripts/build-gpui-macos.test.mjs",
+            "scripts/build-gpui-macos-engine-fallback.test.mjs",
+            "scripts/release/gpui-archive.sh",
+            "scripts/release/gpui-archive.test.mjs",
+            "scripts/release/gpui-premain-dylibs.test.mjs",
+            "scripts/release/gpui-smoke.test.mjs",
+            "scripts/release/gpui-update-carryover.test.mjs",
+            "scripts/ci/linux-fixture-scope.mjs",
+            "scripts/ci/linux-fixture-scope.test.mjs",
+        ):
+            self.assertFalse(planner.is_gpui_input(packages, path), path)
+            unrelated = planner.plan(packages, [path], land=True)
+            for flag in ("run_lint", "run_linux_clippy", "run_linux_portable", "run_linux_os",
+                         "run_macos", "run_macos_lint", "run_macos_bundle",
+                         "run_windows_lint", "run_windows_tests"):
+                self.assertFalse(unrelated[flag], (path, flag))
+
+        premain = planner.plan(packages, ["scripts/release/gpui-premain-dylibs.mjs"], land=True)
+        self.assertTrue(premain["run_macos"] and premain["run_macos_lint"] and premain["run_macos_bundle"])
+        for flag in ("run_linux_portable", "run_linux_os", "run_windows_lint", "run_windows_tests"):
+            self.assertFalse(premain[flag], flag)
+
+        node24 = planner.plan(packages, ["scripts/ci/linux-node24.sh"])
+        self.assertTrue(node24["run_linux_portable"] and node24["run_linux_os"])
+        for flag in ("run_macos", "run_macos_lint", "run_macos_bundle", "run_windows_lint", "run_windows_tests"):
+            self.assertFalse(node24[flag], flag)
+
         non_mac_with_rule = planner.plan(
             packages,
             ["crates/ardia-app/src/hosted_desktop/mod.rs", "tools/lint-rules/rules/drain-without-watchdog.yml"],
