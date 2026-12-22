@@ -576,13 +576,16 @@ test("a Linux run never goes to another Mac, and the guards' opt-in doesn't keep
   assert.equal(linux.status, 0, linux.stderr);
   assert.equal(logTail(pickLog, pickBefore), "");
   assert.equal(logTail(sshLog, sshBefore), "");
+  const ghBefore = logSize(ghLog);
   const checks = spawnSync(runScript, ["--", "scripts/gpui-checks.sh", "--crates", "ardia-ui", "fmt", "clippy"], {
     cwd: repo,
-    env: env({ FAKE_POWER: "Battery Power", FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success", AC_RUN_HOSTS: "mini9", FAKE_PICK: "mini9", ARDIA_AGENT_GUARDS: "1" }),
+    env: env({ FAKE_POWER: "Battery Power", FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success", AC_RUN_HOSTS: "mini9", FAKE_PICK: "mini9", FAKE_SSH_DOWN: "mini9", ARDIA_AGENT_GUARDS: "1" }),
     encoding: "utf8",
     timeout: 60_000,
   });
+  assert.equal(checks.status, 0, checks.stderr);
   assert.notEqual(logTail(pickLog, pickBefore), "", checks.stderr);
+  assert.match(logTail(ghLog, ghBefore), /dispatches/);
 });
 
 function runWithPushWrapper(failCount, errorText) {

@@ -104,9 +104,9 @@ test("scoped PRs use one shard for small subsets and two for larger or slow subs
   const files = Array.from({ length: 20 }, (_, i) => `test-${i}.test.mjs`);
   assert.deepEqual(chooseShards({ full: false, files }), [1]);
   assert.deepEqual(chooseShards({ full: false, files: [...files, "extra.test.mjs"] }), [1, 2]);
-  const slow = ["scripts/agent/run.test.mjs", "scripts/symbolicate-crash.test.mjs", "scripts/linux/smoke-gpui-wayland.test.mjs", "scripts/linux/smoke-gpui-wayland-input.test.mjs"];
+  const slow = ["scripts/ci/workflow-paths.test.mjs", "scripts/agent/run.test.mjs", "scripts/linux/smoke-gpui-wayland.test.mjs", "scripts/linux/smoke-gpui.test.mjs"];
   assert.deepEqual(chooseShards({ full: false, files: slow }), [1, 2]);
-  assert.deepEqual(chooseShards({ full: false, files: [...slow.slice(0, 3), "scripts/ci/workflow-paths.test.mjs"] }), [1, 2]);
+  assert.deepEqual(chooseShards({ full: false, files: [...slow.slice(0, 3), "scripts/linux/smoke-gpui-wayland-input.test.mjs"] }), [1, 2]);
 });
 
 test("every root test lands exactly once with balanced work including shard one's extra steps", () => {
@@ -135,7 +135,7 @@ test("every root test lands exactly once with balanced work including shard one'
     if (expected === 12) {
       const slowest = files.toSorted((a, b) => fileWeight(b) - fileWeight(a) || a.localeCompare(b)).slice(0, 4);
       for (const bucket of buckets) assert.ok(slowest.includes(bucket.files[0]));
-      for (const file of ["scripts/linux/smoke-gpui-wayland-input.test.mjs", "scripts/agent/run.test.mjs", "scripts/symbolicate-crash.test.mjs", "scripts/linux/smoke-gpui-wayland.test.mjs"]) {
+      for (const file of ["scripts/ci/workflow-paths.test.mjs", "scripts/agent/run.test.mjs", "scripts/linux/smoke-gpui-wayland.test.mjs", "scripts/linux/smoke-gpui.test.mjs"]) {
         assert.ok(slowest.includes(file), file);
       }
     }
