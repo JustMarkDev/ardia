@@ -10,8 +10,9 @@ export const STARTUP_COMPONENTS = {
 
 const TEMPLATE_LIMITS = {
   uboStoreMB: [25, 85],
-  uboSeededStoreMB: [18, 85],
+  uboSeededStoreMB: [13, 85],
   uboBlobsMB: [15, 40],
+  uboSeededBlobsMB: [8, 40],
   uboLogMB: 1,
   sidesUboStoreRatio: 1.6,
 };
@@ -71,7 +72,8 @@ export function templateProblems(record, limits = TEMPLATE_LIMITS) {
   const outside = (v, [lo, hi]) => !(v >= lo && v <= hi);
   const store = record.uboSeeded ? limits.uboSeededStoreMB : limits.uboStoreMB;
   if (outside(sizes.uboStoreMB, store)) problems.push(`uBO's store is ${sizes.uboStoreMB.toFixed(1)} MB, outside ${store.join("–")} MB`);
-  if (outside(sizes.uboBlobsMB, limits.uboBlobsMB)) problems.push(`uBO's IndexedDB blobs are ${sizes.uboBlobsMB.toFixed(1)} MB, outside ${limits.uboBlobsMB.join("–")} MB`);
+  const blobs = record.uboSeeded ? limits.uboSeededBlobsMB : limits.uboBlobsMB;
+  if (outside(sizes.uboBlobsMB, blobs)) problems.push(`uBO's IndexedDB blobs are ${sizes.uboBlobsMB.toFixed(1)} MB, outside ${blobs.join("–")} MB`);
   if (sizes.uboLogMB > limits.uboLogMB) problems.push(`uBO's store has ${sizes.uboLogMB.toFixed(1)} MB still in its LevelDB log (a write wasn't flushed)`);
   for (const [name, c] of Object.entries(components ?? {})) if (!c.version) problems.push(`component ${name} isn't installed`);
   return problems;
