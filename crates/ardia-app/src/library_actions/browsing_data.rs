@@ -23,16 +23,23 @@ impl AppCoordinator {
         if urls.is_empty() || profile.is_incognito() {
             return;
         }
-        let (Some(engine), Some(profile_dir)) = (self.engine(), self.service_profile_dir(profile))
-        else {
-            return;
-        };
-        let reply = Services::new(engine.as_ref(), &profile_dir)
-            .history()
-            .delete_urls(urls);
+        let target = self.engine().zip(self.service_profile_dir(profile));
+        let reply = target.map(|(engine, profile_dir)| {
+            Services::new(engine.as_ref(), &profile_dir)
+                .history()
+                .delete_urls(urls)
+        });
+        let me = self.weak();
         self.spawn_under(crate::counted::token(), async move {
-            if let Err(problem) = reply.await {
+            if let Some(reply) = reply
+                && let Err(problem) = reply.await
+            {
                 log::warn!("history pages weren't removed from the engine: {problem}");
+            }
+            if let Some(me) = me.upgrade() {
+                me.post_effect_under(crate::counted::token(), |after_delete| {
+                    drop(after_delete.clear_unlisted_icons());
+                });
             }
         });
     }
@@ -47,17 +54,24 @@ impl AppCoordinator {
             .profiles
             .get(&profile)
             .is_some_and(|owner| owner.container(&container).is_some());
+        let (answer, reply) = oneshot::channel();
         if !owned {
-            let (answer, reply) = oneshot::channel();
             let _ = answer.send(false);
             return reply;
         }
-        self.container_work(
+        let cleared = self.container_work(
             crate::idle_profiles::ContainerWork::Clear,
             crate::reconcile::canonical_profile_folder(&state, &profile),
             self.engine_profile(&profile),
             container,
-        )
+        );
+        let me = self.weak();
+        self.spawn(async move {
+            let data_cleared = cleared.await.unwrap_or(false);
+            let icons_cleared = Self::unlisted_icons_cleared(me).await;
+            let _ = answer.send(data_cleared && icons_cleared);
+        });
+        reply
     }
 
     pub fn clear_browsing_data_for(

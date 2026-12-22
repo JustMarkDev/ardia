@@ -746,8 +746,7 @@ impl AppCoordinator {
                 }
             }
             drop(_guard);
-            drop(change);
-            let _ = answer.send(cleared);
+            let _ = answer.send(change.clear_icons(cleared).await);
         });
         reply
     }

@@ -254,9 +254,27 @@ impl AppCoordinator {
     }
 
     pub(crate) fn clear_stored_icons(&self) -> oneshot::Receiver<bool> {
+        self.clear_icon_files(None)
+    }
+
+    pub(crate) fn clear_unlisted_icons(&self) -> oneshot::Receiver<bool> {
+        self.clear_icon_files(Some(self.store.snapshot()))
+    }
+
+    pub(crate) async fn unlisted_icons_cleared(me: std::sync::Weak<Self>) -> bool {
+        let Some(cleared) = me.upgrade().map(|me| me.clear_unlisted_icons()) else {
+            return false;
+        };
+        cleared.await.unwrap_or(false)
+    }
+
+    fn clear_icon_files(
+        &self,
+        listed: Option<Arc<ardia_state::BrowserState>>,
+    ) -> oneshot::Receiver<bool> {
         self.bridge.lock().icons.keep_waiting_off_disk();
         if let Some(disk) = self.icon_disk.as_ref() {
-            return disk.clear();
+            return disk.clear(listed);
         }
         let (answer, cleared) = oneshot::channel();
         let _ = answer.send(self.config().favicon_dir.is_none());
@@ -321,7 +339,7 @@ impl AppCoordinator {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::favicons::tests::{data_url, png};
     use ardia_state::actions::{Action, NewTab};
@@ -680,20 +698,22 @@ mod tests {
         );
     }
 
-    struct StoredIcons {
-        app: Arc<AppCoordinator>,
+    pub(crate) struct StoredIcons {
+        pub(crate) app: Arc<AppCoordinator>,
+        pub(crate) engine: Arc<ardia_engine::MockBrowserEngine>,
         dir: tempfile::TempDir,
-        profile: ProfileId,
+        pub(crate) profile: ProfileId,
     }
 
     impl StoredIcons {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
+            let engine = Arc::new(ardia_engine::MockBrowserEngine::started());
             let app = AppCoordinator::new(
                 Arc::new(crate::test_fixtures::fresh_store(
                     ardia_state::ids::IdGen::with_launch("stored-icons"),
                 )),
-                Arc::new(ardia_engine::MockBrowserEngine::started()),
+                engine.clone(),
                 crate::coordinator::CoordinatorConfig {
                     scratch: true,
                     favicon_dir: Some(dir.path().join("Favicons")),
@@ -703,14 +723,19 @@ mod tests {
             app.set_waker(|| {});
             app.start();
             let profile = app.store.snapshot().profile_order[0].clone();
-            let world = Self { app, dir, profile };
+            let world = Self {
+                app,
+                engine,
+                dir,
+                profile,
+            };
             world.wait_for("the profile loads", || {
                 world.app.engine_profile(&world.profile)
             });
             world
         }
 
-        fn wait_for<T>(&self, what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+        pub(crate) fn wait_for<T>(&self, what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
             let deadline = Instant::now() + std::time::Duration::from_secs(10);
             loop {
                 self.app.pump();
@@ -723,12 +748,12 @@ mod tests {
             }
         }
 
-        fn begin(&self, url: &str) {
+        pub(crate) fn begin(&self, url: &str) {
             let begun = self.app.bridge.lock().icons.begin(url, Instant::now());
             assert_eq!(begun, IconRequest::Started);
         }
 
-        fn arrive(&self, url: &str) {
+        pub(crate) fn arrive(&self, url: &str) {
             let bytes = png(8, 8, |x, _| colourful(x * 4));
             self.app.icon_bytes_arrived(url.to_owned(), Some(bytes));
             self.wait_for("the icon shows", || {
@@ -736,9 +761,12 @@ mod tests {
             });
         }
 
-        fn stored(&self, url: &str) -> bool {
-            let folder = self.dir.path().join("Favicons");
-            folder.join(favicons::disk_name(url)).exists()
+        pub(crate) fn folder(&self) -> std::path::PathBuf {
+            self.dir.path().join("Favicons")
+        }
+
+        pub(crate) fn stored(&self, url: &str) -> bool {
+            self.folder().join(favicons::disk_name(url)).exists()
         }
 
         fn clear(&self, history: bool) -> bool {

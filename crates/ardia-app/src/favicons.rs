@@ -8,11 +8,10 @@ use std::time::{Duration, Instant, SystemTime};
 use ardia_engine::recent::Recent;
 use ardia_theme::{IconPixels, IconTheme, classify_icon};
 use ardia_ui::primitives::favicon::{favicon_from_rgba, render_image_from_rgba};
-use futures::channel::oneshot;
 use gpui::{ImageFormat, RenderImage};
 
 mod cleanup;
-pub use cleanup::{clear_disk, prune_disk};
+pub use cleanup::prune_disk;
 
 pub const MAX_ICON_BYTES: usize = 512 * 1024;
 pub const MAX_ICON_SIDE: u32 = 1024;
@@ -568,7 +567,7 @@ pub fn run_disk_job(dir: &Path, job: DiskJob) -> DiskResult {
 enum DiskMessage {
     Job(DiskJob),
     Prune,
-    Clear(oneshot::Sender<bool>),
+    Clear(cleanup::DiskClear),
 }
 
 type DiskQueueSender = mpsc::SyncSender<crate::counted::Counted<DiskMessage>>;
@@ -673,7 +672,8 @@ impl DiskCache {
             .spawn(move || {
                 ardia_platform::scheduling::ThreadRole::Utility.apply();
                 let mut stores = 0u32;
-                for message in inbox {
+                let held = std::cell::Cell::new(None);
+                for message in std::iter::from_fn(|| held.take().or_else(|| inbox.recv().ok())) {
                     message.run(|message| match message {
                         DiskMessage::Job(job) => {
                             let stored = matches!(job, DiskJob::Store { .. });
@@ -691,12 +691,8 @@ impl DiskCache {
                                 prune_disk(&dir, DISK_ICON_BUDGET, SystemTime::now());
                             }
                         }
-                        DiskMessage::Clear(answer) => {
-                            let cleared = clear_disk(&dir);
-                            if let Err(problem) = &cleared {
-                                log::warn!("stored favicons weren't all deleted: {problem}");
-                            }
-                            let _ = answer.send(cleared.is_ok());
+                        DiskMessage::Clear(first) => {
+                            held.set(cleanup::run_clears(&dir, first, &inbox));
                         }
                     });
                 }
@@ -730,15 +726,6 @@ impl DiskCache {
         self.jobs
             .try_send(crate::counted::Counted::new(DiskMessage::Job(job)))
             .is_ok()
-    }
-
-    pub(crate) fn clear(&self) -> oneshot::Receiver<bool> {
-        let (answer, cleared) = oneshot::channel();
-        let message = crate::counted::Counted::new(DiskMessage::Clear(answer));
-        if self.jobs.try_send(message).is_err() {
-            log::warn!("stored favicons weren't deleted: the disk worker took no more work");
-        }
-        cleared
     }
 }
 
@@ -798,6 +785,7 @@ impl DataIconThemes {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::cleanup::clear_disk;
     use super::*;
     use base64::Engine as _;
     use image::{ImageFormat, Rgba, RgbaImage};
@@ -1290,7 +1278,10 @@ pub(crate) mod tests {
     fn clearing_the_disk_cache_deletes_only_its_own_files() {
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("Favicons");
-        assert!(clear_disk(&folder).is_ok(), "a missing folder is clear");
+        assert!(
+            clear_disk(&folder, &HashSet::new()).is_ok(),
+            "a missing folder is clear"
+        );
         let icon = disk_name("https://seen.example/i.png");
         write_cached(&folder, "https://seen.example/i.png", b"icon").unwrap();
         let partial = format!("{}.partial", disk_name("https://half.example/i.png"));
@@ -1301,7 +1292,7 @@ pub(crate) mod tests {
         }
         let nested = folder.join(disk_name("https://folder.example/i.png"));
         std::fs::create_dir(&nested).unwrap();
-        clear_disk(&folder).unwrap();
+        clear_disk(&folder, &HashSet::new()).unwrap();
         assert!(!folder.join(icon).exists() && !folder.join(partial).exists());
         assert!(strays.iter().all(|stray| folder.join(stray).exists()));
         assert!(nested.is_dir());
@@ -1319,12 +1310,12 @@ pub(crate) mod tests {
         std::fs::create_dir(&folder).unwrap();
         let link = folder.join(disk_name(url));
         symlink(&target, &link).unwrap();
-        clear_disk(&folder).unwrap();
+        clear_disk(&folder, &HashSet::new()).unwrap();
         assert!(target.exists() && std::fs::symlink_metadata(&link).is_ok());
 
         let linked_folder = dir.path().join("linked");
         symlink(&elsewhere, &linked_folder).unwrap();
-        assert!(clear_disk(&linked_folder).is_err());
+        assert!(clear_disk(&linked_folder, &HashSet::new()).is_err());
         assert!(target.exists(), "a linked folder is refused, not emptied");
     }
 

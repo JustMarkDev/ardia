@@ -15,6 +15,20 @@ impl Drop for SiteChange {
     }
 }
 
+impl SiteChange {
+    pub(crate) async fn clear_icons(
+        self,
+        mut cleared: ardia_engine::EngineResult<Value>,
+    ) -> ardia_engine::EngineResult<Value> {
+        if !AppCoordinator::unlisted_icons_cleared(self.0.clone()).await
+            && let Some(told) = cleared.as_mut().ok().and_then(Value::as_object_mut)
+        {
+            told.insert("storage".into(), false.into());
+        }
+        cleared
+    }
+}
+
 impl AppCoordinator {
     pub(crate) fn begin_site_change(&self) -> SiteChange {
         self.invalidate_autoplay();
@@ -51,8 +65,8 @@ impl AppCoordinator {
         let cleared = match container {
             Some(container) => {
                 let engine_profile = self.engine_profile(profile)?;
-                let _change = self.begin_site_change();
-                engine
+                let change = self.begin_site_change();
+                let cleared = engine
                     .clear_container(
                         engine_profile,
                         container,
@@ -64,7 +78,8 @@ impl AppCoordinator {
                         Some(origin),
                     )
                     .await
-                    .map(|()| serde_json::json!({ "storage": true }))
+                    .map(|()| serde_json::json!({ "storage": true }));
+                change.clear_icons(cleared).await
             }
             None => self
                 .clear_one_site(

@@ -1,8 +1,27 @@
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
 
-use super::DISK_ICON_TTL;
+use ardia_state::BrowserState;
+use futures::channel::oneshot;
+
+use super::{DISK_ICON_TTL, DiskCache, DiskMessage, disk_name};
+use crate::counted::Counted;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+thread_local! {
+    static CLEARS_ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) struct DiskClear {
+    listed: Option<Arc<BrowserState>>,
+    answer: oneshot::Sender<bool>,
+}
 
 pub fn prune_disk(dir: &Path, budget: u64, now: SystemTime) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -54,8 +73,26 @@ fn removed(result: io::Result<()>) -> io::Result<()> {
     }
 }
 
+fn listed_icons(state: &BrowserState) -> impl Iterator<Item = &str> {
+    let tabs = state
+        .tabs
+        .values()
+        .filter(|tab| !tab.is_incognito())
+        .flat_map(|tab| {
+            let pinned = tab.pinned_favicon.as_ref();
+            [
+                tab.favicon.as_deref(),
+                pinned.and_then(|pinned| pinned.icon.as_deref()),
+            ]
+        });
+    let bookmarks = state.bookmarks.values().flat_map(|tree| tree.rows());
+    let history = state.history.values().flat_map(|history| history.rows());
+    tabs.chain(bookmarks.chain(history).map(|row| row.favicon))
+        .flatten()
+}
+
 #[cfg_attr(debug_assertions, track_caller)]
-pub fn clear_disk(dir: &Path) -> io::Result<()> {
+pub(super) fn clear_disk(dir: &Path, kept: &HashSet<String>) -> io::Result<()> {
     ardia_profile::strict::blocking(ardia_profile::strict::Blocking::File);
     match std::fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => {}
@@ -65,7 +102,11 @@ pub fn clear_disk(dir: &Path) -> io::Result<()> {
     let mut outcome = Ok(());
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
-        if !entry.file_name().to_str().is_some_and(is_cache_file_name) {
+        let name = entry.file_name();
+        if !name
+            .to_str()
+            .is_some_and(|name| is_cache_file_name(name) && !kept.contains(name))
+        {
             continue;
         }
         let gone = match entry.file_type() {
@@ -76,4 +117,56 @@ pub fn clear_disk(dir: &Path) -> io::Result<()> {
         outcome = outcome.and(gone);
     }
     outcome
+}
+
+pub(super) fn run_clears(
+    dir: &Path,
+    first: DiskClear,
+    inbox: &mpsc::Receiver<Counted<DiskMessage>>,
+) -> Option<Counted<DiskMessage>> {
+    let mut asked = vec![first];
+    let mut next = None;
+    while let Ok(message) = inbox.try_recv() {
+        next = message.run(|message| match message {
+            DiskMessage::Clear(clear) => {
+                asked.push(clear);
+                None
+            }
+            other => Some(Counted::new(other)),
+        });
+        if next.is_some() {
+            break;
+        }
+    }
+    let kept = if asked.iter().all(|clear| clear.listed.is_some()) {
+        let latest = asked.last().and_then(|clear| clear.listed.as_deref());
+        latest
+            .into_iter()
+            .flat_map(listed_icons)
+            .map(disk_name)
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    let cleared = clear_disk(dir, &kept);
+    if let Err(problem) = &cleared {
+        log::warn!("stored favicons weren't all deleted: {problem}");
+    }
+    for clear in asked {
+        let _ = clear.answer.send(cleared.is_ok());
+    }
+    next
+}
+
+impl DiskCache {
+    pub(crate) fn clear(&self, listed: Option<Arc<BrowserState>>) -> oneshot::Receiver<bool> {
+        #[cfg(test)]
+        CLEARS_ASKED.set(CLEARS_ASKED.get() + 1);
+        let (answer, cleared) = oneshot::channel();
+        let message = Counted::new(DiskMessage::Clear(DiskClear { listed, answer }));
+        if self.jobs.try_send(message).is_err() {
+            log::warn!("stored favicons weren't deleted: the disk worker took no more work");
+        }
+        cleared
+    }
 }
