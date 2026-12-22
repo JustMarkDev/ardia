@@ -158,7 +158,7 @@ pub fn mark_first_window() {
         *shown.lock() = true;
         opened.notify_all();
     }
-    if first && let Some(state) = coordinator().map(|c| c.store().snapshot()) {
+    if first && let Some(state) = coordinator().map(|c| c.shown_state()) {
         crate::launch_journey::note_launch_keys(&state);
     }
     if first && let Some(client) = ardia_telemetry::client() {

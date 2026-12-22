@@ -259,7 +259,7 @@ impl AppCoordinator {
 
     pub(crate) fn watch_engine_downloads(&self) {
         let state = self.store.snapshot();
-        self.relist_when_downloads_open(&state);
+        self.relist_when_downloads_open();
         let needs_check = {
             let bridge = self.bridge.lock();
             !bridge.downloads_relist_pending.is_empty()
@@ -292,8 +292,8 @@ impl AppCoordinator {
         }
     }
 
-    fn relist_when_downloads_open(&self, state: &BrowserState) {
-        let shown = downloads_shown(state);
+    fn relist_when_downloads_open(&self) {
+        let shown = downloads_shown(&self.shown_state());
         let opened = {
             let mut bridge = self.bridge.lock();
             if bridge.downloads_watched.is_empty() {

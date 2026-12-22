@@ -277,7 +277,8 @@ impl AppCoordinator {
         self.reconcile_runs
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.take_dirty();
-        let state = self.store().snapshot();
+        self.show_held_windows_if_asked();
+        let state = self.shown_state();
         self.apply_link_keys(&state, &engine);
         self.apply_selection_search(&state, engine.as_ref());
         let requested = self.bridge.lock().gpui_requested.len();
@@ -322,10 +323,10 @@ impl AppCoordinator {
                 }
             );
         }
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         self.apply_default_page_zoom(state.settings.page_zoom());
         self.reconcile_webkit(&state);
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         let mut primary_tabs = None;
         self.bridge.lock().lifecycle.begin_pass();
         for window in state
@@ -346,7 +347,7 @@ impl AppCoordinator {
         if !primary_tabs_shown && self.primary_tabs_released(primary.is_some(), primary_tabs) {
             self.first_window_tabs_shown
                 .store(true, std::sync::atomic::Ordering::Release);
-            let state = self.store().snapshot();
+            let state = self.shown_state();
             let before = self.bridge.lock().gpui_requested.len();
             self.open_new_windows(&state, &engine, None);
             if self.bridge.lock().gpui_requested.len() > before {
@@ -357,11 +358,11 @@ impl AppCoordinator {
                 self.mark_dirty();
             }
         }
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         self.apply_tab_settings(&state, &engine);
         self.apply_pages_peeking_other_sites(&state, &engine);
         self.place_adopted_extension_tabs();
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         self.sync_extension_windows(&state, &engine);
         self.apply_auto_pip_for(&state, &engine);
         self.apply_video_upscaling(state.settings.video_upscaling, &engine);

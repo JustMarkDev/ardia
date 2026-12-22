@@ -373,6 +373,9 @@ impl AppCoordinator {
     }
 
     pub(crate) fn try_open_home_window(&self, profile: Option<ProfileId>) -> bool {
+        if self.show_held_window_in(profile.as_ref()) {
+            return true;
+        }
         let state = self.store().snapshot();
         let place = NewTabPlace {
             profile: home_window_profile(&state, profile.clone()),

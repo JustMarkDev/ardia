@@ -311,8 +311,7 @@ impl V3Env for CoordinatorV3Env {
 
     fn dispatch(&self, action: Action) -> Result<Option<TabId>, String> {
         self.with(|c| {
-            c.store()
-                .dispatch(action)
+            c.dispatch_to_store(action)
                 .map(|outcome| outcome.tab)
                 .map_err(|error| error.to_string())
         })
@@ -321,8 +320,7 @@ impl V3Env for CoordinatorV3Env {
 
     fn dispatch_outcome(&self, action: Action) -> Result<ardia_state::actions::Outcome, String> {
         self.with(|c| {
-            c.store()
-                .dispatch(action)
+            c.dispatch_to_store(action)
                 .map_err(|error| error.to_string())
         })
         .unwrap_or_else(|| Err("Ardia is closing".into()))

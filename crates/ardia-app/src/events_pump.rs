@@ -2469,7 +2469,7 @@ impl AppCoordinator {
             other => other,
         };
         let page_opener = opener.clone();
-        let outcome = self.store.dispatch(Action::NewTab {
+        let outcome = self.dispatch_to_store(Action::NewTab {
             window: window.clone(),
             tab: NewTab {
                 url: url.filter(|url| !is_blank_link(url)),

@@ -195,11 +195,11 @@ fn profile_neighbor(state: &BrowserState, current: &ProfileId, step: isize) -> O
 
 impl AppCoordinator {
     pub fn focused_window(&self) -> Option<WindowId> {
-        focused_window(&self.store().snapshot())
+        focused_window(&self.shown_state())
     }
 
     pub fn active_tab(&self) -> Option<TabId> {
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         let window = focused_window(&state)?;
         state.active_tab(window.as_str()).map(|t| t.id.clone())
     }
@@ -364,7 +364,7 @@ impl AppCoordinator {
     }
 
     pub fn recently_closed(&self) -> Vec<(EntryId, String)> {
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         recently_closed_in(&state, focused_window(&state).as_ref())
     }
 }

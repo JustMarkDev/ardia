@@ -28,6 +28,7 @@ impl AppCoordinator {
 
     pub(crate) fn dispatch_quietly(&self, action: Action) -> Option<Outcome> {
         let name = action_name(&action);
+        self.show_held_windows_focused_by(&action);
         let closing = self.pages_closed_by(&action);
         let intent = match &action {
             Action::DeleteProfile { .. }
@@ -41,7 +42,7 @@ impl AppCoordinator {
             | Action::ShareProfileData { .. } => Intent::of(&action, self),
             _ => Intent::None,
         };
-        match self.store.dispatch(action) {
+        match self.dispatch_to_store(action) {
             Ok(outcome) => {
                 self.prune_reloads();
                 self.cancel_ended_downloads(&outcome);
@@ -92,6 +93,7 @@ impl AppCoordinator {
         };
         note(EventKind::Action, kind as u16, 0);
         self.note_close_request(&action);
+        self.show_held_windows_focused_by(&action);
         match &action {
             Action::SetPopover {
                 window,
@@ -188,7 +190,7 @@ impl AppCoordinator {
             }),
             _ => None,
         };
-        let outcome = self.store.dispatch(action)?;
+        let outcome = self.dispatch_to_store(action)?;
         if let Some((from, at)) = click
             && let Some(shown) = self.store.snapshot().active_tab(from.window_id.as_str())
             && shown.id != from.id

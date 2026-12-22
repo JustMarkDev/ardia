@@ -227,7 +227,7 @@ impl Shell {
         }
         use crate::menu_bridge::native;
         let menu_revision = self.coordinator.menu_revision();
-        let state = self.coordinator.store().snapshot();
+        let state = self.coordinator.shown_state();
         let key = self.menu_sync_key(menu_revision, &state);
         if self.menus.signature.is_some() && self.menus.sync_key.as_ref() == Some(&key) {
             self.menus.pending = None;

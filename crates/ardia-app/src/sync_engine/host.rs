@@ -23,7 +23,7 @@ impl MainThread for AppCoordinator {
     }
 
     fn dispatch_action(&self, action: Action) -> Result<Outcome, ActionError> {
-        self.dispatch_action(action)
+        self.dispatch_from_sync(action)
     }
 
     fn profile_open(&self, profile: &ProfileId) -> bool {

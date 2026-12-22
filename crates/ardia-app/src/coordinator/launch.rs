@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::{AppCoordinator, PLUGIN_START_MS, ShellEffect, platform};
+use crate::launch_open::LaunchWindow;
 use crate::plugins::v3::Launch;
 
 impl AppCoordinator {
@@ -153,7 +154,8 @@ impl AppCoordinator {
         self.install_page_swipes();
         let state = self.store.snapshot();
         let has_browser = state.windows.values().any(|w| w.kind.has_tabs());
-        if !has_browser {
+        let private_launch = self.config.launch_window == Some(LaunchWindow::Private);
+        if !has_browser && !private_launch {
             self.open_last_window_or_new(crate::last_window::LastWindowSource::Launch);
         }
         self.effect(ShellEffect::InstallMenu);

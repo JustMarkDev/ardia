@@ -54,6 +54,11 @@ pub fn opens_a_fresh_window(state: &BrowserState) -> bool {
         && !state.closed.windows.last().is_some_and(|c| c.last_window)
 }
 
+pub fn closed_window_waits(state: &BrowserState) -> bool {
+    state.main_window_for(None).is_none()
+        && state.closed.windows.last().is_some_and(|c| c.last_window)
+}
+
 pub fn quits_without_windows(state: &BrowserState, background: bool, downloading: u32) -> bool {
     !background && downloading == 0 && state.windows.is_empty()
 }
@@ -79,7 +84,7 @@ impl AppCoordinator {
     pub(crate) fn quit_if_no_window_is_left(&self) {
         if self.is_shutting_down()
             || !quits_without_windows(
-                &self.store().snapshot(),
+                &self.shown_state(),
                 self.config().background,
                 self.downloads_in_progress(),
             )
@@ -93,7 +98,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_downloads_without_windows(&self) {
-        if self.store().snapshot().windows.is_empty() && self.downloads_in_progress() == 0 {
+        if self.shown_state().windows.is_empty() && self.downloads_in_progress() == 0 {
             self.effect(crate::coordinator::ShellEffect::WindowsRanOut);
         }
     }

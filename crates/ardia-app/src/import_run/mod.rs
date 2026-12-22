@@ -284,18 +284,18 @@ impl AppCoordinator {
     fn open_pages_in(&self, window: &ardia_state::WindowId, profile: &ProfileId, urls: &[String]) {
         let mut after = None;
         for url in urls {
-            let opened = self
-                .dispatch_quietly(ardia_state::Action::NewTab {
-                    window: window.clone(),
-                    tab: ardia_state::actions::NewTab {
-                        url: Some(url.clone()),
-                        profile: Some(profile.clone()),
-                        background: true,
-                        after: after.clone(),
-                        ..ardia_state::actions::NewTab::default()
-                    },
-                })
-                .and_then(|o| o.tab);
+            let action = ardia_state::Action::NewTab {
+                window: window.clone(),
+                tab: ardia_state::actions::NewTab {
+                    url: Some(url.clone()),
+                    profile: Some(profile.clone()),
+                    background: true,
+                    after: after.clone(),
+                    ..ardia_state::actions::NewTab::default()
+                },
+            };
+            self.show_held_windows_clicked_into(&action);
+            let opened = self.dispatch_quietly(action).and_then(|o| o.tab);
             if opened.is_some() {
                 after = opened;
             }

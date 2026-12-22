@@ -79,6 +79,7 @@ pub mod full_screen_menu_bar;
 pub mod global_hotkey;
 pub mod gpu_access;
 pub mod handoff;
+mod held_windows;
 pub mod hidden_frames;
 #[path = "hidden_pages/mod.rs"]
 mod hidden_page_state;

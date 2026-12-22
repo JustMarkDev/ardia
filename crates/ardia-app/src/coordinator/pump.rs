@@ -158,6 +158,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn effect(&self, effect: ShellEffect) {
+        self.show_held_windows_to_focus(&effect);
         self.effects.lock().push(effect);
         self.wake();
     }

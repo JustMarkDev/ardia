@@ -85,7 +85,7 @@ impl AppCoordinator {
         };
         let ran = Ok(CommandOutcome::Ran);
         let state = self.store().snapshot();
-        let window = target_window.or_else(|| focused_window(&state));
+        let window = target_window.or_else(|| focused_window(&self.shown_state()));
         let untargeted = target_tab.is_none();
         let peek_page = window
             .as_ref()

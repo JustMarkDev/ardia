@@ -171,6 +171,9 @@ impl Shared {
 }
 
 pub fn start(app: &crate::coordinator::AppCoordinator) {
+    if app.holds_windows() {
+        return;
+    }
     if let Some(timer) = start_with(app.store(), Box::new(now_ms)) {
         let _ = app.auto_clean_up.set(timer);
     }

@@ -1195,7 +1195,7 @@ impl AppCoordinator {
             return;
         };
         let count = recent_reload_count(&system);
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         if count == 0 || state.settings.on_launch() == OnLaunch::KeepTabsUnloaded {
             return;
         }

@@ -668,7 +668,7 @@ impl AppCoordinator {
     }
 
     pub fn command_enabled(&self, command: &str, arg: Option<&str>) -> bool {
-        let state = self.store().snapshot();
+        let state = self.shown_state();
         let window = self.command_window(&state);
         let marks = self.menu_marks(&state);
         self.command_enabled_in(&state, window.as_ref(), &marks, command, arg)

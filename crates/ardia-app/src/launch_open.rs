@@ -1248,6 +1248,18 @@ mod tests {
     }
 
     #[test]
+    fn a_private_launch_handed_to_a_running_ardia_leaves_its_windows_alone() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let app = app(links_first());
+        let main_before = windows(&app, WindowKind::Main);
+        assert!(!main_before.is_empty());
+        app.open_relaunch_window(true, &[], ardia_engine::LinkActivation::Normal);
+        settle(&app);
+        assert_eq!(windows(&app, WindowKind::Main), main_before);
+        assert_eq!(windows(&app, WindowKind::Incognito).len(), 1);
+    }
+
+    #[test]
     fn a_private_launch_without_links_opens_a_private_window() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let app = app(links_first());
