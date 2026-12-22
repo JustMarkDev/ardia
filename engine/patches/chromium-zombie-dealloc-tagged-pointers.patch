@@ -1,0 +1,37 @@
+Mac only. Two threads that make the same shared AppKit colour first at the same moment no longer crash the browser
+(#13526).
+Chromium replaces `-[NSObject dealloc]` with `ZombieDealloc`, which destroys the object and overwrites its memory. A
+tagged pointer holds its value in the pointer itself and has no memory, so that read an invalid address. AppKit keeps
+one shared colour and sends `dealloc` to the spare, and on macOS 27 those colours are tagged pointers. They now go to
+the original `dealloc`, which ignores them. The tag bit is the runtime's `_OBJC_TAG_MASK`: the top bit on Apple silicon,
+the lowest on Intel. Removable when Chromium's `ZombieDealloc` leaves tagged pointers to the original `dealloc` itself.
+
+--- a/components/crash/core/common/objc_zombie.mm
++++ b/components/crash/core/common/objc_zombie.mm
+@@ -100,12 +100,26 @@
+ } ZombieRecord;
+ 
+ ZombieRecord* g_zombies = NULL;
++
++bool IsTaggedPointer(id object) {
++#if defined(ARCH_CPU_ARM64)
++  constexpr uintptr_t kTagBit = uintptr_t{1} << 63;
++#else
++  constexpr uintptr_t kTagBit = 1;
++#endif
++  return (reinterpret_cast<uintptr_t>(object) & kTagBit) != 0;
++}
+ 
+ // Replacement |-dealloc| which turns objects into zombies and places
+ // them into |g_zombies| to be freed later.
+ void ZombieDealloc(id self, SEL _cmd) {
+   // This code should only be called when it is implementing |-dealloc|.
+   DCHECK_EQ(_cmd, @selector(dealloc));
++
++  if (IsTaggedPointer(self)) {
++    g_originalDeallocIMP(self, _cmd);
++    return;
++  }
+ 
+   // Use the original |-dealloc| if the object doesn't wish to be
+   // zombied or GWP-ASan is the backing allocator.
