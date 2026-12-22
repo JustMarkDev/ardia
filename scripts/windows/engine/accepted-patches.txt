@@ -123,6 +123,7 @@ chromium-user-script-listener-per-profile.patch
 chromium-hidden-window-navigate.patch
 chromium-isolated-world-trusted-events.patch
 chromium-lazy-subframe-input-hook.patch
+chromium-link-to-copy.patch
 chromium-blink-memory-monitor-off.patch
 chromium-selector-token-collector-fast-path.patch
 chromium-viz-compositor-hang-watchdog.patch

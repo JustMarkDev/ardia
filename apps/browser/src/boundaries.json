@@ -543,10 +543,11 @@
     {
       "id": "engine-question:linkToCopy",
       "source": "page",
-      "guard": "Chromium's Copy Link Address hands the page-controlled link (unfiltered_link_url, else link_url) to the app through the tab:linkToCopy: delegate question only when it is http or https; the app answers with clean_url (tracker parameters removed, nothing else changed, non-http(s) and unparsable addresses returned as they came), and ACContextMenu takes the answer only when it parses as a valid http or https URL, writing it to both unfiltered_link_url and link_url; any other answer, no answer, or an engine without the method falls back to Chrome's stock copy of the original link",
+      "guard": "Chromium's Copy Link Address hands the page-controlled link (unfiltered_link_url, else link_url) to the app through the tab:linkToCopy: delegate question only when it is http or https; the app answers with clean_url (tracker parameters removed, nothing else changed, non-http(s) and unparsable addresses returned as they came), and ACContextMenu takes the answer only when it parses as a valid http or https URL, writing it to both unfiltered_link_url and link_url; any other answer, no answer, or an engine without the method falls back to Chrome's stock copy of the original link. Linux and Windows ask the same question from g_ardia_link_to_copy for an http or https unfiltered_link_url of a tab the host knows, and take only a valid http or https answer",
       "detected": false,
       "checks": [
         "engine/ardiacore/src/ardia/core/ac_context_menu.mm#void UseHostLinkToCopy",
+        "engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_link_to_copy.cc#GURL LinkToCopy",
         "crates/ardia-engine/src/policy.rs#pub fn answer_json",
         "crates/ardia-webkit/src/link_menu.rs#pub fn page_menu_link_copy",
         "crates/ardia-app/src/webkit/link_menu.rs#fn chromium_copy_link_address_asks_the_app_and_gets_the_clean_link"

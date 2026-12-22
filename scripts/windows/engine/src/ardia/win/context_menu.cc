@@ -2,8 +2,11 @@
 
 #include <memory>
 
+#include "ardia/desktop/ac_desktop_link_to_copy.h"
+#include "ardia/win/api.h"
 #include "ardia/win/hooks.h"
 #include "ardia/win/tab_state.h"
+#include "base/functional/bind.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ui/views/renderer_context_menu/render_view_context_menu_views.h"
 #include "content/public/browser/context_menu_params.h"
@@ -105,6 +108,7 @@ std::unique_ptr<RenderViewContextMenuBase> HostedPageMenuFor(
 
 void InstallHostedPageMenus() {
   g_ardia_win_context_menu = &HostedPageMenuFor;
+  ardia::desktop::InstallDesktopLinkToCopy(base::BindRepeating(&AskQuestion));
 }
 
 }

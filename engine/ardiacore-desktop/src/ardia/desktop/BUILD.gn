@@ -74,6 +74,8 @@ source_set("host") {
     "ac_desktop_extension_view.h",
     "ac_desktop_host_core.cc",
     "ac_desktop_host_core.h",
+    "ac_desktop_link_to_copy.cc",
+    "ac_desktop_link_to_copy.h",
     "ac_desktop_pip.h",
     "ac_desktop_profile_ops.cc",
     "ac_desktop_profile_ops.h",

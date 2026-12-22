@@ -15,7 +15,7 @@ LINUX = REPO / 'engine/ardiacore-linux/src/ardia/linux'
 WIN = REPO / 'scripts/windows/engine/src/ardia/win'
 CHROMIUM_HEADERS = ('ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_document_reducer.h',
                     'ac_desktop_engine_api.h', 'ac_desktop_engine_ops.h', 'ac_desktop_extension_view.h',
-                    'ac_desktop_host_core.h',
+                    'ac_desktop_host_core.h', 'ac_desktop_link_to_copy.h',
                     'ac_desktop_pip.h', 'ac_desktop_platform.h', 'ac_desktop_profile_ops.h',
                     'ac_desktop_sleep_core.h', 'ac_desktop_tab_observer.h',
                     'ac_desktop_tab_calls.h', 'ac_desktop_tab_policy.h',
@@ -1510,6 +1510,24 @@ class RulesetHoldTests(unittest.TestCase):
         self.assertEqual(sorted(re.findall(r'"([a-z-]+)"', listed)), sorted(mac_schemes.values()))
         linux = (LINUX / 'ac_linux_site_controls.cc').read_text()
         self.assertIn('return ardia::desktop_ruleset_hold::HoldsScheme(scheme);', linux)
+
+    def test_both_hosts_ask_the_app_which_address_copy_link_address_copies(self):
+        patches = REPO / 'engine/patches'
+        steps = (patches / 'series').read_text().splitlines()
+        self.assertIn('chromium chromium-link-to-copy.patch linux,win', steps)
+        patch = (patches / 'chromium-link-to-copy.patch').read_text()
+        self.assertIn('-      WriteURLToClipboard(params_.unfiltered_link_url, id);', patch)
+        self.assertIn('? g_ardia_link_to_copy(source_web_contents_,', patch)
+        hook = (DESKTOP / 'ac_desktop_link_to_copy.cc').read_text()
+        self.assertIn('question.Set("question", "linkToCopy");', hook)
+        self.assertIn('return cleaned.is_valid() && cleaned.SchemeIsHTTPOrHTTPS() ? cleaned : link;', hook)
+        app_host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        start = app_host[app_host.index('bool StartLibrary('):]
+        start = start[:start.index('const int32_t status = CallIntoApp(start_fn')]
+        self.assertIn('ardia::desktop::InstallDesktopLinkToCopy(', start)
+        menus = (WIN / 'context_menu.cc').read_text()
+        self.assertIn('ardia::desktop::InstallDesktopLinkToCopy(base::BindRepeating(&AskQuestion));',
+                      menus[menus.index('void InstallHostedPageMenus() {'):])
 
     def test_both_hosts_install_the_hold_once_through_the_shared_throttle_hook(self):
         assigning = []

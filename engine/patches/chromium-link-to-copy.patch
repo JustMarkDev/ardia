@@ -1,0 +1,28 @@
+The page menu's Copy Link Address asks the Linux and Windows hosts for the address to copy, so the app removes
+trackers from it as it does on the Mac. The hook is null until a host installs it.
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -1265,6 +1265,9 @@
+                                   nullptr, nullptr, nullptr);
+ }
+ 
++GURL (*g_ardia_link_to_copy)(content::WebContents* contents,
++                             const GURL& link) = nullptr;
++
+ void RenderViewContextMenu::WriteURLToClipboard(const GURL& url, int id) {
+   if (!url.is_valid()) {
+     return;
+@@ -4050,7 +4053,12 @@
+       break;
+ 
+     case IDC_CONTENT_CONTEXT_COPYLINKLOCATION:
+-      WriteURLToClipboard(params_.unfiltered_link_url, id);
++      WriteURLToClipboard(
++          g_ardia_link_to_copy
++              ? g_ardia_link_to_copy(source_web_contents_,
++                                     params_.unfiltered_link_url)
++              : params_.unfiltered_link_url,
++          id);
+       break;
+ 
+     case IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST: {
