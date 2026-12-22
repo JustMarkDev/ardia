@@ -7,10 +7,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
-const TLD_SOURCE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../packages/core/src/tlds.ts"
-));
+const TLD_SOURCE: &str = include_str!("../../../packages/core/src/tlds.ts");
 
 const KNOWN_SCHEMES: [&str; 28] = [
     "http",

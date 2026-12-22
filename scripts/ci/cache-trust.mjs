@@ -27,7 +27,9 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseDocument } from "yaml";
+import { requirePackage } from "../lib/packages.cjs";
+
+const { parseDocument } = requirePackage("yaml");
 
 const TRUSTED = new Set(["push", "schedule", "workflow_dispatch", "workflow_call"]);
 const CACHE_SECRET = /secrets\.[A-Za-z0-9_]*(CACHE|SCCACHE|STICKY)[A-Za-z0-9_]*/i;

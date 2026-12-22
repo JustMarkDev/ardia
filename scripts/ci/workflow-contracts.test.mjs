@@ -3,7 +3,9 @@ import { spawnSync } from "node:child_process";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { parse } from "yaml";
+import { requirePackage } from "../lib/packages.cjs";
+
+const { parse } = requirePackage("yaml");
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const read = (path) => readFileSync(`${ROOT}${path}`, "utf8");

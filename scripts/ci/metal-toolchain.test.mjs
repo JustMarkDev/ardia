@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import YAML from "yaml";
+import { requirePackage } from "../lib/packages.cjs";
+
+const YAML = requirePackage("yaml");
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = join(here, "..", "..");

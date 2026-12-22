@@ -21,19 +21,12 @@ pub struct Variant {
 
 macro_rules! art {
     ($name:literal) => {
-        Some(include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/resources/app-icons/",
-            $name,
-            ".png"
-        )) as &'static [u8])
+        Some(include_bytes!(concat!("../../resources/app-icons/", $name, ".png")) as &'static [u8])
     };
 }
 
-pub const DEFAULT_ARTWORK: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/resources/AppIcon.appiconset/icon_128x128_2x.png"
-));
+pub const DEFAULT_ARTWORK: &[u8] =
+    include_bytes!("../../resources/AppIcon.appiconset/icon_128x128_2x.png");
 
 pub static VARIANTS: [Variant; 14] = [
     Variant {

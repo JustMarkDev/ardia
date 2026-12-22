@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { globSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { parse } from "yaml";
 import { checkRepo, checkTexts, evaluate, reaching } from "./cache-trust.mjs";
+import { requirePackage } from "../lib/packages.cjs";
+
+const { parse } = requirePackage("yaml");
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 

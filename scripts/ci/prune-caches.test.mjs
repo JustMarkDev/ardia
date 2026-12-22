@@ -5,8 +5,10 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, symlinkSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import YAML from "yaml";
 import { GB, matchesPrefix, openCachedPulls, parse, plan, pullNumberOf, sweep } from "./prune-caches.mjs";
+import { requirePackage } from "../lib/packages.cjs";
+
+const YAML = requirePackage("yaml");
 
 const cache = (id, key, ref, createdAt) => ({ id, key, ref, size: 100, createdAt });
 const MAIN = "refs/heads/main";

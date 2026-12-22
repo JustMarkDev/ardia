@@ -5,7 +5,7 @@ ardia_warm_prepare() {
   command -v node >/dev/null 2>&1 || return 0
   top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
   lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
-  if [[ ! -e "$top/node_modules" && ! -L "$top/node_modules" && -f "$top/pnpm-lock.yaml" ]]; then
+  if [[ -f "$top/pnpm-lock.yaml" ]] && { [[ ! -e "$top/node_modules" && ! -L "$top/node_modules" ]] || grep -qs '"state": "linking"' "$top/node_modules/.ardia-linked-deps.json"; }; then
     node "$lib/worktree-deps.mjs" --if-missing "$top" >&2 || true
   fi
   [[ -f "$top/Cargo.toml" ]] || return 0

@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import YAML from "yaml";
+import { requirePackage } from "../lib/packages.cjs";
+
+const YAML = requirePackage("yaml");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const archive = join(root, "scripts/release/gpui-archive.sh");

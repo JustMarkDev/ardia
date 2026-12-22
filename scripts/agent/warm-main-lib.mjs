@@ -14,6 +14,7 @@ export const PROFILES = ["test", "release", "kani"];
 export const META = ".warm-main.json";
 export const SOURCES = ".warm-main-sources.json";
 export const RELOCATED = ".warm-main-relocated.json";
+export const RELOCATED_UNITS = ".warm-main-relocated-units.json";
 export const LAUNCHD_LABEL = "com.ardia.warm-main";
 export const DEFAULT_INTERVAL_SECONDS = 1800;
 export const DEFAULT_MIN_FREE_GIB = 35;
@@ -250,12 +251,42 @@ function generatedText(file, name) {
   return (lstatOrNull(file)?.size ?? Infinity) <= 1024 * 1024;
 }
 
-export function relocatedSources({ target, worktree }) {
+const HASHED = /(?:^|-)[0-9a-f]{16}$/;
+
+function fingerprintOf(file, target) {
+  const parts = path.relative(target, file).split(path.sep);
+  const build = parts.lastIndexOf("build");
+  if (build >= 0 && /^[0-9a-f]{16}$/.test(parts[build + 2] ?? "")) return path.join(...parts.slice(0, build + 3), "fingerprint");
+  if (build >= 0 && HASHED.test(parts[build + 1] ?? "")) return path.join(...parts.slice(0, build), ".fingerprint", parts[build + 1]);
+  const hash = /-([0-9a-f]{16})\.d$/.exec(file)?.[1];
+  const folder = path.join(...parts.slice(0, -2), ".fingerprint");
+  let units = [];
+  try {
+    units = fs.readdirSync(path.join(target, folder));
+  } catch {}
+  const unit = hash && units.find((name) => name.endsWith(`-${hash}`));
+  return unit ? path.join(folder, unit) : null;
+}
+
+const scriptUnit = (file) => /.*\/build\/([^/]+(?:\/[0-9a-f]{16}(?=\/))?)/.exec(file)?.[1] ?? null;
+
+const CLIPPY_READS = new Set(["clippy.toml", ".clippy.toml", "Cargo.toml"]);
+
+export function relocatedBuilds({ target, worktree }) {
   const roots = [...new Set([worktree, fs.realpathSync(worktree)])];
   const mentions = (text) => roots.some((root) => text.includes(`${root}/`) || text.includes(`=${root}\n`) || text.endsWith(`=${root}`));
   const relocated = new Set();
   const buildScripts = new Map();
   const rerun = new Set();
+  const units = new Set();
+  const unplaced = new Set();
+  const generated = new Set();
+  const includers = [];
+  const relocate = (file, sources) => {
+    const unit = fingerprintOf(file, target);
+    if (unit) units.add(unit);
+    else for (const source of sources) unplaced.add(source);
+  };
   const visit = (dir) => {
     let entries = [];
     try {
@@ -273,25 +304,56 @@ export function relocatedSources({ target, worktree }) {
       if (entry.name.endsWith(".d")) {
         const text = fs.readFileSync(file, "utf8");
         const root = roots.find((candidate) => text.includes(candidate)) ?? roots[0];
-        const sources = dependencySources(text, root);
+        const sources = dependencySources(text, root).filter((source) => !CLIPPY_READS.has(source));
         if (entry.name.startsWith("build_script_build")) {
           const key = buildPackageKey(file, target);
           if (key) buildScripts.set(key, [...(buildScripts.get(key) ?? []), ...sources]);
         }
         const envHit = text.split("\n").some((line) => line.startsWith("# env-dep:") && mentions(`${line}\n`));
-        const sourceHit = text.split("\n").some((line) => line.endsWith(":") && roots.some((candidate) => line.startsWith(`${candidate}/`)));
-        if (envHit || sourceHit) for (const source of sources) relocated.add(source);
+        const sourceHit = text.split("\n").some((line) => line.endsWith(":") && roots.some((candidate) => line.startsWith(`${candidate}/`) && !CLIPPY_READS.has(line.slice(candidate.length + 1, -1))));
+        const outDir = /^# env-dep:OUT_DIR=(.+)$/m.exec(text)?.[1];
+        if (outDir) includers.push({ file, sources, script: scriptUnit(outDir) });
+        if (envHit || sourceHit) {
+          for (const source of sources) relocated.add(source);
+          relocate(file, sources);
+        }
       } else if (entry.name === "stdout" || entry.name === "output" || generatedText(file, entry.name)) {
         if (mentions(fs.readFileSync(file, "utf8"))) {
           const key = buildPackageKey(file, target);
           if (key) rerun.add(key);
+          relocate(file, []);
+          generated.add(scriptUnit(file));
         }
       }
     }
   };
   visit(target);
+  for (const { file, sources, script } of includers) if (generated.has(script)) relocate(file, sources);
   for (const key of rerun) for (const source of buildScripts.get(key) ?? []) relocated.add(source);
-  return [...relocated].sort();
+  return { sources: [...relocated].sort(), units: [...units].sort(), unplaced: [...unplaced].sort() };
+}
+
+export function readRelocatedUnits(dir) {
+  try {
+    const { build, units, unplaced } = JSON.parse(fs.readFileSync(path.join(dir, RELOCATED_UNITS), "utf8"));
+    const meta = readMeta(dir);
+    if (!meta || build.sha !== meta.sha || build.builtAtMs !== meta.builtAtMs) return null;
+    return units.every((unit) => !path.isAbsolute(unit) && !unit.split(/[\\/]/).includes("..")) ? { units, unplaced } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function forgetRelocatedUnits(dir) {
+  const units = readRelocatedUnits(dir)?.units ?? [];
+  for (const unit of units) fs.rmSync(path.join(dir, unit), { recursive: true, force: true });
+  return units.length;
+}
+
+function parentsOf(names) {
+  const parents = new Set();
+  for (const name of names) for (let dir = path.posix.dirname(name); dir !== "." && !parents.has(dir); dir = path.posix.dirname(dir)) parents.add(dir);
+  return parents;
 }
 
 export function alignSources({ worktree, target, snapshot, meta, now = Date.now() }) {
@@ -309,7 +371,7 @@ export function alignSources({ worktree, target, snapshot, meta, now = Date.now(
   }
   let relocated;
   try {
-    relocated = new Set(JSON.parse(fs.readFileSync(path.join(target, RELOCATED), "utf8")));
+    relocated = new Set(readRelocatedUnits(target)?.unplaced ?? JSON.parse(fs.readFileSync(path.join(target, RELOCATED), "utf8")));
   } catch {
     return { aligned: false, reason: `the snapshot has no ${RELOCATED}, so crates that embed its worktree path can't be told apart` };
   }
@@ -344,6 +406,12 @@ export function alignSources({ worktree, target, snapshot, meta, now = Date.now(
       fs.utimesSync(file, nowSeconds, nowSeconds);
       touched++;
     }
+  }
+  const oldest = secondsFromNs(Object.values(sources).reduce((least, ns) => (BigInt(ns) < least ? BigInt(ns) : least), BigInt(Math.trunc(meta.builtAtMs)) * 1_000_000n));
+  const changedFolders = parentsOf([...changed, ...untracked]);
+  for (const dir of parentsOf(tracked)) {
+    const folder = path.join(worktree, dir);
+    if (!changedFolders.has(dir) && lstatOrNull(folder)?.isDirectory()) fs.utimesSync(folder, oldest, oldest);
   }
   return { aligned: true, backdated, touched, relocated: relocated.size };
 }
@@ -408,6 +476,7 @@ export function seedTarget({
     fs.rmSync(staging, { recursive: true, force: true });
     return skip(`${snapshot} changed while it was being cloned; seed again`);
   }
+  const rebuilt = forgetRelocatedUnits(staging);
   const seededMeta = { ...clonedMeta, seededFrom: snapshot, seededAtMs: now() };
   fs.writeFileSync(path.join(staging, META), `${JSON.stringify(seededMeta, null, 2)}\n`);
   try {
@@ -424,7 +493,7 @@ export function seedTarget({
     : root && lstatOrNull(path.join(root, "Cargo.toml"))
       ? alignSources({ worktree: root, target, snapshot, meta: seededMeta, now: now() })
       : { aligned: false, reason: "no Cargo workspace to align" };
-  return { seeded: true, target, snapshot, profile, sha: clonedMeta.sha, ms, via: cloned.via ?? "clone", alignment };
+  return { seeded: true, target, snapshot, profile, sha: clonedMeta.sha, ms, via: cloned.via ?? "clone", rebuilt, alignment };
 }
 
 export function appStatus({ env = process.env, home = os.homedir(), sha = null } = {}) {
@@ -453,7 +522,8 @@ export function mainCheckoutOf(dir) {
 
 function writeMetaFiles(dir, meta, sources, relocated) {
   fs.writeFileSync(path.join(dir, SOURCES), `${JSON.stringify(sources)}\n`);
-  fs.writeFileSync(path.join(dir, RELOCATED), `${JSON.stringify(relocated)}\n`);
+  fs.writeFileSync(path.join(dir, RELOCATED), `${JSON.stringify(relocated.sources)}\n`);
+  fs.writeFileSync(path.join(dir, RELOCATED_UNITS), `${JSON.stringify({ build: { sha: meta.sha, builtAtMs: meta.builtAtMs }, units: relocated.units, unplaced: relocated.unplaced })}\n`);
   fs.writeFileSync(path.join(dir, META), `${JSON.stringify(meta, null, 2)}\n`);
 }
 
@@ -665,7 +735,7 @@ export function syncWarm({
         staging,
         { version: META_VERSION, profile, sha, runtimeShaders, startedAtMs: startedMs, builtAtMs },
         recordSources(paths.worktree),
-        relocatedSources({ target: staging, worktree: paths.worktree }),
+        relocatedBuilds({ target: staging, worktree: paths.worktree }),
       );
       publishing = true;
       swapInto(staging, final, { rename, swapped: () => changed.push(`the ${profile} snapshot is now ${sha.slice(0, 12)}`) });

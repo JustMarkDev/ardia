@@ -11,6 +11,9 @@ path = "../../third_party/gpui/gpui_platform/tests/attached_windows.rs"
 harness = false
 required-features = ["focused-windows"]
 
+[dev-dependencies]
+ardia-theme = { workspace = true, features = ["test-hooks"] }
+
 [target.'cfg(any(target_os = "macos", windows))'.dev-dependencies]
 ardia-telemetry = { workspace = true, features = ["test-hooks"] }
 ardia-platform = { workspace = true, features = ["test-hooks"] }
@@ -33,8 +36,21 @@ scheduler = { optional = true, git = "https://github.com/longbridge/gpui-fast", 
 util_macros = { optional = true, git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba" }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+ardia-app = { path = "../ardia-app" }
+gpui_platform = { workspace = true, features = ["test-support", "wayland", "x11", "font-kit"] }
 mio = "1"
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CARenderer", "objc2-core-video"] }
 object = { version = "0.40", default-features = false, features = ["std", "write_core"] }
+scheduler = { git = "https://github.com/longbridge/gpui-fast", rev = "5ac1f03aa1d9a570159c06db4996f35de1e1a1ba", features = ["test-support"] }
+tokio = { version = "1", features = ["macros"] }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+indexmap = { version = "2", features = ["serde"] }
+log = { version = "0.4", features = ["serde", "std"] }
+memchr = "2"
+once_cell = "1"
+serde = { version = "1", features = ["rc"] }
+serde_core = { version = "1", default-features = false, features = ["alloc"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-quartz-core = { optional = true, version = "0.3.2", default-features = false, features = ["CARenderer", "objc2-core-video"] }
@@ -52,9 +68,6 @@ windows-sys = { version = "0.61", features = ["Win32_System_CorrelationVector"] 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 stateright = "0.31"
-
-[target.'cfg(any(target_os = "linux", windows))'.dev-dependencies]
-ardia-theme = { workspace = true, features = ["test-hooks"] }
 
 [lints]
 workspace = true

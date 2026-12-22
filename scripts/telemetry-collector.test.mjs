@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import YAML from "yaml";
+import { requirePackage } from "./lib/packages.cjs";
+
+const YAML = requirePackage("yaml");
 
 test("the logs pipeline batches once in the ClickHouse sending queue", () => {
   const config = YAML.parse(readFileSync(new URL("../infra/telemetry/collector/config.yaml", import.meta.url), "utf8"));

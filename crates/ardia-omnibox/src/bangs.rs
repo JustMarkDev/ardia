@@ -3,10 +3,7 @@ use crate::url::encode_uri_component;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-const BUNDLED_SOURCE: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../packages/core/src/bangList.json"
-));
+const BUNDLED_SOURCE: &str = include_str!("../../../packages/core/src/bangList.json");
 
 pub const PLACEHOLDER: &str = "{searchTerms}";
 const STORED_PLACEHOLDER: &str = "{s}";

@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import ts from "typescript";
+import { requirePackage } from "../../../scripts/lib/packages.cjs";
+
+const ts = requirePackage("typescript");
 
 const apps = join(import.meta.dirname, "../..");
 const read = (path) => readFileSync(join(apps, path), "utf8").replaceAll("\r\n", "\n");

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { createRequire, registerHooks } from "node:module";
+import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
+import { requirePackage } from "../lib/packages.cjs";
 
 globalThis.__DEV__ ??= false;
 
@@ -12,7 +13,7 @@ function transpiledTsx(url) {
   const source = readFileSync(new URL(url), "utf8");
   const cached = new URL(`${createHash("sha1").update(url).update("\0").update(source).digest("hex")}.mjs`, tsxCache);
   if (existsSync(cached)) return readFileSync(cached, "utf8");
-  typescript ??= createRequire(import.meta.url)("typescript");
+  typescript ??= requirePackage("typescript");
   const { outputText } = typescript.transpileModule(source, {
     fileName: fileURLToPath(url),
     compilerOptions: {

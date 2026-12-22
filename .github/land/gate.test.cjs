@@ -1,8 +1,9 @@
+const { requirePackage } = require("../../scripts/lib/packages.cjs");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const YAML = require("yaml");
+const YAML = requirePackage("yaml");
 const gate = require("./gate.cjs");
 
 const WORKFLOWS = path.resolve(__dirname, "..", "workflows");
