@@ -1,0 +1,9 @@
+id: http-client-without-redirect-rule
+valid:
+  - "fn f() { let c = reqwest::Client::builder().timeout(t).redirect_policy(crate::net::redirects::policy()).build(); }"
+  - "fn f() { let c = reqwest::Client::builder().redirect_policy(reqwest::redirect::Policy::none()).build(); }"
+  - "#[cfg(test)] mod tests { fn f() { let c = reqwest::Client::builder().build(); } }"
+invalid:
+  - "fn f() { let c = reqwest::Client::builder().use_rustls_tls().timeout(t).build(); }"
+  - "fn f() { let c = reqwest::Client::new(); }"
+  - "fn f() { let c = reqwest_client::ReqwestClient::user_agent(&agent); }"

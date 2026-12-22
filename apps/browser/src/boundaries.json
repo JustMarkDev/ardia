@@ -3387,13 +3387,16 @@
     {
       "id": "programmable-plugin:host-calls",
       "source": "plugin",
-      "guard": "Every ardia/* host call from a plugin's QuickJS VM arrives as JSON already capped at MAX_HOST_ARGS_BYTES (16 MiB + 64 KiB) and is type-checked by text_arg/number_arg/options_arg before use. Enabled plugins run trusted with full local access across ardia/fs, ardia/net, ardia/process, ardia/browser and ardia/engine while keeping host stability bounds: ardia/process caps 32 live processes, 1024 args of 128 KiB total, 256 env entries with no = or NUL, and holds every process in its own process group (watchdog plus PR_SET_PDEATHSIG on Linux) or a KILL_ON_JOB_CLOSE job object on Windows, all killed on disable, reload and app exit. ardia/net caps 64 open connections per runtime and 32 MB in-memory bodies, refuses header values with line breaks and only takes http(s) or ws(s) URLs. ardia/storage caps keys at 256 bytes and each store at 64 MB with private file permissions and automatic per-profile wipe on profile deletion, ardia/secrets keeps secrets under a v3- namespace (an in-memory store in hidden and scratch instances), ardia/worker caps 8 workers and 16 MB messages, ardia/fs caps reads at 64 MB and opens with NO_WAIT, and blocking work runs on at most 16 I/O threads per plugin",
+      "guard": "Every ardia/* host call from a plugin's QuickJS VM arrives as JSON already capped at MAX_HOST_ARGS_BYTES (16 MiB + 64 KiB) and is type-checked by text_arg/number_arg/options_arg before use. Enabled plugins run trusted with full local access across ardia/fs, ardia/net, ardia/process, ardia/browser and ardia/engine while keeping host stability bounds: ardia/process caps 32 live processes, 1024 args of 128 KiB total, 256 env entries with no = or NUL, and holds every process in its own process group (watchdog plus PR_SET_PDEATHSIG on Linux) or a KILL_ON_JOB_CLOSE job object on Windows, all killed on disable, reload and app exit. ardia/net caps 64 open connections per runtime and 32 MB in-memory bodies, refuses header values with line breaks, only takes http(s) or ws(s) URLs, and refuses a redirect to HTTP once a fetch has been on HTTPS, to any other scheme, or past ten hops. ardia/storage caps keys at 256 bytes and each store at 64 MB with private file permissions and automatic per-profile wipe on profile deletion, ardia/secrets keeps secrets under a v3- namespace (an in-memory store in hidden and scratch instances), ardia/worker caps 8 workers and 16 MB messages, ardia/fs caps reads at 64 MB and opens with NO_WAIT, and blocking work runs on at most 16 I/O threads per plugin",
       "checks": [
         "crates/ardia-shell/src/host_module.rs#MAX_HOST_ARGS_BYTES",
         "crates/ardia-app/src/plugins/v3/host/mod.rs#pub fn text_arg(",
         "crates/ardia-app/src/plugins/v3/host/mod.rs#MAX_IO_THREADS",
         "crates/ardia-app/src/plugins/v3/host/process.rs#MAX_PROCESSES",
         "crates/ardia-app/src/plugins/v3/host/net/mod.rs#fn header_list(",
+        "crates/ardia-app/src/plugins/v3/host/net/mod.rs#fn client_builder(",
+        "crates/ardia-app/src/net/redirects.rs#pub fn check(",
+        "crates/ardia-app/src/plugins/v3/host/net/redirect_tests.rs#fn plugin_requests_never_drop_from_https_to_http(",
         "crates/ardia-app/src/plugins/v3/host/storage.rs#MAX_STORE_BYTES",
         "crates/ardia-app/src/plugins/v3/host/worker.rs#MAX_MESSAGE_BYTES"
       ],

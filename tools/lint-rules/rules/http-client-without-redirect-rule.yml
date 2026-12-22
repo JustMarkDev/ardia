@@ -1,0 +1,33 @@
+id: http-client-without-redirect-rule
+language: rust
+severity: error
+message: "builds an HTTP client that follows redirects by reqwest's default, which allows HTTPS to HTTP"
+note: "Send through crate::net, or build plugin clients with client_builder. A new reqwest client needs .redirect_policy(crate::net::redirects::policy()) or Policy::none(). The ignored files send every request with NoFollow and check each hop themselves."
+files:
+  - crates/**/*.rs
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/ardia-app/src/net.rs
+  - crates/ardia-app/src/plugins/official/fetch.rs
+  - crates/ardia-app/src/shell/images.rs
+rule:
+  all:
+    - any:
+        - pattern: reqwest::Client::builder()
+        - pattern: reqwest::Client::new()
+        - pattern: reqwest::ClientBuilder::new()
+        - pattern: reqwest::get($$$)
+        - pattern: reqwest_client::ReqwestClient::$NEW($$$)
+    - not:
+        inside:
+          stopBy: end
+          kind: call_expression
+          has:
+            field: function
+            kind: field_expression
+            has:
+              field: field
+              regex: ^redirect_policy$
+    - not:
+        matches: in-test-code

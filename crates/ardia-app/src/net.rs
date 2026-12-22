@@ -1,10 +1,14 @@
+pub mod redirects;
+
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures::AsyncReadExt as _;
 use futures::FutureExt as _;
-use http_client::{AsyncBody, HttpClient, HttpRequestExt as _, Method, RedirectPolicy, Request};
+use http_client::{
+    AsyncBody, HttpClient, HttpRequestExt as _, Method, RedirectPolicy, Request, Url,
+};
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
@@ -147,19 +151,36 @@ impl Transport for HttpTransport {
     ) -> Result<Reply, NetError> {
         ardia_profile::strict::blocking(ardia_profile::strict::Blocking::Network);
         let method = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
-        let mut builder = Request::builder().method(method).uri(url);
-        for (name, value) in headers {
-            builder = builder.header(*name, value.as_str());
-        }
-        let request = builder
-            .body(body.map_or_else(AsyncBody::empty, AsyncBody::from))
-            .map_err(|e| NetError::Unreachable(e.to_string()))?;
+        let mut current = Url::parse(url).map_err(|e| NetError::Unreachable(e.to_string()))?;
         let client = Arc::clone(&self.client);
         let work = async move {
-            let response = client
-                .send(request)
-                .await
-                .map_err(|e| NetError::Unreachable(e.to_string()))?;
+            let follows = method == Method::GET && body.is_none();
+            let mut body = body;
+            let mut visited = vec![current.clone()];
+            let response = loop {
+                let mut builder = Request::builder()
+                    .method(method.clone())
+                    .uri(current.as_str())
+                    .follow_redirects(RedirectPolicy::NoFollow);
+                for (name, value) in headers {
+                    builder = builder.header(*name, value.as_str());
+                }
+                let request = builder
+                    .body(body.take().map_or_else(AsyncBody::empty, AsyncBody::from))
+                    .map_err(|e| NetError::Unreachable(e.to_string()))?;
+                let response = client
+                    .send(request)
+                    .await
+                    .map_err(|e| NetError::Unreachable(e.to_string()))?;
+                let next = redirects::next_hop(&visited, &response).filter(|next| {
+                    follows && (headers.is_empty() || next.origin() == current.origin())
+                });
+                let Some(next) = next else {
+                    break response;
+                };
+                visited.push(next.clone());
+                current = next;
+            };
             let status = response.status().as_u16();
             let headers = response
                 .headers()
@@ -297,8 +318,96 @@ pub mod stub {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    pub(crate) mod server;
+
     use super::*;
+    use server::{Server, done, redirect, serve};
+
+    fn transport() -> HttpTransport {
+        let client = reqwest::Client::builder()
+            .use_rustls_tls()
+            .danger_accept_invalid_certs(true)
+            .build()
+            .unwrap();
+        HttpTransport {
+            client: Arc::new(reqwest_client::ReqwestClient::from(client)),
+        }
+    }
+
+    fn get(server: &Server, headers: &[(&str, String)]) -> Reply {
+        transport()
+            .send("GET", &format!("{}/start", server.base), headers, None)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_plain_get_follows_https_to_another_host_but_never_to_http() {
+        let plain = serve(false, vec![("/end", done())]);
+        let last = serve(
+            true,
+            vec![
+                ("/end", done()),
+                ("/down", redirect(302, &format!("{}/end", plain.base))),
+            ],
+        );
+        let start = |location: String| serve(true, vec![("/start", redirect(302, &location))]);
+
+        let across = get(&start(format!("{}/end", last.base)), &[]);
+        assert_eq!((across.status, across.text().as_str()), (200, "done"));
+
+        let first_hop = get(&start(format!("{}/end", plain.base)), &[]);
+        assert_eq!(first_hop.status, 302);
+        let later_hop = get(&start(format!("{}/down", last.base)), &[]);
+        assert_eq!(later_hop.status, 302);
+        assert_eq!(last.requests().len(), 2);
+        assert_eq!(plain.requests(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_get_with_headers_follows_only_on_its_own_host() {
+        let token = [("Authorization", "Bearer secret".to_owned())];
+        let same = serve(
+            true,
+            vec![("/start", redirect(301, "/end")), ("/end", done())],
+        );
+        assert_eq!(get(&same, &token).status, 200);
+        let seen = same.requests();
+        assert_eq!(seen.len(), 2);
+        assert!(seen.iter().all(|request| request.contains("Bearer secret")));
+
+        let other = serve(true, vec![("/end", done())]);
+        for headers in [&token[..], &[("x-ingest-key", "key".to_owned())]] {
+            let start = serve(
+                true,
+                vec![("/start", redirect(302, &format!("{}/end", other.base)))],
+            );
+            assert_eq!(get(&start, headers).status, 302);
+        }
+        assert_eq!(other.requests(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_request_with_a_body_is_sent_once() {
+        let other = serve(true, vec![("/end", done())]);
+        for status in [301, 302, 303, 307, 308] {
+            let start = serve(
+                true,
+                vec![("/start", redirect(status, &format!("{}/end", other.base)))],
+            );
+            let reply = transport()
+                .send(
+                    "POST",
+                    &format!("{}/start", start.base),
+                    &[("x-ingest-key", "key".to_owned())],
+                    Some(b"private".to_vec()),
+                )
+                .unwrap();
+            assert_eq!(reply.status, status);
+            assert!(start.requests()[0].ends_with("private"));
+        }
+        assert_eq!(other.requests(), Vec::<String>::new());
+    }
 
     #[test]
     fn forms_encode_like_encode_uri_component() {

@@ -21,6 +21,11 @@ build scripts and docs aren't shipped and aren't scanned.
   uses `URLSession` on the Mac. They follow the `HTTP_PROXY` and `HTTPS_PROXY` variables and the system proxy on macOS and Windows,
   but no extension or Chromium policy proxy, and they belong to no profile: they never carry a site's Chromium cookies
   and keep no cookie store.
+  Once a request has been on HTTPS, no redirect takes it to HTTP, and only `http` and `https` addresses are followed, at
+  most ten times (`crates/ardia-app/src/net/redirects.rs`). A request with a body (telemetry, reports, sign-in) follows
+  no redirect, one with headers such as a token follows only on its own host and port, and only a plain `GET` such as the
+  Mac update feed may go to another host. A plugin's own fetches use the same HTTPS rule: they may start on `http` and
+  may cross hosts, with the plugin's headers and body, as `fetch` does on the web.
 - **Direct sockets.** A plugin's WebSocket and TCP calls and the Remote Control relay connect straight to the host,
   through no proxy.
 

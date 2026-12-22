@@ -1,6 +1,8 @@
 mod dial;
 pub(super) mod document;
 mod fetch;
+#[cfg(test)]
+mod redirect_tests;
 pub(crate) mod stream;
 mod websocket;
 
@@ -222,6 +224,13 @@ fn header_list(value: Option<&Value>) -> Result<Vec<(String, String)>, String> {
             "headers must be an object of at most {MAX_HEADERS}"
         )),
     }
+}
+
+fn client_builder(timeout: Duration) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .use_rustls_tls()
+        .timeout(timeout)
+        .redirect_policy(crate::net::redirects::policy())
 }
 
 fn checked_url(raw: &str, schemes: &[&str]) -> Result<url::Url, String> {

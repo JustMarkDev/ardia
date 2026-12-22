@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::super::process::decode;
 use super::{
     DEFAULT_TIMEOUT, Handle, MAX_BODY_BYTES, MAX_TIMEOUT, MODULE, Open, PluginCtx, STOPPED,
-    header_list,
+    client_builder, header_list,
 };
 
 pub(super) struct FetchInit {
@@ -87,6 +87,8 @@ pub(super) fn describe(error: &reqwest::Error) -> String {
         "the request timed out".into()
     } else if error.is_connect() {
         "the server couldn't be reached".into()
+    } else if let Some(refused) = crate::net::redirects::refused(error) {
+        refused.to_string()
     } else {
         format!("the request failed ({error})")
     }
@@ -113,9 +115,7 @@ pub(super) fn run_fetch(
                 .enable_all()
                 .build()
                 .map_err(|error| format!("the request couldn't be made ({error})"))?;
-            let client = reqwest::Client::builder()
-                .use_rustls_tls()
-                .timeout(init.timeout)
+            let client = client_builder(init.timeout)
                 .build()
                 .map_err(|error| format!("the request couldn't be made ({error})"))?;
             let method = reqwest::Method::from_bytes(init.method.as_bytes())
