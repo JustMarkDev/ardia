@@ -67,6 +67,7 @@ impl Notifier for UserNotifications {
     }
 
     fn remove(&self, ids: &[String]) {
+        hub::withdraw_waiting(ids);
         autoreleasepool(|_| unsafe {
             let center = center();
             if center.is_null() {
@@ -81,6 +82,10 @@ impl Notifier for UserNotifications {
             let _: () = msg_send![center, removeDeliveredNotificationsWithIdentifiers: list];
             let _: () = msg_send![center, removePendingNotificationRequestsWithIdentifiers: list];
         });
+    }
+
+    fn cancel_queued_post(&self, id: &str, token: u64) -> bool {
+        hub::cancel_waiting(id, token)
     }
 
     fn post_rich(&self, note: &RichNotification) {

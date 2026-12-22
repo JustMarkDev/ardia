@@ -14,6 +14,7 @@ use crate::notification::{NotificationResponse, Responder, RichNotification};
 
 static RESPONDER: Mutex<Option<Responder>> = Mutex::new(None);
 static PENDING: Mutex<Vec<crate::counted::Counted<NotificationResponse>>> = Mutex::new(Vec::new());
+static WAITING: Mutex<WaitingPosts> = Mutex::new(WaitingPosts::new());
 
 pub struct HubIvars {
     previous: RefCell<Option<Retained<AnyObject>>>,
@@ -324,14 +325,27 @@ fn post_rich_with(note: &RichNotification, done: Option<crate::notification::Pos
         ensure_installed();
     }
     let note = note.clone();
+    let id = note.id.clone();
+    let token = note.post_token();
     let carried = crate::counted::carried();
-    post_once_authorized(
+    post_once_authorized_unless_withdrawn(
         SystemCenter,
+        &WAITING,
+        &id,
+        token,
         Box::new(move || {
             let _counting = carried.enter();
             add_request(&note, done);
         }),
     );
+}
+
+pub fn withdraw_waiting(ids: &[String]) {
+    WAITING.lock().withdraw(ids);
+}
+
+pub fn cancel_waiting(id: &str, token: u64) -> bool {
+    WAITING.lock().cancel(id, token)
 }
 
 unsafe fn error_parts(error: *mut AnyObject) -> (Option<String>, Option<i64>) {

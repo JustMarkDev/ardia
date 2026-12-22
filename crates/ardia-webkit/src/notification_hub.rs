@@ -65,6 +65,73 @@ pub fn post_once_authorized(center: impl AuthorizationCenter, post: Then) {
     }));
 }
 
+#[derive(Default)]
+pub struct WaitingPosts {
+    next_ticket: u64,
+    held: Vec<HeldPost>,
+}
+
+struct HeldPost {
+    ticket: u64,
+    id: String,
+    token: Option<u64>,
+}
+
+impl WaitingPosts {
+    pub const fn new() -> Self {
+        Self {
+            next_ticket: 0,
+            held: Vec::new(),
+        }
+    }
+
+    fn hold(&mut self, id: &str, token: Option<u64>) -> u64 {
+        self.next_ticket = self.next_ticket.wrapping_add(1);
+        self.held.push(HeldPost {
+            ticket: self.next_ticket,
+            id: id.to_owned(),
+            token,
+        });
+        self.next_ticket
+    }
+
+    fn release(&mut self, ticket: u64) -> bool {
+        let before = self.held.len();
+        self.held.retain(|post| post.ticket != ticket);
+        self.held.len() != before
+    }
+
+    pub fn withdraw(&mut self, ids: &[String]) {
+        self.held.retain(|post| !ids.contains(&post.id));
+    }
+
+    pub fn cancel(&mut self, id: &str, token: u64) -> bool {
+        let before = self.held.len();
+        self.held
+            .retain(|post| post.id != id || post.token != Some(token));
+        self.held.len() != before
+    }
+}
+
+pub fn post_once_authorized_unless_withdrawn(
+    center: impl AuthorizationCenter,
+    waiting: &'static parking_lot::Mutex<WaitingPosts>,
+    id: &str,
+    token: Option<u64>,
+    post: Then,
+) {
+    let ticket = waiting.lock().hold(id, token);
+    post_once_authorized(
+        center,
+        Box::new(move || {
+            let mut held = waiting.lock();
+            if held.release(ticket) {
+                post();
+            }
+        }),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -123,6 +190,59 @@ mod tests {
         assert_eq!(center.steps(), ["status", "ask"]);
         center.answer();
         assert_eq!(center.steps(), ["status", "ask", "post"]);
+    }
+
+    #[test]
+    fn a_post_closed_while_macos_asks_is_never_shown() {
+        static WAITING: Mutex<WaitingPosts> = Mutex::new(WaitingPosts::new());
+        let center = FakeCenter::with_status(AUTHORIZATION_NOT_DETERMINED);
+        let steps = center.steps.clone();
+        let post = Box::new(move || steps.lock().push("post"));
+        post_once_authorized_unless_withdrawn(center.clone(), &WAITING, "web:closed", None, post);
+        WAITING.lock().withdraw(&["web:closed".to_owned()]);
+        center.answer();
+        assert_eq!(center.steps(), ["status", "ask"]);
+    }
+
+    #[test]
+    fn a_withdraw_waits_until_the_released_post_is_submitted() {
+        static WAITING: Mutex<WaitingPosts> = Mutex::new(WaitingPosts::new());
+        let center = FakeCenter::with_status(AUTHORIZATION_NOT_DETERMINED);
+        let steps = center.steps.clone();
+        let post = Box::new(move || {
+            let withdraw_blocked = WAITING.try_lock().is_none();
+            steps.lock().push(if withdraw_blocked {
+                "post"
+            } else {
+                "post racing withdraw"
+            });
+        });
+        post_once_authorized_unless_withdrawn(center.clone(), &WAITING, "web:racing", None, post);
+        center.answer();
+        assert_eq!(center.steps(), ["status", "ask", "post"]);
+    }
+
+    #[test]
+    fn cancelling_one_queued_post_keeps_its_replacement() {
+        static WAITING: Mutex<WaitingPosts> = Mutex::new(WaitingPosts::new());
+        let centers = [1, 2].map(|_| FakeCenter::with_status(AUTHORIZATION_NOT_DETERMINED));
+        for (token, center) in [1, 2].into_iter().zip(&centers) {
+            let steps = center.steps.clone();
+            let post = Box::new(move || steps.lock().push("post"));
+            post_once_authorized_unless_withdrawn(
+                center.clone(),
+                &WAITING,
+                "web:same-tag",
+                Some(token),
+                post,
+            );
+        }
+        assert!(WAITING.lock().cancel("web:same-tag", 1));
+        assert!(!WAITING.lock().cancel("web:same-tag", 1));
+        centers.iter().for_each(FakeCenter::answer);
+        assert_eq!(centers[0].steps(), ["status", "ask"]);
+        assert_eq!(centers[1].steps(), ["status", "ask", "post"]);
+        assert!(!WAITING.lock().cancel("web:same-tag", 2));
     }
 
     #[test]

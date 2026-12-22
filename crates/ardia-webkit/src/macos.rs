@@ -35,7 +35,10 @@ pub mod notification_hub {
     #[path = "../notification_hub.rs"]
     mod shared;
 
-    pub use macos::{activate_on_click, install_hub, post_rich, post_rich_reporting};
+    pub use macos::{
+        activate_on_click, cancel_waiting, install_hub, post_rich, post_rich_reporting,
+        withdraw_waiting,
+    };
     pub use shared::*;
 }
 #[path = "notification_workers/macos.rs"]
