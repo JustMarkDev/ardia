@@ -26,7 +26,7 @@ writeFileSync(
   `#!/bin/bash
 echo "$*" >> "${ghLog}"
 case "$*" in
-  "auth status" | "run download"*) ;;
+  "auth token" | "run download"*) ;;
   *dispatches*) echo '{"workflow_run_id": 5150, "html_url": "https://example.invalid/runs/5150"}' ;;
   *"actions/runs/5150 --jq .html_url") echo https://example.invalid/runs/5150 ;;
   *"actions/runs/5150 --jq"*) echo "completed success" ;;

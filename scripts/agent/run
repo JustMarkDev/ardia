@@ -157,7 +157,7 @@ if [[ $mode == auto && $runner == macos && -n "${AC_RUN_HOSTS-${PICK_HOSTS:-mbp1
   try_macs=1
 fi
 ci_or_wait_here() {
-  gh auth status >/dev/null 2>&1 && return 0
+  gh auth token >/dev/null 2>&1 && return 0
   if [[ $mode == ci ]]; then
     say "gh isn't signed in here, so CI can't take it; run it from a Mac where gh works"
     exit 75

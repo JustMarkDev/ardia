@@ -18,7 +18,8 @@ set -euo pipefail
 fixtures=$FAKE_GH_DIR
 echo "$*" >>"$fixtures/calls.log"
 case "$1 $2" in
-  "auth status") exit 0 ;;
+  "auth status") echo "API rate limit exceeded for user ID 1." >&2; exit 1 ;;
+  "auth token") exit 0 ;;
   "run view")
     [ -f "$fixtures/run-$3.json" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
     cat "$fixtures/run-$3.json" ;;

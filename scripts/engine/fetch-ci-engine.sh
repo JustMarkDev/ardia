@@ -52,7 +52,7 @@ case "$platform" in mac-arm64 | linux-x64 | win-x64) ;; *) die "--platform must 
 [[ "$ci_repo" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "ARDIA_CI_REPO must be owner/name"
 [ "$install" = 0 ] || [ "$platform" = mac-arm64 ] || die "--install is for mac-arm64 only"
 for tool in gh python3 shasum tar; do command -v "$tool" >/dev/null || die "$tool is required"; done
-gh auth status >/dev/null 2>&1 || die "sign in to GitHub first: gh auth login"
+gh auth token >/dev/null 2>&1 || die "sign in to GitHub first: gh auth login"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/ci-engine.XXXXXX")
 trap 'rm -rf "$work"' EXIT

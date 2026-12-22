@@ -51,7 +51,8 @@ writeFileSync(
   `#!/bin/bash
 echo "$*" >> "${ghLog}"
 case "$*" in
-  "auth status") [ -n "$FAKE_GH_SIGNED_IN" ] ;;
+  "auth status") echo "API rate limit exceeded for user ID 1." >&2; exit 1 ;;
+  "auth token") [ -n "$FAKE_GH_SIGNED_IN" ] ;;
   *dispatches*) echo '{"workflow_run_id": 5150, "html_url": "https://example.invalid/runs/5150"}' ;;
   "api graphql"*) [ -z "$FAKE_GH_NO_CACHE" ] && echo '{"data":{"rateLimit":{"cost":1,"remaining":4999},"recent":{"nodes":[]}}}' || exit 1 ;;
   *"actions/runs?per_page=50") [ -z "$FAKE_GH_NO_CACHE" ] || exit 1; echo '{"workflow_runs":[{"id":5150,"path":".github/workflows/agent-check.yml","event":"workflow_dispatch","head_branch":"main","status":"completed","conclusion":"'"$FAKE_GH_CONCLUSION"'"}]}' ;;
@@ -167,6 +168,11 @@ test("on battery the command goes to CI: a snapshot of the working tree is pushe
   assert.equal(git("rev-parse", "HEAD"), head, "HEAD and the index are untouched");
   assert.equal(execFileSync("git", ["-C", origin, "branch", "--list", "agent-check/*"], { encoding: "utf8" }).trim(), "", "the scratch branch is deleted");
   assert.doesNotMatch(readFileSync(ghLog, "utf8"), /actions\/runs\/5150 --jq \.status/, "the wait read the shared CI status cache, not GitHub");
+});
+
+test("no script asks GitHub whether gh is signed in, since a spent rate limit answers no", () => {
+  const { status, stdout } = spawnSync("git", ["-C", join(here, "..", ".."), "grep", "-l", ["gh", "auth", "status"].join(" "), "--", "scripts", "infra", "engine", "packages", ".agents/skills"], { encoding: "utf8" });
+  assert.deepEqual([status, stdout], [1, ""], "use gh auth token, which answers from this machine");
 });
 
 test("a failed CI run fails the command", { skip: !canLock && "needs lockf or flock" }, () => {
