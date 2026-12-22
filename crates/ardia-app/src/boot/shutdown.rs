@@ -226,9 +226,9 @@ fn persist_and_stop_by(
     if !sealed {
         log::warn!("a telemetry write was still running at the deadline");
     }
+    crate::profiling::stop();
     let _ = done.send(sealed && crate::shutdown_watchdog::finished_by(deadline));
     coordinator.stop_extras();
-    crate::profiling::stop();
 }
 
 fn finish_telemetry_by(

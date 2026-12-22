@@ -668,6 +668,7 @@ name = "ardia-profile"
 version = "0.3.0"
 dependencies = [
  "ardia-flight-recorder",
+ "ardia-fs",
  "ardia-platform",
  "libc",
  "log",
@@ -675,6 +676,7 @@ dependencies = [
  "parking_lot",
  "proptest",
  "serde_json",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 

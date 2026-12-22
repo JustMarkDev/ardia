@@ -14,6 +14,7 @@ enabled = []
 
 [dependencies]
 ardia-flight-recorder.workspace = true
+ardia-fs.workspace = true
 ardia-platform.workspace = true
 serde_json.workspace = true
 log.workspace = true
@@ -30,6 +31,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 proptest = "1"
+tempfile = "3"
 
 [lints]
 workspace = true

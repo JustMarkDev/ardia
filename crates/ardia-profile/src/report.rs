@@ -490,6 +490,10 @@ impl Telemetry {
         }
     }
 
+    pub(crate) fn uptime(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.started)
+    }
+
     pub fn next_due_in(&self, now: Instant, interval: Duration) -> Option<Duration> {
         let (_, since) = self.baseline.as_ref()?;
         Some(interval.saturating_sub(now.saturating_duration_since(*since)))
@@ -518,7 +522,7 @@ impl Telemetry {
         }
         let mut events = Vec::new();
         events.extend(record::take_fps_events(self.consent_since_ns));
-        let uptime = now.saturating_duration_since(self.started);
+        let uptime = self.uptime(now);
         for hang in hangs
             .iter()
             .filter(|hang| hang.at_ns >= self.consent_since_ns)

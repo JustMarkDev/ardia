@@ -257,6 +257,38 @@ fn turning_sharing_off_and_on_again_drops_what_was_counted_before() {
 }
 
 #[test]
+fn a_freeze_from_an_earlier_run_counts_for_the_version_that_froze() {
+    let _serial = SERIAL.lock();
+    let dir = tempfile::tempdir().expect("dir");
+    sharing_doc(dir.path(), true);
+    let poster = Capture::new(200);
+    start(dir.path(), poster.clone());
+    for version in [None, Some("0.0.1-nightly.4")] {
+        let props = version.map(|version| ("$app_version".to_owned(), json!(version)));
+        ardia_telemetry::capture_raw_now_for(
+            "app_freeze",
+            Map::from_iter(props),
+            Map::from_iter([("freeze_frames".to_owned(), json!("A100"))]),
+            ardia_telemetry::consent_now().as_ref(),
+        );
+    }
+    assert!(wait_for(SETTLE, || {
+        ardia_telemetry::flush();
+        let names = poster.names();
+        names.iter().filter(|name| *name == "app_freeze").count() == 2
+    }));
+    let mut versions: Vec<Value> = poster
+        .events()
+        .into_iter()
+        .filter(|(name, _)| name == "app_freeze")
+        .map(|(_, event)| event["$app_version"].clone())
+        .collect();
+    versions.sort_by_key(Value::to_string);
+    assert_eq!(versions, [json!("0.0.1-nightly.4"), json!("9.9.9")]);
+    stop();
+}
+
+#[test]
 fn a_batch_has_the_old_shape_and_headers() {
     let _serial = SERIAL.lock();
     let dir = tempfile::tempdir().expect("dir");

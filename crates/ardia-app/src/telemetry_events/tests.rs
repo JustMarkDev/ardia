@@ -357,6 +357,13 @@ fn a_freeze_keeps_the_signature_its_stack_gave_and_names_none_without_one() {
     let mut unsampled = Map::new();
     freeze_context(&mut unsampled);
     assert_eq!(unsampled["signature"], "none_main");
+    let from_an_earlier_run = Map::from_iter([("$app_version".to_owned(), json!("0.0.1"))]);
+    let mut fields = from_an_earlier_run.clone();
+    freeze_context(&mut fields);
+    assert_eq!(
+        fields, from_an_earlier_run,
+        "this run's state isn't that run's"
+    );
 }
 
 #[test]

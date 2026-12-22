@@ -58,6 +58,11 @@ impl Sampler for Fake {
 
 fn setup() -> MutexGuard<'static, ()> {
     let guard = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
+    reset();
+    guard
+}
+
+fn reset() {
     record::reset_for_tests();
     set_images(Images {
         ardia: Some(Range {
@@ -76,7 +81,6 @@ fn setup() -> MutexGuard<'static, ()> {
             uuid: CACHE_UUID,
         }),
     });
-    guard
 }
 
 fn began() -> u64 {
@@ -451,6 +455,30 @@ fn a_stretch_still_running_after_ten_seconds_is_reported_before_it_ends() {
         record::take_queued_hangs().is_empty(),
         "a stretch is reported live once"
     );
+}
+
+#[test]
+fn a_stretch_is_noted_once_at_the_first_look_two_seconds_in_and_adds_no_look_of_its_own() {
+    let _guard = setup();
+    sampling_for_tests(true);
+    let since = began();
+    let mut fake = Fake::with(&[0x1100]);
+    sampled_three_times(since, &mut fake);
+    turn(since + 1_200 * MS, &mut fake);
+    assert_eq!(record::stuck(), None);
+    fake.addresses = vec![0x1300];
+    turn(since + 2_400 * MS, &mut fake);
+    let noted = record::stuck().expect("noted two seconds in");
+    assert_eq!(fake.calls, MAX_SAMPLES + 2);
+    assert!(noted.ongoing);
+    assert_eq!((noted.at_ns, noted.us), (since, 2_400_000));
+    assert_eq!(noted.samples, Some(5));
+    assert_eq!(noted.stack.frames()[0].offset, 0x300);
+    turn(since + 4_800 * MS, &mut fake);
+    assert_eq!(record::stuck(), Some(noted));
+    turn(since + 10_000 * MS, &mut fake);
+    assert_eq!(record::stuck(), None, "the live report replaces the note");
+    record::main_busy_ended(since + 11_000 * MS);
 }
 
 #[test]

@@ -972,7 +972,8 @@ run on the main thread right after the same tab changes that schedule a save.
 
 `app_freeze` (sharing on, and only for a freeze whose consent epoch at its start is still current): `freeze_ms`, `freeze_ongoing` (true on the report the watchdog sends while
 the main thread is still stuck 10 s in, persisted and flushed at once so a hang that is force quit still arrives on the
-next launch; at most 2 a session, apart from the 5 below; false on the report sent when a freeze ends, which a freeze
+next launch; at most 2 a session, apart from the 5 below; also true on the one the next launch sends for a freeze that was
+force quit after 2 s but before 10 s, whose `freeze_ms` is about 2,000 and means "at least"; false on the report sent when a freeze ends, which a freeze
 that was reported live still sends if it does end, so count `freeze_ongoing` = false for finished freezes, as the
 dashboard's freeze count, freeze length and daily freezes do; its Freezes card keeps both, to show where a hang that
 never ended was stuck), `input_wait_ms`, `gc_ms`, `gc_count`, `heap_mb_floor`,

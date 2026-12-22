@@ -400,6 +400,7 @@
  ],
  "local": [
   "Each event and warning or error line listed in What's Sent, with whether it was sent, and the last 20 times Ardia froze for 0.4 seconds or more: which part froze, for how long, which of its own jobs was running and the program addresses where it was stuck, kept whether sharing is on or off (Help › Copy Last Freeze copies the latest)",
+  "If Ardia stops responding for 2 seconds or more while sharing is on, one small note with the same details as a freeze report. Ardia erases it when it responds again, when you quit or when you turn sharing off. If you had to force quit instead, the next launch sends it as a freeze report and erases it",
   "With sharing off, they carry no install ID and stay here, except usage counts and speed, memory and local-copy measurements, which aren't kept at all",
   "Kept 7 days and 8 MB at most, oldest first out; checked when Ardia opens and every hour",
   "Never leaves this Mac unless sharing is on or you attach it to a problem report",

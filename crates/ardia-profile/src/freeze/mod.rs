@@ -1,4 +1,6 @@
 pub(crate) use platform::start;
+#[cfg(test)]
+pub(crate) use stacks::set_images;
 pub(crate) use watch::*;
 
 use std::fmt::Write as _;
@@ -157,7 +159,7 @@ pub(crate) struct Captured {
     pub load: Load,
 }
 
-fn fnv1a(text: &str) -> u32 {
+pub(crate) fn fnv1a(text: &str) -> u32 {
     text.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
         (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
     })

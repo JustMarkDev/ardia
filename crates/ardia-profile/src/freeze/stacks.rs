@@ -6,7 +6,7 @@ use super::{IMAGES, Images, MAX_FRAMES};
 #[path = "watch/walk.rs"]
 pub(super) mod walk;
 
-pub(super) fn set_images(images: Images) {
+pub(crate) fn set_images(images: Images) {
     *IMAGES.lock().unwrap_or_else(PoisonError::into_inner) = images;
 }
 

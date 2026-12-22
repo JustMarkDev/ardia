@@ -79,6 +79,7 @@ struct Hangs {
     queued: Vec<Hang>,
     queued_ever: usize,
     still_busy: StillBusyEvents,
+    stuck: Option<Hang>,
 }
 
 static HANGS: Mutex<Hangs> = Mutex::new(Hangs {
@@ -88,6 +89,7 @@ static HANGS: Mutex<Hangs> = Mutex::new(Hangs {
     queued: Vec::new(),
     queued_ever: 0,
     still_busy: StillBusyEvents::EMPTY,
+    stuck: None,
 });
 
 pub const HANG_EVENT_FLOOR_US: u64 = 400_000;
@@ -177,6 +179,7 @@ fn stall(at_ns: u64, us: u64, culprit: &'static str, period: Option<u64>) {
     let Ok(mut hangs) = HANGS.lock() else {
         return;
     };
+    hangs.stuck = None;
     let slot = hangs.next;
     hangs.recent[slot] = Some(hang);
     hangs.next = (slot + 1) % MAX_HANGS;
@@ -222,6 +225,7 @@ pub(crate) fn begin_period<T>(baseline: impl FnOnce() -> T) -> T {
         hangs.queued.clear();
         hangs.queued_ever = 0;
         hangs.still_busy = StillBusyEvents::EMPTY;
+        hangs.stuck = None;
     }
     let baseline = baseline();
     PERIOD_WRITERS.fetch_and(!PERIOD_CLOSED, Release);
@@ -233,6 +237,10 @@ pub(crate) fn take_queued_hangs() -> Vec<Hang> {
         .lock()
         .map(|mut hangs| std::mem::take(&mut hangs.queued))
         .unwrap_or_default()
+}
+
+pub(crate) fn stuck() -> Option<Hang> {
+    HANGS.lock().ok()?.stuck
 }
 
 pub fn main_busy_for() -> Option<Duration> {
@@ -253,5 +261,6 @@ pub(super) fn clear_hangs() {
         hangs.queued.clear();
         hangs.queued_ever = 0;
         hangs.still_busy = StillBusyEvents::EMPTY;
+        hangs.stuck = None;
     }
 }

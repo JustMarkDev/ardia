@@ -10,7 +10,7 @@ use crate::record::{
     LAST_INPUT_NS, PERIOD_STARTED_NS, SPANS, began_in_period, current_period, current_span,
 };
 
-use super::{BUSY_SINCE_NS, HANGS, Hang, REPORTED_UNTIL_NS, STALL_FLOOR_US, stall};
+use super::{BUSY_SINCE_NS, HANGS, Hang, Hangs, REPORTED_UNTIL_NS, STALL_FLOOR_US, stall};
 
 pub const MAX_STILL_BUSY_EVENTS: usize = 2;
 pub(in crate::platform::record) static BUSY_PERIOD: AtomicU64 = AtomicU64::new(0);
@@ -112,6 +112,34 @@ pub(crate) fn main_busy_ended(at_ns: u64) {
 }
 
 pub(crate) fn main_still_busy(since_ns: u64, now_ns: u64, captured: freeze::Captured) {
+    keep_ongoing(since_ns, now_ns, captured, |hangs, hang| {
+        let reports = hangs.still_busy.queued_ever < MAX_STILL_BUSY_EVENTS;
+        if reports {
+            hangs.still_busy.queued_ever += 1;
+            hangs.queued.push(hang);
+            hangs.stuck = None;
+        }
+        reports
+    });
+}
+
+pub(crate) fn main_stuck(since_ns: u64, now_ns: u64, captured: freeze::Captured) {
+    keep_ongoing(since_ns, now_ns, captured, |hangs, hang| {
+        let unreported =
+            BUSY_SINCE_NS.load(SeqCst) == since_ns && since_ns >= REPORTED_UNTIL_NS.load(Relaxed);
+        if unreported {
+            hangs.stuck = Some(hang);
+        }
+        unreported
+    });
+}
+
+fn keep_ongoing(
+    since_ns: u64,
+    now_ns: u64,
+    captured: freeze::Captured,
+    keep: impl FnOnce(&mut Hangs, Hang) -> bool,
+) {
     let period = BUSY_PERIOD.load(Relaxed);
     let culprit = culprit_so_far();
     let input_wait_us = INPUT_WAIT_NS.load(Relaxed) / 1_000;
@@ -144,14 +172,12 @@ pub(crate) fn main_still_busy(since_ns: u64, now_ns: u64, captured: freeze::Capt
     let Ok(mut hangs) = HANGS.lock() else {
         return;
     };
-    if hangs.still_busy.queued_ever >= MAX_STILL_BUSY_EVENTS {
-        return;
-    }
-    hangs.still_busy.queued_ever += 1;
-    hangs.queued.push(hang);
+    let kept = keep(&mut hangs, hang);
     drop(hangs);
     drop(deciding);
-    crate::wake_reporter();
+    if kept {
+        crate::wake_reporter();
+    }
 }
 
 fn unstamped(raw: u64) -> (Option<Culprit>, u64) {

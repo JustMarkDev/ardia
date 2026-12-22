@@ -234,6 +234,9 @@ fn coordinator_context(coordinator: &AppCoordinator, fields: &mut Map<String, Va
 }
 
 pub fn freeze_context(fields: &mut Map<String, Value>) {
+    if fields.contains_key("$app_version") {
+        return;
+    }
     if let Some(coordinator) = coordinator() {
         coordinator_context(&coordinator, fields);
     }

@@ -137,6 +137,10 @@ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
         },
         Box::new(crate::telemetry_events::hardware_props_after_first_window),
     );
+    ardia_profile::set_freeze_details(
+        crate::cli::current_app_version(),
+        crate::telemetry_events::freeze_context,
+    );
     crate::webkit::telemetry::set_allowed(crate::counted::current_period().is_some());
     share_native_consent();
     ardia_telemetry::crash::install_panic_hook();
