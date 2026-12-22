@@ -38,17 +38,28 @@ fn the_extensions_more_menu_offers_link_and_unpacked(cx: &mut TestAppContext) {
     handle.with_view(cx, |view, _, cx| view.reveal("profiles.extensions", cx));
     cx.run_until_parked();
     assert!(shown(cx, handle.into(), "extensions-more"));
-    let titles: Vec<String> = crate::settings::subpages::more_menu_items()
+    let titles: Vec<String> = crate::settings::add_extension::more_menu_items()
         .into_iter()
         .map(|item| item.title)
         .collect();
     assert_eq!(titles, ["Add from a Link…", "Load Unpacked Extension…"]);
-    host.set_menu_pick(Some(Some("link".into())));
-    click(cx, handle.into(), "extensions-more");
-    assert!(
+    let link = "https://chromewebstore.google.com/detail/ublock/abc";
+    let asked = |host: &MockUiHost| {
         host.settings_calls()
-            .contains(&SettingsCall::AddExtensionFromLink(profile(&host)))
-    );
+            .contains(&SettingsCall::AddExtensionFromLink(
+                profile(host),
+                link.into(),
+            ))
+    };
+    host.set_menu_pick(Some(Some("link".into())));
+    for nothing in [None, Some("  ".to_owned())] {
+        host.set_prompt_answer(Some(nothing));
+        click(cx, handle.into(), "extensions-more");
+        assert_eq!(host.settings_calls(), []);
+    }
+    host.set_prompt_answer(Some(Some(format!(" {link} "))));
+    click(cx, handle.into(), "extensions-more");
+    assert!(asked(&host));
 }
 
 #[gpui::test]
@@ -58,6 +69,7 @@ fn a_bad_store_link_shows_the_old_error_dialog(cx: &mut TestAppContext) {
         "AddExtensionFromLink",
         json!({"error": ardia_state::extension_rules::NOT_A_STORE_LINK}),
     );
+    host.set_prompt_answer(Some(Some("https://example.com".into())));
     host.set_menu_pick(Some(Some("link".into())));
     click(cx, handle.into(), "settings-pane:Profiles");
     send(cx, handle, "settings:sub:ext:more");
@@ -296,7 +308,7 @@ fn hidden_host_descriptions_read_like_the_old_rows() {
 
 #[test]
 fn install_sheets_come_from_the_inspect_answer() {
-    use crate::settings::subpages::install_sheet_for;
+    use crate::settings::add_extension::install_sheet_for;
     assert_eq!(install_sheet_for(&Ok(json!({}))), None);
     assert!(matches!(
         install_sheet_for(&Ok(

@@ -2908,7 +2908,7 @@ fn run_parameterised(
     } else if rest == "ext:allowSubdomains" {
         allow_subdomains(view, cx);
     } else if rest == "ext:more" {
-        open_more_menu(view, profile, window, cx);
+        super::add_extension::open_more_menu(view, profile, window, cx);
     }
 }
 
@@ -3027,111 +3027,6 @@ pub fn extensions_header(view: &SettingsWindowView, title: &'static str) -> AnyE
         ))
         .into_any_element();
     header(&view.look.p, title, None, Some(more))
-}
-
-pub fn more_menu_items() -> Vec<crate::host::NativeMenuItem> {
-    vec![
-        crate::host::NativeMenuItem::new("link", "Add from a Link…", "link"),
-        crate::host::NativeMenuItem::new("unpacked", "Load Unpacked Extension…", "folder"),
-    ]
-}
-
-fn open_more_menu(
-    view: &mut SettingsWindowView,
-    profile: ProfileId,
-    window: &mut Window,
-    cx: &mut Context<SettingsWindowView>,
-) {
-    let trigger = view
-        .menu_anchors
-        .borrow()
-        .get("extensions-more")
-        .copied()
-        .unwrap_or_default();
-    let choice = super::fitted_menu::Popup::show(
-        &view.popup,
-        view.host.as_ref(),
-        more_menu_items(),
-        trigger,
-        view.look.p,
-        window,
-        cx,
-    );
-    cx.spawn_in(window, async move |this, cx| {
-        let Ok(Some(choice)) = choice.await else {
-            return;
-        };
-        let _ = this.update_in(cx, |view, window, cx| {
-            pick_more(view, profile, &choice, window, cx);
-        });
-    })
-    .detach();
-}
-
-pub fn pick_more(
-    view: &mut SettingsWindowView,
-    profile: ProfileId,
-    choice: &str,
-    window: &mut Window,
-    cx: &mut Context<SettingsWindowView>,
-) {
-    let settings_call = match choice {
-        "link" => SettingsCall::AddExtensionFromLink(profile),
-        "unpacked" => SettingsCall::ChooseUnpackedExtension(profile),
-        _ => return,
-    };
-    let reply = view.host.settings_call(settings_call);
-    cx.spawn_in(window, async move |this, cx| {
-        let result = reply
-            .await
-            .unwrap_or_else(|_| Err("the browser didn't answer".to_owned()));
-        let _ = this.update_in(cx, |view, window, cx| {
-            if let Some(sheet) = install_sheet_for(&result) {
-                open_sheet(view, sheet, &[], window, cx);
-            }
-        });
-    })
-    .detach();
-}
-
-pub fn install_sheet_for(result: &Result<Value, String>) -> Option<Sheet> {
-    let failed = |error: String| Sheet::ExtensionInstall {
-        name: String::new(),
-        icon: None,
-        warnings: Vec::new(),
-        path: String::new(),
-        error: Some(error),
-        busy: false,
-    };
-    match result {
-        Err(problem) => Some(failed(problem.clone())),
-        Ok(info) => {
-            if let Some(error) = info.get("error").and_then(Value::as_str) {
-                return Some(failed(error.to_owned()));
-            }
-            let path = info.get("path").and_then(Value::as_str)?.to_owned();
-            let text = |key: &str| info.get(key).and_then(Value::as_str).map(str::to_owned);
-            Some(Sheet::ExtensionInstall {
-                name: text("name")
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| "Extension".into()),
-                icon: text("icon"),
-                warnings: info
-                    .get("warnings")
-                    .and_then(Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                path,
-                error: None,
-                busy: false,
-            })
-        }
-    }
 }
 
 const SEARCH_FIELD_NAMES: [&str; 4] = [

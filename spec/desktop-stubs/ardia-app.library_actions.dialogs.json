@@ -1,6 +1,0 @@
-{
-  "source": "crates/ardia-app/src/library_actions/dialogs/platform.rs",
-  "stubs": {
-    "ask_extension_link": "tracked:#5077"
-  }
-}
