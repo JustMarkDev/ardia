@@ -3,7 +3,7 @@
 // with APFS copy-on-write clones instead of cold-compiling from an empty folder.
 //
 //   scripts/agent/warm-main --seed <target-dir> [--profile test|release|kani] [--worktree <dir>] [--no-align] [--json] [--quiet]
-//   scripts/agent/warm-main --sync [--profiles test,release,kani] [--app] [--no-fetch] [--min-free-gb <n>] [--floor-gb <n>]
+//   scripts/agent/warm-main --sync [--profiles test,release,kani] [--app] [--no-fetch | --latest] [--min-free-gb <n>] [--floor-gb <n>]
 //   scripts/agent/warm-main --app-path [--sha <sha-or-ref>]
 //   scripts/agent/warm-main --status [--json]
 //   scripts/agent/warm-main --install-launchd [--interval SECS] [--profiles ...] [--dry-run]
@@ -39,19 +39,23 @@
 //             killed. A second sync exits 0 while one runs. Before publishing a snapshot it deletes the debug objects that
 //             earlier builds left in it (scripts/agent/build-folders --prune). Once a build has passed, a failure to
 //             publish is an error that names what already changed.
+//             --latest fetches origin/main, checks it out in the warm worktree and runs that commit's copy of this script
+//             instead of its own, so a main checkout nobody pulled still syncs with the newest rules.
 // --app-path  prints main.app and exits 0 when its stamp matches --sha (default origin/main), else exits 1.
-// --install-launchd  opt-in: installs the user LaunchAgent com.ardia.warm-main, which runs --sync --app every
+// --install-launchd  opt-in: installs the user LaunchAgent com.ardia.warm-main, which runs --sync --app --latest every
 //             --interval seconds (default 1800) so the snapshots and main.app follow origin/main. Its PATH keeps the
 //             installing shell's cargo folder, ~/.cargo/bin and Homebrew's rustup folder when present.
 //
 // Paths: ARDIA_WARM_ROOT (default ~/ardia/target/warm-main/{test,release,kani}), ARDIA_WARM_MAIN_APP (default
 // ~/ardia-warm/main.app, stamped by main.app.sha), ARDIA_WARM_WORKTREE (default ~/ardia-warm/worktree).
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   UsageError,
   appStatus,
+  checkOutLatestCopy,
   formatStatus,
   installLaunchd,
   mainCheckoutOf,
@@ -95,14 +99,19 @@ export function runCli(argv = process.argv.slice(2)) {
   if (options.command === "sync") {
     const { root } = warmPaths();
     mkdirSync(root, { recursive: true });
+    let latest = null;
+    const checkOut = () => (latest = checkOutLatestCopy({ repo }));
     const sync = () => syncWarm({ repo, profiles: options.profiles, app: options.app, fetch: options.fetch, minFreeGiB: options.minFreeGiB, floorGiB: options.floorGiB });
     try {
-      withKernelLock(join(root, ".sync.lock"), sync, { waitSeconds: 0 });
+      withKernelLock(join(root, ".sync.lock"), options.latest ? checkOut : sync, { waitSeconds: 0 });
     } catch (error) {
       if (!(error instanceof LockHeldError)) throw error;
       console.log(`warm-main: another sync of ${root} is running; leaving it to finish`);
     }
-    return 0;
+    if (!latest) return 0;
+    const handedOver = spawnSync(process.execPath, [latest, ...argv.filter((arg) => arg !== "--latest"), "--no-fetch"], { stdio: "inherit" });
+    if (handedOver.error) throw handedOver.error;
+    return handedOver.status ?? 1;
   }
   if (options.command === "app-path") {
     const sha = resolveSha(options.sha ?? "origin/main", { cwd: repo ?? process.cwd() });

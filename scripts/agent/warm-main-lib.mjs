@@ -639,6 +639,16 @@ export function prepareWorktree({ repo, worktree, sha, run }) {
   run(["git", "-C", worktree, "-c", "core.hooksPath=/dev/null", "checkout", "--detach", "--force", sha], { cwd: worktree, env: process.env });
 }
 
+export function checkOutLatestCopy({ repo, env = process.env, home = os.homedir(), run = defaultRun }) {
+  if (!repo) throw new Error("couldn't find the main checkout to sync from");
+  run(["git", "-C", repo, "fetch", "--quiet", "origin", "main"], { cwd: repo, env });
+  const sha = resolveSha("origin/main", { cwd: repo });
+  if (!sha) throw new Error(`${repo} has no origin/main`);
+  const { worktree } = warmPaths(env, home);
+  prepareWorktree({ repo, worktree, sha, run });
+  return path.join(worktree, "scripts", "agent", "warm-main");
+}
+
 export function syncWarm({
   repo,
   profiles = ["test"],
@@ -793,7 +803,7 @@ export function launchdScript(script = WARM_MAIN_SCRIPT) {
 
 export function launchdPlist({ script = WARM_MAIN_SCRIPT, workingDirectory = path.dirname(script), node = process.execPath, interval = DEFAULT_INTERVAL_SECONDS, log, profiles = ["test"], app = true, path: searchPath, environment = {} }) {
   const escape = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const args = [node, script, "--sync", "--profiles", profiles.join(","), ...(app ? ["--app"] : [])];
+  const args = [node, script, "--sync", "--profiles", profiles.join(","), ...(app ? ["--app"] : []), "--latest"];
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -861,7 +871,7 @@ export function installLaunchd({
 }
 
 export function parseArgs(argv) {
-  const options = { command: null, profile: "test", profiles: ["test"], app: false, json: false, quiet: false, align: true, dryRun: false, interval: DEFAULT_INTERVAL_SECONDS, fetch: true, minFreeGiB: null, floorGiB: null };
+  const options = { command: null, profile: "test", profiles: ["test"], app: false, json: false, quiet: false, align: true, dryRun: false, interval: DEFAULT_INTERVAL_SECONDS, fetch: true, latest: false, minFreeGiB: null, floorGiB: null };
   const setCommand = (command) => {
     if (options.command && options.command !== command) throw new UsageError(`--${options.command} and --${command} don't go together`);
     options.command = command;
@@ -892,12 +902,14 @@ export function parseArgs(argv) {
     else if (flag === "--floor-gb") options.floorGiB = parseMinFreeGiB(value(), "--floor-gb");
     else if (flag === "--app") options.app = true;
     else if (flag === "--no-fetch") options.fetch = false;
+    else if (flag === "--latest") options.latest = true;
     else if (flag === "--no-align") options.align = false;
     else if (flag === "--json") options.json = true;
     else if (flag === "--quiet") options.quiet = true;
     else if (flag === "--dry-run") options.dryRun = true;
     else throw new UsageError(`unknown argument ${flag}`);
   }
+  if (options.latest && (options.command !== "sync" || !options.fetch)) throw new UsageError("--latest goes with --sync, and not with --no-fetch");
   if (!options.command) throw new UsageError("pick one of --seed, --sync, --status, --app-path, --install-launchd, --uninstall-launchd");
   for (const profile of [options.profile, ...options.profiles]) {
     if (!PROFILES.includes(profile)) throw new UsageError(`unknown profile ${profile}; use ${PROFILES.join(", ")}`);

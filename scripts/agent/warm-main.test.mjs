@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -71,6 +71,9 @@ function makeSnapshot(warmRoot, profile = "test", meta = {}) {
 function envFor(base) {
   return {
     ...process.env,
+    HOME: base,
+    CARGO_HOME: process.env.CARGO_HOME ?? path.join(homedir(), ".cargo"),
+    RUSTUP_HOME: process.env.RUSTUP_HOME ?? path.join(homedir(), ".rustup"),
     ARDIA_WARM_ROOT: path.join(base, "warm"),
     ARDIA_WARM_MAIN_APP: path.join(base, "warm-app", "main.app"),
     ARDIA_WARM_WORKTREE: path.join(base, "warm-worktree"),
@@ -433,7 +436,7 @@ test("the LaunchAgent is opt-in, runs --sync --app on an interval, and uninstall
   assert.equal(fs.existsSync(agentsDir), false);
   assert.deepEqual(calls, []);
   assert.match(dry.plist, new RegExp(`<string>${LAUNCHD_LABEL}</string>`));
-  assert.match(dry.plist, /<string>--sync<\/string>\s*<string>--profiles<\/string>\s*<string>test<\/string>\s*<string>--app<\/string>/);
+  assert.match(dry.plist, /<string>--sync<\/string>\s*<string>--profiles<\/string>\s*<string>test<\/string>\s*<string>--app<\/string>\s*<string>--latest<\/string>/);
   assert.match(dry.plist, /<key>StartInterval<\/key><integer>900<\/integer>/);
 
   assert.match(dry.plist, /<key>WorkingDirectory<\/key><string>[^<]+<\/string>/);
@@ -543,13 +546,12 @@ const originMain = spawnSync("git", ["-C", here, "rev-parse", "--verify", "--qui
 test("--sync run by absolute path from a folder outside Git finds the checkout from the script's own folder", { skip: (originMain.status !== 0 && "needs origin/main") || (!canLock && "needs lockf or flock") }, () => {
   const base = fresh("outside");
   const env = envFor(base);
-  makeSnapshot(env.ARDIA_WARM_ROOT, "test", { sha: originMain.stdout.trim() });
   const outside = fs.mkdtempSync(path.join(tmpdir(), "warm-outside-"));
   try {
     assert.notEqual(spawnSync("git", ["-C", outside, "rev-parse", "--git-dir"]).status, 0, "the folder is outside any checkout");
-    const run = spawnSync(process.execPath, [cli, "--sync", "--no-fetch", "--profiles", "test"], { cwd: outside, env, encoding: "utf8", timeout: 60_000 });
+    const run = spawnSync(process.execPath, [cli, "--sync", "--no-fetch", "--profiles", "test", "--min-free-gb", "1000000000"], { cwd: outside, env, encoding: "utf8", timeout: 60_000 });
     assert.equal(run.status, 0, run.stderr);
-    assert.match(run.stdout, /test already match origin\/main/);
+    assert.match(run.stdout, /skipping test: .+ below the 1000000000 GiB headroom/, "it got as far as reading free space, so it found the checkout, and it can never start a build");
   } finally {
     fs.rmSync(outside, { recursive: true, force: true });
   }
@@ -1105,4 +1107,54 @@ test("a stamp that can't be written fails the sync and names the snapshot and ap
   } finally {
     fs.rmSync = remove;
   }
+});
+
+test("--sync --latest runs origin/main's copy from the warm worktree, not the stale one it was started from", { skip: !canLock && "needs lockf or flock" }, () => {
+  const base = fresh("latest");
+  const env = envFor(base);
+  const { origin, main } = makeCargoRepo(base);
+  const stale = git(main, "rev-parse", "HEAD");
+  const newer = path.join(base, "newer");
+  git(base, "clone", "-q", origin, newer);
+  write(path.join(newer, "scripts", "agent", "warm-main"), "console.log(`NEWEST ${process.argv.slice(2).join(' ')}`);\nprocess.exit(7);\n");
+  git(newer, "add", "-A");
+  git(newer, "commit", "-qm", "newer");
+  git(newer, "push", "-q", "origin", "main");
+  const latest = () => spawnSync(process.execPath, [cli, "--sync", "--profiles", "test", "--app", "--latest"], { cwd: main, env, encoding: "utf8", timeout: 60_000 });
+
+  const busy = withKernelLock(path.join(env.ARDIA_WARM_ROOT, ".sync.lock"), latest);
+  assert.equal(busy.status, 0, busy.stderr);
+  assert.match(busy.stdout, /another sync of .+ is running/);
+  assert.equal(fs.existsSync(env.ARDIA_WARM_WORKTREE), false, "a running sync keeps its worktree");
+
+  const run = latest();
+  assert.equal(run.status, 7, run.stderr);
+  assert.match(run.stdout, /NEWEST --sync --profiles test --app --no-fetch\n/);
+  assert.equal(git(main, "rev-parse", "HEAD"), stale, "the main checkout itself isn't moved");
+  assert.equal(git(env.ARDIA_WARM_WORKTREE, "rev-parse", "HEAD"), git(newer, "rev-parse", "HEAD"));
+  for (const args of [["--sync", "--latest", "--no-fetch"], ["--status", "--latest"]]) assert.throws(() => parseArgs(args), UsageError);
+});
+
+test("--sync --latest refuses a warm worktree it didn't make, and fails when it can't fetch", { skip: !canLock && "needs lockf or flock" }, () => {
+  const base = fresh("latest-refuses");
+  const env = envFor(base);
+  const { origin, main } = makeCargoRepo(base);
+  const latest = () => spawnSync(process.execPath, [cli, "--sync", "--latest"], { cwd: main, env, encoding: "utf8", timeout: 60_000 });
+  write(path.join(env.ARDIA_WARM_WORKTREE, "thesis.md"), "mine");
+  const refused = latest();
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /refusing to check out over it/);
+  assert.equal(fs.readFileSync(path.join(env.ARDIA_WARM_WORKTREE, "thesis.md"), "utf8"), "mine");
+  fs.renameSync(origin, `${origin}.away`);
+  assert.equal(latest().status, 1, "a sync that can't fetch says so instead of running old code");
+});
+
+test("the CLI and every build these tests start see a home of their own, never the real build folders", () => {
+  const base = fresh("home");
+  const seen = spawnSync(process.execPath, ["-p", "os.homedir()"], { env: envFor(base), encoding: "utf8" }).stdout.trim();
+  assert.equal(seen, base);
+  const source = fs.readFileSync(fileURLToPath(import.meta.url), "utf8");
+  const envs = [...source.matchAll(/\[cli, "--sync"[^\n]*?\], \{([^\n]*?)encoding/g)].map((match) => match[1]);
+  assert.ok(envs.length >= 3);
+  for (const options of envs) assert.match(options, /\benv\b/, "each --sync run passes envFor's environment");
 });
