@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import xml.etree.ElementTree as ElementTree
 
@@ -16,6 +17,7 @@ recording run on GitHub's ubuntu-24.04 through scripts/agent/run --ci. The two r
 side by side, before in red on the left, after in green on the right.
 
   scripts/agent/film-android --scenario FILE --out VIDEO.mp4 [--before REF] [--api 29|35] [--dry-run]
+  scripts/agent/film-android --collect RUN --out VIDEO.mp4
 
 The after side is the working tree, uncommitted changes included. The before side is --before, a commit that is on
 GitHub (default: the merge base with origin/main). Every run starts from a fresh install with onboarding finished.
@@ -38,7 +40,10 @@ A step that fails on the after side, or a crash there, fails the run. On the bef
 the bug may be what stops it. A setting the before side doesn't have yet is skipped there. A screen that can't be read,
 a device command that fails and a recording that ends early (at 170 seconds) all count as failed steps.
 --api 29 is Android 10 with its original WebView 74; 35 is Android 15.
---dry-run checks the scenario and prints the plan without starting anything."""
+--dry-run checks the scenario and prints the plan without starting anything.
+
+--collect finishes a run whose local half was interrupted: RUN is the id or address of its GitHub run, printed when it
+starts. Its recordings are downloaded and stitched, and the result is the same as if it had never been interrupted."""
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUT = ROOT / "target/film-android"
@@ -379,6 +384,34 @@ def on_this_machine(options):
         return 2
     shutil.rmtree(OUT, ignore_errors=True)
     subprocess.run(list(map(str, command)), cwd=ROOT)
+    return report(options.out)
+
+
+def collect(options):
+    run = re.fullmatch(r"(?:https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/)?(\d+)(?:[/?#].*)?", options.collect)
+    if not run:
+        print(f"{options.collect!r} isn't a GitHub run", file=sys.stderr)
+        return 2
+    repository, run_id = run.groups()
+    with tempfile.TemporaryDirectory(prefix="film-android-") as fetched:
+        fetched = pathlib.Path(fetched)
+        asked = subprocess.run(["gh", "run", "download", run_id, "--pattern", "agent-check-*", "--dir", str(fetched), *(["--repo", repository] if repository else [])], cwd=ROOT, capture_output=True, text=True)
+        packed = next(fetched.rglob("artifact.tgz"), None)
+        if not packed:
+            print(f"run {run_id} has nothing to collect; it may still be running, or have failed: {asked.stderr.strip()}", file=sys.stderr)
+            return 1
+        (fetched / "unpacked").mkdir()
+        subprocess.run(["tar", "-xzf", str(packed), "-C", str(fetched / "unpacked")], check=True)
+        result = next((fetched / "unpacked").rglob("result.json"), None)
+        if not result or not {"before", "after", "failed"} <= set(json.loads(result.read_text())):
+            print(f"run {run_id} wasn't started by film-android", file=sys.stderr)
+            return 1
+        shutil.rmtree(OUT, ignore_errors=True)
+        shutil.copytree(result.parent, OUT)
+    return report(options.out)
+
+
+def report(video):
     if not (OUT / "result.json").is_file():
         print("the run sent nothing back", file=sys.stderr)
         return 1
@@ -393,14 +426,15 @@ def on_this_machine(options):
     if missing:
         print(f"no recording of the {' or the '.join(missing)} side, so there is nothing to stitch; logs are in {OUT.relative_to(ROOT)}", file=sys.stderr)
         return 1
-    stitch(OUT / "before.mp4", OUT / "after.mp4", pathlib.Path(options.out).resolve())
-    print(f"wrote {options.out}; screenshots and logs are in {OUT.relative_to(ROOT)}")
+    stitch(OUT / "before.mp4", OUT / "after.mp4", pathlib.Path(video).resolve())
+    print(f"wrote {video}; screenshots and logs are in {OUT.relative_to(ROOT)}")
     return 1 if result["after"] else 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scenario")
+    parser.add_argument("--collect")
     parser.add_argument("--out")
     parser.add_argument("--before")
     parser.add_argument("--api", choices=("29", "35"), default="35")
@@ -408,6 +442,12 @@ def main():
     parser.add_argument("--on-runner", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--steps", help=argparse.SUPPRESS)
     options = parser.parse_args()
+    if options.collect and not options.on_runner:
+        if options.scenario or not options.out:
+            parser.error("--collect takes --out and no --scenario")
+        if not shutil.which("ffmpeg"):
+            parser.error("film-android needs ffmpeg to stitch the two sides")
+        return collect(options)
     if not options.on_runner and not (options.scenario and (options.out or options.dry_run)):
         parser.error("--scenario and --out are needed")
     try:

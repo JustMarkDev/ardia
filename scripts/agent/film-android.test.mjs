@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -186,4 +186,56 @@ test("an unreadable crash log doesn't hide the step that failed", (t) => {
   assert.equal(problems.length, 2);
   assert.match(problems[0], /absent Example: .* is on screen/);
   assert.match(problems[1], /the crash log couldn't be read/);
+});
+
+function collected(t, run, files) {
+  const dir = mkdtempSync(join(tmpdir(), "film-android-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [bin, packed, old] = ["bin", "packed/film-android", "target/film-android"].map((name) => join(dir, name));
+  for (const folder of [bin, packed, old]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(old, "before.mp4"), "an older run's recording");
+  for (const [name, text] of Object.entries(files ?? {})) writeFileSync(join(packed, name), text);
+  const tools = {
+    gh: `echo "$*" > "${dir}/asked"\n[ "$3" = 42 ] || { echo "no artifacts" >&2; exit 1; }\nmkdir -p "$7/agent-check-x" && tar -czf "$7/agent-check-x/artifact.tgz" -C "${dir}/packed" film-android`,
+    ffprobe: "echo 5",
+    ffmpeg: 'cat "$5" "$7" > "${@: -1}"',
+  };
+  for (const [name, body] of Object.entries(tools)) writeFileSync(join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  const video = join(dir, "video.mp4");
+  const said = python(`import contextlib, io, json, os, pathlib
+os.environ["PATH"] = ${JSON.stringify(bin)} + ":" + os.environ["PATH"]
+film.ROOT = pathlib.Path(${JSON.stringify(dir)}); film.OUT = film.ROOT / "target/film-android"
+sys.argv = ["film-android", "--collect", ${JSON.stringify(run)}, "--out", ${JSON.stringify(video)}]
+with contextlib.redirect_stderr(io.StringIO()) as errors: status = film.main()
+sys.stdout.write("\\n" + json.dumps([status, errors.getvalue()]))`).split("\n").at(-1);
+  const [status, errors] = JSON.parse(said);
+  const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : null);
+  return { status, errors, video: read(video), kept: read(join(old, "before.mp4")), asked: read(join(dir, "asked")) };
+}
+
+test("a finished run is collected by its id or address, with the same verdict", (t) => {
+  const result = (after) => JSON.stringify({ before: ["the bug"], after, failed: null });
+  const sides = { "before.mp4": "before,", "after.mp4": "after" };
+  for (const run of ["42", "https://github.com/ardia-browser/ardia/actions/runs/42", "https://github.com/ardia-browser/ardia/actions/runs/42/job/7"]) {
+    const good = collected(t, run, { ...sides, "result.json": result([]) });
+    assert.deepEqual([good.status, good.video, good.kept], [0, "before,after", "before,"], good.errors);
+    assert.match(good.asked, /^run download 42 /);
+    assert.equal(good.asked.includes("--repo ardia-browser/ardia"), run.startsWith("https:"));
+  }
+  const bad = collected(t, "42", { ...sides, "result.json": result(["tap Tabs: nothing there"]) });
+  assert.deepEqual([bad.status, bad.video], [1, "before,after"]);
+  assert.match(bad.errors, /after: tap Tabs/);
+});
+
+test("a run with nothing to collect leaves the last recordings alone", (t) => {
+  const none = collected(t, "41");
+  assert.deepEqual([none.status, none.video, none.kept], [1, null, "an older run's recording"]);
+  assert.match(none.errors, /nothing to collect.*no artifacts/);
+  for (const files of [{ "other.txt": "" }, { "result.json": "{}" }]) {
+    const other = collected(t, "42", files);
+    assert.match(other.errors, /wasn't started by film-android/);
+    assert.equal(other.kept, "an older run's recording");
+  }
+  const wrong = collected(t, "latest");
+  assert.deepEqual([wrong.status, wrong.asked], [2, null]);
 });
