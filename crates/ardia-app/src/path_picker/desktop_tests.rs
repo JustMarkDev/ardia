@@ -155,3 +155,29 @@ fn a_hidden_instance_answers_window_confirmations_without_a_prompt() {
     );
     assert_eq!(block_on(reply), Ok(true));
 }
+
+#[test]
+fn a_question_nobody_waits_for_any_more_is_withdrawn() {
+    let app = app(false);
+    let question = ardia_ui::Confirmation {
+        title: "Remove?".to_owned(),
+        message: String::new(),
+        confirm: "Remove".to_owned(),
+        destructive: true,
+    };
+    let reply = app.ask_in_window_seen(&WindowId::new("w"), question);
+    let id = app
+        .take_effects()
+        .into_iter()
+        .find_map(|effect| match effect {
+            ShellEffect::Confirm(request) => Some(request.id),
+            _ => None,
+        })
+        .expect("a question for the shell");
+    app.poll_parked();
+    assert!(app.confirm_wanted(id));
+    drop(reply);
+    app.poll_parked();
+    assert!(!app.confirm_wanted(id));
+    block_on(app.confirm_unwanted(id));
+}

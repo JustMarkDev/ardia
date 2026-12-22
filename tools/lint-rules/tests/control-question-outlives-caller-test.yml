@@ -1,0 +1,16 @@
+id: control-question-outlives-caller
+valid:
+  - |
+    async fn delete(serving: &Serving, window: &WindowId) -> Result<Value, ControlError> {
+        let (c, yes) = ask_for_caller(serving, window, question(), outcome()).await?;
+        Ok(json!({ "deleted": yes }))
+    }
+invalid:
+  - |
+    fn delete(c: &AppCoordinator, window: &WindowId) {
+        let answer = c.ask_in_window_seen(window, question());
+    }
+  - |
+    fn delete(c: &AppCoordinator, window: &WindowId) {
+        let answer = c.ask_in_window(window, question());
+    }

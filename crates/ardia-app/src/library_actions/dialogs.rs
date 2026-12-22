@@ -1,6 +1,9 @@
+use std::task::Poll;
+
 use ardia_state::WindowId;
 use ardia_ui::{Confirmation, NativeMenuItem};
 use futures::channel::oneshot;
+use futures::future::{Either, select};
 
 use crate::coordinator::AppCoordinator;
 
@@ -106,7 +109,9 @@ impl AppCoordinator {
     }
 
     pub fn held_confirmations(&self) -> usize {
-        self.bridge.lock().confirm_hold.as_ref().map_or(0, Vec::len)
+        self.bridge.lock().confirm_hold.as_ref().map_or(0, |held| {
+            held.iter().filter(|answer| !answer.is_canceled()).count()
+        })
     }
 
     pub fn answer_held_confirmations(&self, yes: bool) {
@@ -163,7 +168,7 @@ impl AppCoordinator {
         window: &WindowId,
         question: Confirmation,
     ) -> oneshot::Receiver<Option<bool>> {
-        let (answer, reply) = oneshot::channel();
+        let (mut answer, reply) = oneshot::channel();
         let given = self.test_confirm_titled(&question, "Cancel").or_else(|| {
             let mut bridge = self.bridge.lock();
             let held = bridge.confirm_hold.as_mut()?;
@@ -173,11 +178,39 @@ impl AppCoordinator {
         });
         if let Some(given) = given {
             self.spawn_under(crate::counted::token(), async move {
-                let _ = answer.send(given.await.ok());
+                let given = match select(given, answer.cancellation()).await {
+                    Either::Left((given, _)) => given,
+                    Either::Right(_) => return,
+                };
+                let _ = answer.send(given.ok());
             });
             return reply;
         }
         self.prompt_in_window_seen(window, question, answer);
         reply
+    }
+
+    pub(crate) fn confirm_wanted(&self, id: u64) -> bool {
+        self.bridge
+            .lock()
+            .webkit
+            .confirms
+            .get(&id)
+            .is_some_and(|answer| !answer.is_canceled())
+    }
+
+    pub(crate) fn confirm_unwanted(&self, id: u64) -> impl Future<Output = ()> + use<> {
+        let weak = self.weak();
+        std::future::poll_fn(move |cx| {
+            weak.upgrade().map_or(Poll::Ready(()), |coordinator| {
+                coordinator
+                    .bridge
+                    .lock()
+                    .webkit
+                    .confirms
+                    .get_mut(&id)
+                    .map_or(Poll::Ready(()), |answer| answer.poll_canceled(cx))
+            })
+        })
     }
 }

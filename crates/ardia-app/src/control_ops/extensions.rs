@@ -5,10 +5,12 @@ use ardia_state::extension_rules::ExtensionInstallSource;
 use serde_json::{Value, json};
 
 use super::kit::{
-    EngineTarget, bad, didnt, engine_target, failed, later, no_window, now, or_done, refused, shown,
+    EngineTarget, ask_for_caller, bad, didnt, engine_target, failed, later, no_window, now,
+    or_done, refused, shown,
 };
 use super::schema;
 use super::table::{Done, SocketMethod, method};
+use super::targets::Serving;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
@@ -207,6 +209,7 @@ fn reload(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
 
 fn uninstall(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     let t = or_done!(engine_target(c, &p), done);
+    let serving = Serving::new(c, connection, "extensions.uninstall");
     let weak = c.weak();
     later(c, done, async move {
         let x = extension_of(&t, &p["id"]).await?;
@@ -230,25 +233,17 @@ fn uninstall(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             } else {
                 "Its data and settings will be removed too.".to_owned()
             };
-        let asked = c.ask_in_window_seen(
-            &window,
-            ardia_ui::host::Confirmation {
-                title: format!("Remove “{}”?", name_of(&x)),
-                message,
-                confirm: "Remove".into(),
-                destructive: true,
-            },
-        );
         drop(c);
-        let answer = asked.await.ok().flatten();
-        let c = still_serving(&weak, connection)?;
-        let Some(yes) = answer else {
-            return Err(super::kit::unseen(format!(
-                "{} wasn't removed",
-                name_of(&x)
-            )));
+        let question = ardia_ui::host::Confirmation {
+            title: format!("Remove “{}”?", name_of(&x)),
+            message,
+            confirm: "Remove".into(),
+            destructive: true,
         };
+        let unseen_outcome = format!("{} wasn't removed", name_of(&x));
+        let (c, yes) = ask_for_caller(&serving, &window, question, unseen_outcome).await?;
         if yes {
+            let _write = crate::request_ticket::admit_write()?;
             let id = x["id"].as_str().unwrap_or_default().to_owned();
             c.uninstall_extension(&window, &id);
             let _ = Services::new(t.engine.as_ref(), &t.dir)

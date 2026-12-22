@@ -4,9 +4,12 @@ use ardia_ui::host_data::SyncStatus;
 use ardia_ui::sync_api::{DeviceKind, RemoteProfile, SyncAction, SyncAnswer, SyncState};
 use serde_json::{Map, Value, json};
 
-use super::kit::{didnt, failed, later, no_window, now, or_done, profile_arg, refused, tab_of};
+use super::kit::{
+    ask_for_caller, didnt, failed, later, no_window, now, or_done, profile_arg, refused, tab_of,
+};
 use super::schema;
 use super::table::{Done, SocketMethod, method};
+use super::targets::Serving;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::sync_engine::ui_bridge;
@@ -515,23 +518,16 @@ fn remove_remote(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             profile.name
         ))));
     }
-    let answer = c.ask_in_window_seen(
-        &window,
-        ardia_ui::settings::sync_sheets::remove_profile_question(&profile.name),
-    );
+    let serving = Serving::new(c, connection, "sync.removeRemoteProfile");
     let weak = c.weak();
     later(c, done, async move {
-        let answer = answer.await.ok().flatten();
-        let c = upgraded(&weak)?;
-        if !c.program_control_on() || !c.control_connection_live(connection) {
-            return Err(failed(super::kit::STOPPED));
-        }
-        let Some(yes) = answer else {
-            return Err(super::kit::unseen(format!(
-                "{} wasn't removed from sync",
-                profile.name
-            )));
-        };
+        let (c, yes) = ask_for_caller(
+            &serving,
+            &window,
+            ardia_ui::settings::sync_sheets::remove_profile_question(&profile.name),
+            format!("{} wasn't removed from sync", profile.name),
+        )
+        .await?;
         if !yes {
             return Ok(
                 json!({ "removed": false, "remoteProfiles": remote_profiles_of(&current(&c)) }),

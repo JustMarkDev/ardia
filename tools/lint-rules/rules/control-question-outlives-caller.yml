@@ -1,0 +1,21 @@
+id: control-question-outlives-caller
+language: rust
+severity: error
+message: "a control socket method asks the person directly, so its question stays open after the program that asked disconnects or runs out of time"
+note: "Ask through control_ops::kit::ask_for_caller with the method's Serving. It takes the question away once the caller is gone and refuses a yes that comes later (#4615)."
+files:
+  - crates/ardia-app/src/control_ops/**
+ignores:
+  - crates/ardia-app/src/control_ops/kit.rs
+  - third_party/**
+rule:
+  all:
+    - kind: call_expression
+      has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          regex: '^(ask_in_window(_seen|_titled|_unless_unshown)?|ask_attached|ask_confirm(ation|_with)?)$'
+    - not:
+        matches: in-test-code

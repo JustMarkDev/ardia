@@ -1,6 +1,7 @@
 use ardia_state::WindowId;
 use ardia_ui::Confirmation;
 use futures::channel::oneshot;
+use futures::future::{Either, select};
 
 use crate::coordinator::AppCoordinator;
 use crate::path_picker::{PathRequest, Picked};
@@ -70,14 +71,18 @@ impl AppCoordinator {
         &self,
         window: &WindowId,
         question: Confirmation,
-        answer: oneshot::Sender<Option<bool>>,
+        mut answer: oneshot::Sender<Option<bool>>,
     ) {
         let Some(shown) = self.window_prompt(window, question, "Cancel") else {
             let _ = answer.send(None);
             return;
         };
         self.spawn_under(crate::counted::token(), async move {
-            let _ = answer.send(shown.await.ok());
+            let given = match select(shown, answer.cancellation()).await {
+                Either::Left((given, _)) => given,
+                Either::Right(_) => return,
+            };
+            let _ = answer.send(given.ok());
         });
     }
 

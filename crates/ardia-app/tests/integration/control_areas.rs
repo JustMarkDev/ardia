@@ -139,6 +139,24 @@ impl Rig {
         }
     }
 
+    fn ask_then_hang_up(&mut self, method: &str, params: Value) {
+        self.app.hold_confirmations();
+        let path = self._dir.path().join("ArdiaControl.sock");
+        let mut leaving = UnixStream::connect(path).expect("connect");
+        let line = json!({ "id": 1, "method": method, "params": params });
+        writeln!(leaving, "{line}").expect("write");
+        self.until("the question", |rig| {
+            (rig.app.held_confirmations() == 1).then_some(())
+        });
+        drop(leaving);
+        self.until("the question to close with its program", |rig| {
+            (rig.app.held_confirmations() == 0).then_some(())
+        });
+        self.app.answer_held_confirmations(true);
+        self.app.pump();
+        self.app.poll_parked();
+    }
+
     fn reply_answering(&mut self, method: &str, params: Value, yes: bool) -> Value {
         self.app.hold_confirmations();
         self.next_id += 1;
@@ -877,6 +895,12 @@ fn a_synced_profile_from_another_device_is_added_and_removed_through_the_socket(
         offered(&mut rig).as_deref(),
         Some(sync_id.as_str()),
         "Cancel keeps it"
+    );
+    rig.ask_then_hang_up("sync.removeRemoteProfile", json!({ "syncId": sync_id }));
+    assert_eq!(
+        offered(&mut rig).as_deref(),
+        Some(sync_id.as_str()),
+        "a yes for a program that left removes nothing"
     );
     let removed = rig.reply_answering(
         "sync.removeRemoteProfile",

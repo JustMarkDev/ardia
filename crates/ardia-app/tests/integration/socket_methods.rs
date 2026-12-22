@@ -2814,6 +2814,133 @@ fn a_request_that_runs_out_of_time_moves_nothing_even_when_its_reply_comes_late(
     staying.leave();
 }
 
+fn question_shows(r: &Running) -> bool {
+    r.app.held_confirmations() == 1
+}
+
+fn ask_then_hang_up(r: &Running, method: &str, params: Value) {
+    r.app.hold_confirmations();
+    let mut stream = UnixStream::connect(&r.path).unwrap();
+    writeln!(
+        stream,
+        "{}",
+        json!({ "id": 1, "method": method, "params": params })
+    )
+    .unwrap();
+    assert!(
+        wait_pumping(r, || question_shows(r), Duration::from_secs(10)),
+        "{method} asks first"
+    );
+    drop(stream);
+    assert!(
+        wait_pumping(r, || !question_shows(r), Duration::from_secs(10)),
+        "{method}'s question closes with the program that asked it"
+    );
+    r.app.answer_held_confirmations(true);
+    for _ in 0..5 {
+        pump(&r.app);
+        r.app.poll_parked();
+    }
+}
+
+fn work_profile(r: &Running) -> ardia_state::ProfileId {
+    let work = r
+        .app
+        .dispatch_action(Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        })
+        .unwrap()
+        .profile
+        .expect("a profile");
+    pump(&r.app);
+    work
+}
+
+#[test]
+fn a_profile_delete_question_closes_with_the_program_that_asked_it() {
+    let r = running();
+    let work = work_profile(&r);
+    ask_then_hang_up(
+        &r,
+        "profiles.delete",
+        json!({ "profile": work.to_string() }),
+    );
+    assert!(
+        r.app.store().snapshot().profiles.contains_key(&work),
+        "a yes for a program that left deletes nothing"
+    );
+}
+
+const REMOVABLE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn with_a_removable_extension() -> Running {
+    let engine = MockBrowserEngine::started();
+    engine.set_service_handler("ac_extensions_list", |_, _| {
+        Ok(json!({ "extensions": [
+            { "id": REMOVABLE, "name": "Alpha", "enabled": true, "mayModify": true }
+        ] }))
+    });
+    running_on(engine)
+}
+
+fn uninstalls(r: &Running) -> usize {
+    r.engine
+        .calls()
+        .into_iter()
+        .filter(|call| {
+            matches!(call, ardia_engine::mock::MockCall::Service { name, .. } if name.contains("uninstall"))
+        })
+        .count()
+}
+
+#[test]
+fn an_extension_uninstall_question_closes_with_the_program_that_asked_it() {
+    let r = with_a_removable_extension();
+    r.main_window();
+    ask_then_hang_up(&r, "extensions.uninstall", json!({ "id": REMOVABLE }));
+    assert_eq!(
+        uninstalls(&r),
+        0,
+        "a yes for a program that left removes nothing"
+    );
+}
+
+#[test]
+fn an_extension_uninstall_confirmed_after_its_deadline_removes_nothing() {
+    let r = with_a_removable_extension();
+    r.main_window();
+    r.app.hold_confirmations();
+    let staying = calling_and_staying(
+        r.path.clone(),
+        "extensions.uninstall",
+        json!({ "id": REMOVABLE }),
+    );
+    assert!(wait_pumping(
+        &r,
+        || question_shows(&r),
+        Duration::from_secs(10)
+    ));
+    r.advance(Duration::from_secs(600));
+    r.app.answer_held_confirmations(true);
+    let reply = staying.reply_while_pumping(&r);
+    assert_eq!(
+        error(&reply),
+        (
+            "failed".into(),
+            ardia_app::control_protocol::NO_ANSWER_IN_TIME.into()
+        ),
+        "{reply}"
+    );
+    assert_eq!(
+        uninstalls(&r),
+        0,
+        "a yes that comes after the socket gave up removes nothing"
+    );
+    staying.leave();
+}
+
 #[test]
 fn a_profile_delete_confirmed_after_its_deadline_deletes_nothing() {
     let r = running();

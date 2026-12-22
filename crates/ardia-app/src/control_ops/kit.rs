@@ -1,10 +1,15 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use ardia_state::BrowserState;
+use ardia_state::WindowId;
 use ardia_state::tabs::Tab;
 use ardia_state::windows::BrowserWindow;
+use ardia_ui::Confirmation;
+use futures::future::{Either, select};
 use serde_json::Value;
 
+use super::targets::{Serving, timer};
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -182,6 +187,36 @@ pub fn act(c: &AppCoordinator, action: ardia_state::Action) -> Result<(), Contro
 
 pub fn engine_failed(error: impl std::fmt::Display) -> ControlError {
     failed(error.to_string())
+}
+
+const CALLER_POLL: Duration = Duration::from_millis(50);
+
+fn still_asking(serving: &Serving) -> Result<Arc<AppCoordinator>, ControlError> {
+    let _in_time = crate::request_ticket::admit_write()?;
+    serving.still()
+}
+
+pub async fn ask_for_caller(
+    serving: &Serving,
+    window: &WindowId,
+    question: Confirmation,
+    unseen_outcome: String,
+) -> Result<(Arc<AppCoordinator>, bool), ControlError> {
+    let mut reply = still_asking(serving)?.ask_in_window_seen(window, question);
+    let answer = loop {
+        match select(&mut reply, timer(CALLER_POLL)).await {
+            Either::Left((answer, _)) => break answer,
+            Either::Right((Err(_), _)) => break (&mut reply).await,
+            Either::Right((Ok(()), _)) => {
+                still_asking(serving)?;
+            }
+        }
+    };
+    let coordinator = still_asking(serving)?;
+    match answer.ok().flatten() {
+        Some(yes) => Ok((coordinator, yes)),
+        None => Err(unseen(unseen_outcome)),
+    }
 }
 
 macro_rules! or_done {

@@ -1,6 +1,7 @@
 use ardia_state::WindowId;
 use ardia_ui::Confirmation;
 use futures::channel::oneshot;
+use futures::future::{Either, select};
 
 use crate::coordinator::AppCoordinator;
 use crate::path_picker::{PathRequest, Picked};
@@ -91,7 +92,7 @@ impl AppCoordinator {
         unshown: bool,
         answer: oneshot::Sender<bool>,
     ) {
-        let shown = self.confirm_alert(window, &question, cancel);
+        let shown = self.confirm_alert(window, &question, cancel, None);
         self.spawn_under(crate::counted::token(), async move {
             let _ = answer.send(shown.await.map_or(unshown, |choice| choice.chose(0)));
         });
@@ -101,13 +102,31 @@ impl AppCoordinator {
         &self,
         window: &WindowId,
         question: Confirmation,
-        answer: oneshot::Sender<Option<bool>>,
+        mut answer: oneshot::Sender<Option<bool>>,
     ) {
-        let shown = self.confirm_alert(window, &question, "Cancel");
+        use ardia_engine::macos::dialogs::Alert;
+        let tag = {
+            let mut bridge = self.bridge.lock();
+            bridge.webkit.next_confirm += 1;
+            format!("withdrawable-question-{}", bridge.webkit.next_confirm)
+        };
+        let shown = self.confirm_alert(window, &question, "Cancel", Some(&tag));
+        let request = shown.request();
         self.spawn_under(crate::counted::token(), async move {
+            let given = match select(shown, answer.cancellation()).await {
+                Either::Left((given, _)) => given,
+                Either::Right(((), shown)) => {
+                    if let Some(request) = request
+                        && let Err(problem) = Alert::take_away(request)
+                    {
+                        log::debug!("the question had closed by itself: {problem}");
+                    }
+                    drop(shown.await);
+                    return;
+                }
+            };
             let _ = answer.send(
-                shown
-                    .await
+                given
                     .ok()
                     .filter(|choice| choice.shown)
                     .map(|choice| choice.chose(0)),
@@ -143,6 +162,7 @@ impl AppCoordinator {
         window: &WindowId,
         question: &Confirmation,
         cancel: &str,
+        withdrawable_as: Option<&str>,
     ) -> ardia_engine::Reply<ardia_engine::macos::dialogs::AlertResponse> {
         use ardia_engine::macos::dialogs::Alert;
         let mut alert = Alert::confirm(
@@ -153,6 +173,9 @@ impl AppCoordinator {
         );
         if question.destructive {
             alert = alert.destructive();
+        }
+        if let Some(tag) = withdrawable_as {
+            alert = alert.dismissable_as(tag);
         }
         let parent = self
             .config
