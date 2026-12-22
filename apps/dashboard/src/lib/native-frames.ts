@@ -1,4 +1,4 @@
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const IMAGE_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{40})$/;
 const OFFSET = /^0x[0-9a-f]{1,13}$/;
 
 export type NativeFrame = { raw: string; image: string; uuid: string | null; offset: number | null };
@@ -25,7 +25,7 @@ export function imageUuids(imagesJson: string): Map<string, string> {
   for (const entry of list as { name?: unknown; uuid?: unknown }[]) {
     const name = typeof entry?.name === "string" ? entry.name : "";
     const uuid = typeof entry?.uuid === "string" ? entry.uuid.toLowerCase() : "";
-    if (!name || !UUID.test(uuid) || ambiguous.has(name)) continue;
+    if (!name || !IMAGE_ID.test(uuid) || ambiguous.has(name)) continue;
     if (!images.has(name)) images.set(name, uuid);
     else if (images.get(name) !== uuid) {
       images.delete(name);

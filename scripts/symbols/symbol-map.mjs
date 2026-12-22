@@ -1,17 +1,18 @@
 import { spawnSync } from "node:child_process";
+import { elfFunctions, isElf, readElf } from "./elf.mjs";
+import { IMAGE_ID } from "./frames.mjs";
 import { functionSymbols, imageFor } from "./macho.mjs";
 
 const MAP_HEADER = "# ardia-symbol-map 1";
 const MAP_SOURCES = new Set(["dsym", "match"]);
 
 const SWIFT = /^(\$[sSe]|_T0)/;
-const CXX = /^_Z/;
+const CXX_OR_RUST = /^_[ZR]/;
 const CXX_BLOCK = /^__(_Z.*)_block_invoke(?:_\d+)?$/;
 const FOLDED = " (identical code folded)";
 
-function machoName(name) {
-  return name.startsWith("_") ? name.slice(1) : name;
-}
+const machoName = (name) => (name.startsWith("_") ? name.slice(1) : name);
+const elfName = (name) => name;
 
 function runDemangler(candidates, names) {
   for (const [command, args] of candidates) {
@@ -28,12 +29,12 @@ const DEMANGLERS = {
   cxx: [["c++filt", []], ["llvm-cxxfilt", []], ["xcrun", ["c++filt"]]],
 };
 
-export function demangle(names, demanglers = DEMANGLERS) {
-  const plain = names.map(machoName);
+export function demangle(names, demanglers = DEMANGLERS, sourceName = machoName) {
+  const plain = names.map(sourceName);
   const out = plain.slice();
   const groups = [
     ["swift", (i) => SWIFT.test(plain[i]), (i) => plain[i]],
-    ["cxx", (i) => CXX.test(plain[i]) || CXX_BLOCK.test(plain[i]), (i) => plain[i].match(CXX_BLOCK)?.[1] ?? plain[i]],
+    ["cxx", (i) => CXX_OR_RUST.test(plain[i]) || CXX_BLOCK.test(plain[i]), (i) => plain[i].match(CXX_BLOCK)?.[1] ?? plain[i]],
   ];
   for (const [kind, wanted, input] of groups) {
     const indexes = plain.flatMap((_, i) => (wanted(i) ? [i] : []));
@@ -50,14 +51,14 @@ export function demangle(names, demanglers = DEMANGLERS) {
 }
 
 export function buildMap(buffer, uuid, { demanglers } = {}) {
-  const found = imageFor(buffer, uuid);
-  if (!found) throw new Error(`no slice of this file has the UUID ${uuid}`);
-  const { slice, image } = found;
-  if (image.base == null || !image.text) throw new Error("the image has no __TEXT,__text section");
+  const elf = isElf(buffer);
+  const { slice, image } = (elf ? { slice: buffer, image: readElf(buffer) } : imageFor(buffer, uuid)) ?? {};
+  if (!image || (elf && image.uuid !== uuid)) throw new Error(`no slice of this file has the UUID ${uuid}`);
+  if (image.base == null || !image.text) throw new Error("the image has no code section");
   const rank = (symbol) => (symbol.name.startsWith("<") ? 0 : 2) + (symbol.external ? 1 : 0);
   const textEnd = image.text.addr + image.text.size;
   const byAddress = new Map();
-  for (const symbol of functionSymbols(slice, image)) {
+  for (const symbol of (elf ? elfFunctions : functionSymbols)(slice, image)) {
     if (symbol.address < image.text.addr || symbol.address >= textEnd) continue;
     const held = byAddress.get(symbol.address);
     if (held) held.push(symbol);
@@ -65,7 +66,7 @@ export function buildMap(buffer, uuid, { demanglers } = {}) {
   }
   const starts = [...byAddress.keys()].sort((a, b) => a - b);
   const unique = [...new Set([...byAddress.values()].flat().map((s) => s.name))];
-  const demangled = new Map(demangle(unique, demanglers).map((name, i) => [unique[i], name]));
+  const demangled = new Map(demangle(unique, demanglers, elf ? elfName : machoName).map((name, i) => [unique[i], name]));
   const names = starts.map((address) => {
     const symbols = byAddress.get(address);
     const best = symbols.reduce((a, b) => (rank(b) > rank(a) ? b : a));
@@ -76,7 +77,7 @@ export function buildMap(buffer, uuid, { demanglers } = {}) {
   });
   const entries = starts.map((address, i) => ({
     start: address - image.base,
-    end: (i + 1 < starts.length ? starts[i + 1] : textEnd) - image.base,
+    end: Math.min(i + 1 < starts.length ? starts[i + 1] : textEnd, Math.max(...byAddress.get(address).map((s) => s.end ?? textEnd))) - image.base,
     name: names[i],
   }));
   return { uuid: image.uuid, arch: image.arch, source: "dsym", textStart: image.text.addr - image.base, textEnd: textEnd - image.base, entries };
@@ -91,14 +92,13 @@ export function serializeMap(map) {
 }
 
 const HEX = /^[0-9a-f]{1,16}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function parseMap(text) {
   const lines = text.split("\n");
   const head = lines[0]?.split(" ") ?? [];
   if (head.length !== 8 || head.slice(0, 3).join(" ") !== MAP_HEADER) throw new Error("not an Ardia symbol map");
   const [, , , uuid, arch, source, textStart, textEnd] = head;
-  if (!UUID.test(uuid) || !HEX.test(textStart) || !HEX.test(textEnd) || !MAP_SOURCES.has(source) || parseInt(textEnd, 16) <= parseInt(textStart, 16)) throw new Error("the symbol map's header is malformed");
+  if (!IMAGE_ID.test(uuid) || !HEX.test(textStart) || !HEX.test(textEnd) || !MAP_SOURCES.has(source) || parseInt(textEnd, 16) <= parseInt(textStart, 16)) throw new Error("the symbol map's header is malformed");
   const entries = [];
   let previousEnd = 0;
   for (const line of lines.slice(1)) {

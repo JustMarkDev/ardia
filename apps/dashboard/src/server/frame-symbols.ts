@@ -1,12 +1,11 @@
-import { frameKey, unnamed, type FrameNames, type NativeFrame } from "../lib/native-frames";
+import { frameKey, IMAGE_ID, unnamed, type FrameNames, type NativeFrame } from "../lib/native-frames";
 import { count, triageDatabase, triageRows, TriageNotConfigured } from "./triage/connection";
 
 const MAX_FRAMES = 4000;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function frameNamesSql(db: string, wanted: { uuid: string; offset: number }[]): string | null {
   if (!/^\w+$/.test(db)) return null;
-  const valid = wanted.filter((w) => UUID.test(w.uuid) && Number.isSafeInteger(w.offset) && w.offset >= 0).slice(0, MAX_FRAMES);
+  const valid = wanted.filter((w) => IMAGE_ID.test(w.uuid) && Number.isSafeInteger(w.offset) && w.offset >= 0).slice(0, MAX_FRAMES);
   if (!valid.length) return null;
   const uuids = [...new Set(valid.map((w) => `'${w.uuid}'`))].join(", ");
   const offsets = [...new Set(valid.map((w) => w.offset))].join(", ");

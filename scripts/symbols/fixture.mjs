@@ -106,3 +106,44 @@ export const words = (list) => {
   list.forEach((w, i) => b.writeUInt32LE(w >>> 0, i * 4));
   return b;
 };
+
+export function elf({ id, base = 0, textAddr = base + 0x1000, textSize, symbols = [], machine = 62 }) {
+  const strings = [0];
+  const table = Buffer.alloc((symbols.length + 1) * 24);
+  symbols.forEach((s, i) => {
+    const at = (i + 1) * 24;
+    table.writeUInt32LE(strings.length, at);
+    table[at + 4] = s.info ?? 0x12;
+    table.writeUInt16LE(s.section ?? 2, at + 6);
+    table.writeBigUInt64LE(BigInt(s.address), at + 8);
+    table.writeBigUInt64LE(BigInt(s.size ?? 0), at + 16);
+    strings.push(...Buffer.from(s.name, "utf8"), 0);
+  });
+  const note = Buffer.concat([words([4, id.length / 2, 3]), Buffer.from("GNU\0"), Buffer.from(id, "hex")]);
+  const noteAt = 64 + 2 * 56;
+  const tableAt = align(noteAt + note.length, 8);
+  const stringsAt = tableAt + table.length;
+  const sectionsAt = align(stringsAt + strings.length, 8);
+  const buffer = Buffer.alloc(sectionsAt + 5 * 64);
+  buffer.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+  buffer.writeUInt16LE(machine, 18);
+  buffer.writeBigUInt64LE(64n, 32);
+  buffer.writeBigUInt64LE(BigInt(sectionsAt), 40);
+  [56, 2, 64, 5].forEach((value, i) => buffer.writeUInt16LE(value, 54 + i * 2));
+  [textAddr, base].forEach((addr, i) => {
+    buffer.writeUInt32LE(1, 64 + i * 56);
+    buffer.writeBigUInt64LE(BigInt(addr), 64 + i * 56 + 16);
+  });
+  const sections = [[], [7, 2, base + noteAt, noteAt, note.length, 0, 0], [8, 6, textAddr, 0, textSize, 0, 0], [2, 0, 0, tableAt, table.length, 4, 24], [3, 0, 0, stringsAt, strings.length, 0, 0]];
+  sections.forEach(([type = 0, flags = 0, addr = 0, offset = 0, size = 0, link = 0, entry = 0], i) => {
+    const at = sectionsAt + i * 64;
+    buffer.writeUInt32LE(type, at + 4);
+    [flags, addr, offset, size].forEach((value, k) => buffer.writeBigUInt64LE(BigInt(value), at + 8 + k * 8));
+    buffer.writeUInt32LE(link, at + 40);
+    buffer.writeBigUInt64LE(BigInt(entry), at + 56);
+  });
+  note.copy(buffer, noteAt);
+  table.copy(buffer, tableAt);
+  Buffer.from(strings).copy(buffer, stringsAt);
+  return buffer;
+}

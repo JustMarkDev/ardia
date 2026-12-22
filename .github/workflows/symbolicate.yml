@@ -36,8 +36,14 @@ jobs:
       - name: Secrets
         id: secrets
         run: |
-          if [ -z "$CLICKHOUSE_URL" ] || [ -z "$CLICKHOUSE_PASSWORD" ] || [ -z "$TRIAGE_CLICKHOUSE_PASSWORD" ]; then
-            echo "::notice::TELEMETRY_CLICKHOUSE_URL, TELEMETRY_CLICKHOUSE_READER_PASSWORD and TELEMETRY_CLICKHOUSE_SANDBOX_PASSWORD aren't all set, so frames aren't named (.agents/guides/symbolication.md)"
+          missing=""
+          [ -n "$CLICKHOUSE_URL" ] || missing="$missing TELEMETRY_CLICKHOUSE_URL"
+          [ -n "$CLICKHOUSE_PASSWORD" ] || missing="$missing TELEMETRY_CLICKHOUSE_READER_PASSWORD"
+          [ -n "$TRIAGE_CLICKHOUSE_PASSWORD" ] || missing="$missing TELEMETRY_CLICKHOUSE_SANDBOX_PASSWORD"
+          if [ -n "$missing" ]; then
+            why="Skipped: no crash or freeze frames were named, because these repository secrets aren't set:$missing (.agents/guides/symbolication.md)"
+            echo "::warning title=No frames named::$why"
+            printf '### No frames named\n\n%s\n' "$why" >>"$GITHUB_STEP_SUMMARY"
             echo "ready=false" >>"$GITHUB_OUTPUT"
           else
             echo "ready=true" >>"$GITHUB_OUTPUT"
@@ -64,8 +70,8 @@ jobs:
         run: |
           command -v swift-demangle >/dev/null || echo "::notice::no swift-demangle on this runner: Swift names stay mangled"
           node scripts/symbolicate-frames.mjs --days "$DAYS" $DRY_RUN
-      - if: always() && steps.secrets.outputs.ready == 'true' && hashFiles('dist/frame-symbols/maps/*.map.gz') != ''
+      - if: always() && steps.secrets.outputs.ready == 'true' && hashFiles('dist/frame-symbols/maps/*') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: dist/frame-symbols/maps
-          key: frame-symbols-${{ hashFiles('dist/frame-symbols/maps/*.map.gz') }}
+          key: frame-symbols-${{ hashFiles('dist/frame-symbols/maps/*') }}

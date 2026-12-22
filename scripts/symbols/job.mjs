@@ -1,11 +1,10 @@
-import { frameKey, wantedFrames } from "./frames.mjs";
+import { frameKey, IMAGE_ID, wantedFrames } from "./frames.mjs";
 import { lookupFrame } from "./symbol-map.mjs";
 
 export const TABLE = "ardia_frame_symbols";
 export const RETRY_MISSING_MS = 24 * 60 * 60_000;
 export const KNOWN_CHUNK = 4500;
 const RECHECKED = new Set(["none", "outside", "match"]);
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const IDENTIFIER = /^\w+$/;
 
 const createTable = (db) => `CREATE TABLE IF NOT EXISTS ${db}.${TABLE}
@@ -34,7 +33,7 @@ FORMAT JSONEachRow`;
 
 export function knownSql(db, uuids, offsets = []) {
   if (!IDENTIFIER.test(db)) throw new Error("the sandbox database must be a plain identifier");
-  const list = [...new Set(uuids.filter((u) => typeof u === "string" && UUID.test(u)))].map((u) => `'${u}'`).join(", ");
+  const list = [...new Set(uuids.filter((u) => typeof u === "string" && IMAGE_ID.test(u)))].map((u) => `'${u}'`).join(", ");
   const at = [...new Set(offsets.filter((o) => Number.isSafeInteger(o) && o >= 0))].join(", ");
   return `SELECT uuid, offset, source, symbol, symbol_offset, toUnixTimestamp64Milli(resolved_at) AS at FROM ${db}.${TABLE} FINAL WHERE uuid IN (${list || "''"}) AND offset IN (${at || "0"}) FORMAT JSONEachRow`;
 }

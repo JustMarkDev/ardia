@@ -1,4 +1,5 @@
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const BUILD_ID = /^[0-9a-f]{40}$/;
+export const IMAGE_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{40})$/;
 const OFFSET = /^0x[0-9a-f]{1,13}$/;
 const IMAGE = /^[A-Za-z0-9 ._()+-]{1,64}$/;
 
@@ -18,7 +19,7 @@ export function imageUuids(imagesJson) {
   for (const entry of list) {
     const name = typeof entry?.name === "string" ? entry.name : "";
     const uuid = typeof entry?.uuid === "string" ? entry.uuid.toLowerCase() : "";
-    if (!IMAGE.test(name) || !UUID.test(uuid) || ambiguous.has(name)) continue;
+    if (!IMAGE.test(name) || !IMAGE_ID.test(uuid) || ambiguous.has(name)) continue;
     if (!images.has(name)) images.set(name, uuid);
     else if (images.get(name) !== uuid) {
       images.delete(name);

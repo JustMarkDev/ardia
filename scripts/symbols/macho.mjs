@@ -19,7 +19,7 @@ const cString = (buffer, start) => {
   return buffer.toString("utf8", start, end < 0 ? buffer.length : end);
 };
 
-const tableString = (buffer, start, limit) => {
+export const tableString = (buffer, start, limit) => {
   const end = buffer.subarray(0, limit).indexOf(0, start);
   return end < 0 ? null : buffer.toString("utf8", start, end);
 };

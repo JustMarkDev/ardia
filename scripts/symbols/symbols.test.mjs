@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { gzipSync } from "node:zlib";
-import { fat, machO, words } from "./fixture.mjs";
+import { elf, fat, machO, words } from "./fixture.mjs";
 import { crashFrames, frameOffset, freezeFrames, imageUuids, nativeFrames, wantedFrames } from "./frames.mjs";
 import { clickhouse, KNOWN_CHUNK, knownSql, plan, resolve, RETRY_MISSING_MS, run } from "./job.mjs";
 import { functionStarts, functionSymbols, imageFor, parseImage } from "./macho.mjs";
-import { parseUuids, SymbolStore } from "./releases.mjs";
+import { parseBuildIds, parseUuids, SymbolStore } from "./releases.mjs";
 import { functionsOf, maskedWords, nameStripped, parseObjc } from "./stripped.mjs";
 import { buildMap, demangle, lookup, lookupFrame, parseMap, serializeMap } from "./symbol-map.mjs";
 
@@ -534,4 +534,194 @@ test("a call clobbers the caller-saved page registers but not the callee-saved o
   assert.deepEqual(afterCall(19, 4), afterCall(19, 8), "x19 survives the call");
   const map = buildMap(appBinary(), APP_UUID, { demanglers: NO_DEMANGLERS });
   assert.throws(() => parseMap(serializeMap({ ...map, textStart: 0x2000, textEnd: 0x1000 })), /header/);
+});
+
+const LINUX_APP = "913a1f372b0ed53ddff80cac48214894d582c545";
+const LINUX_ENGINE = "175da4c38fff64bf243a8fc820fdfbea57fbde7d";
+const LINUX_OTHER = "75afc5bf26a5d1b6db4abbc5de821ac7d0350517";
+const debugPath = (id) => `.build-id/${id.slice(0, 2)}/${id.slice(2)}.debug`;
+
+function linuxLibrary(id = LINUX_APP, options = {}) {
+  return elf({
+    id,
+    textSize: 0x400,
+    symbols: [
+      { name: "ardia_start", address: 0x1000, size: 0x40 },
+      { name: "_RNvCs1_5ardia5panic", address: 0x1040, size: 0x20, info: 0x02 },
+      { name: "_ZN4base5ValueD2Ev", address: 0x1060, size: 0x40 },
+      { name: "folded_a", address: 0x1100, size: 0x10 },
+      { name: "folded_b", address: 0x1100, size: 0x10 },
+      { name: "unsized_asm", address: 0x1200 },
+      { name: "a_label", address: 0x1010, info: 0x10 },
+      { name: "a_variable", address: 0x1020, size: 8, info: 0x11 },
+      { name: "undefined", address: 0, section: 0 },
+    ],
+    ...options,
+  });
+}
+
+function pack(name, files, options = "-cJf") {
+  const from = join(scratch, `pack-${name}`);
+  mkdirSync(from, { recursive: true });
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(from, path)), { recursive: true });
+    if (typeof content === "string") symlinkSync(content, join(from, path));
+    else writeFileSync(join(from, path), content);
+  }
+  const archive = join(scratch, name);
+  const { status, stderr } = spawnSync("tar", [options, archive, "-C", from, ...Object.keys(files)], { encoding: "utf8" });
+  assert.equal(status, 0, stderr);
+  return readFileSync(archive);
+}
+
+function github(releases, assets) {
+  const fetched = [];
+  const fetch = async (url) => {
+    const u = decodeURIComponent(String(url));
+    if (u.startsWith("https://api.github.com/")) return new Response(JSON.stringify(u.endsWith("page=1") ? releases : []), { status: 200 });
+    fetched.push(u.split("/").at(-1));
+    const key = Object.keys(assets).find((name) => u.endsWith(`/${name}`));
+    return key ? new Response(assets[key], { status: 200 }) : new Response("missing", { status: 404 });
+  };
+  return { fetch, fetched };
+}
+
+const linuxCrash = (images, offsets) => ({
+  kind: "crash",
+  images: JSON.stringify(Object.entries(images).map(([name, uuid]) => ({ name, uuid }))),
+  frames: JSON.stringify([{ stacktrace: { frames: offsets.map(([module, image_offset]) => ({ module, image_offset })) } }]),
+});
+
+test("a Linux debug file names offsets from its lowest load address, by its own build ID", () => {
+  for (const base of [0, 0x200000]) {
+    const file = elf({ id: LINUX_APP, base, textSize: 0x100, machine: 183, symbols: [{ name: "first", address: base + 0x1000, size: 0x40 }, { name: "last", address: base + 0x1080, size: 0x20 }] });
+    const map = buildMap(file, LINUX_APP, { demanglers: NO_DEMANGLERS });
+    assert.deepEqual([map.uuid, map.arch, map.source, map.textStart, map.textEnd], [LINUX_APP, "arm64", "dsym", 0x1000, 0x1100]);
+    assert.deepEqual(lookup(map, 0x1010), { name: "first", delta: 0x10 });
+    assert.equal(lookup(map, 0x1050), null, "a gap after a sized function isn't that function");
+    assert.deepEqual(lookup(map, 0x109f), { name: "last", delta: 0x1f });
+    assert.equal(lookup(map, 0x10a0), null);
+    assert.deepEqual(parseMap(serializeMap(map)), map);
+  }
+  const map = buildMap(linuxLibrary(), LINUX_APP, { demanglers: NO_DEMANGLERS });
+  assert.deepEqual(map.entries.map((e) => e.name), ["ardia_start", "_RNvCs1_5ardia5panic", "_ZN4base5ValueD2Ev", "folded_a (identical code folded)", "unsized_asm"]);
+  assert.deepEqual(lookup(map, 0x13ff), { name: "unsized_asm", delta: 0x1ff });
+  assert.throws(() => buildMap(linuxLibrary(), LINUX_OTHER), /no slice of this file has the UUID/);
+});
+
+test("Rust and C++ names from Linux and the Mac both reach the demangler whole", () => {
+  const echo = join(scratch, "elf-cxx");
+  writeFileSync(echo, '#!/bin/sh\nwhile IFS= read -r line; do echo "cxx:$line"; done\n');
+  chmodSync(echo, 0o755);
+  const demanglers = { swift: [], cxx: [[echo, []]] };
+  assert.deepEqual(buildMap(linuxLibrary(), LINUX_APP, { demanglers }).entries.slice(0, 3).map((e) => e.name), ["ardia_start", "cxx:_RNvCs1_5ardia5panic", "cxx:_ZN4base5ValueD2Ev"]);
+  assert.deepEqual(demangle(["__RNvCs1_5ardia5panic", "__ZN4base5ValueD2Ev"], demanglers), ["cxx:_RNvCs1_5ardia5panic", "cxx:_ZN4base5ValueD2Ev"]);
+});
+
+test("a Linux return address names the call before it", () => {
+  const frames = [["ardia", "0x1060"], ["ardia", "0x1060"], ["ardia", "0x1100"]];
+  const linux = wantedFrames([linuxCrash({ ardia: LINUX_APP }, frames.slice(1))]);
+  assert.deepEqual(linux, [{ image: "ardia", uuid: LINUX_APP, offset: 0x1060, returns: true }, { image: "ardia", uuid: LINUX_APP, offset: 0x1100 }]);
+  const maps = new Map([[LINUX_APP, buildMap(linuxLibrary(), LINUX_APP, { demanglers: NO_DEMANGLERS })]]);
+  assert.deepEqual(resolve(linux, maps, 0).map((r) => [r.symbol, r.symbol_offset]), [["_RNvCs1_5ardia5panic", 0x20], ["folded_a (identical code folded)", 0]]);
+});
+
+test("a damaged or truncated ELF file is refused", () => {
+  const whole = linuxLibrary();
+  const damaged = (change) => {
+    const copy = Buffer.from(whole);
+    change(copy, Number(copy.readBigUInt64LE(40)));
+    return () => buildMap(copy, LINUX_APP, { demanglers: NO_DEMANGLERS });
+  };
+  for (const length of [5, 63, 200, whole.length - 1]) assert.throws(() => buildMap(whole.subarray(0, length), LINUX_APP), /ELF/, `${length} bytes`);
+  assert.throws(damaged((b) => (b[4] = 1)), /64-bit little-endian/);
+  assert.throws(damaged((b) => b.writeUInt16LE(8, 58)), /bad entry size/);
+  assert.throws(damaged((b, at) => b.writeBigUInt64LE(1n << 40n, at + 3 * 64 + 32)), /symbol table runs past/);
+  assert.throws(damaged((b, at) => b.writeBigUInt64LE(8n, at + 3 * 64 + 56)), /bad entry size/);
+  assert.throws(damaged((b, at) => b.writeUInt32LE(99, at + 3 * 64 + 40)), /no symbol table/);
+  assert.throws(damaged((b, at) => b.writeUInt32LE(1, at + 64 + 4)), /no slice of this file/);
+});
+
+test("end to end: Linux frames are named from the app's archive and the engine its release shipped, each downloaded once", { skip: !haveXz && "needs tar and xz" }, async () => {
+  const app = "Ardia-0.2.53-nightly.4-linux-x64-symbols.tar.xz";
+  const engine = "ArdiaCore-87710368d9fc-linux-x64-symbols.tar.xz";
+  const row = (key) => `${key}${"0".repeat(28)}\tengine-${key}\t${"1".repeat(64)}\n`;
+  const { fetch, fetched } = github([{ tag_name: "v0.2.53-nightly.4", assets: [{ name: app }] }, { tag_name: "v0.2.52", assets: [{ name: "Ardia-0.2.52-linux-x64.deb" }] }], {
+    [`v0.2.53-nightly.4/${app}`]: pack(app, { [debugPath(LINUX_APP)]: linuxLibrary() }),
+    [`engine-87710368d9fc/${engine}`]: pack(engine, { [`ardiacore-linux-x64-symbols/${debugPath(LINUX_ENGINE)}`]: linuxLibrary(LINUX_ENGINE) }),
+    "v0.2.53-nightly.4/packages/ardiacore/prebuilt-engines-linux.tsv": row("493bad209b8c") + row("f3ba3f965d51") + row("87710368d9fc"),
+  });
+  const event = linuxCrash({ "libardia app.so": LINUX_APP, ardia: LINUX_ENGINE }, [["libc.so.6", "0x10"], ["libardia app.so", "0x1010"], ["ardia", "0x1204"]]);
+  const cache = join(scratch, "linux-cache");
+  const go = (images = event) => run({ reader: async () => JSON.stringify(images), sandbox: null, dryRun: true, store: new SymbolStore({ cache, repo: "ardia-browser/ardia", fetch }) });
+  const { rows } = await go();
+  assert.deepEqual(rows.map((r) => [r.image, r.symbol, r.symbol_offset, r.source]), [["libardia app.so", "ardia_start", 0x10, "dsym"], ["ardia", "unsized_asm", 4, "dsym"]]);
+  assert.deepEqual(fetched, [app, "prebuilt-engines-linux.tsv", engine]);
+  fetched.length = 0;
+  assert.deepEqual((await go()).rows.map((r) => r.symbol), ["ardia_start", "unsized_asm"]);
+  assert.deepEqual(fetched, [], "cached maps need no download");
+  const unknown = await go(linuxCrash({ ardia: LINUX_OTHER }, [["ardia", "0x1010"]]));
+  assert.deepEqual(unknown.summary.buildsWithoutSymbols, [`ardia ${LINUX_OTHER}`]);
+  assert.ok(!fetched.includes(app) && !fetched.includes(engine), "an archive known to lack a build ID isn't downloaded again");
+});
+
+test("Linux archives listed before a failed page are still used", { skip: !haveXz && "needs tar and xz" }, async () => {
+  const name = "Ardia-0.2.53-nightly.4-linux-x64-symbols.tar.xz";
+  const { fetch } = github([{ tag_name: "v0.2.53-nightly.4", assets: [{ name }] }], { [name]: pack("linux-page-one", { [debugPath(LINUX_APP)]: linuxLibrary() }) });
+  const failing = async (url) => (/[?&]page=2$/.test(String(url)) ? new Response("rate limited", { status: 403 }) : fetch(url));
+  const store = new SymbolStore({ cache: join(scratch, "linux-page-cache"), repo: "ardia-browser/ardia", fetch: failing });
+  assert.equal((await store.maps([LINUX_APP])).get(LINUX_APP)?.source, "dsym");
+});
+
+test("a Linux archive entry that escapes, links out, is oversized, mislabelled or cut off names nothing and leaves nothing behind", { skip: !haveXz && "needs tar and xz" }, async () => {
+  assert.deepEqual(parseBuildIds([debugPath(LINUX_APP), `../${debugPath(LINUX_OTHER)}`, `/${debugPath(LINUX_OTHER)}`, `x/../${debugPath(LINUX_OTHER)}`, `.build-id/${LINUX_OTHER}.debug`, `${debugPath(LINUX_OTHER)}/x`].join("\n")), [{ uuid: LINUX_APP, rel: debugPath(LINUX_APP) }]);
+  const outside = join(scratch, "outside.debug");
+  writeFileSync(outside, linuxLibrary());
+  const good = pack("good.tar.xz", { [debugPath(LINUX_APP)]: linuxLibrary() });
+  const cases = {
+    good: [good, {}, /^$/],
+    escapes: [pack("escapes.tar.xz", { [`../escaped/${debugPath(LINUX_APP)}`]: linuxLibrary() }, "-cJPf"), {}, /^$/],
+    link: [pack("link.tar.xz", { [debugPath(LINUX_APP)]: outside }), {}, /not a Mach-O file/],
+    oversized: [good, { entryLimit: 256 }, /over 256 bytes/],
+    mislabelled: [pack("mislabelled.tar.xz", { [debugPath(LINUX_APP)]: linuxLibrary(LINUX_OTHER) }), {}, /no slice of this file/],
+    truncated: [good.subarray(0, good.length - 40), {}, /tar failed/],
+  };
+  const name = "Ardia-0.2.53-linux-x64-symbols.tar.xz";
+  for (const [label, [archive, options, reason]] of Object.entries(cases)) {
+    const logs = [];
+    const { fetch } = github([{ tag_name: "v0.2.53", assets: [{ name }] }], { [`v0.2.53/${name}`]: archive });
+    const cache = join(scratch, `linux-${label}`, "cache");
+    const store = new SymbolStore({ cache, repo: "ardia-browser/ardia", fetch, log: (line) => logs.push(line), ...options });
+    const maps = await store.maps([LINUX_APP]);
+    assert.equal(maps.size, label === "good" ? 1 : 0, label);
+    assert.match(logs.find((line) => line.startsWith("no symbols from")) ?? "", reason, label);
+    assert.ok(!existsSync(join(cache, "work/v0.2.53")), label);
+    assert.equal(existsSync(store.mapPath(LINUX_APP)), label === "good", label);
+  }
+});
+
+test("a naming run without its secrets says in its summary that nothing was named, and which secrets are missing", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/symbolicate.yml", import.meta.url), "utf8");
+  const script = workflow.match(/id: secrets\n +run: \|\n((?: {10}.*\n)+)/)[1].replace(/^ {10}/gm, "");
+  const step = (secrets) => {
+    const [output, summary] = ["output", "summary"].map((name) => join(scratch, `step-${name}`));
+    for (const path of [output, summary]) writeFileSync(path, "");
+    const { status, stdout } = spawnSync("bash", ["-e", "-c", script], { encoding: "utf8", env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...secrets } });
+    return { status, stdout, output: readFileSync(output, "utf8"), summary: readFileSync(summary, "utf8") };
+  };
+  const skipped = step({ CLICKHOUSE_URL: "https://example.test", CLICKHOUSE_PASSWORD: "", TRIAGE_CLICKHOUSE_PASSWORD: "hunter2" });
+  assert.deepEqual([skipped.status, skipped.output], [0, "ready=false\n"]);
+  assert.match(skipped.summary, /### No frames named\n\n.*aren't set: TELEMETRY_CLICKHOUSE_READER_PASSWORD \(/);
+  assert.match(skipped.stdout, /^::warning /);
+  assert.doesNotMatch(skipped.summary + skipped.stdout, /hunter2|example\.test/);
+  const ready = step({ CLICKHOUSE_URL: "https://example.test", CLICKHOUSE_PASSWORD: "a", TRIAGE_CLICKHOUSE_PASSWORD: "b" });
+  assert.deepEqual([ready.status, ready.output, ready.summary, ready.stdout], [0, "ready=true\n", "", ""]);
+});
+
+test("a run that only learned which archives lack a build still saves what it learned", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/symbolicate.yml", import.meta.url), "utf8");
+  const [, save] = workflow.split(/uses: actions\/cache\/save@/);
+  const condition = workflow.match(/if: (always\(\).*hashFiles.*)/)?.[1] ?? "";
+  for (const text of [condition, save]) assert.deepEqual(text.match(/hashFiles\('[^']*'\)/g), ["hashFiles('dist/frame-symbols/maps/*')"]);
+  assert.match(readFileSync(new URL("./releases.mjs", import.meta.url), "utf8"), /join\(this\.cache, "maps", `\$\{tag\}--\$\{archive\}\.ids`\)/);
 });
