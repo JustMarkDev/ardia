@@ -14,9 +14,18 @@ use crate::links::{
 
 impl AppCoordinator {
     pub fn queue_urls(&self, urls: impl IntoIterator<Item = String>) {
-        let urls: Vec<String> = urls.into_iter().collect();
-        let len = urls.len();
         let id = self.new_link_batch();
+        self.queue_batch(id, urls.into_iter().collect());
+    }
+
+    pub(crate) fn queue_record(&self, record: crate::instance::QueuedRecord) {
+        let id = self.new_link_batch();
+        self.queued_records.add(id, record.file, record.urls.len());
+        self.queue_batch(id, record.urls);
+    }
+
+    fn queue_batch(&self, id: u64, urls: Vec<String>) {
+        let len = urls.len();
         self.pending_urls.lock().extend(
             urls.into_iter()
                 .enumerate()
@@ -35,6 +44,7 @@ impl AppCoordinator {
             link(self, &opened);
         }
         self.open_due_links(batch, &opened);
+        self.queued_records.link_settled(batch.id);
         self.release_quit_for_a_decision();
     }
 
@@ -48,6 +58,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn hold_link_batch(&self, batch: Batch) {
+        self.queued_records.hold(batch.id);
         self.link_batches.lock().hold(batch);
     }
 
@@ -56,6 +67,7 @@ impl AppCoordinator {
         if let Some(opened) = opened.filter(|_| open_due) {
             self.open_due_links(batch, &opened);
         }
+        self.queued_records.release(batch.id);
         self.release_quit_for_a_decision();
     }
 

@@ -37,6 +37,7 @@ mod new_tab;
 mod profile_waits;
 use crate::platform::coordinator_platform as platform;
 mod pump;
+mod queued_records;
 mod quit;
 mod spare_renderer;
 mod top_app;
@@ -190,6 +191,7 @@ pub struct AppCoordinator {
         Mutex<Option<crate::counted::Counted<ardia_state::ntp_extras::InspectedReleaseNotes>>>,
     pending_urls: Mutex<Vec<crate::counted::Counted<(String, Batch)>>>,
     link_batches: Mutex<crate::links::LinkBatches>,
+    pub(crate) queued_records: queued_records::QueuedRecords,
     next_link_batch: std::sync::atomic::AtomicU64,
     pub(crate) gone_views: MainThread<RefCell<Vec<ardia_engine::NativeViewHandle>>>,
     platform_focus: Mutex<Option<WindowId>>,
@@ -310,6 +312,7 @@ impl AppCoordinator {
             release_notes_launch: Mutex::new(release_notes_launch),
             pending_urls: Mutex::new(Vec::new()),
             link_batches: Mutex::new(crate::links::LinkBatches::default()),
+            queued_records: Default::default(),
             next_link_batch: std::sync::atomic::AtomicU64::new(1),
             gone_views: MainThread::new(RefCell::default()),
             platform_focus: Mutex::new(None),

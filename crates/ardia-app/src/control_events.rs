@@ -2322,6 +2322,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_queued_link_still_undecided_when_the_app_stops_opens_at_the_next_launch() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let links = ["https://free.test/first", "https://ask.test/second"].map(str::to_owned);
+        let folder = tempfile::tempdir().unwrap();
+        let queue = folder.path().canonicalize().unwrap().join("queue");
+        crate::instance::enqueue(&queue, &links).unwrap();
+        let waiting = || std::fs::read_dir(&queue).unwrap().count();
+        let hooks = json!({"hooks": [
+            {"name": "Ask", "on": "tab.opening", "match": ["*://ask.test/*"], "run": ["/bin/cat"]}
+        ]});
+        let (app, buffer, data) = hooked_app("undecided-link", &hooks, 4_122_091);
+        crate::instance::deliver_queued_in(&queue, None, &app);
+        let _ = wait_for(&buffer, &app, |l| {
+            l.iter().any(|v| v.get("decide").is_some())
+        });
+        assert!(app.links_wait_on_hooks());
+        assert_eq!(waiting(), 1, "an undecided link keeps its record");
+        drop(app);
+        let _ = std::fs::remove_dir_all(&data);
+
+        let (app, buffer, data) = hooked_app("decided-link", &json!({"hooks": []}), 4_122_092);
+        crate::instance::deliver_queued_in(&queue, None, &app);
+        let _ = wait_for(&buffer, &app, |_| waiting() == 0);
+        let opened = opened_urls(&app);
+        for link in &links {
+            assert!(opened.contains(link), "{link} never opened: {opened:?}");
+        }
+        assert_eq!(waiting(), 0);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
     #[test]
     fn a_link_held_for_its_batch_still_opens_when_its_window_closed_meanwhile() {
         let _scope = crate::control_scope::ControlScope::isolated();

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::cli::LaunchConfig;
 
-use super::{LOCK_FILE, LinkAttempt, LinkDelivery, forward_lines_before};
+use super::{LOCK_FILE, LinkAttempt, LinkDelivery, QueuedRecord, forward_lines_before};
 
 pub fn enqueue(_: &Path, _: &[String]) -> io::Result<PathBuf> {
     Err(io::Error::other("launch links aren't queued here"))
@@ -19,8 +19,13 @@ pub(super) fn take_queued_each(
     _: &Path,
     _: Option<&str>,
     _: impl Fn() -> bool,
-    _: impl FnMut(Vec<String>),
+    _: impl Fn(&Path) -> bool,
+    _: impl FnMut(QueuedRecord),
 ) {
+}
+
+pub(crate) fn finish_queued(_: &Path) -> bool {
+    true
 }
 
 pub fn take_queued(_: &Path) -> Vec<String> {
