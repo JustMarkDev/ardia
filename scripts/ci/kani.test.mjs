@@ -3,9 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import YAML from "yaml";
+import { requirePackage } from "../lib/packages.cjs";
 import { cfgHolds, declaredHarnesses, linuxCfg, reachableHarnesses } from "./kani-harnesses.mjs";
 import { REGISTRY, REPO, affectedSuites, checkCoverage, ciJobs, judge, kaniCommand, parseResults, readRegistry, suiteHarnesses, trackedFiles } from "./kani.mjs";
+
+const YAML = requirePackage("yaml");
 
 function tree(t, files) {
   const root = mkdtempSync(join(tmpdir(), "kani-scan-"));
