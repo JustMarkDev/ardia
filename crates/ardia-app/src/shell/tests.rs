@@ -585,6 +585,61 @@ fn external_settings_links_only_activate_the_window_when_requested(cx: &mut gpui
 }
 
 #[gpui::test]
+fn the_in_place_intro_takes_the_onboarding_utility_slot(cx: &mut gpui::TestAppContext) {
+    use ardia_engine::{BrowserEngine, MockBrowserEngine};
+    use ardia_state::ids::IdGen;
+    use ardia_ui::UtilityWindowKind;
+    use ardia_ui::platform::Platform;
+    use std::sync::Arc;
+
+    cx.update(|cx| {
+        ardia_ui::platform::set(Platform::Windows, cx);
+        cx.set_reduce_motion(false);
+        assert_eq!(
+            super::utility::utility_slot(UtilityWindowKind::Intro, cx),
+            UtilityWindowKind::Onboarding
+        );
+        ardia_ui::platform::set(Platform::Mac, cx);
+        assert_eq!(
+            super::utility::utility_slot(UtilityWindowKind::Intro, cx),
+            UtilityWindowKind::Intro
+        );
+        cx.set_reduce_motion(true);
+        assert_eq!(
+            super::utility::utility_slot(UtilityWindowKind::Intro, cx),
+            UtilityWindowKind::Onboarding
+        );
+    });
+
+    let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(
+        "intro-slot",
+    )));
+    let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+    let app = crate::AppCoordinator::new(store, engine, crate::CoordinatorConfig::default());
+    let mut shell = super::Shell::new(app, super::ShellMode::Standalone);
+    cx.update(|cx| {
+        shell.show_utility(UtilityWindowKind::Intro, false, cx);
+        let intro = shell
+            .utility
+            .get(&UtilityWindowKind::Onboarding)
+            .copied()
+            .expect("the in-place intro is registered as the onboarding utility");
+        assert!(!shell.utility.contains_key(&UtilityWindowKind::Intro));
+        let before = cx.windows().len();
+        shell.show_utility(UtilityWindowKind::Onboarding, false, cx);
+        assert_eq!(
+            cx.windows().len(),
+            before,
+            "opening Onboarding raises the in-place intro instead of opening another wizard"
+        );
+        assert_eq!(
+            shell.utility.get(&UtilityWindowKind::Onboarding).copied(),
+            Some(intro)
+        );
+    });
+}
+
+#[gpui::test]
 fn the_intro_handoff_never_activates_ardia_even_once_the_intro_has_closed(
     cx: &mut gpui::TestAppContext,
 ) {

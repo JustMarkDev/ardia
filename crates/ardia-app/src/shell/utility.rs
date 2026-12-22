@@ -97,13 +97,14 @@ impl Shell {
     }
 
     pub(super) fn show_utility(&mut self, kind: UtilityWindowKind, activate: bool, cx: &mut App) {
+        let slot = utility_slot(kind, cx);
         let background = self.coordinator.config().background;
         let activates = activate && !background;
-        if self.raise_utility(kind, activates, cx) {
+        if self.raise_utility(slot, activates, cx) {
             return;
         }
         let ui: std::sync::Arc<dyn UiHost> = self.coordinator.clone();
-        let opening = match kind {
+        let opening = match slot {
             UtilityWindowKind::Settings => Some(ardia_profile::FrameSlot::Settings),
             UtilityWindowKind::Onboarding => Some(ardia_profile::FrameSlot::Onboarding),
             UtilityWindowKind::Import
@@ -114,11 +115,11 @@ impl Shell {
         let opened = match kind {
             UtilityWindowKind::Settings => ardia_ui::open_settings_window_with_focus(
                 ui,
-                Self::utility_placement(kind),
+                Self::utility_placement(slot),
                 activates,
                 cx,
             ),
-            UtilityWindowKind::Import => match Self::utility_placement(kind) {
+            UtilityWindowKind::Import => match Self::utility_placement(slot) {
                 Some(placement) => ardia_ui::open_import_window_unshown(ui, placement, cx),
                 None => ardia_ui::open_import_window(ui, cx),
             },
@@ -134,13 +135,13 @@ impl Shell {
             Ok(handle) => {
                 crate::window_roles::bring_app_forward(activates, cx);
                 let _ = handle.update(cx, |_, window, _| {
-                    crate::window_roles::float_utility(window, kind);
+                    crate::window_roles::float_utility(window, slot);
                     let placed =
                         crate::window_frames::utility_native(window).is_some_and(|native| {
-                            crate::window_frames::place_utility(native, kind, activates)
+                            crate::window_frames::place_utility(native, slot, activates)
                         });
                     if !placed {
-                        crate::window_frames::remember_utility_frame(window, kind);
+                        crate::window_frames::remember_utility_frame(window, slot);
                         if activates {
                             window.activate_window();
                         }
@@ -154,13 +155,13 @@ impl Shell {
                     cx,
                     &self.coordinator,
                     None,
-                    title(kind),
+                    title(slot),
                     None,
                     activates,
                 ) {
                     Ok(handle) => {
                         let _ = handle.update(cx, |_, window, _| {
-                            crate::window_roles::float_utility(window, kind)
+                            crate::window_roles::float_utility(window, slot)
                         });
                         handle
                     }
@@ -171,8 +172,8 @@ impl Shell {
                 }
             }
         };
-        crate::window_watch::utility_opened(handle, kind, cx);
-        if kind == UtilityWindowKind::Settings {
+        crate::window_watch::utility_opened(handle, slot, cx);
+        if slot == UtilityWindowKind::Settings {
             let _ = handle.update(cx, |_, window, _| {
                 crate::mouse_shortcuts::note_settings_window(
                     handle.window_id(),
@@ -180,8 +181,16 @@ impl Shell {
                 );
             });
         }
-        self.observe_utility(kind, handle, cx);
+        self.observe_utility(slot, handle, cx);
         crate::window_roles::restack_utilities(&self.coordinator, cx);
-        self.utility.insert(kind, handle);
+        self.utility.insert(slot, handle);
+    }
+}
+
+pub(super) fn utility_slot(kind: UtilityWindowKind, cx: &App) -> UtilityWindowKind {
+    if kind == UtilityWindowKind::Intro && ardia_ui::intro_uses_onboarding_window(cx) {
+        UtilityWindowKind::Onboarding
+    } else {
+        kind
     }
 }
